@@ -209,7 +209,7 @@ internal fun TmuxSessionList(
                         }
                     }
                     TmuxPhase.READY -> {
-                        if (state.presence is TmuxPresence.Unknown && state.message == null) item("unknown") {
+                        if (state.presence is TmuxPresence.Unknown && state.lastBinding != null && state.message == null) item("unknown") {
                             TmuxStatusText(stringResource(R.string.tmux_current_unknown))
                         }
                         if (state.sessions.isEmpty()) item("empty") {
