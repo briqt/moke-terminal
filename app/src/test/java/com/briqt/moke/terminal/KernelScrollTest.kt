@@ -1068,9 +1068,13 @@ class KernelScrollTest {
             release()
             soon("the present grid", 2) { draw(); hand.settled() && hand.screen.isGridDrawn() }
         }
-        suspend fun settled() = until("the frame of ${hand.screen.rows} rows") {
-            draw()
-            hand.settled() && hand.screen.drawn?.terminalRows() == hand.screen.rows && hand.screen.drawnRow == view.topRow
+        suspend fun settled() {
+            val label = "the frame of ${hand.screen.rows} rows"
+            val done = {
+                draw()
+                hand.settled() && hand.screen.drawn?.terminalRows() == hand.screen.rows && hand.screen.drawnRow == view.topRow
+            }
+            if (ShadowChoreographer.isPaused()) until(label, done) else soon(label, 2, done)
         }
     }
     private suspend fun Hand.paper(test: suspend Paper.() -> Unit) = shown { _, view ->
