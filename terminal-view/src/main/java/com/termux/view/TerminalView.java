@@ -27,6 +27,7 @@ import android.view.autofill.AutofillValue;
 import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
+import java.nio.charset.StandardCharsets;
 import java.util.IdentityHashMap;
 
 import androidx.annotation.Nullable;
@@ -255,6 +256,8 @@ public final class TerminalView extends View {
     public final static int KEY_EVENT_SOURCE_SOFT_KEYBOARD = 0;
 
     private static final String LOG_TAG = "TerminalView";
+    /** Text longer than this is not locally predicted anyway, so send it as one write. */
+    private static final int WHOLE_TEXT_THRESHOLD_BYTES = 100;
 
     public TerminalView(Context context, AttributeSet attributes) { // NO_UCD (unused code)
         super(context, attributes);
@@ -504,10 +507,22 @@ public final class TerminalView extends View {
                     if (TERMINAL_VIEW_KEY_LOGGING_ENABLED) {
                         mClient.logInfo(LOG_TAG, "IME: deleteSurroundingText(" + leftLength + ", " + rightLength + ")");
                     }
-                    // The stock Samsung keyboard with 'Auto check spelling' enabled sends leftLength > 1.
-                    KeyEvent deleteKey = new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL);
-                    // It deletes before a word that is open, which stays open.
-                    for (int i = 0; i < leftLength; i++) dispatchKeyEvent(deleteKey);
+                    if (leftLength > 0) {
+                        // The stock Samsung keyboard with 'Auto check spelling' enabled sends leftLength > 1.
+                        KeyEvent deleteKey = new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL);
+                        // It deletes before a word that is open, which stays open.
+                        if (leftLength == 1) {
+                            dispatchKeyEvent(deleteKey);
+                        } else {
+                            if (mEmulator != null) mokePrepareForUserInput();
+                            mUserInputDepth++;
+                            try {
+                                for (int i = 0; i < leftLength; i++) dispatchKeyEvent(deleteKey);
+                            } finally {
+                                mUserInputDepth--;
+                            }
+                        }
+                    }
                     return super.deleteSurroundingText(leftLength, rightLength);
                 } finally {
                     endBatchEdit();
@@ -521,6 +536,12 @@ public final class TerminalView extends View {
                 stopTextSelectionMode();
                 mUserInputDepth++;
                 try {
+                if (!mClient.readControlKey() && !mClient.readAltKey() && !mClient.readShiftKey()
+                    && text.toString().getBytes(StandardCharsets.UTF_8).length > WHOLE_TEXT_THRESHOLD_BYTES) {
+                    if (mEmulator != null) mEmulator.setCursorBlinkState(true);
+                    if (mTermSession != null) mTermSession.write(text.toString().replace("\r\n", "\r").replace('\n', '\r'));
+                    return;
+                }
                 for (int i = 0; i < textLengthInChars; i++) {
                     char firstChar = text.charAt(i);
                     int codePoint;

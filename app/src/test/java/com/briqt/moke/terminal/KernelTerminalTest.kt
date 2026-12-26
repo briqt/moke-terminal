@@ -233,7 +233,7 @@ class KernelTerminalTest {
             assertTrue(current.dispatch { native = it; entered.complete(Unit); resume.await() })
             try {
                 until("pump suspended") { entered.isCompleted }
-                repeat(256) { assertTrue(current.dispatch {}) }
+                repeat(KernelTerminal.COMMAND_CAPACITY) { assertTrue(current.dispatch {}) }
                 assertFalse(current.dispatch {})
                 screen.visibilityChanged()
                 next.updateSize(90, 24, 8, 16)

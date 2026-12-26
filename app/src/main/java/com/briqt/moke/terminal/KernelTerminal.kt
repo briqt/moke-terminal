@@ -78,7 +78,7 @@ internal abstract class KernelTerminal(context: Context) {
     var onEstablished: (() -> Unit)? = null
     private lateinit var engine: KernelScreen
     protected val screen: KernelScreen get() = engine
-    private val commands = Channel<TerminalCommand>(256)
+    private val commands = Channel<TerminalCommand>(COMMAND_CAPACITY)
     // A bounded tail for control state under pressure. Later input must not
     // overtake a pending change, even if the consumer just freed a slot.
     private val pendingControl = linkedMapOf<ScreenCommand, TerminalCommand>()
@@ -395,5 +395,8 @@ internal abstract class KernelTerminal(context: Context) {
         released()
     }
 
-    private companion object { const val LIMIT = 1 shl 20 }
+    internal companion object {
+        internal const val COMMAND_CAPACITY = 4095
+        private const val LIMIT = 1 shl 20
+    }
 }
