@@ -16,6 +16,7 @@ import com.briqt.moke.core.uniffi.TmuxScope
 import com.briqt.moke.core.uniffi.TmuxTask
 import com.briqt.moke.data.GroupBy
 import com.briqt.moke.data.Host
+import com.briqt.moke.data.HostProtocol
 import com.briqt.moke.data.SessionPersistence
 import com.briqt.moke.data.StoreResult.Saved
 import com.briqt.moke.data.TmuxTargetStamp
@@ -64,6 +65,8 @@ internal class ServerWithSessions {
         val windows = ConcurrentHashMap<String, Int>()
         /** Holds back the answer that a session was opened, which is there by then. */
         @Volatile var gate: CompletableDeferred<Unit>? = null
+        /** The names that new ones were asked for with. */
+        val asked = mutableListOf<String>()
         /** What a program calls itself there. */
         val titles = ConcurrentHashMap<String, String>()
         fun answer(request: String, connection: String): String {
@@ -79,12 +82,14 @@ internal class ServerWithSessions {
     @Implementation
     fun request(source: TmuxScope, action: TmuxAction, waiterOnly: Boolean, next: Continuation<TmuxOutcome>): Any? {
         val target = (action as? TmuxAction.Select)?.selection?.session
-        if (target == null || target.name in inside.values) return Shadow.directlyOn<Any?, KernelTmuxBackend>(real, KernelTmuxBackend::class.java, "request",
+        val new = (action as? TmuxAction.Create)?.name?.also { asked += it }
+        if (new == null && (target == null || target.name in inside.values)) return Shadow.directlyOn<Any?, KernelTmuxBackend>(real, KernelTmuxBackend::class.java, "request",
             ClassParameter.from(TmuxScope::class.java, source), ClassParameter.from(TmuxAction::class.java, action),
             ClassParameter.from(Boolean::class.javaPrimitiveType, waiterOnly), ClassParameter.from(Continuation::class.java, next))
         val sessions = ApplicationProvider.getApplicationContext<MokeApplication>().sessions
         val from = checkNotNull(sessions.get(source.connectionId))
-        val opened = TmuxOutcome.Session(sessions.open(from.host, networkEpoch = 0, tmuxIntent = TmuxIntent.Open(target.ref(), action.takeOver)).id)
+        val intent = if (action is TmuxAction.Select) TmuxIntent.Open(action.selection.session.ref(), action.takeOver) else TmuxIntent.None
+        val opened = TmuxOutcome.Session(sessions.open(from.host, networkEpoch = 0, tmuxIntent = intent).id)
         val telling: suspend () -> TmuxOutcome = { gate?.await(); opened }
         return telling.startCoroutineUninterceptedOrReturn(next)
     }
@@ -119,6 +124,7 @@ class RemoteListTest {
         ServerWithSessions.windows.clear()
         ServerWithSessions.gate = null
         ServerWithSessions.titles.clear()
+        ServerWithSessions.asked.clear()
         app.maintenance?.join()
         for (it in listOf(host, plain)) assertTrue(app.kernelStores.putHost(it, false) is Saved)
         app.settingsStore.setTmuxScrollSetup(false)
@@ -304,6 +310,50 @@ class RemoteListTest {
         val again = opened(listOf(ts, astray))
         inFront(again)
         assertEquals("agent", (again.tmuxIntent as TmuxIntent.Open).target.name)
+    }
+
+    @Test(timeout = 90_000)
+    fun theTitleMakesANewOneAlsoWhenNoneIsLeftToOpen() = onPage {
+        ServerWithSessions.names = listOf("api")
+        val ts = open(host, "api")
+        toSession(ts)
+        switcher()
+        tap(text(R.string.tmux_new))
+        // Cancelled, it is back at the panel.
+        tap(text(R.string.action_cancel))
+        tap(text(R.string.tmux_new))
+        type("docs")
+        tap(text(R.string.tmux_create_open))
+        val new = opened(listOf(ts))
+        inFront(new)
+        assertEquals(listOf("docs"), ServerWithSessions.asked)
+        until { !shows(text(R.string.nav_connections)) && !shows(text(R.string.tmux_create_open)) }
+    }
+
+    @Test(timeout = 90_000)
+    fun aNewOneIsOfferedForTheHostInFrontOnly() = onPage {
+        val api = open(host, "api")
+        val other = open(plain, null)
+        val telnet = host.copy(id = "telnet", label = "old", hostProtocol = HostProtocol.TELNET)
+        assertTrue(meanwhile { app.kernelStores.putHost(telnet, false) } is Saved)
+        val old = app.sessions.open(telnet.summary(), networkEpoch = 0, observeTmux = true)
+        old.dataReady.value = true
+        toSessions()
+        until { shows(more(2)) }
+        assertFalse(shows(text(R.string.tmux_new)))
+        for (without in listOf(other, old)) {
+            toSession(without)
+            switcher()
+            until { shows(more(2)) }
+            assertFalse(shows(text(R.string.tmux_new)))
+            tap(without.displayTitle.value)
+        }
+        toSession(api)
+        switcher()
+        see(text(R.string.tmux_new))
+        app.settingsStore.setSessionGroupBy(GroupBy.NONE)
+        until { !shows(text(R.string.tmux_new)) }
+        meanwhile { app.kernelStores.removeHost(telnet.id) }
     }
 
     @Test(timeout = 90_000)

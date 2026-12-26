@@ -163,6 +163,10 @@ internal fun observesCurrentTmux(useMosh: Boolean, persistenceTmux: Boolean, int
 internal fun usesTmux(persistence: SessionPersistence, state: TmuxUiState): Boolean =
     persistence == SessionPersistence.TMUX || state.currentBinding != null
 
+/** Whether what goes on at the host of a terminal can be got at from it. */
+internal fun offersRemoteSessions(withTmux: Boolean, alive: Boolean, dataReady: Boolean, telnet: Boolean): Boolean =
+    withTmux && alive && dataReady && !telnet
+
 /** Captured when a close request is made; live refreshes must not retarget its destructive action. */
 internal data class SessionCloseTarget(
     val title: String,

@@ -818,7 +818,7 @@ fun TerminalScreen(
                     onSwitch = onSwitchSession?.let { switch -> { putKeyboardAway(); switch() } },
                     othersWant = othersWant,
                     onOpenPanel = openPanel,
-                    onOpenRemote = onOpenRemote.takeIf { withTmux && alive && dataReady && !ts.host.isTelnet },
+                    onOpenRemote = onOpenRemote.takeIf { offersRemoteSessions(withTmux, alive, dataReady, ts.host.isTelnet) },
                     onPaste = { expectedUpload, token ->
                         if (alive && !connectFailed && !nonSelectionInputBlocked &&
                             controller.view === view && view.currentSession === ts.session

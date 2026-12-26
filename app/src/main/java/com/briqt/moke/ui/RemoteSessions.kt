@@ -23,6 +23,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -156,7 +157,11 @@ internal class RemoteActions(
     val onList: (id: String) -> Unit,
     /** Without it none are listed one by one. */
     val opener: RemoteOpener? = null,
+    /** A new one at the host of the session in front, from the end of its group. */
+    val add: RemoteAdd? = null,
 )
+
+internal class RemoteAdd(val source: TermSession, val onClick: () -> Unit)
 
 /**
  * Opens what the rows offer. It outlasts them, because a row goes as soon as there is a session for it, which is before
@@ -193,13 +198,32 @@ internal const val LISTED_REMOTES = 3
 
 /** The last rows in the group of a host, for what goes on there without being open. */
 @Composable
-internal fun RemoteRows(there: List<RemoteSessions>, front: String?, actions: RemoteActions) = Column(verticalArrangement = Arrangement.spacedBy(SegmentGap)) {
+internal fun RemoteRows(there: List<RemoteSessions>, front: String?, actions: RemoteActions, add: RemoteAdd?) = Column(verticalArrangement = Arrangement.spacedBy(SegmentGap)) {
     there.forEach { remote ->
         key(remote.viewers.min()) {
             val opener = actions.opener
             if (opener != null && front in remote.viewers && remote.unopened.size <= LISTED_REMOTES) RemoteOnes(remote, opener)
             else RestOfThem(remote.unopened.size) { actions.onList(remote.source) }
         }
+    }
+    if (add != null) NewRemote(add)
+}
+
+/** Like [RestOfThem], and allowed when the button of the list is. */
+@Composable
+private fun NewRemote(add: RemoteAdd) {
+    val state by add.source.tmuxState.collectAsState()
+    val enabled = canCreateTmuxFromEndNotice(state)
+    Row(
+        Modifier.fillMaxWidth().alpha(if (enabled) 1f else 0.5f).segment().clickable(enabled = enabled, onClick = add.onClick)
+            .heightIn(min = 48.dp).padding(start = RowPad),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(MokeIcons.Add, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(RowIcon))
+        Text(
+            stringResource(R.string.tmux_new), Modifier.weight(1f).padding(start = 14.dp, top = 6.dp, bottom = 6.dp),
+            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

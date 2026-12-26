@@ -50,6 +50,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -796,15 +797,26 @@ internal fun ColumnScope.SessionSwitcher(app: AppPages, held: MutableState<Boole
         { id, selection, onlyIfAlone -> vm.sessions.get(id)?.let { vm.tmuxEndCurrent(it, selection, onlyIfAlone) } ?: false }, { id -> vm.sessions.get(id)?.let { vm.refreshTmux(it) } })
     val here = nav.screen.sessionId
     val page = nav.screen
+    val current = sessions.firstOrNull { it.id == here }
+    val offered = current != null && key(current.id) {
+        val alive by current.alive.collectAsState()
+        val dataReady by current.dataReady.collectAsState()
+        val tmux by current.tmuxShown.collectAsState()
+        offersRemoteSessions(usesTmux(current.host.persistence, tmux), alive, dataReady, current.host.isTelnet)
+    }
     LaunchedEffect(here) {
         // One look at what goes on there. A host that has no such thing is not asked for it again.
         val viewers = sessions.viewers()
-        viewers.firstOrNull { it.id == here }?.let(viewers::teller)?.let { vm.sessions.get(it.id) }?.let { vm.refreshTmux(it) }
+        val teller = viewers.firstOrNull { it.id == here }?.let(viewers::teller)?.let { vm.sessions.get(it.id) }
+        // A new one goes by what this connection was told itself.
+        listOfNotNull(teller, current.takeIf { offered }).distinct().forEach { vm.refreshTmux(it) }
         here?.let(vm.sessions::get)?.let(vm::lookBeside)
     }
     DisposableEffect(held) { onDispose { held.value = false } }
     val scope = rememberCoroutineScope()
     val opener = remember(page) { RemoteOpener(scope, held) { id, session -> app.openRemote(id, session, page) } }
+    // It outlasts the row that asked for it, and what is typed in it the connection.
+    var creating by remember { mutableStateOf<TermSession?>(null) }
     SheetTitle(stringResource(R.string.nav_sessions)) {
         TextButton(onClick = { onDismiss(); nav.change { select(HomeTab.Connections, nav.room).go(Screen.Home) } }) {
             Icon(MokeIcons.Dns, contentDescription = null, Modifier.size(20.dp))
@@ -821,8 +833,23 @@ internal fun ColumnScope.SessionSwitcher(app: AppPages, held: MutableState<Boole
             onDuplicate = { id -> onDismiss(); app.launchSessionRequest("duplicate:$id", nav.screen, context) { vm.duplicateSession(id) } },
             onReorder = { vm.reorderSessions(it) },
             marked = here,
-            remote = RemoteActions(onList = { id -> vm.sessions.get(id)?.let { app.openRemote(it, over = true) } }, opener),
+            remote = RemoteActions(
+                onList = { id -> vm.sessions.get(id)?.let { app.openRemote(it, over = true) } }, opener,
+                add = current?.takeIf { offered }?.let { ts -> RemoteAdd(ts) { creating = ts } },
+            ),
             whole = false,
+        )
+    }
+    creating?.takeIf { it in sessions }?.let { ts ->
+        val state by ts.tmuxState.collectAsState()
+        TmuxVisibility(ts, panel = true)
+        SideEffect { held.value = state.busy }
+        TmuxNameDialog(
+            initial = "",
+            state = state,
+            onDismiss = { creating = null },
+            onSubmit = { name -> app.requestSession("session:${ts.id}", page) { vm.tmuxNew(ts, name) } },
+            onSuccess = { creating = null; onDismiss() },
         )
     }
 }
@@ -873,7 +900,9 @@ private fun SessionsContent(
     val remotes = if (groupBy == GroupBy.HOST) remoteSessions(remoteViewers(sessions), marked) else emptyList()
     // Hosts of the same name share a group.
     fun remotesOf(items: List<TermSession>) = remotes.filter { there -> items.any { it.id in there.viewers } }
-    val groups = projection.sessionGroups(sessions, groupBy).map { group -> if (remotesOf(group.items).isEmpty()) group else group.copy(showHeader = true) }
+    fun addOf(items: List<TermSession>) = remote.add?.takeIf { groupBy == GroupBy.HOST && items.any { it.id == marked } }
+    fun footed(items: List<TermSession>) = remotesOf(items).isNotEmpty() || addOf(items) != null
+    val groups = projection.sessionGroups(sessions, groupBy).map { group -> if (footed(group.items)) group.copy(showHeader = true) else group }
     val ungroupedLabel = stringResource(R.string.ungrouped)
     val headersById = remember(groups, projection.grouped, ungroupedLabel) {
         groups.headerLabels(projection.grouped, ungroupedLabel) { it.id }
@@ -906,7 +935,9 @@ private fun SessionsContent(
         contentPadding = PaddingValues(start = RowSide, end = RowSide, top = 4.dp, bottom = 12.dp + listEnd(padding)),
         onItemHold = { menuFor = it.id },
         startAt = marked.takeIf { !whole },
-        footer = { group -> remotesOf(group.items).takeIf { it.isNotEmpty() }?.let { there -> { RemoteRows(there, marked, remote) } } },
+        footer = { group ->
+            if (!footed(group.items)) null else { { RemoteRows(remotesOf(group.items), marked, remote, addOf(group.items)) } }
+        },
         header = if (projection.grouped) { group, dragging, handle ->
             val isCollapsed = group.key in collapsed
             GroupHeaderRow(
