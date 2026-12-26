@@ -470,6 +470,12 @@ bool vt_view(Vt *v, View *out) {
     return true;
 }
 
+// Mode 9001: the host wants whole key events, as a Windows console has them.
+bool vt_console_keys(Vt *v) {
+    GhosttyTerminalModeConfig mode = {ghostty_mode_new(9001, false), false};
+    return !GET(MODE, &mode) && mode.value;
+}
+
 // Copy only stable identifiers and flags. Iterator views are borrowed
 // from the last render update and must be rebound before each use.
 typedef struct {

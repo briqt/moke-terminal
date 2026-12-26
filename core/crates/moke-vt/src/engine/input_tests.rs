@@ -264,3 +264,33 @@ fn x10_only_reports_button_presses_and_consumes_wheel_gestures() {
         Wheel
     );
 }
+
+#[test]
+fn console_keys_encode_only_when_mode_9001_is_enabled() {
+    let mut t = Terminal::new(
+        Size {
+            cols: 80,
+            rows: 24,
+            cell_width: 8,
+            cell_height: 16,
+        },
+        100,
+    )
+    .unwrap();
+    let key = ConsoleKey {
+        virtual_key: 0x0d,
+        scan_code: 0x1c,
+        unit: 0x0d,
+        down: true,
+        state: 0x10,
+        repeat: 1,
+    };
+    assert_eq!(t.encode_console_keys(&[key]), Ok(None));
+    t.feed(b"\x1b[?9001h").unwrap();
+    assert_eq!(
+        t.encode_console_keys(&[key]),
+        Ok(Some(b"\x1b[13;28;13;1;16;1_".to_vec()))
+    );
+    t.feed(b"\x1b[?9001l").unwrap();
+    assert_eq!(t.encode_console_keys(&[key]), Ok(None));
+}
