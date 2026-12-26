@@ -67,6 +67,8 @@ internal class ServerWithSessions {
         @Volatile var gate: CompletableDeferred<Unit>? = null
         /** The names that new ones were asked for with. */
         val asked = mutableListOf<String>()
+        /** Holds back what a look finds. */
+        @Volatile var looking: CompletableDeferred<Unit>? = null
         /** What a program calls itself there. */
         val titles = ConcurrentHashMap<String, String>()
         fun answer(request: String, connection: String): String {
@@ -101,6 +103,7 @@ internal class ServerWithSessions {
         if (kernel == null || look == null) return Shadow.directlyOn<Any?, KernelTmuxBackend>(real, KernelTmuxBackend::class.java, "execute",
             ClassParameter.from(Kernel::class.java, kernel), ClassParameter.from(TmuxTask::class.java, task), ClassParameter.from(Continuation::class.java, next))
         val answering: suspend () -> Unit = {
+            looking?.await()
             val claimed = kernel.tmuxClaim(task.id, null) as? TmuxClaim.Claimed
             kernel.tmuxAnswer(task.id, claimed?.execution, if (claimed == null) TmuxAnswer.Failed else TmuxAnswer.Output(answer(look.plan.requestId, look.step.scope.connectionId)))
         }
@@ -123,6 +126,7 @@ class RemoteListTest {
         ServerWithSessions.inside.clear()
         ServerWithSessions.windows.clear()
         ServerWithSessions.gate = null
+        ServerWithSessions.looking = null
         ServerWithSessions.titles.clear()
         ServerWithSessions.asked.clear()
         app.maintenance?.join()
@@ -203,6 +207,27 @@ class RemoteListTest {
             connect(chosen, name)
             back()
         }
+    }
+
+    @Test(timeout = 90_000)
+    fun theNewOneStaysInPlaceWhenThePlainShellCanBeChosen() = onPage {
+        suspend fun settle() { var frames = 0; until { ++frames > 60 } }
+        tap(text(R.string.nav_connections))
+        tap(host.label)
+        val first = opened(emptyList())
+        inFront(first)
+        val look = CompletableDeferred<Unit>().also { ServerWithSessions.looking = it }
+        meanwhile { app.sessions.tmux.fact(TmuxInput.Ready(first.scopeKey.core(), TmuxReady("a".repeat(32), true, null))) }
+        first.dataReady.value = true
+        see(text(R.string.tmux_select_session))
+        settle()
+        assertTrue(shows(text(R.string.tmux_plain_shell)))
+        assertFalse(open(text(R.string.tmux_plain_shell)))
+        val before = top(text(R.string.tmux_new))
+        look.complete(Unit)
+        until { open(text(R.string.tmux_plain_shell)) && shows("build") }
+        settle()
+        assertEquals(before, top(text(R.string.tmux_new)), 0f)
     }
 
     @Test(timeout = 90_000)

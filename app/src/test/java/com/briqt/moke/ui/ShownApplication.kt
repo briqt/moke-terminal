@@ -52,6 +52,7 @@ internal open class ShownApplication(private val activity: ComponentActivity, va
     private fun fields() = all().filter { SemanticsActions.SetText in it.config }
     fun shows(text: String) = all().any { text in it.says() }
     fun open(text: String) = button(text).let { it != null && SemanticsProperties.Disabled !in it.config }
+    fun top(text: String) = checkNotNull(button(text)).positionInWindow.y
     /** All that is written in the row with [text]. */
     fun row(text: String) = button(text)?.let(::nodes).orEmpty().flatMap { node -> node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } }
     fun checked(name: String) = find(name) { SemanticsProperties.ToggleableState in it.config }?.config?.get(SemanticsProperties.ToggleableState) == ToggleableState.On

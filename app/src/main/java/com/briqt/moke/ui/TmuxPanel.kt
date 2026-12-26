@@ -94,6 +94,7 @@ internal fun TmuxSessionSheet(
     onRefresh: (() -> Unit)? = null,
     onReturnCurrent: (() -> Unit)? = null,
     onPlainShell: (() -> Unit)? = null,
+    plainShellEnabled: Boolean = true,
     onPresented: (() -> Unit)? = null,
     place: (TmuxSession) -> RemotePlace = { RemotePlace() },
     lastOpened: LastOpenedRemote? = null,
@@ -113,7 +114,7 @@ internal fun TmuxSessionSheet(
         TmuxSessionList(
             state, stringResource(R.string.tmux_select_session), targetLabel, defaultName, held,
             onOpen = onOpen, onOpened = onOpened, onNew = onNew, onRefresh = onRefresh,
-            onReturnCurrent = onReturnCurrent, onPlainShell = onPlainShell, place = place,
+            onReturnCurrent = onReturnCurrent, onPlainShell = onPlainShell, plainShellEnabled = plainShellEnabled, place = place,
             lastOpened = lastOpened,
         )
     }
@@ -137,6 +138,8 @@ internal fun TmuxSessionList(
     onRefresh: (() -> Unit)? = null,
     onReturnCurrent: (() -> Unit)? = null,
     onPlainShell: (() -> Unit)? = null,
+    /** Its row is there either way, so that what is above it does not move under the finger. */
+    plainShellEnabled: Boolean = true,
     management: TmuxManagement? = null,
     place: (TmuxSession) -> RemotePlace = { RemotePlace() },
     lastOpened: LastOpenedRemote? = null,
@@ -267,7 +270,7 @@ internal fun TmuxSessionList(
     }
     val foot: @Composable () -> Unit = {
         PanelAction(MokeIcons.Add, stringResource(R.string.tmux_new), enabled = canCreateTmuxFromEndNotice(state) && !opening) { creating = true }
-        if (onPlainShell != null) TextButton(onClick = onPlainShell, enabled = !opening && !state.busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+        if (onPlainShell != null) TextButton(onClick = onPlainShell, enabled = plainShellEnabled && !opening && !state.busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
             Text(stringResource(R.string.tmux_plain_shell))
         }
     }
