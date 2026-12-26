@@ -78,6 +78,7 @@ class ExtraKeysPreviewWidthTest {
             }
         } finally {
             window.pause().stop().destroy()
+            shadowOf(Looper.getMainLooper()).idle()
         }
     }
 

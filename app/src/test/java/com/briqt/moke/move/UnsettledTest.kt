@@ -1,5 +1,6 @@
 package com.briqt.moke.move
 
+import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import com.briqt.moke.MainActivity
 import com.briqt.moke.MokeApplication
@@ -34,7 +35,11 @@ class UnsettledTest {
         val main = Robolectric.buildActivity(MainActivity::class.java).create().get()
         assertTrue(main.isFinishing)
         assertEquals(UnsettledActivity::class.java.name, shadowOf(main).nextStartedActivity.component!!.className)
-        Robolectric.buildActivity(UnsettledActivity::class.java).setup().pause().stop().destroy()
+        try {
+            Robolectric.buildActivity(UnsettledActivity::class.java).setup().pause().stop().destroy()
+        } finally {
+            shadowOf(Looper.getMainLooper()).idle()
+        }
         assertTrue("it waits for the next start", File(incoming, "READY").isFile)
         assertTrue(font.delete())
         Delivery(app.dataDir).settle({ true }, { true })

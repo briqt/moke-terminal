@@ -288,6 +288,7 @@ class TerminalHintsTest {
             session.dispose()
             controller.view = null
             window.pause().stop().destroy()
+            shadowOf(Looper.getMainLooper()).idle()
         }
     }
 }

@@ -61,6 +61,7 @@ class RestraintNoteTest {
             check(all(root.semanticsOwner.rootSemanticsNode))
         } finally {
             window.pause().stop().destroy()
+            shadowOf(Looper.getMainLooper()).idle()
         }
     }
 

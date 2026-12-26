@@ -48,6 +48,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -64,6 +65,8 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [36], application = Application::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class TerminalEntityMenuTest {
+    @After fun drainMain() = Shadows.shadowOf(Looper.getMainLooper()).idle()
+
     private val stamp = SelectionStamp("s", 1, false, 0, 1, 0, 1)
     private val span = listOf(GridSpan(0, 0, 10))
     private val linkActions = listOf(TextAction.OPEN, TextAction.COPY_LINK)

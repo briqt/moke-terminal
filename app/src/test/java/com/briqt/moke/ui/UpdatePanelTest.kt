@@ -61,6 +61,7 @@ class UpdatePanelTest {
             return shown
         } finally {
             window.pause().stop().destroy()
+            shadowOf(Looper.getMainLooper()).idle()
         }
     }
 
