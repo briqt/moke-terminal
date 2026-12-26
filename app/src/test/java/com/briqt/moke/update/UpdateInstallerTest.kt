@@ -329,6 +329,7 @@ class UpdateInstallerTest {
             own.download()
             assertTrue(own.awaitState<UpdateInstaller.State.Ready>().replacesThisApp)
             own.cancel()
+            awaitQueued(own)
 
             val other = installer({ server.url }, apk = { own().copy(packageName = TERMINAL_PACKAGE) }, busy = true)
             other.download()
