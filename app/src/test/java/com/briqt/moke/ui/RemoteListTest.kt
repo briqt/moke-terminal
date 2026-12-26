@@ -339,19 +339,18 @@ class RemoteListTest {
 
     @Test(timeout = 90_000)
     fun theTitleMakesANewOneAlsoWhenNoneIsLeftToOpen() = onPage {
-        ServerWithSessions.names = listOf("api")
-        val ts = open(host, "api")
+        ServerWithSessions.names = listOf("web")
+        val ts = open(host, "web")
         toSession(ts)
         switcher()
         tap(text(R.string.tmux_new))
         // Cancelled, it is back at the panel.
         tap(text(R.string.action_cancel))
         tap(text(R.string.tmux_new))
-        type("docs")
         tap(text(R.string.tmux_create_open))
         val new = opened(listOf(ts))
         inFront(new)
-        assertEquals(listOf("docs"), ServerWithSessions.asked)
+        assertEquals(listOf("web-2"), ServerWithSessions.asked)
         until { !shows(text(R.string.nav_connections)) && !shows(text(R.string.tmux_create_open)) }
     }
 

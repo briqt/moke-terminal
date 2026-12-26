@@ -13,5 +13,8 @@ class TmuxTest {
         assertEquals("小说写作", Tmux.defaultSessionName("小说写作"))
         assertEquals("moke-terminal", Tmux.defaultSessionName("   "))
         assertEquals("moke-terminal", Tmux.defaultSessionName("..."))
+        assertEquals("web-3", Tmux.defaultSessionName("web", listOf("web", "web-2")))
+        val long = "a".repeat(40)
+        assertEquals("a".repeat(30) + "-2", Tmux.defaultSessionName(long, listOf("a".repeat(32))))
     }
 }

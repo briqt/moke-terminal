@@ -58,10 +58,13 @@ object Tmux {
      * 由连接名派生默认会话名（选择器预填）。tmux 的会话名不允许含 `:`（目标语法分隔符）与 `.`，
      * 空白也会给 `-t` 带来歧义，统一折叠成 `-`；全部不可用时回落 `moke-terminal`。
      */
-    fun defaultSessionName(label: String): String =
-        label.trim()
+    fun defaultSessionName(label: String, taken: Collection<String> = emptyList()): String {
+        val base = label.trim()
             .replace(Regex("""[^\p{L}\p{N}_-]+"""), "-")
             .trim('-')
             .take(32)
             .ifBlank { "moke-terminal" }
+        // One that is in use gets a number, within the same length.
+        return if (base !in taken) base else generateSequence(2) { it + 1 }.map { base.take(31 - "$it".length) + "-$it" }.first { it !in taken }
+    }
 }

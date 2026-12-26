@@ -98,6 +98,7 @@ import com.briqt.moke.data.KeyboardMode
 import com.briqt.moke.data.SortBy
 import com.briqt.moke.terminal.SessionMark
 import com.briqt.moke.terminal.TermSession
+import com.briqt.moke.terminal.Tmux
 import com.briqt.moke.terminal.TmuxSelection
 import com.briqt.moke.ui.theme.MokeDimens
 import com.briqt.moke.ui.theme.MokeIcons
@@ -845,7 +846,7 @@ internal fun ColumnScope.SessionSwitcher(app: AppPages, held: MutableState<Boole
         TmuxVisibility(ts, panel = true)
         SideEffect { held.value = state.busy }
         TmuxNameDialog(
-            initial = "",
+            initial = Tmux.defaultSessionName(ts.host.displayName, state.sessions.map { it.name }),
             state = state,
             onDismiss = { creating = null },
             onSubmit = { name -> app.requestSession("session:${ts.id}", page) { vm.tmuxNew(ts, name) } },
