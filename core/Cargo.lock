@@ -1388,6 +1388,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "moke-desktop"
+version = "0.1.0"
+dependencies = [
+ "moke-domain",
+ "moke-kernel",
+ "moke-pty",
+ "moke-ssh",
+ "moke-vt",
+ "tokio",
+]
+
+[[package]]
 name = "moke-domain"
 version = "0.1.0"
 dependencies = [
@@ -1444,6 +1456,14 @@ dependencies = [
  "ocb3",
  "prost",
  "zeroize",
+]
+
+[[package]]
+name = "moke-pty"
+version = "0.1.0"
+dependencies = [
+ "tokio",
+ "windows-sys",
 ]
 
 [[package]]

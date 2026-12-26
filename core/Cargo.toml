@@ -6,10 +6,12 @@ members = [
     "crates/moke-domain",
     "crates/moke-kernel",
     "crates/moke-mosh",
+    "crates/moke-pty",
     "crates/moke-ssh",
     "crates/moke-sync",
     "crates/moke-telnet",
     "crates/moke-text",
+    "crates/moke-desktop",
     "crates/moke-ffi",
     "crates/moke-bindgen",
 ]

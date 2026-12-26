@@ -1,0 +1,16 @@
+[package]
+name = "moke-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+moke-kernel = { path = "../moke-kernel", features = ["vt"] }
+moke-pty = { path = "../moke-pty" }
+moke-ssh.workspace = true
+tokio = { workspace = true, features = ["sync"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+moke-domain.workspace = true
+moke-vt = { path = "../moke-vt" }
