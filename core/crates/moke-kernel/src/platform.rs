@@ -531,6 +531,7 @@ impl Platform {
                     self.root,
                     request,
                     Some((self.target.clone(), self.epoch.0)),
+                    None,
                     admitted,
                 )
                 .await
@@ -539,7 +540,15 @@ impl Platform {
                     _ => SshError::Cancelled,
                 })?
         } else {
-            self.port.ask_noting(self.root, request, admitted).await?
+            // An interactive terminal may wait for a person to enter a
+            // credential; background dials keep the 30-second limit.
+            let timeout = match request {
+                HostRequest::Authenticate { .. } if self.asks() => self.port.interactive_credential_timeout,
+                _ => None,
+            };
+            self.port
+                .ask_noting_with_timeout(self.root, request, timeout, admitted)
+                .await?
         };
         if let HostAnswer::Failure { message, code } = answer {
             self.notices

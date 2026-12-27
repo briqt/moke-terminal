@@ -30,6 +30,7 @@ pub(crate) enum Unanswered {
 #[derive(Clone)]
 pub struct Port {
     pub(crate) handle: Handle,
+    pub(crate) interactive_credential_timeout: Option<Duration>,
     #[cfg(feature = "vt")]
     pub(crate) effects: Arc<tokio::sync::Semaphore>,
     #[cfg(feature = "vt")]
@@ -87,6 +88,7 @@ impl Port {
         });
         Self {
             handle: handle.clone(),
+            interactive_credential_timeout: None,
             #[cfg(feature = "vt")]
             effects: Arc::new(tokio::sync::Semaphore::new(256 << 10)),
             #[cfg(feature = "vt")]
@@ -110,6 +112,13 @@ impl Port {
     pub fn set_default_control(&self, value:String) -> bool {
         self.default_control.get_or_init(|| value.clone()) == &value
     }
+    /// Override the credential deadline for visible sessions opened through
+    /// this port. Other callers keep the normal authentication deadline.
+    pub fn with_interactive_credential_timeout(mut self, timeout: Duration) -> Self {
+        self.interactive_credential_timeout = Some(timeout);
+        self
+    }
+
     pub fn instance(&self) -> u64 {
         self.id
     }
@@ -195,10 +204,20 @@ impl Port {
         request: HostRequest,
         admitted: impl FnOnce(OperationId),
     ) -> Result<(HostAnswer, Child), moke_ssh::SshError> {
+        self.ask_noting_with_timeout(root, request, None, admitted)
+            .await
+    }
+    pub(crate) async fn ask_noting_with_timeout(
+        &self,
+        root: OperationId,
+        request: HostRequest,
+        timeout: Option<Duration>,
+        admitted: impl FnOnce(OperationId),
+    ) -> Result<(HostAnswer, Child), moke_ssh::SshError> {
         use moke_ssh::SshError;
         let route = matches!(request, HostRequest::Route { .. });
         let (answer, owner) = self
-            .ask_with_proof(root, request, None, admitted)
+            .ask_with_proof(root, request, None, timeout, admitted)
             .await
             .map_err(|e| match e {
                 Unanswered::Refused if route => SshError::Dial { code: "BUSY".into() },
@@ -216,17 +235,19 @@ impl Port {
         root: OperationId,
         request: HostRequest,
     ) -> Result<(HostAnswer, Child), Unanswered> {
-        self.ask_with_proof(root, request, None, |_| {}).await
+        self.ask_with_proof(root, request, None, None, |_| {}).await
     }
     pub(crate) async fn ask_with_proof(
         &self,
         root: OperationId,
         request: HostRequest,
         target: Option<(Arc<moke_domain::EffectiveTarget>, u64)>,
+        timeout: Option<Duration>,
         admitted: impl FnOnce(OperationId),
     ) -> Result<(HostAnswer, Child), Unanswered> {
         let (sink, rx) = oneshot::channel();
         let port = self.clone();
+        let deadline = timeout.unwrap_or_else(|| request.timeout());
         let proof = match (&request, target) {
             (
                 HostRequest::Verify {
@@ -238,19 +259,20 @@ impl Port {
                 epoch,
                 jump: *jump,
                 fingerprint: fingerprint.clone(),
-                deadline: request.timeout(),
+                deadline,
             }),
             _ => None,
         };
         let owner = self
             .dispatch(move |l, now| {
-                let op = l.request(
+                let op = l.request_with_timeout(
                     root,
                     Pending {
                         request,
                         sink: Some(sink),
                         settle: None,
                     },
+                    deadline,
                     now,
                 )?;
                 if let Some(mut proof) = proof {
@@ -760,5 +782,68 @@ mod bridge_tests {
             .unwrap(),
             Admission::Accepted
         );
+    }
+
+    #[cfg(feature = "vt")]
+    #[tokio::test(start_paused = true)]
+    async fn only_visible_sessions_use_the_optional_credential_timeout() {
+        use crate::identity::SessionNetworkEpoch;
+        use crate::platform::{DialApproval, NetworkDial, Platform};
+        use moke_ssh::{Hop, hooks::AsyncHooks};
+        use std::sync::atomic::AtomicBool;
+
+        let port = Port::start(
+            &Handle::current(),
+            15,
+            Arc::new(SystemClock(tokio::time::Instant::now())),
+        );
+        let measure = |port: Port, serial: u64, visible: bool| {
+            let target = Arc::new(crate::session::fake::seed().target);
+            async move {
+                let root = OperationId {
+                    instance: 15,
+                    serial,
+                };
+                let (notices, _rx) = tokio::sync::mpsc::channel(4);
+                let platform = Platform {
+                    port: port.clone(),
+                    root,
+                    target,
+                    epoch: SessionNetworkEpoch(0),
+                    notices,
+                    approval: DialApproval::new(&port),
+                    dial: NetworkDial::session(&port, root, root),
+                    seen: Arc::new(AtomicBool::new(visible)),
+                };
+                let task = tokio::spawn(async move {
+                    platform.credentials(Hop::Target, Box::new(|| false)).await
+                });
+                let id = loop {
+                    let batch = port.next_control().await.unwrap();
+                    assert!(port.ack(15, batch.sequence).await.unwrap());
+                    if let Some(id) = batch.items.iter().find_map(|n| match n {
+                        Notice::Request { id, .. } => Some(*id),
+                        _ => None,
+                    }) {
+                        break id;
+                    }
+                };
+                let (_, deadline_ms) = port.host_request(id).await.unwrap().unwrap();
+                assert_eq!(
+                    port.host_answer(id, HostAnswer::Approval).await.unwrap(),
+                    Decision::Accepted
+                );
+                assert!(task.await.unwrap().is_ok());
+                deadline_ms
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(5), async {
+            assert_eq!(measure(port.clone(), 1, true).await, 30_000);
+            let port = port.with_interactive_credential_timeout(Duration::from_secs(150));
+            assert_eq!(measure(port.clone(), 2, false).await, 30_000);
+            assert_eq!(measure(port, 3, true).await, 150_000);
+        })
+        .await
+        .unwrap();
     }
 }

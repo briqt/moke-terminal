@@ -330,6 +330,17 @@ impl Ledger {
         call: Pending,
         now: Duration,
     ) -> Option<OperationId> {
+        let timeout = call.request.timeout();
+        self.request_with_timeout(root, call, timeout, now)
+    }
+
+    pub(crate) fn request_with_timeout(
+        &mut self,
+        root: OperationId,
+        call: Pending,
+        timeout: Duration,
+        now: Duration,
+    ) -> Option<OperationId> {
         if root.instance != self.instance || root.serial == 0 || root.serial >= 1 << 63 {
             return None;
         }
@@ -338,13 +349,7 @@ impl Ledger {
             instance: self.instance,
             serial: (1 << 63) | self.generation,
         };
-        if self.insert(
-            op,
-            kind,
-            root.serial,
-            now.saturating_add(call.request.timeout()),
-        ) != Admission::Accepted
-        {
+        if self.insert(op, kind, root.serial, now.saturating_add(timeout)) != Admission::Accepted {
             return None;
         }
         self.entries.get_mut(&op)?.call = Some(call);
