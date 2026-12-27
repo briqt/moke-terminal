@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! ConPTY. A console host sits between the program and the two pipes.
+mod directory;
 mod environment;
 use super::{Control, Program, Size};
 pub use environment::user_environment;
@@ -677,6 +678,59 @@ mod tests {
         })
         .await
         .unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn child_uses_fresh_path_and_accepts_interrupt() {
+        // Exercise the process-wide handler only inside this test's child.
+        const MARK: &str = "MOKE_TEST_INHERITED_EVENT";
+        if std::env::var_os(MARK).is_none() {
+            let result = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "windows::tests::child_uses_fresh_path_and_accepts_interrupt",
+                    "--nocapture",
+                ])
+                .env(MARK, "1")
+                .env("PATH", "MOKE_PARENT_PATH")
+                .output()
+                .unwrap();
+            assert!(
+                result.status.success(),
+                "{}",
+                String::from_utf8_lossy(&result.stderr)
+            );
+            return;
+        }
+        // SAFETY: only changes Ctrl+C handling of this isolated test host.
+        assert_ne!(unsafe { SetConsoleCtrlHandler(None, 1) }, 0);
+        let path = user_environment()("PATH").unwrap();
+        assert_ne!(path, OsStr::new("MOKE_PARENT_PATH"));
+        let address = std::net::Ipv4Addr::LOCALHOST.to_string();
+        let program = Program {
+            program: system("ping.exe"),
+            args: ["-n", "45", address.as_str()].map(Into::into).into(),
+            directory: Some(std::env::temp_dir()),
+            ..Default::default()
+        };
+        let (control, mut output, mut input) = spawn(&program, SIZE).unwrap();
+        let check = async {
+            let mut bytes = Vec::new();
+            while !String::from_utf8_lossy(&bytes).contains(&address) {
+                bytes.extend(output.read().await.unwrap().expect("ping did not start"));
+                if bytes.windows(3).any(|w| w == b"\x1b[c") {
+                    input.write(b"\x1b[?64;1;2;6;9;15;18;21;22c").await.unwrap();
+                    bytes.clear();
+                }
+            }
+            input.write(b"\x03").await.unwrap();
+            control.exited().await;
+            control.finish();
+            text(&mut output).await;
+        };
+        tokio::time::timeout(Duration::from_secs(12), check)
+            .await
+            .unwrap();
     }
 
     #[test]
