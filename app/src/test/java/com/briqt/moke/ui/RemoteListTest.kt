@@ -26,6 +26,7 @@ import com.briqt.moke.localized
 import com.briqt.moke.terminal.KernelTmuxBackend
 import com.briqt.moke.terminal.TerminalAlerts
 import com.briqt.moke.terminal.TermSession
+import com.briqt.moke.terminal.selectionFor
 import com.briqt.moke.terminal.TmuxIntent
 import com.briqt.moke.terminal.TmuxPresence
 import com.briqt.moke.terminal.attachedFrame
@@ -190,6 +191,36 @@ class RemoteListTest {
     }
 
     @Test(timeout = 90_000)
+    fun leavingDoesNotAnswerOrCancelTheChoice() = onPage {
+        tap(text(R.string.nav_connections))
+        tap(host.label)
+        val probe = opened(emptyList())
+        inFront(probe)
+        back()
+        see(text(R.string.add_host))
+        tap(host.label)
+        inFront(probe)
+        assertEquals(listOf(probe), sessions)
+        connect(probe, null)
+        see(text(R.string.tmux_select_session))
+        back()
+        see(text(R.string.add_host))
+        tap(host.label)
+        see(text(R.string.tmux_select_session))
+        val gate = CompletableDeferred<Unit>().also { ServerWithSessions.gate = it }
+        try {
+            tap("agent")
+            until { app.sessions.openings[probe.scopeKey]?.staged != null }
+            back()
+            until { TerminalAlerts.visibleSessionId == null }
+        } finally { gate.complete(Unit) }
+        val replacement = opened(listOf(probe))
+        assertEquals(probe.id, replacement.id)
+        assertEquals(listOf(replacement), sessions)
+        assertNull(TerminalAlerts.visibleSessionId)
+    }
+
+    @Test(timeout = 90_000)
     fun manualDetachReturnsTheRowToItsShell() = onPage {
         val shell = open(host, "agent")
         until { shell.destination.value is Destination.Remote }
@@ -205,6 +236,32 @@ class RemoteListTest {
         val fresh = opened(listOf(shell))
         inFront(fresh)
         assertEquals(listOf(shell, fresh), sessions)
+    }
+
+    @Test(timeout = 90_000)
+    fun aChoiceFromAnotherRowAnswersAnAttachedLogin() = onPage {
+        val other = open(host, "api")
+        val pending = app.sessions.open(host.summary(), networkEpoch = 0, observeTmux = true, undecided = true)
+        connect(pending, "agent")
+        val state = other.tmuxState.value
+        val selected = checkNotNull(state.selectionFor(state.sessions.first { it.name == "agent" }))
+        assertEquals(pending.id, meanwhile { vm.openTmuxSession(other, selected) })
+        assertFalse(pending.undecided)
+        assertEquals(listOf(other, pending), sessions)
+    }
+
+    @Test(timeout = 90_000)
+    fun theCurrentLoginMergesWithAnExistingRow() = onPage {
+        val active = open(host, "agent")
+        tap(text(R.string.nav_connections))
+        tap(host.label)
+        val pending = opened(listOf(active))
+        inFront(pending)
+        connect(pending, "agent")
+        see(text(R.string.tmux_current))
+        tap("agent")
+        until { sessions == listOf(active) }
+        inFront(active)
     }
 
     // What stays as it was.
@@ -282,7 +339,7 @@ class RemoteListTest {
         assertTrue(ts.connectionId != again.connectionId)
         assertEquals(TmuxIntent.Open(binding), again.tmuxIntent)
         connect(again, "agent")
-        assertNull(vm.tmuxSheet.value)
+        assertFalse(again.undecided)
         assertFalse(shows(text(R.string.tmux_select_session)))
         assertEquals(listOf(again), sessions)
     }

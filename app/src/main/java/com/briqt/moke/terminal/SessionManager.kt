@@ -393,6 +393,7 @@ class SessionManager internal constructor(
             customPrefix = prefix, keepAliveEligible = keepAliveEligible, fileBinding = fileBinding(),
         )
         created = ts
+        transport.awaitingChoice = { ts.undecided }
         if (inPlaceOf != null) {
             ts.setTitleOverrides(inPlaceOf.customPrefix.value, inPlaceOf.customTitle.value)
             ts.draft.value = inPlaceOf.draft.value
@@ -453,6 +454,7 @@ class SessionManager internal constructor(
         if (current != binding) return false
         val choice = current?.let { Destination.Remote(it.listKey()) } ?: Destination.Shell
         if (!ts.destination.compareAndSet(Destination.Undecided, choice)) return false
+        if (current == null) ts.transport.control(ScreenCommand.LOGIN) { it.chooseShell() }
         ts.lastTitle = null
         refreshDisplayTitles()
         scope.launch { for (port in PortForwards.parsePorts(ts.host.forwardPorts).ports) ts.forwards?.start(port) }

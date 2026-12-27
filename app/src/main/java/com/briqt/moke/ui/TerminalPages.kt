@@ -18,6 +18,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -25,9 +26,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.briqt.moke.R
 import com.briqt.moke.net.RecoveryKind
 import com.briqt.moke.terminal.TermSession
@@ -35,47 +33,15 @@ import com.briqt.moke.terminal.TerminalAlerts
 import com.briqt.moke.terminal.Tmux
 import com.briqt.moke.terminal.TmuxSelection
 
-/** What tmux is asked for belongs to one visit of a session, whether its terminal shows or a document in its place. */
-@Composable
-internal fun SessionVisit(app: AppPages, ts: TermSession, visit: Any) {
-    val vm = app.vm
-    val owner = LocalLifecycleOwner.current
-    DisposableEffect(ts, visit, owner) {
-        vm.enterTmuxVisit(ts, visit)
-        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_STOP) vm.backgroundTmuxVisit(ts, visit) }
-        owner.lifecycle.addObserver(observer)
-        if (!owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) vm.backgroundTmuxVisit(ts, visit)
-        onDispose {
-            owner.lifecycle.removeObserver(observer)
-            vm.leaveTmuxVisit(ts, visit)
-        }
-    }
-}
-
-/** The request for this visit, once the connection can answer it and nothing more urgent is asked. */
-@Composable
-private fun tmuxRequest(app: AppPages, ts: TermSession, visit: Any): TmuxSheetRequest? {
-    val vm = app.vm
-    val request by vm.tmuxSheet.collectAsState()
-    val dataReady by ts.dataReady.collectAsState()
-    val alive by ts.alive.collectAsState()
-    val connectFailed by ts.connectFailed.collectAsState()
-    val hostKey by vm.hostKeyRequest.collectAsState()
-    val hostKeyChange by vm.hostKeyChange.collectAsState()
-    val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
-    return request?.takeIf {
-        it.visibleFor(ts.scopeKey, visit, dataReady, alive, lifecycle.isAtLeast(Lifecycle.State.STARTED)) && !connectFailed &&
-            (it.presented || (hostKey == null && hostKeyChange == null))
-    }
-}
-
 /** The terminal of [ts], with everything it can lead to. Unless it [stays], another page is about to take its place. */
 @Composable
 internal fun TerminalPage(app: AppPages, page: Screen.Terminal, ts: TermSession, arrangement: PaneLayout, stays: Boolean, pickAttachments: (TermSession, Boolean) -> Unit, onBack: () -> Unit) {
     val vm = app.vm
     val nav = app.nav
     val context = LocalContext.current
-    val request = tmuxRequest(app, ts, page.visit)
+    val choosing = ts.destination.collectAsState().value == com.briqt.moke.core.uniffi.Destination.Undecided &&
+        ts.alive.collectAsState().value && ts.dataReady.collectAsState().value &&
+        !ts.connectFailed.collectAsState().value && !ts.transport.asking.collectAsState().value
     // Nothing asks for the user from the session they are looking at.
     DisposableEffect(page.sessionId, stays) {
         if (stays) {
@@ -151,7 +117,8 @@ internal fun TerminalPage(app: AppPages, page: Screen.Terminal, ts: TermSession,
         panes = nav.room.panes,
         panelOpen = arrangement.side == Place.BESIDE,
         panelDocks = nav.room.side,
-        covered = request != null || app.sheet != null || arrangement.side == Place.OVER || arrangement.list == Place.OVER,
+        choice = if (choosing) ({ ChooseSession(app, page, ts) }) else null,
+        covered = choosing || app.sheet != null || arrangement.side == Place.OVER || arrangement.list == Place.OVER,
         onSwitchSession = if (nav.room.panes) null else ({ app.sheet = AppSheet.Sessions }),
         othersWant = sessions.filter { it !== ts }.wantAttention(),
         keyboardAway = app.keyboardAway === page.visit,
@@ -196,30 +163,36 @@ internal fun TerminalPage(app: AppPages, page: Screen.Terminal, ts: TermSession,
         onPickAttachments = { pickAttachments(ts, it) },
         onAlerts = { vm.setTerminalAlerts(it) },
     )
-    if (request != null) TmuxPicker(app, page, ts, request)
 }
 
-/** The choice that is offered right after a host with tmux was opened. */
 @Composable
-private fun TmuxPicker(app: AppPages, page: Screen.Terminal, ts: TermSession, request: TmuxSheetRequest) {
+private fun ChooseSession(app: AppPages, page: Screen.Terminal, ts: TermSession) {
     val vm = app.vm
-    val (state, refresh) = tmuxState(app, ts, request.serial)
+    val (state, refresh) = tmuxState(app, ts, ts)
     TmuxVisibility(ts, panel = true)
-    LaunchedEffect(request.serial) { vm.lookBeside(ts) }
+    LaunchedEffect(ts) { vm.lookBeside(ts) }
     val sessions by vm.sessions.sessions.collectAsState()
     val viewers = remoteViewers(sessions)
     val places = remember(viewers, ts.id) { viewers.places(ts.id, null) }
-    TmuxPickerDialog(
-        state = state,
+    val ended = stringResource(R.string.tmux_remote_ended)
+    TmuxSessionList(
+        title = stringResource(R.string.tmux_select_session),
+        held = remember { mutableStateOf(false) },
+        state = if (ts.missing && state.message == null) state.copy(message = ended) else state,
         place = { row -> places[row] ?: RemotePlace(elsewhere = row.clients) },
         lastOpened = LastOpenedRemote(ts.host.tmuxSessionName, ts.host.tmuxTargetStamp, ts.scopeKey.targetStamp),
         targetLabel = tmuxTarget(ts),
         defaultName = Tmux.defaultSessionName(ts.host.displayName, state.sessions.map { it.name }),
-        onPick = { selection -> app.requestSession("session:${ts.id}", page) { vm.pickTmuxSession(request, selection) } },
-        onNew = { name -> app.requestSession("session:${ts.id}", page) { vm.createPickedTmuxSession(request, name) } },
+        onOpen = { selected -> app.requestSession("session:${ts.id}", page) {
+            vm.sessions.choose(ts, selected, null, ts.id, true, false)
+        } },
+        onOpened = {},
+        onNew = { name -> app.requestSession("session:${ts.id}", page) {
+            vm.sessions.choose(ts, null, name, ts.id, true, false)
+        } },
         onRefresh = refresh,
-        onPlainShell = { vm.sessions.settle(ts, ts.tmuxState.value.currentBinding?.session); vm.dismissTmuxSheet(request) },
-        onPresented = remember(request.serial) { { vm.tmuxSheetPresented(request) } },
+        onPlainShell = { vm.sessions.settle(ts) },
+        plainShellEnabled = com.briqt.moke.terminal.TmuxLaunchPolicy.offersPlainShell(state),
     )
 }
 
@@ -274,8 +247,6 @@ internal fun RemoteSessionList(app: AppPages, ts: TermSession, held: MutableStat
         onOpen = { pick(it, false) },
         onOpened = onDone,
         onNew = { name -> app.requestSession(key, page) { vm.tmuxNew(ts, name) } },
-        // Of what the connection is in, only the session in front is already where the choice leads.
-        onReturnCurrent = onDone.takeIf { front == ts.id },
         management = TmuxManagement(
             takeOver = { pick(it, true) },
             rename = { selection, name -> vm.tmuxRename(ts, selection, name) },

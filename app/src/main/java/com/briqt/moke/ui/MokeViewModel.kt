@@ -97,6 +97,8 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.getAndUpdate
@@ -801,28 +803,6 @@ class MokeViewModel(app: Application) : AndroidViewModel(app) {
     fun reorderSessions(orderedIds: List<String>) = sessions.reorder(orderedIds)
 
     // ---------- tmux：管理动作永远使用来源连接；新连接另行校验最新持久化 Route。 ----------
-    private val sheetEndJobs = mutableMapOf<String, kotlinx.coroutines.Job>()
-    private val tmuxSheets = TmuxSheetController()
-    internal val tmuxSheet: StateFlow<TmuxSheetRequest?> = tmuxSheets.request
-
-    /** A connection finishing in the background consumes, rather than defers, its automatic sheet. */
-    internal fun tmuxSessionOpened(id: String, visit: Any?) {
-        sessions.get(id)?.let {
-            tmuxSheets.opened(it.scopeKey, visit)
-            if (!it.alive.value || it.connectFailed.value) tmuxSheets.dataEnded(it.scopeKey)
-        }
-    }
-
-    internal fun enterTmuxVisit(ts: TermSession, visit: Any) {
-        if (sessions.get(ts.id) === ts) tmuxSheets.enter(ts.scopeKey, visit)
-    }
-
-    internal fun leaveTmuxVisit(ts: TermSession, visit: Any) = tmuxSheets.leave(ts.scopeKey, visit)
-    internal fun backgroundTmuxVisit(ts: TermSession, visit: Any) = tmuxSheets.background(ts.scopeKey, visit)
-    internal fun tmuxSheetPresented(request: TmuxSheetRequest) = tmuxSheets.presented(request)
-
-    internal fun dismissTmuxSheet(request: TmuxSheetRequest) = tmuxSheets.dismiss(request)
-
     fun refreshTmux(ts: TermSession) = viewModelScope.launch { sessions.tmux.refresh(ts) }
 
     /** One look at the other sessions there that were opened for a remote one and not seen in it yet, for a list that comes up. */
@@ -847,13 +827,13 @@ class MokeViewModel(app: Application) : AndroidViewModel(app) {
 
     /** [useSsh]: open this time over SSH because the server has no mosh-server; saved host settings stay as they are. */
     suspend fun reconnectSession(source: TermSession, useSsh: Boolean = false, missing: Boolean = false): String {
-        tmuxSheets.invalidate(source.scopeKey)
         val epoch = sessions.nextTmuxChoice(source.host.id)
         return storeMutex.withLock {
             val saved = sessions.storedRouteOf(source.host.id)
             val route = saved.route
             val ok = route as? Route.Ok
             if (sessions.get(source.id) !== source) return@withLock ""
+            if (missing && (ok == null || !sessions.routeMatches(source, saved))) return@withLock ""
             if (ok != null && !sessions.routeMatches(source, saved)) return@withLock openSessionLocked(ok.host, epoch)
             touchHost(source.host)
             val picker = missing || source.undecided
@@ -875,7 +855,6 @@ class MokeViewModel(app: Application) : AndroidViewModel(app) {
                 it.recovery.value = refused?.networkRecovery()
                 it.setTitleOverrides(source.customPrefix.value, source.customTitle.value)
             }
-            if (picker) tmuxSheets.prepareSelection(session.scopeKey)
             session.id
         }
     }
@@ -910,29 +889,7 @@ class MokeViewModel(app: Application) : AndroidViewModel(app) {
             tmuxIntent = intent,
             rememberEpoch = epoch, observeTmux = picker,
         ).also { it.recovery.value = refused?.networkRecovery() }
-        if (picker) tmuxSheets.prepareSelection(ts.scopeKey)
         return ts.id
-    }
-
-    private fun tmuxSheetSource(request: TmuxSheetRequest): TermSession? =
-        sessions.sessions.value.firstOrNull { it.scopeKey == request.source }?.takeIf { tmuxSheets.owns(request) && it.scopeKey == request.source }
-
-    private fun finishTmuxSheet(request: TmuxSheetRequest, newId: String) {
-        tmuxSheets.finish(request, newId)
-    }
-
-    internal suspend fun pickTmuxSession(request: TmuxSheetRequest, target: TmuxSelection): String? {
-        val source = tmuxSheetSource(request) ?: return null
-        val id = sessions.choose(source, target, null, source.id, true, false) ?: return null
-        finishTmuxSheet(request, id)
-        return id
-    }
-
-    internal suspend fun createPickedTmuxSession(request: TmuxSheetRequest, name: String): String? {
-        val source = tmuxSheetSource(request) ?: return null
-        val id = sessions.choose(source, null, name, source.id, true, false) ?: return null
-        finishTmuxSheet(request, id)
-        return id
     }
 
     suspend fun duplicateSession(id: String): String? = storeMutex.withLock {
@@ -960,8 +917,6 @@ class MokeViewModel(app: Application) : AndroidViewModel(app) {
     private fun routeOf(hostId: String): Route = resolveRouteSummaries(hostId, hostsState.value, networksState.value, keysState.value)
 
     fun closeSession(id: String) {
-        sessions.get(id)?.let { tmuxSheets.invalidate(it.scopeKey) }
-        sheetEndJobs.remove(id)?.cancel()
         sessions.close(id)
     }
 
@@ -1215,16 +1170,16 @@ class MokeViewModel(app: Application) : AndroidViewModel(app) {
         sessions.sessions.onEach { current ->
             val ids = current.map { it.id }.toSet()
             places.value.keys.filter { place -> place.sessionId.let { it != null && it !in ids } }.forEach(::retireFiles)
-            sheetEndJobs.keys.filterNot { it in ids }.forEach { sheetEndJobs.remove(it)?.cancel() }
-            tmuxSheets.retainSources(current.map { it.scopeKey }.toSet())
-            for (ts in current) {
-                sheetEndJobs.getOrPut(ts.id) {
-                    viewModelScope.launch {
-                        combine(ts.alive, ts.connectFailed) { alive, failed -> !alive || failed }.first { it }
-                        tmuxSheets.dataEnded(ts.scopeKey)
-                    }
-                }
-            }
+        }.launchIn(viewModelScope)
+        // A failed attachment can leave a login shell with the old restore target.
+        // Replace it only on confirmed absence, before it has ever been attached.
+        sessions.sessions.flatMapLatest { current ->
+            current.filter { it.tmuxIntent is TmuxIntent.Open }.map { ts ->
+                ts.tmuxShown.filter { it.restoreMissing && it.lastBinding == null && !it.targetChanged }
+                    .map { ts }
+            }.merge()
+        }.onEach { ts ->
+            if (sessions.get(ts.id) === ts) reconnectSession(ts, missing = true)
         }.launchIn(viewModelScope)
         collectExitDiagnostics()
         checkUpdateSilently()

@@ -206,6 +206,7 @@ fun TerminalScreen(
     panelDocks: Boolean = false,
     /** Whether something lies over the terminal. */
     covered: Boolean = false,
+    choice: (@Composable () -> Unit)? = null,
     /** Offers the other sessions, from the title. */
     onSwitchSession: (() -> Unit)? = null,
     /** Whether one of those wants the user. */
@@ -860,6 +861,7 @@ fun TerminalScreen(
         },
     ) { padding ->
         val horizontalCutout = WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)
+        Box(Modifier.fillMaxSize()) {
         TerminalContentLayout(
             modifier = Modifier
                 .fillMaxSize()
@@ -1160,6 +1162,10 @@ fun TerminalScreen(
                     },
                 )
             }
+        }
+        if (choice != null) Surface(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
+            CenteredItem { choice() }
+        }
         }
     }
 

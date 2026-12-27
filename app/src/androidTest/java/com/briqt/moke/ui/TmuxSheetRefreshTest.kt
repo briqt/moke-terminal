@@ -162,11 +162,13 @@ class TmuxSheetRefreshTest {
                                 if (fixture.visible.value) {
                                     val refreshing by fixture.feedback.refreshing.collectAsState()
                                     DisposableEffect(fixture.feedback) { onDispose { fixture.feedback.dispose() } }
-                                    TmuxSessionSheet(
+                                    TmuxSessionList(
+                                        title = "Sessions",
+                                        held = androidx.compose.runtime.remember { mutableStateOf(false) },
                                         state = fixture.state.value.copy(refreshing = refreshing),
                                         targetLabel = "Component target",
                                         defaultName = "sample",
-                                        onDismiss = { fixture.visible.value = false },
+                                        onBack = { fixture.visible.value = false },
                                         onOpen = { error("This fixture cannot open a remote session") },
                                         onOpened = {},
                                         onNew = { error("This fixture cannot create a remote session") },

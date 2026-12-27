@@ -170,6 +170,7 @@ pub struct Display {
     pub(super) claim: Option<Arc<AttachClaim>>,
     #[cfg(test)]
     pub(super) before_claim: Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>,
+    pub(super) shell_chosen: bool,
     pub(super) established: bool,
     pub(super) presentation: Option<crate::udp::Control>,
     pub(super) mosh: Option<crate::udp::MoshHealth>,
@@ -249,6 +250,7 @@ impl Display {
             claim: None,
             #[cfg(test)]
             before_claim: None,
+            shell_chosen: false,
             established: false,
             presentation: None,
             mosh: None,

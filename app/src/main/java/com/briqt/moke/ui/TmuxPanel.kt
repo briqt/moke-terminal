@@ -23,14 +23,11 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.SheetValue
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -41,7 +38,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.pluralStringResource
@@ -98,46 +94,6 @@ internal data class TmuxManagement(
 private enum class TmuxConfirmAction { TAKE_OVER, DETACH, END }
 private data class TmuxConfirmation(val action: TmuxConfirmAction, val target: TmuxRowTarget)
 
-/** The choice of a session in a sheet of its own. */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-internal fun TmuxSessionSheet(
-    state: TmuxUiState,
-    targetLabel: String,
-    defaultName: String,
-    onDismiss: () -> Unit,
-    onOpen: suspend (TmuxSelection) -> Boolean,
-    onOpened: () -> Unit,
-    onNew: suspend (String) -> Boolean,
-    onRefresh: (() -> Unit)? = null,
-    onReturnCurrent: (() -> Unit)? = null,
-    onPlainShell: (() -> Unit)? = null,
-    plainShellEnabled: Boolean = true,
-    onPresented: (() -> Unit)? = null,
-    place: (TmuxSession) -> RemotePlace = { RemotePlace() },
-    lastOpened: LastOpenedRemote? = null,
-) {
-    // confirmValueChange 是面板状态的记忆键：lambda 只能读 State，不能捕获会变的普通值——
-    // 否则一点行就换成新 lambda、新建一个隐藏态的面板状态，面板先缩下去再滑上来。
-    val held = remember { mutableStateOf(false) }
-    val sheetState = rememberModalBottomSheetState(
-        skipPartiallyExpanded = true,
-        confirmValueChange = { value -> value != SheetValue.Hidden || !held.value },
-    )
-    LaunchedEffect(sheetState, onPresented) {
-        val report = onPresented ?: return@LaunchedEffect
-        reportTmuxSheetPresented(snapshotFlow { sheetState.isVisible }, report)
-    }
-    MokeSheet(onDismissRequest = { if (!held.value) onDismiss() }, sheetState = sheetState) {
-        TmuxSessionList(
-            state, stringResource(R.string.tmux_select_session), targetLabel, defaultName, held,
-            onOpen = onOpen, onOpened = onOpened, onNew = onNew, onRefresh = onRefresh,
-            onReturnCurrent = onReturnCurrent, onPlainShell = onPlainShell, plainShellEnabled = plainShellEnabled, place = place,
-            lastOpened = lastOpened,
-        )
-    }
-}
-
 /** The list in either sheet: rows, safety gates and the create-and-open editor are the same.
  * [state]'s refreshing flag is projected by the caller to this sheet's explicit request only.
  */
@@ -154,7 +110,6 @@ internal fun TmuxSessionList(
     onOpened: () -> Unit,
     onNew: suspend (String) -> Boolean,
     onRefresh: (() -> Unit)? = null,
-    onReturnCurrent: (() -> Unit)? = null,
     onPlainShell: (() -> Unit)? = null,
     /** Its row is there either way, so that what is above it does not move under the finger. */
     plainShellEnabled: Boolean = true,
@@ -242,8 +197,7 @@ internal fun TmuxSessionList(
                         val rowKey = row.key
                         val selected = state.selectionFor(row)
                         val attached = isCurrentTmuxRow(state, row)
-                        val current = attached && onReturnCurrent != null
-                        val canReturn = current && !state.busy && !opening
+                        val current = attached && (onPlainShell != null || item.place.front)
                         val enabled = !opening && state.canManage && selected != null
                         TmuxSessionRow(
                             session = row,
@@ -252,13 +206,12 @@ internal fun TmuxSessionList(
                             current = current,
                             attached = attached,
                             // For the moment that something is under way the rows look as they did.
-                            enabled = enabled || canReturn || opening || state.busy,
+                            enabled = enabled || opening || state.busy,
                             loading = openingKey == rowKey,
                             showManagement = management != null,
                             managementEnabled = enabled,
                             onOpen = {
-                                if (canReturn) onReturnCurrent?.invoke()
-                                else if (enabled && selected != null) {
+                                if (enabled && selected != null) {
                                     openingKey = rowKey
                                     openFailed = false
                                     scope.launch {
@@ -286,9 +239,7 @@ internal fun TmuxSessionList(
     val targetDescription = stringResource(R.string.tmux_target, targetLabel)
     Column(Modifier.fillMaxWidth()) {
         SheetTitle(title, targetLabel, targetDescription, onBack?.let { back -> { if (!opening && !state.busy) back() } }) { refreshAction() }
-        // The sheet supplies bounded window/IME constraints. Only the list takes remaining space;
-        // it wraps short lists instead of reserving a fixed-height empty region.
-        Column(Modifier.fillMaxWidth().weight(1f, fill = false).padding(horizontal = RowSide)) { list() }
+        Column(Modifier.fillMaxWidth().weight(1f, fill = onPlainShell != null).padding(horizontal = RowSide)) { list() }
         PanelFoot { foot() }
     }
     if (creating) {

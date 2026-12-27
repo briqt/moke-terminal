@@ -63,8 +63,7 @@ internal class AppPages(
 
     /** The sessions that go on at the host of [source]. [over]: opened from the list of sessions, which it leads back to. */
     fun openRemote(source: TermSession, over: Boolean = false) {
-        // The choice that comes up by itself is about the same.
-        if (vm.tmuxSheet.value?.source == source.scopeKey || vm.sessions.get(source.id) !== source || source.connectFailed.value) return
+        if (vm.sessions.get(source.id) !== source || source.connectFailed.value) return
         sheet = AppSheet.Remote(source, over)
     }
 
@@ -104,14 +103,9 @@ internal class AppPages(
             nav.clear()
             if (nav.screen !== source || nav.visit !== visit) return false
             val id = open()?.takeIf { it.isNotBlank() } ?: return false
-            // A completed connection may remain in the background; neither navigation nor its
-            // automatic tmux sheet may replay when the user later visits that connection.
-            val stay = { vm.tmuxSessionOpened(id, null) }
-            if (!currentCoroutineContext().isActive || nav.screen !== source || nav.visit !== visit) stay()
-            else nav.ask(kept = stay) {
-                val target = Screen.Terminal(id)
-                vm.tmuxSessionOpened(id, target.visit.takeIf { lifecycle.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) })
-                show(target)
+            if (currentCoroutineContext().isActive && nav.screen === source && nav.visit === visit &&
+                lifecycle.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                nav.ask { if (nav.visit === visit && vm.sessions.get(id) != null) show(Screen.Terminal(id)) }
             }
             currentCoroutineContext().ensureActive()
             true
