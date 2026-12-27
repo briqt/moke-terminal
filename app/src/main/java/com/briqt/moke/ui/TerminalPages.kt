@@ -176,7 +176,8 @@ internal fun TerminalPage(app: AppPages, page: Screen.Terminal, ts: TermSession,
         onKeyboardMode = { vm.setKeyboardMode(it) },
         onToggleExtraKeys = { vm.setExtraKeysVisible(!extraKeysVisible) },
         onOpenPanel = { panel -> nav.change { open(panel, nav.room) } },
-        onOpenRemote = { app.openRemote(ts) },
+        onOpenRemote = { app.openRemote(it) },
+        sessions = sessions,
         onTmuxRefresh = { vm.refreshTmux(ts) },
         onTmuxNew = { name -> app.requestSession("session:${ts.id}", page) { vm.tmuxNew(ts, name) } },
         onEndTmux = { selection, onlyIfAlone -> vm.tmuxEndCurrent(ts, selection, onlyIfAlone) },
@@ -209,10 +210,10 @@ private fun TmuxPicker(app: AppPages, page: Screen.Terminal, ts: TermSession, re
     LaunchedEffect(request.serial) { vm.lookBeside(ts) }
     val sessions by vm.sessions.sessions.collectAsState()
     val viewers = remoteViewers(sessions)
-    val here = viewers.firstOrNull { it.id == ts.id }
+    val places = remember(viewers, ts.id) { viewers.places(ts.id, null) }
     TmuxPickerDialog(
         state = state,
-        place = { row -> viewers.place(here, row, front = null) },
+        place = { row -> places[row] ?: RemotePlace(elsewhere = row.clients) },
         lastOpened = LastOpenedRemote(ts.host.tmuxSessionName, ts.host.tmuxTargetStamp, ts.scopeKey.targetStamp),
         targetLabel = tmuxTarget(ts),
         defaultName = Tmux.defaultSessionName(ts.host.displayName, state.sessions.map { it.name }),
@@ -254,7 +255,6 @@ internal fun RemoteSessionList(app: AppPages, ts: TermSession, held: MutableStat
     val (state, refresh) = tmuxState(app, ts, ts)
     val sessions by vm.sessions.sessions.collectAsState()
     val viewers = remoteViewers(sessions)
-    val here = viewers.firstOrNull { it.id == ts.id }
     val page = nav.screen
     // A document in the place of its terminal is not where a choice of that session leads.
     val front = (page as? Screen.Terminal)?.sessionId
@@ -263,6 +263,7 @@ internal fun RemoteSessionList(app: AppPages, ts: TermSession, held: MutableStat
         app.requestSession(key, page) { vm.openTmuxSession(ts, selection, detachOthers = alone) }
     }
     val reveal: (Boolean) -> Boolean = { done -> done.also { if (shouldRevealTerminalAfterTmuxAction(it, ts.tmuxState.value)) onDone() } }
+    val places = remember(viewers, ts.id, front) { viewers.places(ts.id, front) }
     TmuxSessionList(
         state = state,
         title = stringResource(R.string.tmux_title, ts.host.displayName),
@@ -270,7 +271,7 @@ internal fun RemoteSessionList(app: AppPages, ts: TermSession, held: MutableStat
         defaultName = Tmux.defaultSessionName(ts.host.displayName, state.sessions.map { it.name }),
         held = held,
         onBack = onBack,
-        place = { row -> viewers.place(here, row, front) },
+        place = { row -> places[row] ?: RemotePlace(elsewhere = row.clients) },
         onRefresh = refresh,
         onOpen = { pick(it, false) },
         onOpened = onDone,

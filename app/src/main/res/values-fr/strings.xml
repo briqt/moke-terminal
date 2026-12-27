@@ -48,6 +48,9 @@
         <item quantity="many">%1$d autres sessions distantes</item>
         <item quantity="other">%1$d autres sessions distantes</item>
     </plurals>
+    <string name="tmux_others_on">Autres sessions distantes sur %1$s</string>
+    <string name="tmux_no_others">Aucune autre session distante</string>
+    <string name="tmux_offline">Hors ligne. Reconnectez-vous</string>
     <string name="tmux_empty">Aucune session distante</string>
     <string name="tmux_name_hint">Nom de la session distante</string>
     <string name="tmux_refresh">Actualiser les sessions distantes</string>
@@ -55,7 +58,7 @@
     <string name="tmux_checking">Vérification de tmux…</string>
     <string name="tmux_not_installed">tmux n’est pas installé sur l’hôte distant.</string>
     <string name="tmux_outdated">La version de tmux sur l’hôte distant est trop ancienne. Mettez-la à jour vers la 2.6 ou une version ultérieure.</string>
-    <string name="tmux_control_unavailable">Impossible de vérifier tmux sur l’hôte distant. Actualisez pour réessayer.</string>
+    <string name="tmux_control_unavailable">Impossible de vérifier tmux</string>
     <string name="tmux_invalid_response">tmux sur l’hôte distant a renvoyé une réponse inattendue.</string>
     <string name="tmux_action_failed">Échec de l’action tmux.</string>
     <string name="tmux_target">Cible : %1$s</string>

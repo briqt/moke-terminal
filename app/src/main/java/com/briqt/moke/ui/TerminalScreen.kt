@@ -212,7 +212,8 @@ fun TerminalScreen(
     othersWant: Boolean = false,
     onOpenPanel: (SidePanel) -> Unit,
     /** Shows what goes on at the host, whether it is open here or not. */
-    onOpenRemote: () -> Unit,
+    onOpenRemote: (TermSession) -> Unit,
+    sessions: List<TermSession> = listOf(ts),
     /** Whether the keyboard was put away for something else and comes back after it. */
     keyboardAway: Boolean = false,
     onKeyboardAway: (Boolean) -> Unit = {},
@@ -258,7 +259,6 @@ fun TerminalScreen(
     val tmuxShown = ts.tmuxShown.collectAsState()
     val observeCurrent = observesCurrentTmux(ts.usesMosh, ts.host.persistence == SessionPersistence.TMUX, ts.tmuxIntent)
     val endNotice = remember(ts) { derivedStateOf { terminalEndNotice(tmuxShown.value, alive, connectFailed, disconnected) } }.value
-    val withTmux by remember(ts) { derivedStateOf { usesTmux(ts.host.persistence, tmuxShown.value) } }
     val tmuxRoute = if (ts.jumpHost != null) {
         stringResource(R.string.tmux_via_jump, ts.jumpHost.displayName)
     } else {
@@ -818,7 +818,16 @@ fun TerminalScreen(
                     onSwitch = onSwitchSession?.let { switch -> { putKeyboardAway(); switch() } },
                     othersWant = othersWant,
                     onOpenPanel = openPanel,
-                    onOpenRemote = onOpenRemote.takeIf { offersRemoteSessions(withTmux, alive, dataReady, ts.host.isTelnet) },
+                    remoteItem = { close ->
+                        rememberRemotes(sessions, ts.id).singleOrNull()?.let { remote ->
+                            MenuItem(
+                                text = { Text(stringResource(R.string.tmux_open)) },
+                                leadingIcon = { Icon(MokeIcons.Dashboard, contentDescription = null, modifier = Modifier.size(20.dp)) },
+                                enabled = remote.source != null,
+                                onClick = { close(); sessions.firstOrNull { it.id == remote.source?.id }?.let(onOpenRemote) },
+                            )
+                        }
+                    },
                     onPaste = { expectedUpload, token ->
                         if (alive && !connectFailed && !nonSelectionInputBlocked &&
                             controller.view === view && view.currentSession === ts.session
@@ -1087,7 +1096,7 @@ fun TerminalScreen(
                     onClose = { requestClose() },
                     onEditHost = onEditHost,
                     onEditHostKeepingSession = onEditHostKeepingSession,
-                    onOpenTmux = onOpenRemote,
+                    onOpenTmux = { onOpenRemote(ts) },
                     onNewTmux = { showNewTmux = true },
                     onRecover = onRecover,
                     onAllowBackground = { BackgroundKeepalive.requestIgnoreBatteryOptimizations(context) },
@@ -1501,7 +1510,7 @@ private fun TerminalTopBar(
     onSwitch: (() -> Unit)?,
     othersWant: Boolean,
     onOpenPanel: (SidePanel) -> Unit,
-    onOpenRemote: (() -> Unit)?,
+    remoteItem: @Composable (close: () -> Unit) -> Unit,
     onPaste: (Boolean, TerminalController.PasteConsentToken?) -> Unit,
     onOpenSearch: () -> Unit,
     onUpload: (() -> Unit)?,
@@ -1525,7 +1534,7 @@ private fun TerminalTopBar(
             onOpenSearch = onOpenSearch,
             onUpload = onUpload,
             onOpenForwards = { onOpenPanel(SidePanel.FORWARDS) },
-            onOpenRemote = onOpenRemote,
+            remoteItem = remoteItem,
             onSetTitle = onSetTitle,
             onFontSize = onFontSize,
             onInput = onInput,
@@ -1627,7 +1636,7 @@ internal fun TerminalTopBarOverflowMenu(
     onOpenSearch: () -> Unit = {},
     onUpload: (() -> Unit)? = null,
     onOpenForwards: () -> Unit = {},
-    onOpenRemote: (() -> Unit)? = null,
+    remoteItem: @Composable (close: () -> Unit) -> Unit = {},
     onSetTitle: () -> Unit = {},
     onFontSize: (Float) -> Unit = {},
     onInput: () -> Unit = {},
@@ -1771,11 +1780,7 @@ internal fun TerminalTopBarOverflowMenu(
                 leadingIcon = { Icon(MokeIcons.Edit, contentDescription = null, modifier = Modifier.size(20.dp)) },
                 onClick = { closeMenu(); onSetTitle() },
             )
-            if (onOpenRemote != null) MenuItem(
-                text = { Text(stringResource(R.string.tmux_open)) },
-                leadingIcon = { Icon(MokeIcons.Dashboard, contentDescription = null, modifier = Modifier.size(20.dp)) },
-                onClick = { closeMenu(); onOpenRemote() },
-            )
+            remoteItem(::closeMenu)
             MenuLine()
             // 字号步进（点 ± 不关闭菜单，便于连续调整；带 20dp 前置图标与下方菜单项像素级左对齐）。
             Row(

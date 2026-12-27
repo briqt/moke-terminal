@@ -42,6 +42,9 @@
     <plurals name="tmux_more">
         <item quantity="other">ほかに %1$d 件のリモートセッション</item>
     </plurals>
+    <string name="tmux_others_on">%1$s の他のリモートセッション</string>
+    <string name="tmux_no_others">他のリモートセッションはありません</string>
+    <string name="tmux_offline">未接続です。再接続すると表示されます</string>
     <string name="tmux_empty">リモートセッションがありません</string>
     <string name="tmux_name_hint">リモートセッション名</string>
     <string name="tmux_refresh">リモートセッションを更新</string>
@@ -49,7 +52,7 @@
     <string name="tmux_checking">tmux を確認中…</string>
     <string name="tmux_not_installed">リモートホストに tmux がインストールされていません。</string>
     <string name="tmux_outdated">リモートホストの tmux のバージョンが古すぎます。2.6 以降に更新してください。</string>
-    <string name="tmux_control_unavailable">リモートホストの tmux を確認できませんでした。更新して再試行してください。</string>
+    <string name="tmux_control_unavailable">リモートの tmux を確認できません</string>
     <string name="tmux_invalid_response">リモートホストの tmux から予期しない応答が返されました。</string>
     <string name="tmux_action_failed">tmux 操作に失敗しました。</string>
     <string name="tmux_target">接続先: %1$s</string>

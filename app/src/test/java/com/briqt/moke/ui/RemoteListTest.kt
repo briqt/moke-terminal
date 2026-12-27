@@ -69,6 +69,7 @@ internal class ServerWithSessions {
         val asked = mutableListOf<String>()
         /** Holds back what a look finds. */
         @Volatile var looking: CompletableDeferred<Unit>? = null
+        @Volatile var failReads = false
         /** What a program calls itself there. */
         val titles = ConcurrentHashMap<String, String>()
         fun answer(request: String, connection: String): String {
@@ -105,7 +106,7 @@ internal class ServerWithSessions {
         val answering: suspend () -> Unit = {
             looking?.await()
             val claimed = kernel.tmuxClaim(task.id, null) as? TmuxClaim.Claimed
-            kernel.tmuxAnswer(task.id, claimed?.execution, if (claimed == null) TmuxAnswer.Failed else TmuxAnswer.Output(answer(look.plan.requestId, look.step.scope.connectionId)))
+            kernel.tmuxAnswer(task.id, claimed?.execution, if (claimed == null || failReads) TmuxAnswer.Failed else TmuxAnswer.Output(answer(look.plan.requestId, look.step.scope.connectionId)))
         }
         return answering.startCoroutineUninterceptedOrReturn(next)
     }
@@ -127,6 +128,7 @@ class RemoteListTest {
         ServerWithSessions.windows.clear()
         ServerWithSessions.gate = null
         ServerWithSessions.looking = null
+        ServerWithSessions.failReads = false
         ServerWithSessions.titles.clear()
         ServerWithSessions.asked.clear()
         app.maintenance?.join()
@@ -138,7 +140,8 @@ class RemoteListTest {
 
     private inner class Page(activity: ComponentActivity, vm: MokeViewModel) : ShownApplication(activity, vm) {
         fun text(id: Int, vararg args: Any) = app.localized(id, *args)
-        fun more(count: Int) = app.resources.getQuantityString(R.plurals.tmux_more, count, count)
+        val heading get() = text(R.string.tmux_others_on, host.label)
+        fun count(n: Int) = n.toString() in row(heading)
         /** The server let it in, and it is in [name] from the start. */
         suspend fun connect(ts: TermSession, name: String?) {
             if (name != null) ServerWithSessions.inside[ts.id] = name
@@ -268,7 +271,7 @@ class RemoteListTest {
         toSession(ts)
         switcher()
         until { shows("agent") && shows("build") }
-        assertFalse(shows(more(2)))
+        assertTrue(shows(heading))
         tap("agent")
         val opened = opened(listOf(ts))
         inFront(opened)
@@ -276,8 +279,8 @@ class RemoteListTest {
         until { !shows("build") }
         // It is open from now on, while it is still on its way as well.
         toSessions()
-        until { shows(more(1)) }
-        tap(more(1))
+        until { count(1) }
+        tap(heading)
         until { row("agent") == listOf("agent", text(R.string.tmux_opened)) }
     }
 
@@ -293,7 +296,7 @@ class RemoteListTest {
         // The list it got first is older than its terminal, and nobody looks on this page.
         connect(late, null)
         ServerWithSessions.inside[late.id] = "agent"
-        tap(more(2))
+        tap(heading)
         until { row("agent") == listOf("agent", text(R.string.tmux_opened)) }
         tap("agent")
         inFront(late)
@@ -329,7 +332,7 @@ class RemoteListTest {
         connect(astray, null)
         assertEquals(TmuxPresence.Pending, astray.tmuxState.value.presence)
         toSessions()
-        tap(more(2))
+        tap(heading)
         until { row("agent") == listOf("agent") }
         tap("agent")
         val again = opened(listOf(ts, astray))
@@ -363,25 +366,27 @@ class RemoteListTest {
         val old = app.sessions.open(telnet.summary(), networkEpoch = 0, observeTmux = true)
         old.dataReady.value = true
         toSessions()
-        until { shows(more(2)) }
+        until { count(2) }
         assertFalse(shows(text(R.string.tmux_new)))
         for (without in listOf(other, old)) {
             toSession(without)
             switcher()
-            until { shows(more(2)) }
+            see(text(R.string.nav_connections))
+            assertFalse(shows(heading))
             assertFalse(shows(text(R.string.tmux_new)))
             tap(without.displayTitle.value)
         }
         toSession(api)
         switcher()
         see(text(R.string.tmux_new))
-        app.settingsStore.setSessionGroupBy(GroupBy.NONE)
-        until { !shows(text(R.string.tmux_new)) }
+        app.settingsStore.setSessionGroupBy(GroupBy.PROJECT)
+        until { vm.sessionGroupBy.value == GroupBy.PROJECT && shows(heading) && shows("build") }
+        assertTrue(open(text(R.string.tmux_new)))
         meanwhile { app.kernelStores.removeHost(telnet.id) }
     }
 
     @Test(timeout = 90_000)
-    fun moreThanThreeTakeOneRowThatLeadsToAllOfThem() = onPage {
+    fun theHeadingLeadsToManagementAndBackWithAnyNumberOfRows() = onPage {
         ServerWithSessions.names = listOf("api", "agent", "build", "docs")
         val ts = open(host, "api")
         toSession(ts)
@@ -389,16 +394,15 @@ class RemoteListTest {
         until { shows("docs") }
         ServerWithSessions.names += "logs"
         look(ts)
-        until { shows(more(4)) }
-        assertFalse(shows("docs"))
-        tap(more(4))
+        until { shows("logs") && shows("docs") }
+        tap(heading)
         until { shows(text(R.string.tmux_title, "web")) }
         until { row("api") == listOf("api", text(R.string.tmux_current)) }
         assertEquals(listOf("docs"), row("docs"))
         // Back is where it was opened from, and the row in front leads to the terminal.
         tap(text(R.string.action_back))
-        until { shows(more(4)) }
-        tap(more(4))
+        until { shows(heading) && shows("logs") }
+        tap(heading)
         tap("api")
         until { !shows("docs") }
         assertEquals(listOf(ts), sessions)
@@ -410,9 +414,9 @@ class RemoteListTest {
         val agent = open(host, "agent")
         val other = open(plain, null)
         toSessions()
-        until { shows(more(1)) }
+        until { count(1) }
         assertFalse(shows("build"))
-        tap(more(1))
+        tap(heading)
         until { shows(text(R.string.tmux_title, "web")) }
         // None of them is in front.
         until { row("api") == listOf("api", text(R.string.tmux_opened)) && row("agent") == listOf("agent", text(R.string.tmux_opened)) }
@@ -423,14 +427,14 @@ class RemoteListTest {
         until { !shows("build") }
 
         toSessions()
-        tap(more(1))
+        tap(heading)
         tap("build")
         val build = opened(listOf(api, agent, other))
         inFront(build)
         assertEquals("build", (build.tmuxIntent as TmuxIntent.Open).target.name)
         connect(build, "build")
         toSessions()
-        until { !shows(more(1)) }
+        until { count(0) }
     }
 
     @Test(timeout = 90_000)
@@ -455,7 +459,7 @@ class RemoteListTest {
     fun theOneThatTellsMayBeOpenedToo() = onPage {
         val api = open(host, "api")
         toSessions()
-        tap(more(2))
+        tap(heading)
         until { row("api") == listOf("api", text(R.string.tmux_opened)) }
         tap("api")
         inFront(api)
@@ -467,12 +471,12 @@ class RemoteListTest {
         val api = open(host, "api")
         val agent = open(host, "agent")
         toSessions()
-        until { shows(more(1)) }
+        until { count(1) }
         lose(api)
         // What it was in goes on without it.
-        until { shows(more(2)) }
+        until { count(2) }
         lose(agent)
-        until { !shows(more(1)) && !shows(more(2)) }
+        until { !shows(heading) }
     }
 
     @Test(timeout = 90_000)
@@ -487,7 +491,8 @@ class RemoteListTest {
         tap(text(R.string.action_cancel))
 
         switcher()
-        until { shows(more(2)) }
+        see(text(R.string.nav_connections))
+        assertFalse(shows(heading))
         tap(api.displayTitle.value)
         inFront(api)
         tap(text(R.string.action_more))
@@ -520,7 +525,7 @@ class RemoteListTest {
         until { shows(text(R.string.files_title)) && shows(text(R.string.panel_forwards)) }
         assertFalse(shows("tmux"))
         // The list of sessions beside the terminal leads there as well.
-        assertTrue(shows(more(2)))
+        assertTrue(shows(heading) && shows("build") && open(text(R.string.tmux_new)))
         tap(text(R.string.action_more))
         tap(text(R.string.tmux_open))
         until { shows(text(R.string.tmux_title, "web")) }
@@ -529,13 +534,100 @@ class RemoteListTest {
     }
 
     @Test(timeout = 90_000)
-    fun aPlainShellListsNothing() = onPage {
+    fun aPlainShellOpensAnotherConnectionFromTheTitle() = onPage {
         val ts = open(host, null)
         toSession(ts)
         switcher()
-        until { shows(text(R.string.nav_connections)) }
-        repeat(10) { until { true } }
-        assertFalse(ServerWithSessions.names.any(::shows))
+        tap("build")
+        val second = opened(listOf(ts))
+        inFront(second)
+        assertEquals(listOf(ts, second), sessions)
+        assertEquals("build", (second.tmuxIntent as TmuxIntent.Open).target.name)
+    }
+
+    @Test(timeout = 90_000)
+    fun aCollapsedHostKeepsItsRemoteSection() = onPage {
+        val api = open(host, "api")
+        open(host, "agent")
+        toSession(api)
+        switcher()
+        see("build")
+        tap(host.label)
+        until { !shows("agent") && shows("build") && shows(heading) }
+        assertTrue(open(text(R.string.tmux_new)))
+    }
+
+    @Test(timeout = 90_000)
+    fun retryKeepsItsPlaceAndShowsProgressOverCachedRows() = onPage {
+        val ts = open(host, null)
+        toSession(ts)
+        ServerWithSessions.failReads = true
+        switcher()
+        val retry = text(R.string.tmux_retry)
+        val checking = text(R.string.tmux_checking)
+        until { open(retry) && shows("build") }
+        var frames = 0
+        until { ++frames > 60 }
+        val before = top(retry)
+        val gate = CompletableDeferred<Unit>().also { ServerWithSessions.looking = it }
+        try {
+            ServerWithSessions.failReads = false
+            tap(retry)
+            until { ts.tmuxState.value.refreshing && shows(checking) }
+            assertFalse(open(retry))
+            assertTrue(shows("build"))
+            assertEquals(before, top(retry), 0f)
+            gate.complete(Unit)
+            until { !shows(checking) && !shows(retry) && open("build") }
+        } finally {
+            gate.complete(Unit)
+        }
+    }
+
+    @Test(timeout = 90_000)
+    fun aKnownListFitsItsContentsWhenTheSwitcherOpens() = onPage {
+        ServerWithSessions.names = listOf("api", "agent")
+        val ts = open(host, "api")
+        toSession(ts)
+        switcher()
+        see("agent")
+        val create = text(R.string.tmux_new)
+        var frames = 0
+        until { ++frames > 60 }
+        val short = top(create)
+        ServerWithSessions.names += listOf("build", "logs", "docs")
+        look(ts)
+        see("docs")
+        frames = 0
+        until { ++frames > 60 }
+        assertTrue("the short list should take less space", short > top(create))
+    }
+
+    @Test(timeout = 90_000)
+    fun createStaysInPlaceAcrossTheFirstRead() = onPage {
+        val ts = app.sessions.open(host.summary(), networkEpoch = 0, observeTmux = true)
+        ts.setTitleOverrides(null, "shell")
+        until { ts.displayTitle.value == "shell" }
+        toSession(ts)
+        val gate = CompletableDeferred<Unit>().also { ServerWithSessions.looking = it }
+        try {
+            meanwhile { app.sessions.tmux.fact(TmuxInput.Ready(ts.scopeKey.core(), TmuxReady("a".repeat(32), true, null))) }
+            ts.dataReady.value = true
+            switcher()
+            val create = text(R.string.tmux_new)
+            see(text(R.string.tmux_checking))
+            var frames = 0
+            until { ++frames > 60 }
+            assertFalse(open(create))
+            val before = top(create)
+            gate.complete(Unit)
+            until { shows("build") && open(create) }
+            frames = 0
+            until { ++frames > 60 }
+            assertEquals(before, top(create), 0f)
+        } finally {
+            gate.complete(Unit)
+        }
     }
 
     @Test(timeout = 90_000)

@@ -327,7 +327,7 @@ private fun ListPage(app: AppPages, arrangement: PaneLayout, sessions: List<com.
         onCloseEndedSessions = { if (sessions.any { it.id == page.sessionId && !it.alive.value }) nav.ask { vm.closeEndedSessions() } else vm.closeEndedSessions() },
         onDuplicateSession = { id -> nav.ask { app.launchSessionRequest("duplicate:$id", nav.screen, context) { vm.duplicateSession(id) } } },
         onReorderSessions = { vm.reorderSessions(it) },
-        onListRemote = { id -> vm.sessions.get(id)?.let { app.openRemote(it) } },
+        remoteActions = { rememberRemoteActions(app, sessions) },
         keyboardMode = keyboardMode,
         confirmClose = confirmClose,
         remoteCloseAction = remoteCloseAction,

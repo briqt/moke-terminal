@@ -23,7 +23,7 @@ import com.briqt.moke.data.summary
 import com.briqt.moke.net.NetworkRecovery
 import com.briqt.moke.net.RecoveryKind
 import com.briqt.moke.terminal.TermSession
-import com.briqt.moke.terminal.TmuxSession
+import com.briqt.moke.terminal.TmuxSessionRef
 import com.briqt.moke.terminal.selectionFor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -69,10 +69,11 @@ internal class AppPages(
     }
 
     /** Opens [session], which the connection of [id] knows, and shows it. Returns whether that worked. */
-    suspend fun openRemote(id: String, session: TmuxSession, page: Screen): Boolean {
+    suspend fun openRemote(id: String, session: TmuxSessionRef, page: Screen): Boolean {
         val source = vm.sessions.get(id) ?: return false
         // The last look counts, not the one that is on show.
         val state = source.tmuxState.value
+        if (state.snapshot?.observation?.server != session.server) return false
         val choice = state.sessions.firstOrNull { it.id == session.id && it.created == session.created }?.let(state::selectionFor)
             ?: return false
         return requestSession("session:$id", page) { vm.openTmuxSession(source, choice) }

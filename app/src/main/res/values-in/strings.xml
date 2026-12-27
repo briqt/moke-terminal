@@ -42,6 +42,9 @@
     <plurals name="tmux_more">
         <item quantity="other">%1$d sesi jarak jauh lainnya</item>
     </plurals>
+    <string name="tmux_others_on">Sesi jarak jauh lainnya di %1$s</string>
+    <string name="tmux_no_others">Tidak ada sesi jarak jauh lain</string>
+    <string name="tmux_offline">Terputus. Sambungkan ulang untuk melihat</string>
     <string name="tmux_empty">Belum ada sesi jarak jauh</string>
     <string name="tmux_name_hint">Nama sesi jarak jauh</string>
     <string name="tmux_refresh">Muat ulang sesi jarak jauh</string>
@@ -49,7 +52,7 @@
     <string name="tmux_checking">Memeriksa tmux…</string>
     <string name="tmux_not_installed">tmux tidak terpasang di host jarak jauh.</string>
     <string name="tmux_outdated">Versi tmux di host jarak jauh terlalu lama. Perbarui ke 2.6 atau yang lebih baru.</string>
-    <string name="tmux_control_unavailable">Tidak dapat memeriksa tmux di host jarak jauh. Muat ulang untuk mencoba lagi.</string>
+    <string name="tmux_control_unavailable">Gagal memeriksa tmux</string>
     <string name="tmux_invalid_response">tmux di host jarak jauh mengembalikan respons tak terduga.</string>
     <string name="tmux_action_failed">Tindakan tmux gagal.</string>
     <string name="tmux_target">Target: %1$s</string>

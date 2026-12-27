@@ -1,5 +1,6 @@
 package com.briqt.moke.ui
 
+import com.briqt.moke.core.uniffi.RemoteStatus
 import com.briqt.moke.terminal.*
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -21,15 +22,15 @@ class RemoteSessionsTest {
         }
         // One that is on its way was not looked at yet.
         val snapshot = TmuxSnapshot(scope, 1, TmuxObservation(TmuxProbeKind.READY, owner, server, list), verified = true).takeIf { inside != null || wanted == null }
-        return RemoteViewer(id, host, scope, alive, TmuxUiState(TmuxPhase.READY, list, snapshot = snapshot, presence = presence, lastBinding = (presence as? TmuxPresence.Attached)?.binding).change(), readAt, wanted?.ref(server))
+        return RemoteViewer(id, host, scope, alive, TmuxUiState(TmuxPhase.READY, list, snapshot = snapshot, presence = presence, lastBinding = (presence as? TmuxPresence.Attached)?.binding).change(), readAt, wanted?.let { TmuxIntent.Open(it.ref(server)) } ?: TmuxIntent.None, persistent = true, telnet = false, ready = true)
     }
-    private fun told(vararg viewers: RemoteViewer, front: String? = null) =
-        remoteSessions(viewers.toList(), front).map { it.source to it.unopened.map(TmuxSession::name) }
+    private fun told(vararg viewers: RemoteViewer, front: String? = "a") =
+        remoteSessions(viewers.toList(), front).map { it.source?.id to it.unopened.map(TmuxSession::name) }
 
     @Test fun whatIsNotOpenIsLeftOver() {
         assertEquals(listOf("a" to listOf("agent", "build")), told(viewer("a", rows[0])))
         assertEquals(listOf("a" to listOf("build")), told(viewer("a", rows[0]), viewer("b", rows[1])))
-        assertEquals(emptyList<Any>(), told(viewer("a", rows[0]), viewer("b", rows[1]), viewer("c", rows[2])))
+        assertEquals(listOf("a" to emptyList<String>()), told(viewer("a", rows[0]), viewer("b", rows[1]), viewer("c", rows[2])))
         // The connection to it was lost, so it is there to be opened again.
         assertEquals(listOf("a" to listOf("agent", "build")), told(viewer("a", rows[0]), viewer("b", rows[1], alive = false)))
     }
@@ -54,6 +55,28 @@ class RemoteSessionsTest {
         }
     }
 
+    @Test fun restoreAndOpenReserveTheSameRowBeforeTheFirstRead() {
+        val pending = viewer("b", wanted = rows[1])
+        val restore = pending.copy(intent = TmuxIntent.Restore(rows[1].name, server.socketPath))
+        val source = viewer("a", rows[0])
+        assertEquals(told(source, pending), told(source, restore))
+        assertEquals(listOf("a" to listOf("agent", "build")), told(source, restore.copy(state = viewer("b").state)))
+    }
+
+    @Test fun onlyRecoverableFailuresOfferRetry() {
+        for ((reason, status) in listOf(
+            TmuxUnknownReason.UNSUPPORTED to RemoteStatus.UNSUPPORTED,
+            TmuxUnknownReason.RECONNECT_REQUIRED to RemoteStatus.RECONNECT_REQUIRED,
+            TmuxUnknownReason.UNAVAILABLE to RemoteStatus.FAILED,
+        )) {
+            val failed = viewer("a") { copy(phase = TmuxPhase.ERROR, presence = TmuxPresence.Unknown(reason)) }
+            val result = remoteSessions(listOf(failed), "a").single()
+            assertEquals(status, result.section.status)
+            assertEquals(status == RemoteStatus.FAILED, result.section.canRetry)
+            assertEquals(rows, result.unopened)
+        }
+    }
+
     @Test fun aHostThatLeadsElsewhereByNowTurnsToNothing() {
         fun TmuxUiState.moved() = copy(targetChanged = true)
         val here = viewer("a", rows[0])
@@ -63,8 +86,8 @@ class RemoteSessionsTest {
         // What it lists can still be managed, and it knows where it is itself.
         val moved = viewer("a", rows[0]) { moved() }
         val coming = viewer("b", wanted = rows[1])
-        assertEquals(RemotePlace(here = true, elsewhere = 2), listOf(moved, coming).place(moved, rows[0], front = null))
-        assertEquals(RemotePlace(elsewhere = 1), listOf(moved, coming).place(moved, rows[1], front = null))
+        assertEquals(RemotePlace(here = true, elsewhere = 2), listOf(moved, coming).places(moved.id, null)[rows[0]])
+        assertEquals(RemotePlace(elsewhere = 1), listOf(moved, coming).places(moved.id, null)[rows[1]])
     }
 
     @Test fun aListThatComesUpLooksWhereTheOthersAre() {
@@ -86,37 +109,29 @@ class RemoteSessionsTest {
     @Test fun theSessionInFrontTellsAndOtherwiseTheLastThatAsked() {
         val old = viewer("a", rows[0], readAt = 1)
         val new = viewer("b", rows[1], readAt = 2, list = rows + TmuxSession("\$9", "new", 1, 1, 900))
-        assertEquals(listOf("b" to listOf("build", "new")), told(old, new))
+        assertEquals(listOf("b" to listOf("build", "new")), told(old, new, front = null))
         assertEquals(listOf("a" to listOf("build")), told(old, new, front = "a"))
-        // In front, but in a plain shell: another connection to the host knows.
-        assertEquals(listOf("b" to listOf("api", "build", "new")), told(viewer("c", readAt = 3), new, front = "c"))
+        assertEquals(listOf("c" to listOf("api", "build")), told(viewer("c", readAt = 3), new, front = "c"))
     }
 
-    @Test fun nothingIsSaidOnceNobodyKnows() {
-        for ((case, viewer) in mapOf(
-            "in a plain shell" to viewer("a"),
-            "ended" to viewer("a", rows[0], alive = false),
-            "still looking" to viewer("a", rows[0]) { copy(phase = TmuxPhase.CHECKING) },
-            "failed" to viewer("a", rows[0]) { copy(phase = TmuxPhase.ERROR) },
-            "not installed" to viewer("a", rows[0]) { copy(phase = TmuxPhase.NOT_INSTALLED) },
-            "never looked" to viewer("a", rows[0]) { copy(snapshot = null) },
-            "not verified" to viewer("a", rows[0]) { copy(snapshot = snapshot?.copy(verified = false)) },
-            "the host leads elsewhere by now" to viewer("a", rows[0]) { copy(targetChanged = true) },
-            "cannot tell where it is" to viewer("a", rows[0]) { copy(presence = TmuxPresence.Unknown()) },
-        )) assertEquals(case, emptyList<Any>(), told(viewer, front = "a"))
+    @Test fun aLongHostKeepsBothEndsAndTheTranslatedText() {
+        for (pattern in listOf("%1\$s suffix", "prefix %1\$s")) {
+            val label = fitRemoteTitle("😀abcdefghij😀", pattern) { it.length <= 12 }
+            assertEquals(pattern.replace("%1\$s", "😀…😀"), label)
+        }
     }
 
     @Test fun onlyWhatCanBeTurnedToCountsAsOpen() {
-        // A choice connects anew from another entry, another target or another network, so each has a list of its own.
+        // A choice connects anew from another entry, another target or another network, so it cannot hide an unopened row.
         val here = viewer("a", rows[0])
         for (other in listOf(viewer("b", rows[1], host = "copy"), viewer("b", rows[1], target = "other"), viewer("b", rows[1], epoch = 2)))
-            assertEquals(listOf("a" to listOf("agent", "build"), "b" to listOf("api", "build")), told(here, other))
+            assertEquals(listOf("a" to listOf("agent", "build")), told(here, other, front = "a"))
     }
 
     @Test fun aRowTellsWhereItIsOpen() {
         val shared = rows[0].copy(clients = 4)
-        val viewers = listOf(viewer("a", rows[0]), viewer("b", rows[0]), viewer("c", wanted = rows[1]))
-        fun place(row: TmuxSession, front: String?) = viewers.place(viewers[0], row, front)
+        val viewers = listOf(viewer("a", rows[0], list = listOf(shared) + rows.drop(1)), viewer("b", rows[0]), viewer("c", wanted = rows[1]))
+        fun place(row: TmuxSession, front: String?) = viewers.places("a", front)[row]
         assertEquals(RemotePlace(here = true, front = true, elsewhere = 2), place(shared, "a"))
         assertEquals(RemotePlace(here = true, front = false, elsewhere = 2), place(shared, null))
         assertEquals(RemotePlace(here = true, front = false, elsewhere = 1), place(rows[1], "a"))

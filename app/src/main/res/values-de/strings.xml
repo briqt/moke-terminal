@@ -45,6 +45,9 @@
         <item quantity="one">%1$d weitere entfernte Sitzung</item>
         <item quantity="other">%1$d weitere entfernte Sitzungen</item>
     </plurals>
+    <string name="tmux_others_on">Weitere entfernte Sitzungen auf %1$s</string>
+    <string name="tmux_no_others">Keine weiteren entfernten Sitzungen</string>
+    <string name="tmux_offline">Getrennt. Zum Anzeigen neu verbinden</string>
     <string name="tmux_empty">Keine entfernten Sitzungen</string>
     <string name="tmux_name_hint">Name der entfernten Sitzung</string>
     <string name="tmux_refresh">Entfernte Sitzungen aktualisieren</string>
@@ -52,7 +55,7 @@
     <string name="tmux_checking">tmux wird geprüft…</string>
     <string name="tmux_not_installed">tmux ist auf dem entfernten Host nicht installiert.</string>
     <string name="tmux_outdated">tmux auf dem entfernten Host ist zu alt. Auf 2.6 oder neuer aktualisieren.</string>
-    <string name="tmux_control_unavailable">tmux konnte auf dem entfernten Host nicht geprüft werden. Zum Wiederholen aktualisieren.</string>
+    <string name="tmux_control_unavailable">tmux konnte nicht geprüft werden</string>
     <string name="tmux_invalid_response">tmux auf dem entfernten Host lieferte eine unerwartete Antwort.</string>
     <string name="tmux_action_failed">tmux-Aktion fehlgeschlagen.</string>
     <string name="tmux_target">Ziel: %1$s</string>

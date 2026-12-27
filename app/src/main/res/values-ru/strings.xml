@@ -51,6 +51,9 @@
         <item quantity="many">Ещё %1$d удалённых сессий</item>
         <item quantity="other">Ещё %1$d удалённой сессии</item>
     </plurals>
+    <string name="tmux_others_on">Другие удалённые сессии на %1$s</string>
+    <string name="tmux_no_others">Других удалённых сессий нет</string>
+    <string name="tmux_offline">Нет связи. Подключитесь снова</string>
     <string name="tmux_empty">Нет удалённых сессий</string>
     <string name="tmux_name_hint">Имя удалённой сессии</string>
     <string name="tmux_refresh">Обновить удалённые сессии</string>
@@ -58,7 +61,7 @@
     <string name="tmux_checking">Проверка tmux…</string>
     <string name="tmux_not_installed">На удалённом хосте не установлен tmux.</string>
     <string name="tmux_outdated">Версия tmux на удалённом хосте устарела. Обновите её до 2.6 или новее.</string>
-    <string name="tmux_control_unavailable">Не удалось проверить tmux на удалённом хосте. Обновите и повторите.</string>
+    <string name="tmux_control_unavailable">Не удалось проверить tmux</string>
     <string name="tmux_invalid_response">tmux на удалённом хосте вернул неожиданный ответ.</string>
     <string name="tmux_action_failed">Не удалось выполнить действие tmux.</string>
     <string name="tmux_target">Цель: %1$s</string>

@@ -1,6 +1,5 @@
 package com.briqt.moke.ui
 
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.heightIn
@@ -50,13 +49,11 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -83,6 +80,7 @@ import com.briqt.moke.Language
 import com.briqt.moke.LocaleManager
 import com.briqt.moke.MokeApplication
 import com.briqt.moke.R
+import com.briqt.moke.core.uniffi.RemoteStatus
 import com.briqt.moke.core.uniffi.projectHosts
 import com.briqt.moke.data.GroupBy
 import com.briqt.moke.data.HostSummary
@@ -98,7 +96,6 @@ import com.briqt.moke.data.KeyboardMode
 import com.briqt.moke.data.SortBy
 import com.briqt.moke.terminal.SessionMark
 import com.briqt.moke.terminal.TermSession
-import com.briqt.moke.terminal.Tmux
 import com.briqt.moke.terminal.TmuxSelection
 import com.briqt.moke.ui.theme.MokeDimens
 import com.briqt.moke.ui.theme.MokeIcons
@@ -111,7 +108,7 @@ import com.briqt.moke.update.UpdateInfo
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun HomeScreen(
+internal fun HomeScreen(
     tab: HomeTab,
     onTab: (HomeTab) -> Unit,
     hosts: List<HostSummary>,
@@ -151,7 +148,7 @@ fun HomeScreen(
     onCloseEndedSessions: () -> Unit,
     onDuplicateSession: (String) -> Unit,
     onReorderSessions: (List<String>) -> Unit,
-    onListRemote: (String) -> Unit = {},
+    remoteActions: @Composable () -> RemoteActions,
     keyboardMode: KeyboardMode,
     confirmClose: Boolean,
     remoteCloseAction: RemoteCloseAction = RemoteCloseAction.ASK,
@@ -289,7 +286,7 @@ fun HomeScreen(
         ) { currentTab ->
             if (moved != null && (currentTab != HomeTab.Sessions || sessions.isEmpty())) moved(padding) else when (currentTab) {
                 HomeTab.Connections -> ConnectionsContent(padding, (hostsState as? ListState.Ready)?.items ?: hosts, hostGroupOrder, hostCollapsedGroups, onToggleHostGroupCollapse, onReorderHostGroups, onReorderHosts, onEditHost, onOpenHostFiles, onDuplicateHost, { pendingDeleteHost = it }, onConnectHost, networks, networkLive, hostsState, networkState, keys, keyState, onRetryReads, addHostFabTop.takeIf { showAddHostFab }, sessions, shown.takeIf { place != Place.WHOLE })
-                HomeTab.Sessions -> SessionsContent(padding, sessions, sessionGroupBy, sessionSortBy, onSessionSortBy, sessionGroupOrder, sessionCollapsedGroups, onToggleSessionGroupCollapse, onReorderSessionGroups, onOpenSession, onOpenSessionFiles, closeRequest, onDuplicateSession, onReorderSessions, shown.sessionId.takeIf { place != Place.WHOLE }, RemoteActions(onListRemote))
+                HomeTab.Sessions -> SessionsContent(padding, sessions, sessionGroupBy, sessionSortBy, onSessionSortBy, sessionGroupOrder, sessionCollapsedGroups, onToggleSessionGroupCollapse, onReorderSessionGroups, onOpenSession, onOpenSessionFiles, closeRequest, onDuplicateSession, onReorderSessions, shown.sessionId.takeIf { place != Place.WHOLE }, remoteActions())
                 HomeTab.Settings -> SettingsMenuContent(
                     padding, keyboardMode, updateInfo, onOpenAppearance, onOpenTerminalSettings, onOpenAbout,
                     networks, networkLive, onOpenNetworks, networkState, keys, keyState, onOpenKeys, onOpenSync, syncSubtitle,
@@ -797,34 +794,16 @@ internal fun ColumnScope.SessionSwitcher(app: AppPages, held: MutableState<Boole
     val close = rememberSessionCloser(sessions, confirmClose, remoteCloseAction, { vm.closeSession(it) },
         { id, selection, onlyIfAlone -> vm.sessions.get(id)?.let { vm.tmuxEndCurrent(it, selection, onlyIfAlone) } ?: false }, { id -> vm.sessions.get(id)?.let { vm.refreshTmux(it) } })
     val here = nav.screen.sessionId
-    val page = nav.screen
-    val current = sessions.firstOrNull { it.id == here }
-    val offered = current != null && key(current.id) {
-        val alive by current.alive.collectAsState()
-        val dataReady by current.dataReady.collectAsState()
-        val tmux by current.tmuxShown.collectAsState()
-        offersRemoteSessions(usesTmux(current.host.persistence, tmux), alive, dataReady, current.host.isTelnet)
-    }
-    LaunchedEffect(here) {
-        // One look at what goes on there. A host that has no such thing is not asked for it again.
-        val viewers = sessions.viewers()
-        val teller = viewers.firstOrNull { it.id == here }?.let(viewers::teller)?.let { vm.sessions.get(it.id) }
-        // A new one goes by what this connection was told itself.
-        listOfNotNull(teller, current.takeIf { offered }).distinct().forEach { vm.refreshTmux(it) }
-        here?.let(vm.sessions::get)?.let(vm::lookBeside)
-    }
-    DisposableEffect(held) { onDispose { held.value = false } }
-    val scope = rememberCoroutineScope()
-    val opener = remember(page) { RemoteOpener(scope, held) { id, session -> app.openRemote(id, session, page) } }
-    // It outlasts the row that asked for it, and what is typed in it the connection.
-    var creating by remember { mutableStateOf<TermSession?>(null) }
+    val remotes = rememberRemotes(sessions, here)
     SheetTitle(stringResource(R.string.nav_sessions)) {
         TextButton(onClick = { onDismiss(); nav.change { select(HomeTab.Connections, nav.room).go(Screen.Home) } }) {
             Icon(MokeIcons.Dns, contentDescription = null, Modifier.size(20.dp))
             Text(stringResource(R.string.nav_connections), Modifier.padding(start = 6.dp))
         }
     }
-    Box(Modifier.fillMaxWidth().weight(1f, fill = false)) {
+    // Only a first read needs space reserved. Keep that decision for this visit.
+    val reserve = remember(here) { remotes.singleOrNull()?.section?.status == RemoteStatus.CHECKING }
+    Box(Modifier.fillMaxWidth().weight(1f, fill = reserve)) {
         SessionsContent(
             PaddingValues(), sessions, groupBy, sortBy, { vm.setSessionSortBy(it) }, groupOrder, collapsed,
             { vm.toggleSessionGroupCollapsed(it) }, { vm.setSessionGroupOrder(it) },
@@ -834,23 +813,9 @@ internal fun ColumnScope.SessionSwitcher(app: AppPages, held: MutableState<Boole
             onDuplicate = { id -> onDismiss(); app.launchSessionRequest("duplicate:$id", nav.screen, context) { vm.duplicateSession(id) } },
             onReorder = { vm.reorderSessions(it) },
             marked = here,
-            remote = RemoteActions(
-                onList = { id -> vm.sessions.get(id)?.let { app.openRemote(it, over = true) } }, opener,
-                add = current?.takeIf { offered }?.let { ts -> RemoteAdd(ts) { creating = ts } },
-            ),
+            remote = rememberRemoteActions(app, sessions, held, onDismiss),
+            remotes = remotes,
             whole = false,
-        )
-    }
-    creating?.takeIf { it in sessions }?.let { ts ->
-        val state by ts.tmuxState.collectAsState()
-        TmuxVisibility(ts, panel = true)
-        SideEffect { held.value = state.busy }
-        TmuxNameDialog(
-            initial = Tmux.defaultSessionName(ts.host.displayName, state.sessions.map { it.name }),
-            state = state,
-            onDismiss = { creating = null },
-            onSubmit = { name -> app.requestSession("session:${ts.id}", page) { vm.tmuxNew(ts, name) } },
-            onSuccess = { creating = null; onDismiss() },
         )
     }
 }
@@ -873,6 +838,7 @@ private fun SessionsContent(
     onReorder: (List<String>) -> Unit,
     marked: String?,
     remote: RemoteActions,
+    remotes: List<RemoteSessions> = rememberRemotes(sessions, marked),
     /** Fills the page, instead of being as high as its rows. */
     whole: Boolean = true,
 ) {
@@ -898,12 +864,8 @@ private fun SessionsContent(
     val projection = remember(rows, groupBy, effectiveSort, groupOrder) {
         sessionProjection(rows, groupBy, effectiveSort, groupOrder)
     }
-    val remotes = if (groupBy == GroupBy.HOST) remoteSessions(remoteViewers(sessions), marked) else emptyList()
-    // Hosts of the same name share a group.
-    fun remotesOf(items: List<TermSession>) = remotes.filter { there -> items.any { it.id in there.viewers } }
-    fun addOf(items: List<TermSession>) = remote.add?.takeIf { groupBy == GroupBy.HOST && items.any { it.id == marked } }
-    fun footed(items: List<TermSession>) = remotesOf(items).isNotEmpty() || addOf(items) != null
-    val groups = projection.sessionGroups(sessions, groupBy).map { group -> if (footed(group.items)) group.copy(showHeader = true) else group }
+    RefreshRemotes(remotes, marked, remote)
+    val groups = projection.sessionGroups(sessions, groupBy)
     val ungroupedLabel = stringResource(R.string.ungrouped)
     val headersById = remember(groups, projection.grouped, ungroupedLabel) {
         groups.headerLabels(projection.grouped, ungroupedLabel) { it.id }
@@ -936,9 +898,7 @@ private fun SessionsContent(
         contentPadding = PaddingValues(start = RowSide, end = RowSide, top = 4.dp, bottom = 12.dp + listEnd(padding)),
         onItemHold = { menuFor = it.id },
         startAt = marked.takeIf { !whole },
-        footer = { group ->
-            if (!footed(group.items)) null else { { RemoteRows(remotesOf(group.items), marked, remote, addOf(group.items)) } }
-        },
+        afterGroups = { remoteRows(remotes, sessions, expanded = marked != null, remote) },
         header = if (projection.grouped) { group, dragging, handle ->
             val isCollapsed = group.key in collapsed
             GroupHeaderRow(

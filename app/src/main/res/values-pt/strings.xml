@@ -48,6 +48,9 @@
         <item quantity="many">Mais %1$d sessões remotas</item>
         <item quantity="other">Mais %1$d sessões remotas</item>
     </plurals>
+    <string name="tmux_others_on">Outras sessões remotas em %1$s</string>
+    <string name="tmux_no_others">Não há outras sessões remotas</string>
+    <string name="tmux_offline">Sem conexão. Reconecte para ver</string>
     <string name="tmux_empty">Nenhuma sessão remota</string>
     <string name="tmux_name_hint">Nome da sessão remota</string>
     <string name="tmux_refresh">Atualizar sessões remotas</string>
@@ -55,7 +58,7 @@
     <string name="tmux_checking">Verificando tmux…</string>
     <string name="tmux_not_installed">O tmux não está instalado no host remoto.</string>
     <string name="tmux_outdated">A versão do tmux no host remoto é muito antiga. Atualize para a 2.6 ou posterior.</string>
-    <string name="tmux_control_unavailable">Não foi possível verificar o tmux no host remoto. Atualize para tentar novamente.</string>
+    <string name="tmux_control_unavailable">Não foi possível verificar o tmux</string>
     <string name="tmux_invalid_response">O tmux no host remoto retornou uma resposta inesperada.</string>
     <string name="tmux_action_failed">Falha na ação do tmux.</string>
     <string name="tmux_target">Destino: %1$s</string>

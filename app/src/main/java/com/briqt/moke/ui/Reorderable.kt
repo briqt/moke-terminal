@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -77,6 +78,7 @@ fun <T> ReorderableGroups(
     attached: ((T) -> (@Composable () -> Unit)?)? = null,
     /** The item that is in sight from the start. */
     startAt: String? = null,
+    afterGroups: LazyGridScope.() -> Unit = {},
     itemContent: @Composable (item: T, dragging: Boolean, handle: Modifier) -> Unit,
 ) {
     val grid = rememberLazyGridState(remember {
@@ -291,6 +293,7 @@ fun <T> ReorderableGroups(
                 }
             }
         }
+        afterGroups()
     }
 }
 

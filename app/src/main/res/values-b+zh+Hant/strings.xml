@@ -42,6 +42,9 @@
     <plurals name="tmux_more">
         <item quantity="other">另有 %1$d 個遠端工作階段</item>
     </plurals>
+    <string name="tmux_others_on">%1$s 上的其他遠端工作階段</string>
+    <string name="tmux_no_others">沒有其他遠端工作階段</string>
+    <string name="tmux_offline">未連線，重新連線後可查看</string>
     <string name="tmux_empty">尚無遠端工作階段</string>
     <string name="tmux_name_hint">遠端工作階段名稱</string>
     <string name="tmux_refresh">重新整理遠端工作階段</string>
@@ -49,7 +52,7 @@
     <string name="tmux_checking">正在檢查 tmux…</string>
     <string name="tmux_not_installed">遠端主機未安裝 tmux。</string>
     <string name="tmux_outdated">遠端主機的 tmux 版本過舊。請更新至 2.6 或以上版本。</string>
-    <string name="tmux_control_unavailable">無法檢查遠端主機上的 tmux。重新整理後再試。</string>
+    <string name="tmux_control_unavailable">無法檢查遠端 tmux</string>
     <string name="tmux_invalid_response">遠端主機上的 tmux 傳回無法識別的回應。</string>
     <string name="tmux_action_failed">tmux 操作失敗。</string>
     <string name="tmux_target">目標：%1$s</string>

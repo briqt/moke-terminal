@@ -52,6 +52,9 @@
         <item quantity="one">%1$d more remote session</item>
         <item quantity="other">%1$d more remote sessions</item>
     </plurals>
+    <string name="tmux_others_on">Other remote sessions on %1$s</string>
+    <string name="tmux_no_others">No other remote sessions</string>
+    <string name="tmux_offline">Disconnected. Reconnect to view</string>
     <string name="tmux_empty">No remote sessions</string>
     <string name="tmux_name_hint">Remote session name</string>
     <string name="tmux_refresh">Refresh remote sessions</string>
@@ -59,7 +62,7 @@
     <string name="tmux_checking">Checking tmux…</string>
     <string name="tmux_not_installed">tmux is not installed on the remote host.</string>
     <string name="tmux_outdated">tmux on the remote host is too old. Update it to 2.6 or later.</string>
-    <string name="tmux_control_unavailable">Couldn\'t check tmux on the remote host. Refresh to try again.</string>
+    <string name="tmux_control_unavailable">Couldn\'t check remote tmux</string>
     <string name="tmux_invalid_response">tmux on the remote host returned an unexpected response.</string>
     <string name="tmux_action_failed">The tmux action failed.</string>
     <string name="tmux_target">Target: %1$s</string>

@@ -2,6 +2,7 @@ package com.briqt.moke.ui
 
 import androidx.compose.material3.LocalContentColor
 import com.briqt.moke.ui.theme.MokeShapes
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Arrangement
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.progressSemantics
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -52,6 +54,9 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.briqt.moke.R
+import com.briqt.moke.core.uniffi.RemoteStatus
+import com.briqt.moke.core.uniffi.TmuxPhase as CorePhase
+import com.briqt.moke.core.uniffi.remoteListStatus
 import com.briqt.moke.terminal.TmuxPhase
 import com.briqt.moke.terminal.TmuxPresence
 import com.briqt.moke.terminal.TmuxSelection
@@ -61,14 +66,27 @@ import com.briqt.moke.terminal.selectionFor
 import kotlinx.coroutines.launch
 import com.briqt.moke.ui.theme.MokeIcons
 
-/** The sheet already displays the coordinator's message above the status row. */
+private fun TmuxUiState.listStatus() = remoteListStatus(
+    CorePhase.valueOf(phase.name), sessions.isEmpty().takeIf { snapshot != null || phase == TmuxPhase.READY },
+)
+
 @androidx.annotation.StringRes
-internal fun tmuxPanelFallback(state: TmuxUiState): Int? = when {
-    state.message != null -> null
-    state.phase == TmuxPhase.NOT_INSTALLED -> R.string.tmux_not_installed
-    state.phase == TmuxPhase.ERROR -> R.string.tmux_control_unavailable
-    else -> null
+private fun RemoteStatus.label(): Int? = when (this) {
+    RemoteStatus.CHECKING -> R.string.tmux_checking
+    RemoteStatus.EMPTY -> R.string.tmux_empty
+    RemoteStatus.ALL_OPEN -> R.string.tmux_no_others
+    RemoteStatus.FAILED -> R.string.tmux_control_unavailable
+    RemoteStatus.NOT_INSTALLED -> R.string.tmux_not_installed
+    RemoteStatus.DISCONNECTED -> R.string.tmux_offline
+    RemoteStatus.TARGET_CHANGED -> R.string.tmux_target_changed
+    RemoteStatus.UNSUPPORTED -> R.string.tmux_detection_unsupported
+    RemoteStatus.RECONNECT_REQUIRED -> R.string.tmux_owner_unavailable
+    RemoteStatus.LIST -> null
 }
+
+/** A specific diagnosis, when present, is already displayed above the status line. */
+internal fun tmuxPanelFallback(state: TmuxUiState, status: RemoteStatus = state.listStatus()): Int? =
+    status.label().takeUnless { state.message != null && (status == RemoteStatus.FAILED || status == RemoteStatus.NOT_INSTALLED) }
 
 internal data class TmuxManagement(
     val takeOver: suspend (TmuxSelection) -> Boolean,
@@ -182,6 +200,7 @@ internal fun TmuxSessionList(
                     }
                 }
     }
+    val status = state.listStatus()
     val list: @Composable ColumnScope.() -> Unit = {
             LazyColumn(
                 modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
@@ -193,77 +212,67 @@ internal fun TmuxSessionList(
                             modifier = Modifier.padding(horizontal = NotePad, vertical = 8.dp))
                     }
                 }
-                when (state.phase) {
-                    TmuxPhase.IDLE, TmuxPhase.CHECKING -> item("checking") {
-                        TmuxStatusText(stringResource(R.string.tmux_checking), loading = true)
+                if (status != RemoteStatus.LIST) {
+                    item("status") {
+                        val retry = onRefresh?.takeIf { status == RemoteStatus.FAILED && canRefreshTmuxObservation(state) }
+                        RemoteStatusLine(
+                            status, retry, retryEnabled = !state.busy && !opening && !state.refreshing,
+                            showLabel = tmuxPanelFallback(state, status) != null,
+                        )
                     }
-                    TmuxPhase.NOT_INSTALLED -> tmuxPanelFallback(state)?.let { label ->
-                        item("not-installed") { TmuxStatusText(stringResource(label)) }
+                }
+                if (status == RemoteStatus.LIST || status == RemoteStatus.EMPTY) {
+                    if (state.presence is TmuxPresence.Unknown && state.lastBinding != null && state.message == null) item("unknown") {
+                        TmuxStatusText(stringResource(R.string.tmux_current_unknown))
                     }
-                    TmuxPhase.ERROR -> item("error") {
-                        tmuxPanelFallback(state)?.let { TmuxStatusText(stringResource(it)) }
-                        if (onRefresh != null && canRefreshTmuxObservation(state)) {
-                            TextButton(onClick = onRefresh, enabled = !state.busy && !opening && !state.refreshing, modifier = Modifier.heightIn(min = 48.dp)) {
-                                Text(stringResource(R.string.tmux_retry))
-                            }
-                        }
+                    val ordered = if (lastOpened != null) {
+                        orderPickerRemoteSessions(
+                            sessions = state.sessions,
+                            savedName = lastOpened.sessionName,
+                            savedTargetStamp = lastOpened.targetStamp,
+                            currentTargetStamp = lastOpened.currentTargetStamp,
+                            targetChanged = state.targetChanged,
+                            place = place,
+                        )
+                    } else {
+                        state.sessions.map { PickerRemoteRow(it, place(it), lastOpened = false) }
                     }
-                    TmuxPhase.READY -> {
-                        if (state.presence is TmuxPresence.Unknown && state.lastBinding != null && state.message == null) item("unknown") {
-                            TmuxStatusText(stringResource(R.string.tmux_current_unknown))
-                        }
-                        if (state.sessions.isEmpty()) item("empty") {
-                            TmuxStatusText(stringResource(R.string.tmux_empty))
-                        }
-                        val ordered = if (lastOpened != null) {
-                            orderPickerRemoteSessions(
-                                sessions = state.sessions,
-                                savedName = lastOpened.sessionName,
-                                savedTargetStamp = lastOpened.targetStamp,
-                                currentTargetStamp = lastOpened.currentTargetStamp,
-                                targetChanged = state.targetChanged,
-                                place = place,
-                            )
-                        } else {
-                            state.sessions.map { PickerRemoteRow(it, place(it), lastOpened = false) }
-                        }
-                        segments(ordered, key = { it.session.key }) { item ->
-                            val row = item.session
-                            val rowKey = row.key
-                            val selected = state.selectionFor(row)
-                            val attached = isCurrentTmuxRow(state, row)
-                            val current = attached && onReturnCurrent != null
-                            val canReturn = current && !state.busy && !opening
-                            val enabled = !opening && state.canManage && selected != null
-                            TmuxSessionRow(
-                                session = row,
-                                place = item.place,
-                                lastOpened = item.lastOpened,
-                                current = current,
-                                attached = attached,
-                                // For the moment that something is under way the rows look as they did.
-                                enabled = enabled || canReturn || opening || state.busy,
-                                loading = openingKey == rowKey,
-                                showManagement = management != null,
-                                managementEnabled = enabled,
-                                onOpen = {
-                                    if (canReturn) onReturnCurrent?.invoke()
-                                    else if (enabled && selected != null) {
-                                        openingKey = rowKey
-                                        openFailed = false
-                                        scope.launch {
-                                            try {
-                                                completeTmuxUiAction({ onOpen(selected) }, onOpened, { openFailed = true })
-                                            } finally { openingKey = null }
-                                        }
+                    segments(ordered, key = { it.session.key }) { item ->
+                        val row = item.session
+                        val rowKey = row.key
+                        val selected = state.selectionFor(row)
+                        val attached = isCurrentTmuxRow(state, row)
+                        val current = attached && onReturnCurrent != null
+                        val canReturn = current && !state.busy && !opening
+                        val enabled = !opening && state.canManage && selected != null
+                        TmuxSessionRow(
+                            session = row,
+                            place = item.place,
+                            lastOpened = item.lastOpened,
+                            current = current,
+                            attached = attached,
+                            // For the moment that something is under way the rows look as they did.
+                            enabled = enabled || canReturn || opening || state.busy,
+                            loading = openingKey == rowKey,
+                            showManagement = management != null,
+                            managementEnabled = enabled,
+                            onOpen = {
+                                if (canReturn) onReturnCurrent?.invoke()
+                                else if (enabled && selected != null) {
+                                    openingKey = rowKey
+                                    openFailed = false
+                                    scope.launch {
+                                        try {
+                                            completeTmuxUiAction({ onOpen(selected) }, onOpened, { openFailed = true })
+                                        } finally { openingKey = null }
                                     }
-                                },
-                                // Freeze both the identity and the impact shown in each confirmation.
-                                target = selected?.let { TmuxRowTarget(it, row.clients, targetLabel) },
-                                onRename = { renameTarget = it },
-                                onConfirm = { action, target -> confirmation = TmuxConfirmation(action, target) },
-                            )
-                        }
+                                }
+                            },
+                            // Freeze both the identity and the impact shown in each confirmation.
+                            target = selected?.let { TmuxRowTarget(it, row.clients, targetLabel) },
+                            onRename = { renameTarget = it },
+                            onConfirm = { action, target -> confirmation = TmuxConfirmation(action, target) },
+                        )
                     }
                 }
             }
@@ -338,10 +347,50 @@ internal fun TmuxSessionList(
 }
 
 @Composable
-private fun TmuxStatusText(text: String, loading: Boolean = false) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = NotePad, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (loading) CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-        Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+internal fun RemoteStatusLine(
+    status: RemoteStatus, retry: (() -> Unit)? = null, retryEnabled: Boolean = true, showLabel: Boolean = true,
+    retrying: Boolean = false,
+) {
+    // A retry without a snapshot can switch back to Checking. Keep its button
+    // and label in place until the explicit request completes.
+    val visible = if (retrying) RemoteStatus.FAILED else status
+    val label = visible.label()?.takeIf { showLabel }
+    if (label != null || retry != null) {
+        TmuxStatusText(label?.let { stringResource(it) }, visible == RemoteStatus.CHECKING, retry, retryEnabled, retrying)
+    }
+}
+
+@Composable
+private fun TmuxStatusText(
+    text: String?, loading: Boolean = false, retry: (() -> Unit)? = null,
+    retryEnabled: Boolean = true, retrying: Boolean = false,
+) {
+    val checkingLabel = stringResource(R.string.tmux_checking)
+    val action: @Composable () -> Unit = {
+        if (retry != null) TextButton(onClick = retry, enabled = retryEnabled && !retrying) {
+            // Retain the label's measured size while the progress indicator replaces it.
+            Box(contentAlignment = Alignment.Center) {
+                Text(stringResource(R.string.tmux_retry), Modifier.alpha(if (retrying) 0f else 1f))
+                if (retrying) CircularProgressIndicator(
+                    Modifier.size(20.dp).semantics { contentDescription = checkingLabel }, strokeWidth = 2.dp,
+                )
+            }
+        }
+    }
+    val below = retry != null && text != null && largeText()
+    Column(Modifier.fillMaxWidth().padding(horizontal = if (largeText()) 0.dp else NotePad)) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (loading) CircularProgressIndicator(Modifier.size(20.dp).clearAndSetSemantics {}, strokeWidth = 2.dp)
+            if (text != null) Text(
+                text, Modifier.weight(1f).padding(vertical = 8.dp).then(if (loading) Modifier.progressSemantics() else Modifier),
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (!below) action()
+        }
+        if (below) Box(Modifier.align(Alignment.End)) { action() }
     }
 }
 
