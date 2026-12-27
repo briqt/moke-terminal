@@ -806,13 +806,14 @@ fun TerminalScreen(
                     controller = controller,
                     canSendPaste = alive && !connectFailed && !dialogOpen && !showComposer && !searchOpen &&
                         controller.view === view && view.currentSession === ts.session,
-                    title = title,
+                    title = if (choice != null) ts.group.name else title,
                     protocol = ts.protocol,
                     isTelnet = ts.host.isTelnet,
                     alive = alive,
                     fontSizeSp = fontSizeSp,
                     extraKeysVisible = extraKeysVisible,
                     forwardCount = forwardEntries.size,
+                    canForward = !ts.undecided,
                     ground = ground,
                     panes = panes,
                     panelOpen = panelOpen,
@@ -1517,6 +1518,7 @@ private fun TerminalTopBar(
     fontSizeSp: Float,
     extraKeysVisible: Boolean,
     forwardCount: Int,
+    canForward: Boolean,
     ground: Color,
     panes: Boolean,
     panelOpen: Boolean,
@@ -1546,7 +1548,7 @@ private fun TerminalTopBar(
             onPaste = onPaste,
             onOpenSearch = onOpenSearch,
             onUpload = onUpload,
-            onOpenForwards = { onOpenPanel(SidePanel.FORWARDS) },
+            onOpenForwards = if (canForward) ({ onOpenPanel(SidePanel.FORWARDS) }) else null,
             remoteItem = remoteItem,
             onSetTitle = onSetTitle,
             onFontSize = onFontSize,
@@ -1560,7 +1562,7 @@ private fun TerminalTopBar(
         // 端口转发在手机上只在有转发时出现（交互原则 P1），角标是转发条数。
         if (!panes && forwardCount > 0) BarTool(MokeIcons.SwapHoriz, stringResource(R.string.menu_port_forward), forwardCount) { onOpenPanel(SidePanel.FORWARDS) }
         BarTool(MokeIcons.FolderFill, stringResource(R.string.files_open)) { onOpenPanel(SidePanel.FILES) }
-        if (panes) BarTool(MokeIcons.SwapHoriz, stringResource(R.string.menu_port_forward), forwardCount) { onOpenPanel(SidePanel.FORWARDS) }
+        if (panes && canForward) BarTool(MokeIcons.SwapHoriz, stringResource(R.string.menu_port_forward), forwardCount) { onOpenPanel(SidePanel.FORWARDS) }
     }
     Surface(color = ground, contentColor = MaterialTheme.colorScheme.onSurface) {
         Row(
@@ -1648,7 +1650,7 @@ internal fun TerminalTopBarOverflowMenu(
     onPaste: (Boolean, TerminalController.PasteConsentToken?) -> Unit,
     onOpenSearch: () -> Unit = {},
     onUpload: (() -> Unit)? = null,
-    onOpenForwards: () -> Unit = {},
+    onOpenForwards: (() -> Unit)? = {},
     remoteItem: @Composable (close: () -> Unit) -> Unit = {},
     onSetTitle: () -> Unit = {},
     onFontSize: (Float) -> Unit = {},
@@ -1781,7 +1783,7 @@ internal fun TerminalTopBarOverflowMenu(
                     onClick = { closeMenu(); onUpload() },
                 )
                 // 端口转发的主入口（交互原则 P2）；顶栏图标与 localhost 链接都只是它的快捷方式。
-                MenuItem(
+                if (onOpenForwards != null) MenuItem(
                     text = { Text(stringResource(R.string.menu_port_forward)) },
                     leadingIcon = { Icon(MokeIcons.SwapHoriz, contentDescription = null, modifier = Modifier.size(20.dp)) },
                     onClick = { closeMenu(); onOpenForwards() },

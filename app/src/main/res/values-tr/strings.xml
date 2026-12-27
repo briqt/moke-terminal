@@ -46,8 +46,6 @@
     <string name="remote_not_installed">Yüklü değil</string>
     <string name="remote_check_failed">Kontrol edilemedi</string>
     <string name="session_connecting">Bağlanıyor…</string>
-    <string name="tmux_no_others">Başka uzak oturum yok</string>
-    <string name="tmux_offline">Bağlantı kesildi. Görmek için yeniden bağlanın</string>
     <string name="tmux_empty">Uzak oturum yok</string>
     <string name="tmux_name_hint">Uzak oturum adı</string>
     <string name="tmux_refresh">Uzak oturumları yenile</string>

@@ -135,24 +135,6 @@ pub fn project_hosts(groups: &[String], order: &[String]) -> ListProjection {
     }
 }
 
-pub fn project_sessions(
-    rows: &[SessionListRow],
-    grouping: SessionGrouping,
-    sort: SessionSort,
-    order: &[String],
-) -> ListProjection {
-    let keys: Vec<_> = rows
-        .iter()
-        .map(|r| group_key(&["host", &r.display_name]))
-        .collect();
-    project(
-        rows.iter().zip(keys.iter().map(String::as_str)),
-        grouping,
-        sort,
-        order,
-    )
-}
-
 pub(crate) fn project<'a>(
     rows: impl Iterator<Item = (&'a SessionListRow, &'a str)>,
     grouping: SessionGrouping,

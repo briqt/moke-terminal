@@ -50,8 +50,6 @@
     <string name="remote_not_installed">Не установлено</string>
     <string name="remote_check_failed">Ошибка проверки</string>
     <string name="session_connecting">Подключение…</string>
-    <string name="tmux_no_others">Других удалённых сессий нет</string>
-    <string name="tmux_offline">Нет связи. Подключитесь снова</string>
     <string name="tmux_empty">Нет удалённых сессий</string>
     <string name="tmux_name_hint">Имя удалённой сессии</string>
     <string name="tmux_refresh">Обновить удалённые сессии</string>

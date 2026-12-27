@@ -44,8 +44,6 @@
     <string name="remote_not_installed">未インストール</string>
     <string name="remote_check_failed">確認できません</string>
     <string name="session_connecting">接続中…</string>
-    <string name="tmux_no_others">他のリモートセッションはありません</string>
-    <string name="tmux_offline">未接続です。再接続すると表示されます</string>
     <string name="tmux_empty">リモートセッションがありません</string>
     <string name="tmux_name_hint">リモートセッション名</string>
     <string name="tmux_refresh">リモートセッションを更新</string>

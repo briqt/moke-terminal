@@ -57,16 +57,6 @@ pub fn project_hosts(groups: Vec<String>, order: Vec<String>) -> ListProjection 
 }
 
 #[uniffi::export]
-pub fn project_sessions(
-    rows: Vec<SessionListRow>,
-    grouping: SessionGrouping,
-    sort: SessionSort,
-    order: Vec<String>,
-) -> ListProjection {
-    domain::project_sessions(&rows, grouping, sort, &order)
-}
-
-#[uniffi::export]
 pub fn merge_group_drag(
     base: Vec<String>,
     members: Vec<String>,

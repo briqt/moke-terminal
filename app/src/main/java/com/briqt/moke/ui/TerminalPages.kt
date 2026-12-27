@@ -295,6 +295,10 @@ internal fun SideColumn(app: AppPages, terminal: Screen.Terminal, ts: TermSessio
 @Composable
 internal fun ForwardsSide(ts: TermSession, sheet: Boolean, onClose: () -> Unit) {
     val context = LocalContext.current
+    if (ts.destination.collectAsState().value == com.briqt.moke.core.uniffi.Destination.Undecided) {
+        PanelText(stringResource(R.string.tmux_select_session))
+        return
+    }
     ts.forwards?.let { forwards ->
         ForwardPanel(
             forwards = forwards,

@@ -44,8 +44,6 @@
     <string name="remote_not_installed">Belum diinstal</string>
     <string name="remote_check_failed">Gagal memeriksa</string>
     <string name="session_connecting">Menghubungkan…</string>
-    <string name="tmux_no_others">Tidak ada sesi jarak jauh lain</string>
-    <string name="tmux_offline">Terputus. Sambungkan ulang untuk melihat</string>
     <string name="tmux_empty">Belum ada sesi jarak jauh</string>
     <string name="tmux_name_hint">Nama sesi jarak jauh</string>
     <string name="tmux_refresh">Muat ulang sesi jarak jauh</string>

@@ -238,7 +238,9 @@ pub fn kill(t: &TmuxSessionRef, only_if_alone: bool) -> Option<String> {
 }
 
 // A rejected guard must exit nonzero so the original terminal gets the fallback shell.
-const REJECT: &str = "run-shell 'exit 1'";
+// Some versions return success from if-shell even when run-shell failed.
+// A synchronous read of an invalid option fails on the calling client.
+const REJECT: &str = "show-options -g ' '";
 const FALLBACK: &str = include_str!("scripts/fallback.sh");
 
 fn clipboard(enabled: bool) -> &'static str {

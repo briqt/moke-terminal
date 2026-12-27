@@ -70,13 +70,8 @@ private fun TmuxUiState.listStatus() = remoteListStatus(
 private fun RemoteStatus.label(): Int? = when (this) {
     RemoteStatus.CHECKING -> R.string.tmux_checking
     RemoteStatus.EMPTY -> R.string.tmux_empty
-    RemoteStatus.ALL_OPEN -> R.string.tmux_no_others
     RemoteStatus.FAILED -> R.string.tmux_control_unavailable
     RemoteStatus.NOT_INSTALLED -> R.string.tmux_not_installed
-    RemoteStatus.DISCONNECTED -> R.string.tmux_offline
-    RemoteStatus.TARGET_CHANGED -> R.string.tmux_target_changed
-    RemoteStatus.UNSUPPORTED -> R.string.tmux_detection_unsupported
-    RemoteStatus.RECONNECT_REQUIRED -> R.string.tmux_owner_unavailable
     RemoteStatus.LIST -> null
 }
 
@@ -300,33 +295,20 @@ internal fun TmuxSessionList(
 @Composable
 internal fun RemoteStatusLine(
     status: RemoteStatus, retry: (() -> Unit)? = null, retryEnabled: Boolean = true, showLabel: Boolean = true,
-    retrying: Boolean = false,
 ) {
-    // A retry without a snapshot can switch back to Checking. Keep its button
-    // and label in place until the explicit request completes.
-    val visible = if (retrying) RemoteStatus.FAILED else status
-    val label = visible.label()?.takeIf { showLabel }
+    val label = status.label()?.takeIf { showLabel }
     if (label != null || retry != null) {
-        TmuxStatusText(label?.let { stringResource(it) }, visible == RemoteStatus.CHECKING, retry, retryEnabled, retrying)
+        TmuxStatusText(label?.let { stringResource(it) }, status == RemoteStatus.CHECKING, retry, retryEnabled)
     }
 }
 
 @Composable
 private fun TmuxStatusText(
     text: String?, loading: Boolean = false, retry: (() -> Unit)? = null,
-    retryEnabled: Boolean = true, retrying: Boolean = false,
+    retryEnabled: Boolean = true,
 ) {
-    val checkingLabel = stringResource(R.string.tmux_checking)
     val action: @Composable () -> Unit = {
-        if (retry != null) TextButton(onClick = retry, enabled = retryEnabled && !retrying) {
-            // Retain the label's measured size while the progress indicator replaces it.
-            Box(contentAlignment = Alignment.Center) {
-                Text(stringResource(R.string.tmux_retry), Modifier.alpha(if (retrying) 0f else 1f))
-                if (retrying) CircularProgressIndicator(
-                    Modifier.size(20.dp).semantics { contentDescription = checkingLabel }, strokeWidth = 2.dp,
-                )
-            }
-        }
+        if (retry != null) TextButton(onClick = retry, enabled = retryEnabled) { Text(stringResource(R.string.tmux_retry)) }
     }
     val below = retry != null && text != null && largeText()
     Column(Modifier.fillMaxWidth().padding(horizontal = if (largeText()) 0.dp else NotePad)) {

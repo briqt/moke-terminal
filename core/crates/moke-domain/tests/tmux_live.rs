@@ -449,6 +449,11 @@ fn every_command_does_its_work_and_no_other_starts_a_server() {
     assert_eq!(place.operate(kill(&target, true)).code, TmuxWireCode::Ok);
     let left = place.read(None, Some(&target.server));
     assert_eq!((left.kind, left.sessions.len()), (TmuxWireKind::Ready, 1));
+    // The server still exists but the requested session has gone. A rejected
+    // attachment must leave a live shell for the next verified observation.
+    let stale = open(&target, false, None, false).unwrap();
+    let output = place.run(&format!("SHELL=/usr/bin/true; {stale}"));
+    assert!(output.contains("tmux attach failed"), "{output}");
     let last = TmuxSessionRef {
         server: target.server.clone(),
         id: left.sessions[0].id.clone(),

@@ -48,8 +48,6 @@
     <string name="remote_not_installed">Non installé</string>
     <string name="remote_check_failed">Vérification impossible</string>
     <string name="session_connecting">Connexion…</string>
-    <string name="tmux_no_others">Aucune autre session distante</string>
-    <string name="tmux_offline">Hors ligne. Reconnectez-vous</string>
     <string name="tmux_empty">Aucune session distante</string>
     <string name="tmux_name_hint">Nom de la session distante</string>
     <string name="tmux_refresh">Actualiser les sessions distantes</string>

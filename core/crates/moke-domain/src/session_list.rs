@@ -86,7 +86,13 @@ pub fn landing(
             Destination::Remote { key: k } if Some(k.as_str()) == key => {
                 return Landing::Row { index };
             }
-            Destination::Undecided if pending.is_none() || Some(index) == front => {
+            Destination::Undecided
+                if pending.is_none_or(|old: u32| {
+                    Some(index) == front
+                        || Some(old) != front
+                            && row.row.started_at < all[old as usize].row.started_at
+                }) =>
+            {
                 pending = Some(index)
             }
             _ => {}

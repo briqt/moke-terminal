@@ -100,5 +100,5 @@ internal fun Flow<String>.paced(pause: suspend () -> Unit = { delay(1_000) }): F
 /** Whether one of these wants the user. */
 @Composable
 internal fun List<TermSession>.wantAttention(): Boolean = map { ts ->
-    key(ts.id) { ts.attention.collectAsState().value != null || ts.transport.program.collectAsState().value?.state == ProgramState.BLOCKED }
+    key(ts) { ts.attention.collectAsState().value != null || ts.transport.program.collectAsState().value?.state == ProgramState.BLOCKED }
 }.any { it }

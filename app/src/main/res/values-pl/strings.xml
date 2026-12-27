@@ -50,8 +50,6 @@
     <string name="remote_not_installed">Nie zainstalowano</string>
     <string name="remote_check_failed">Błąd sprawdzania</string>
     <string name="session_connecting">Łączenie…</string>
-    <string name="tmux_no_others">Brak innych sesji zdalnych</string>
-    <string name="tmux_offline">Rozłączono. Połącz ponownie, aby zobaczyć</string>
     <string name="tmux_empty">Brak zdalnych sesji</string>
     <string name="tmux_name_hint">Nazwa zdalnej sesji</string>
     <string name="tmux_refresh">Odśwież zdalne sesje</string>

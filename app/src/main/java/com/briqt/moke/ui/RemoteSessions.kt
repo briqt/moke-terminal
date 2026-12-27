@@ -46,11 +46,11 @@ import com.briqt.moke.core.uniffi.tmuxCatalog
 import com.briqt.moke.data.GroupBy
 import com.briqt.moke.data.SortBy
 import com.briqt.moke.terminal.sameInstance
+import com.briqt.moke.terminal.listKey
+import com.briqt.moke.core.uniffi.Destination
 import com.briqt.moke.core.uniffi.TmuxPhase
-import com.briqt.moke.core.uniffi.TmuxUnknownReason as CoreReason
 import com.briqt.moke.core.uniffi.remotePeersToRefresh
 import com.briqt.moke.core.uniffi.remotePlaces
-import com.briqt.moke.data.SessionPersistence
 import com.briqt.moke.terminal.TermSession
 import com.briqt.moke.terminal.Tmux
 import com.briqt.moke.terminal.TmuxIntent
@@ -76,28 +76,24 @@ internal data class RemoteViewer(
     val readAt: Long,
     /** The one it was opened for. */
     val intent: TmuxIntent,
-    val persistent: Boolean,
     val telnet: Boolean,
     val ready: Boolean,
 ) {
     fun connection() = RemoteConnection(
-        scope.copy(connectionId = id).core(), host, persistent, telnet, alive, ready, readAt,
+        scope.core(), host, telnet, alive, ready, readAt,
         TmuxPhase.valueOf(state.phase.name), state.targetChanged, state.presence is TmuxPresence.Ended,
-        state.currentBinding?.session?.core(), intent.core(), state.snapshot?.verified == true,
-        (state.presence as? TmuxPresence.Unknown)?.reason?.let { reason ->
-            CoreReason.entries.firstOrNull { it.name == reason.name }
-        },
+        (state.currentBinding ?: state.lastBinding?.takeUnless { alive })?.session?.core(), intent.core(), state.snapshot?.verified == true,
         state.lastBinding != null,
         state.snapshot?.observation?.server?.core(),
         state.snapshot?.let { state.sessions.map { RemoteRow(it.id, it.name, it.created, it.clients) } },
-        canCreateTmuxFromEndNotice(state), canRefreshTmuxObservation(state) && !state.busy,
     )
 }
 
 /** Recheck connections whose first observation may predate the requested attachment. */
 internal fun List<RemoteViewer>.toLookAt(id: String): List<RemoteViewer> {
-    val peers = remotePeersToRefresh(map { it.connection() }, id).toSet()
-    return filter { it.id in peers }
+    val from = firstOrNull { it.id == id } ?: return emptyList()
+    val peers = remotePeersToRefresh(map { it.connection() }, from.scope.connectionId).toSet()
+    return filter { it.scope.connectionId in peers }
 }
 
 /** The line and its items always use indices from the same snapshot. */
@@ -113,10 +109,13 @@ internal fun sessionLayout(sessions: List<TermSession>, grouping: GroupBy, sort:
             val viewer = viewers[i]
             val cached = ts.previousCatalog?.takeIf { viewer.alive && viewer.state.snapshot == null &&
                 viewer.state.phase in listOf(com.briqt.moke.terminal.TmuxPhase.IDLE, com.briqt.moke.terminal.TmuxPhase.CHECKING) }
-            val catalog = if (ts.group.remote) tmuxCatalog(
+            val catalog = remember(viewer, cached) { if (ts.group.remote) tmuxCatalog(
                 (cached?.let { viewer.copy(state = it, ready = true, readAt = 0) } ?: viewer).connection()
-            ) else null
-            ts.listing(directory ?: ts.lastDirectory, where).copy(catalog = catalog)
+            ) else null }
+            // A login script can already have attached this terminal while the
+            // user still has a choice. Count the client without deciding for them.
+            val occupied = viewer.state.currentBinding?.session?.let { Destination.Remote(it.listKey()) }
+            ts.listing(directory ?: ts.lastDirectory, occupied ?: where).copy(catalog = catalog)
         } }
         val hosts = sessions.sortedBy { it.group.order }.map { it.host.id }.distinct()
         val ordered = (order[GroupBy.HOST].orEmpty().filter { it in hosts } + hosts).distinct()
@@ -151,14 +150,15 @@ internal data class RemotePlace(
 )
 
 internal fun List<RemoteViewer>.places(source: String, front: String?): Map<TmuxSession, RemotePlace> {
-    val rows = firstOrNull { it.id == source }?.state?.sessions.orEmpty()
-    val places = remotePlaces(map { it.connection() }, source, front)
+    val current = firstOrNull { it.id == source } ?: return emptyMap()
+    val rows = current.state.sessions
+    val places = remotePlaces(map { it.connection() }, current.scope.connectionId, firstOrNull { it.id == front }?.scope?.connectionId)
     return rows.zip(places).associate { (row, p) -> row to RemotePlace(p.here, p.front, p.elsewhere) }
 }
 
 @Composable
 internal fun remoteViewers(sessions: List<TermSession>): List<RemoteViewer> = sessions.map { ts ->
-    key(ts.id) {
+    key(ts) {
         val alive by ts.alive.collectAsState()
         val state by ts.tmuxShown.collectAsState()
         ts.viewer(alive, state, ts.dataReady.collectAsState().value)
@@ -170,7 +170,7 @@ internal fun List<TermSession>.viewers() = map { it.viewer(it.alive.value, it.tm
 
 private fun TermSession.viewer(alive: Boolean, state: TmuxUiState, ready: Boolean) =
     RemoteViewer(id, host.id, scopeKey, alive, state, tmux.readAt, tmuxIntent,
-        host.persistence == SessionPersistence.TMUX, host.isTelnet, ready)
+        host.isTelnet, ready)
 
 internal class RemoteActions(
     val onList: (String) -> Unit,
@@ -260,7 +260,7 @@ internal fun RemoteLines(lines: List<HostLine>, named: Boolean, front: String?, 
         val active = source?.takeIf { it.ready }
         val expanded = line.host == front
         val label = stringResource(R.string.remote_others)
-        SegmentSlot(first = named && index == 0, last = index == lines.lastIndex) {
+        SegmentSlot(first = line.section == null && index == 0, last = index == lines.lastIndex) {
             Row(Modifier.fillMaxWidth().segment(), verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.weight(1f).clickable(enabled = active != null && actions.opener.opening == null) {
                     active?.let { actions.onList(it.id) }

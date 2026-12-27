@@ -17,6 +17,8 @@ import com.briqt.moke.core.uniffi.TmuxScope
 import com.briqt.moke.core.uniffi.TmuxTask
 import com.briqt.moke.data.GroupBy
 import com.briqt.moke.data.Host
+import com.briqt.moke.data.RemoteCloseAction
+import com.briqt.moke.terminal.selectionFor
 import com.briqt.moke.data.HostProtocol
 import com.briqt.moke.data.SessionPersistence
 import com.briqt.moke.data.StoreResult.Saved
@@ -26,7 +28,6 @@ import com.briqt.moke.localized
 import com.briqt.moke.terminal.KernelTmuxBackend
 import com.briqt.moke.terminal.TerminalAlerts
 import com.briqt.moke.terminal.TermSession
-import com.briqt.moke.terminal.selectionFor
 import com.briqt.moke.terminal.TmuxIntent
 import com.briqt.moke.terminal.TmuxPresence
 import com.briqt.moke.terminal.attachedFrame
@@ -35,6 +36,7 @@ import com.briqt.moke.terminal.ref
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.Continuation
 import kotlin.coroutines.intrinsics.startCoroutineUninterceptedOrReturn
+import kotlinx.coroutines.async
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -218,6 +220,62 @@ class RemoteListTest {
         assertEquals(probe.id, replacement.id)
         assertEquals(listOf(replacement), sessions)
         assertNull(TerminalAlerts.visibleSessionId)
+    }
+
+    @Test(timeout = 90_000)
+    fun onlyAnExplicitAnswerCanConsumeThePendingRow() = onPage {
+        val active = open(host, "agent")
+        tap(text(R.string.nav_connections))
+        tap(host.label)
+        val pending = opened(listOf(active))
+        inFront(pending)
+        connect(pending, null)
+        val view = active.tmuxState.value
+        val current = checkNotNull(view.selectionFor(view.sessions.first { it.name == "agent" }))
+        assertEquals(active.id, vm.openTmuxSession(active, current))
+        assertEquals(listOf(active, pending), sessions)
+        tap("agent")
+        until { sessions == listOf(active) }
+        inFront(active)
+    }
+
+    @Test(timeout = 90_000)
+    fun closingAnUnansweredRowNeverEndsAnAttachedSession() = onPage {
+        vm.setRemoteCloseAction(RemoteCloseAction.END)
+        until { vm.remoteCloseAction.value == RemoteCloseAction.END }
+        tap(text(R.string.nav_connections))
+        tap(host.label)
+        val pending = opened(emptyList())
+        inFront(pending)
+        connect(pending, "agent")
+        assertNull(pending.forwards)
+        toSessions()
+        until { count(2) }
+        tap(text(R.string.action_more_of, text(R.string.tmux_select_session)))
+        tap(text(R.string.close_session))
+        until { sessions.isEmpty() }
+        assertEquals("agent", ServerWithSessions.inside[pending.connectionId])
+    }
+
+    @Test(timeout = 90_000)
+    fun simultaneousChoicesCannotDuplicateOrReviveAClosedRow() = onPage {
+        val one = open(host, "api")
+        val two = open(host, "agent")
+        val gate = CompletableDeferred<Unit>().also { ServerWithSessions.gate = it }
+        suspend fun choose(row: TermSession): String? {
+            val state = row.tmuxState.value
+            return vm.openTmuxSession(row, checkNotNull(state.selectionFor(state.sessions.first { it.name == "build" })))
+        }
+        kotlinx.coroutines.coroutineScope {
+            val first = async { choose(one) }
+            try {
+                until { app.sessions.openings[one.scopeKey]?.staged != null }
+                assertNull(choose(two))
+                app.sessions.close(one.id)
+            } finally { gate.complete(Unit) }
+            assertNull(first.await())
+        }
+        assertEquals(listOf(two), sessions)
     }
 
     @Test(timeout = 90_000)
@@ -413,19 +471,19 @@ class RemoteListTest {
     }
 
     @Test(timeout = 90_000)
-    fun oneThatNeverGotThereDoesNotStandInTheWay() = onPage {
+    fun aFirstReadBeforeAttachmentKeepsTheDestination() = onPage {
         val ts = open(host, "api")
         toSession(ts)
         switcher()
         tap("agent")
         val astray = opened(listOf(ts))
         inFront(astray)
-        // The session goes on, but this connection ended up in a plain shell.
+        // The connection has a target but no verified client yet.
         connect(astray, null)
         assertEquals(TmuxPresence.Pending, astray.tmuxState.value.presence)
         toSessions()
         tap(heading)
-        until { row("agent") == listOf("agent") }
+        until { row("agent") == listOf("agent", text(R.string.tmux_opened)) }
         tap("agent")
         inFront(astray)
         assertEquals(listOf(ts, astray), sessions)
@@ -563,8 +621,10 @@ class RemoteListTest {
         val agent = open(host, "agent")
         toSessions()
         until { count(1) }
+        val title = api.displayTitle.value
         lose(api)
         until { count(1) }
+        assertEquals(title, api.displayTitle.value)
         lose(agent)
         until { shows(heading) && shows(text(R.string.remote_offline)) }
     }

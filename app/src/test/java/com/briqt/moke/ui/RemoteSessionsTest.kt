@@ -21,7 +21,7 @@ class RemoteSessionsTest {
         }
         // One that is on its way was not looked at yet.
         val snapshot = TmuxSnapshot(scope, 1, TmuxObservation(TmuxProbeKind.READY, owner, server, list), verified = true).takeIf { inside != null || wanted == null }
-        return RemoteViewer(id, host, scope, alive, TmuxUiState(TmuxPhase.READY, list, snapshot = snapshot, presence = presence, lastBinding = (presence as? TmuxPresence.Attached)?.binding).change(), readAt, wanted?.let { TmuxIntent.Open(it.ref(server)) } ?: TmuxIntent.None, persistent = true, telnet = false, ready = true)
+        return RemoteViewer(id, host, scope, alive, TmuxUiState(TmuxPhase.READY, list, snapshot = snapshot, presence = presence, lastBinding = (presence as? TmuxPresence.Attached)?.binding).change(), readAt, wanted?.let { TmuxIntent.Open(it.ref(server)) } ?: TmuxIntent.None, telnet = false, ready = true)
     }
     @Test fun aListThatComesUpLooksWhereTheOthersAre() {
         val list = viewer("b").state.snapshot

@@ -183,7 +183,7 @@ internal fun HomeScreen(
 
     if (tab == HomeTab.Sessions) {
         sessions.forEach { session ->
-            key(session.id) {
+            key(session) {
                 TmuxVisibility(session)
             }
         }
@@ -859,12 +859,12 @@ private fun SessionsContent(
     RefreshRemotes(remotes, remote)
     val groups = projection.groups(sessions)
     val ungroupedLabel = stringResource(R.string.ungrouped)
-    val front = sessions.firstOrNull { it.id == marked }?.host?.id.takeIf { switcher != null }
+    val front = if (switcher == null) null else sessions.firstOrNull { it.id == marked }?.host?.id
     if (switcher != null && !switcher.initialized) {
         switcher.frozen = remotes.find { it.host == front }
         switcher.initialized = true
     }
-    val footers = remotes.groupBy { it.section }
+    val bySection = remotes.groupBy { it.section }
     val named = groupBy != GroupBy.HOST
     val switchedToManual = stringResource(R.string.sessions_sorted_manually)
 
@@ -894,10 +894,10 @@ private fun SessionsContent(
         contentPadding = PaddingValues(start = RowSide, end = RowSide, top = 4.dp, bottom = 12.dp + listEnd(padding)),
         onItemHold = { menuFor = it.id },
         startAt = marked.takeIf { !whole },
-        footers = footers.keys.filterNotNull().toSet(),
-        footer = { group -> Column { RemoteLines(footers[group].orEmpty(), named, front, switcher?.frozen, remote) } },
+        footers = bySection.keys.filterNotNull().toSet(),
+        footer = { group -> Column { RemoteLines(bySection[group].orEmpty(), named, front, switcher?.frozen, remote) } },
         afterGroups = {
-            footers[null]?.let { end -> item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
+            bySection[null]?.let { end -> item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
                 Column(Modifier.padding(top = 8.dp)) { RemoteLines(end, true, front, switcher?.frozen, remote) }
             } }
         },
@@ -922,7 +922,7 @@ private fun SessionsContent(
         )
     }
     sessions.firstOrNull { it.id == editingTitleId }?.let { session ->
-        key(session.id) {
+        key(session) {
             val prefix by session.customPrefix.collectAsState()
             val customTitle by session.customTitle.collectAsState()
             val automaticPrefix by session.automaticPrefix.collectAsState()

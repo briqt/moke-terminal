@@ -51,8 +51,6 @@
     <string name="remote_not_installed">未安装</string>
     <string name="remote_check_failed">无法检查</string>
     <string name="session_connecting">连接中…</string>
-    <string name="tmux_no_others">没有其他远端会话</string>
-    <string name="tmux_offline">未连接，重新连接后可查看</string>
     <string name="tmux_empty">暂无远端会话</string>
     <string name="tmux_name_hint">远端会话名</string>
     <string name="tmux_refresh">刷新远端会话</string>

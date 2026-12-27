@@ -48,8 +48,6 @@
     <string name="remote_not_installed">Non installato</string>
     <string name="remote_check_failed">Verifica non riuscita</string>
     <string name="session_connecting">Connessione…</string>
-    <string name="tmux_no_others">Nessun’altra sessione remota</string>
-    <string name="tmux_offline">Disconnesso. Riconnettiti per vederle</string>
     <string name="tmux_empty">Nessuna sessione remota</string>
     <string name="tmux_name_hint">Nome della sessione remota</string>
     <string name="tmux_refresh">Aggiorna sessioni remote</string>

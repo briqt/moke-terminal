@@ -69,7 +69,28 @@ fn list_snapshots_and_drag_commits() {
                     _ => panic!("{line}"),
                 };
                 assert_eq!(
-                    project_sessions(&rows, grouping, sort, &csv(f[3])),
+                    session_list(
+                        &rows
+                            .iter()
+                            .map(|r| ListedSession {
+                                host: format!(
+                                    "4:host{}:{}",
+                                    r.display_name.encode_utf16().count(),
+                                    r.display_name
+                                ),
+                                row: r.clone(),
+                                epoch: 0,
+                                changed: false,
+                                destination: Destination::Shell,
+                                catalog: None,
+                            })
+                            .collect::<Vec<_>>(),
+                        grouping,
+                        sort,
+                        &csv(f[3]),
+                        &csv(f[3])
+                    )
+                    .list,
                     expected(&f[4..]),
                     "{line}"
                 );

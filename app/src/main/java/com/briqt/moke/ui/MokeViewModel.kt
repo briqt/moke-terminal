@@ -1034,10 +1034,10 @@ class MokeViewModel(app: Application) : AndroidViewModel(app) {
     fun clearFinishedTransfers() = transfers.clearFinished()
 
     /** 把远端路径写进终端输入行（已 shell 转义），省掉在手机上手打长路径。 */
-    fun sendToTerminal(sessionId: String, text: String) {
-        val ts = sessions.get(sessionId) ?: return
-        if (ts.undecided || !ts.alive.value || !ts.dataReady.value || ts.tmuxState.value.targetChanged) return
+    fun sendToTerminal(ts: TermSession, text: String): Boolean {
+        if (sessions.get(ts.id) !== ts || ts.undecided || !ts.alive.value || !ts.dataReady.value || ts.tmuxState.value.targetChanged) return false
         ts.session.write(text)
+        return true
     }
 
     fun setColorScheme(id: String) = viewModelScope.launch { settings.setColorScheme(id) }

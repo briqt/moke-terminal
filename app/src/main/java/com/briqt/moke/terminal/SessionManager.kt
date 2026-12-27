@@ -177,7 +177,8 @@ class TermSession internal constructor(
     private val telnetBackspaceState = MutableStateFlow(host.telnetBackspace)
     val telnetCharset: StateFlow<TelnetCharset> = telnetCharsetState.asStateFlow()
     val telnetBackspace: StateFlow<TelnetBackspace> = telnetBackspaceState.asStateFlow()
-    val forwards: PortForwards? = (transport as? KernelForwardSource)?.let { PortForwards(KernelForwardBackend(it)) }
+    val forwards: PortForwards? get() = forwarding.takeUnless { undecided }
+    private val forwarding = (transport as? KernelForwardSource)?.let { PortForwards(KernelForwardBackend(it)) }
     internal val tmux = bindTmux(this)
     val tmuxState: StateFlow<TmuxUiState> = tmux.state
     val tmuxShown: StateFlow<TmuxUiState> = tmux.shown
@@ -244,8 +245,9 @@ class TermSession internal constructor(
         automaticTitleState.value = SessionTitlePolicy.automaticTitle(usesMosh, pane?.pane?.title, title.value, fallback)
     }
     internal fun updateDisplayTitle(title: String) {
-        if (!alive.value && lastTitle != null) return
-        if (this.title.value.isNotBlank() || tmuxState.value.currentPane != null || directory.value != null) lastTitle = null
+        if (!alive.value) return
+        if (tmuxState.value.currentBinding != null || destination.value !is Destination.Remote &&
+            (this.title.value.isNotBlank() || directory.value != null)) lastTitle = null
         displayTitleState.value = lastTitle ?: title
     }
 }
@@ -399,7 +401,9 @@ class SessionManager internal constructor(
             ts.draft.value = inPlaceOf.draft.value
             ts.lastActivityAt = inPlaceOf.lastActivityAt
             ts.lastDirectory = inPlaceOf.directory.value ?: inPlaceOf.lastDirectory
-            ts.lastTitle = inPlaceOf.displayTitle.value
+            ts.lastTitle = if (inPlaceOf.undecided && tmuxIntent is TmuxIntent.Open)
+                SessionTitlePolicy.display(ts.customPrefix.value, ts.customTitle.value, tmuxIntent.target.name, host.displayName)
+            else inPlaceOf.displayTitle.value
             if (inPlaceOf.alive.value) ts.previousCatalog = inPlaceOf.tmuxShown.value.takeIf { it.snapshot?.verified == true }
         }
         val onUp: () -> Unit = {
@@ -527,6 +531,7 @@ class SessionManager internal constructor(
 
     /** Tells of a program that wants the user, is done or has failed while nobody looks, until it says something else. */
     private fun reported(ts: TermSession, program: ProgramStatus?) {
+        if (get(ts.id) !== ts) return
         if (program != null) ts.attention.value = null
         val news = sessionNews(program, null, null)
         when (news.mark) {
