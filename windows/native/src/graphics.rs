@@ -78,12 +78,7 @@ pub async fn render(shared: Arc<Shared>, mut frames: tokio::sync::watch::Receive
             if shared.events.closing.load(Ordering::Acquire) || frames.has_changed().is_err() {
                 return;
             }
-            if gpu
-                .as_ref()
-                .is_some_and(|d| d.generation != next.generation)
-            {
-                gpu = None;
-            }
+
             let result = (|| -> Result<()> {
                 #[cfg(debug_assertions)]
                 if next.device == u64::MAX
@@ -94,11 +89,15 @@ pub async fn render(shared: Arc<Shared>, mut frames: tokio::sync::watch::Receive
                 {
                     return Err(DXGI_ERROR_DEVICE_REMOVED.into());
                 }
-                let new = gpu.is_none();
-                if new {
+                let new = gpu.as_ref().is_none_or(|d| d.generation != next.generation);
+                if gpu.is_none() {
                     gpu = Some(Device::new(&next)?)
                 }
                 let device = gpu.as_mut().unwrap();
+                if new {
+                    device.generation = next.generation;
+                    device.last = None;
+                }
                 device.present(&next)?;
                 if new {
                     *shared.chain.lock().unwrap_or_else(|e| e.into_inner()) =
@@ -317,7 +316,7 @@ impl Device {
                     DXGI_SWAP_CHAIN_FLAG(0),
                 )?;
             }
-            if self.target.is_none() || self.size.dpi != s.dpi {
+            if self.target.is_none() || self.size.dpi != s.dpi || self.size.font != s.font {
                 let scale = 96. / s.dpi as f32;
                 self.chain
                     .cast::<IDXGISwapChain2>()?
@@ -367,7 +366,7 @@ impl Device {
                             DWRITE_FONT_STYLE_NORMAL
                         },
                         DWRITE_FONT_STRETCH_NORMAL,
-                        14. * s.dpi as f32 / 96.,
+                        s.half_points() as f32 * s.dpi as f32 / 144.,
                         w!(""),
                     )?;
                     fmt.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
@@ -456,7 +455,9 @@ impl Device {
                     params.DirtyRectsCount = dirty.len() as u32;
                     params.pDirtyRects = dirty.as_mut_ptr();
                 }
+                timing::mark("present.begin");
                 self.chain.Present1(0, DXGI_PRESENT(0), &params).ok()?;
+                timing::mark("present.end");
             }
         }
         self.last = Some(scene.clone());

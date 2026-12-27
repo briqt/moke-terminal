@@ -6,10 +6,11 @@ use std::{pin::Pin, time::Duration};
 
 pub(super) struct Transfer {
     id: u64,
-    cancel: Arc<AtomicBool>,
+    pub(super) keep_selection: bool,
+    pub(super) cancel: Arc<AtomicBool>,
     selection: Option<(Mark, Mark)>,
     bracket: Arc<AtomicBool>,
-    task: Pin<Box<dyn Future<Output = Result<()>>>>,
+    pub(super) task: Pin<Box<dyn Future<Output = Result<()>>>>,
 }
 
 impl View {
@@ -29,12 +30,7 @@ impl View {
         };
         let shell = self.shell.as_ref().ok_or("closed")?;
         let text = if copy {
-            let (a, b) = self.range().ok_or("changed")?;
-            Some(
-                shell
-                    .selected(self.frame.as_ref().unwrap().clone(), a, b)
-                    .await?,
-            )
+            Some(shell.selected(self.held.ok_or("changed")?).await?)
         } else {
             None
         };
@@ -54,6 +50,7 @@ impl View {
             Ok(())
         });
         self.transfer = Some(Transfer {
+            keep_selection: false,
             id,
             cancel,
             selection,
@@ -75,7 +72,10 @@ impl View {
         {
             result = Err(code);
         }
-        if result.is_ok() && (t.selection.is_none() || t.selection == self.anchor.zip(self.end)) {
+        if result.is_ok()
+            && !t.keep_selection
+            && (t.selection.is_none() || t.selection == self.anchor.zip(self.end))
+        {
             if t.selection.is_none() {
                 self.typed = true;
             }
@@ -96,6 +96,7 @@ impl View {
             .is_some_and(|t| t.selection.is_none())
     }
 }
+#[cfg(test)]
 pub(super) async fn next(transfer: &mut Option<Transfer>) -> Result<()> {
     match transfer {
         Some(t) if t.cancel.load(Ordering::Acquire) => Err("cancelled"),

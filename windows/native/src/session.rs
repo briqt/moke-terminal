@@ -12,7 +12,7 @@ use moke_kernel::{
 };
 
 use moke_vt::{
-    Frame, Point, Size,
+    Frame, Size,
     engine::{Mutation, Place, VtInput, VtScrollRoute},
 };
 use std::{sync::Arc, time::Duration};
@@ -21,10 +21,12 @@ pub type Result<T> = std::result::Result<T, &'static str>;
 
 pub struct Shell {
     pub session: Session,
-    pub name: String,
+    pub diagnostic: Arc<std::sync::OnceLock<i32>>,
+
     pub directory_token: Option<String>,
     pub control: Option<Arc<moke_pty::Control>>,
-    op: OperationId,
+    pub(crate) op: OperationId,
+    pub(crate) published: i64,
     pub through: u64,
     size: Size,
     pub history_generation: i64,
@@ -106,9 +108,10 @@ impl Shell {
             instance: port.instance(),
             serial: view,
         };
-        let name = launch.options.name.clone();
+
         let directory_token = launch.directory_token.take();
-        let (membership, connector) = launch.link();
+        let diagnostic = Arc::new(std::sync::OnceLock::new());
+        let (membership, connector) = launch.link_diagnosed(diagnostic.clone());
         if port
             .open_session(op, seed(view, size), membership, connector)
             .await
@@ -124,7 +127,9 @@ impl Shell {
             .ok_or("start")?;
         Ok(Self {
             session,
-            name,
+            diagnostic,
+            published: 0,
+
             directory_token,
             control: None,
             op,
@@ -220,10 +225,12 @@ impl Shell {
             .map_err(|_| "closed")?
             .map_err(|_| "scroll")
     }
-    pub async fn frame(&self) -> Result<Frame> {
+    pub async fn frame(&mut self) -> Result<Frame> {
+        let session_id = format!("local-{}", self.op.serial);
         let count = self.size.rows as usize;
         let batch = (65536 / self.size.cols as usize).min(256);
-        self.session
+        let (frame, published) = self
+            .session
             .turn(move |d| {
                 let t = d.terminal();
                 let first = t.reading().map_or(0, |r| r.row.min(0));
@@ -247,60 +254,26 @@ impl Shell {
                     f.rows.extend(part.rows);
                     f.links.extend(part.links);
                 }
-                Ok::<_, moke_vt::Error>(f)
+                // Register the exact rows read above before any other turn
+                // can change the screen. Never suppress display on a budget
+                // miss: disable gestures until the next successful frame.
+                let request = crate::selection::request(session_id, &f);
+                let published = d
+                    .frame(request)
+                    .and_then(|snapshot| {
+                        let stamp = snapshot.stamp().clone();
+                        let id = stamp.frame_id;
+                        d.confirm(stamp)?;
+                        Ok(id)
+                    })
+                    .unwrap_or(0);
+                Ok::<_, moke_vt::Error>((f, published))
             })
             .await
             .map_err(|_| "closed")?
-            .map_err(|_| "frame")
-    }
-    pub async fn selected(&self, frame: Arc<Frame>, mut a: Point, mut b: Point) -> Result<String> {
-        self.session
-            .turn(move |d| {
-                let t = d.terminal();
-                // Output may have advanced between the last frame and button-up.
-                // Check the selected cells, not an unrelated prompt or cursor change.
-                if t.version() != frame.version {
-                    let now = t.read_rows(t.version(), 0, 0)?;
-                    if (now.epoch, now.size) != (frame.epoch, frame.size) {
-                        return Err(moke_vt::Error::Stale);
-                    }
-                    let shift = now.shift.saturating_sub(frame.shift).min(i32::MAX as u64) as i32;
-                    for (i, old) in frame.rows.iter().enumerate() {
-                        let y = frame.first + i as i32;
-                        if y < a.row || y > b.row {
-                            continue;
-                        }
-                        let fresh = t.read_rows(t.version(), y.saturating_sub(shift), 1)?;
-                        let new = &fresh.rows[0];
-                        let first = if y == a.row { a.col } else { 0 };
-                        let last = if y == b.row {
-                            b.col
-                        } else {
-                            frame.size.cols - 1
-                        };
-                        let selected = |c: &&moke_vt::Cell| {
-                            c.col <= last
-                                && (c.col >= first
-                                    || (c.col + 1 == first && c.width == moke_vt::Width::Double))
-                        };
-                        if old.wrapped != new.wrapped
-                            || old
-                                .cells
-                                .iter()
-                                .filter(selected)
-                                .ne(new.cells.iter().filter(selected))
-                        {
-                            return Err(moke_vt::Error::Stale);
-                        }
-                    }
-                    a.row = a.row.saturating_sub(shift);
-                    b.row = b.row.saturating_sub(shift);
-                }
-                t.select(t.version(), a, b)
-            })
-            .await
-            .map_err(|_| "closed")?
-            .map_err(|_| "changed")
+            .map_err(|_| "frame")?;
+        self.published = published;
+        Ok(frame)
     }
 }
 

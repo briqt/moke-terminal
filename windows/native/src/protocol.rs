@@ -15,6 +15,14 @@ use windows::Win32::{Foundation::HANDLE, System::Threading::SetEvent};
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Op {
     Info,
+    Settings,
+    Set,
+    Shells,
+    Foreground,
+    Undo,
+    Rename,
+    Restart,
+    SelectAll,
     Open,
     Close,
     Copy,
@@ -27,15 +35,23 @@ pub enum Op {
     Panic,
 }
 impl Op {
-    pub fn parse(json: &[u8]) -> Option<(Self, u64)> {
+    pub fn parse(json: &[u8]) -> Option<(Self, u64, Value)> {
         let v: Value = serde_json::from_slice(json).ok()?;
         let view = match v.get("view") {
-            Some(n) => n.as_u64().filter(|id| *id > 0 && *id < 1 << 63)?,
+            Some(n) => n.as_u64().filter(|id| *id > 0 && *id < crate::PREVIEW)?,
             None => 0,
         };
         let op = match v.get("op")?.as_str()? {
             "info" if view == 0 => Self::Info,
+            "settings" if view == 0 => Self::Settings,
+            "set" if view == 0 && v["patch"].is_object() => Self::Set,
+            "shells" if view == 0 => Self::Shells,
+            "foreground" => Self::Foreground,
             _ if view == 0 => return None,
+            "restart" => Self::Restart,
+            "rename" if v["title"].is_string() => Self::Rename,
+            "undo" => Self::Undo,
+            "selectAll" => Self::SelectAll,
             "open" => Self::Open,
             "close" => Self::Close,
             "copy" => Self::Copy,
@@ -48,7 +64,7 @@ impl Op {
             "debug.panic" => Self::Panic,
             _ => return None,
         };
-        Some((op, view))
+        Some((op, view, v))
     }
 }
 
@@ -136,7 +152,8 @@ impl Events {
         self.wake.signal();
     }
     pub fn notify(&self, view: u64, event: &'static str, body: Value) {
-        let key = matches!(event, "title" | "directory" | "selection").then_some((view, event));
+        let key = matches!(event, "session" | "title" | "directory" | "selection")
+            .then_some((view, event));
         let bytes = match event {
             "exit" | "error" => json!({"event":event,"view":view,"code":body}),
             _ => json!({"event":event,"view":view,"value":body}),
@@ -189,6 +206,9 @@ impl Events {
         *bytes = item.bytes.len();
         if buffer.len() < *bytes {
             return MORE;
+        }
+        if matches!(item.state, Some((_, "session"))) {
+            crate::timing::mark("session.ui");
         }
         buffer[..*bytes].copy_from_slice(&item.bytes);
         s.queue.pop_front();

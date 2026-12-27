@@ -47,6 +47,7 @@ fn drag_copy_clears_selection_and_paste_reaches_shell() {
             let (draw, _) = watch::channel(None);
             let mut view = View::new(Shared::new(Wake(0)), draw);
             view.size = size;
+            view.window = 1;
             let root = std::env::var_os("SystemRoot").unwrap();
             let program = moke_pty::Program {
                 program: std::path::PathBuf::from(root)
@@ -80,8 +81,57 @@ fn drag_copy_clears_selection_and_paste_reaches_shell() {
                 delta: 0,
                 action,
                 button: 1,
+                clicks: 1,
                 modifiers: 0,
             };
+            // Shared word, shift-extension, logical line and select-all.
+            view.pointer(Pointer {
+                clicks: 2,
+                ..pointer(1, 1)
+            })
+            .await
+            .unwrap();
+            view.pointer(pointer(2, 1)).await.unwrap();
+            let text = |view: &View| {
+                let session = view.shell.as_ref().unwrap().session.clone();
+                let held = view.held.unwrap();
+                async move {
+                    match moke_kernel::selection::text(&session, 1, held.id, held.revision)
+                        .await
+                        .unwrap()
+                    {
+                        moke_kernel::selection::VtCopy::Text { text } => text,
+                        _ => panic!("stale selection"),
+                    }
+                }
+            };
+            assert_eq!(text(&view).await, "echo");
+            view.pointer(Pointer {
+                modifiers: input::SHIFT,
+                ..pointer(1, 6)
+            })
+            .await
+            .unwrap();
+            view.pointer(pointer(2, 6)).await.unwrap();
+            assert_eq!(text(&view).await, "echo MOKE");
+            view.shared.auto_copy.store(true, Ordering::Release);
+            view.pointer(Pointer {
+                clicks: 3,
+                ..pointer(1, 7)
+            })
+            .await
+            .unwrap();
+            view.pointer(pointer(2, 7)).await.unwrap();
+            let copied = transfer::next(&mut view.transfer).await;
+            view.finish_transfer(copied).await;
+            assert_eq!(text(&view).await, "echo MOKE-OK");
+            assert_eq!(
+                exchange(0, None, Default::default()).await.unwrap(),
+                "echo MOKE-OK"
+            );
+            view.shared.auto_copy.store(false, Ordering::Release);
+            view.gesture(None).await.unwrap();
+            assert!(text(&view).await.contains("echo MOKE-OK"));
             view.pointer(pointer(1, 0)).await.unwrap();
             view.pointer(pointer(0, 11)).await.unwrap();
             view.pointer(pointer(2, 11)).await.unwrap();

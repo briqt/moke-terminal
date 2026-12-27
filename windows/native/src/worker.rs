@@ -12,11 +12,14 @@ use moke_vt::{Frame, Point, engine::VtInput};
 use serde_json::json;
 use tokio::sync::watch;
 
+mod hub;
+mod status;
 #[cfg(test)]
 mod tests;
 mod transfer;
 #[cfg(not(test))]
 use crate::clipboard::exchange;
+use serde_json::Value;
 #[cfg(test)]
 use tests::exchange;
 
@@ -38,22 +41,22 @@ pub fn run(shared: Arc<Shared>, rx: mpsc::UnboundedReceiver<Message>) {
             }
         })
         .expect("renderer");
-    let mut view = View::new(shared, draw);
+    let mut hub = hub::Hub::new(shared, draw);
     let outcome = catch_unwind(AssertUnwindSafe(|| {
         kernel.handle().block_on(async {
             tokio::select! {
-                _ = view.run(&kernel, rx) => {}
+                _ = hub.run(&kernel, rx) => {}
                 _ = fault => {
-                    view.error("render");
-                    view.close(&kernel).await;
+                    hub.shared.events.notify(0,"error",json!("render"));
+                    hub.close(&kernel).await;
                 }
             }
         })
     }));
     if outcome.is_err() {
-        kernel.handle().block_on(view.close(&kernel))
+        kernel.handle().block_on(hub.close(&kernel))
     }
-    drop(view.draw);
+    drop(hub);
     if let Err(panic) = thread.join() {
         std::panic::resume_unwind(panic);
     }
@@ -84,10 +87,23 @@ struct View {
     id: u64,
     size: Size,
     frame_due: tokio::time::Instant,
+    interactive: tokio::time::Instant,
     period: std::time::Duration,
     dirty: bool,
     shell: Option<Shell>,
-    opened: bool,
+    updates: Option<std::pin::Pin<Box<dyn Future<Output = Result<Snapshot>>>>>,
+    expires: Option<tokio::time::Instant>,
+    phase: &'static str,
+    reason: &'static str,
+    item: Value,
+    directory: String,
+    home: String,
+    custom: String,
+    status: status::Status,
+    detail_code: Option<i32>,
+    last: Value,
+    mouse: u32,
+    removed: bool,
     opening: Option<(u64, Arc<AtomicBool>)>,
     transfer: Option<transfer::Transfer>,
     early: Vec<Message>,
@@ -98,7 +114,8 @@ struct View {
     preedit: String,
     anchor: Option<Mark>,
     end: Option<Mark>,
-    selected_text: Option<String>,
+    held: Option<moke_kernel::selection::VtHeld>,
+    serial: u64,
     drag: bool,
     mouse_button: u32,
     wheel: i32,
@@ -119,10 +136,23 @@ impl View {
             id: 0,
             size: Size::default(),
             frame_due: tokio::time::Instant::now(),
+            interactive: tokio::time::Instant::now(),
             period: graphics::refresh_period(),
             dirty: false,
             shell: None,
-            opened: false,
+            updates: None,
+            expires: None,
+            phase: "new",
+            reason: "",
+            item: Value::Null,
+            directory: String::new(),
+            home: String::new(),
+            custom: String::new(),
+            status: Default::default(),
+            detail_code: None,
+            last: Value::Null,
+            mouse: 0,
+            removed: false,
             opening: None,
             transfer: None,
             early: Vec::new(),
@@ -133,7 +163,8 @@ impl View {
             preedit: String::new(),
             anchor: None,
             end: None,
-            selected_text: None,
+            held: None,
+            serial: 0,
             drag: false,
             mouse_button: 0,
             wheel: 0,
@@ -142,65 +173,6 @@ impl View {
             device: 0,
             consumed: Default::default(),
         }
-    }
-    async fn run(&mut self, kernel: &Kernel, mut rx: mpsc::UnboundedReceiver<Message>) {
-        // Keep the in-flight snapshot future across input: cancelling it after
-        // the kernel drained effects would lose one-shot directory reports.
-        let mut update = Box::pin(session::next(None));
-        loop {
-            tokio::select! {
-                result = transfer::next(&mut self.transfer) => {
-                    self.finish_transfer(result).await;
-                    if !matches!(result,Err("cancelled" | "closed")) {
-                        for msg in std::mem::take(&mut self.early) {
-                            if let Err(code) = self.action(kernel, msg).await {
-                                self.error(code);
-                            }
-                        }
-                    } else {
-                        self.early.clear();
-                    }
-                }
-                message = rx.recv() => {
-                    if self.shared.events.closing.load(Ordering::Acquire) { break; }
-                    let Some(msg) = message else { break };
-                    if matches!(msg, Message::Shutdown) { break; }
-                    let was_open = self.shell.is_some();
-                    if let Err(code) = self.action(kernel, msg).await {
-                        self.error(code);
-                    }
-                    if self.shell.is_some() != was_open {
-                        update.set(session::next(self.shell.as_ref()));
-                    }
-                }
-                _ = tokio::time::sleep_until(self.frame_due), if self.dirty => {
-                    self.dirty = false;
-                    self.frame_due = tokio::time::Instant::now() + self.period;
-                    if self.window != 0 && self.size.visible()
-                        && let Err(code) = self.refresh().await
-                    {
-                        self.error(code);
-                    }
-                }
-                snapshot = &mut update => {
-                    match snapshot {
-                        Ok(s) => self.update(kernel, s).await,
-                        Err(code) => {
-                            self.error(code);
-                            self.close(kernel).await;
-                        }
-                    }
-                    update.set(session::next(self.shell.as_ref()));
-                }
-            }
-            if let Some((_, flag)) = &self.opening
-                && flag.load(Ordering::Acquire)
-            {
-                self.close(kernel).await;
-                update.set(session::next(None));
-            }
-        }
-        self.close(kernel).await;
     }
     fn error(&self, code: &str) {
         self.shared.events.notify(self.id, "error", json!(code));
@@ -217,6 +189,7 @@ impl View {
             "cancelled"
         };
         self.finish_transfer(Err(reason)).await;
+        self.updates = None;
         self.early.clear();
         self.finish_open(Err(reason));
         if let Some(shell) = self.shell.take() {
@@ -224,6 +197,8 @@ impl View {
         }
     }
     async fn update(&mut self, kernel: &Kernel, snapshot: Snapshot) {
+        timing::mark("snapshot");
+        self.observe(&snapshot);
         let shell = self.shell.as_mut().unwrap();
         shell.through = snapshot.through;
         shell.encoding_revision = snapshot.update.encoding_revision;
@@ -242,35 +217,21 @@ impl View {
                 && shell
                     .control
                     .as_ref()
-                    .is_some_and(|c| !input::other_foreground(c.process_id()))
+                    .is_some_and(|c| matches!(crate::shell::child(c.process_id()), Ok(None)))
             {
-                self.shared.events.notify(self.id, "directory", json!(path));
+                self.directory = path;
+                self.status.changed = true;
             }
         }
-        let leaf = snapshot.title.rsplit(['/', '\\']).next().unwrap_or("");
-        let title = if snapshot.title.is_empty()
-            || matches!(
-                leaf.to_ascii_lowercase().as_str(),
-                "pwsh.exe" | "powershell.exe" | "cmd.exe"
-            ) {
-            shell.name.as_str()
-        } else {
-            &snapshot.title
-        };
-        if title != self.title {
-            self.title = title
-                .chars()
-                .filter(|c| !c.is_control())
-                .take(256)
-                .collect();
-            self.shared
-                .events
-                .notify(self.id, "title", json!(self.title));
+
+        self.mouse = snapshot.update.mouse_mode.into();
+        if self.window != 0 {
+            self.shared.mouse.store(self.mouse, Ordering::Release);
         }
-        self.shared
-            .mouse
-            .store(snapshot.update.mouse_mode.into(), Ordering::Release);
         if session::ready(&snapshot) && self.opening.is_some() {
+            self.phase = "ready";
+            self.status.changed = true;
+            self.changed_io();
             self.finish_open(Ok(()));
             for msg in std::mem::take(&mut self.early) {
                 if let Err(code) = self.action(kernel, msg).await {
@@ -278,9 +239,9 @@ impl View {
                 }
             }
         }
-        if self.window != 0 && self.size.visible() {
+        if snapshot.stage.terminal() || self.window != 0 && self.size.visible() {
             let now = tokio::time::Instant::now();
-            if now >= self.frame_due || snapshot.stage.terminal() {
+            if now < self.interactive || now >= self.frame_due || snapshot.stage.terminal() {
                 self.dirty = false;
                 self.frame_due = now + self.period;
                 if let Err(code) = self.refresh().await {
@@ -291,23 +252,44 @@ impl View {
             }
         }
         if snapshot.stage.terminal() {
-            self.finish_open(Err("start"));
-            if self.typed
-                && !matches!(
-                    snapshot.exit,
-                    Some(0xc0000005 | 0xc000001d | 0xc0000094 | 0xc00000fd | 0xc0000409)
-                )
+            self.status.changed = true;
+            let crash = matches!(
+                snapshot.exit,
+                Some(0xc0000005 | 0xc000001d | 0xc0000094 | 0xc00000fd | 0xc0000409)
+            );
+            if !moke_domain::desktop_session::keep_after_exit(self.typed, crash)
+                && self.opening.is_none()
             {
-                self.shared
-                    .events
-                    .notify(self.id, "exit", json!(snapshot.exit));
+                self.removed = true;
+                if self.expires.is_none() {
+                    self.shared
+                        .events
+                        .notify(self.id, "exit", json!(snapshot.exit));
+                }
+            } else if self.opening.is_some() {
+                self.phase = "failed";
+                self.detail_code = self
+                    .shell
+                    .as_ref()
+                    .and_then(|s| s.diagnostic.get().copied());
+                self.reason = match snapshot.failure_key.as_str() {
+                    "ShellMissing" => "missing",
+                    "ShellDenied" => "denied",
+                    "ShellBlocked" => "blocked",
+                    _ => "start",
+                };
             } else {
-                self.error("start")
+                self.phase = "ended";
+                self.reason = if crash { "crash" } else { "" };
+                self.detail_code = snapshot.exit.map(|v| v as i32);
             }
+            self.finish_open(Err("start"));
             self.close(kernel).await;
+        } else if self.shell.is_some() {
+            self.updates = Some(Box::pin(session::next(self.shell.as_ref())));
         }
     }
-    async fn action(&mut self, kernel: &Kernel, msg: Message) -> Result<()> {
+    async fn action(&mut self, _kernel: &Kernel, msg: Message) -> Result<()> {
         // Keep Enter and typed text behind the paste. Interrupt and shutdown
         // must remain responsive even while waiting for clipboard data.
         let interrupt = matches!(&msg, Message::Key(k)
@@ -322,62 +304,15 @@ impl View {
             return Ok(());
         }
         match msg {
-            Message::Command(view, id, op, cancel) => {
-                if view != 0 {
-                    self.id = view;
-                }
+            Message::Command(_, id, op, cancel, _) => {
                 let result = if cancel.load(Ordering::Acquire) {
                     Err("cancelled")
                 } else {
                     match op {
-                        Op::Info => {
-                            self.shared
-                                .events
-                                .complete(id, Ok(Some(json!({"abi":ABI}))));
-                            return Ok(());
-                        }
-                        Op::Open if self.opened => Err("already_open"),
-                        Op::Open => {
-                            self.opened = true;
-                            let size = if self.size.visible() {
-                                self.size.grid()
-                            } else {
-                                moke_vt::Size {
-                                    rows: 24,
-                                    cols: 80,
-                                    cell_width: 8,
-                                    cell_height: 18,
-                                }
-                            };
-                            match crate::shell::default_program() {
-                                Ok(launch) => {
-                                    let initial = launch.options.program.directory.clone();
-                                    if let Some(path) = initial {
-                                        self.shared.events.notify(
-                                            view,
-                                            "directory",
-                                            json!(path.to_string_lossy()),
-                                        )
-                                    }
-                                    match Shell::launch(kernel, view, size, launch).await {
-                                        Ok(mut shell) => {
-                                            let _ = shell.visibility(self.focus).await;
-                                            self.shell = Some(shell);
-                                            self.opening = Some((id, cancel));
-                                            return Ok(());
-                                        }
-                                        Err(e) => Err(e),
-                                    }
-                                }
-                                Err(e) => Err(e),
-                            }
-                        }
-                        Op::Close => {
-                            self.close(kernel).await;
-                            self.frame = None;
-                            self.paint();
-                            Ok(())
-                        }
+                        Op::SelectAll => match self.gesture(None).await {
+                            Ok(()) => self.auto_copy().await,
+                            other => other,
+                        },
                         Op::Copy if self.end.is_none() => Ok(()),
                         Op::Copy | Op::Paste => {
                             match self.start_transfer(op == Op::Copy, id, cancel).await {
@@ -397,6 +332,7 @@ impl View {
                         }
                         #[cfg(debug_assertions)]
                         Op::Panic => panic!("test panic"),
+                        _ => Err("invalid"),
                     }
                 };
                 self.shared.events.finish(id, result);
@@ -407,7 +343,29 @@ impl View {
                     self.period = graphics::refresh_period();
                 }
                 self.size = s;
-                if s.visible()
+                if self.id == PREVIEW && s.visible() {
+                    let grid = s.grid();
+                    let mut sample = moke_vt::Terminal::new(grid, 512).map_err(|_| "frame")?;
+                    let content = concat!(
+                        "\x1b[1;32muser@host\x1b[0m:\x1b[34m~/app\x1b[0m$ ls\r\n",
+                        "\x1b[34msrc\x1b[0m  README.md  \x1b[32mdeploy.sh\x1b[0m  \x1b[36m笔记.md\x1b[0m\r\n",
+                        "\x1b[35mif\x1b[0m x >= \x1b[33m0\x1b[0m && x != n { }  你好  0O1lI"
+                    );
+                    sample.feed(content.as_bytes()).map_err(|_| "frame")?;
+                    let mut frame = sample
+                        .read_rows(
+                            sample.version(),
+                            0,
+                            usize::from(grid.rows)
+                                .min(65536 / usize::from(grid.cols))
+                                .min(256),
+                        )
+                        .map_err(|_| "frame")?;
+                    frame.shape = 1;
+                    self.frame = Some(Arc::new(frame));
+                    self.focus = true;
+                    self.paint();
+                } else if s.visible()
                     && let Some(shell) = &mut self.shell
                 {
                     shell.resize(s.grid()).await?;
@@ -422,11 +380,22 @@ impl View {
                 view,
             } => {
                 self.generation = generation;
+                if self.pasting() {
+                    self.early.clear();
+                }
                 self.finish_transfer(Err("cancelled")).await;
-                self.early.clear();
                 self.consumed.clear();
                 self.window = window;
                 self.id = view;
+                if window != 0 {
+                    self.shared.mouse.store(self.mouse, Ordering::Release);
+                    self.shared
+                        .selected
+                        .store(self.end.is_some(), Ordering::Release);
+                    self.shared
+                        .events
+                        .notify(self.id, "selection", json!(self.end.is_some()));
+                }
                 if window != 0 && self.shell.is_some() && self.size.visible() {
                     self.refresh().await?
                 } else {
@@ -452,6 +421,9 @@ impl View {
             }
             Message::Focus(on) => {
                 self.focus = on;
+                if on {
+                    self.seen();
+                }
                 if !on {
                     if self.pasting() {
                         self.finish_transfer(Err("cancelled")).await;
@@ -482,20 +454,22 @@ impl View {
         if !active {
             self.anchor = None;
             self.end = None;
-            self.selected_text = None;
+            self.held = None;
             self.drag = false;
         }
-        if self.shared.selected.swap(active, Ordering::AcqRel) != active {
+        if self.window != 0 && self.shared.selected.swap(active, Ordering::AcqRel) != active {
             self.shared
                 .events
                 .notify(self.id, "selection", json!(active));
         }
     }
     async fn refresh(&mut self) -> Result<()> {
-        let Some(shell) = &self.shell else {
+        let Some(shell) = &mut self.shell else {
             return Ok(());
         };
+        timing::mark("frame.begin");
         let frame = Arc::new(shell.frame().await?);
+        timing::mark("frame.end");
         let changed = self
             .frame
             .as_ref()
@@ -506,24 +480,19 @@ impl View {
         self.frame = Some(frame);
         if changed {
             self.select(false)
-        } else if let Some((a, b)) = self.range()
-            && let Some(old) = self.selected_text.as_ref()
+        } else if let Some(held) = self.held
+            && shell.geometry(held).await.is_err()
         {
-            let text = self
-                .shell
-                .as_ref()
-                .unwrap()
-                .selected(self.frame.as_ref().unwrap().clone(), a, b)
-                .await;
-            if text.as_ref().ok() != Some(old) {
-                self.select(false)
-            }
+            self.select(false);
         }
         self.paint();
         Ok(())
     }
     fn paint(&self) {
-        if self.window == 0 || !self.size.visible() || self.frame.is_none() {
+        if self.window == 0 {
+            return;
+        }
+        if !self.size.visible() || self.frame.is_none() {
             self.draw.send_replace(None);
             return;
         }
@@ -550,8 +519,14 @@ impl View {
             return Ok(());
         };
         let history = self.frame.as_ref().is_some_and(|f| f.first != 0);
+        // A key echo often follows a mode or cursor update in the same
+        // refresh interval. Keep both eligible for immediate presentation.
+        self.interactive = tokio::time::Instant::now() + self.period;
+        timing::mark("write.begin");
         shell.write(input, true).await?;
+        timing::mark("write.end");
         self.typed = true;
+        self.changed_io();
         self.select(false);
         if history {
             self.refresh().await?
@@ -592,7 +567,11 @@ impl View {
                 .shell
                 .as_ref()
                 .and_then(|s| s.control.as_ref())
-                .is_some_and(|c| input::other_foreground(c.process_id()))
+                .is_some_and(|c| {
+                    !crate::shell::inspect(c, self.item["kind"].as_str().unwrap_or(""), false)
+                        .program
+                        .is_empty()
+                })
         {
             self.consumed.insert(k.vk);
             return self.write(Input::Bytes(vec![10])).await;
@@ -695,6 +674,15 @@ impl View {
                 return self.scroll(lines).await;
             }
         }
+        if !mouse && p.button == 3 && p.action == 1 {
+            return self
+                .start_transfer(
+                    self.end.is_some() && !self.shared.auto_copy.load(Ordering::Acquire),
+                    0,
+                    Default::default(),
+                )
+                .await;
+        }
         if mouse {
             let button = match p.action {
                 3 => {
@@ -739,42 +727,87 @@ impl View {
             }
             return Ok(());
         }
+        use moke_kernel::selection::{Granularity, Pointer as Gesture};
         if p.action == 1 && p.button == 1 {
-            let mark = Mark {
-                row: i64::from(y + f.first) + f.shift as i64,
-                col: x as u16,
+            let unit = match p.clicks {
+                2 => Granularity::Word,
+                3 => Granularity::Line,
+                _ => Granularity::Character,
             };
-            self.select(false);
-            self.anchor = Some(mark);
+            let action = match (shift, self.held) {
+                (true, Some(h)) => Gesture::Shift { id: h.id },
+                _ => Gesture::Start(unit),
+            };
+            self.gesture(Some((y + f.first, x, action))).await?;
             self.drag = true;
-            self.paint();
         } else if self.drag && p.action == 0 {
             if p.y < 0 || p.y >= self.size.height as i32 {
                 self.scroll(if p.y < 0 { 1 } else { -1 }).await?;
             }
-            let f = self.frame.as_ref().unwrap();
-            let mark = Mark {
-                row: i64::from(y + f.first) + f.shift as i64,
-                col: x as u16,
-            };
-            if self.end.is_none() && self.anchor == Some(mark) {
+            let Some(held) = self.held else { return Ok(()) };
+            let frame = self.frame.as_ref().unwrap();
+            if self.end.is_none()
+                && self.anchor.is_some_and(|m| {
+                    m.point(frame)
+                        == Point {
+                            row: y + frame.first,
+                            col: x as u16,
+                        }
+                })
+            {
                 return Ok(());
             }
-            self.end = Some(mark);
-            self.select(true);
-            self.paint();
+            self.gesture(Some((y + frame.first, x, Gesture::Drag { id: held.id })))
+                .await?;
         } else if self.drag && matches!(p.action, 2 | 4) {
             self.drag = false;
-            if let Some((a, b)) = self.range()
-                && let Some(s) = &self.shell
-            {
-                match s.selected(f.clone(), a, b).await {
-                    Ok(text) => self.selected_text = Some(text),
-                    Err(_) => {
-                        self.select(false);
-                        self.paint();
-                    }
-                }
+            if p.action == 2 {
+                self.auto_copy().await?;
+            }
+        }
+        Ok(())
+    }
+    async fn gesture(
+        &mut self,
+        at: Option<(i32, i32, moke_kernel::selection::Pointer)>,
+    ) -> Result<()> {
+        use moke_kernel::selection::{Granularity::Character, Pointer::Start};
+        let shell = self.shell.as_mut().ok_or("closed")?;
+        let frame = self.frame.as_ref().ok_or("changed")?;
+        self.serial += 1;
+        let range = match shell.gesture(frame, self.serial, at).await {
+            Ok(r) => r,
+            Err(e) => {
+                self.select(false);
+                self.paint();
+                return Err(e);
+            }
+        };
+        let mark = |p: Point| Mark {
+            row: i64::from(p.row) + range.shift,
+            col: p.col,
+        };
+        self.held = Some(range.held);
+        self.anchor = Some(mark(range.start));
+        let single = matches!(at, Some((_, _, Start(Character))));
+        self.end = (!single).then(|| mark(range.end));
+        if single {
+            if self.shared.selected.swap(false, Ordering::AcqRel) {
+                self.shared
+                    .events
+                    .notify(self.id, "selection", json!(false));
+            }
+        } else {
+            self.select(true);
+        }
+        self.paint();
+        Ok(())
+    }
+    async fn auto_copy(&mut self) -> Result<()> {
+        if self.end.is_some() && self.shared.auto_copy.load(Ordering::Acquire) {
+            self.start_transfer(true, 0, Default::default()).await?;
+            if let Some(t) = &mut self.transfer {
+                t.keep_selection = true;
             }
         }
         Ok(())

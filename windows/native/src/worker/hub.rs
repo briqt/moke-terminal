@@ -1,0 +1,639 @@
+// Copyright (C) 2026 briqt
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use super::*;
+use crate::preferences::{self, Answer, Job, Reply};
+use std::{task::Poll, time::Duration};
+use tokio::time::Instant;
+
+pub(super) struct Hub {
+    pub shared: Arc<Shared>,
+    draw: watch::Sender<Option<Scene>>,
+    views: Vec<View>,
+    active: u64,
+    serial: u64,
+    high: u64,
+    jobs: mpsc::UnboundedSender<Job>,
+    answers: mpsc::UnboundedReceiver<Reply>,
+    items: std::collections::HashMap<String, Value>,
+    cursor: usize,
+    writes: usize,
+}
+// Only one value lives across the select. Keep the frequent snapshot
+// inline instead of allocating and freeing a box for every output burst.
+#[allow(clippy::large_enum_variant)]
+enum Ready {
+    Snapshot(usize, Result<Snapshot>),
+    Transfer(usize, Result<()>),
+}
+
+async fn next(views: &mut [View], cursor: usize) -> Ready {
+    std::future::poll_fn(|cx| {
+        for n in 0..views.len() {
+            let i = (cursor + n) % views.len();
+            let v = &mut views[i];
+            if let Some(t) = v.transfer.as_mut() {
+                if t.cancel.load(Ordering::Acquire) {
+                    return Poll::Ready(Ready::Transfer(i, Err("cancelled")));
+                }
+                if let Poll::Ready(result) = t.task.as_mut().poll(cx) {
+                    return Poll::Ready(Ready::Transfer(i, result));
+                }
+            }
+            if let Some(s) = v.updates.as_mut()
+                && let Poll::Ready(result) = s.as_mut().poll(cx)
+            {
+                return Poll::Ready(Ready::Snapshot(i, result));
+            }
+        }
+        Poll::Pending
+    })
+    .await
+}
+
+impl Hub {
+    pub fn new(shared: Arc<Shared>, draw: watch::Sender<Option<Scene>>) -> Self {
+        let (jobs, answers) = preferences::start();
+        Self {
+            shared,
+            draw,
+            jobs,
+            answers,
+            views: vec![],
+            active: 0,
+            serial: 0,
+            high: 0,
+            items: Default::default(),
+            cursor: 0,
+            writes: 0,
+        }
+    }
+    pub async fn close(&mut self, kernel: &Kernel) {
+        for v in &self.views {
+            if let Some(s) = &v.shell {
+                s.session.stop();
+            }
+        }
+        for v in &mut self.views {
+            v.close(kernel).await;
+        }
+        self.views.clear();
+    }
+    fn index(&self, id: u64) -> Option<usize> {
+        self.views.iter().position(|v| v.id == id)
+    }
+    fn ensure(&mut self, id: u64) -> usize {
+        if let Some(i) = self.index(id) {
+            return i;
+        }
+        let mut v = View::new(self.shared.clone(), self.draw.clone());
+        v.id = id;
+        self.views.push(v);
+        self.views.len() - 1
+    }
+    pub async fn run(&mut self, kernel: &Kernel, mut rx: mpsc::UnboundedReceiver<Message>) {
+        while !self.shared.events.closing.load(Ordering::Acquire) {
+            let wake = self
+                .views
+                .iter()
+                .flat_map(|v| [v.expires, v.dirty.then_some(v.frame_due), v.status.due])
+                .flatten()
+                .min();
+            let mut changed = true;
+            tokio::select! {
+                Some(answer)=self.answers.recv()=>self.answer(kernel,answer).await,
+                message=rx.recv()=>{
+                    let Some(message)=message else{break};
+                    if matches!(message,Message::Shutdown){break}
+                    changed=matches!(message,Message::Command(..)|Message::Surface{..}|Message::Focus(_));
+                    self.message(kernel,message).await;
+                }
+                ready=next(&mut self.views,self.cursor)=>{
+                    changed=false;
+                    match ready{
+                        Ready::Snapshot(i,result)=>{
+                            self.cursor=i+1;
+                            let v=&mut self.views[i];
+                            v.updates=None;
+                            match result{
+                                Ok(s)=>v.update(kernel,s).await,
+                                Err(code)=>{changed=true;v.phase="failed";v.reason="start";v.error(code);v.close(kernel).await;}
+                            }
+                        }
+                        Ready::Transfer(i,result)=>{
+                            let v=&mut self.views[i];
+                            v.finish_transfer(result).await;
+                            let deferred=std::mem::take(&mut v.early);
+                            if !matches!(result,Err("closed"|"cancelled")){
+                                for msg in deferred{if let Err(e)=v.action(kernel,msg).await{v.error(e)}}
+                            }
+                        }
+                    }
+                }
+                _=tokio::time::sleep_until(wake.unwrap_or_else(Instant::now)),if wake.is_some()=>{}
+            }
+            let now = Instant::now();
+            for v in &mut self.views {
+                if v.expires.is_some_and(|end| now >= end)
+                    || v.opening
+                        .as_ref()
+                        .is_some_and(|(_, c)| c.load(Ordering::Acquire))
+                {
+                    v.close(kernel).await;
+                    v.removed = true;
+                }
+                if v.status.due.is_some_and(|at| now >= at) {
+                    v.sample();
+                }
+                changed |= v.status.changed || v.removed;
+                v.status.changed = false;
+                if v.dirty && now >= v.frame_due {
+                    v.dirty = false;
+                    v.frame_due = now + v.period;
+                    if v.window != 0
+                        && v.size.visible()
+                        && let Err(code) = v.refresh().await
+                    {
+                        v.error(code);
+                    }
+                }
+            }
+            self.views.retain(|v| !v.removed);
+            if changed {
+                self.publish();
+            }
+        }
+        // A window placement patch can precede shutdown in the same UI
+        // turn. Forward those already accepted and give the ordered writer
+        // a bounded chance to commit before retiring its reply channel.
+        while let Ok(message) = rx.try_recv() {
+            if matches!(message, Message::Command(_, _, Op::Set, _, _)) {
+                self.message(kernel, message).await;
+            }
+        }
+        let _ = tokio::time::timeout(Duration::from_millis(750), async {
+            while self.writes != 0 {
+                let Some(reply) = self.answers.recv().await else {
+                    break;
+                };
+                if reply.op == Op::Set {
+                    self.answer(kernel, reply).await;
+                }
+            }
+        })
+        .await;
+        self.close(kernel).await;
+    }
+    async fn message(&mut self, kernel: &Kernel, msg: Message) {
+        match msg {
+            Message::Surface {
+                view,
+                window,
+                generation,
+            } => {
+                if let Some(i) = self.index(self.active) {
+                    let v = &mut self.views[i];
+                    v.window = 0;
+                    if v.pasting() {
+                        v.early.clear();
+                    }
+                    v.finish_transfer(Err("cancelled")).await;
+                    v.drag = false;
+                    v.mouse_button = 0;
+                }
+                self.active = if window == 0 { 0 } else { view };
+                if window == 0 {
+                    self.draw.send_replace(None);
+                    return;
+                }
+                let i = self.ensure(view);
+                let v = &mut self.views[i];
+                if let Err(e) = v
+                    .action(
+                        kernel,
+                        Message::Surface {
+                            view,
+                            window,
+                            generation,
+                        },
+                    )
+                    .await
+                {
+                    v.error(e)
+                }
+            }
+            Message::Command(view, id, op, cancel, args) => {
+                let result = if cancel.load(Ordering::Acquire) {
+                    Err("cancelled")
+                } else {
+                    self.command(
+                        kernel,
+                        Job {
+                            view,
+                            id,
+                            op,
+                            cancel,
+                            args,
+                        },
+                    )
+                    .await
+                };
+                match result {
+                    Ok(None) => (),
+                    other => self.shared.events.complete(id, other),
+                }
+            }
+            other => {
+                if let Some(i) = self.index(self.active) {
+                    let v = &mut self.views[i];
+                    if let Err(e) = v.action(kernel, other).await {
+                        v.error(e)
+                    }
+                }
+            }
+        }
+    }
+    async fn command(&mut self, kernel: &Kernel, mut job: Job) -> Result<Option<Value>> {
+        let Job { id, view, op, .. } = job;
+        let mut data = json!({});
+        match op {
+            Op::Info => data = json!({"abi":ABI}),
+            Op::Shells | Op::Set | Op::Settings => {
+                self.jobs.send(job).map_err(|_| "closed")?;
+                if op == Op::Set {
+                    self.writes += 1;
+                }
+                return Ok(None);
+            }
+            Op::Open | Op::Restart => {
+                if op == Op::Open && view <= self.high {
+                    return Err("already_open");
+                }
+                let after = job.args["after"].as_u64();
+                if let Some(src) = job.args["duplicate"].as_u64() {
+                    let index = self.index(src).ok_or("missing")?;
+                    let source = &mut self.views[index];
+                    if source.item["id"].as_str().is_none() {
+                        return Err("busy");
+                    }
+                    job.args["shell"] = source.item["id"].clone();
+                    job.args["directory"] = json!(source.current_directory());
+                } else if let Some(i) = after.and_then(|v| self.index(v)) {
+                    job.args["current"] = json!(self.views[i].current_directory());
+                }
+                let i = if op == Op::Restart {
+                    let i = self.index(view).ok_or("missing")?;
+                    let v = &self.views[i];
+                    if v.expires.is_some() || !matches!(v.phase, "ended" | "failed") {
+                        return Err("busy");
+                    }
+                    job.args["shell"] = v.item["id"].clone();
+                    job.args["directory"] = json!(v.directory);
+                    i
+                } else {
+                    self.high = view;
+                    let i = self.ensure(view);
+                    let v = self.views.remove(i);
+                    let at = after
+                        .and_then(|a| self.index(a))
+                        .map_or(self.views.len(), |p| p + 1);
+                    self.views.insert(at, v);
+                    at
+                };
+                let v = &mut self.views[i];
+                if let Some(key) = job.args["shell"].as_str() {
+                    v.item = self
+                        .items
+                        .get(key)
+                        .cloned()
+                        .unwrap_or_else(|| preferences::missing_item(key));
+                }
+                if op == Op::Restart {
+                    v.select(false);
+                    v.title.clear();
+                    v.early.clear();
+                    v.cropped = 0;
+                    v.mouse = 0;
+                }
+                v.status = Default::default();
+                v.detail_code = None;
+                v.opening = Some((id, job.cancel.clone()));
+                v.phase = "starting";
+                v.reason = "";
+                v.typed = false;
+                if self.jobs.send(job).is_err() {
+                    v.opening = None;
+                    v.phase = "failed";
+                    return Err("closed");
+                }
+                return Ok(None);
+            }
+            Op::Foreground => {
+                let (mut running, mut unknown) = (0, 0);
+                for v in &mut self.views {
+                    if view != 0 && view != v.id {
+                        continue;
+                    }
+                    let (state, program) = v.sample();
+                    if state == "running" {
+                        running += 1
+                    }
+                    if state == "unknown" {
+                        unknown += 1
+                    }
+                    if view != 0 {
+                        return Ok(Some(json!({"state":state,"program":program})));
+                    }
+                }
+                if view != 0 {
+                    return Err("missing");
+                }
+                data = json!({"running":running,"unknown":unknown})
+            }
+            Op::Close => {
+                let i = self.index(view).ok_or("missing")?;
+                let undo = self
+                    .views
+                    .iter()
+                    .filter(|v| v.id != PREVIEW && v.phase != "new" && v.expires.is_none())
+                    .count()
+                    > 1;
+                let v = &mut self.views[i];
+                if v.expires.is_some() {
+                    return Err("closed");
+                }
+                if !undo && job.args["requireUndo"] == true {
+                    return Err("last");
+                }
+                v.window = 0;
+                if self.active == view {
+                    self.active = 0;
+                    self.draw.send_replace(None);
+                }
+                // An exit racing the close can already have stopped the
+                // kernel. The tab still needs a definitive close result.
+                let _ = v.action(kernel, Message::Focus(false)).await;
+                if undo {
+                    v.expires = Some(Instant::now() + Duration::from_secs(5))
+                } else {
+                    v.close(kernel).await;
+                    v.removed = true;
+                }
+                data = json!({"undo":undo})
+            }
+            Op::Undo => {
+                let i = self.index(view).ok_or("expired")?;
+                let v = &mut self.views[i];
+                if v.expires.is_none_or(|at| at <= Instant::now()) {
+                    return Err("expired");
+                }
+                v.expires = None;
+                v.last = Value::Null;
+            }
+            Op::Rename => {
+                let i = self.index(view).ok_or("missing")?;
+                self.views[i].custom = job.args["title"]
+                    .as_str()
+                    .unwrap()
+                    .trim()
+                    .chars()
+                    .filter(|c| !c.is_control())
+                    .take(256)
+                    .collect();
+            }
+            #[cfg(debug_assertions)]
+            Op::Panic => panic!("test panic"),
+            _ => {
+                let Some(i) = self.index(view) else {
+                    if op == Op::Copy {
+                        return Ok(Some(data));
+                    }
+                    return Err("missing");
+                };
+                self.views[i]
+                    .action(kernel, Message::Command(view, id, op, job.cancel, job.args))
+                    .await?;
+                return Ok(None);
+            }
+        }
+        Ok(Some(data))
+    }
+    async fn answer(&mut self, kernel: &Kernel, reply: Reply) {
+        let Reply {
+            view,
+            id,
+            op,
+            answer,
+            warnings,
+        } = reply;
+        if op == Op::Set {
+            self.writes -= 1;
+        }
+        for warning in warnings {
+            self.shared.events.notify(0, "storage", json!(warning));
+        }
+        if !matches!(op, Op::Open | Op::Restart) {
+            let data = answer.map(|a| {
+                let Answer::Data(value) = a else {
+                    unreachable!()
+                };
+                if let Some(items) = value["items"].as_array() {
+                    for entry in items {
+                        if let Some(key) = entry["id"].as_str() {
+                            self.items.insert(key.into(), entry.clone());
+                        }
+                    }
+                }
+                if op != Op::Shells {
+                    self.shared
+                        .direct
+                        .store(value["rightClickPaste"] == true, Ordering::Release);
+                    self.shared
+                        .auto_copy
+                        .store(value["copyOnSelect"] == true, Ordering::Release);
+                }
+                Some(value)
+            });
+            self.shared.events.complete(id, data);
+            return;
+        }
+        let Some(i) = self.index(view) else { return };
+        let v = &mut self.views[i];
+        if !matches!(&v.opening,Some((pending,c)) if *pending==id && !c.load(Ordering::Acquire)) {
+            return;
+        }
+        let prepared = match answer {
+            Ok(Answer::Start(p)) => p,
+            Err(e) => {
+                v.phase = "failed";
+                v.reason = e;
+                v.finish_open(Err(e));
+                return;
+            }
+            _ => unreachable!(),
+        };
+        let preferences::Prepared {
+            launch,
+            item,
+            home,
+            missing,
+        } = *prepared;
+        self.items
+            .insert(item["id"].as_str().unwrap().into(), item.clone());
+        v.item = item;
+        v.home = home;
+        v.directory = launch
+            .options
+            .program
+            .directory
+            .as_ref()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        if let Some(missing) = missing {
+            self.shared.events.notify(
+                view,
+                "fallback",
+                json!({"missing":missing,"opened":v.item["name"]}),
+            );
+        }
+        self.serial += 1;
+        let size = if v.size.visible() {
+            v.size.grid()
+        } else {
+            moke_vt::Size {
+                cols: 80,
+                rows: 24,
+                cell_width: 8,
+                cell_height: 18,
+            }
+        };
+        match Shell::launch(kernel, self.serial, size, launch).await {
+            Ok(mut shell) => {
+                let _ = shell.visibility(v.focus).await;
+                v.updates = Some(Box::pin(session::next(Some(&shell))));
+                v.shell = Some(shell);
+            }
+            Err(e) => {
+                v.phase = "failed";
+                v.reason = e;
+                v.finish_open(Err(e));
+            }
+        }
+    }
+    fn publish(&mut self) {
+        let mut titles = moke_domain::desktop_session::Titles::default();
+        for v in &mut self.views {
+            if v.phase != "new" && v.expires.is_none() {
+                v.publish(&mut titles)
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn undo_keeps_running_shell_and_deadline_releases_it() {
+        let kernel = Kernel::new();
+        kernel.handle().block_on(async {
+            let scenario = async {
+                let (draw, _) = watch::channel(None);
+                let mut hub = Hub::new(Shared::new(Wake(0)), draw);
+                let i = hub.ensure(1);
+                hub.views[i].phase = "ready";
+                let view = 2;
+                let i = hub.ensure(view);
+                let program = moke_pty::Program {
+                    program: std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap())
+                        .join("System32")
+                        .join("cmd.exe"),
+                    args: ["/d", "/q"].map(Into::into).into(),
+                    directory: Some(std::env::temp_dir()),
+                    ..Default::default()
+                };
+                let mut shell = Shell::open(
+                    &kernel,
+                    view,
+                    moke_vt::Size {
+                        cols: 80,
+                        rows: 25,
+                        cell_width: 8,
+                        cell_height: 18,
+                    },
+                    program,
+                    "cmd".into(),
+                )
+                .await
+                .unwrap();
+                loop {
+                    let snap = session::next(Some(&shell)).await.unwrap();
+                    assert!(!snap.stage.terminal());
+                    shell.through = snap.through;
+                    if session::ready(&snap) {
+                        break;
+                    }
+                }
+                let control = shell
+                    .session
+                    .extension()
+                    .await
+                    .unwrap()
+                    .downcast::<moke_pty::Control>()
+                    .unwrap();
+                let session = shell.session.clone();
+                let job = |op| Job {
+                    op,
+                    id: 1,
+                    view,
+                    cancel: Default::default(),
+                    args: json!({}),
+                };
+                hub.views[i].shell = Some(shell);
+                hub.views[i].phase = "ready";
+                hub.command(&kernel, job(Op::Close)).await.unwrap();
+                assert!(
+                    hub.views[i].expires.unwrap().duration_since(Instant::now())
+                        > Duration::from_secs(4)
+                );
+                let s = hub.views[i].shell.as_mut().unwrap();
+                s.write(Input::Bytes(b"echo UNDO-^OK\r".to_vec()), false)
+                    .await
+                    .unwrap();
+                loop {
+                    let snap = session::next(Some(s)).await.unwrap();
+                    s.through = snap.through;
+                    let text = session
+                        .turn(|d| d.terminal().transcript_text().unwrap())
+                        .await
+                        .unwrap();
+                    if text.lines().any(|l| l.trim() == "UNDO-OK") {
+                        break;
+                    }
+                }
+                hub.command(&kernel, job(Op::Undo)).await.unwrap();
+                let again = hub.views[i]
+                    .shell
+                    .as_ref()
+                    .unwrap()
+                    .session
+                    .extension()
+                    .await
+                    .unwrap()
+                    .downcast::<moke_pty::Control>()
+                    .unwrap();
+                assert!(Arc::ptr_eq(&control, &again));
+                hub.command(&kernel, job(Op::Close)).await.unwrap();
+                let (tx, rx) = mpsc::unbounded_channel();
+                let release = async {
+                    control.exited().await;
+                    let _ = tx.send(Message::Shutdown);
+                };
+                tokio::join!(hub.run(&kernel, rx), release);
+            };
+            tokio::time::timeout(Duration::from_secs(18), scenario)
+                .await
+                .unwrap()
+        })
+    }
+}

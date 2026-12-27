@@ -4,14 +4,10 @@
 use crate::Key;
 use moke_kernel::session::Input;
 use moke_vt::engine::{ConsoleKey, VtInput};
-use windows::Win32::{
-    Foundation::CloseHandle,
-    System::Diagnostics::ToolHelp::*,
-    UI::{
-        Input::KeyboardAndMouse::*,
-        WindowsAndMessaging::{
-            SPI_GETWHEELSCROLLLINES, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
-        },
+use windows::Win32::UI::{
+    Input::KeyboardAndMouse::*,
+    WindowsAndMessaging::{
+        SPI_GETWHEELSCROLLLINES, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
     },
 };
 pub const SHIFT: u32 = 4;
@@ -91,6 +87,27 @@ pub struct Keys {
     dead: bool,
 }
 impl Keys {
+    pub fn alt_gr(&mut self, k: Key) -> bool {
+        self.probe(unsafe { GetKeyboardLayout(0) });
+        self.altgr && k.alt() && k.ctrl() && unsafe { GetKeyState(0xa5) } < 0
+    }
+    fn probe(&mut self, layout: HKL) {
+        if self.layout != Some(layout) {
+            self.layout = Some(layout);
+            self.dead = false;
+            let mut both = [0; 256];
+            both[17] = 128;
+            both[18] = 128;
+            // Probe without advancing the layout's dead-key state.
+            self.altgr = (48..=90).chain(186..=226).any(|vk| {
+                let (_, c) = translate(layout, vk, 0, &both, 4);
+                c.is_some_and(|c| {
+                    !c.is_control() && Some(c) != translate(layout, vk, 0, &[0; 256], 4).1
+                })
+            });
+        }
+    }
+
     pub fn claim(&mut self, k: Key, composing: bool) -> Option<Stroke> {
         let layout = unsafe { GetKeyboardLayout(0) };
         let right = unsafe { GetKeyState(0xa5) } < 0;
@@ -107,20 +124,7 @@ impl Keys {
         {
             return None;
         }
-        if self.layout != Some(layout) {
-            self.layout = Some(layout);
-            self.dead = false;
-            let mut both = [0; 256];
-            both[17] = 128;
-            both[18] = 128;
-            // Probe without advancing the layout's dead-key state.
-            self.altgr = (48..=90).chain(186..=226).any(|vk| {
-                let (_, c) = translate(layout, vk, 0, &both, 4);
-                c.is_some_and(|c| {
-                    !c.is_control() && Some(c) != translate(layout, vk, 0, &[0; 256], 4).1
-                })
-            });
-        }
+        self.probe(layout);
         // Windows synthesizes a left Control before right Alt. On layouts
         // with AltGr, let Windows handle that modifier and its release.
         if self.altgr && (k.vk == 17 || right && (k.vk == 18 || k.ctrl() && k.alt())) {
@@ -158,47 +162,6 @@ pub fn wheel_lines(rows: u16) -> i32 {
         );
     }
     lines.min(rows.into()) as i32
-}
-
-// Query only direct descendants of the live console owner. Its process
-// handle is retained by the PTY. A GUI application is not the reader.
-pub fn other_foreground(shell: u32) -> bool {
-    use windows::Win32::{
-        Foundation::{HWND, LPARAM},
-        UI::WindowsAndMessaging::{EnumWindows, GetWindowThreadProcessId, IsWindowVisible},
-    };
-    use windows_core::BOOL;
-    // Even a console-only reader can own USER objects. Exclude children
-    // with visible top-level windows, without inspecting window contents.
-    unsafe extern "system" fn check(window: HWND, param: LPARAM) -> BOOL {
-        let mut owner = 0;
-        unsafe {
-            GetWindowThreadProcessId(window, Some(&mut owner));
-            (owner != param.0 as u32 || !IsWindowVisible(window).as_bool()).into()
-        }
-    }
-    unsafe {
-        let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
-            return true;
-        };
-        let mut entry = PROCESSENTRY32W {
-            dwSize: size_of::<PROCESSENTRY32W>() as _,
-            ..Default::default()
-        };
-        let mut valid = Process32FirstW(snapshot, &mut entry);
-        let mut found = false;
-        while valid.is_ok() {
-            if entry.th32ParentProcessID == shell
-                && EnumWindows(Some(check), LPARAM(entry.th32ProcessID as isize)).is_ok()
-            {
-                found = true;
-                break;
-            }
-            valid = Process32NextW(snapshot, &mut entry);
-        }
-        let _ = CloseHandle(snapshot);
-        found
-    }
 }
 
 pub fn encode(k: Stroke) -> Input {

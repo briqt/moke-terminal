@@ -11,9 +11,12 @@ mod control;
 mod graphics;
 mod ime;
 mod input;
+mod preferences;
 mod protocol;
+mod selection;
 mod session;
 mod shell;
+mod timing;
 mod worker;
 
 use protocol::{Events, Op, Wake};
@@ -30,7 +33,8 @@ use tokio::sync::mpsc;
 use windows::Win32::Graphics::Dxgi::IDXGISwapChain1;
 use windows_core::{IUnknown, Interface};
 
-const ABI: u32 = 2;
+const ABI: u32 = 3;
+const PREVIEW: u64 = i64::MAX as u64;
 const OK: i32 = 0;
 const EMPTY: i32 = 1;
 const MORE: i32 = 2;
@@ -52,6 +56,7 @@ pub struct Size {
     height: u32,
     dpi: u32,
     light: u32,
+    font: u32,
 }
 impl Size {
     fn px(self, dip: u32) -> u32 {
@@ -60,9 +65,13 @@ impl Size {
     fn padding(self) -> i32 {
         self.px(14) as i32
     }
+    fn half_points(self) -> u32 {
+        if self.font == 0 { 21 } else { self.font }
+    }
     fn grid(self) -> moke_vt::Size {
-        let w = self.px(8).max(1);
-        let h = self.px(18).max(1);
+        let scale = |dip: u32| ((dip * self.half_points() * self.dpi + 1008) / 2016).max(1);
+        let w = scale(8);
+        let h = scale(18);
         let pad = self.px(14) * 2;
         moke_vt::Size {
             cols: (self.width.saturating_sub(pad) / w).clamp(2, 1024) as u16,
@@ -92,6 +101,7 @@ pub struct Pointer {
     action: u32,
     button: u32,
     modifiers: u32,
+    clicks: u32,
 }
 
 enum Message {
@@ -106,7 +116,7 @@ enum Message {
     Text(String),
     Compose(String),
     Pointer(Pointer),
-    Command(u64, u64, Op, Arc<AtomicBool>),
+    Command(u64, u64, Op, Arc<AtomicBool>, serde_json::Value),
     Cancel,
     Shutdown,
 }
@@ -116,6 +126,8 @@ struct Shared {
     cursor: AtomicU32,
     mouse: AtomicU32,
     selected: AtomicBool,
+    direct: AtomicBool,
+    auto_copy: AtomicBool,
 }
 impl Shared {
     fn new(wake: Wake) -> Arc<Self> {
@@ -125,6 +137,8 @@ impl Shared {
             cursor: AtomicU32::new(0),
             mouse: AtomicU32::new(0),
             selected: AtomicBool::new(false),
+            direct: AtomicBool::new(false),
+            auto_copy: AtomicBool::new(false),
         })
     }
 }
@@ -202,17 +216,21 @@ impl Host {
         }
     }
     fn command(&mut self, id: u64, data: &[u8]) -> i32 {
-        let Some((op, view)) = Op::parse(data) else {
+        let Some((op, view, args)) = Op::parse(data) else {
             return INVALID;
         };
-        if id == 0 || (view != 0 && !self.bind(view)) {
+        if id == 0 {
             return INVALID;
         }
         let flag = match self.shared.events.accept(id) {
             Ok(f) => f,
             Err(e) => return e,
         };
-        if self.tx.send(Message::Command(view, id, op, flag)).is_err() {
+        if self
+            .tx
+            .send(Message::Command(view, id, op, flag, args))
+            .is_err()
+        {
             self.shared.events.finish(id, Err("closed"));
         }
         OK
@@ -288,7 +306,11 @@ pub unsafe extern "C" fn moke_surface(
 ) -> i32 {
     unsafe {
         enter(h, |h| {
-            if window.is_null() != panel.is_null() || !h.bind(view) {
+            if window.is_null() != panel.is_null()
+                || view == 0
+                || view > PREVIEW
+                || (window.is_null() && h.view != view)
+            {
                 return INVALID;
             }
             if h.shared.events.closing.load(Ordering::Acquire) {
@@ -301,6 +323,10 @@ pub unsafe extern "C" fn moke_surface(
             if let Some(old) = h.panel.take() {
                 let _ = graphics::bind(&old, None);
             }
+            h.view = view;
+            h.size = Size::default();
+            h.shared.mouse.store(0, Ordering::Release);
+            h.shared.cursor.store(0, Ordering::Release);
             h.panel = IUnknown::from_raw_borrowed(&panel).cloned();
             h.window = window as usize;
             h.generation += 1;
@@ -313,17 +339,25 @@ pub unsafe extern "C" fn moke_surface(
     }
 }
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn moke_measure(dpi: u32, cols: u32, rows: u32, out: *mut Size) -> i32 {
+pub unsafe extern "C" fn moke_measure(
+    dpi: u32,
+    cols: u32,
+    rows: u32,
+    font: u32,
+    out: *mut Size,
+) -> i32 {
     guard(|| {
         if out.is_null()
             || !(48..=768).contains(&dpi)
             || !(1..=1024).contains(&cols)
+            || (font != 0 && !(12..=72).contains(&font))
             || !(1..=512).contains(&rows)
         {
             return INVALID;
         }
         let mut size = Size {
             dpi,
+            font,
             ..Default::default()
         };
         let grid = size.grid();
@@ -337,10 +371,16 @@ pub unsafe extern "C" fn moke_measure(dpi: u32, cols: u32, rows: u32, out: *mut 
 pub unsafe extern "C" fn moke_resize(h: *mut Host, view: u64, size: *const Size) -> i32 {
     unsafe {
         enter(h, |h| {
+            timing::mark("resize");
             let Some(&s) = size.as_ref() else {
                 return INVALID;
             };
-            if !(48..=768).contains(&s.dpi) || s.width > 16384 || s.height > 16384 || !h.bind(view)
+            if (s.font != 0 && !(12..=72).contains(&s.font))
+                || s.light > 2
+                || !(48..=768).contains(&s.dpi)
+                || s.width > 16384
+                || s.height > 16384
+                || !h.bind(view)
             {
                 return INVALID;
             }
@@ -386,12 +426,30 @@ pub unsafe extern "C" fn moke_focus(h: *mut Host, view: u64, window: *mut c_void
     }
 }
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn moke_shortcut(h: *mut Host, key: *const Key) -> i32 {
+    unsafe {
+        enter(h, |h| {
+            let Some(&key) = key.as_ref() else {
+                return INVALID;
+            };
+            if h.ime.as_ref().is_some_and(|ime| ime.composing()) || h.keys.alt_gr(key) {
+                PASS
+            } else {
+                OK
+            }
+        })
+    }
+}
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn moke_key(h: *mut Host, view: u64, key: *const Key) -> i32 {
     unsafe {
         enter(h, |h| {
             let Some(&key) = key.as_ref() else {
                 return INVALID;
             };
+            if !key.up() {
+                timing::mark("key")
+            }
             if !h.focus || h.view != view {
                 return PASS;
             }
@@ -407,6 +465,7 @@ pub unsafe extern "C" fn moke_key(h: *mut Host, view: u64, key: *const Key) -> i
 pub unsafe extern "C" fn moke_text(h: *mut Host, view: u64, data: *const u16, units: usize) -> i32 {
     unsafe {
         enter(h, |h| {
+            timing::mark("text");
             if !h.focus || h.view != view || data.is_null() || units > 1 << 20 {
                 return INVALID;
             }
@@ -431,6 +490,13 @@ pub unsafe extern "C" fn moke_pointer(h: *mut Host, view: u64, event: *const Poi
                 return INVALID;
             }
             let mouse = h.shared.mouse.load(Ordering::Acquire);
+            if p.button == 3
+                && mouse == 0
+                && p.modifiers & 4 == 0
+                && h.shared.direct.load(Ordering::Acquire)
+            {
+                return h.post(Message::Pointer(p));
+            }
             if (p.button == 3 || p.button == 2) && (mouse == 0 || p.modifiers & 4 != 0) {
                 return PASS;
             }
@@ -527,6 +593,7 @@ pub unsafe extern "C" fn moke_destroy(h: *mut Host) -> i32 {
             let _ = thread.join();
         }
         drop(host);
+        timing::finish();
         ACTIVE.store(false, Ordering::Release);
         OK
     })

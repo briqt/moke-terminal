@@ -253,3 +253,229 @@ fn shift_enter_uses_console_virtual_keys() {
         );
     }
 }
+
+#[test]
+fn metrics_and_abi_match_the_host() {
+    assert_eq!((size_of::<Size>(), size_of::<Pointer>()), (28, 28));
+    for (dpi, font) in [(96, 0), (120, 12), (144, 21), (192, 72)] {
+        let mut size = Size::default();
+        assert_eq!(unsafe { moke_measure(dpi, 120, 30, font, &mut size) }, OK);
+        assert_eq!((size.grid().cols, size.grid().rows), (120, 30));
+    }
+}
+
+#[cfg(debug_assertions)]
+#[test]
+#[ignore = "requires an isolated MOKE_TEST_HOME and the staged console runtime"]
+fn isolated_session_lifecycle() {
+    use std::time::{Duration, Instant};
+    let home = std::path::PathBuf::from(std::env::var_os("MOKE_TEST_HOME").unwrap());
+    assert!(home.is_absolute() && home.is_dir());
+    let scenario = |first: bool| {
+        let mut host = Host::start(Wake(0)).unwrap();
+        let mut id = 0;
+        let mut send = |args: Value| {
+            id += 1;
+            assert_eq!(host.command(id, args.to_string().as_bytes()), OK);
+            let start = Instant::now();
+            loop {
+                assert!(start.elapsed() < Duration::from_secs(20), "timeout {args}");
+                for result in drain(&host.shared.events) {
+                    if result["id"] == id {
+                        if args["requireUndo"] == true {
+                            assert_eq!(result["code"], "last");
+                        } else if args["shell"] == "absent" || args["op"] == "restart" {
+                            assert_eq!(result["code"], "missing");
+                        } else {
+                            assert_eq!(result["status"], "ok", "{args} {result}");
+                        }
+                        return result["data"].clone();
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(4));
+            }
+        };
+        let initial = send(json!({"op":"settings","language":"zh"}));
+        if first {
+            let list = send(json!({"op":"shells","refresh":true}));
+            assert!(
+                list["items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|s| s["id"] == "cmd")
+            );
+            send(
+                json!({"op":"set","patch":{"font":25,"sidebarWidth":327,"defaultShell":"cmd","window":{"x":-100,"y":25,"width":901,"height":500,"maximized":false}}}),
+            );
+            send(json!({"op":"set","patch":{"theme":"dark","collapsed":true,"copyOnSelect":true}}));
+            for view in 1..=10 {
+                send(json!({"op":"open","view":view,"after":view-1}));
+            }
+            send(json!({"op":"rename","view":1,"title":"试验"}));
+            assert_eq!(send(json!({"op":"close","view":3}))["undo"], true);
+            send(json!({"op":"undo","view":3}));
+            send(json!({"op":"open","view":11,"after":10,"duplicate":3}));
+            let fg = send(json!({"op":"foreground"}));
+            if fg["running"] != 0 {
+                for view in 1..=11 {
+                    println!(
+                        "foreground {view}: {}",
+                        send(json!({"op":"foreground","view":view}))
+                    );
+                }
+            }
+            assert_eq!(fg["running"], 0);
+            send(json!({"op":"open","view":12,"shell":"absent"}));
+            send(json!({"op":"restart","view":12}));
+        } else {
+            assert_eq!(initial["font"], 25);
+            assert_eq!(initial["newTabAtHome"], true);
+            assert_eq!(initial["defaultShell"], "cmd");
+            assert_eq!(initial["theme"], "dark");
+            assert_eq!(initial["collapsed"], true);
+            assert_eq!(initial["window"]["x"], -100);
+            assert_eq!(initial["sidebarWidth"], 327);
+            let list = send(json!({"op":"shells"}));
+            assert_eq!(list["items"][0]["id"], "cmd");
+            send(json!({"op":"open","view":1}));
+            send(json!({"op":"close","view":1,"requireUndo":true}));
+            assert_eq!(send(json!({"op":"close","view":1}))["undo"], false);
+        }
+        if first {
+            id += 1;
+            assert_eq!(
+                host.command(id, br#"{"op":"set","patch":{"newTabAtHome":true}}"#),
+                OK
+            );
+        }
+        assert_eq!(host.shutdown(), OK);
+        let start = Instant::now();
+        while !host.shared.events.drained() {
+            assert!(start.elapsed() < Duration::from_secs(6));
+            drain(&host.shared.events);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        host.worker.take().unwrap().join().unwrap();
+        println!(
+            "first={first}, commands={id}, shutdown={:?}",
+            start.elapsed()
+        );
+    };
+    scenario(true);
+    scenario(false);
+}
+
+#[cfg(debug_assertions)]
+#[test]
+#[ignore = "requires both PowerShell versions and an isolated MOKE_TEST_HOME"]
+fn empty_prompt_and_process_directory() {
+    use moke_desktop::local_shell::{Preferences, ShellId, Start};
+    use moke_kernel::session::Input;
+    use std::time::Duration;
+    let home = std::path::PathBuf::from(std::env::var_os("MOKE_TEST_HOME").unwrap());
+    assert!(home.is_absolute() && home.is_dir());
+    let folder = home.join("child folder");
+    std::fs::create_dir_all(&folder).unwrap();
+    let mut prefs = Preferences::default();
+    let catalog = moke_desktop::windows::probe(&prefs)
+        .unwrap()
+        .merge(&mut prefs);
+    let kernel = crate::control::Desktop::new();
+    for (n, id) in [ShellId::PowerShell, ShellId::WindowsPowerShell]
+        .into_iter()
+        .enumerate()
+    {
+        let profile = catalog.available(&id).unwrap();
+        let mut launch = moke_desktop::windows::prepare(
+            profile,
+            Start::Window,
+            false,
+            "test".into(),
+            "console".into(),
+        )
+        .unwrap();
+        let options = &mut launch.options.program;
+        options.directory = Some(home.clone());
+        let init = options.args.last().unwrap().to_string_lossy();
+        let init = format!("Set-StrictMode -Version Latest; function global:prompt {{}}; {init}");
+        options.args = ["-NoLogo", "-NoProfile", "-NoExit", "-Command", &init]
+            .map(Into::into)
+            .into();
+        for key in [
+            "USERPROFILE",
+            "HOME",
+            "APPDATA",
+            "LOCALAPPDATA",
+            "TEMP",
+            "TMP",
+        ] {
+            options
+                .environment
+                .push((key.into(), home.clone().into_os_string()));
+        }
+        kernel.handle().block_on(async {
+            let scenario = async {
+                let size = moke_vt::Size {
+                    cols: 120,
+                    rows: 30,
+                    cell_width: 8,
+                    cell_height: 18,
+                };
+                let mut shell = session::Shell::launch(&kernel, n as u64 + 1, size, launch)
+                    .await
+                    .unwrap();
+                let mut sent = false;
+                loop {
+                    let snapshot = session::next(Some(&shell)).await.unwrap();
+                    shell.through = snapshot.through;
+                    assert!(!snapshot.stage.terminal());
+                    if !session::ready(&snapshot) {
+                        continue;
+                    }
+                    let text = shell
+                        .session
+                        .turn(|d| d.terminal().transcript_text().unwrap())
+                        .await
+                        .unwrap();
+                    assert!(text.lines().count() < 120);
+                    if !sent && text.lines().any(|line| line.trim() == "PS>") {
+                        assert!(text.lines().filter(|line| !line.trim().is_empty()).count() <= 2);
+                        shell
+                            .write(
+                                Input::Bytes(
+                                    b"cd 'child folder'; cmd.exe /d /q /k echo PROCESS-^READY\r"
+                                        .to_vec(),
+                                ),
+                                true,
+                            )
+                            .await
+                            .unwrap();
+                        sent = true;
+                    }
+                    if text.lines().any(|line| line.trim() == "PROCESS-READY") {
+                        let control = shell
+                            .session
+                            .extension()
+                            .await
+                            .unwrap()
+                            .downcast::<moke_pty::Control>()
+                            .unwrap();
+                        let current = shell::inspect(&control, "powerShell", true);
+                        assert_eq!(current.program.to_lowercase(), "cmd");
+                        assert_eq!(
+                            current.directory.as_deref().map(std::path::PathBuf::from),
+                            Some(folder.clone())
+                        );
+                        println!("{id:?} empty prompt, running child and directory verified");
+                        break;
+                    }
+                }
+                shell.close(&kernel).await;
+            };
+            tokio::time::timeout(Duration::from_secs(15), scenario)
+                .await
+                .unwrap();
+        });
+    }
+}
