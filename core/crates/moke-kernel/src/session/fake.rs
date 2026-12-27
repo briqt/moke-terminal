@@ -180,7 +180,12 @@ pub(crate) fn port() -> Port {
     Port::start(
         &tokio::runtime::Handle::current(),
         1,
-        Arc::new(crate::port::SystemClock(tokio::time::Instant::now())),
+        // Both budgets must advance with the paused runtime, including on
+        // platforms whose awake clock is independent of the runtime.
+        Arc::new(Leaps {
+            start: tokio::time::Instant::now(),
+            before: AtomicUsize::new(usize::MAX),
+        }),
     )
 }
 pub(super) fn op(serial: u64) -> OperationId {

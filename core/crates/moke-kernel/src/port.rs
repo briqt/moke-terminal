@@ -421,6 +421,19 @@ async fn run(
 
 pub(crate) struct SystemClock(pub tokio::time::Instant);
 
+/// Time since the system started, without what it slept.
+#[cfg(windows)]
+fn awake() -> Duration {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn QueryUnbiasedInterruptTime(time: *mut u64) -> i32;
+    }
+    let mut ticks = 0;
+    // SAFETY: a valid place for the count of 100 ns, which always succeeds.
+    unsafe { QueryUnbiasedInterruptTime(&mut ticks) };
+    Duration::from_nanos(ticks.saturating_mul(100))
+}
+
 impl Clock for SystemClock {
     fn sample(&self) -> Sample {
         let runnable = self.0.elapsed();
@@ -437,6 +450,9 @@ impl Clock for SystemClock {
         };
         #[cfg(not(target_os = "android"))]
         let elapsed = runnable;
+        // The performance counter behind `elapsed` also counts sleep.
+        #[cfg(windows)]
+        let runnable = awake();
         Sample { elapsed, runnable }
     }
 }
