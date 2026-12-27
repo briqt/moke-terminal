@@ -129,9 +129,27 @@ jobs:
           unzip -l "$APK" | grep -q "lib/arm64-v8a/libjnidispatch.so" || { echo "❌ $APK 缺 libjnidispatch.so"; exit 1; }
           bash scripts/verify-elf-alignment.sh apk "$APK"
           bash scripts/verify-core-distribution.sh apk "$APK" > build/release-checksums.txt
-          tools="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
-          "$tools/apksigner" verify --print-certs "$APK" >> build/release-checksums.txt
           echo "✅ native 库已打包并通过 16 KB 页对齐校验"
+
+      - name: Verify release package, signing certificate and migration download
+        shell: bash
+        run: |
+          APK=app/build/outputs/apk/release/app-release.apk
+          tools="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+          package="$("$tools/aapt2" dump packagename "$APK")"
+          [[ "$package" == com.mokelabs.terminal ]] || { echo "Unexpected release package: $package" >&2; exit 1; }
+          certs="$("$tools/apksigner" verify --print-certs "$APK")"
+          digest="$(awk '/certificate SHA-256 digest:/ {print tolower($NF)}' <<< "$certs")"
+          [[ "$digest" == 4ba644a85a66480289b51f885e2e0e70125be2b02f594fe7d332947577310072 ]] || {
+            echo "Expected the single release signing certificate" >&2; exit 1;
+          }
+          echo "$certs" >> build/release-checksums.txt
+
+          # Older installations need this exact APK before they can transfer data.
+          curl --fail --location --proto '=https' --retry 2 --max-time 120 \
+            https://github.com/briqt/moke-terminal/releases/download/v0.3.0/moke-terminal-v0.3.0.apk \
+            --output "$RUNNER_TEMP/legacy.apk"
+          echo "497ee83323ed0689a1a5045e03e27c1d4eac4ce649fcf5a3eefa821b9192dbd3  $RUNNER_TEMP/legacy.apk" | sha256sum -c -
 
       - name: Archive release digests and signing certificate metadata
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -143,7 +161,7 @@ jobs:
       - name: Verify bundled fonts
         run: bash scripts/verify-bundled-fonts.sh apk app/build/outputs/apk/release/app-release.apk
 
-      - name: Stage APKs
+      - name: Stage release APK
         run: |
           mkdir -p dist
           cp app/build/outputs/apk/release/app-release.apk "dist/moke-terminal-${{ github.ref_name }}.apk"
@@ -152,7 +170,7 @@ jobs:
       - name: Attest APK build provenance (SLSA)
         uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
         with:
-          subject-path: dist/moke-terminal-*.apk
+          subject-path: dist/moke-terminal-${{ github.ref_name }}.apk
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3
@@ -162,5 +180,5 @@ jobs:
           prerelease: ${{ contains(github.ref_name, '-') }}
           make_latest: ${{ contains(github.ref_name, '-') && 'false' || 'true' }}
           generate_release_notes: false
-          files: dist/moke-terminal-*.apk
+          files: dist/moke-terminal-${{ github.ref_name }}.apk
           body_path: ${{ runner.temp }}/release-notes.md

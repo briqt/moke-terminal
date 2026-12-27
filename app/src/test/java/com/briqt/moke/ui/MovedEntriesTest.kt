@@ -43,7 +43,10 @@ class MovedEntriesTest {
         override fun keep() = Unit
     }
 
-    @Before fun open() = runBlocking { app.maintenance?.join(); Unit }
+    @Before fun open() {
+        app.legacy = true
+        runBlocking { app.maintenance?.join() }
+    }
 
     /** The next test classes share what is stored, and nothing can be removed while the other app has it. */
     @After fun finish() {
