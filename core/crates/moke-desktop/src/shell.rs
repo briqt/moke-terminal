@@ -25,9 +25,13 @@ pub struct ShellOptions {
 impl ShellOptions {
     /// Always admitted outside the multiplexer.
     pub fn link(self) -> (Membership, Connector) {
+        self.link_raw(Default::default())
+    }
+
+    pub(crate) fn link_raw(self, raw: std::ffi::OsString) -> (Membership, Connector) {
         (
             Membership::Absent,
-            Box::new(move |opening| Box::pin(start(self, opening))),
+            Box::new(move |opening| Box::pin(start(self, opening, raw))),
         )
     }
 }
@@ -52,7 +56,11 @@ fn failed(error: std::io::Error) -> Failure {
     }
 }
 
-async fn start(options: ShellOptions, opening: Opening) -> Result<Live, Failure> {
+async fn start(
+    options: ShellOptions,
+    opening: Opening,
+    raw: std::ffi::OsString,
+) -> Result<Live, Failure> {
     let ShellOptions {
         mut program,
         version,
@@ -63,16 +71,18 @@ async fn start(options: ShellOptions, opening: Opening) -> Result<Live, Failure>
         ("TERM_PROGRAM".into(), "Moke".into()),
         ("TERM_PROGRAM_VERSION".into(), version.into()),
     ]);
-    if program.directory.is_none() {
-        program.directory = std::env::var_os("USERPROFILE").map(Into::into);
-    }
     let initial = *opening.size.borrow();
     let size = moke_pty::Size {
         cols: initial.cols,
         rows: initial.rows,
     };
     // A start whose session is gone meanwhile ends with its last handle.
-    let started = tokio::task::spawn_blocking(move || moke_pty::spawn(&program, size));
+    let started = tokio::task::spawn_blocking(move || {
+        if program.directory.is_none() {
+            program.directory = Some(crate::windows::profile()?);
+        }
+        moke_pty::spawn_raw(&program, size, &raw)
+    });
     let (control, output, input) = started
         .await
         .map_err(|_| failed(std::io::Error::other("shell start task ended")))?

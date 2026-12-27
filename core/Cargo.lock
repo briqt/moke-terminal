@@ -1397,6 +1397,7 @@ dependencies = [
  "moke-ssh",
  "moke-vt",
  "tokio",
+ "windows-sys",
 ]
 
 [[package]]

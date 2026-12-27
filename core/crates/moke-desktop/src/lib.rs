@@ -7,3 +7,8 @@
 pub mod shell;
 #[cfg(windows)]
 pub use shell::ShellOptions;
+
+#[cfg(windows)]
+pub mod windows;
+#[cfg(windows)]
+pub use moke_domain::local_shell;
