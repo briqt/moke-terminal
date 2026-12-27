@@ -80,6 +80,7 @@ public sealed partial class SessionRow : UserControl
 
     internal void Edit()
     {
+        DetailArea.Opacity = Label.Opacity = 0;
         Editor.Text = State.Str("userTitle") is { Length: > 0 } title ? title : Caption;
         Editor.Visibility = Visibility.Visible;
         Editor.Focus(FocusState.Programmatic);
@@ -90,6 +91,7 @@ public sealed partial class SessionRow : UserControl
     {
         if (Editor.Visibility != Visibility.Visible) return;
         Editor.Visibility = Visibility.Collapsed;
+        DetailArea.Opacity = Label.Opacity = 1;
         if (save && Editor.Text != Caption) Renamed?.Invoke(Editor.Text.Trim());
     }
 

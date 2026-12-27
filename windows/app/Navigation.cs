@@ -14,6 +14,15 @@ using Windows.Graphics;
 
 namespace MokeTerminal;
 
+internal sealed partial class SidebarGrip : Grid
+{
+    internal SidebarGrip()
+    {
+        Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        ProtectedCursor = InputSystemCursor.Create(InputSystemCursorShape.SizeWestEast);
+    }
+}
+
 public sealed partial class MainWindow
 {
     private int sidebarWidth = 248;
@@ -48,6 +57,7 @@ public sealed partial class MainWindow
         };
         Toggle.Click += (_, _) => ToggleSidebar();
         SettingsButton.Click += (_, _) => Settings(false);
+        Splitter.Children.Add(new SidebarGrip());
         Splitter.PointerPressed += (_, e) =>
         {
             if (e.GetCurrentPoint(Root).Properties.IsLeftButtonPressed)
@@ -181,7 +191,7 @@ public sealed partial class MainWindow
 
     private bool RouteKey(Native.Key key)
     {
-        if (host.Closing) return false;
+        if (host.Closing || closeDeadline.IsEnabled) return false;
         bool down = key.Message is 256 or 260;
         if (!down && consumed.Remove(key.Vk)) return true;
         if (modal)
@@ -203,7 +213,7 @@ public sealed partial class MainWindow
             }
             return true;
         }
-        if (!focus) return false;
+        if (!focus || menuVisible || menu.IsOpen) return false;
         int status = Native.moke_key(host.Handle, bound, key);
         if (status == Native.Pass) return false;
         host.Check(status);
@@ -212,7 +222,12 @@ public sealed partial class MainWindow
 
     private Action? Shortcut(uint vk, uint mods) => (mods, vk) switch
     {
-        (0, 117) => () => { if (focus) Toggle.Focus(FocusState.Keyboard); else if (settings && current != null) Switch(current); else FocusTerminal(); },
+        (0, 117) => () =>
+        {
+            if (focus) Toggle.Focus(FocusState.Keyboard);
+            else if (settings && current != null) Switch(current);
+            else FocusTerminal();
+        },
         (0, 27) when settings && current != null && !shellChoice.IsDropDownOpen && !themes.IsDropDownOpen && !folders.IsDropDownOpen
             => () => Switch(current),
         (0, 93) or (4, 121) when focus => () =>

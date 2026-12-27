@@ -22,8 +22,6 @@
                     <SolidColorBrush x:Key="Muted" Color="{ThemeResource SystemColorWindowTextColor}"/>
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Light">
-                    <SolidColorBrush x:Key="ToggleSwitchFillOn" Color="#19191A"/>
-                    <SolidColorBrush x:Key="ToggleSwitchKnobFillOn" Color="#FFFFFF"/>
                     <SolidColorBrush x:Key="Card" Color="#B3FFFFFF"/>
                     <SolidColorBrush x:Key="MenuSurface" Color="#FEFEFE"/>
                     <SolidColorBrush x:Key="Seal" Color="#BC3D17"/>
@@ -36,8 +34,6 @@
                     <SolidColorBrush x:Key="Muted" Color="#535457"/>
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Default">
-                    <SolidColorBrush x:Key="ToggleSwitchFillOn" Color="#EBEBEB"/>
-                    <SolidColorBrush x:Key="ToggleSwitchKnobFillOn" Color="#171717"/>
                     <SolidColorBrush x:Key="Card" Color="#0DEAEAEA"/>
                     <SolidColorBrush x:Key="MenuSurface" Color="#232323"/>
                     <SolidColorBrush x:Key="Seal" Color="#D9532C"/>

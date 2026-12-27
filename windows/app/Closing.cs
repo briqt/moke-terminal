@@ -115,6 +115,7 @@ public sealed partial class MainWindow
             undo.RemoveAll(x => x.Row == row);
             Forget(row);
         }
+        if (!activeRow && !settings && !modal) FocusTerminal();
         if (activeRow || current == null)
         {
             current = sessions.Skip(index).FirstOrDefault(r => !r.Hidden) ?? sessions.LastOrDefault(r => !r.Hidden);
