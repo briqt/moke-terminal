@@ -105,6 +105,8 @@ The debug APK is written to `app/build/outputs/apk/debug/`. The primary font and
 
 ## Release build
 
+The default build uses `com.mokelabs.terminal`. Add `-Pmoke.edition=legacy` to build the old app for migration tests. Both builds share the output directory. Run them one at a time and copy any APK you need before switching.
+
 ```bash
 ./gradlew assembleRelease
 bash scripts/verify-bundled-fonts.sh apk app/build/outputs/apk/release/app-release.apk
@@ -120,6 +122,7 @@ Redistribution must meet the license and corresponding-source obligations in [TH
 
 ```bash
 ./gradlew testDebugUnitTest lintDebug
+./gradlew -Pmoke.edition=legacy lintDebug
 (cd core && cargo test --workspace --locked)
 (cd core && cargo clippy --workspace --all-targets --locked -- -D warnings)
 python3 -I scripts/verify-core-layering.py
@@ -131,7 +134,7 @@ python3 -I scripts/test-release-metadata.py
 
 The unqualified Gradle tasks cover all modules. Rust tests link the host library built by `scripts/build-rust-core.sh`, so run that first. Clippy needs `rustup component add clippy`, run in `core/`. Go race tests require a host C compiler.
 
-CI builds the Rust core and Go network bridge in parallel with Rust tests, Clippy and the crate layering check. The bridge job runs Go race tests. Once both builds finish, CI assembles the debug APK and runs JVM tests and Android Lint, then checks the APK's fonts, 16 KB alignment, packaged core and notices.
+CI builds the Rust core and Go network bridge in parallel with Rust tests, Clippy and the crate layering check. The bridge job runs Go race tests. Once both builds finish, CI assembles the debug APK and runs JVM tests and Android Lint, then checks the APK's fonts, 16 KB alignment, packaged core and notices. CI also runs Android Lint on the legacy build.
 
 Pull requests can read build caches. Only pushes to `main` populate them. Pushes to `main` and release builds also compare the Android core library, Kotlin bindings and notices against an independent rebuild.
 
@@ -141,7 +144,7 @@ The Security Audit workflow checks Rust, Go and web viewer dependencies weekly a
 
 Run `python3 scripts/audit-vt.py` online to check upstream advisories for the native lock, including Zig packages and vendored C/C++. The security workflow runs the same check. Review new or changed advisories against the locked revisions and targets before updating `scripts/vt-advisories.json`. The feeds can be incomplete.
 
-The release workflow runs the Rust tests again, signs the APK, verifies the packaged native libraries and fonts, and publishes a build provenance attestation.
+The release workflow reruns the Rust tests and checks the package name, release signing certificate, native libraries and fonts. It also downloads and verifies the v0.3.0 APK needed for migration. Each release publishes one `moke-terminal-<tag>.apk` with a build provenance attestation.
 
 ## Code conventions
 
