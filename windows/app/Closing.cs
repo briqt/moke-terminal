@@ -63,11 +63,11 @@ public sealed partial class MainWindow
             }
             Question.Text = row == null ? Strings.ConfirmWindow : Strings.ConfirmSession;
             Consequence.Text = message;
-            AutomationProperties.SetHelpText(Cancel, Question.Text + " " + message);
+            AutomationProperties.SetHelpText(Confirm, Question.Text + " " + message);
             SetFocus(false);
             Shield.Visibility = Visibility.Visible;
             Shield.UpdateLayout();
-            Cancel.Focus(FocusState.Programmatic);
+            Confirm.Focus(FocusState.Programmatic);
         })) CancelClose();
     }
 
