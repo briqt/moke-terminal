@@ -1,8 +1,33 @@
 # Windows terminal
 
 The unpackaged x64 executable uses the Windows App Runtime 2.7.2. It loads
-the native host next to the executable. The host owns a local console session,
-composition surfaces and text services. See [the ABI](native/INTERFACE.md).
+the native host next to the executable. The host owns local console sessions,
+composition surfaces and text services. Use a matching [ABI 3 host](native/INTERFACE.md).
+
+## Local sessions
+
+Click + for the default shell or use its dropdown to choose a shell.
+Right-click a choice to set the default. Double-click a session to edit its
+title. The session context menu also offers duplication and closing.
+Closing a session leaves five seconds to undo while another session is open.
+Closing the last session closes the window.
+
+| Action | Shortcut |
+| --- | --- |
+| New session | Ctrl+Shift+T |
+| Open a shell in menu order | Ctrl+Shift+1 through 9 |
+| Cycle forward or backward | Ctrl+Tab or Ctrl+Shift+Tab |
+| Switch by position | Ctrl+Alt+1 through 9 |
+| Next session needing attention | Ctrl+Shift+J |
+| Close session | Ctrl+Shift+W |
+| Toggle sidebar | Ctrl+Shift+B |
+| Move focus between terminal and window controls | F6 |
+| Settings | Ctrl+, |
+| Adjust or reset font size | Ctrl+Plus, Ctrl+Minus or Ctrl+0 |
+
+Settings apply immediately. The host stores preferences and restored window
+bounds in the profile's `.moke` directory. Each launch starts a fresh session.
+The appearance preview uses the terminal renderer without opening a shell.
 
 ## Development capture
 

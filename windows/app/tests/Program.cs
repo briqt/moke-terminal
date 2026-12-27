@@ -88,6 +88,22 @@ internal static unsafe class Program
         Expect(Native.moke_destroy(host));
         Console.WriteLine($"panic={panic}, results={count}, {string.Join(", ", statuses)}");
     }
+    private static void CheckDetail()
+    {
+        static string Detail(string json)
+        {
+            using var doc = JsonDocument.Parse(json);
+            return Strings.Detail(doc.RootElement, 0);
+        }
+        if (Detail("""{"detail":"blocked","message":"Continue?"}""") != "Continue?" ||
+            Detail("""{"detail":"working","program":"build","percent":0}""") != "0%" ||
+            Detail("""{"detail":"working","program":"build","percent":null}""") != "build" ||
+            Detail("""{"detail":"output","directory":"D:/src"}""") != "D:/src" ||
+            !Detail("""{"detail":"failed","exitCode":4294967295}""").Contains("4294967295") ||
+            Detail("""{"detail":"failed","exitCode":null}""").Contains('0'))
+            throw new Exception("Session detail mismatch");
+    }
+
     public static void Main()
     {
         Expect(Native.moke_measure(96, 120, 30, 21, out var normal));
@@ -95,6 +111,18 @@ internal static unsafe class Program
         Expect((int)large.Width, (int)normal.Width * 2);
         Expect((int)large.Height, (int)normal.Height * 2);
         Expect(Native.moke_measure(0, 120, 30, 21, out _), -2);
+        CheckDetail();
+        Expect(sizeof(Native.Size), 28);
+        Expect(sizeof(Native.Pointer), 28);
+        Expect(Native.moke_measure(96, 120, 30, 0, out var automatic));
+        Expect((int)automatic.Width, (int)normal.Width);
+        Expect((int)automatic.Height, (int)normal.Height);
+        Expect(Native.moke_measure(96, 120, 30, 11, out _), -2);
+        Expect(Native.moke_measure(96, 120, 30, 73, out _), -2);
+        Expect(Native.moke_measure(96, 120, 30, 72, out var biggest));
+        if (biggest.Width <= normal.Width || biggest.Height <= normal.Height)
+            throw new Exception("Font size ignored");
+        Console.WriteLine("ABI layout, font metrics and session details passed");
         Run(false);
         Run(false, true);
         Run(true);
