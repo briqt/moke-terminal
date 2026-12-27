@@ -1427,6 +1427,7 @@ dependencies = [
  "moke-ssh",
  "moke-sync",
  "moke-telnet",
+ "moke-text",
  "moke-vt",
  "serde_json",
  "tokio",

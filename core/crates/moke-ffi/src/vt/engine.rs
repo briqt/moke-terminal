@@ -2,10 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Main-thread VTF1 adapter. Each call holds one session lock.
-#[path = "recognize.rs"]
-mod recognize;
 use super::{VtError, VtPoint, VtSize};
-use moke_text::{DirectoryEvidence, GridSpan, PaneLines, SelectionCaps, TextHit};
+use moke_kernel::selection::{VtBasis, VtEvidence, VtLink};
+use moke_text::{DirectoryEvidence, PaneLines};
 use moke_vt::engine::{EngineEffect, Mutation, VtColorChange, VtResetKind};
 use moke_vt::engine::{Find, Place as VtPlace, Reading as VtReading, VtFrameRequest, VtFrameStamp};
 
@@ -171,20 +170,15 @@ pub struct VtEngineUpdate {
     pub focus_reporting: bool,
 }
 
-#[derive(uniffi::Enum)]
+#[uniffi::remote(Enum)]
 pub enum VtLink {
     None,
     Unavailable,
     Complete { target: String },
 }
 
-pub struct VtRecognition {
-    pub link: VtLink,
-    pub hit: Option<TextHit>,
-}
-
 /// The grid coordinate basis that rows in outside evidence refer to.
-#[derive(uniffi::Record, Clone, Copy, Debug, PartialEq, Eq)]
+#[uniffi::remote(Record)]
 pub struct VtBasis {
     pub alternate: bool,
     pub screen_epoch: i64,
@@ -192,7 +186,7 @@ pub struct VtBasis {
     pub shift: i64,
 }
 
-#[derive(uniffi::Record, Clone)]
+#[uniffi::remote(Record)]
 pub struct VtEvidence {
     pub directories: Vec<DirectoryEvidence>,
     pub pane_lines: Option<PaneLines>,
@@ -405,8 +399,6 @@ fn project(u: moke_vt::engine::EngineUpdate, reading: Option<VtReading>) -> VtEn
     }
 }
 
-/// Gesture-held selection exports, beside the classifier they share.
-#[path = "selection.rs"]
 pub(crate) mod selection;
 #[path = "terminal.rs"]
 pub(crate) mod terminal;
@@ -432,6 +424,6 @@ fn find_result(
         count: found.count,
         focused: found.focused,
         target: found.target.map(point),
-        basis: selection::basis(found.basis),
+        basis: found.basis,
     })
 }

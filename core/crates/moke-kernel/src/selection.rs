@@ -4,17 +4,41 @@
 //! Gesture-held selections. The host reports cells of the frames it drew;
 //! the engine resolves, holds and revokes the selection. Classification
 //! runs between the two session turns of a press, outside the session.
-use super::recognize::{self, Context};
-use super::terminal::TerminalHandle;
-use super::{VtBasis, VtError, VtEvidence, VtLink};
+mod recognize;
+use moke_text::{DirectoryEvidence, PaneLines};
 use moke_text::{GridSpan, SelectionCaps, SelectionStamp, TextAction, TextEntity, TextHit};
-use moke_vt::engine::{Basis, FrameCell, Held, Kind, Outcome, Probe, Reject};
+use moke_vt::Error as VtError;
+use moke_vt::engine::{Basis, FrameCell, Kind, Outcome, Probe, Reject};
+pub use moke_vt::engine::{
+    Basis as VtBasis, GridAnchor as VtGridAnchor, Held as VtHeld, Kind as VtSelectionKind,
+    Reject as VtReject,
+};
 use moke_vt::{Span, Terminal};
+use recognize::Context;
 use std::hash::{BuildHasher, Hasher, RandomState};
 use std::sync::LazyLock;
 
+pub enum VtLink {
+    None,
+    Unavailable,
+    Complete { target: String },
+}
+
+pub struct VtRecognition {
+    pub link: VtLink,
+    pub hit: Option<TextHit>,
+}
+
+#[derive(Clone)]
+pub struct VtEvidence {
+    pub directories: Vec<DirectoryEvidence>,
+    pub pane_lines: Option<PaneLines>,
+    /// Required by gesture-held selections, which drop evidence without it.
+    pub basis: Option<VtBasis>,
+}
+
 /// A cell of a drawn frame, in that frame's grid coordinates.
-#[derive(uniffi::Record, Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct VtFrameCell {
     pub binding: i64,
     pub frame_id: i64,
@@ -25,34 +49,7 @@ pub struct VtFrameCell {
     pub rows: i32,
 }
 
-#[derive(uniffi::Enum, Clone, Copy, Debug, PartialEq, Eq)]
-pub enum VtReject {
-    UnknownFrame,
-    Gone,
-    Changed,
-    Superseded,
-    Bounds,
-}
-
-#[derive(uniffi::Enum, Clone, Copy, Debug, PartialEq, Eq)]
-pub enum VtSelectionKind {
-    Range,
-    Entity,
-    Tap,
-}
-
-#[derive(uniffi::Record, Clone, Copy, Debug, PartialEq, Eq)]
-pub struct VtHeld {
-    pub id: i64,
-    pub revision: i64,
-    pub kind: VtSelectionKind,
-    /// Frames after this one carry the selection record.
-    pub after_frame: i64,
-}
-
-// Lowered across the boundary at once, never stored.
 #[allow(clippy::large_enum_variant)]
-#[derive(uniffi::Enum)]
 pub enum VtPress {
     Rejected {
         reason: VtReject,
@@ -66,40 +63,30 @@ pub enum VtPress {
     },
 }
 
-#[derive(uniffi::Enum)]
 pub enum VtDrag {
     Rejected { reason: VtReject },
     Held { held: VtHeld },
 }
 
-#[derive(uniffi::Enum)]
 pub enum VtCopy {
     Rejected { reason: VtReject },
     Text { text: String },
 }
 
-// Lowered across the boundary at once, never stored.
 #[allow(clippy::large_enum_variant)]
-#[derive(uniffi::Enum)]
 pub enum VtAct {
     Rejected { reason: VtReject },
     Hit { link: VtLink, hit: TextHit },
 }
 
-#[derive(uniffi::Record, Clone, Copy, Debug, PartialEq, Eq)]
-pub struct VtGridAnchor {
-    pub row: i32,
-    pub basis: VtBasis,
-}
-
 /// Serialized access to the session terminal.
-pub(crate) trait Access {
+pub trait Access {
     fn with<T: Send + 'static>(
         &self,
         f: impl FnOnce(&mut Terminal) -> T + Send + 'static,
     ) -> impl Future<Output = Result<T, VtError>> + Send;
 }
-impl Access for moke_kernel::session::Session {
+impl Access for crate::session::Session {
     async fn with<T: Send + 'static>(
         &self,
         f: impl FnOnce(&mut Terminal) -> T + Send + 'static,
@@ -110,35 +97,6 @@ impl Access for moke_kernel::session::Session {
     }
 }
 
-fn reason(r: Reject) -> VtReject {
-    match r {
-        Reject::UnknownFrame => VtReject::UnknownFrame,
-        Reject::Gone => VtReject::Gone,
-        Reject::Changed => VtReject::Changed,
-        Reject::Superseded => VtReject::Superseded,
-        Reject::Bounds => VtReject::Bounds,
-    }
-}
-fn held(h: Held) -> VtHeld {
-    VtHeld {
-        id: h.id,
-        revision: h.revision,
-        kind: match h.kind {
-            Kind::Range => VtSelectionKind::Range,
-            Kind::Entity => VtSelectionKind::Entity,
-            Kind::Tap => VtSelectionKind::Tap,
-        },
-        after_frame: h.after_frame,
-    }
-}
-pub(super) fn basis(b: Basis) -> VtBasis {
-    VtBasis {
-        alternate: b.alternate,
-        screen_epoch: b.screen_epoch,
-        history_generation: b.history_generation,
-        shift: b.shift,
-    }
-}
 fn cell(at: VtFrameCell) -> Result<(i64, FrameCell), VtError> {
     Ok((
         at.binding,
@@ -155,12 +113,7 @@ fn cell(at: VtFrameCell) -> Result<(i64, FrameCell), VtError> {
 /// Move outside evidence onto the sampled grid. Evidence without a
 /// basis, from another screen or generation, or newer than the sample is
 /// dropped whole; open upper bounds stay open.
-pub(super) fn align(
-    mut evidence: VtEvidence,
-    sample: Basis,
-    history: i32,
-    rows: i32,
-) -> VtEvidence {
+fn align(mut evidence: VtEvidence, sample: Basis, history: i32, rows: i32) -> VtEvidence {
     let delta = evidence
         .basis
         .filter(|e| {
@@ -190,14 +143,14 @@ pub(super) fn align(
     evidence.pane_lines = evidence
         .pane_lines
         .filter(|p| (-history..rows).contains(&p.top_row));
-    evidence.basis = Some(basis(sample));
+    evidence.basis = Some(sample);
     evidence
 }
 
 static KEYS: LazyLock<RandomState> = LazyLock::new(RandomState::new);
 
 /// The fields an action depends on, with rows relative to the touch.
-pub(super) fn fingerprint(hit: &TextHit, touch: i32) -> u64 {
+fn fingerprint(hit: &TextHit, touch: i32) -> u64 {
     fn text(h: &mut impl Hasher, s: &str) {
         h.write_usize(s.len());
         h.write(s.as_bytes());
@@ -331,7 +284,7 @@ fn plan(
 
 /// Probe, classify outside the session, commit; on changed content resample
 /// once inside the same gesture.
-pub(crate) async fn press<A: Access>(
+pub async fn press<A: Access>(
     access: &A,
     serial: u64,
     at: VtFrameCell,
@@ -345,7 +298,7 @@ pub(crate) async fn press<A: Access>(
         .await??
     {
         Outcome::Done(p) => p,
-        Outcome::Rejected(r) => return Ok(VtPress::Rejected { reason: reason(r) }),
+        Outcome::Rejected(r) => return Ok(VtPress::Rejected { reason: r }),
     };
     let mut resampled = false;
     loop {
@@ -367,25 +320,21 @@ pub(crate) async fn press<A: Access>(
             .await?;
         match result? {
             Outcome::Done(h) => {
-                return Ok(VtPress::Selected {
-                    held: held(h),
-                    link,
-                    hit,
-                });
+                return Ok(VtPress::Selected { held: h, link, hit });
             }
             Outcome::Rejected(Reject::Changed) if !resampled => {
                 resampled = true;
                 probe = match access.with(move |t| t.probe_again(&back, at)).await?? {
                     Outcome::Done(p) => p,
-                    Outcome::Rejected(r) => return Ok(VtPress::Rejected { reason: reason(r) }),
+                    Outcome::Rejected(r) => return Ok(VtPress::Rejected { reason: r }),
                 };
             }
-            Outcome::Rejected(r) => return Ok(VtPress::Rejected { reason: reason(r) }),
+            Outcome::Rejected(r) => return Ok(VtPress::Rejected { reason: r }),
         }
     }
 }
 
-pub(crate) async fn drag<A: Access>(
+pub async fn drag<A: Access>(
     access: &A,
     serial: u64,
     id: i64,
@@ -397,12 +346,12 @@ pub(crate) async fn drag<A: Access>(
         .with(move |t| t.drag_selection(binding, serial, id, start_handle, at))
         .await??;
     Ok(match outcome {
-        Outcome::Done(h) => VtDrag::Held { held: held(h) },
-        Outcome::Rejected(r) => VtDrag::Rejected { reason: reason(r) },
+        Outcome::Done(h) => VtDrag::Held { held: h },
+        Outcome::Rejected(r) => VtDrag::Rejected { reason: r },
     })
 }
 
-pub(crate) async fn clear<A: Access>(
+pub async fn clear<A: Access>(
     access: &A,
     binding: i64,
     serial: u64,
@@ -412,11 +361,11 @@ pub(crate) async fn clear<A: Access>(
         .await??;
     Ok(match outcome {
         Outcome::Done(()) => None,
-        Outcome::Rejected(r) => Some(reason(r)),
+        Outcome::Rejected(r) => Some(r),
     })
 }
 
-pub(crate) async fn text<A: Access>(
+pub async fn text<A: Access>(
     access: &A,
     binding: i64,
     id: i64,
@@ -427,13 +376,13 @@ pub(crate) async fn text<A: Access>(
         .await??;
     Ok(match outcome {
         Outcome::Done(text) => VtCopy::Text { text },
-        Outcome::Rejected(r) => VtCopy::Rejected { reason: reason(r) },
+        Outcome::Rejected(r) => VtCopy::Rejected { reason: r },
     })
 }
 
 /// Recognize again where the original hit lies now, within the rows the
 /// press could prove, and act only on the same hit.
-pub(crate) async fn act<A: Access>(
+pub async fn act<A: Access>(
     access: &A,
     binding: i64,
     id: i64,
@@ -446,7 +395,7 @@ pub(crate) async fn act<A: Access>(
         .await??
     {
         Outcome::Done(o) => o,
-        Outcome::Rejected(r) => return Ok(VtAct::Rejected { reason: reason(r) }),
+        Outcome::Rejected(r) => return Ok(VtAct::Rejected { reason: r }),
     };
     if origin.mark == 0 {
         return Ok(VtAct::Rejected {
@@ -482,70 +431,10 @@ pub(crate) async fn act<A: Access>(
     })
 }
 
-#[uniffi::export]
-impl TerminalHandle {
-    /// Long press (`hold`) or tap on a drawn cell. `serial` increases with
-    /// every press, drag and clear of one binding.
-    pub async fn press(
-        &self,
-        serial: u64,
-        at: VtFrameCell,
-        hold: bool,
-        caps: SelectionCaps,
-        evidence: VtEvidence,
-    ) -> Result<VtPress, VtError> {
-        press(&self.0, serial, at, hold, caps, evidence).await
-    }
-    pub async fn drag(
-        &self,
-        serial: u64,
-        id: i64,
-        start_handle: bool,
-        at: VtFrameCell,
-    ) -> Result<VtDrag, VtError> {
-        drag(&self.0, serial, id, start_handle, at).await
-    }
-    /// `None` once cleared, even if nothing was selected.
-    pub async fn clear_selection(
-        &self,
-        binding: i64,
-        serial: u64,
-    ) -> Result<Option<VtReject>, VtError> {
-        clear(&self.0, binding, serial).await
-    }
-    pub async fn selection_text(
-        &self,
-        binding: i64,
-        id: i64,
-        revision: i64,
-    ) -> Result<VtCopy, VtError> {
-        text(&self.0, binding, id, revision).await
-    }
-    pub async fn act(
-        &self,
-        binding: i64,
-        id: i64,
-        revision: i64,
-        caps: SelectionCaps,
-        evidence: VtEvidence,
-    ) -> Result<VtAct, VtError> {
-        act(&self.0, binding, id, revision, caps, evidence).await
-    }
-    /// The cursor row with its basis, or `None` if it cannot be sampled.
-    pub async fn grid_anchor(&self) -> Option<VtGridAnchor> {
-        let anchor = self
-            .0
-            .turn(|d| d.terminal().cursor_anchor().ok())
-            .await
-            .ok()
-            .flatten()?;
-        Some(VtGridAnchor {
-            row: anchor.row,
-            basis: basis(anchor.basis),
-        })
-    }
+/// The cursor row with its basis, or `None` if it cannot be sampled.
+pub async fn grid_anchor<A: Access>(access: &A) -> Option<VtGridAnchor> {
+    access.with(|t| t.cursor_anchor().ok()).await.ok().flatten()
 }
 
 #[cfg(test)]
-#[path = "selection_tests.rs"]
 mod tests;

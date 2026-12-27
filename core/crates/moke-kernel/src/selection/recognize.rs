@@ -25,7 +25,7 @@ fn append(rows: &mut Vec<TextRow>, y: i32, c: &Cell, wrapped: bool) -> Result<()
             layout: vec![],
         });
     }
-    let row = rows.last_mut().ok_or(VtError::NativeFailure)?;
+    let row = rows.last_mut().ok_or(VtError::Native)?;
     let text = glyph(c);
     row.layout.extend([
         columns(c) as u8,
@@ -216,9 +216,9 @@ fn recognize(
             i == center
                 && (i32::from(c.col)..i32::from(c.col) + columns(c)).contains(&i32::from(p.col))
         })
-        .ok_or(VtError::NativeFailure)?;
+        .ok_or(VtError::Native)?;
     if let Some(index) = cells[at].1.link_index {
-        let bytes = window.links.get(index).ok_or(VtError::NativeFailure)?;
+        let bytes = window.links.get(index).ok_or(VtError::Native)?;
         let target = std::str::from_utf8(bytes).ok().filter(|s| !s.is_empty());
         let linked = |c: &Cell| c.width == Width::Padding || c.link_index == Some(index);
         let (mut a, mut b) = (at, at + 1);
@@ -345,7 +345,7 @@ fn recognize(
 mod tests {
     use super::*;
     use moke_text::TextAction;
-    use moke_vt::engine::Mutation;
+    use moke_vt::engine::{Mutation, VtFrameRequest, VtFrameStamp};
     use moke_vt::{Size, Terminal};
 
     fn session(bytes: &[u8]) -> (Terminal, VtFrameStamp) {

@@ -14,6 +14,8 @@ pub mod port;
 pub mod projection;
 pub mod rules;
 #[cfg(feature = "vt")]
+pub mod selection;
+#[cfg(feature = "vt")]
 pub mod session;
 pub mod store;
 

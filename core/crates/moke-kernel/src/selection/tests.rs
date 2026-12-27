@@ -54,7 +54,7 @@ impl Local {
         frame.stamp().frame_id
     }
     fn basis(&self) -> VtBasis {
-        basis(self.term.lock().unwrap().cursor_anchor().unwrap().basis)
+        self.term.lock().unwrap().cursor_anchor().unwrap().basis
     }
     /// Run each step, if any, before the call of the same position.
     fn before(&self, steps: Vec<Option<Step>>) {
@@ -318,12 +318,7 @@ fn a_pane_anchor_vouches_only_for_output_after_its_sample() {
     let anchor = l.term.lock().unwrap().cursor_anchor().unwrap();
     l.feed(b"new/b.txt\r\n");
     let frame = l.shot();
-    let vouched = || {
-        evidence(
-            vec![dir(anchor.row, i32::MAX, true)],
-            Some(basis(anchor.basis)),
-        )
-    };
+    let vouched = || evidence(vec![dir(anchor.row, i32::MAX, true)], Some(anchor.basis));
     let at = |row, col| VtFrameCell {
         rows: 6,
         ..at(frame, row, col)
