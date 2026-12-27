@@ -135,10 +135,13 @@ pub(super) fn read() -> Registry {
             data.cygwin.push(path);
         }
     }
-    if let Some(key) = Key::open(
-        HKEY_CURRENT_USER,
-        r"Software\Microsoft\Windows\CurrentVersion\Lxss",
-    ) {
+    data.distributions = distributions(HKEY_CURRENT_USER);
+    data
+}
+
+fn distributions(parent: HKEY) -> Vec<(String, String, u32)> {
+    let mut entries = vec![];
+    if let Some(key) = Key::open(parent, r"Software\Microsoft\Windows\CurrentVersion\Lxss") {
         for (id, child) in key.children() {
             if id.starts_with('{')
                 && id.ends_with('}')
@@ -147,9 +150,82 @@ pub(super) fn read() -> Registry {
                     .and_then(|s| s.into_string().ok())
                 && let Some(state) = child.number("State")
             {
-                data.distributions.push((name, id, state));
+                entries.push((name, id, state));
             }
         }
     }
-    data
+    entries
+}
+
+#[cfg(test)]
+pub(super) fn modern_snapshot(root: &std::path::Path) -> Vec<(String, String, u32)> {
+    // A private application hive exercises registry types, enumeration and
+    // reads without mounting a key under the user's actual Lxss tree.
+    let path = wide(root.join("distributions.hiv").as_os_str());
+    let mut hive = null_mut();
+    // SAFETY: all names are zero-terminated, handles stay owned by Key,
+    // and data lengths below are in bytes.
+    unsafe {
+        assert_eq!(
+            RegLoadAppKeyW(
+                path.as_ptr(),
+                &mut hive,
+                KEY_ALL_ACCESS,
+                REG_PROCESS_APPKEY,
+                0
+            ),
+            0
+        );
+        let hive = Key(hive);
+        for (id, label, state) in [
+            ("a", "Test", 1u32),
+            ("b", "other", 0),
+            ("c", "docker-desktop", 1),
+        ] {
+            let name = format!(r"Software\Microsoft\Windows\CurrentVersion\Lxss\{{{id}}}");
+            let mut sub = null_mut();
+            assert_eq!(
+                RegCreateKeyExW(
+                    hive.0,
+                    wide(name.as_ref()).as_ptr(),
+                    0,
+                    null(),
+                    0,
+                    KEY_ALL_ACCESS,
+                    null(),
+                    &mut sub,
+                    null_mut()
+                ),
+                0
+            );
+            let key = Key(sub);
+            let value = wide(label.as_ref());
+            assert_eq!(
+                RegSetValueExW(
+                    key.0,
+                    wide("DistributionName".as_ref()).as_ptr(),
+                    0,
+                    REG_SZ,
+                    value.as_ptr().cast(),
+                    (value.len() * 2) as _
+                ),
+                0
+            );
+            for (field, data) in [("State", state), ("Modern", 1), ("Flags", 15)] {
+                assert_eq!(
+                    RegSetValueExW(
+                        key.0,
+                        wide(field.as_ref()).as_ptr(),
+                        0,
+                        REG_DWORD,
+                        data.to_le_bytes().as_ptr(),
+                        4
+                    ),
+                    0
+                );
+                assert_eq!(key.number(field), Some(data));
+            }
+        }
+        distributions(hive.0)
+    }
 }

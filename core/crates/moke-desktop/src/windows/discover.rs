@@ -407,11 +407,7 @@ mod tests {
                 (root.join("test").into(), "7-preview".into()),
                 (root.join("other").into(), "7".into()),
             ],
-            distributions: vec![
-                ("Test".into(), "{a}".into(), 1),
-                ("other".into(), "{b}".into(), 0),
-                ("docker-desktop".into(), "{c}".into(), 1),
-            ],
+            distributions: registry::modern_snapshot(&root),
             ..Default::default()
         };
         let c = scan(&p, &loc, reg).merge(&mut p);
