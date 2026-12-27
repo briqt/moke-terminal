@@ -24,6 +24,7 @@ public sealed partial class MainWindow
     };
     private readonly StackPanel appearance = new(), input = new(), navigation = new() { Spacing = 4 };
     private readonly Button appearanceButton = new(), inputButton = new();
+    private readonly Border appearanceHighlight = new(), inputHighlight = new();
     private readonly SwapChainPanel preview = new();
     private readonly ScrollViewer options = new() { IsTabStop = false };
     private readonly UISettings system = new();
@@ -63,7 +64,7 @@ public sealed partial class MainWindow
             Grid.SetColumnSpan(options, small ? 2 : 1);
             options.Padding = small ? new Thickness(16, 12, 16, 16) : new Thickness(16, 12, 40, 16);
         };
-        void Page(Button button, StackPanel page, string title, string glyph)
+        void Page(Button button, Border selection, StackPanel page, string title, string glyph)
         {
             button.Style = StyleFor("Quiet");
             button.MinHeight = 36;
@@ -72,7 +73,12 @@ public sealed partial class MainWindow
             item.Children.Add(new TextBlock { Text = title });
             button.Content = item;
             button.Click += (_, _) => Settings(page == input);
-            navigation.Children.Add(button);
+            var row = new Grid();
+            selection.Style = StyleFor("ActivePage");
+            selection.Child = new Border { Style = StyleFor("SelectionIndicator") };
+            row.Children.Add(selection);
+            row.Children.Add(button);
+            navigation.Children.Add(row);
             page.MaxWidth = 720;
             page.HorizontalAlignment = HorizontalAlignment.Left;
             page.Children.Add(new TextBlock
@@ -81,12 +87,16 @@ public sealed partial class MainWindow
                 Margin = new Thickness(0, 0, 0, 12)
             });
         }
-        Page(appearanceButton, appearance, Strings.Appearance, "\uE790");
-        Page(inputButton, input, Strings.Input, "\uE756");
-        options.SizeChanged += (_, e) => appearance.Width = input.Width = Math.Max(1, e.NewSize.Width - options.Padding.Left - options.Padding.Right);
+        Page(appearanceButton, appearanceHighlight, appearance, Strings.Appearance, "\uE790");
+        Page(inputButton, inputHighlight, input, Strings.Input, "\uE756");
+        options.SizeChanged += (_, e) =>
+        {
+            appearance.Width = input.Width = Math.Max(1, e.NewSize.Width - options.Padding.Left - options.Padding.Right);
+            if (Root.XamlRoot != null) MeasurePreview(Root.XamlRoot.RasterizationScale);
+        };
         AutomationProperties.SetName(preview, Strings.Preview);
         preview.SizeChanged += (_, _) => Resize();
-        appearance.Children.Add(new Border { Child = preview, CornerRadius = new CornerRadius(6), Height = 76 });
+        appearance.Children.Add(new Border { Child = preview, CornerRadius = new CornerRadius(6) });
         var ui = Group(appearance, Strings.Interface);
         Setting(ui, themes, Strings.Theme, "\uE793");
         Setting(ui, transparent, Strings.Transparency, "\uE739", system.AdvancedEffectsEnabled ? "" : Strings.NoTransparency);
@@ -126,6 +136,26 @@ public sealed partial class MainWindow
         autoCopy.Toggled += (_, _) => Save("copyOnSelect", autoCopy.IsOn);
         rightClick.Toggled += (_, _) => Save("rightClickPaste", rightClick.IsOn);
         placement.Tick += (_, _) => SaveBounds();
+    }
+
+    private void MeasurePreview(double scale)
+    {
+        // The sample has three lines of up to 36 cells. Leave room for the cursor.
+        const uint cols = 37;
+        uint dpi = (uint)Math.Round(96 * scale);
+        if (!host.Check(Native.moke_measure(dpi, cols, 3, (uint)font, out var pixels))) return;
+        appearance.MaxWidth = Math.Max(720, Math.Ceiling(pixels.Width / scale));
+        double available = Math.Min(appearance.Width, appearance.MaxWidth) * scale;
+        if (available < pixels.Width && available > 0)
+        {
+            // Let the terminal wrap at large font sizes in narrow windows.
+            if (!host.Check(Native.moke_measure(dpi, 1, 3, (uint)font, out var single))) return;
+            double cell = (pixels.Width - single.Width) / (cols - 1.0);
+            uint fit = (uint)Math.Max(2, 1 + Math.Floor((available - single.Width) / cell));
+            uint rows = 3 * ((cols + fit - 1) / fit);
+            if (!host.Check(Native.moke_measure(dpi, fit, rows, (uint)font, out pixels))) return;
+        }
+        preview.Height = Math.Ceiling(pixels.Height / scale);
     }
 
     private static StackPanel Group(StackPanel page, string title)
@@ -171,6 +201,7 @@ public sealed partial class MainWindow
             pair.Children.Add(toggle);
             field = pair;
         }
+        field.VerticalAlignment = VerticalAlignment.Center;
         Grid.SetColumn(field, 2);
         row.Children.Add(info);
         row.Children.Add(field);
@@ -185,8 +216,8 @@ public sealed partial class MainWindow
         Preferences.Visibility = Visibility.Visible;
         options.Content = terminalPage ? input : appearance;
         options.ChangeView(null, 0, null, true);
-        appearanceButton.Style = StyleFor(terminalPage ? "Quiet" : "ActivePage");
-        inputButton.Style = StyleFor(terminalPage ? "ActivePage" : "Quiet");
+        appearanceHighlight.Visibility = terminalPage ? Visibility.Collapsed : Visibility.Visible;
+        inputHighlight.Visibility = terminalPage ? Visibility.Visible : Visibility.Collapsed;
         UpdateHeader();
         Root.UpdateLayout();
         Bind(terminalPage ? 0 : Native.Preview, terminalPage ? null : preview);

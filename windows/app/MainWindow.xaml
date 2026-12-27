@@ -3,141 +3,145 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     Title="Moke Terminal">
-    <Grid x:Name="Root" TabFocusNavigation="Cycle">
-        <Grid.Resources>
-            <ResourceDictionary>
-                <ResourceDictionary.ThemeDictionaries>
-                    <ResourceDictionary x:Key="Light">
-                        <SolidColorBrush x:Key="ToggleSwitchFillOn" Color="#19191A"/>
-                        <SolidColorBrush x:Key="ToggleSwitchKnobFillOn" Color="#FFFFFF"/>
-                    </ResourceDictionary>
-                    <ResourceDictionary x:Key="Default">
-                        <SolidColorBrush x:Key="ToggleSwitchFillOn" Color="#EBEBEB"/>
-                        <SolidColorBrush x:Key="ToggleSwitchKnobFillOn" Color="#171717"/>
-                    </ResourceDictionary>
-                    <ResourceDictionary x:Key="HighContrast">
-                        <SolidColorBrush x:Key="ToggleSwitchFillOn" Color="{ThemeResource SystemColorHighlightColor}"/>
-                        <SolidColorBrush x:Key="ToggleSwitchKnobFillOn" Color="{ThemeResource SystemColorHighlightTextColor}"/>
-                    </ResourceDictionary>
-                </ResourceDictionary.ThemeDictionaries>
-            </ResourceDictionary>
-        </Grid.Resources>
-        <Grid.ColumnDefinitions>
-            <ColumnDefinition x:Name="SidebarWidth" Width="248"/>
-            <ColumnDefinition Width="*"/>
-        </Grid.ColumnDefinitions>
-        <Grid.RowDefinitions>
-            <RowDefinition x:Name="TitleHeight" Height="48"/>
-            <RowDefinition Height="*"/>
-        </Grid.RowDefinitions>
+    <ContentControl x:Name="Frame" IsTabStop="False"
+                    FontFamily="{StaticResource ContentControlThemeFontFamily}"
+                    HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
+        <Grid x:Name="Root" TabFocusNavigation="Cycle">
+            <Grid.Resources>
+                <ResourceDictionary>
+                    <ResourceDictionary.ThemeDictionaries>
+                        <ResourceDictionary x:Key="Light">
+                            <SolidColorBrush x:Key="ToggleSwitchFillOn" Color="#19191A"/>
+                            <SolidColorBrush x:Key="ToggleSwitchKnobFillOn" Color="#FFFFFF"/>
+                        </ResourceDictionary>
+                        <ResourceDictionary x:Key="Default">
+                            <SolidColorBrush x:Key="ToggleSwitchFillOn" Color="#EBEBEB"/>
+                            <SolidColorBrush x:Key="ToggleSwitchKnobFillOn" Color="#171717"/>
+                        </ResourceDictionary>
+                        <ResourceDictionary x:Key="HighContrast">
+                            <SolidColorBrush x:Key="ToggleSwitchFillOn" Color="{ThemeResource SystemColorHighlightColor}"/>
+                            <SolidColorBrush x:Key="ToggleSwitchKnobFillOn" Color="{ThemeResource SystemColorHighlightTextColor}"/>
+                        </ResourceDictionary>
+                    </ResourceDictionary.ThemeDictionaries>
+                </ResourceDictionary>
+            </Grid.Resources>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition x:Name="SidebarWidth" Width="248"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+                <RowDefinition x:Name="TitleHeight" Height="48"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
 
-        <Border Grid.RowSpan="2" Grid.ColumnSpan="2" Background="{ThemeResource Chrome}" />
-        <Grid x:Name="TitleRow" Grid.ColumnSpan="2" Background="Transparent">
-            <Grid x:Name="Heading" Margin="262,0,0,0" ColumnSpacing="8"
-                  VerticalAlignment="Center" IsHitTestVisible="False">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="16"/>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="*"/>
-                </Grid.ColumnDefinitions>
-                <Viewbox Width="16" Height="16">
-                    <Canvas Width="20" Height="20">
-                        <Path Stroke="{ThemeResource Muted}" StrokeThickness="1.2" StrokeLineJoin="Round"
-                              Data="M5,3.5 H15 Q17,3.5 17,5.5 V14.5 Q17,16.5 15,16.5 H5 Q3,16.5 3,14.5 V5.5 Q3,3.5 5,3.5 M3,6.5 H17 M5.5,9 L8,11.5 L5.5,14 M10,14 H14" />
-                    </Canvas>
-                </Viewbox>
-                <TextBlock x:Name="SessionTitle" Grid.Column="1" FontSize="12"
-                           VerticalAlignment="Center" Foreground="{ThemeResource Ink}"
-                           TextTrimming="CharacterEllipsis"/>
-                <TextBlock x:Name="Location" Grid.Column="2" FontSize="12"
-                           VerticalAlignment="Center" Foreground="{ThemeResource Muted}"
-                           TextTrimming="CharacterEllipsis"/>
-            </Grid>
-        </Grid>
-
-        <Grid x:Name="Tools" Grid.ColumnSpan="2" HorizontalAlignment="Left" Width="248" Padding="8,0">
-            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                <Button x:Name="Add" TabIndex="1" Style="{StaticResource Tool}">
-                    <FontIcon Glyph="&#xE710;" FontSize="14"/>
-                </Button>
-                <Button x:Name="Drop" TabIndex="2" Style="{StaticResource Tool}" Width="22">
-                    <FontIcon Glyph="&#xE70D;" FontSize="11"/>
-                </Button>
-            </StackPanel>
-            <Button x:Name="Toggle" TabIndex="0" HorizontalAlignment="Left" Style="{StaticResource Tool}" Width="36">
-                <Grid Width="22" Height="20">
-                    <Rectangle Width="14" Height="10" RadiusX="1.5" RadiusY="1.5"
-                               Stroke="{ThemeResource Ink}" StrokeThickness="1.1"/>
-                    <Rectangle HorizontalAlignment="Left" Margin="5,0,0,0" Width="4" Height="9" Fill="{ThemeResource Ink}"/>
-                    <Border x:Name="Badge" HorizontalAlignment="Right" VerticalAlignment="Top"
-                            Width="7" Height="7" Background="{ThemeResource Seal}" CornerRadius="2" Visibility="Collapsed"/>
+            <Border Grid.RowSpan="2" Grid.ColumnSpan="2" Background="{ThemeResource Chrome}" />
+            <Grid x:Name="TitleRow" Grid.ColumnSpan="2" Background="Transparent">
+                <Grid x:Name="Heading" Margin="262,0,0,0" ColumnSpacing="8"
+                      VerticalAlignment="Center" IsHitTestVisible="False">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="16"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <Viewbox Width="16" Height="16">
+                        <Canvas Width="20" Height="20">
+                            <Path Stroke="{ThemeResource Muted}" StrokeThickness="1.2" StrokeLineJoin="Round"
+                                  Data="M5,3.5 H15 Q17,3.5 17,5.5 V14.5 Q17,16.5 15,16.5 H5 Q3,16.5 3,14.5 V5.5 Q3,3.5 5,3.5 M3,6.5 H17 M5.5,9 L8,11.5 L5.5,14 M10,14 H14" />
+                        </Canvas>
+                    </Viewbox>
+                    <TextBlock x:Name="SessionTitle" Grid.Column="1" FontSize="12"
+                               VerticalAlignment="Center" Foreground="{ThemeResource Ink}"
+                               TextTrimming="CharacterEllipsis"/>
+                    <TextBlock x:Name="Location" Grid.Column="2" FontSize="12"
+                               VerticalAlignment="Center" Foreground="{ThemeResource Muted}"
+                               TextTrimming="CharacterEllipsis"/>
                 </Grid>
-            </Button>
-        </Grid>
-        <Grid x:Name="Sidebar" Grid.Row="1" Padding="0,6,0,8">
-            <Grid.RowDefinitions>
-                <RowDefinition Height="Auto"/>
-                <RowDefinition Height="*"/>
-                <RowDefinition Height="Auto"/>
-                <RowDefinition Height="Auto"/>
-            </Grid.RowDefinitions>
-            <TextBlock x:Name="SessionsLabel" FontSize="12" Padding="16,6" MinHeight="28" Foreground="{ThemeResource Muted}"/>
-            <ScrollViewer Grid.Row="1" HorizontalScrollMode="Disabled" IsTabStop="False">
-                <StackPanel x:Name="Rows"/>
-            </ScrollViewer>
-            <StackPanel x:Name="SideUndo" Grid.Row="2"/>
-            <Grid Grid.Row="3" Margin="4,0" MinHeight="32">
-                <Border x:Name="SettingsSelected" Background="{ThemeResource Selected}" CornerRadius="4" Visibility="Collapsed">
-                    <Border HorizontalAlignment="Left" Width="3" Height="16" CornerRadius="1.5" Background="{ThemeResource Ink}"/>
-                </Border>
-                <Button x:Name="SettingsButton" Style="{StaticResource Quiet}">
-                    <StackPanel Orientation="Horizontal" Spacing="12" Margin="12,4">
-                        <FontIcon Glyph="&#xE713;" FontSize="16" Foreground="{ThemeResource Muted}"/>
-                        <TextBlock x:Name="SettingsLabel" Foreground="{ThemeResource Ink}"/>
-                    </StackPanel>
+            </Grid>
+
+            <Grid x:Name="Tools" Grid.ColumnSpan="2" HorizontalAlignment="Left" Width="248" Padding="8,0">
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                    <Button x:Name="Add" TabIndex="1" Style="{StaticResource Tool}">
+                        <FontIcon Glyph="&#xE710;" FontSize="14"/>
+                    </Button>
+                    <Button x:Name="Drop" TabIndex="2" Style="{StaticResource Tool}" Width="22">
+                        <FontIcon Glyph="&#xE70D;" FontSize="11"/>
+                    </Button>
+                </StackPanel>
+                <Button x:Name="Toggle" TabIndex="0" HorizontalAlignment="Left" Style="{StaticResource Tool}" Width="36">
+                    <Grid Width="22" Height="20">
+                        <Rectangle Width="14" Height="10" RadiusX="1.5" RadiusY="1.5"
+                                   Stroke="{ThemeResource Ink}" StrokeThickness="1.1"/>
+                        <Rectangle HorizontalAlignment="Left" Margin="5,0,0,0" Width="4" Height="9" Fill="{ThemeResource Ink}"/>
+                        <Border x:Name="Badge" HorizontalAlignment="Right" VerticalAlignment="Top"
+                                Width="7" Height="7" Background="{ThemeResource Seal}" CornerRadius="2" Visibility="Collapsed"/>
+                    </Grid>
                 </Button>
             </Grid>
-        </Grid>
-        <Grid Grid.Column="1" Grid.Row="1">
-            <Grid.RowDefinitions>
-                <RowDefinition Height="*"/>
-                <RowDefinition Height="Auto"/>
-                <RowDefinition Height="Auto"/>
-                <RowDefinition Height="Auto"/>
-            </Grid.RowDefinitions>
-            <ContentControl x:Name="Terminal"
-                IsTabStop="True" UseSystemFocusVisuals="False"
-                HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
-                HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
-                GotFocus="GotTerminal" LostFocus="LostTerminal" CharacterReceived="Character"
-                PointerPressed="Pressed" PointerReleased="Released" PointerMoved="Moved"
-                PointerWheelChanged="Wheel" PointerCaptureLost="LostPointer">
-                <Border Background="{ThemeResource Paper}" CornerRadius="8,0,0,0"
-                        BorderThickness="1,1,0,0" BorderBrush="{ThemeResource Edge}">
-                    <SwapChainPanel x:Name="Panel" />
-                </Border>
-            </ContentControl>
-            <Grid x:Name="Preferences" Visibility="Collapsed"/>
-            <StackPanel x:Name="PaneUndo" Grid.Row="1"/>
-            <StackPanel x:Name="Notices" Grid.Row="2"/>
-            <StackPanel x:Name="Errors" Grid.Row="3"/>
-        </Grid>
-        <Grid x:Name="Splitter" Grid.Row="1" Grid.ColumnSpan="2" HorizontalAlignment="Left" Width="8" Background="Transparent"/>
-        <Grid x:Name="Shield" Grid.RowSpan="2" Grid.ColumnSpan="2" Visibility="Collapsed" Background="#50000000"
-              TabFocusNavigation="Cycle">
-            <Border MaxWidth="480" Margin="20" Background="{ThemeResource MenuSurface}" BorderBrush="{ThemeResource Edge}"
-                    BorderThickness="1" CornerRadius="8" VerticalAlignment="Center">
-                <ScrollViewer VerticalScrollBarVisibility="Auto">
-                    <StackPanel Padding="20" Spacing="12">
-                        <TextBlock x:Name="Question" FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{ThemeResource Ink}"/>
-                        <TextBlock x:Name="Consequence" TextWrapping="Wrap" Foreground="{ThemeResource Ink}"/>
-                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8" Margin="0,10,0,0">
-                            <Button x:Name="Confirm" MinWidth="96"/>
-                            <Button x:Name="Cancel" MinWidth="96"/>
-                        </StackPanel>
-                    </StackPanel>
+            <Grid x:Name="Sidebar" Grid.Row="1" Padding="0,6,0,8">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+                <TextBlock x:Name="SessionsLabel" FontSize="12" Padding="16,6" MinHeight="28" Foreground="{ThemeResource Muted}"/>
+                <ScrollViewer Grid.Row="1" HorizontalScrollMode="Disabled" IsTabStop="False">
+                    <StackPanel x:Name="Rows"/>
                 </ScrollViewer>
-            </Border>
+                <StackPanel x:Name="SideUndo" Grid.Row="2"/>
+                <Grid Grid.Row="3" Margin="4,0" MinHeight="32">
+                    <Border x:Name="SettingsSelected" Background="{ThemeResource Selected}" CornerRadius="4" Visibility="Collapsed">
+                        <Border Style="{StaticResource SelectionIndicator}"/>
+                    </Border>
+                    <Button x:Name="SettingsButton" Style="{StaticResource Quiet}">
+                        <StackPanel Orientation="Horizontal" Spacing="12" Margin="12,4">
+                            <FontIcon Glyph="&#xE713;" FontSize="16" Foreground="{ThemeResource Muted}"/>
+                            <TextBlock x:Name="SettingsLabel" Foreground="{ThemeResource Ink}"/>
+                        </StackPanel>
+                    </Button>
+                </Grid>
+            </Grid>
+            <Grid Grid.Column="1" Grid.Row="1">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+                <ContentControl x:Name="Terminal"
+                    IsTabStop="True" UseSystemFocusVisuals="False"
+                    HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                    HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
+                    GotFocus="GotTerminal" LostFocus="LostTerminal" CharacterReceived="Character"
+                    PointerPressed="Pressed" PointerReleased="Released" PointerMoved="Moved"
+                    PointerWheelChanged="Wheel" PointerCaptureLost="LostPointer">
+                    <Border Background="{ThemeResource Paper}" CornerRadius="8,0,0,0"
+                            BorderThickness="1,1,0,0" BorderBrush="{ThemeResource Edge}">
+                        <SwapChainPanel x:Name="Panel" />
+                    </Border>
+                </ContentControl>
+                <Grid x:Name="Preferences" Visibility="Collapsed"/>
+                <StackPanel x:Name="PaneUndo" Grid.Row="1"/>
+                <StackPanel x:Name="Notices" Grid.Row="2"/>
+                <StackPanel x:Name="Errors" Grid.Row="3"/>
+            </Grid>
+            <Grid x:Name="Splitter" Grid.Row="1" Grid.ColumnSpan="2" HorizontalAlignment="Left" Width="8" Background="Transparent"/>
+            <Grid x:Name="Shield" Grid.RowSpan="2" Grid.ColumnSpan="2" Visibility="Collapsed" Background="#50000000"
+                  TabFocusNavigation="Cycle">
+                <Border MaxWidth="480" Margin="20" Background="{ThemeResource MenuSurface}" BorderBrush="{ThemeResource Edge}"
+                        BorderThickness="1" CornerRadius="8" VerticalAlignment="Center">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <StackPanel Padding="20" Spacing="12">
+                            <TextBlock x:Name="Question" FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{ThemeResource Ink}"/>
+                            <TextBlock x:Name="Consequence" TextWrapping="Wrap" Foreground="{ThemeResource Ink}"/>
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8" Margin="0,10,0,0">
+                                <Button x:Name="Confirm" MinWidth="96"/>
+                                <Button x:Name="Cancel" MinWidth="96"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Border>
+            </Grid>
         </Grid>
-    </Grid>
+    </ContentControl>
 </Window>

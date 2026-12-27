@@ -4,7 +4,7 @@
     IsTabStop="False" Margin="4,0,4,2">
     <Grid x:Name="Row" MinHeight="44" CornerRadius="4" Background="Transparent">
         <Border x:Name="Highlight" Background="{ThemeResource Selected}" CornerRadius="4" Visibility="Collapsed">
-            <Border HorizontalAlignment="Left" Width="3" Height="16" CornerRadius="1.5" Background="{ThemeResource Ink}"/>
+            <Border Style="{StaticResource SelectionIndicator}"/>
         </Border>
         <Button x:Name="ActivateRow" Style="{StaticResource Quiet}">
             <Grid Margin="10,3,10,3" ColumnSpacing="10">
@@ -13,10 +13,7 @@
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="14"/>
                 </Grid.ColumnDefinitions>
-                <Canvas Width="20" Height="20" VerticalAlignment="Center">
-                    <Path Stroke="{ThemeResource Muted}" StrokeThickness="1.1" StrokeLineJoin="Round"
-                          Data="M5,3.5 H15 Q17,3.5 17,5.5 V14.5 Q17,16.5 15,16.5 H5 Q3,16.5 3,14.5 V5.5 Q3,3.5 5,3.5 M3,6.5 H17 M5.5,9 L8,11.5 L5.5,14 M10,14 H14" />
-                </Canvas>
+                <ContentControl Style="{StaticResource ConsoleIcon}" Width="20" Height="20"/>
                 <StackPanel Grid.Column="1" VerticalAlignment="Center">
                     <TextBlock x:Name="Label" FontSize="14" LineHeight="20" TextTrimming="CharacterEllipsis"
                                Foreground="{ThemeResource Ink}"/>

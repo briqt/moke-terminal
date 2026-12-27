@@ -106,6 +106,7 @@ public sealed partial class MainWindow
         region.SetRegionRects(NonClientRegionKind.Passthrough, [Hit(8, 36), Hit(Tools.Width - 58, 50)]);
         if (before != compact) UpdateUndo();
         UpdateBadge();
+        MeasurePreview(scale);
         Resize();
     }
 
@@ -163,10 +164,14 @@ public sealed partial class MainWindow
             int n = choices.Children.Count + 1;
             var content = new Grid { Padding = new Thickness(11, 4, 11, 4), ColumnSpacing = 10 };
             var label = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
-            label.Children.Add(new FontIcon { Glyph = "\uE756", FontSize = 16 });
+            label.Children.Add(new ContentControl { Style = StyleFor("ConsoleIcon"), Width = 16, Height = 16 });
             label.Children.Add(new TextBlock { Text = name, MaxWidth = 190, TextTrimming = TextTrimming.CharacterEllipsis });
             if (id == catalog.Str("default"))
-                label.Children.Add(new TextBlock { Text = Strings.Default, Style = StyleFor("Subtle") });
+                label.Children.Add(new Border
+                {
+                    Style = StyleFor("DefaultBadge"),
+                    Child = new TextBlock { Text = Strings.Default, Style = StyleFor("Subtle") }
+                });
             content.ColumnDefinitions.Add(new ColumnDefinition());
             content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             content.Children.Add(label);

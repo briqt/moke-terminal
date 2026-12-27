@@ -46,6 +46,7 @@
                     <SolidColorBrush x:Key="Muted" Color="#ACADB0"/>
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
+            <FontFamily x:Key="ContentControlThemeFontFamily">Segoe UI Variable, Microsoft YaHei UI</FontFamily>
             <Style TargetType="Grid" x:Key="BarStyle">
                 <Setter Property="MinHeight" Value="48"/>
                 <Setter Property="Background" Value="{ThemeResource MenuSurface}"/>
@@ -94,10 +95,41 @@
                 <Setter Property="Padding" Value="16,6,12,6"/>
                 <Setter Property="MinHeight" Value="56"/>
             </Style>
-            <Style TargetType="Button" BasedOn="{StaticResource Quiet}" x:Key="ActivePage">
+            <Style TargetType="Border" x:Key="SelectionIndicator">
+                <Setter Property="HorizontalAlignment" Value="Left"/>
+                <Setter Property="VerticalAlignment" Value="Center"/>
+                <Setter Property="Width" Value="3"/>
+                <Setter Property="Height" Value="16"/>
+                <Setter Property="CornerRadius" Value="1.5"/>
+                <Setter Property="Background" Value="{ThemeResource Ink}"/>
+            </Style>
+            <Style TargetType="Border" x:Key="ActivePage">
                 <Setter Property="Background" Value="{ThemeResource Selected}"/>
-                <Setter Property="BorderThickness" Value="3,0,0,0"/>
-                <Setter Property="BorderBrush" Value="{ThemeResource Ink}"/>
+                <Setter Property="CornerRadius" Value="4"/>
+            </Style>
+            <Style TargetType="Border" x:Key="DefaultBadge">
+                <Setter Property="BorderBrush" Value="{ThemeResource Edge}"/>
+                <Setter Property="BorderThickness" Value="1"/>
+                <Setter Property="CornerRadius" Value="3"/>
+                <Setter Property="Padding" Value="4,0"/>
+                <Setter Property="VerticalAlignment" Value="Center"/>
+            </Style>
+            <Style TargetType="ContentControl" x:Key="ConsoleIcon">
+                <Setter Property="IsTabStop" Value="False"/>
+                <Setter Property="IsHitTestVisible" Value="False"/>
+                <Setter Property="VerticalAlignment" Value="Center"/>
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="ContentControl">
+                            <Viewbox>
+                                <Canvas Width="20" Height="20" VerticalAlignment="Center">
+                                    <Path Stroke="{ThemeResource Muted}" StrokeThickness="1.1" StrokeLineJoin="Round"
+                                          Data="M5,3.5 H15 Q17,3.5 17,5.5 V14.5 Q17,16.5 15,16.5 H5 Q3,16.5 3,14.5 V5.5 Q3,3.5 5,3.5 M3,6.5 H17 M5.5,9 L8,11.5 L5.5,14 M10,14 H14" />
+                                </Canvas>
+                            </Viewbox>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
             </Style>
             <Style TargetType="FlyoutPresenter" x:Key="PickerStyle">
                 <Setter Property="Background" Value="{ThemeResource MenuSurface}"/>

@@ -51,6 +51,7 @@ public sealed partial class MainWindow : Window
     internal MainWindow(Host processHost)
     {
         InitializeComponent();
+        Frame.Language = Strings.Language == "zh" ? "zh-Hans-CN" : "en-US";
         hwnd = WindowNative.GetWindowHandle(this);
         host = processHost;
         SessionsLabel.Text = Strings.Sessions;
