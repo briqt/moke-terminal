@@ -3,6 +3,8 @@
 
 //! Authentication starts only after the server's key has been accepted.
 
+mod local;
+
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -39,6 +41,7 @@ const QUESTION_ROUNDS: usize = 32;
 
 /// Who signs in to a server, and who is asked what it wants to know.
 pub(crate) struct Peer<'a> {
+    pub(crate) probe: Option<Box<crate::session::signing::Probe>>,
     pub(crate) user: &'a str,
     pub(crate) hop: Hop,
     pub(crate) hooks: &'a dyn AsyncHooks,
@@ -581,6 +584,7 @@ mod tests {
             };
             let mut auth = Authentication::new(executor.clone(), Stop::new(), Stop::new());
             let peer = super::Peer {
+                probe: None,
                 user: "user",
                 hop: Hop::Target,
                 hooks: &replies::user(None),

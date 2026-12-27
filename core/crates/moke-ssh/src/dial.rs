@@ -59,7 +59,7 @@ pub(crate) async fn first_hop_peer(
 }
 
 /// The address in a URL-style `[IPv6]`. Any other host stays as it is.
-fn unbracketed(host: &str) -> &str {
+pub(crate) fn unbracketed(host: &str) -> &str {
     host.strip_prefix('[')
         .and_then(|inner| inner.strip_suffix(']'))
         .filter(|inner| inner.parse::<Ipv6Addr>().is_ok())

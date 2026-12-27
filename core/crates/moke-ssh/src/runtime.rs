@@ -21,6 +21,7 @@ struct Execution {
     forwards: Arc<ForwardBudget>,
     close_waiters: Semaphore,
     derivation: Arc<Semaphore>,
+    local_files: Arc<Semaphore>,
     tasks: watch::Sender<usize>,
     evictions: mpsc::Sender<Cleanup>,
 }
@@ -55,6 +56,7 @@ impl SshExecutor {
             forwards: Arc::new(ForwardBudget::new(64 * 1024 * 1024)),
             close_waiters: Semaphore::new(64),
             derivation: Arc::new(Semaphore::new(1)),
+            local_files: Arc::new(Semaphore::new(4)),
             tasks: watch::Sender::new(0),
             evictions: cleanup_lane("moke-stream-close"),
         }))
@@ -70,6 +72,29 @@ impl SshExecutor {
     }
     pub(crate) fn derivation(&self) -> Arc<Semaphore> {
         self.0.derivation.clone()
+    }
+    /// A slow filesystem must not consume all blocking workers. A read
+    /// still owns its permit if its caller has timed out or cancelled.
+    pub(crate) async fn local_file<T: Send + 'static>(
+        &self,
+        read: impl FnOnce() -> Result<T, crate::SshError> + Send + 'static,
+    ) -> Result<T, crate::SshError> {
+        tokio::time::timeout(std::time::Duration::from_secs(30), async {
+            let permit = self
+                .0
+                .local_files
+                .clone()
+                .acquire_owned()
+                .await
+                .map_err(|_| crate::SshError::Cancelled)?;
+            self.blocking(move || {
+                let _permit = permit;
+                read()
+            })
+            .await
+            .map_err(|_| crate::SshError::Callback)?
+        })
+        .await?
     }
     fn register(&self) -> Task {
         self.0.tasks.send_modify(|n| *n += 1);

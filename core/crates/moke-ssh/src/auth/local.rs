@@ -1,0 +1,385 @@
+// Copyright (C) 2026 briqt
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Local identities live only for one verified hop.
+
+mod files;
+mod sign;
+
+use super::*;
+use crate::local::{FileProblem as Problem, Identities, LocalEvent};
+use files::{FileKey, Material};
+use russh::keys::agent::AgentIdentity;
+use sign::{Failure, Source};
+use ssh_key::{Certificate, HashAlg, PublicKey};
+use std::{collections::HashSet, path::PathBuf};
+
+#[derive(Debug, PartialEq)]
+enum Candidate {
+    File(usize),
+    Agent(usize),
+}
+
+fn order(ids: &Identities, agents: usize) -> Vec<Candidate> {
+    let files = ids.files.as_ref().unwrap_or(&ids.defaults);
+    let mut seen = HashSet::new();
+    let files = files
+        .iter()
+        .enumerate()
+        .filter(|(_, path)| seen.insert(*path))
+        .map(|(n, _)| Candidate::File(n));
+    let agents = (0..agents).map(Candidate::Agent);
+    if ids.identities_only {
+        files.collect()
+    } else if ids.files.is_some() {
+        files.chain(agents).collect()
+    } else {
+        agents.chain(files).collect()
+    }
+}
+
+#[derive(Debug, PartialEq)]
+enum Next {
+    Done,
+    Key,
+    Password,
+    Interactive,
+    Stop,
+}
+
+fn next(result: AuthResult) -> Next {
+    match result {
+        AuthResult::Success => Next::Done,
+        AuthResult::Failure {
+            remaining_methods: more,
+            partial_success,
+        } => {
+            if partial_success && more.contains(&MethodKind::KeyboardInteractive) {
+                Next::Interactive
+            } else if partial_success && more.contains(&MethodKind::Password) {
+                Next::Password
+            } else if more.contains(&MethodKind::PublicKey) {
+                Next::Key
+            } else {
+                Next::Stop
+            }
+        }
+    }
+}
+
+fn matching_agent(agents: &[AgentIdentity], key: &PublicKey) -> Option<usize> {
+    agents
+        .iter()
+        .position(|identity| identity.public_key().key_data() == key.key_data())
+}
+
+fn identity(public: PublicKey, certs: &[Certificate], agents: &[AgentIdentity]) -> AgentIdentity {
+    if let Some(cert) = certs
+        .iter()
+        .find(|cert| cert.public_key() == public.key_data())
+    {
+        return cert.clone().into();
+    }
+    for agent in agents {
+        if let AgentIdentity::Certificate { certificate, .. } = agent
+            && certificate.cert_type().is_user()
+            && certificate.public_key() == public.key_data()
+        {
+            return agent.clone();
+        }
+    }
+    public.into()
+}
+
+type Report = Arc<dyn Fn(LocalEvent) + Send + Sync>;
+
+impl Authentication {
+    async fn read<T: Send + 'static>(
+        &self,
+        work: impl FnOnce() -> T + Send + 'static,
+    ) -> Result<T, SshError> {
+        let stop = self.stop.clone();
+        let disconnected = self.disconnected.clone();
+        let read = self.executor.local_file(move || {
+            check_active(&stop, &disconnected)?;
+            Ok(work())
+        });
+        tokio::select! {
+            biased;
+            _ = self.stop.cancelled() => Err(SshError::Cancelled),
+            _ = self.disconnected.cancelled() => Err(SshError::Io {kind:IoKind::Reset}),
+            result = read => result,
+        }
+    }
+
+    async fn certificates(
+        &self,
+        ids: &Identities,
+        report: &Report,
+    ) -> Result<Vec<Certificate>, SshError> {
+        let explicit = !ids.certificates.is_empty();
+        let paths: Vec<PathBuf> = if explicit {
+            ids.certificates.clone()
+        } else {
+            ids.files
+                .as_ref()
+                .unwrap_or(&ids.defaults)
+                .iter()
+                .map(|p| files::adjacent(p))
+                .collect()
+        };
+        let mut certs = Vec::new();
+        for (index, path) in paths.into_iter().enumerate() {
+            match self.read(move || files::certificate(&path)).await? {
+                Ok(cert) => certs.push(cert),
+                Err(Problem::Missing) if !explicit => (),
+                Err(problem) => report(LocalEvent::Certificate { index, problem }),
+            }
+        }
+        Ok(certs)
+    }
+
+    pub(crate) async fn local<H: Handler>(
+        &mut self,
+        handle: &mut Handle<H>,
+        peer: &Peer<'_>,
+        ids: Identities,
+        report: Report,
+        mut left: Duration,
+    ) -> Result<(), SshError> {
+        self.jump_key = None;
+        check_active(&self.stop, &self.disconnected)?;
+        let mut action = next(within(&mut left, handle.authenticate_none(peer.user)).await?);
+        if action != Next::Key {
+            return finish(action, handle, peer, &mut left, false).await;
+        }
+        let certs = self.certificates(&ids, &report).await?;
+        let (mut client, agents) = match ids.agent.identities(handle.agent_session_binding()).await
+        {
+            Some((client, agents)) => (Some(client), agents),
+            None => (None, Vec::new()),
+        };
+        let paths = ids.files.as_ref().unwrap_or(&ids.defaults);
+        let mut tried = HashSet::new();
+        let mut needs_input = false;
+        let mut candidates = order(&ids, agents.len());
+        if ids.identities_only && !ids.certificates.is_empty() {
+            // An explicit certificate also names its signing key, even if
+            // there is no IdentityFile and only the agent holds that key.
+            for cert in &certs {
+                if let Some(n) = agents
+                    .iter()
+                    .position(|a| a.public_key().key_data() == cert.public_key())
+                {
+                    candidates.push(Candidate::Agent(n));
+                }
+            }
+        }
+        for candidate in candidates {
+            check_active(&self.stop, &self.disconnected)?;
+            let (public, material, index) = match candidate {
+                Candidate::Agent(n) => (
+                    agents[n].public_key().into_owned(),
+                    Material::Public(Problem::NoAgentKey),
+                    None,
+                ),
+                Candidate::File(n) => {
+                    let path = paths[n].clone();
+                    let loaded = self.read(move || files::load(&path)).await?;
+                    let file = match loaded {
+                        Ok(file) => file,
+                        Err(problem) => {
+                            if problem != Problem::Missing || ids.files.is_some() {
+                                report(LocalEvent::File { index: n, problem });
+                            }
+                            continue;
+                        }
+                    };
+                    match file {
+                        FileKey {
+                            public: Some(key),
+                            material,
+                        } => (key, material, Some(n)),
+                        // Encrypted formats with neither a public header nor a companion.
+                        FileKey {
+                            public: None,
+                            material: Material::Encrypted(bytes),
+                        } => match sign::unlock(self, peer, n, bytes).await {
+                            Ok(key) => (key.public_key().clone(), Material::Ready(key), Some(n)),
+                            Err(failure) => {
+                                needs_input |= failed(failure, Some(n), &report, &mut client)?;
+                                continue;
+                            }
+                        },
+                        _ => return Err(SshError::AuthFailed),
+                    }
+                }
+            };
+            let fingerprint = public.fingerprint(HashAlg::Sha256);
+            if tried.contains(&fingerprint) {
+                continue;
+            }
+            let agent = matching_agent(&agents, &public).and_then(|n| agents.get(n));
+            let offered = identity(public, &certs, &agents);
+            let source = match (client.as_mut(), agent, index, material) {
+                (Some(client), Some(key), _, _) => Source::Agent(client, key),
+                (_, _, Some(index), Material::Public(problem)) => {
+                    report(LocalEvent::File { index, problem });
+                    continue;
+                }
+                (_, _, Some(index), material) => Source::File { index, material },
+                (_, _, None, _) => continue,
+            };
+            tried.insert(fingerprint);
+            check_active(&self.stop, &self.disconnected)?;
+            match sign::offer(self, peer, handle, offered, source, &mut left).await {
+                Ok(reply) => {
+                    if matches!(
+                        reply,
+                        AuthResult::Failure {
+                            partial_success: false,
+                            ..
+                        }
+                    ) {
+                        report(LocalEvent::Rejected {
+                            fingerprint: fingerprint.to_string(),
+                        });
+                    }
+                    action = next(reply);
+                    if action != Next::Key {
+                        break;
+                    }
+                }
+                Err(failure) => needs_input |= failed(failure, index, &report, &mut client)?,
+            }
+        }
+        check_active(&self.stop, &self.disconnected)?;
+        finish(action, handle, peer, &mut left, needs_input).await
+    }
+}
+
+async fn finish<H: Handler>(
+    action: Next,
+    handle: &mut Handle<H>,
+    peer: &Peer<'_>,
+    left: &mut Duration,
+    needs_input: bool,
+) -> Result<(), SshError> {
+    match action {
+        Next::Done => Ok(()),
+        Next::Password => give_password(handle, peer, None, left).await,
+        Next::Interactive => talk(handle, peer, None, false, left).await,
+        Next::Key if needs_input => Err(SshError::AuthInput),
+        Next::Key | Next::Stop => Err(SshError::AuthFailed),
+    }
+}
+
+fn failed(
+    failure: Failure,
+    index: Option<usize>,
+    report: &Report,
+    client: &mut Option<crate::agent::Client>,
+) -> Result<bool, SshError> {
+    match failure {
+        Failure::Fatal(e) => return Err(e),
+        Failure::File(problem) => {
+            report(LocalEvent::File {
+                index: index.ok_or(SshError::AuthFailed)?,
+                problem,
+            });
+            return Ok(problem == Problem::PassphraseRequired);
+        }
+        Failure::Refused => report(LocalEvent::AgentRefused),
+        Failure::BrokenAgent => {
+            *client = None;
+            report(LocalEvent::AgentUnavailable);
+        }
+    }
+    Ok(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use Candidate::{Agent, File};
+
+    #[test]
+    fn explicit_files_precede_other_agent_keys_and_duplicates_disappear() {
+        let mut ids = Identities::standard(std::path::Path::new("keys"));
+        assert_eq!(
+            order(&ids, 2),
+            [
+                Agent(0),
+                Agent(1),
+                File(0),
+                File(1),
+                File(2),
+                File(3),
+                File(4)
+            ]
+        );
+        assert_eq!(
+            ids.defaults,
+            [
+                "id_rsa",
+                "id_ecdsa",
+                "id_ecdsa_sk",
+                "id_ed25519",
+                "id_ed25519_sk"
+            ]
+            .map(|s| PathBuf::from("keys").join(s))
+        );
+        ids.files = Some(vec!["a".into(), "a".into(), "b.pub".into()]);
+        assert_eq!(order(&ids, 2), [File(0), File(2), Agent(0), Agent(1)]);
+        ids.identities_only = true;
+        assert_eq!(order(&ids, 2), [File(0), File(2)]);
+        ids.files = Some(Vec::new());
+        assert!(order(&ids, 2).is_empty());
+        ids.files = None;
+        assert_eq!(
+            order(&ids, 2),
+            [File(0), File(1), File(2), File(3), File(4)]
+        );
+    }
+
+    #[test]
+    fn no_more_public_keys_after_the_server_withdraws_the_method() {
+        use MethodKind::*;
+        let reply = |methods: &[MethodKind], partial_success| {
+            let mut remaining_methods = MethodSet::empty();
+            for m in methods {
+                remaining_methods.push(*m);
+            }
+            next(AuthResult::Failure {
+                remaining_methods,
+                partial_success,
+            })
+        };
+        assert_eq!(reply(&[], false), Next::Stop);
+        assert_eq!(reply(&[Password], false), Next::Stop);
+        assert_eq!(reply(&[PublicKey], false), Next::Key);
+        assert_eq!(reply(&[PublicKey], true), Next::Key);
+        assert_eq!(reply(&[Password], true), Next::Password);
+        assert_eq!(
+            reply(&[KeyboardInteractive, Password], true),
+            Next::Interactive
+        );
+        assert_eq!(next(AuthResult::Success), Next::Done);
+    }
+
+    #[test]
+    fn encrypted_header_matches_the_decrypted_public_key() {
+        let raw = include_str!("../../tests/fixtures/keys/corpus/ossh-ed25519-enc");
+        let public = crate::keys::openssh::public_key(raw).unwrap();
+        let key = files::decode(raw.as_bytes(), Some("pw-test")).unwrap();
+        assert_eq!(key.public_key().key_data(), public.key_data());
+        assert!(matches!(
+            files::decode(raw.as_bytes(), None),
+            Err(Problem::PassphraseRequired)
+        ));
+        assert!(matches!(
+            files::decode(raw.as_bytes(), Some("wrong")),
+            Err(Problem::WrongPassphrase)
+        ));
+    }
+}

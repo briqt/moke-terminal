@@ -3,6 +3,8 @@
 
 //! A single-use connection attempt and its authenticated route.
 
+pub(crate) mod signing;
+
 use std::io;
 use std::net::SocketAddr;
 use std::pin::Pin;
@@ -12,6 +14,8 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use crate::hooks::AsyncHooks;
+use crate::known_hosts::{HostStatus, Records};
+use crate::local::{LocalEvent, LocalSsh};
 use crate::runtime::SshExecutor;
 use russh::Channel;
 use russh::client::{self, Handle};
@@ -152,7 +156,21 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for Transport<S> {
     }
 }
 
+struct LocalTrust {
+    records: Records,
+    report: Arc<dyn Fn(LocalEvent) + Send + Sync>,
+}
+
+fn algorithms(local: Option<&LocalTrust>) -> russh::Preferred {
+    let mut preferred = crate::hostkey::preferred();
+    if let Some(trust) = local {
+        trust.records.prefer(&mut preferred);
+    }
+    preferred
+}
+
 struct ClientHandler {
+    local: Option<LocalTrust>,
     hooks: Arc<dyn AsyncHooks>,
     hop: Hop,
     stop: Stop,
@@ -182,6 +200,27 @@ impl client::Handler for ClientHandler {
         let hooks = self.hooks.clone();
         let hop = self.hop;
         let fingerprint = info.fingerprint();
+        if let Some(local) = &self.local {
+            hooks.check_pin(hop, &fingerprint)?;
+            let signer = match key {
+                PublicKeyOrCertificate::PublicKey { .. } => None,
+                PublicKeyOrCertificate::Certificate(cert) => cert
+                    .signature_key()
+                    .fingerprint(ssh_key::HashAlg::Sha256)
+                    .sha256(),
+            };
+            let lookup = local.records.lookup(&info, signer);
+            (local.report)(LocalEvent::Host(lookup));
+            match lookup.status {
+                HostStatus::Revoked => return Err(SshError::HostKeyRejected),
+                HostStatus::Changed => return Err(SshError::HostKeyChanged),
+                HostStatus::Matches => {
+                    self.host_key.get_or_init(|| fingerprint);
+                    return Ok(true);
+                }
+                HostStatus::Unknown => (),
+            }
+        }
         let verdict = tokio::select! {
             biased;
             _ = self.stop.cancelled() => return Err(SshError::Cancelled),
@@ -194,6 +233,27 @@ impl client::Handler for ClientHandler {
             }
             HostKeyVerdict::Reject => Err(SshError::HostKeyRejected),
             HostKeyVerdict::Changed => Err(SshError::HostKeyChanged),
+        }
+    }
+
+    async fn disconnected(
+        &mut self,
+        reason: client::DisconnectReason<Self::Error>,
+    ) -> Result<(), Self::Error> {
+        match reason {
+            client::DisconnectReason::ReceivedDisconnect(info) => {
+                if let Some(local) = &self.local {
+                    let text = info
+                        .message
+                        .chars()
+                        .filter(|c| !c.is_control())
+                        .take(512)
+                        .collect();
+                    (local.report)(LocalEvent::Disconnected(text));
+                }
+                Ok(())
+            }
+            client::DisconnectReason::Error(error) => Err(error),
         }
     }
 
@@ -246,6 +306,7 @@ impl Drop for Route {
 
 pub struct SshConnect {
     target: Target,
+    dial_host: Option<String>,
     jump: Option<Target>,
     options: ConnectOptions,
     hooks: Arc<dyn AsyncHooks>,
@@ -265,6 +326,7 @@ impl SshConnect {
     ) -> Self {
         Self {
             target,
+            dial_host: None,
             jump,
             options,
             hooks,
@@ -274,6 +336,17 @@ impl SshConnect {
             started: AtomicBool::new(false),
             cancelled: AtomicBool::new(false),
         }
+    }
+
+    /// A relay may require a fixed address for the target. Keep the original
+    /// name for host key lookup, even when the relay supplies a numeric address.
+    pub fn with_dial_host(mut self, host: Option<String>) -> Self {
+        self.dial_host = host;
+        self
+    }
+
+    fn target_address(&self) -> &str {
+        self.dial_host.as_deref().unwrap_or(&self.target.host)
     }
 
     pub fn cancel(&self) {
@@ -309,26 +382,24 @@ impl SshConnect {
             target: self.stop.clone(),
             jump: self.jump_stop.clone(),
         };
-        let (first, hop) = match &self.jump {
-            Some(jump) => (jump, Hop::Jump),
-            None => (&self.target, Hop::Target),
+        let (host, port, hop) = match &self.jump {
+            Some(jump) => (jump.host.as_str(), jump.port, Hop::Jump),
+            None => (self.target_address(), self.target.port, Hop::Target),
         };
         let (stream, peer) =
-            dial::first_hop_peer(self.hooks.as_ref(), hop, &first.host, first.port, false).await?;
+            dial::first_hop_peer(self.hooks.as_ref(), hop, host, port, false).await?;
         let mut auth = auth::Authentication::new(
             executor.clone(),
             self.stop.clone(),
             self.disconnected.clone(),
         );
         let (target, jump) = if hop == Hop::Jump {
-            let jump = self
-                .login(stream, first, hop, &route.jump, &mut auth)
-                .await?;
+            let jump = self.login(stream, hop, &route.jump, &mut auth).await?;
             self.hooks.before_dial(Hop::Target).await?;
             let channel = timeout(
                 CONNECT_TIMEOUT,
                 jump.handle.channel_open_direct_tcpip(
-                    self.target.host.as_str(),
+                    self.target_address(),
                     u32::from(self.target.port),
                     "127.0.0.1",
                     0,
@@ -338,7 +409,6 @@ impl SshConnect {
             let target = self
                 .login(
                     crate::channel::jump_stream(executor.clone(), channel, route.jump.clone()),
-                    &self.target,
                     Hop::Target,
                     &route.target,
                     &mut auth,
@@ -347,8 +417,7 @@ impl SshConnect {
             (target, Some(jump))
         } else {
             (
-                self.login(stream, first, hop, &route.target, &mut auth)
-                    .await?,
+                self.login(stream, hop, &route.target, &mut auth).await?,
                 None,
             )
         };
@@ -366,13 +435,42 @@ impl SshConnect {
     pub(crate) async fn login<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         &self,
         stream: S,
-        endpoint: &Target,
         hop: Hop,
         stop: &Stop,
         auth: &mut auth::Authentication,
     ) -> Result<Link, SshError> {
+        let endpoint = match hop {
+            Hop::Target => &self.target,
+            Hop::Jump => self.jump.as_ref().ok_or(SshError::Callback)?,
+        };
+        let settings = self.hooks.local_ssh(hop)?;
+        let local = if let Some(LocalSsh {
+            known_hosts,
+            report,
+            ..
+        }) = &settings
+        {
+            let files = known_hosts.clone();
+            let target = endpoint.clone();
+            // Dropping the read future (including on timeout) closes the
+            // receiver even when the blocking worker is still scanning.
+            let (reader, _lifetime) = tokio::sync::oneshot::channel::<()>();
+            let cancelled = stop.clone();
+            let records = auth
+                .executor
+                .local_file(move || {
+                    files.read_while(&target, || reader.is_closed() || cancelled.stopped())
+                })
+                .await?;
+            Some(LocalTrust {
+                records,
+                report: report.clone(),
+            })
+        } else {
+            None
+        };
         let config = Arc::new(client::Config {
-            preferred: crate::hostkey::preferred(),
+            preferred: algorithms(local.as_ref()),
             keepalive_interval: self.options.keepalive.then_some(KEEPALIVE),
             // Keep idle routes alive without declaring them dead after a
             // missed reply. A suspended client may resume much later.
@@ -386,6 +484,7 @@ impl SshConnect {
         let approval = Arc::new(AtomicBool::new(false));
         let banner_failed = Arc::new(AtomicBool::new(false));
         let handler = ClientHandler {
+            local,
             hooks: self.hooks.clone(),
             hop,
             stop: stop.clone(),
@@ -403,23 +502,46 @@ impl SshConnect {
         };
         let received = Arc::new(AtomicU64::new(0));
         let transport = Transport::new(stream, stop.clone(), received.clone());
-        let mut handle =
-            timeout(limit, client::connect_stream(config, transport, handler)).await??;
-        let cancelled = self.stop.clone();
-        let credential = self
-            .hooks
-            .credentials(hop, Box::new(move || cancelled.stopped()))
-            .await?;
-        approval.store(matches!(credential, Credential::None), Ordering::Release);
+        let (mut handle, probe) = if settings.as_ref().is_some_and(|s| s.identities.is_some()) {
+            let (stream, probe) = signing::watch(transport);
+            let handle = timeout(limit, client::connect_stream(config, stream, handler)).await??;
+            (handle, Some(probe))
+        } else {
+            let handle =
+                timeout(limit, client::connect_stream(config, transport, handler)).await??;
+            (handle, None)
+        };
         let peer = auth::Peer {
+            probe,
             user: &endpoint.user,
             hop,
             hooks: self.hooks.as_ref(),
             server: server.get().map_or(&[], Vec::as_slice),
         };
-        let result = auth
-            .authenticate(&mut handle, &peer, credential, HANDSHAKE_TIMEOUT)
-            .await;
+        let result = if let Some(LocalSsh {
+            identities: Some(ids),
+            report,
+            ..
+        }) = settings
+        {
+            tokio::select! {
+                biased;
+                _ = self.disconnected.cancelled() => Err(SshError::Io { kind: IoKind::Reset }),
+                result = async {
+                    self.hooks.before_local_auth(hop).await?;
+                    auth.local(&mut handle, &peer, ids, report, HANDSHAKE_TIMEOUT).await
+                } => result,
+            }
+        } else {
+            let cancelled = self.stop.clone();
+            let credential = self
+                .hooks
+                .credentials(hop, Box::new(move || cancelled.stopped()))
+                .await?;
+            approval.store(matches!(credential, Credential::None), Ordering::Release);
+            auth.authenticate(&mut handle, &peer, credential, HANDSHAKE_TIMEOUT)
+                .await
+        };
         if banner_failed.load(Ordering::Acquire) {
             return Err(SshError::Callback);
         }
@@ -714,7 +836,9 @@ mod tests {
     fn a_probe_has_time_on_a_long_route_but_never_more_than_ten_seconds() {
         // Measured at 80, 240, 600 and 1000 ms: the first channel and the probe.
         for (trip, takes) in [(209, 282), (544, 763), (1253, 1834), (2068, 3042)] {
-            assert!(probe_limit(Duration::from_millis(trip)) > Duration::from_millis(takes) * 5 / 4);
+            assert!(
+                probe_limit(Duration::from_millis(trip)) > Duration::from_millis(takes) * 5 / 4
+            );
         }
         assert_eq!(probe_limit(Duration::ZERO), Duration::from_secs(3));
         assert_eq!(probe_limit(Duration::from_secs(5)), Duration::from_secs(10));
@@ -902,3 +1026,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod local_tests;

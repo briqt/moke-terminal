@@ -11,7 +11,7 @@
 
 mod der;
 mod generate;
-mod openssh;
+pub(crate) mod openssh;
 mod pem;
 mod pkcs;
 mod ppk;

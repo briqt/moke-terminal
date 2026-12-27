@@ -1,0 +1,76 @@
+// Copyright (C) 2026 briqt
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Optional settings for a single hop. The caller resolves paths and chooses
+//! which configuration to trust. No keys or passphrases are stored here.
+
+use crate::{
+    Agent,
+    known_hosts::{KnownHosts, Lookup},
+};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+#[derive(Clone)]
+pub struct LocalSsh {
+    pub known_hosts: KnownHosts,
+    /// None keeps the host's normal credential request.
+    pub identities: Option<Identities>,
+    /// Must return immediately. Server text is for display only. Do not log it.
+    pub report: Arc<dyn Fn(LocalEvent) + Send + Sync>,
+}
+
+#[derive(Clone, Default)]
+pub struct Identities {
+    /// None selects the default paths. Some(empty) selects no files.
+    pub files: Option<Vec<PathBuf>>,
+    pub defaults: Vec<PathBuf>,
+    pub certificates: Vec<PathBuf>,
+    pub agent: Agent,
+    pub identities_only: bool,
+}
+
+impl Identities {
+    /// Default paths relative to an already resolved SSH directory.
+    pub fn standard(directory: &Path) -> Self {
+        let names = [
+            "id_rsa",
+            "id_ecdsa",
+            "id_ecdsa_sk",
+            "id_ed25519",
+            "id_ed25519_sk",
+        ];
+        Self {
+            defaults: names.iter().map(|name| directory.join(name)).collect(),
+            agent: Agent::System,
+            ..Self::default()
+        }
+    }
+}
+
+/// File numbers are zero based in the selected list. Never includes key
+/// material, agent comments, local file contents or passphrases.
+pub enum LocalEvent {
+    Host(Lookup),
+    File { index: usize, problem: FileProblem },
+    Certificate { index: usize, problem: FileProblem },
+    AgentRefused,
+    AgentUnavailable,
+    Rejected { fingerprint: String },
+    Disconnected(String),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileProblem {
+    Missing,
+    Permission,
+    Unreadable,
+    Invalid,
+    Unsupported,
+    NoAgentKey,
+    PassphraseRequired,
+    WrongPassphrase,
+    KeyMismatch,
+}

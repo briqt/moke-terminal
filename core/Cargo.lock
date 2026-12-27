@@ -1455,6 +1455,7 @@ dependencies = [
  "p256",
  "p384",
  "p521",
+ "pageant",
  "pkcs5",
  "russh",
  "russh-sftp",

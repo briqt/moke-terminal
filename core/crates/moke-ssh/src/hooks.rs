@@ -4,6 +4,7 @@
 //! The platform owns routes, trust decisions and credentials. The transport only asks for
 //! authentication material after verifying the server key for the corresponding hop.
 
+use crate::local::LocalSsh;
 use crate::{Credential, HostKeyInfo, HostKeyVerdict, HostKeys, SshError};
 use std::{pin::Pin, sync::Arc};
 use zeroize::Zeroizing;
@@ -64,6 +65,18 @@ pub struct Question {
 }
 
 pub trait AsyncHooks: Send + Sync + 'static {
+    /// Resolve a snapshot of this hop's settings without reading secrets.
+    fn local_ssh(&self, _: Hop) -> Result<Option<LocalSsh>, SshError> {
+        Ok(None)
+    }
+    /// Existing route pins take precedence over every local source of trust.
+    fn check_pin(&self, _: Hop, _: &str) -> Result<(), SshError> {
+        Ok(())
+    }
+    /// Revalidate the route after trust and before using local identities.
+    fn before_local_auth(&self, _: Hop) -> Hook<()> {
+        Box::pin(async { Ok(()) })
+    }
     fn before_dial(&self, hop: Hop) -> Hook<()>;
     fn open_dial(&self, hop: Hop) -> Hook<Option<GatewayLease>>;
     fn dial_error(&self, ticket: Arc<DialTicket>) -> Hook<Option<String>>;
@@ -99,6 +112,18 @@ impl Expecting {
     }
 }
 impl AsyncHooks for Expecting {
+    fn local_ssh(&self, hop: Hop) -> Result<Option<LocalSsh>, SshError> {
+        self.hooks.local_ssh(hop)
+    }
+    fn check_pin(&self, hop: Hop, fingerprint: &str) -> Result<(), SshError> {
+        if !self.server.shown_by(hop, fingerprint) {
+            return Err(SshError::OtherHostKey);
+        }
+        self.hooks.check_pin(hop, fingerprint)
+    }
+    fn before_local_auth(&self, hop: Hop) -> Hook<()> {
+        self.hooks.before_local_auth(hop)
+    }
     fn verify_host_key(&self, hop: Hop, key: HostKeyInfo) -> Hook<HostKeyVerdict> {
         if !self.server.shown_by(hop, &key.fingerprint()) {
             return Box::pin(async { Err(SshError::OtherHostKey) });

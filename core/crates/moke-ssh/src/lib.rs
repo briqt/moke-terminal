@@ -13,6 +13,8 @@ extern crate self as moke_ssh;
 #[path = "../tests/common/mod.rs"]
 mod fixture;
 
+mod agent;
+pub use agent::Agent;
 mod auth;
 mod channel;
 pub mod dial;
@@ -21,6 +23,8 @@ mod exec;
 pub mod hooks;
 pub mod hostkey;
 pub mod keys;
+pub mod known_hosts;
+pub mod local;
 pub mod runtime;
 pub mod session;
 mod sftp;
@@ -36,3 +40,6 @@ pub use sftp::owner::Ownership;
 pub use sftp::save;
 pub use sftp::transfer::UploadCheckpoint;
 pub use sftp::{SftpAttrs, SftpClient, SftpEntry, SftpFile};
+
+#[cfg(test)]
+mod test_dir;

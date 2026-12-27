@@ -441,11 +441,10 @@ async fn play(script: Script, user: Option<&Arc<User>>) -> Outcome {
             user: "u".into(),
         };
         let hooks = Expecting::over(Some(keys), user.clone());
-        let connect =
-            SshConnect::with_provider(target.clone(), None, ConnectOptions::default(), hooks);
+        let connect = SshConnect::with_provider(target, None, ConnectOptions::default(), hooks);
         let stop = Stop::new();
         let mut auth = Authentication::new(executor(), stop.clone(), Stop::new());
-        let login = connect.login(a, &target, Hop::Target, &stop, &mut auth);
+        let login = connect.login(a, Hop::Target, &stop, &mut auth);
         login.await.map(drop)
     };
     let both = async { tokio::join!(clock::AHEAD.scope(ahead, sign_in), server) };

@@ -152,3 +152,20 @@ pub(crate) fn load(pem: &str, passphrase: &str) -> Result<Loaded, Fail> {
         comment,
     })
 }
+
+/// The clear public half of an encrypted identity. Validate it again against
+/// the decrypted key before signing.
+pub(crate) fn public_key(pem: &str) -> Option<ssh_key::PublicKey> {
+    let bytes = body_bytes(pem)?;
+    let mut reader = Reader::new(&bytes);
+    if reader.raw(MAGIC.len())? != MAGIC {
+        return None;
+    }
+    reader.bytes()?; // cipher
+    reader.bytes()?; // KDF
+    reader.bytes()?; // KDF options
+    if reader.u32()? != 1 {
+        return None;
+    }
+    ssh_key::PublicKey::from_bytes(reader.bytes()?).ok()
+}
