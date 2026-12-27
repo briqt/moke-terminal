@@ -147,36 +147,7 @@ impl Hub {
                 }
                 _=tokio::time::sleep_until(wake.unwrap_or_else(Instant::now)),if wake.is_some()=>{changed=false;}
             }
-            let now = Instant::now();
-            for v in &mut self.views {
-                if v.expires.is_some_and(|end| now >= end)
-                    || v.opening
-                        .as_ref()
-                        .is_some_and(|(_, c)| c.load(Ordering::Acquire))
-                {
-                    v.close(kernel).await;
-                    v.removed = true;
-                }
-                if v.status.due.is_some_and(|at| now >= at) {
-                    v.start_probe();
-                }
-                changed |= v.status.changed || v.removed;
-                v.status.changed = false;
-                if v.dirty && now >= v.frame_due {
-                    v.dirty = false;
-                    v.frame_due = now + v.period;
-                    if v.window != 0
-                        && v.size.visible()
-                        && let Err(code) = v.refresh().await
-                    {
-                        v.error(code);
-                    }
-                }
-            }
-            self.views.retain(|v| !v.removed);
-            if changed {
-                self.publish();
-            }
+            self.settle(kernel, changed).await;
         }
         // A window placement patch can precede shutdown in the same UI
         // turn. Forward those already accepted and give the ordered writer
@@ -199,6 +170,47 @@ impl Hub {
         })
         .await;
         self.close(kernel).await;
+    }
+    async fn settle(&mut self, kernel: &Kernel, mut changed: bool) {
+        let now = Instant::now();
+        for v in &mut self.views {
+            if v.cancelled() {
+                let (id, _) = v.opening.take().unwrap();
+                v.close(kernel).await;
+                if !v.restore_previous() {
+                    v.removed = true;
+                    self.shared.retired.lock().unwrap().push(v.id);
+                    self.shared.events.notify(v.id, "exit", Value::Null);
+                }
+                self.shared.events.finish(id, Err("cancelled"));
+            } else if v.expires.is_some_and(|end| now >= end) {
+                v.close(kernel).await;
+                v.removed = true;
+            }
+            if v.removed && self.active == v.id {
+                self.active = 0;
+                self.draw.send_replace(None);
+            }
+            if v.status.due.is_some_and(|at| now >= at) {
+                v.start_probe();
+            }
+            changed |= v.status.changed || v.removed;
+            v.status.changed = false;
+            if v.dirty && now >= v.frame_due {
+                v.dirty = false;
+                v.frame_due = now + v.period;
+                if v.window != 0
+                    && v.size.visible()
+                    && let Err(code) = v.refresh().await
+                {
+                    v.error(code);
+                }
+            }
+        }
+        self.views.retain(|v| !v.removed);
+        if changed {
+            self.publish();
+        }
     }
     async fn message(&mut self, kernel: &Kernel, msg: Message) {
         match msg {
@@ -242,6 +254,14 @@ impl Hub {
             }
             Message::Command(view, id, op, cancel, args) => {
                 let result = if cancel.load(Ordering::Acquire) {
+                    if op == Op::Open && view > self.high {
+                        self.high = view;
+                        if let Some(i) = self.index(view) {
+                            self.views[i].removed = true;
+                        }
+                        self.shared.retired.lock().unwrap().push(view);
+                        self.shared.events.notify(view, "exit", Value::Null);
+                    }
                     Err("cancelled")
                 } else {
                     self.command(
@@ -319,6 +339,9 @@ impl Hub {
                     at
                 };
                 let v = &mut self.views[i];
+                if op == Op::Restart {
+                    v.save_previous();
+                }
                 if let Some(key) = job.args["shell"].as_str() {
                     v.item = self
                         .items
@@ -558,6 +581,85 @@ impl Hub {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[cfg(debug_assertions)]
+    #[ignore = "requires an isolated MOKE_TEST_HOME"]
+    fn cancelled_restart_preserves_screen_and_cancelled_open_detaches() {
+        assert!(std::env::var_os("MOKE_TEST_HOME").is_some());
+        let kernel = Kernel::new();
+        kernel.handle().block_on(async {
+            let (draw, frames) = watch::channel(None);
+            let shared = Shared::new(Wake(0));
+            let mut hub = Hub::new(shared.clone(), draw);
+            let i = hub.ensure(1);
+            hub.active = 1;
+            let v = &mut hub.views[i];
+            v.window = 1;
+            v.phase = "ended";
+            v.reason = "crash";
+            v.detail_code = Some(88);
+            v.item = json!({"id":"cmd","name":"Command Prompt"});
+            v.size = Size {
+                width: 600,
+                height: 400,
+                dpi: 96,
+                ..Default::default()
+            };
+            let mut t = moke_vt::Terminal::new(v.size.grid(), 100).unwrap();
+            t.feed(b"KEEP").unwrap();
+            let old = Arc::new(t.read_rows(t.version(), 0, 1).unwrap());
+            v.frame = Some(old.clone());
+            v.paint();
+            for (id, op) in [(1, Op::Restart), (2, Op::Open)] {
+                hub.active = id;
+                let cancel = shared.events.accept(id).unwrap();
+                hub.command(
+                    &kernel,
+                    Job {
+                        id,
+                        view: id,
+                        op,
+                        args: json!({"shell":"cmd"}),
+                        cancel,
+                    },
+                )
+                .await
+                .unwrap();
+                assert_eq!(shared.events.cancel(id), OK);
+                hub.settle(&kernel, false).await;
+                if id == 1 {
+                    let v = &hub.views[0];
+                    assert_eq!(
+                        (v.phase, v.reason, v.detail_code),
+                        ("ended", "crash", Some(88))
+                    );
+                    assert!(Arc::ptr_eq(&old, &frames.borrow().as_ref().unwrap().frame));
+                    assert_eq!(hub.active, 1);
+                }
+            }
+            assert_eq!(hub.active, 0);
+            assert!(frames.borrow().is_none());
+            assert!(hub.index(1).is_some() && hub.index(2).is_none());
+            assert_eq!(shared.retired.lock().unwrap().as_slice(), &[2]);
+            let events = crate::tests::drain(&shared.events);
+            for id in 1..=2 {
+                assert_eq!(
+                    events
+                        .iter()
+                        .filter(|v| v["id"] == id && v["status"] == "cancelled")
+                        .count(),
+                    1
+                );
+            }
+            assert_eq!(
+                events
+                    .iter()
+                    .filter(|v| v["event"] == "exit" && v["view"] == 2)
+                    .count(),
+                1
+            );
+        })
+    }
     #[test]
     fn storage_warnings_are_once_per_process() {
         let kernel = Kernel::new();

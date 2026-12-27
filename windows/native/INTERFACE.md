@@ -128,6 +128,10 @@ A result is `{"id":1,"status":"ok"}` or `{"id":1,"status":"error","code":"start"
 Cancellation and shutdown use status `cancelled` and `closed`. Cancellation
 returns OK to acknowledge the request, even during execution. A cancelled
 command finishes as cancelled or with its actual result if already effective.
+Cancelling an unfinished open retires the new view and emits exit with
+a null code before its cancelled result. Cancelling a restart keeps the
+previous view and last frame. Foreground checks use a shared 300 ms
+deadline. Inconclusive observations return unknown.
 Unknown and completed IDs return INVALID. Results already queued survive shutdown. Notifications
 have no id: `{"event":"exit","view":1,"code":0}` (code may be null),
 `{"event":"error","view":1,"code":"render"}`, or `{"event":"stopped"}`.

@@ -128,6 +128,7 @@ struct Shared {
     selected: AtomicBool,
     direct: AtomicBool,
     auto_copy: AtomicBool,
+    retired: Mutex<Vec<u64>>,
 }
 impl Shared {
     fn new(wake: Wake) -> Arc<Self> {
@@ -139,6 +140,7 @@ impl Shared {
             selected: AtomicBool::new(false),
             direct: AtomicBool::new(false),
             auto_copy: AtomicBool::new(false),
+            retired: Mutex::default(),
         })
     }
 }
@@ -557,6 +559,20 @@ pub unsafe extern "C" fn moke_poll(
                 || (capacity > 0 && buffer.is_null())
             {
                 return INVALID;
+            }
+            let retired = std::mem::take(&mut *h.shared.retired.lock().unwrap());
+            if retired.contains(&h.view) {
+                h.blur();
+                if let Some(panel) = h.panel.take() {
+                    let _ = graphics::bind(&panel, None);
+                }
+                h.shared.selected.store(false, Ordering::Release);
+                h.shared.mouse.store(0, Ordering::Release);
+                h.shared.cursor.store(0, Ordering::Release);
+                h.generation += 1;
+                h.size = Size::default();
+                h.window = 0;
+                h.view = 0;
             }
             // COM can pump messages. Never hold the mailbox lock over a
             // panel call or consume another chain published during that call.

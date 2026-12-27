@@ -79,6 +79,21 @@ impl Mark {
         }
     }
 }
+// A retry is speculative until Ready. Keep the old terminal state but
+// always use the current surface, size, focus and undo deadline.
+struct Previous {
+    frame: Option<Arc<Frame>>,
+    phase: &'static str,
+    reason: &'static str,
+    detail_code: Option<i32>,
+    item: Value,
+    directory: String,
+    home: String,
+    title: String,
+    cropped: i32,
+    typed: bool,
+    status: status::Status,
+}
 struct View {
     shared: Arc<Shared>,
     draw: watch::Sender<Option<Scene>>,
@@ -105,6 +120,7 @@ struct View {
     mouse: u32,
     removed: bool,
     opening: Option<(u64, Arc<AtomicBool>)>,
+    previous: Option<Box<Previous>>,
     transfer: Option<transfer::Transfer>,
     early: Vec<Message>,
     frame: Option<Arc<Frame>>,
@@ -155,6 +171,7 @@ impl View {
             mouse: 0,
             removed: false,
             opening: None,
+            previous: None,
             transfer: None,
             early: Vec::new(),
             frame: None,
@@ -179,8 +196,49 @@ impl View {
     fn error(&self, code: &str) {
         self.shared.events.notify(self.id, "error", json!(code));
     }
+    fn save_previous(&mut self) {
+        self.previous = Some(Box::new(Previous {
+            frame: self.frame.clone(),
+            phase: self.phase,
+            reason: self.reason,
+            detail_code: self.detail_code,
+            item: self.item.clone(),
+            directory: self.directory.clone(),
+            home: self.home.clone(),
+            title: self.title.clone(),
+            cropped: self.cropped,
+            typed: self.typed,
+            status: std::mem::take(&mut self.status),
+        }));
+    }
+    fn restore_previous(&mut self) -> bool {
+        let Some(old) = self.previous.take() else {
+            return false;
+        };
+        self.frame = old.frame;
+        self.phase = old.phase;
+        self.reason = old.reason;
+        self.detail_code = old.detail_code;
+        self.item = old.item;
+        self.directory = old.directory;
+        self.home = old.home;
+        self.title = old.title;
+        self.cropped = old.cropped;
+        self.typed = old.typed;
+        self.status = old.status;
+        self.status.changed = true;
+        self.last = Value::Null;
+        self.paint();
+        true
+    }
+    fn cancelled(&self) -> bool {
+        self.opening
+            .as_ref()
+            .is_some_and(|(_, flag)| flag.load(Ordering::Acquire))
+    }
     fn finish_open(&mut self, result: Result<()>) {
         if let Some((id, _)) = self.opening.take() {
+            self.previous = None;
             self.shared.events.finish(id, result)
         }
     }
@@ -201,6 +259,9 @@ impl View {
         }
     }
     async fn update(&mut self, kernel: &Kernel, snapshot: Snapshot) {
+        if self.cancelled() {
+            return;
+        }
         timing::mark("snapshot");
         let _ = self.sync_visibility().await;
         self.observe(&snapshot);
@@ -232,6 +293,9 @@ impl View {
         self.mouse = snapshot.update.mouse_mode.into();
         if self.window != 0 {
             self.shared.mouse.store(self.mouse, Ordering::Release);
+        }
+        if self.cancelled() {
+            return;
         }
         if session::ready(&snapshot) && self.opening.is_some() {
             self.phase = "ready";
