@@ -8,22 +8,7 @@
                     HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
         <Grid x:Name="Root" TabFocusNavigation="Cycle">
             <Grid.Resources>
-                <ResourceDictionary>
-                    <ResourceDictionary.ThemeDictionaries>
-                        <ResourceDictionary x:Key="Light">
-                            <SolidColorBrush x:Key="ToggleSwitchFillOn" Color="#19191A"/>
-                            <SolidColorBrush x:Key="ToggleSwitchKnobFillOn" Color="#FFFFFF"/>
-                        </ResourceDictionary>
-                        <ResourceDictionary x:Key="Default">
-                            <SolidColorBrush x:Key="ToggleSwitchFillOn" Color="#EBEBEB"/>
-                            <SolidColorBrush x:Key="ToggleSwitchKnobFillOn" Color="#171717"/>
-                        </ResourceDictionary>
-                        <ResourceDictionary x:Key="HighContrast">
-                            <SolidColorBrush x:Key="ToggleSwitchFillOn" Color="{ThemeResource SystemColorHighlightColor}"/>
-                            <SolidColorBrush x:Key="ToggleSwitchKnobFillOn" Color="{ThemeResource SystemColorHighlightTextColor}"/>
-                        </ResourceDictionary>
-                    </ResourceDictionary.ThemeDictionaries>
-                </ResourceDictionary>
+                <ResourceDictionary Source="ControlPalette.xaml"/>
             </Grid.Resources>
             <Grid.ColumnDefinitions>
                 <ColumnDefinition x:Name="SidebarWidth" Width="248"/>
@@ -34,7 +19,7 @@
                 <RowDefinition Height="*"/>
             </Grid.RowDefinitions>
 
-            <Border Grid.RowSpan="2" Grid.ColumnSpan="2" Background="{ThemeResource Chrome}" />
+            <Border x:Name="Chrome" Grid.RowSpan="2" Grid.ColumnSpan="2" Background="{ThemeResource ChromeSolid}" />
             <Grid x:Name="TitleRow" Grid.ColumnSpan="2" Background="Transparent">
                 <Grid x:Name="Heading" Margin="262,0,0,0" ColumnSpacing="8"
                       VerticalAlignment="Center" IsHitTestVisible="False">

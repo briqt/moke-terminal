@@ -14,7 +14,7 @@
                     <SolidColorBrush x:Key="MenuSurface" Color="{ThemeResource SystemColorWindowColor}"/>
                     <SolidColorBrush x:Key="Seal" Color="{ThemeResource SystemColorWindowTextColor}"/>
                     <SolidColorBrush x:Key="ErrorInk" Color="{ThemeResource SystemColorWindowTextColor}"/>
-                    <SolidColorBrush x:Key="Chrome" Color="{ThemeResource SystemColorWindowColor}"/>
+                    <SolidColorBrush x:Key="ChromeSolid" Color="{ThemeResource SystemColorWindowColor}"/>
                     <SolidColorBrush x:Key="Paper" Color="{ThemeResource SystemColorWindowColor}"/>
                     <SolidColorBrush x:Key="Selected" Color="{ThemeResource SystemColorWindowColor}"/>
                     <SolidColorBrush x:Key="Edge" Color="{ThemeResource SystemColorWindowTextColor}"/>
@@ -26,23 +26,23 @@
                     <SolidColorBrush x:Key="MenuSurface" Color="#FEFEFE"/>
                     <SolidColorBrush x:Key="Seal" Color="#BC3D17"/>
                     <SolidColorBrush x:Key="ErrorInk" Color="#A6244A"/>
-                    <SolidColorBrush x:Key="Chrome" Color="#DCF0F1F3"/>
+                    <SolidColorBrush x:Key="ChromeSolid" Color="#F2F2F2"/>
                     <SolidColorBrush x:Key="Paper" Color="#FCFCFC"/>
                     <SolidColorBrush x:Key="Selected" Color="#10000000"/>
                     <SolidColorBrush x:Key="Edge" Color="#24000000"/>
-                    <SolidColorBrush x:Key="Ink" Color="#19191A"/>
-                    <SolidColorBrush x:Key="Muted" Color="#535457"/>
+                    <SolidColorBrush x:Key="Ink" Color="#1A1A1A"/>
+                    <SolidColorBrush x:Key="Muted" Color="#535353"/>
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Default">
                     <SolidColorBrush x:Key="Card" Color="#0DEAEAEA"/>
                     <SolidColorBrush x:Key="MenuSurface" Color="#232323"/>
                     <SolidColorBrush x:Key="Seal" Color="#D9532C"/>
                     <SolidColorBrush x:Key="ErrorInk" Color="#EB7697"/>
-                    <SolidColorBrush x:Key="Chrome" Color="#DC16171A"/>
+                    <SolidColorBrush x:Key="ChromeSolid" Color="#171717"/>
                     <SolidColorBrush x:Key="Paper" Color="#000000"/>
                     <SolidColorBrush x:Key="Selected" Color="#19FFFFFF"/>
                     <SolidColorBrush x:Key="Edge" Color="#24FFFFFF"/>
-                    <SolidColorBrush x:Key="Ink" Color="#EBEBEB"/>
+                    <SolidColorBrush x:Key="Ink" Color="#EAEAEA"/>
                     <SolidColorBrush x:Key="Muted" Color="#ACADB0"/>
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
@@ -113,6 +113,24 @@
                 <Setter Property="CornerRadius" Value="3"/>
                 <Setter Property="Padding" Value="4,0"/>
                 <Setter Property="VerticalAlignment" Value="Center"/>
+            </Style>
+            <Style TargetType="ContentControl" x:Key="ThemeIcon">
+                <Setter Property="IsTabStop" Value="False"/>
+                <Setter Property="IsHitTestVisible" Value="False"/>
+                <Setter Property="VerticalAlignment" Value="Center"/>
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="ContentControl">
+                            <Viewbox>
+                                <Canvas Width="20" Height="20">
+                                    <Ellipse Width="15" Height="15" Canvas.Left="2.5" Canvas.Top="2.5"
+                                             Stroke="{ThemeResource Ink}" StrokeThickness="1"/>
+                                    <Path Fill="{ThemeResource Ink}" Data="M10,2.5 A7.5,7.5 0 0 0 10,17.5 Z"/>
+                                </Canvas>
+                            </Viewbox>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
             </Style>
             <Style TargetType="ContentControl" x:Key="ConsoleIcon">
                 <Setter Property="IsTabStop" Value="False"/>

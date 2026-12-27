@@ -65,6 +65,7 @@ public sealed partial class MainWindow : Window
         {
             if (done) return;
             CaptionColors();
+            UpdateBackdrop();
             Layout(Root.ActualWidth);
             Resize(true);
         }));
@@ -85,12 +86,13 @@ public sealed partial class MainWindow : Window
         Activated += (_, e) =>
         {
             active = e.WindowActivationState != WindowActivationState.Deactivated;
+            if (backdropConfig != null) backdropConfig.IsInputActive = active;
             if (active) DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.High, RestoreFocus);
             else SetFocus(false);
         };
         Terminal.LosingFocus += (_, _) => SetFocus(false);
         Panel.SizeChanged += (_, _) => Resize();
-        Root.ActualThemeChanged += (_, _) => { CaptionColors(); Resize(); };
+        Root.ActualThemeChanged += (_, _) => { CaptionColors(); UpdateBackdrop(); Resize(); };
         Root.SizeChanged += (_, e) => Layout(e.NewSize.Width);
         Root.Loaded += Start;
         AppWindow.Changed += (_, e) =>
@@ -144,6 +146,7 @@ public sealed partial class MainWindow : Window
             keys = new TerminalKeys(Root, RouteKey);
             Root.XamlRoot.Changed += (_, _) => Layout(Root.ActualWidth);
             CaptionColors();
+            UpdateBackdrop();
             Layout(Root.ActualWidth);
             Open();
             RememberBounds();
@@ -282,7 +285,7 @@ public sealed partial class MainWindow : Window
         caption.ButtonForegroundColor = light ? Colors.Black : Colors.White;
         caption.ButtonInactiveForegroundColor = light ? Colors.DimGray : Colors.LightGray;
         caption.ButtonHoverForegroundColor = caption.ButtonForegroundColor;
-        caption.ButtonHoverBackgroundColor = light ? Colors.Gainsboro : Colors.DarkSlateGray;
+        caption.ButtonHoverBackgroundColor = light ? Colors.Gainsboro : Windows.UI.Color.FromArgb(255, 48, 48, 48);
     }
 
     private void Resize(bool moved = false)
@@ -319,6 +322,7 @@ public sealed partial class MainWindow : Window
         edge.Stop();
 
         keys?.Dispose();
+        mica?.Dispose();
         Close();
     }
     private void Shutdown()

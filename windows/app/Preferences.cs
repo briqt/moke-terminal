@@ -64,12 +64,12 @@ public sealed partial class MainWindow
             Grid.SetColumnSpan(options, small ? 2 : 1);
             options.Padding = small ? new Thickness(16, 12, 16, 16) : new Thickness(16, 12, 40, 16);
         };
-        void Page(Button button, Border selection, StackPanel page, string title, string glyph)
+        void Page(Button button, Border selection, StackPanel page, string title, FrameworkElement icon)
         {
             button.Style = StyleFor("Quiet");
             button.MinHeight = 36;
             var item = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 14, Margin = new Thickness(16, 4, 16, 4) };
-            item.Children.Add(new FontIcon { Glyph = glyph, FontSize = 16 });
+            item.Children.Add(icon);
             item.Children.Add(new TextBlock { Text = title });
             button.Content = item;
             button.Click += (_, _) => Settings(page == input);
@@ -87,8 +87,8 @@ public sealed partial class MainWindow
                 Margin = new Thickness(0, 0, 0, 12)
             });
         }
-        Page(appearanceButton, appearanceHighlight, appearance, Strings.Appearance, "\uE790");
-        Page(inputButton, inputHighlight, input, Strings.Input, "\uE756");
+        Page(appearanceButton, appearanceHighlight, appearance, Strings.Appearance, new FontIcon { Glyph = "\uE790", FontSize = 16 });
+        Page(inputButton, inputHighlight, input, Strings.Input, new ContentControl { Style = StyleFor("ConsoleIcon"), Width = 16, Height = 16 });
         options.SizeChanged += (_, e) =>
         {
             appearance.Width = input.Width = Math.Max(1, e.NewSize.Width - options.Padding.Left - options.Padding.Right);
@@ -98,7 +98,7 @@ public sealed partial class MainWindow
         preview.SizeChanged += (_, _) => Resize();
         appearance.Children.Add(new Border { Child = preview, CornerRadius = new CornerRadius(6) });
         var ui = Group(appearance, Strings.Interface);
-        Setting(ui, themes, Strings.Theme, "\uE793");
+        Setting(ui, themes, Strings.Theme, new ContentControl { Style = StyleFor("ThemeIcon"), Width = 16, Height = 16 });
         Setting(ui, transparent, Strings.Transparency, "\uE739", system.AdvancedEffectsEnabled ? "" : Strings.NoTransparency);
         Setting(Group(appearance, Strings.Typography), size, Strings.FontSize, "\uE8E9");
         var scroll = Group(input, Strings.Scrolling);
@@ -171,6 +171,9 @@ public sealed partial class MainWindow
     }
 
     private static void Setting(StackPanel group, Control control, string title, string glyph, string hint = "")
+        => Setting(group, control, title, new FontIcon { Glyph = glyph, FontSize = 16 }, hint);
+
+    private static void Setting(StackPanel group, Control control, string title, FrameworkElement icon, string hint = "")
     {
         AutomationProperties.SetName(control, title);
         AutomationProperties.SetHelpText(control, hint);
@@ -182,7 +185,7 @@ public sealed partial class MainWindow
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new ColumnDefinition());
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        row.Children.Add(new FontIcon { Glyph = glyph, FontSize = 16 });
+        row.Children.Add(icon);
         var info = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         info.Children.Add(new TextBlock { Text = title, TextWrapping = TextWrapping.Wrap });
         if (hint.Length > 0) info.Children.Add(new TextBlock
@@ -241,9 +244,8 @@ public sealed partial class MainWindow
 
     private void ApplyTheme()
     {
-        Root.RequestedTheme = themes.SelectedIndex switch { 1 => ElementTheme.Light, 2 => ElementTheme.Dark, _ => ElementTheme.Default };
-        if (transparent.IsOn) SystemBackdrop ??= new MicaBackdrop();
-        else SystemBackdrop = null;
+        Frame.RequestedTheme = themes.SelectedIndex switch { 1 => ElementTheme.Light, 2 => ElementTheme.Dark, _ => ElementTheme.Default };
+        UpdateBackdrop();
     }
 
     private void ChangeFont(int halfPoints)
