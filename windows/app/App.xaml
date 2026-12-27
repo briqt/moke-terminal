@@ -8,6 +8,62 @@
             <ResourceDictionary.MergedDictionaries>
                 <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
             </ResourceDictionary.MergedDictionaries>
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="HighContrast">
+                    <SolidColorBrush x:Key="Card" Color="{ThemeResource SystemColorWindowColor}"/>
+                    <SolidColorBrush x:Key="MenuSurface" Color="{ThemeResource SystemColorWindowColor}"/>
+                    <SolidColorBrush x:Key="Seal" Color="{ThemeResource SystemColorWindowTextColor}"/>
+                    <SolidColorBrush x:Key="ErrorInk" Color="{ThemeResource SystemColorWindowTextColor}"/>
+                    <SolidColorBrush x:Key="Chrome" Color="{ThemeResource SystemColorWindowColor}"/>
+                    <SolidColorBrush x:Key="Paper" Color="{ThemeResource SystemColorWindowColor}"/>
+                    <SolidColorBrush x:Key="Selected" Color="{ThemeResource SystemColorWindowColor}"/>
+                    <SolidColorBrush x:Key="Edge" Color="{ThemeResource SystemColorWindowTextColor}"/>
+                    <SolidColorBrush x:Key="Ink" Color="{ThemeResource SystemColorWindowTextColor}"/>
+                    <SolidColorBrush x:Key="Muted" Color="{ThemeResource SystemColorWindowTextColor}"/>
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Light">
+                    <SolidColorBrush x:Key="Card" Color="#B3FFFFFF"/>
+                    <SolidColorBrush x:Key="MenuSurface" Color="#FEFEFE"/>
+                    <SolidColorBrush x:Key="Seal" Color="#BC3D17"/>
+                    <SolidColorBrush x:Key="ErrorInk" Color="#A6244A"/>
+                    <SolidColorBrush x:Key="Chrome" Color="#DCF0F1F3"/>
+                    <SolidColorBrush x:Key="Paper" Color="#FCFCFC"/>
+                    <SolidColorBrush x:Key="Selected" Color="#10000000"/>
+                    <SolidColorBrush x:Key="Edge" Color="#24000000"/>
+                    <SolidColorBrush x:Key="Ink" Color="#19191A"/>
+                    <SolidColorBrush x:Key="Muted" Color="#535457"/>
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Default">
+                    <SolidColorBrush x:Key="Card" Color="#0DEAEAEA"/>
+                    <SolidColorBrush x:Key="MenuSurface" Color="#232323"/>
+                    <SolidColorBrush x:Key="Seal" Color="#D9532C"/>
+                    <SolidColorBrush x:Key="ErrorInk" Color="#EB7697"/>
+                    <SolidColorBrush x:Key="Chrome" Color="#DC16171A"/>
+                    <SolidColorBrush x:Key="Paper" Color="#000000"/>
+                    <SolidColorBrush x:Key="Selected" Color="#19FFFFFF"/>
+                    <SolidColorBrush x:Key="Edge" Color="#24FFFFFF"/>
+                    <SolidColorBrush x:Key="Ink" Color="#EBEBEB"/>
+                    <SolidColorBrush x:Key="Muted" Color="#ACADB0"/>
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+            <Style TargetType="Button" x:Key="Quiet">
+                <Setter Property="Background" Value="Transparent"/>
+                <Setter Property="BorderThickness" Value="0"/>
+                <Setter Property="Padding" Value="0"/>
+                <Setter Property="HorizontalAlignment" Value="Stretch"/>
+                <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                <Setter Property="VerticalAlignment" Value="Stretch"/>
+                <Setter Property="VerticalContentAlignment" Value="Center"/>
+                <Setter Property="MinWidth" Value="0"/>
+                <Setter Property="MinHeight" Value="0"/>
+                <Setter Property="CornerRadius" Value="4"/>
+            </Style>
+            <Style TargetType="Button" BasedOn="{StaticResource Quiet}" x:Key="Tool">
+                <Setter Property="HorizontalContentAlignment" Value="Center"/>
+                <Setter Property="VerticalAlignment" Value="Center"/>
+                <Setter Property="Height" Value="28"/>
+                <Setter Property="Width" Value="28"/>
+            </Style>
         </ResourceDictionary>
     </Application.Resources>
 </Application>

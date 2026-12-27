@@ -1,0 +1,133 @@
+// Copyright (C) 2026 briqt
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+using System.Globalization;
+using System.Text.Json;
+
+namespace MokeTerminal;
+
+internal static class Strings
+{
+    private static readonly bool Zh = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh";
+    internal static string Language => Zh ? "zh" : "en";
+    internal static string Terminal => Zh ? "终端" : "Terminal";
+    internal static string Output => Zh ? "终端内容" : "Terminal output";
+    internal static string Copy => Zh ? "复制" : "Copy";
+    internal static string Paste => Zh ? "粘贴" : "Paste";
+    internal static string SelectAll => Zh ? "全选" : "Select all";
+    internal static string Sessions => Zh ? "会话" : "Sessions";
+    internal static string Collapse => Zh ? "收起侧栏" : "Collapse sidebar";
+    internal static string Expand => Zh ? "展开侧栏" : "Expand sidebar";
+    internal static string Attention(int count) => Zh ? $"{count} 个会话需要处理" :
+        count == 1 ? "1 session needs attention" : $"{count} sessions need attention";
+    internal static string New(string name) => Zh ? $"新建 {name}".TrimEnd() : $"New {name}".TrimEnd();
+    internal static string Shells => Zh ? "新建菜单" : "New session menu";
+    internal static string Default => Zh ? "默认" : "Default";
+    internal static string SetDefault => Zh ? "设为默认" : "Set as default";
+    internal static string Rename => Zh ? "修改标题" : "Rename session";
+    internal static string Duplicate => Zh ? "复制会话" : "Duplicate session";
+    internal static string CloseSession => Zh ? "关闭会话" : "Close session";
+    internal static string ConfirmSession => Zh ? "关闭此会话？" : "Close this session?";
+    internal static string ConfirmWindow => Zh ? "关闭窗口？" : "Close window?";
+    internal static string Running(string name) => Zh ? $"{name} 正在运行，关闭后将被结束。" : $"{name} is running and will be terminated.";
+    internal static string RunningCount(int count) => Zh ? $"{count} 个会话中有程序正在运行，关闭后将被结束。" :
+        count == 1 ? "A program is running in one session and will be terminated." :
+        $"Programs are running in {count} sessions and will be terminated.";
+    internal static string Unknown => Zh ? "无法确认是否有程序在运行。" : "Unable to tell if a program is running.";
+    internal static string Close => Zh ? "关闭" : "Close";
+    internal static string Cancel => Zh ? "取消" : "Cancel";
+    internal static string Undo => Zh ? "撤销" : "Undo";
+    internal static string Closed(string name) => Zh ? $"已关闭 {name}" : $"Closed {name}";
+    internal static string Missing(string name, string actual) => Zh ? $"未找到 {name}，已打开 {actual}。" : $"{name} was not found. Opened {actual}.";
+    internal static string ChangeDefault => Zh ? "更改默认" : "Change default";
+    internal static string Ended(string name) => Zh ? $"{name} 已结束。" : $"{name} has exited.";
+    internal static string Restart => Zh ? "重新启动" : "Restart";
+    internal static string Clean => Zh ? "不读取配置启动" : "Start without a profile";
+    internal static string Retry => Zh ? "重试" : "Retry";
+    internal static string Details => Zh ? "详情" : "Details";
+    internal static string Failed(string name, string reason) =>
+        (Zh ? $"无法启动 {name}。" : $"Could not start {name}. ") + (reason switch
+        {
+            "missing" => Zh ? "未找到程序。" : "Program not found.",
+            "denied" => Zh ? "没有运行权限。" : "Access denied.",
+            "blocked" => Zh ? "系统已阻止运行。" : "The system blocked the program.",
+            _ => Zh ? "请检查程序和起始目录。" : "Check the program and starting folder."
+        });
+    internal static string ErrorNumber(string code) => Zh ? $"系统错误 {code}" : $"System error {code}";
+    internal static string Settings => Zh ? "设置" : "Settings";
+    internal static string Appearance => Zh ? "外观" : "Appearance";
+    internal static string Input => Zh ? "终端与输入" : "Terminal and input";
+    internal static string Preview => Zh ? "终端预览" : "Terminal preview";
+    internal static string Interface => Zh ? "界面" : "Interface";
+    internal static string Theme => Zh ? "主题" : "Theme";
+    internal static string[] Themes => Zh ? ["跟随系统", "浅色", "深色"] : ["System", "Light", "Dark"];
+    internal static string Transparency => Zh ? "透明效果" : "Transparency effects";
+    internal static string NoTransparency => Zh ? "系统已关闭透明效果。" : "Transparency is off in Windows.";
+    internal static string Typography => Zh ? "排版" : "Typography";
+    internal static string FontSize => Zh ? "字号" : "Font size";
+    internal static string Scrolling => Zh ? "输入与滚动" : "Input and scrolling";
+    internal static string RightClick => Zh ? "右键直接复制粘贴" : "Right-click to copy or paste";
+    internal static string RightClickHint => Zh ? "有选中时复制，没选中时粘贴。按住 Shift 点右键打开菜单。" :
+        "Copy the selection or paste if nothing is selected. Shift+right-click opens the menu.";
+    internal static string CopyOnSelect => Zh ? "选中即复制" : "Copy on selection";
+    internal static string DefaultShell => Zh ? "默认打开" : "Default shell";
+    internal static string DefaultHint => Zh ? "启动应用、「+」与 Ctrl+Shift+T 打开此项。" : "Used on launch and with + or Ctrl+Shift+T.";
+    internal static string Auto(string name) => name.Length == 0 ? (Zh ? "自动" : "Automatic") :
+        Zh ? $"自动（{name}）" : $"Automatic ({name})";
+    internal static string Unavailable => Zh ? "未找到" : "Not found";
+    internal static string StartAt => Zh ? "新标签的起始目录" : "Starting folder for new tabs";
+    internal static string[] Folders => Zh ? ["当前会话的目录", "主目录"] : ["Current session’s folder", "Home folder"];
+    internal static string Ask => Zh ? "关闭前询问" : "Ask before closing";
+    internal static string On => Zh ? "开" : "On";
+    internal static string Off => Zh ? "关" : "Off";
+
+    internal static string Error(string code) => code switch
+    {
+        "ime" => Zh ? "输入法不可用。" : "Text input is unavailable.",
+        "no_text" => Zh ? "剪贴板里没有文字。" : "The clipboard contains no text.",
+        "clipboard" => Zh ? "剪贴板不可用。" : "The clipboard is unavailable.",
+        "render" or "surface" => Zh ? "无法显示终端。" : "Could not display the terminal.",
+        "start" => Zh ? "无法打开终端。" : "Could not start the shell.",
+        "changed" => Zh ? "选中的文字已变化。" : "The selection changed.",
+        "busy" => Zh ? "终端正忙，请重试。" : "The terminal is busy. Try again.",
+        "too_large" => Zh ? "粘贴内容过长。" : "The text is too long to paste.",
+        "expired" => Zh ? "已过撤销时间。" : "The undo period has ended.",
+        "tooBroad" => Zh ? "其他用户也能访问设置目录。" : "Other users have access to the settings folder.",
+        "unverified" => Zh ? "无法确认设置目录的权限。" : "Could not verify permissions on the settings folder.",
+        "recovered" => Zh ? "已从备份恢复设置。" : "Restored settings from a backup.",
+        "read" => Zh ? "无法读取设置。" : "Could not read settings.",
+        "write" => Zh ? "无法保存设置。" : "Could not save settings.",
+        _ => Zh ? "操作失败。" : "Terminal operation failed."
+    };
+
+    internal static string Detail(JsonElement state, int elapsed)
+    {
+        if (state.Str("message") is { Length: > 0 } text) return text;
+        var program = state.Str("program");
+        var seconds = (long)state.Int("seconds") + elapsed;
+        string duration = seconds < 60 ? (Zh ? $"{seconds} 秒" : $"{seconds}s") :
+            seconds < 3600 ? (Zh ? $"{seconds / 60} 分钟" : $"{seconds / 60} min") :
+            Zh ? $"{seconds / 3600} 小时" : $"{seconds / 3600} h";
+        return state.Str("detail") switch
+        {
+            "running" => $"{program} · {duration}",
+            "fullScreen" => program,
+            "working" when state.Field("percent").ValueKind == JsonValueKind.Number => $"{state.Int("percent")}%",
+            "working" => program,
+            "blocked" => Zh ? "等待处理" : "Needs attention",
+            "permission" => Zh ? "等待授权" : "Waiting for permission",
+            "answer" => Zh ? "等待回答" : "Waiting for an answer",
+            "login" => Zh ? "等待登录" : "Waiting for sign-in",
+            "bell" => Zh ? "响铃" : "Bell",
+            "notification" => Zh ? "通知" : "Notification",
+            "done" => Zh ? $"已完成 · {duration}前" : $"Completed · {duration} ago",
+            "finished" => Zh ? "命令已结束" : "Command finished",
+            "failed" when state.Field("exitCode").ValueKind == JsonValueKind.Number =>
+                Zh ? $"失败 · 退出码 {state.Field("exitCode")}" : $"Failed · exit code {state.Field("exitCode")}",
+            "failed" => Zh ? "失败" : "Failed",
+            "disconnected" => Zh ? "已断开" : "Disconnected",
+            "ended" => Zh ? "已结束" : "Exited",
+            _ => state.Str("directory")
+        };
+    }
+}

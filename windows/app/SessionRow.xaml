@@ -1,0 +1,44 @@
+<UserControl x:Class="MokeTerminal.SessionRow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    IsTabStop="False" Margin="4,0,4,2">
+    <Grid x:Name="Row" MinHeight="44" CornerRadius="4" Background="Transparent">
+        <Border x:Name="Highlight" Background="{ThemeResource Selected}" CornerRadius="4" Visibility="Collapsed">
+            <Border HorizontalAlignment="Left" Width="3" Height="16" CornerRadius="1.5" Background="{ThemeResource Ink}"/>
+        </Border>
+        <Button x:Name="ActivateRow" Style="{StaticResource Quiet}">
+            <Grid Margin="10,3,10,3" ColumnSpacing="10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="20"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="14"/>
+                </Grid.ColumnDefinitions>
+                <Canvas Width="20" Height="20" VerticalAlignment="Center">
+                    <Path Stroke="{ThemeResource Muted}" StrokeThickness="1.1" StrokeLineJoin="Round"
+                          Data="M5,3.5 H15 Q17,3.5 17,5.5 V14.5 Q17,16.5 15,16.5 H5 Q3,16.5 3,14.5 V5.5 Q3,3.5 5,3.5 M3,6.5 H17 M5.5,9 L8,11.5 L5.5,14 M10,14 H14" />
+                </Canvas>
+                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                    <TextBlock x:Name="Label" FontSize="14" LineHeight="20" TextTrimming="CharacterEllipsis"
+                               Foreground="{ThemeResource Ink}"/>
+                    <Grid x:Name="DetailArea">
+                        <TextBlock x:Name="Detail" FontSize="12" LineHeight="16" TextTrimming="CharacterEllipsis"
+                                   Foreground="{ThemeResource Muted}"/>
+                    </Grid>
+                </StackPanel>
+                <Grid x:Name="Marks" Grid.Column="2">
+                    <Border x:Name="Attention" Width="8" Height="8" CornerRadius="2" Background="{ThemeResource Seal}"/>
+                    <Ellipse x:Name="Unread" Width="6" Height="6" Fill="{ThemeResource Ink}"/>
+                    <Ellipse x:Name="Failed" Width="7" Height="7" Fill="{ThemeResource ErrorInk}"/>
+                    <Ellipse x:Name="Ended" Width="8" Height="8" StrokeThickness="1.5" Stroke="{ThemeResource Muted}"/>
+                    <ProgressRing x:Name="Progress" Width="14" Height="14" MinWidth="0" MinHeight="0"
+                                  Foreground="{ThemeResource Ink}" IsActive="False"/>
+                </Grid>
+            </Grid>
+        </Button>
+        <Button x:Name="Dismiss" HorizontalAlignment="Right" Margin="0,0,3,0"
+                Style="{StaticResource Tool}" Visibility="Collapsed">
+            <FontIcon Glyph="&#xE711;" FontSize="11"/>
+        </Button>
+        <TextBox x:Name="Editor" Margin="36,4,6,4" VerticalAlignment="Center" Visibility="Collapsed"/>
+    </Grid>
+</UserControl>

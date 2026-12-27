@@ -4,36 +4,6 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     Title="Moke Terminal">
     <Grid x:Name="Root">
-        <Grid.Resources>
-            <ResourceDictionary>
-                <ResourceDictionary.ThemeDictionaries>
-                    <ResourceDictionary x:Key="HighContrast">
-                        <SolidColorBrush x:Key="Chrome" Color="{ThemeResource SystemColorWindowColor}"/>
-                        <SolidColorBrush x:Key="Paper" Color="{ThemeResource SystemColorWindowColor}"/>
-                        <SolidColorBrush x:Key="Selected" Color="{ThemeResource SystemColorWindowColor}"/>
-                        <SolidColorBrush x:Key="Edge" Color="{ThemeResource SystemColorWindowTextColor}"/>
-                        <SolidColorBrush x:Key="Ink" Color="{ThemeResource SystemColorWindowTextColor}"/>
-                        <SolidColorBrush x:Key="Muted" Color="{ThemeResource SystemColorWindowTextColor}"/>
-                    </ResourceDictionary>
-                    <ResourceDictionary x:Key="Light">
-                        <SolidColorBrush x:Key="Chrome" Color="#DCF0F1F3"/>
-                        <SolidColorBrush x:Key="Paper" Color="#FCFCFC"/>
-                        <SolidColorBrush x:Key="Selected" Color="#10000000"/>
-                        <SolidColorBrush x:Key="Edge" Color="#24000000"/>
-                        <SolidColorBrush x:Key="Ink" Color="#19191A"/>
-                        <SolidColorBrush x:Key="Muted" Color="#535457"/>
-                    </ResourceDictionary>
-                    <ResourceDictionary x:Key="Default">
-                        <SolidColorBrush x:Key="Chrome" Color="#DC16171A"/>
-                        <SolidColorBrush x:Key="Paper" Color="#000000"/>
-                        <SolidColorBrush x:Key="Selected" Color="#19FFFFFF"/>
-                        <SolidColorBrush x:Key="Edge" Color="#24FFFFFF"/>
-                        <SolidColorBrush x:Key="Ink" Color="#EBEBEB"/>
-                        <SolidColorBrush x:Key="Muted" Color="#ACADB0"/>
-                    </ResourceDictionary>
-                </ResourceDictionary.ThemeDictionaries>
-            </ResourceDictionary>
-        </Grid.Resources>
         <Grid.ColumnDefinitions>
             <ColumnDefinition x:Name="SidebarWidth" Width="248"/>
             <ColumnDefinition Width="*"/>

@@ -1,0 +1,155 @@
+// Copyright (C) 2026 briqt
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+using System.Globalization;
+using System.Text.Json;
+using Microsoft.UI.Text;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Windows.System;
+
+namespace MokeTerminal;
+
+public sealed partial class SessionRow : UserControl
+{
+    internal ulong Id { get; }
+    internal JsonElement State { get; private set; }
+    internal string Caption => State.Str("title");
+    internal string? Fallback;
+    internal bool HasSelection;
+    internal bool NeedsAttention => State.Str("mark") == "attention";
+    internal bool Ticking => State.Str("detail") is "running" or "done";
+    internal bool Hidden => Visibility == Visibility.Collapsed;
+    internal event Action? Selected, Duplicate, CloseRequested;
+    internal event Action<string>? Renamed;
+
+    private bool hovering;
+    private long updated;
+    private string fullDetail = "";
+    private readonly MenuFlyout actions = new();
+
+    internal SessionRow(ulong id)
+    {
+        InitializeComponent();
+        Id = id;
+        AutomationProperties.SetName(Editor, Strings.Rename);
+        AutomationProperties.SetName(Dismiss, Strings.CloseSession);
+        ToolTipService.SetToolTip(Dismiss, Strings.CloseSession);
+        ActivateRow.Click += (_, _) => Selected?.Invoke();
+        ActivateRow.AddHandler(DoubleTappedEvent, new DoubleTappedEventHandler((_, e) =>
+        {
+            e.Handled = true;
+            Edit();
+        }), true);
+        void Item(string label, Action run)
+        {
+            var item = new MenuFlyoutItem { Text = label };
+            item.Click += (_, _) => DispatcherQueue.TryEnqueue(() => { if (IsLoaded && !Hidden) run(); });
+            actions.Items.Add(item);
+        }
+        Item(Strings.Rename, Edit);
+        Item(Strings.Duplicate, () => Duplicate?.Invoke());
+        Item(Strings.CloseSession, () => CloseRequested?.Invoke());
+        ActivateRow.ContextFlyout = actions;
+        Dismiss.Click += (_, _) => CloseRequested?.Invoke();
+        Row.PointerEntered += (_, _) => { hovering = true; ShowClose(); };
+        Row.PointerExited += (_, _) => { hovering = false; ShowClose(); };
+        Row.GotFocus += (_, _) => ShowClose();
+        Row.LostFocus += (_, _) => ShowClose();
+        Editor.LostFocus += (_, _) => FinishEdit(true);
+        Editor.KeyDown += (_, e) =>
+        {
+            if (e.Key is not (VirtualKey.Enter or VirtualKey.Escape)) return;
+            e.Handled = true;
+            FinishEdit(e.Key == VirtualKey.Enter);
+            Selected?.Invoke();
+        };
+        DetailArea.SizeChanged += (_, _) => FitPath();
+        ActualThemeChanged += (_, _) => UpdateColors();
+        Update(default);
+    }
+
+    private void ShowClose()
+    {
+        bool show = hovering || ActivateRow.FocusState == FocusState.Keyboard || Dismiss.FocusState != FocusState.Unfocused;
+        Dismiss.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        Marks.Visibility = show ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    internal void Edit()
+    {
+        Editor.Text = State.Str("userTitle") is { Length: > 0 } title ? title : Caption;
+        Editor.Visibility = Visibility.Visible;
+        Editor.Focus(FocusState.Programmatic);
+        Editor.SelectAll();
+    }
+
+    private void FinishEdit(bool save)
+    {
+        if (Editor.Visibility != Visibility.Visible) return;
+        Editor.Visibility = Visibility.Collapsed;
+        if (save && Editor.Text != Caption) Renamed?.Invoke(Editor.Text.Trim());
+    }
+
+    internal void HighlightRow(bool current)
+    {
+        Highlight.Visibility = current ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void UpdateColors()
+    {
+        Label.Foreground = State.Str("phase") is "ended" or "failed" ? Ended.Stroke : Unread.Fill;
+        Detail.Foreground = State.Str("mark") == "failed" ? Failed.Fill : Ended.Stroke;
+    }
+
+    internal void Update(JsonElement value)
+    {
+        State = value.ValueKind == JsonValueKind.Undefined ? default : value.Clone();
+        updated = Environment.TickCount64;
+        Label.Text = Caption;
+        Label.FontWeight = State.Flag("bold") ? FontWeights.SemiBold : FontWeights.Normal;
+        var mark = State.Str("mark");
+        Attention.Visibility = mark == "attention" ? Visibility.Visible : Visibility.Collapsed;
+        Failed.Visibility = mark == "failed" ? Visibility.Visible : Visibility.Collapsed;
+        Unread.Visibility = mark == "unread" ? Visibility.Visible : Visibility.Collapsed;
+        Ended.Visibility = mark is "ended" or "disconnected" ? Visibility.Visible : Visibility.Collapsed;
+        Progress.IsActive = mark == "progress";
+        UpdateColors();
+        Tick();
+        AutomationProperties.SetName(ActivateRow, $"{Caption} {fullDetail}");
+    }
+
+    internal void Tick()
+    {
+        string next = Strings.Detail(State, (int)((Environment.TickCount64 - updated) / 1000));
+        if (next == fullDetail) return;
+        fullDetail = next;
+        FitPath();
+    }
+
+    // Trim at grapheme boundaries and keep the leaf of a long path visible.
+    private void FitPath()
+    {
+        Detail.Text = fullDetail;
+        double width = DetailArea.ActualWidth;
+        if (width < 1 || fullDetail.Length == 0 || fullDetail != State.Str("directory")) return;
+        bool Fits()
+        {
+            Detail.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
+            return Detail.DesiredSize.Width <= width;
+        }
+        if (Fits()) return;
+        var starts = StringInfo.ParseCombiningCharacters(fullDetail);
+        int lo = 0, hi = starts.Length - 1;
+        while (lo < hi)
+        {
+            int mid = (lo + hi) / 2;
+            Detail.Text = "…" + fullDetail[starts[mid]..];
+            if (Fits()) hi = mid;
+            else lo = mid + 1;
+        }
+        Detail.Text = "…" + fullDetail[starts[lo]..];
+    }
+}
