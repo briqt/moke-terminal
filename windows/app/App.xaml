@@ -46,6 +46,20 @@
                     <SolidColorBrush x:Key="Muted" Color="#ACADB0"/>
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
+            <Style TargetType="Grid" x:Key="BarStyle">
+                <Setter Property="MinHeight" Value="48"/>
+                <Setter Property="Background" Value="{ThemeResource MenuSurface}"/>
+                <Setter Property="BorderBrush" Value="{ThemeResource Edge}"/>
+                <Setter Property="BorderThickness" Value="0,1,0,0"/>
+                <Setter Property="Padding" Value="14,6,6,6"/>
+            </Style>
+            <Style TargetType="Grid" x:Key="UndoStyle">
+                <Setter Property="MinHeight" Value="32"/>
+                <Setter Property="Background" Value="{ThemeResource Selected}"/>
+                <Setter Property="Padding" Value="12,0,4,0"/>
+                <Setter Property="CornerRadius" Value="4"/>
+                <Setter Property="Margin" Value="4,0,4,4"/>
+            </Style>
             <Style TargetType="Button" x:Key="Quiet">
                 <Setter Property="Background" Value="Transparent"/>
                 <Setter Property="BorderThickness" Value="0"/>
@@ -63,6 +77,32 @@
                 <Setter Property="VerticalAlignment" Value="Center"/>
                 <Setter Property="Height" Value="28"/>
                 <Setter Property="Width" Value="28"/>
+            </Style>
+            <Style TargetType="TextBlock" x:Key="Subtle">
+                <Setter Property="FontSize" Value="12"/>
+                <Setter Property="VerticalAlignment" Value="Center"/>
+                <Setter Property="Foreground" Value="{ThemeResource Muted}"/>
+            </Style>
+            <Style TargetType="Border" x:Key="GroupStyle">
+                <Setter Property="CornerRadius" Value="6"/>
+                <Setter Property="Background" Value="{ThemeResource Card}"/>
+                <Setter Property="BorderBrush" Value="{ThemeResource Edge}"/>
+                <Setter Property="BorderThickness" Value="1"/>
+            </Style>
+            <Style TargetType="Grid" x:Key="SettingStyle">
+                <Setter Property="BorderBrush" Value="{ThemeResource Edge}"/>
+                <Setter Property="Padding" Value="16,6,12,6"/>
+                <Setter Property="MinHeight" Value="56"/>
+            </Style>
+            <Style TargetType="Button" BasedOn="{StaticResource Quiet}" x:Key="ActivePage">
+                <Setter Property="Background" Value="{ThemeResource Selected}"/>
+                <Setter Property="BorderThickness" Value="3,0,0,0"/>
+                <Setter Property="BorderBrush" Value="{ThemeResource Ink}"/>
+            </Style>
+            <Style TargetType="FlyoutPresenter" x:Key="PickerStyle">
+                <Setter Property="Background" Value="{ThemeResource MenuSurface}"/>
+                <Setter Property="Padding" Value="4"/>
+                <Setter Property="CornerRadius" Value="8"/>
             </Style>
         </ResourceDictionary>
     </Application.Resources>

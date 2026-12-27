@@ -16,6 +16,6 @@ public partial class App : Application
         host ??= Host.Create(Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread());
         if (host == null) { Exit(); return; }
         window ??= new MainWindow(host);
-        window.Activate();
+        window.Launch();
     }
 }

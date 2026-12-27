@@ -37,30 +37,57 @@
             </Grid>
         </Grid>
 
-        <StackPanel Grid.Row="1" Padding="0,6,0,0">
-            <Grid x:Name="Section" MinHeight="28" Padding="16,0">
-                <TextBlock x:Name="SessionsLabel" FontSize="12"
-                           VerticalAlignment="Center" Foreground="{ThemeResource Muted}"/>
+        <Grid x:Name="Tools" Grid.ColumnSpan="2" HorizontalAlignment="Left" Width="248" Padding="8,0">
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button x:Name="Add" Style="{StaticResource Tool}">
+                    <FontIcon Glyph="&#xE710;" FontSize="14"/>
+                </Button>
+                <Button x:Name="Drop" Style="{StaticResource Tool}" Width="22">
+                    <FontIcon Glyph="&#xE70D;" FontSize="11"/>
+                </Button>
+            </StackPanel>
+            <Button x:Name="Toggle" HorizontalAlignment="Left" Style="{StaticResource Tool}" Width="36">
+                <Grid Width="22" Height="20">
+                    <Rectangle Width="14" Height="10" RadiusX="1.5" RadiusY="1.5"
+                               Stroke="{ThemeResource Ink}" StrokeThickness="1.1"/>
+                    <Rectangle HorizontalAlignment="Left" Margin="5,0,0,0" Width="4" Height="9" Fill="{ThemeResource Ink}"/>
+                    <Border x:Name="Badge" HorizontalAlignment="Right" VerticalAlignment="Top"
+                            Width="7" Height="7" Background="{ThemeResource Seal}" CornerRadius="2" Visibility="Collapsed"/>
+                </Grid>
+            </Button>
+        </Grid>
+        <Grid x:Name="Sidebar" Grid.Row="1" Padding="0,6,0,8">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+            <TextBlock x:Name="SessionsLabel" FontSize="12" Padding="16,6" MinHeight="28" Foreground="{ThemeResource Muted}"/>
+            <ScrollViewer Grid.Row="1" HorizontalScrollMode="Disabled" IsTabStop="False">
+                <StackPanel x:Name="Rows"/>
+            </ScrollViewer>
+            <StackPanel x:Name="SideUndo" Grid.Row="2"/>
+            <Grid Grid.Row="3" Margin="4,0" MinHeight="32">
+                <Border x:Name="SettingsSelected" Background="{ThemeResource Selected}" CornerRadius="4" Visibility="Collapsed">
+                    <Border HorizontalAlignment="Left" Width="3" Height="16" CornerRadius="1.5" Background="{ThemeResource Ink}"/>
+                </Border>
+                <Button x:Name="SettingsButton" Style="{StaticResource Quiet}">
+                    <StackPanel Orientation="Horizontal" Spacing="12" Margin="12,4">
+                        <FontIcon Glyph="&#xE713;" FontSize="16" Foreground="{ThemeResource Muted}"/>
+                        <TextBlock x:Name="SettingsLabel" Foreground="{ThemeResource Ink}"/>
+                    </StackPanel>
+                </Button>
             </Grid>
-            <Grid x:Name="SelectedSession" MinHeight="44" Margin="4,0" CornerRadius="4"
-                  Background="{ThemeResource Selected}">
-                <Border Width="3" Height="16" CornerRadius="1.5"
-                        HorizontalAlignment="Left" Background="{ThemeResource Ink}"/>
-                <Canvas Width="20" Height="20" HorizontalAlignment="Left" Margin="10,0,0,0"
-                        VerticalAlignment="Center">
-                    <Path Stroke="{ThemeResource Muted}" StrokeThickness="1.1" StrokeLineJoin="Round"
-                          Data="M5,3.5 H15 Q17,3.5 17,5.5 V14.5 Q17,16.5 15,16.5 H5 Q3,16.5 3,14.5 V5.5 Q3,3.5 5,3.5 M3,6.5 H17 M5.5,9 L8,11.5 L5.5,14 M10,14 H14" />
-                </Canvas>
-                <StackPanel x:Name="SessionInfo" VerticalAlignment="Center" Margin="40,0,10,0">
-                    <TextBlock x:Name="SideTitle" FontSize="14" LineHeight="20"
-                               Foreground="{ThemeResource Ink}" TextTrimming="CharacterEllipsis"/>
-                    <TextBlock x:Name="SideLocation" FontSize="12" LineHeight="16"
-                               Foreground="{ThemeResource Muted}" TextTrimming="CharacterEllipsis"/>
-                </StackPanel>
-            </Grid>
-        </StackPanel>
-
-        <ContentControl x:Name="Terminal" Grid.Row="1" Grid.Column="1"
+        </Grid>
+        <Grid Grid.Column="1" Grid.Row="1">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+        <ContentControl x:Name="Terminal"
             IsTabStop="True" UseSystemFocusVisuals="False"
             HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
             HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
@@ -72,10 +99,27 @@
                 <SwapChainPanel x:Name="Panel" />
             </Border>
         </ContentControl>
-        <Border x:Name="Failure" Grid.Row="1" Grid.Column="1" Visibility="Collapsed" Margin="14"
-                Padding="12,6" CornerRadius="4" Background="{ThemeResource Chrome}"
-                HorizontalAlignment="Left" VerticalAlignment="Bottom" IsHitTestVisible="False">
-            <TextBlock x:Name="FailureText" AutomationProperties.LiveSetting="Assertive" Foreground="{ThemeResource Ink}" TextWrapping="Wrap"/>
-        </Border>
+            <Grid x:Name="Preferences" Visibility="Collapsed"/>
+            <StackPanel x:Name="PaneUndo" Grid.Row="1"/>
+            <StackPanel x:Name="Notices" Grid.Row="2"/>
+            <StackPanel x:Name="Errors" Grid.Row="3"/>
+        </Grid>
+        <Grid x:Name="Splitter" Grid.Row="1" Grid.ColumnSpan="2" HorizontalAlignment="Left" Width="8" Background="Transparent"/>
+        <Grid x:Name="Shield" Grid.RowSpan="2" Grid.ColumnSpan="2" Visibility="Collapsed" Background="#50000000"
+              TabFocusNavigation="Cycle">
+            <Border MaxWidth="480" Margin="20" Background="{ThemeResource MenuSurface}" BorderBrush="{ThemeResource Edge}"
+                    BorderThickness="1" CornerRadius="8" VerticalAlignment="Center">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Padding="20" Spacing="12">
+                        <TextBlock x:Name="Question" FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{ThemeResource Ink}"/>
+                        <TextBlock x:Name="Consequence" TextWrapping="Wrap" Foreground="{ThemeResource Ink}"/>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8" Margin="0,10,0,0">
+                            <Button x:Name="Confirm" MinWidth="96"/>
+                            <Button x:Name="Cancel" MinWidth="96"/>
+                        </StackPanel>
+                    </StackPanel>
+                </ScrollViewer>
+            </Border>
+        </Grid>
     </Grid>
 </Window>

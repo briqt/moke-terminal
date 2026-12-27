@@ -1,0 +1,297 @@
+// Copyright (C) 2026 briqt
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.UI.Windowing;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Windows.Graphics;
+using Windows.UI.ViewManagement;
+
+namespace MokeTerminal;
+
+public sealed partial class MainWindow
+{
+    private readonly ComboBox themes = Picker(), shellChoice = Picker(), folders = Picker();
+    private readonly ToggleSwitch transparent = SwitchControl(), rightClick = SwitchControl(), autoCopy = SwitchControl(), ask = SwitchControl();
+    private readonly NumberBox size = new()
+    {
+        Minimum = 6, Maximum = 36, SmallChange = 0.5, LargeChange = 1,
+        SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline, Width = 132
+    };
+    private readonly StackPanel appearance = new(), input = new(), navigation = new() { Spacing = 4 };
+    private readonly Button appearanceButton = new(), inputButton = new();
+    private readonly SwapChainPanel preview = new();
+    private readonly ScrollViewer options = new() { IsTabStop = false };
+    private readonly UISettings system = new();
+    private readonly DispatcherTimer placement = new() { Interval = TimeSpan.FromMilliseconds(300) };
+    private static readonly string[] themeIds = ["system", "light", "dark"];
+    private bool loading = true;
+    private int font = 21;
+    private string defaultId = "";
+    private RectInt32? normal;
+    private bool maximized, dirtyBounds;
+
+    private static ComboBox Picker() => new() { MinWidth = 168, MaxWidth = 236 };
+    private static ToggleSwitch SwitchControl() => new() { OnContent = Strings.On, OffContent = Strings.Off, MinWidth = 0 };
+
+    private void SetupPreferences()
+    {
+        var body = new Grid();
+        body.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        body.ColumnDefinitions.Add(new ColumnDefinition());
+        body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        body.RowDefinitions.Add(new RowDefinition());
+        Preferences.Children.Add(body);
+        body.Children.Add(navigation);
+        body.Children.Add(options);
+        Grid.SetRow(options, 1);
+        Grid.SetColumn(options, 1);
+        Preferences.SizeChanged += (_, e) =>
+        {
+            bool small = e.NewSize.Width < 780;
+            navigation.Orientation = small ? Orientation.Horizontal : Orientation.Vertical;
+            navigation.Width = small ? double.NaN : 220;
+            navigation.Margin = new Thickness(4, 12, 4, 0);
+            Grid.SetColumnSpan(navigation, small ? 2 : 1);
+            Grid.SetRowSpan(navigation, small ? 1 : 2);
+            Grid.SetColumn(options, small ? 0 : 1);
+            Grid.SetColumnSpan(options, small ? 2 : 1);
+            options.Padding = small ? new Thickness(16, 12, 16, 16) : new Thickness(16, 12, 40, 16);
+        };
+        void Page(Button button, StackPanel page, string title, string glyph)
+        {
+            button.Style = (Style)Application.Current.Resources["Quiet"];
+            button.MinHeight = 36;
+            var item = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 14, Margin = new Thickness(16, 4, 16, 4) };
+            item.Children.Add(new FontIcon { Glyph = glyph, FontSize = 16 });
+            item.Children.Add(new TextBlock { Text = title });
+            button.Content = item;
+            button.Click += (_, _) => Settings(page == input);
+            navigation.Children.Add(button);
+            page.MaxWidth = 720;
+            page.HorizontalAlignment = HorizontalAlignment.Left;
+            page.Children.Add(new TextBlock
+            {
+                Text = title, FontSize = 20, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                Margin = new Thickness(0, 0, 0, 12)
+            });
+        }
+        Page(appearanceButton, appearance, Strings.Appearance, "\uE790");
+        Page(inputButton, input, Strings.Input, "\uE756");
+        options.SizeChanged += (_, e) => appearance.Width = input.Width = Math.Max(1, e.NewSize.Width - options.Padding.Left - options.Padding.Right);
+        AutomationProperties.SetName(preview, Strings.Preview);
+        preview.SizeChanged += (_, _) => Resize();
+        appearance.Children.Add(new Border { Child = preview, CornerRadius = new CornerRadius(6), Height = 76 });
+        var ui = Group(appearance, Strings.Interface);
+        Setting(ui, themes, Strings.Theme, "\uE793");
+        Setting(ui, transparent, Strings.Transparency, "\uE739", system.AdvancedEffectsEnabled ? "" : Strings.NoTransparency);
+        Setting(Group(appearance, Strings.Typography), size, Strings.FontSize, "\uE8E9");
+        var scroll = Group(input, Strings.Scrolling);
+        Setting(scroll, rightClick, Strings.RightClick, "\uE77F", Strings.RightClickHint);
+        Setting(scroll, autoCopy, Strings.CopyOnSelect, "\uE8C8");
+        var tabs = Group(input, Strings.Sessions);
+        Setting(tabs, shellChoice, Strings.DefaultShell, "\uE710", Strings.DefaultHint);
+        Setting(tabs, folders, Strings.StartAt, "\uE8B7");
+        Setting(tabs, ask, Strings.Ask, "\uE711");
+        foreach (var name in Strings.Themes) themes.Items.Add(name);
+        foreach (var name in Strings.Folders) folders.Items.Add(name);
+        themes.SelectionChanged += (_, _) =>
+        {
+            if (loading || themes.SelectedIndex < 0) return;
+            ApplyTheme();
+            Save("theme", themeIds[themes.SelectedIndex]);
+        };
+        transparent.Toggled += (_, _) =>
+        {
+            if (loading) return;
+            ApplyTheme();
+            Save("transparent", transparent.IsOn);
+        };
+        size.ValueChanged += (_, e) =>
+        {
+            if (!loading) ChangeFont(double.IsNaN(e.NewValue) ? font : (int)Math.Round(e.NewValue * 2));
+        };
+        shellChoice.SelectionChanged += (_, _) =>
+        {
+            if (!loading && shellChoice.SelectedIndex >= 0 && shellChoice.SelectedIndex <= shells.Count)
+                SetDefault(shellChoice.SelectedIndex == 0 ? "" : shells[shellChoice.SelectedIndex - 1].Id);
+        };
+        folders.SelectionChanged += (_, _) => Save("newTabAtHome", folders.SelectedIndex == 1);
+        ask.Toggled += (_, _) => Save("confirmClose", ask.IsOn);
+        autoCopy.Toggled += (_, _) => Save("copyOnSelect", autoCopy.IsOn);
+        rightClick.Toggled += (_, _) => Save("rightClickPaste", rightClick.IsOn);
+        placement.Tick += (_, _) => SaveBounds();
+    }
+
+    private static StackPanel Group(StackPanel page, string title)
+    {
+        page.Children.Add(new TextBlock
+        {
+            Text = title, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            Margin = new Thickness(2, page.Children.Count > 1 ? 18 : 0, 0, 8)
+        });
+        var group = new StackPanel();
+        page.Children.Add(new Border { Style = (Style)Application.Current.Resources["GroupStyle"], Child = group });
+        return group;
+    }
+
+    private static void Setting(StackPanel group, Control control, string title, string glyph, string hint = "")
+    {
+        AutomationProperties.SetName(control, title);
+        AutomationProperties.SetHelpText(control, hint);
+        var row = new Grid
+        {
+            Style = (Style)Application.Current.Resources["SettingStyle"], ColumnSpacing = 16,
+            BorderThickness = new Thickness(0, group.Children.Count == 0 ? 0 : 1, 0, 0)
+        };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition());
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.Children.Add(new FontIcon { Glyph = glyph, FontSize = 16 });
+        var info = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        info.Children.Add(new TextBlock { Text = title, TextWrapping = TextWrapping.Wrap });
+        if (hint.Length > 0) info.Children.Add(new TextBlock
+        {
+            Text = hint, TextWrapping = TextWrapping.Wrap, Style = (Style)Application.Current.Resources["Subtle"]
+        });
+        Grid.SetColumn(info, 1);
+        Grid.SetColumn(control, 2);
+        row.Children.Add(info);
+        row.Children.Add(control);
+        group.Children.Add(row);
+    }
+
+    private void Settings(bool terminalPage)
+    {
+        if (host.Closing || modal) return;
+        SetFocus(false);
+        Terminal.Visibility = Visibility.Collapsed;
+        Preferences.Visibility = Visibility.Visible;
+        options.Content = terminalPage ? input : appearance;
+        options.ChangeView(null, 0, null, true);
+        appearanceButton.Style = (Style)Application.Current.Resources[terminalPage ? "Quiet" : "ActivePage"];
+        inputButton.Style = (Style)Application.Current.Resources[terminalPage ? "ActivePage" : "Quiet"];
+        UpdateHeader();
+        Root.UpdateLayout();
+        Bind(terminalPage ? 0 : Native.Preview, terminalPage ? null : preview);
+        (terminalPage ? inputButton : appearanceButton).Focus(FocusState.Programmatic);
+    }
+
+    private void Save(string key, JsonNode? value)
+    {
+        if (loading || host.Closing) return;
+        host.Send("set", args: new() { ["patch"] = new JsonObject { [key] = value } }, complete: result =>
+        {
+            if (!result.Ok()) ShowError("write");
+            if (key == "defaultShell") RefreshShells();
+        });
+    }
+
+    private void ApplyTheme()
+    {
+        Root.RequestedTheme = themes.SelectedIndex switch { 1 => ElementTheme.Light, 2 => ElementTheme.Dark, _ => ElementTheme.Default };
+        if (transparent.IsOn) SystemBackdrop ??= new MicaBackdrop();
+        else SystemBackdrop = null;
+    }
+
+    private void ChangeFont(int halfPoints)
+    {
+        int previous = font;
+        font = Math.Clamp(halfPoints, 12, 72);
+        size.Value = font / 2.0;
+        if (previous == font) return;
+        Layout(Root.ActualWidth);
+        Resize();
+        Save("font", font);
+    }
+
+    private void SetDefault(string id)
+    {
+        defaultId = id;
+        Save("defaultShell", id == "" ? null : id);
+        UpdateDefault();
+    }
+
+    private void UpdateDefault()
+    {
+        loading = true;
+        shellChoice.Items.Clear();
+        shellChoice.Items.Add(Strings.Auto(shells.Find(s => s.Id == catalog.Str("automatic")).Name ?? ""));
+        foreach (var shell in shells) shellChoice.Items.Add(shell.Name);
+        int i = shells.FindIndex(s => s.Id == defaultId);
+        if (defaultId != "" && i < 0)
+        {
+            shellChoice.Items.Add(new ComboBoxItem { Content = Strings.Unavailable, IsEnabled = false });
+            i = shells.Count;
+        }
+        shellChoice.SelectedIndex = i + 1;
+        loading = false;
+    }
+
+    private void Restore(JsonElement data)
+    {
+        sidebarWidth = Math.Clamp(data.Int("sidebarWidth", 248), 200, 360);
+        collapsed = data.Flag("collapsed");
+        font = data.Int("font", 21);
+        if (font == 0) font = 21;
+        size.Value = font / 2.0;
+        themes.SelectedIndex = Math.Max(0, Array.IndexOf(themeIds, data.Str("theme")));
+        transparent.IsOn = data.Field("transparent").ValueKind != JsonValueKind.False;
+        ask.IsOn = data.Field("confirmClose").ValueKind != JsonValueKind.False;
+        rightClick.IsOn = data.Flag("rightClickPaste");
+        autoCopy.IsOn = data.Flag("copyOnSelect");
+        folders.SelectedIndex = data.Flag("newTabAtHome") ? 1 : 0;
+        defaultId = data.Str("defaultShell");
+        ApplyTheme();
+        var bounds = data.Field("window");
+        uint dpi = Native.GetDpiForWindow(hwnd);
+        int Px(int dip) => (int)((dip * dpi + 48) / 96);
+        if (bounds.Int("width") > 0 && bounds.Int("height") > 0)
+        {
+            var rect = new RectInt32(bounds.Int("x"), bounds.Int("y"), bounds.Int("width"), bounds.Int("height"));
+            var area = DisplayArea.GetFromRect(rect, DisplayAreaFallback.Nearest).WorkArea;
+            rect.Width = Math.Min(area.Width, Math.Max(Px(440), rect.Width));
+            rect.Height = Math.Min(area.Height, Math.Max(Px(360), rect.Height));
+            rect.X = Math.Clamp(rect.X, area.X, area.X + area.Width - rect.Width);
+            rect.Y = Math.Clamp(rect.Y, area.Y, area.Y + area.Height - rect.Height);
+            normal = rect;
+            AppWindow.MoveAndResize(rect);
+            if (bounds.Flag("maximized") && AppWindow.Presenter is OverlappedPresenter p) p.Maximize();
+        }
+        else
+        {
+            var area = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary).WorkArea;
+            host.Check(Native.moke_measure(dpi, 120, 30, (uint)font, out var initial));
+            int width = Px(sidebarWidth + 1) + (int)initial.Width;
+            int height = Math.Max(Px(48), AppWindow.TitleBar.Height) + Px(1) + (int)initial.Height;
+            AppWindow.ResizeClient(new SizeInt32(Math.Min(width, area.Width - Px(32)), Math.Min(height, area.Height - Px(40))));
+        }
+        loading = false;
+    }
+
+    private void RememberBounds()
+    {
+        if (loading || keys == null || host.Closing || AppWindow.Presenter is not OverlappedPresenter p ||
+            p.State == OverlappedPresenterState.Minimized) return;
+        maximized = p.State == OverlappedPresenterState.Maximized;
+        if (!maximized) normal = new RectInt32(AppWindow.Position.X, AppWindow.Position.Y, AppWindow.Size.Width, AppWindow.Size.Height);
+        dirtyBounds = true;
+        placement.Stop();
+        placement.Start();
+    }
+
+    private void SaveBounds()
+    {
+        placement.Stop();
+        if (normal is not { } rect || !dirtyBounds) return;
+        dirtyBounds = false;
+        Save("window", new JsonObject
+        {
+            ["x"] = rect.X, ["y"] = rect.Y, ["width"] = rect.Width, ["height"] = rect.Height, ["maximized"] = maximized
+        });
+    }
+}

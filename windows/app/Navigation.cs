@@ -1,0 +1,251 @@
+// Copyright (C) 2026 briqt
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+using System.Text.Json;
+using Microsoft.UI.Input;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using Windows.Foundation;
+using Windows.Graphics;
+
+namespace MokeTerminal;
+
+public sealed partial class MainWindow
+{
+    private int sidebarWidth = 248;
+    private bool collapsed, compact, narrow, expandOnce, dragging;
+    private readonly Flyout shellMenu = new() { Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft };
+    private readonly StackPanel choices = new() { MinWidth = 260, Spacing = 2 };
+    private JsonElement catalog;
+    private readonly List<(string Id, string Name)> shells = [];
+    private bool menuVisible;
+    private string? launchChoice;
+
+    private static void Describe(FrameworkElement control, string name)
+    {
+        AutomationProperties.SetName(control, name);
+        ToolTipService.SetToolTip(control, name);
+    }
+
+    private void SetupControls()
+    {
+        Describe(Add, Strings.New(""));
+        Describe(Drop, Strings.Shells);
+        Add.Click += (_, _) => Open();
+        Drop.Click += (_, _) => ShowShells();
+        shellMenu.Content = new ScrollViewer { Content = choices, IsTabStop = false, MaxHeight = 460 };
+        shellMenu.FlyoutPresenterStyle = (Style)Application.Current.Resources["PickerStyle"];
+        shellMenu.Closed += (_, _) =>
+        {
+            menuVisible = false;
+            if (launchChoice is { } id) Open(id);
+            else FocusTerminal();
+            launchChoice = null;
+        };
+        Toggle.Click += (_, _) => ToggleSidebar();
+        SettingsButton.Click += (_, _) => Settings(false);
+        Splitter.PointerPressed += (_, e) =>
+        {
+            if (e.GetCurrentPoint(Root).Properties.IsLeftButtonPressed)
+                e.Handled = dragging = Splitter.CapturePointer(e.Pointer);
+        };
+        Splitter.PointerMoved += (_, e) =>
+        {
+            if (!dragging) return;
+            sidebarWidth = Math.Clamp((int)Math.Round(e.GetCurrentPoint(Root).Position.X), 200, 360);
+            Layout(Root.ActualWidth);
+            e.Handled = true;
+        };
+        Splitter.PointerReleased += (_, e) => Splitter.ReleasePointerCapture(e.Pointer);
+        Splitter.PointerCaptureLost += (_, _) =>
+        {
+            if (!dragging) return;
+            dragging = false;
+            Save("sidebarWidth", sidebarWidth);
+            Layout(Root.ActualWidth);
+        };
+    }
+
+    private void Layout(double width)
+    {
+        if (Root.XamlRoot == null || width <= 0 || done || host.Closing) return;
+        double scale = Root.XamlRoot.RasterizationScale;
+        var title = AppWindow.TitleBar;
+        TitleHeight.Height = new GridLength(title.Height > 0 ? title.Height / scale : 48);
+        double left = title.LeftInset / scale, right = title.RightInset / scale;
+        host.Check(Native.moke_measure((uint)Math.Round(96 * scale), 80, 1, (uint)font, out var grid));
+        narrow = width < sidebarWidth + 1 + grid.Width / scale;
+        if (!narrow) expandOnce = false;
+        bool before = compact;
+        compact = collapsed || (narrow && !expandOnce && !dragging);
+        double side = compact ? 0 : sidebarWidth;
+        SidebarWidth.Width = new GridLength(side);
+        Sidebar.Visibility = Splitter.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+        Splitter.Margin = new Thickness(Math.Max(0, side - 4), 0, 0, 0);
+        Tools.Margin = new Thickness(left, 0, 0, 0);
+        Tools.Width = compact ? 110 : side;
+        Heading.Margin = new Thickness(left + Tools.Width + 14, 0, right, 0);
+        SessionTitle.MaxWidth = Math.Max(32, (width - left - Tools.Width - right - 46) * 0.65);
+        var region = InputNonClientPointerSource.GetForWindowId(AppWindow.Id);
+        RectInt32 Hit(double x, double w) => new((int)Math.Round((left + x) * scale),
+            (int)Math.Round(8 * scale), (int)Math.Round(w * scale), (int)Math.Round(32 * scale));
+        region.SetRegionRects(NonClientRegionKind.Passthrough, [Hit(8, 36), Hit(Tools.Width - 58, 50)]);
+        if (before != compact) UpdateUndo();
+        UpdateBadge();
+        Resize();
+    }
+
+    private void UpdateBadge()
+    {
+        int count = sessions.Count(s => !s.Hidden && s.NeedsAttention);
+        Badge.Visibility = compact && count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        var label = compact ? Strings.Expand : Strings.Collapse;
+        AutomationProperties.SetName(Toggle, label);
+        ToolTipService.SetToolTip(Toggle, compact && count > 0 ? Strings.Attention(count) : label);
+    }
+
+    private void ToggleSidebar()
+    {
+        if (narrow && !collapsed) expandOnce = compact;
+        else
+        {
+            collapsed = !compact;
+            expandOnce = narrow && !collapsed;
+            Save("collapsed", collapsed);
+        }
+        Layout(Root.ActualWidth);
+        FocusTerminal();
+    }
+
+    private void RefreshShells()
+    {
+        host.Send("shells", args: new() { ["refresh"] = true }, complete: result =>
+        {
+            if (!result.Ok()) { ShowError(result.Str("code")); return; }
+            var data = result.Field("data");
+            if (catalog.ValueKind != JsonValueKind.Undefined && JsonElement.DeepEquals(data, catalog)) return;
+            catalog = data.Clone();
+            shells.Clear();
+            foreach (var item in catalog.Field("items").EnumerateArray())
+                shells.Add((item.Str("id"), item.Str("name")));
+            Describe(Add, Strings.New(shells.Find(s => s.Id == catalog.Str("default")).Name ?? ""));
+            UpdateDefault();
+            FillMenu();
+        });
+    }
+
+    private void ShowShells()
+    {
+        menuVisible = true;
+        shellMenu.ShowAt(Add);
+        RefreshShells();
+    }
+
+    private void FillMenu()
+    {
+        choices.Children.Clear();
+        foreach (var (id, name) in shells)
+        {
+            int n = choices.Children.Count + 1;
+            var content = new Grid { Padding = new Thickness(11, 4, 11, 4), ColumnSpacing = 10 };
+            var label = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
+            label.Children.Add(new FontIcon { Glyph = "\uE756", FontSize = 16 });
+            label.Children.Add(new TextBlock { Text = name, MaxWidth = 190, TextTrimming = TextTrimming.CharacterEllipsis });
+            if (id == catalog.Str("default"))
+                label.Children.Add(new TextBlock { Text = Strings.Default, Style = (Style)Application.Current.Resources["Subtle"] });
+            content.ColumnDefinitions.Add(new ColumnDefinition());
+            content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            content.Children.Add(label);
+            string shortcut = n <= 9 ? $"Ctrl+Shift+{n}" : "";
+            var hint = new TextBlock { Text = shortcut, Style = (Style)Application.Current.Resources["Subtle"] };
+            Grid.SetColumn(hint, 1);
+            content.Children.Add(hint);
+            var entry = new Button { Content = content, Style = (Style)Application.Current.Resources["Quiet"], MinHeight = 29 };
+            AutomationProperties.SetName(entry, name + (id == catalog.Str("default") ? " " + Strings.Default : ""));
+            AutomationProperties.SetAcceleratorKey(entry, shortcut);
+            entry.Click += (_, _) => { launchChoice = id; shellMenu.Hide(); };
+            var context = new MenuFlyout();
+            var change = new MenuFlyoutItem { Text = Strings.SetDefault };
+            change.Click += (_, _) => { SetDefault(id); shellMenu.Hide(); };
+            context.Items.Add(change);
+            entry.ContextFlyout = context;
+            choices.Children.Add(entry);
+        }
+    }
+
+    private readonly HashSet<uint> consumed = [];
+
+    private bool RouteKey(Native.Key key)
+    {
+        if (host.Closing) return false;
+        bool down = key.Message is 256 or 260;
+        if (!down && consumed.Remove(key.Vk)) return true;
+        if (modal)
+        {
+            if (key.Vk != 27) return false;
+            if (down) CancelClose();
+            return true;
+        }
+        if (!focus) RestoreFocus();
+        uint mods = key.Modifiers & 28;
+        if (down && !menuVisible && !menu.IsOpen && Shortcut(key.Vk, mods) is { } action)
+        {
+            int allowed = Native.moke_shortcut(host.Handle, key);
+            if (allowed == Native.Pass) return false;
+            if (host.Check(allowed))
+            {
+                consumed.Add(key.Vk);
+                if ((key.Flags & (1u << 30)) == 0 || key.Vk is 9 or 187 or 189 or 107 or 109) action();
+            }
+            return true;
+        }
+        if (!focus) return false;
+        int status = Native.moke_key(host.Handle, bound, key);
+        if (status == Native.Pass) return false;
+        host.Check(status);
+        return true;
+    }
+
+    private Action? Shortcut(uint vk, uint mods) => (mods, vk) switch
+    {
+        (0, 117) => () => { if (focus) Toggle.Focus(FocusState.Keyboard); else if (settings && current != null) Switch(current); else FocusTerminal(); },
+        (0, 27) when settings && current != null && !shellChoice.IsDropDownOpen && !themes.IsDropDownOpen && !folders.IsDropDownOpen
+            => () => Switch(current),
+        (0, 93) or (4, 121) when focus => () =>
+        {
+            ulong target = bound;
+            DispatcherQueue.TryEnqueue(() => { if (focus && target == bound && !host.Closing) ShowMenu(new Point(16, 12)); });
+        },
+        (8, 9) or (12, 9) => () => Cycle(mods == 8 ? 1 : -1),
+        (12, 0x54) => () => Open(),
+        (12, 0x57) => () => { if (current != null) RequestClose(current); },
+        (12, 0x42) => ToggleSidebar,
+        (12, 0x4A) => () => Cycle(1, true),
+        (8, 188) => () => Settings(false),
+        (8 or 12, 187 or 107) => () => ChangeFont(font + 1),
+        (8, 189 or 109) => () => ChangeFont(font - 1),
+        (8, 48 or 96) => () => ChangeFont(21),
+        (12, >= 49 and <= 57) when vk - 49 < shells.Count => () => Open(shells[(int)vk - 49].Id),
+        (24, >= 49 and <= 57) => () =>
+        {
+            if (sessions.Where(s => !s.Hidden).ElementAtOrDefault((int)vk - 49) is { } row) Switch(row);
+        },
+        _ => null
+    };
+
+    private void Cycle(int step, bool attention = false)
+    {
+        int start = current == null ? -1 : sessions.IndexOf(current);
+        for (int i = 1; i <= sessions.Count; i++)
+        {
+            var row = sessions[(start + step * i + sessions.Count) % sessions.Count];
+            if (row.Hidden || (attention && !row.NeedsAttention)) continue;
+            Switch(row);
+            break;
+        }
+    }
+}
