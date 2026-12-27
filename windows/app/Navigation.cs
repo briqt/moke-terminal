@@ -38,7 +38,7 @@ public sealed partial class MainWindow
         Add.Click += (_, _) => Open();
         Drop.Click += (_, _) => ShowShells();
         shellMenu.Content = new ScrollViewer { Content = choices, IsTabStop = false, MaxHeight = 460 };
-        shellMenu.FlyoutPresenterStyle = (Style)Application.Current.Resources["PickerStyle"];
+        shellMenu.FlyoutPresenterStyle = StyleFor("PickerStyle");
         shellMenu.Closed += (_, _) =>
         {
             menuVisible = false;
@@ -156,15 +156,15 @@ public sealed partial class MainWindow
             label.Children.Add(new FontIcon { Glyph = "\uE756", FontSize = 16 });
             label.Children.Add(new TextBlock { Text = name, MaxWidth = 190, TextTrimming = TextTrimming.CharacterEllipsis });
             if (id == catalog.Str("default"))
-                label.Children.Add(new TextBlock { Text = Strings.Default, Style = (Style)Application.Current.Resources["Subtle"] });
+                label.Children.Add(new TextBlock { Text = Strings.Default, Style = StyleFor("Subtle") });
             content.ColumnDefinitions.Add(new ColumnDefinition());
             content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             content.Children.Add(label);
             string shortcut = n <= 9 ? $"Ctrl+Shift+{n}" : "";
-            var hint = new TextBlock { Text = shortcut, Style = (Style)Application.Current.Resources["Subtle"] };
+            var hint = new TextBlock { Text = shortcut, Style = StyleFor("Subtle") };
             Grid.SetColumn(hint, 1);
             content.Children.Add(hint);
-            var entry = new Button { Content = content, Style = (Style)Application.Current.Resources["Quiet"], MinHeight = 29 };
+            var entry = new Button { Content = content, Style = StyleFor("Quiet"), MinHeight = 29 };
             AutomationProperties.SetName(entry, name + (id == catalog.Str("default") ? " " + Strings.Default : ""));
             AutomationProperties.SetAcceleratorKey(entry, shortcut);
             entry.Click += (_, _) => { launchChoice = id; shellMenu.Hide(); };

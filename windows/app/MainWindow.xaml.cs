@@ -45,6 +45,9 @@ public sealed partial class MainWindow : Window
     private ulong menuView;
     private string menuAction = "";
 
+    // Resource lookup may return an untyped WinRT wrapper in a native build.
+    private static Style StyleFor(string key) => Application.Current.Resources[key].As<Style>();
+
     internal MainWindow(Host processHost)
     {
         InitializeComponent();

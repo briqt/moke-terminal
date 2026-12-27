@@ -230,7 +230,7 @@ public sealed partial class MainWindow
     {
         var grid = new Grid
         {
-            Style = (Style)Application.Current.Resources[small ? "UndoStyle" : "BarStyle"],
+            Style = StyleFor(small ? "UndoStyle" : "BarStyle"),
             ColumnSpacing = 6
         };
         grid.ColumnDefinitions.Add(new ColumnDefinition());
@@ -251,7 +251,7 @@ public sealed partial class MainWindow
         {
             bool close = label == Strings.Close;
             var action = new Button { Content = label, MinWidth = 0, MinHeight = 26, Padding = new Thickness(8, 3, 8, 3) };
-            if (small || close) action.Style = (Style)Application.Current.Resources["Quiet"];
+            if (small || close) action.Style = StyleFor("Quiet");
             if (close)
             {
                 action.Content = new FontIcon { Glyph = "\uE711", FontSize = 11 };

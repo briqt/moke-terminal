@@ -65,7 +65,7 @@ public sealed partial class MainWindow
         };
         void Page(Button button, StackPanel page, string title, string glyph)
         {
-            button.Style = (Style)Application.Current.Resources["Quiet"];
+            button.Style = StyleFor("Quiet");
             button.MinHeight = 36;
             var item = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 14, Margin = new Thickness(16, 4, 16, 4) };
             item.Children.Add(new FontIcon { Glyph = glyph, FontSize = 16 });
@@ -136,7 +136,7 @@ public sealed partial class MainWindow
             Margin = new Thickness(2, page.Children.Count > 1 ? 18 : 0, 0, 8)
         });
         var group = new StackPanel();
-        page.Children.Add(new Border { Style = (Style)Application.Current.Resources["GroupStyle"], Child = group });
+        page.Children.Add(new Border { Style = StyleFor("GroupStyle"), Child = group });
         return group;
     }
 
@@ -146,7 +146,7 @@ public sealed partial class MainWindow
         AutomationProperties.SetHelpText(control, hint);
         var row = new Grid
         {
-            Style = (Style)Application.Current.Resources["SettingStyle"], ColumnSpacing = 16,
+            Style = StyleFor("SettingStyle"), ColumnSpacing = 16,
             BorderThickness = new Thickness(0, group.Children.Count == 0 ? 0 : 1, 0, 0)
         };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -157,7 +157,7 @@ public sealed partial class MainWindow
         info.Children.Add(new TextBlock { Text = title, TextWrapping = TextWrapping.Wrap });
         if (hint.Length > 0) info.Children.Add(new TextBlock
         {
-            Text = hint, TextWrapping = TextWrapping.Wrap, Style = (Style)Application.Current.Resources["Subtle"]
+            Text = hint, TextWrapping = TextWrapping.Wrap, Style = StyleFor("Subtle")
         });
         Grid.SetColumn(info, 1);
         FrameworkElement field = control;
@@ -185,8 +185,8 @@ public sealed partial class MainWindow
         Preferences.Visibility = Visibility.Visible;
         options.Content = terminalPage ? input : appearance;
         options.ChangeView(null, 0, null, true);
-        appearanceButton.Style = (Style)Application.Current.Resources[terminalPage ? "Quiet" : "ActivePage"];
-        inputButton.Style = (Style)Application.Current.Resources[terminalPage ? "ActivePage" : "Quiet"];
+        appearanceButton.Style = StyleFor(terminalPage ? "Quiet" : "ActivePage");
+        inputButton.Style = StyleFor(terminalPage ? "ActivePage" : "Quiet");
         UpdateHeader();
         Root.UpdateLayout();
         Bind(terminalPage ? 0 : Native.Preview, terminalPage ? null : preview);
