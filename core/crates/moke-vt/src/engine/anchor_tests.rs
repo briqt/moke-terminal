@@ -759,3 +759,38 @@ fn digests_match_content_and_history_does_not_move() {
         })
     );
 }
+
+#[test]
+fn select_all_requires_the_confirmed_history_generation_even_on_the_same_grid() {
+    let mut t = terminal(16, 4);
+    t.feed(b"a\r\nb\r\nc\r\nd\r\ne").unwrap();
+    shot(&mut t);
+    // Erasing history normally changes layout as well. Isolate the generation check.
+    t.life.generation[0] += 1;
+    assert_eq!(rejected(t.select_all(B, 1).unwrap()), Reject::Gone);
+    shot(&mut t);
+    let h = done(t.select_all(B, 2).unwrap());
+    assert_eq!(done(text(&mut t, h)), "a\nb\nc\nd\ne");
+}
+
+#[test]
+fn history_does_not_need_live_proofs_but_newly_scrolled_rows_must_be_checked() {
+    let mut t = terminal(16, 4);
+    t.feed(b"a\r\nb\r\nc\r\nd\r\ne").unwrap();
+    let f = shot(&mut t);
+    let h = done(t.select_all(B, 1).unwrap());
+    assert_eq!(t.frames.overlays.proofs.len(), 4);
+    let step = done(
+        t.pointer(B, 2, at(&f, 2, 1), Pointer::Shift { id: h.id })
+            .unwrap(),
+    );
+    let PointerStep::Held(shorter) = step else {
+        panic!("character selection")
+    };
+    assert_eq!(t.frames.overlays.proofs.len(), 3);
+    t.feed(b"\r\nf").unwrap();
+    assert_eq!(done(text(&mut t, shorter)), "a\nb\nc\nd");
+    assert_eq!(t.frames.overlays.proofs.len(), 2);
+    t.feed(b"\x1b[1;1HX\x1b[4;1H\r\n").unwrap();
+    assert_eq!(rejected(text(&mut t, shorter)), Reject::Changed);
+}

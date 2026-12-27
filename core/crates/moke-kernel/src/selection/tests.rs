@@ -452,3 +452,332 @@ fn a_link_rewrapped_by_a_resize_stays_whole_from_either_row() {
     assert_eq!(link(0, 4).as_deref(), Some(url));
     assert_eq!(link(1, 0).as_deref(), Some(url));
 }
+
+fn point(l: &Local, n: u64, at: VtFrameCell, action: Pointer) -> VtHeld {
+    selected(run(pointer(l, n, at, action, CAPS, none()))).0
+}
+fn copied(l: &Local, h: VtHeld) -> String {
+    match run(text(l, 1, h.id, h.revision)).unwrap() {
+        VtCopy::Text { text } => text,
+        VtCopy::Rejected { reason } => panic!("{reason:?}"),
+    }
+}
+
+#[test]
+fn word_boundaries_use_clusters_and_prefer_the_same_entities_as_hold() {
+    use Granularity::Word;
+    for (bytes, col, expected) in [
+        ("foo_bar-baz.txt", 4, "foo_bar"),
+        ("foo_bar-baz.txt", 7, "-"),
+        ("foo_bar-baz.txt", 9, "baz"),
+        ("a│b", 2, "b"),
+        ("e\u{301}lan=ok", 0, "e\u{301}lan"),
+        ("語한字テスト end", 3, "語한字テスト"),
+        ("x   ", 2, ""),
+        (
+            "\x1b]8;;https://example.org/\x07two words\x1b]8;;\x07",
+            4,
+            "two words",
+        ),
+        (
+            "go https://example.org/a-b?q=1 now",
+            18,
+            "https://example.org/a-b?q=1",
+        ),
+        ("src/main.rs:42:7", 6, "src/main.rs:42:7"),
+    ] {
+        let l = Local::new(40, 4, bytes.as_bytes());
+        let at = at(l.shot(), 0, col);
+        let (_, old) = selected(run(press(&l, 1, at, true, CAPS, none())));
+        let (held, hit) = selected(run(pointer(&l, 2, at, Pointer::Start(Word), CAPS, none())));
+        assert_eq!(copied(&l, held), expected, "{bytes}");
+        if bytes.contains('/') {
+            assert_eq!(hit, old);
+            assert_eq!(held.kind, Kind::Entity);
+            assert_eq!(acted(&l, held, none()).copy_text, expected);
+        } else {
+            assert_eq!(held.kind, Kind::Range);
+        }
+    }
+}
+
+#[test]
+fn word_drag_and_shift_reverse_about_the_original_word() {
+    let l = Local::new(40, 4, b"first two three src/file.rs:3");
+    let frame = l.shot();
+    let first = point(&l, 1, at(frame, 0, 8), Pointer::Start(Granularity::Word));
+    let id = first.id;
+    assert_eq!(copied(&l, first), "two");
+    let right = point(&l, 2, at(frame, 0, 22), Pointer::Drag { id });
+    assert_eq!(copied(&l, right), "two three src/file.rs:3");
+    assert_eq!(right.revision, first.revision + 1);
+    let left = point(&l, 3, at(frame, 0, 3), Pointer::Drag { id });
+    assert_eq!(copied(&l, left), "first two");
+    let both = point(&l, 4, at(frame, 0, 12), Pointer::Shift { id });
+    assert_eq!(copied(&l, both), "two three");
+    let reversed = point(&l, 5, at(frame, 0, 8), Pointer::Drag { id });
+    assert_eq!(copied(&l, reversed), "two");
+}
+
+#[test]
+fn character_and_shift_include_both_halves_of_a_wide_anchor() {
+    let l = Local::new(20, 4, "abc中文xyz".as_bytes());
+    let frame = l.shot();
+    let h = point(
+        &l,
+        1,
+        at(frame, 0, 4),
+        Pointer::Start(Granularity::Character),
+    );
+    assert_eq!(copied(&l, h), "中");
+    let id = h.id;
+    let h = point(&l, 2, at(frame, 0, 1), Pointer::Shift { id });
+    assert_eq!(copied(&l, h), "bc中");
+    let h = point(&l, 3, at(frame, 0, 5), Pointer::Shift { id });
+    assert_eq!(copied(&l, h), "中文");
+    let h = point(&l, 4, at(frame, 0, 0), Pointer::Drag { id });
+    assert_eq!(copied(&l, h), "abc中");
+}
+
+#[test]
+fn logical_lines_and_words_cross_history_and_skip_the_wide_wrap_pad() {
+    let l = Local::new(8, 4, "old\r\nabcdefg中文  \r\n\r\ntail  \r\nend".as_bytes());
+    let frame = l.shot();
+    let h = point(&l, 1, at(frame, 0, 1), Pointer::Start(Granularity::Word));
+    assert_eq!(copied(&l, h), "abcdefg中文");
+    let h = point(&l, 2, at(frame, 0, 5), Pointer::Start(Granularity::Line));
+    assert_eq!(copied(&l, h), "abcdefg中文");
+    let id = h.id;
+    let h = point(&l, 3, at(frame, 2, 1), Pointer::Drag { id });
+    assert_eq!(copied(&l, h), "abcdefg中文\n\ntail");
+    let h = point(&l, 4, at(frame, 3, 0), Pointer::Shift { id });
+    assert_eq!(copied(&l, h), "abcdefg中文\n\ntail\nend");
+    let blank = point(&l, 5, at(frame, 1, 6), Pointer::Start(Granularity::Line));
+    assert_eq!(copied(&l, blank), "");
+    let all = selected(run(select_all(&l, 1, 6))).0;
+    assert_eq!(copied(&l, all), "old\nabcdefg中文\n\ntail\nend");
+    l.feed(b"\x1b[2;2HX");
+    assert!(matches!(
+        run(text(&l, 1, all.id, all.revision)),
+        Ok(VtCopy::Rejected {
+            reason: Reject::Changed
+        })
+    ));
+}
+
+#[test]
+fn shift_keeps_the_unit_after_scrolling_and_rejects_unproven_gains() {
+    let l = Local::new(20, 4, b"zero one\r\ntwo\r\nthree\r\nfour");
+    let h = point(&l, 1, at(l.shot(), 0, 6), Pointer::Start(Granularity::Word));
+    let id = h.id;
+    l.feed(b"\r\nfive");
+    let frame = l.shot();
+    let h = point(&l, 2, at(frame, 0, 1), Pointer::Shift { id });
+    assert_eq!(copied(&l, h), "one\ntwo");
+    l.feed(b"\x1b[2;1HX");
+    assert!(matches!(
+        run(pointer(
+            &l,
+            3,
+            at(frame, 2, 1),
+            Pointer::Drag { id },
+            CAPS,
+            none()
+        )),
+        Ok(VtPress::Rejected {
+            reason: Reject::Changed
+        })
+    ));
+    assert_eq!(copied(&l, h), "one\ntwo");
+    l.feed(b"\x1b[1;1HY");
+    assert!(matches!(
+        run(pointer(
+            &l,
+            4,
+            at(frame, 3, 1),
+            Pointer::Shift { id },
+            CAPS,
+            none()
+        )),
+        Ok(VtPress::Rejected {
+            reason: Reject::Changed
+        })
+    ));
+}
+
+#[test]
+fn new_gesture_wins_during_word_classification() {
+    let l = Local::new(20, 4, b"one two");
+    let frame = l.shot();
+    l.before(vec![
+        None,
+        Some(Box::new(|t| {
+            assert_eq!(t.clear_selection(1, 2), Ok(Outcome::Done(())));
+        })),
+    ]);
+    assert!(matches!(
+        run(pointer(
+            &l,
+            1,
+            at(frame, 0, 1),
+            Pointer::Start(Granularity::Word),
+            CAPS,
+            none()
+        )),
+        Ok(VtPress::Rejected {
+            reason: Reject::Superseded
+        })
+    ));
+    assert!(matches!(
+        run(select_all(&l, 1, 2)),
+        Ok(VtPress::Rejected {
+            reason: Reject::Superseded
+        })
+    ));
+}
+
+#[test]
+fn shift_click_inside_or_across_a_range_keeps_the_original_unit() {
+    let l = Local::new(32, 4, b"one two three four five");
+    let f = l.shot();
+    let id = point(&l, 1, at(f, 0, 10), Pointer::Start(Granularity::Word)).id;
+    let h = point(&l, 2, at(f, 0, 21), Pointer::Drag { id });
+    assert_eq!(copied(&l, h), "three four five");
+    for (n, col, expected) in [
+        (3, 1, "one two three"),
+        (4, 5, "two three"),
+        (5, 15, "three four"),
+        (6, 10, "three"),
+    ] {
+        let h = point(&l, n, at(f, 0, col), Pointer::Shift { id });
+        assert_eq!(copied(&l, h), expected);
+    }
+}
+
+#[test]
+fn dragging_or_shifting_within_an_entity_keeps_its_actions_and_exact_text() {
+    for (screen, row, col, expected, action) in [
+        (
+            "  • https://docs.example.org/guides/reference/cli/pa\r\n    th/to/file",
+            1,
+            8,
+            "https://docs.example.org/guides/reference/cli/path/to/file",
+            TextAction::Open,
+        ),
+        (
+            "/src/project/main.rs:42",
+            0,
+            16,
+            "/src/project/main.rs:42",
+            TextAction::Preview,
+        ),
+    ] {
+        let l = Local::new(55, 4, screen.as_bytes());
+        let frame = l.shot();
+        let held = point(&l, 1, at(frame, 0, 6), Pointer::Start(Granularity::Word));
+        assert_eq!(held.kind, Kind::Entity);
+        let id = held.id;
+        for (n, gesture) in [(2, Pointer::Drag { id }), (3, Pointer::Shift { id })] {
+            let next = point(&l, n, at(frame, row, col), gesture);
+            assert_eq!(next, held);
+            assert_eq!(copied(&l, next), expected);
+            let hit = acted(&l, next, none());
+            assert!(hit.actions.contains(&action));
+            assert_eq!(hit.copy_text, expected);
+        }
+        let extended = point(&l, 4, at(frame, 2, 0), Pointer::Drag { id });
+        assert_eq!(extended.kind, Kind::Range);
+        assert_eq!(extended.revision, held.revision + 1);
+    }
+}
+
+#[test]
+fn a_full_row_and_a_hard_break_do_not_join_words() {
+    let l = Local::new(8, 4, b"abcdefgh\r\nnext");
+    let h = point(&l, 1, at(l.shot(), 1, 0), Pointer::Start(Granularity::Word));
+    assert_eq!(copied(&l, h), "next");
+}
+
+#[test]
+fn only_a_wrapped_predecessor_needs_proof_for_line_selection() {
+    let l = Local::new(8, 4, b"earlier\r\nstable");
+    let frame = l.shot();
+    l.feed(b"\x1b[1;1HX");
+    let h = point(&l, 1, at(frame, 1, 3), Pointer::Start(Granularity::Line));
+    assert_eq!(copied(&l, h), "stable");
+
+    let l = Local::new(8, 4, b"abcdefghijk");
+    let frame = l.shot();
+    l.feed(b"\x1b[1;1HX");
+    assert!(matches!(
+        run(pointer(
+            &l,
+            1,
+            at(frame, 1, 1),
+            Pointer::Start(Granularity::Line),
+            CAPS,
+            none()
+        )),
+        Ok(VtPress::Rejected {
+            reason: Reject::Changed
+        })
+    ));
+}
+
+#[test]
+fn repeated_pointer_samples_revalidate_on_both_turns() {
+    let l = Local::new(24, 4, b"alpha beta\r\nnext");
+    let f = l.shot();
+    let change = |row: u8| -> Option<Step> {
+        Some(Box::new(move |t| {
+            t.feed(format!("\x1b[{row};1HX").as_bytes()).unwrap();
+        }))
+    };
+    l.before(vec![None, change(4)]);
+    let h = point(&l, 1, at(f, 0, 0), Pointer::Start(Granularity::Word));
+    assert_eq!(copied(&l, h), "alpha");
+    let f = l.shot();
+    l.before(vec![None, change(3), None, change(2)]);
+    assert!(matches!(
+        run(pointer(
+            &l,
+            2,
+            at(f, 0, 7),
+            Pointer::Drag { id: h.id },
+            CAPS,
+            none()
+        )),
+        Ok(VtPress::Rejected {
+            reason: Reject::Changed
+        })
+    ));
+    assert_eq!(copied(&l, h), "alpha");
+}
+
+#[test]
+fn logical_line_is_not_limited_to_the_recognition_window() {
+    let long = "word".repeat(300);
+    let l = Local::new(4, 4, long.as_bytes());
+    let frame = l.shot();
+    let h = point(&l, 1, at(frame, 1, 2), Pointer::Start(Granularity::Line));
+    assert_eq!(copied(&l, h), long);
+    let all = selected(run(select_all(&l, 1, 2))).0;
+    assert_eq!(copied(&l, all), long);
+    let word = point(&l, 3, at(frame, 1, 2), Pointer::Start(Granularity::Word));
+    assert_eq!(copied(&l, word), long);
+    let all = selected(run(select_all(&l, 1, 4))).0;
+    l.feed(b"\x1b[?1049h\x1b[Hnew");
+    assert!(matches!(
+        run(text(&l, 1, all.id, all.revision)),
+        Ok(VtCopy::Rejected { .. })
+    ));
+    assert!(matches!(
+        run(select_all(&l, 1, 5)),
+        Ok(VtPress::Rejected {
+            reason: Reject::Gone
+        })
+    ));
+    l.shot();
+    let alt = selected(run(select_all(&l, 1, 6))).0;
+    assert_eq!(copied(&l, alt), "new\n\n\n");
+}

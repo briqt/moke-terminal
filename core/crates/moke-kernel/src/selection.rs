@@ -8,11 +8,13 @@ mod recognize;
 use moke_text::{DirectoryEvidence, PaneLines};
 use moke_text::{GridSpan, SelectionCaps, SelectionStamp, TextAction, TextEntity, TextHit};
 use moke_vt::Error as VtError;
+use moke_vt::engine::PointerStep;
 use moke_vt::engine::{Basis, FrameCell, Kind, Outcome, Probe, Reject};
 pub use moke_vt::engine::{
     Basis as VtBasis, GridAnchor as VtGridAnchor, Held as VtHeld, Kind as VtSelectionKind,
     Reject as VtReject,
 };
+pub use moke_vt::engine::{Granularity, Pointer};
 use moke_vt::{Span, Terminal};
 use recognize::Context;
 use std::hash::{BuildHasher, Hasher, RandomState};
@@ -293,16 +295,36 @@ pub async fn press<A: Access>(
     evidence: VtEvidence,
 ) -> Result<VtPress, VtError> {
     let (binding, at) = cell(at)?;
-    let mut probe = match access
+    let probe = match access
         .with(move |t| t.probe_cell(binding, serial, at))
         .await??
     {
         Outcome::Done(p) => p,
         Outcome::Rejected(r) => return Ok(VtPress::Rejected { reason: r }),
     };
+    classify_press(access, at, probe, Press::Touch { hold }, caps, evidence).await
+}
+
+enum Press {
+    Touch { hold: bool },
+    Word,
+}
+
+async fn classify_press<A: Access>(
+    access: &A,
+    at: FrameCell,
+    mut probe: Probe,
+    mode: Press,
+    caps: SelectionCaps,
+    evidence: VtEvidence,
+) -> Result<VtPress, VtError> {
     let mut resampled = false;
     loop {
-        let Some(plan) = plan(&probe, hold, caps, evidence.clone())? else {
+        let plan = match mode {
+            Press::Touch { hold } => plan(&probe, hold, caps, evidence.clone())?,
+            Press::Word => Some(word_plan(&probe, caps, evidence.clone())?),
+        };
+        let Some(plan) = plan else {
             return Ok(VtPress::Missed);
         };
         let Plan {
@@ -319,6 +341,7 @@ pub async fn press<A: Access>(
             })
             .await?;
         match result? {
+            Outcome::Done(h) if h.kind == Kind::Range => return Ok(range(h)),
             Outcome::Done(h) => {
                 return Ok(VtPress::Selected { held: h, link, hit });
             }
@@ -434,6 +457,79 @@ pub async fn act<A: Access>(
 /// The cursor row with its basis, or `None` if it cannot be sampled.
 pub async fn grid_anchor<A: Access>(access: &A) -> Option<VtGridAnchor> {
     access.with(|t| t.cursor_anchor().ok()).await.ok().flatten()
+}
+
+/// Start with a character, word or logical line. Drag and shift-click
+/// carry the selection id, never an anchor coordinate or a new unit.
+pub async fn pointer<A: Access>(
+    access: &A,
+    serial: u64,
+    at: VtFrameCell,
+    action: Pointer,
+    caps: SelectionCaps,
+    evidence: VtEvidence,
+) -> Result<VtPress, VtError> {
+    let (binding, at) = cell(at)?;
+    let word = match access
+        .with(move |t| t.pointer(binding, serial, at, action))
+        .await??
+    {
+        Outcome::Done(PointerStep::Classify(word)) => word,
+        Outcome::Done(PointerStep::Held(held)) => return Ok(range(held)),
+        Outcome::Rejected(reason) => return Ok(VtPress::Rejected { reason }),
+    };
+    classify_press(access, at, *word, Press::Word, caps, evidence).await
+}
+
+fn range(held: VtHeld) -> VtPress {
+    VtPress::Selected {
+        held,
+        link: VtLink::None,
+        hit: None,
+    }
+}
+
+/// Select the full active buffer. Copying it with [text] returns
+/// `VtError::Limit` if the result exceeds 8 MiB. The host should
+/// tell the user when the selection is too large to copy.
+pub async fn select_all<A: Access>(
+    access: &A,
+    binding: i64,
+    serial: u64,
+) -> Result<VtPress, VtError> {
+    Ok(
+        match access
+            .with(move |t| t.select_all(binding, serial))
+            .await??
+        {
+            Outcome::Done(held) => range(held),
+            Outcome::Rejected(reason) => VtPress::Rejected { reason },
+        },
+    )
+}
+
+fn word_plan(probe: &Probe, caps: SelectionCaps, evidence: VtEvidence) -> Result<Plan, VtError> {
+    let mut plan = plan(probe, true, caps, evidence)?.ok_or(VtError::Native)?;
+    // Keep explicit links (including unavailable targets), paths and
+    // addresses exactly as recognized, with the original copy policy.
+    if !matches!(plan.link, VtLink::None)
+        || plan
+            .hit
+            .as_ref()
+            .is_some_and(|h| h.entity != TextEntity::Text)
+    {
+        return Ok(plan);
+    }
+    plan.kind = Kind::Range;
+    plan.mark = 0;
+    plan.hit = None;
+    let p = probe.point;
+    plan.spans = vec![Span {
+        row: p.row,
+        start: p.col,
+        end: p.col + 1,
+    }];
+    Ok(plan)
 }
 
 #[cfg(test)]

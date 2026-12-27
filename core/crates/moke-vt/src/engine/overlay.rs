@@ -1,6 +1,6 @@
 // Copyright (C) 2026 briqt
 // SPDX-License-Identifier: GPL-3.0-or-later
-use super::anchor::{Anchor, Proof};
+use super::anchor::Anchor;
 use super::*;
 use crate::{Point, Span, Width, text::Scan};
 
@@ -47,8 +47,8 @@ pub(super) struct Overlays {
     entity: bool,
     /// Present only for selections made through drawn-frame gestures.
     pub(super) anchor: Option<Anchor>,
-    /// One per selected span, for anchored selections.
-    pub(super) proofs: Vec<Proof>,
+    /// One digest for each span returned by `pending_spans`.
+    pub(super) proofs: Vec<u64>,
     query_id: i64,
     query: String,
     pub(super) refresh_needed: bool,
@@ -67,12 +67,18 @@ impl Overlays {
         self.anchor = None;
         self.proofs.clear();
     }
-    pub(super) fn install(&mut self, spans: Vec<Span>, proofs: Vec<Proof>, anchor: Anchor) {
+    pub(super) fn install(&mut self, spans: Vec<Span>, proofs: Vec<u64>, anchor: Anchor) {
         self.tap = anchor.kind == super::Kind::Tap;
         self.entity = anchor.kind != super::Kind::Range;
         self.selected = spans;
         self.proofs = proofs;
         self.anchor = Some(anchor);
+    }
+    /// The suffix that was on the active screen at the last check.
+    /// Keep it aligned across scrolls until the newly historical rows
+    /// have been verified once more.
+    pub(super) fn pending_spans(&self) -> &[Span] {
+        &self.selected[self.selected.len() - self.proofs.len()..]
     }
     pub(super) fn ends(&self) -> Option<(Point, Point)> {
         let a = self.selected.first()?;
@@ -122,6 +128,10 @@ impl Overlays {
             }
             if let Some(anchor) = &mut self.anchor {
                 anchor.touch.row -= delta as i32;
+                if let Some(fixed) = &mut anchor.fixed {
+                    fixed.anchor.0.row -= delta as i32;
+                    fixed.anchor.1.row -= delta as i32;
+                }
             }
         }
     }

@@ -11,6 +11,9 @@ use std::collections::{HashMap, VecDeque};
 use std::hash::{BuildHasher, Hasher, RandomState};
 use std::sync::LazyLock;
 
+mod pointer;
+pub use pointer::{Granularity, Pointer, PointerStep};
+
 /// Confirmed frames whose identity remains resolvable.
 const SHOWN: usize = 4;
 /// Frames with more rows are never registered.
@@ -110,6 +113,7 @@ pub struct Probe {
     layout_epoch: i64,
     serial: u64,
     digests: Vec<u64>,
+    pointer: Option<(FrameCell, Pointer)>,
     grid: (u16, u16),
 }
 impl Probe {
@@ -280,18 +284,12 @@ pub(super) struct Anchor {
     pub kind: Kind,
     /// The touched cell of a hit, or the first cell of a range.
     pub touch: Point,
+    pub fixed: Option<pointer::Fixed>,
     pub mark: u64,
     /// Rows the press window kept above and below the touch where it was cut
     /// at an unproven row. Recognizing the hit again stays within them.
     pub above: Option<u32>,
     pub below: Option<u32>,
-}
-/// Per selected span: its content digest and whether it was verified while
-/// already in history, after which it can no longer change.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) struct Proof {
-    pub digest: u64,
-    pub settled: bool,
 }
 
 /// Selection state owned by the engine, beside the overlay coordinates.
@@ -574,6 +572,7 @@ impl Terminal {
             layout_epoch: f.layout_epoch,
             serial,
             digests,
+            pointer: None,
             grid: (self.size.cols, self.size.rows),
         }))
     }
@@ -609,17 +608,14 @@ impl Terminal {
             return Ok(Outcome::Rejected(Reject::Superseded));
         }
         self.frames.selections.resampled = Some(probe.serial);
-        self.sample(probe.binding, probe.serial, at)
+        let mut result = self.sample(probe.binding, probe.serial, at)?;
+        if let Outcome::Done(next) = &mut result {
+            next.pointer = probe.pointer;
+        }
+        Ok(result)
     }
 
-    /// Install the classified spans of a probe if nothing intervened.
-    pub fn commit_selection(
-        &mut self,
-        probe: &Probe,
-        spans: Vec<Span>,
-        kind: Kind,
-        mark: u64,
-    ) -> Result<Outcome<Held>> {
+    fn place(&self, probe: &Probe, spans: Vec<Span>) -> Result<Outcome<(Vec<Span>, i32)>> {
         use Outcome::Rejected;
         self.engine()?;
         let f = &self.frames;
@@ -690,6 +686,45 @@ impl Terminal {
             last = Some((row, end));
             placed.push(Span { row, start, end });
         }
+        Ok(Outcome::Done((placed, delta)))
+    }
+
+    /// Install the classified spans of a probe if nothing intervened.
+    pub fn commit_selection(
+        &mut self,
+        probe: &Probe,
+        spans: Vec<Span>,
+        kind: Kind,
+        mark: u64,
+    ) -> Result<Outcome<Held>> {
+        let (placed, delta) = match self.place(probe, spans)? {
+            Outcome::Done(v) => v,
+            Outcome::Rejected(r) => return Ok(Outcome::Rejected(r)),
+        };
+        let fixed = if let Some((at, action)) = probe.pointer {
+            let first = placed[0];
+            let last = placed[placed.len() - 1];
+            let start = Point {
+                row: first.row,
+                col: first.start,
+            };
+            let end = Point {
+                row: last.row,
+                col: last.end - 1,
+            };
+            if kind == Kind::Range {
+                return self.apply_word(action, at, start, end);
+            }
+            if !matches!(action, Pointer::Start(_)) {
+                return self.apply_unit(action, at, start, end);
+            }
+            Some(pointer::Fixed {
+                anchor: (start, end),
+                unit: Granularity::Word,
+            })
+        } else {
+            None
+        };
         let proofs = self.prove_spans(&placed)?;
         let hit = kind != Kind::Range;
         let last = probe.window.first + probe.digests.len() as i32 - 1;
@@ -713,6 +748,7 @@ impl Terminal {
             revision: 1,
             kind,
             touch,
+            fixed,
             mark: if hit { mark } else { 0 },
             above,
             below,
@@ -734,21 +770,33 @@ impl Terminal {
         }
     }
 
-    fn prove_spans(&self, spans: &[Span]) -> Result<Vec<Proof>> {
+    /// Within a history generation, rows already in history are
+    /// immutable. Only the active suffix needs content digests.
+    fn prove_spans(&self, spans: &[Span]) -> Result<Vec<u64>> {
+        let live = &spans[spans.partition_point(|s| s.row < 0)..];
+        let old = &self.frames.overlays;
+        let mut checked = old.pending_spans().iter().zip(&old.proofs).peekable();
         let mut cached: Option<(i32, Row)> = None;
-        spans
-            .iter()
-            .map(|&span| {
-                if cached.as_ref().is_none_or(|(y, _)| *y != span.row) {
-                    cached = Some((span.row, self.text_row(self.screen.0, span.row)?));
-                }
-                let row = &cached.as_ref().expect("cached row").1;
-                Ok(Proof {
-                    digest: span_digest(row, span),
-                    settled: span.row < 0,
-                })
-            })
-            .collect()
+        let mut proofs = Vec::with_capacity(live.len());
+        for &span in live {
+            // Extensions recheck the previous selection before getting
+            // here, so identical spans can keep their current proofs.
+            while checked
+                .peek()
+                .is_some_and(|(s, _)| (s.row, s.start) < (span.row, span.start))
+            {
+                checked.next();
+            }
+            if let Some((_, &digest)) = checked.next_if(|(s, _)| **s == span) {
+                proofs.push(digest);
+                continue;
+            }
+            if cached.as_ref().is_none_or(|(y, _)| *y != span.row) {
+                cached = Some((span.row, self.text_row(self.screen.0, span.row)?));
+            }
+            proofs.push(span_digest(&cached.as_ref().expect("cached row").1, span));
+        }
+        Ok(proofs)
     }
 
     /// Verify unsettled spans once the text changed. A failure
@@ -761,17 +809,15 @@ impl Terminal {
         let verified = (|| -> Result<bool> {
             let history = self.history()? as i32;
             let mut cached: Option<(i32, Row)> = None;
-            for (span, proof) in f.overlays.selected.iter().zip(&f.overlays.proofs) {
-                if proof.settled {
-                    continue;
-                }
+            let o = &f.overlays;
+            for (span, &digest) in o.pending_spans().iter().zip(&o.proofs) {
                 if span.row < -history {
                     return Ok(false);
                 }
                 if cached.as_ref().is_none_or(|(y, _)| *y != span.row) {
                     cached = Some((span.row, self.text_row(self.screen.0, span.row)?));
                 }
-                if span_digest(&cached.as_ref().expect("cached row").1, *span) != proof.digest {
+                if span_digest(&cached.as_ref().expect("cached row").1, *span) != digest {
                     return Ok(false);
                 }
             }
@@ -780,9 +826,9 @@ impl Terminal {
         .unwrap_or(false);
         let f = &mut self.frames;
         if verified {
-            for (span, proof) in f.overlays.selected.iter().zip(&mut f.overlays.proofs) {
-                proof.settled |= span.row < 0;
-            }
+            let o = &mut f.overlays;
+            let settled = o.pending_spans().partition_point(|s| s.row < 0);
+            o.proofs.drain(..settled);
             f.selections.checked = f.text_version;
         } else {
             f.drop_selection();
@@ -834,23 +880,43 @@ impl Terminal {
             return Ok(Rejected(Reject::Bounds));
         }
         let spans = self.range(a, b)?;
+        if !self.proven_gains(&relation, &spans)? {
+            return Ok(Rejected(Reject::Changed));
+        }
+        self.update_range(spans, None)
+    }
+
+    fn proven_gains(&self, relation: &Relation<'_>, spans: &[Span]) -> Result<bool> {
+        let old = &self.frames.overlays.selected;
+        // Both lists are ordered by row: walk the old spans once.
+        let mut next = 0;
+        for span in spans {
+            while old.get(next).is_some_and(|o| o.row < span.row) {
+                next += 1;
+            }
+            if old.get(next) == Some(span) {
+                continue;
+            }
+            let same = old[next..].iter().take_while(|o| o.row == span.row);
+            if gains(same.map(|o| (o.start, o.end)), span.start, span.end)
+                && !self.proven(relation, span.row, None)?
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    fn update_range(
+        &mut self,
+        spans: Vec<Span>,
+        fixed: Option<pointer::Fixed>,
+    ) -> Result<Outcome<Held>> {
+        let f = &self.frames;
         let old = &f.overlays.selected;
         let anchor = f.overlays.anchor.expect("checked above");
         if spans == *old && anchor.kind == Kind::Range {
             return Ok(Outcome::Done(self.held()));
-        }
-        // Both lists are ordered by row: walk the old spans once.
-        let mut next = 0;
-        for span in &spans {
-            while old.get(next).is_some_and(|o| o.row < span.row) {
-                next += 1;
-            }
-            let same = old[next..].iter().take_while(|o| o.row == span.row);
-            if gains(same.map(|o| (o.start, o.end)), span.start, span.end)
-                && !self.proven(&relation, span.row, None)?
-            {
-                return Ok(Rejected(Reject::Changed));
-            }
         }
         let proofs = self.prove_spans(&spans)?;
         let f = &mut self.frames;
@@ -858,7 +924,11 @@ impl Terminal {
         let anchor = Anchor {
             revision: anchor.revision + 1,
             kind: Kind::Range,
-            touch: a,
+            touch: Point {
+                row: spans[0].row,
+                col: spans[0].start,
+            },
+            fixed,
             mark: 0,
             above: None,
             below: None,
