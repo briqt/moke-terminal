@@ -34,7 +34,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.plus
-import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -63,7 +62,6 @@ internal class Mover(private val app: MokeApplication, scope: CoroutineScope) {
     }
 
     private val delivery = Delivery(app.dataDir, CredentialCrypto::encrypt)
-    private val one = Mutex()
     private val _state = MutableStateFlow<State>(State.Idle)
     val state: StateFlow<State> = _state.asStateFlow()
 
@@ -155,13 +153,14 @@ internal class Mover(private val app: MokeApplication, scope: CoroutineScope) {
      */
     fun take(replace: Boolean) {
         pendingRetry.set(false)
+        val previous = _state.value
+        if (previous == State.Taking || previous == State.Arrived) return
         scope.launch {
-            if (!one.tryLock()) return@launch
+            // Taking also guards the move, so publishing the result lets a retry start immediately.
+            if (!_state.compareAndSet(previous, State.Taking)) return@launch
+            var result: State = State.Failed(Failure.UNREADABLE)
             try {
-                // It waits for the next process, which someone has asked for already.
-                if (_state.value == State.Arrived) return@launch
-                _state.value = State.Taking
-                _state.value = when {
+                result = when {
                     !app.changes.seal(app.kernelStores::settled) -> State.Failed(Failure.CHANGING)
                     working() || !replace && !empty() -> State.Idle
                     else -> attempt()
@@ -170,10 +169,9 @@ internal class Mover(private val app: MokeApplication, scope: CoroutineScope) {
                 // From then on there is only the next process.
                 if (delivery.waiting) _state.value = State.Arrived
                 else {
-                    if (_state.value == State.Taking) _state.value = State.Failed(Failure.UNREADABLE)
                     app.changes.reopen()
+                    _state.value = result
                 }
-                one.unlock()
             }
         }
     }

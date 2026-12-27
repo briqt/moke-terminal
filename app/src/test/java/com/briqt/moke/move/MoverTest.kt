@@ -38,6 +38,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 import org.junit.After
 import org.junit.Before
@@ -195,6 +196,33 @@ class MoverTest {
         assertEquals(Mover.State.Failed(Mover.Failure.UNREACHABLE), run.take())
         other.noPipe = false
         assertEquals(Mover.State.Arrived, run.take())
+    }
+
+    @Test(timeout = 30_000) fun aRetryAsSoonAsFailureIsReportedTakesTheParcel(): Unit = runBlocking {
+        app.maintenance?.join()
+        val other = OtherApp("first").apply { deny = true }
+        val moves = SupervisorJob()
+        val mover = Mover(app, CoroutineScope(moves))
+        try {
+            val retry = launch(Dispatchers.Unconfined, UNDISPATCHED) {
+                mover.state.first { it is Mover.State.Failed }
+                val open = app.changes.open
+                val first = moves.children.single()
+                other.deny = false
+                mover.take(replace = true)
+                // Keep the first call inside the failure notification until the retry finishes.
+                runBlocking {
+                    withTimeout(10_000) { moves.children.filter { it !== first }.forEach { it.join() } }
+                }
+                assertEquals(Mover.State.Arrived, mover.state.value)
+                assertTrue(open)
+            }
+            mover.take(replace = true)
+            withTimeout(15_000) { retry.join() }
+            assertEquals(1, other.read)
+        } finally {
+            moves.cancelAndJoin()
+        }
     }
 
     @Test(timeout = 30_000)
