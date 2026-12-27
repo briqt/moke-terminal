@@ -42,6 +42,8 @@
     <string name="move_done_uninstall_hint">データに問題がないことを確認したら、旧版アプリをアンインストールできます。システムの確認画面には新版と同じ名前が表示されますが、ここから操作すれば新版に影響はありません。</string>
     <string name="move_partial_title">一部のデータを移行できませんでした</string>
     <string name="move_partial_body">旧版アプリから次のデータを読み込めませんでした：%1$s。旧版アプリのデータは変更されていません。</string>
+    <string name="move_some_fonts">一部のフォント</string>
+    <string name="move_missing_fonts">移行されなかったインポート済みフォント：%1$s。</string>
     <string name="move_partial_logins">新版アプリで再ログインが必要なネットワーク：%1$s。</string>
     <string name="move_cat_tailscale_login">内蔵 Tailscale のログイン状態</string>
     <string name="move_failed_title">データを移行できませんでした</string>

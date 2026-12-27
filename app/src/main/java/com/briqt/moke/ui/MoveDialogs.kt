@@ -563,7 +563,9 @@ internal fun MoveResultDialog(
         else -> null
     }
     val unreadableText = if (partial) {
-        val names = Part.entries.filter { it in moved.unreadable }.map { stringResource(partLabelRes(it)) }
+        val names = Part.entries.filter { it in moved.unreadable }.map {
+            stringResource(if (it == Part.FONTS && moved.fonts > 0) R.string.move_some_fonts else partLabelRes(it))
+        }
         stringResource(R.string.move_partial_body, names.joinToString(separator))
     } else {
         null
@@ -580,6 +582,9 @@ internal fun MoveResultDialog(
             ) {
                 summaryText?.let { Text(it) }
                 unreadableText?.let { Text(it) }
+                if (moved.missingFonts.isNotEmpty()) {
+                    Text(stringResource(R.string.move_missing_fonts, moved.missingFonts.joinToString(separator)))
+                }
                 if (relogin.isNotEmpty()) Text(stringResource(R.string.move_partial_logins, relogin.joinToString(separator)))
                 if (missingPermissions.any) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

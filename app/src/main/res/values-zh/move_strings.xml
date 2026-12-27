@@ -42,6 +42,8 @@
     <string name="move_done_uninstall_hint">确认数据无误后，可卸载旧版应用。系统确认框中名称与新版相同，从此处操作不会影响新版。</string>
     <string name="move_partial_title">部分数据未迁入</string>
     <string name="move_partial_body">无法从旧版应用读取以下数据：%1$s。旧版应用中的数据未被改动。</string>
+    <string name="move_some_fonts">部分字体</string>
+    <string name="move_missing_fonts">未迁入的自定义字体：%1$s。</string>
     <string name="move_partial_logins">需在新版应用中重新登录的网络：%1$s。</string>
     <string name="move_cat_tailscale_login">内置 Tailscale 登录状态</string>
     <string name="move_failed_title">数据未迁入</string>

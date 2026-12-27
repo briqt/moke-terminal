@@ -176,8 +176,9 @@ class MoveDialogsTest {
             hosts = 2,
             keys = 0,
             networks = 0,
-            fonts = 0,
-            unreadable = setOf(Part.KEYS, Part.TAILNETS),
+            fonts = 2,
+            missingFonts = listOf("Two"),
+            unreadable = setOf(Part.KEYS, Part.FONTS, Part.TAILNETS),
             allowed = emptySet(),
             id = "one",
         )
@@ -198,6 +199,8 @@ class MoveDialogsTest {
             val texts = all.mapNotNull { it.text() }
             assertTrue(texts.any { it == app.getString(R.string.move_partial_title) })
             assertTrue(texts.any { app.getString(R.string.sync_cat_keys) in it && app.getString(R.string.move_cat_tailscale_login) in it })
+            assertTrue(texts.any { app.getString(R.string.move_some_fonts) in it })
+            assertTrue(app.getString(R.string.move_missing_fonts, "Two") in texts)
             assertTrue(texts.any { it.startsWith("Log in again") && "office" in it && "home" in it })
             assertFalse(texts.any { it == app.getString(R.string.move_done_uninstall_hint) })
             assertFalse(texts.any { it == app.getString(R.string.move_action_uninstall_old) })

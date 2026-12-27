@@ -42,6 +42,8 @@
     <string name="move_done_uninstall_hint">確認資料無誤後，可解除安裝舊版應用程式。系統確認視窗中的名稱與新版相同，從此處操作不會影響新版。</string>
     <string name="move_partial_title">部分資料未遷入</string>
     <string name="move_partial_body">無法從舊版應用程式讀取以下資料：%1$s。舊版應用程式中的資料未被更動。</string>
+    <string name="move_some_fonts">部分字型</string>
+    <string name="move_missing_fonts">未遷入的自訂字型：%1$s。</string>
     <string name="move_partial_logins">需在新版應用程式中重新登入的網路：%1$s。</string>
     <string name="move_cat_tailscale_login">內建 Tailscale 登入狀態</string>
     <string name="move_failed_title">資料未遷入</string>

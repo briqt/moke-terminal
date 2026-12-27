@@ -42,6 +42,8 @@
     <string name="move_done_uninstall_hint">Setelah semuanya tampak benar, Anda dapat menghapus aplikasi lama. Konfirmasi sistem menampilkan nama yang sama dengan aplikasi ini; menghapus dari sini tidak memengaruhi aplikasi ini.</string>
     <string name="move_partial_title">Sebagian data tidak dipindahkan</string>
     <string name="move_partial_body">Tidak dapat membaca data berikut dari aplikasi lama: %1$s. Data di aplikasi lama tidak diubah.</string>
+    <string name="move_some_fonts">Sebagian font</string>
+    <string name="move_missing_fonts">Font impor yang tidak dipindahkan: %1$s.</string>
     <string name="move_partial_logins">Masuk lagi ke jaringan ini di aplikasi baru: %1$s.</string>
     <string name="move_cat_tailscale_login">Login Tailscale bawaan</string>
     <string name="move_failed_title">Data tidak dipindahkan</string>

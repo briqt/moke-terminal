@@ -38,6 +38,22 @@ internal fun MutablePreferences.settingsOfThisInstallation() {
 /** 用户上传的本地字体记录（文件存于 filesDir/fonts/<id>.ttf）。 */
 data class UserFont(val id: String, val name: String)
 
+private val userFontsKey = stringPreferencesKey("user_fonts")
+
+internal fun Preferences.importedFonts(): List<UserFont> = runCatching {
+    val arr = JSONArray(this[userFontsKey] ?: return emptyList())
+    List(arr.length()) { i ->
+        val o = arr.getJSONObject(i)
+        UserFont(o.getString("id"), o.getString("name"))
+    }
+}.getOrDefault(emptyList())
+
+internal fun MutablePreferences.setImportedFonts(list: List<UserFont>) {
+    val arr = JSONArray()
+    list.forEach { arr.put(JSONObject().put("id", it.id).put("name", it.name)) }
+    this[userFontsKey] = arr.toString()
+}
+
 /** 应用设置持久化：配色方案 + 终端主字体/回退字体。 */
 class SettingsStore internal constructor(
     private val fontsRoot: File,
@@ -66,7 +82,6 @@ class SettingsStore internal constructor(
     private val sessionSortByKey = stringPreferencesKey("session_sort_by")
     private val lineSpacingKey = floatPreferencesKey("line_spacing_mul")
     private val letterSpacingKey = floatPreferencesKey("letter_spacing_mul")
-    private val userFontsKey = stringPreferencesKey("user_fonts")
     private val extraKeysVisibleKey = booleanPreferencesKey("extra_keys_visible")
     // 底部两排可换的 6+6 格，见 ExtraKeyLayout。空 = 默认。
     private val extraKeysLayoutKey = stringPreferencesKey("extra_keys_layout")
@@ -581,38 +596,21 @@ class SettingsStore internal constructor(
 
     /** 用户上传字体清单。 */
     val userFonts: Flow<List<UserFont>> = safeData.map { prefs ->
-        parseUserFonts(prefs[userFontsKey])
+        prefs.importedFonts()
     }
 
     suspend fun addUserFont(font: UserFont) {
         preferencesStore.edit { prefs ->
-            val list = parseUserFonts(prefs[userFontsKey]).toMutableList()
+            val list = prefs.importedFonts().toMutableList()
             if (list.none { it.id == font.id }) list.add(font)
-            prefs[userFontsKey] = encodeUserFonts(list)
+            prefs.setImportedFonts(list)
         }
     }
 
     suspend fun removeUserFont(id: String) {
         preferencesStore.edit { prefs ->
-            prefs[userFontsKey] = encodeUserFonts(parseUserFonts(prefs[userFontsKey]).filterNot { it.id == id })
+            prefs.setImportedFonts(prefs.importedFonts().filterNot { it.id == id })
         }
-    }
-
-    private fun parseUserFonts(s: String?): List<UserFont> {
-        if (s.isNullOrBlank()) return emptyList()
-        return runCatching {
-            val arr = JSONArray(s)
-            (0 until arr.length()).map { i ->
-                val o = arr.getJSONObject(i)
-                UserFont(o.getString("id"), o.getString("name"))
-            }
-        }.getOrDefault(emptyList())
-    }
-
-    private fun encodeUserFonts(list: List<UserFont>): String {
-        val arr = JSONArray()
-        list.forEach { arr.put(JSONObject().put("id", it.id).put("name", it.name)) }
-        return arr.toString()
     }
 
     /** 字符串列表 JSON 解码（分组顺序 / 折叠集合用）。 */

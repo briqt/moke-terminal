@@ -44,6 +44,8 @@
     <string name="move_done_uninstall_hint">Sobald alles stimmt, kannst du die alte App deinstallieren. Die Systemabfrage zeigt denselben Namen wie diese App; die Deinstallation von hier aus betrifft diese App nicht.</string>
     <string name="move_partial_title">Einige Daten wurden nicht übernommen</string>
     <string name="move_partial_body">Folgende Daten konnten nicht aus der alten App gelesen werden: %1$s. Die Daten in der alten App wurden nicht verändert.</string>
+    <string name="move_some_fonts">Einige Schriftarten</string>
+    <string name="move_missing_fonts">Nicht übertragene importierte Schriftarten: %1$s.</string>
     <string name="move_partial_logins">Melde dich in der neuen App erneut an: %1$s.</string>
     <string name="move_cat_tailscale_login">Anmeldung für integriertes Tailscale</string>
     <string name="move_failed_title">Daten nicht übernommen</string>

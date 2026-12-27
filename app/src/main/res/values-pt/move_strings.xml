@@ -46,6 +46,8 @@
     <string name="move_done_uninstall_hint">Depois de conferir se está tudo certo, você pode desinstalar o app antigo. A confirmação do sistema mostra o mesmo nome deste app; desinstalar por aqui não o afeta.</string>
     <string name="move_partial_title">Alguns dados não foram movidos</string>
     <string name="move_partial_body">Não foi possível ler do app antigo: %1$s. Os dados no app antigo não foram alterados.</string>
+    <string name="move_some_fonts">Algumas fontes</string>
+    <string name="move_missing_fonts">Fontes importadas que não foram transferidas: %1$s.</string>
     <string name="move_partial_logins">Faça login novamente no novo app: %1$s.</string>
     <string name="move_cat_tailscale_login">Login do Tailscale integrado</string>
     <string name="move_failed_title">Os dados não foram movidos</string>

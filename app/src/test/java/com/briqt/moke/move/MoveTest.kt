@@ -238,15 +238,36 @@ class MoveTest {
         assertEquals(3, read.sessions)
     }
 
-    @Test fun aFontThatCannotBeReadLeavesTheFontsBehindAndNothingElse() {
+    @Test fun aFontThatCannotBeReadLeavesOnlyThatFontBehind() {
         fill()
-        old.file("files/fonts/user_2.ttf").writeText("font")
-        assertTrue(old.file("files/fonts/user_2.ttf").setReadable(false))
-        next.take(old.pack())
+        old.stores { all ->
+            all.getValue(Block.LAYOUT).edit {
+                it[stringPreferencesKey("user_fonts")] = """[{"id":"user_1","name":"One"},{"id":"user_2","name":"Two"},{"id":"user_4","name":"Four"}]"""
+            }
+        }
+        val bad = listOf("user_2", "user_4").map { id -> old.file("files/fonts/$id.ttf").apply { writeText(id) } }
+        old.file("files/fonts/user_3.ttf").writeText("three")
+        next.file("files/fonts/user_1.ttf").writeText("replace")
+        next.file("files/fonts/user_4.ttf").writeText("earlier")
+        next.file("files/fonts/mine.ttf").writeText("mine")
+        for (file in bad) assertTrue(file.setReadable(false))
+        val parcel = old.pack()
+        val sent = mutableListOf<String>()
+        val label = unpack(parcel.inputStream()) { name, _ -> if (name.startsWith("files/fonts/")) sent += name }
+        assertEquals(listOf("files/fonts/user_1.ttf", "files/fonts/user_3.ttf"), sent)
+        assertEquals(setOf(Part.FONTS), label.unreadable)
+        next.take(parcel)
         next.settle()
         val moved = Delivery(next.data).moved!!
         assertEquals(setOf(Part.FONTS), moved.unreadable)
-        assertEquals(0, moved.fonts)
+        assertEquals(2, moved.fonts)
+        assertEquals(listOf("Two"), moved.missingFonts)
+        for (name in sent) assertArrayEquals(old.file(name).readBytes(), next.file(name).readBytes())
+        assertFalse(next.file("files/fonts/user_2.ttf").exists())
+        assertEquals("mine", next.file("files/fonts/mine.ttf").readText())
+        // The one that an earlier transfer brought stays usable. The missing one leaves no entry behind.
+        assertEquals("earlier", next.file("files/fonts/user_4.ttf").readText())
+        assertEquals("""[{"id":"user_1","name":"One"},{"id":"user_4","name":"Four"}]""", next.settings()["user_fonts"])
         for ((block, document) in documents) assertEquals(document, next.document(block))
     }
 

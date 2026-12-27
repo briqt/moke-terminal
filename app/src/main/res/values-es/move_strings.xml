@@ -46,6 +46,8 @@
     <string name="move_done_uninstall_hint">Cuando compruebes que todo está bien, puedes desinstalar la app anterior. El aviso del sistema muestra el mismo nombre que esta app; desinstalar desde aquí no afecta a esta.</string>
     <string name="move_partial_title">Algunos datos no se movieron</string>
     <string name="move_partial_body">No se pudieron leer estos datos de la app anterior: %1$s. Los datos de la app anterior no se modificaron.</string>
+    <string name="move_some_fonts">Algunas fuentes</string>
+    <string name="move_missing_fonts">Fuentes importadas que no se transfirieron: %1$s.</string>
     <string name="move_partial_logins">Vuelve a iniciar sesión en la app nueva: %1$s.</string>
     <string name="move_cat_tailscale_login">Inicio de sesión de Tailscale integrado</string>
     <string name="move_failed_title">No se movieron los datos</string>

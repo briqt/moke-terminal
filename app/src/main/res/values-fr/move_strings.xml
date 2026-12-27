@@ -46,6 +46,8 @@
     <string name="move_done_uninstall_hint">Une fois tout vérifié, vous pouvez désinstaller l’ancienne app. La confirmation du système affiche le même nom que cette app ; la désinstallation depuis ici ne la touche pas.</string>
     <string name="move_partial_title">Certaines données n’ont pas été transférées</string>
     <string name="move_partial_body">Impossible de lire ces éléments depuis l’ancienne app : %1$s. Les données de l’ancienne app n’ont pas été modifiées.</string>
+    <string name="move_some_fonts">Certaines polices</string>
+    <string name="move_missing_fonts">Polices importées non transférées : %1$s.</string>
     <string name="move_partial_logins">Reconnectez-vous dans la nouvelle app : %1$s.</string>
     <string name="move_cat_tailscale_login">Connexion Tailscale intégrée</string>
     <string name="move_failed_title">Les données n’ont pas été transférées</string>

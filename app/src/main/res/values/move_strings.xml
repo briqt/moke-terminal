@@ -44,6 +44,8 @@
     <string name="move_done_uninstall_hint">Once everything looks right, you can uninstall the old app. The system\'s prompt shows the same name as this app; uninstalling from here doesn\'t affect this one.</string>
     <string name="move_partial_title">Some data wasn\'t moved</string>
     <string name="move_partial_body">Couldn\'t read the following from the old app: %1$s. Data in the old app wasn\'t changed.</string>
+    <string name="move_some_fonts">Some fonts</string>
+    <string name="move_missing_fonts">Imported fonts that did not transfer: %1$s.</string>
     <string name="move_partial_logins">Log in again in the new app: %1$s.</string>
     <string name="move_cat_tailscale_login">Built-in Tailscale login</string>
     <string name="move_failed_title">Data wasn\'t moved</string>

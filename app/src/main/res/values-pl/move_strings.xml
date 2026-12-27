@@ -48,6 +48,8 @@
     <string name="move_done_uninstall_hint">Gdy wszystko się zgadza, możesz odinstalować starą aplikację. W oknie systemowym widnieje ta sama nazwa co tej aplikacji; odinstalowanie stąd jej nie dotyczy.</string>
     <string name="move_partial_title">Części danych nie przeniesiono</string>
     <string name="move_partial_body">Nie udało się odczytać ze starej aplikacji: %1$s. Dane w starej aplikacji nie zostały zmienione.</string>
+    <string name="move_some_fonts">Niektóre czcionki</string>
+    <string name="move_missing_fonts">Nie przeniesiono następujących zaimportowanych czcionek: %1$s.</string>
     <string name="move_partial_logins">Zaloguj się ponownie w nowej aplikacji: %1$s.</string>
     <string name="move_cat_tailscale_login">Logowanie wbudowanego Tailscale</string>
     <string name="move_failed_title">Danych nie przeniesiono</string>
