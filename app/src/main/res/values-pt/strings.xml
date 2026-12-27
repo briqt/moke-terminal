@@ -43,11 +43,6 @@
     <string name="tmux_current">Atual</string>
     <string name="tmux_opened">Aberta</string>
     <string name="tmux_last_opened">Última aberta</string>
-    <plurals name="tmux_more">
-        <item quantity="one">Mais %1$d sessão remota</item>
-        <item quantity="many">Mais %1$d sessões remotas</item>
-        <item quantity="other">Mais %1$d sessões remotas</item>
-    </plurals>
     <string name="tmux_others_on">Outras sessões remotas em %1$s</string>
     <string name="tmux_no_others">Não há outras sessões remotas</string>
     <string name="tmux_offline">Sem conexão. Reconecte para ver</string>

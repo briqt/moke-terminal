@@ -45,12 +45,6 @@
     <string name="tmux_current">Текущая</string>
     <string name="tmux_opened">Открыта</string>
     <string name="tmux_last_opened">Последняя</string>
-    <plurals name="tmux_more">
-        <item quantity="one">Ещё %1$d удалённая сессия</item>
-        <item quantity="few">Ещё %1$d удалённые сессии</item>
-        <item quantity="many">Ещё %1$d удалённых сессий</item>
-        <item quantity="other">Ещё %1$d удалённой сессии</item>
-    </plurals>
     <string name="tmux_others_on">Другие удалённые сессии на %1$s</string>
     <string name="tmux_no_others">Других удалённых сессий нет</string>
     <string name="tmux_offline">Нет связи. Подключитесь снова</string>

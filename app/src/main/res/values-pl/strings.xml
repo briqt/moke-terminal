@@ -45,12 +45,6 @@
     <string name="tmux_current">Bieżąca</string>
     <string name="tmux_opened">Otwarta</string>
     <string name="tmux_last_opened">Ostatnio otwarta</string>
-    <plurals name="tmux_more">
-        <item quantity="one">Jeszcze %1$d zdalna sesja</item>
-        <item quantity="few">Jeszcze %1$d zdalne sesje</item>
-        <item quantity="many">Jeszcze %1$d zdalnych sesji</item>
-        <item quantity="other">Jeszcze %1$d zdalnej sesji</item>
-    </plurals>
     <string name="tmux_others_on">Inne sesje zdalne na %1$s</string>
     <string name="tmux_no_others">Brak innych sesji zdalnych</string>
     <string name="tmux_offline">Rozłączono. Połącz ponownie, aby zobaczyć</string>

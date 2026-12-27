@@ -68,7 +68,7 @@ class ReorderableGroupsTest {
 
     @Test
     @Config(qualifiers = "w412dp-h892dp")
-    fun headerlessGroupsOmitHeadersIgnoreCollapseAndForceHeaderWhenFooterPresent() {
+    fun headerlessGroupsIgnoreCollapseAndKeepAttachedContent() {
         val groups = listOf(
             ReorderGroup("h1", listOf("s1"), label = "host-1", showHeader = false),
             ReorderGroup("h2", listOf("s2"), label = "host-2", showHeader = false),
@@ -84,12 +84,7 @@ class ReorderableGroupsTest {
                 contentPadding = PaddingValues(0.dp),
                 modifier = Modifier.fillMaxSize(),
                 header = { group, _, _ ->
-                    Box(Modifier.fillMaxWidth().height(48.dp)) { Text("hdr:${group.label}") }
-                },
-                footer = { group ->
-                    if (group.key == "h3") {
-                        { Box(Modifier.fillMaxWidth().height(44.dp)) { Text("ftr:${group.label}") } }
-                    } else null
+                    Text("hdr:${group.label}", Modifier.fillMaxWidth().height(48.dp))
                 },
                 attached = { item ->
                     if (item == "s2") {
@@ -103,10 +98,9 @@ class ReorderableGroupsTest {
             val labels = nodes.map { it.label() }.filter { it.isNotEmpty() }
             assertTrue("h1 must not render header", "hdr:host-1" !in labels)
             assertTrue("h2 must not render header", "hdr:host-2" !in labels)
-            assertTrue("h3 has footer so its header must render", "hdr:host-3" in labels)
+            assertTrue("h3 must not render header", "hdr:host-3" !in labels)
             assertTrue("headerless h1 must remain visible even if its key is in collapsed", "row:s1" in labels)
             assertTrue("attached content must render below s2", "att:s2" in labels)
-            assertTrue("footer must render for h3", "ftr:host-3" in labels)
 
             val s2 = nodes.first { it.label() == "row:s2" }
             val att = nodes.first { it.label() == "att:s2" }
@@ -116,7 +110,7 @@ class ReorderableGroupsTest {
 
     @Test
     @Config(qualifiers = "w1024dp-h800dp")
-    fun twoColumnLayoutBreaksRowAfterHeaderedGroupAndSpansFooterFullWidth() {
+    fun contentAfterAllGroupsSpansBothColumns() {
         val groups = listOf(
             ReorderGroup("web", listOf("s1", "s2", "s3"), label = "web-01", showHeader = true),
             ReorderGroup("nas", listOf("s4"), label = "nas", showHeader = false),
@@ -131,12 +125,12 @@ class ReorderableGroupsTest {
                 contentPadding = PaddingValues(0.dp),
                 modifier = Modifier.fillMaxSize(),
                 header = { group, _, _ ->
-                    Box(Modifier.fillMaxWidth().height(48.dp)) { Text("hdr:${group.label}") }
+                    Text("hdr:${group.label}", Modifier.fillMaxWidth().height(48.dp))
                 },
-                footer = { group ->
-                    if (group.key == "web") {
-                        { Box(Modifier.fillMaxWidth().height(44.dp)) { Text("ftr:${group.label}") } }
-                    } else null
+                afterGroups = {
+                    item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
+                        Text("end", Modifier.fillMaxWidth().height(44.dp))
+                    }
                 },
             ) { item, _, _ ->
                 Box(Modifier.fillMaxWidth().height(64.dp)) { Text("row:$item") }
@@ -146,7 +140,7 @@ class ReorderableGroupsTest {
             val s1 = nodes.first { it.label() == "row:s1" }.boundsInRoot
             val s2 = nodes.first { it.label() == "row:s2" }.boundsInRoot
             val s3 = nodes.first { it.label() == "row:s3" }.boundsInRoot
-            val footer = nodes.first { it.label() == "ftr:web-01" }.boundsInRoot
+            val end = nodes.first { it.label() == "end" }.boundsInRoot
             val s4 = nodes.first { it.label() == "row:s4" }.boundsInRoot
             val s5 = nodes.first { it.label() == "row:s5" }.boundsInRoot
 
@@ -154,12 +148,12 @@ class ReorderableGroupsTest {
             assertEquals(s1.top, s2.top, 2f)
             assertTrue(s2.left > s1.left)
 
-            // Footer spans full width below s3.
-            assertTrue(footer.top >= s3.bottom)
-            assertEquals(header.width, footer.width, 20f)
+            assertTrue(end.top >= s5.bottom)
+            assertEquals(header.width, end.width, 1f)
+            assertTrue(end.right > s5.right)
 
             // Standalone headerless hosts sit below web-01 (never in col 1 beside s3) and pair cleanly side by side.
-            assertTrue("s4 must start below web-01 footer", s4.top > footer.bottom)
+            assertTrue("s4 must start below web-01", s4.top > s3.bottom)
             assertEquals("s4 and s5 sit side by side in two columns", s4.top, s5.top, 2f)
             assertTrue(s5.left > s4.left)
         }
@@ -167,7 +161,7 @@ class ReorderableGroupsTest {
 
     @Test
     @Config(qualifiers = "w1024dp-h800dp")
-    fun twoColumnLayoutBreaksRowAfterOddHeaderedGroupWithoutFooter() {
+    fun twoColumnLayoutBreaksRowAfterOddHeaderedGroup() {
         val groups = listOf(
             ReorderGroup("web", listOf("s1", "s2", "s3"), label = "web-01", showHeader = true),
             ReorderGroup("nas", listOf("s4"), label = "nas", showHeader = false),
@@ -181,7 +175,7 @@ class ReorderableGroupsTest {
                 contentPadding = PaddingValues(0.dp),
                 modifier = Modifier.fillMaxSize(),
                 header = { group, _, _ ->
-                    Box(Modifier.fillMaxWidth().height(48.dp)) { Text("hdr:${group.label}") }
+                    Text("hdr:${group.label}", Modifier.fillMaxWidth().height(48.dp))
                 },
             ) { item, _, _ ->
                 Box(Modifier.fillMaxWidth().height(64.dp)) { Text("row:$item") }
@@ -250,10 +244,10 @@ class ReorderableGroupsTest {
             ReorderGroup("h1", listOf("a", "b")), ReorderGroup("h2", listOf("c"), showHeader = false),
             ReorderGroup("h3", listOf("d"), showHeader = false), ReorderGroup("h4", listOf("e", "f")),
         )
-        // header a b footer | line c | header d footer | header e f
-        fun at(item: String, vararg collapsed: String) = groups.indexInGrid(item, { it }, collapsed.toSet(), headed = true) { it.key == "h1" || it.key == "h3" }
-        assertEquals(listOf(0, 1, 4, 6, 9, 10), "abcdef".map { at(it.toString()) })
-        assertEquals("a group that is closed has its header only", 6, at("e", "h1"))
+        // header a b | line c | line d | header e f
+        fun at(item: String, vararg collapsed: String) = groups.indexInGrid(item, { it }, collapsed.toSet(), headed = true)
+        assertEquals(listOf(0, 1, 3, 5, 7, 8), "abcdef".map { at(it.toString()) })
+        assertEquals("a group that is closed has its header only", 5, at("e", "h1"))
         assertEquals("and does not show what is in it", 0, at("a", "h1"))
         assertEquals(0, at("gone"))
     }

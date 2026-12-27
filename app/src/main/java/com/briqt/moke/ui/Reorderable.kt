@@ -60,8 +60,7 @@ private val TwoColumnGroupBreak = 12.dp
  *  - Long-press and drag a headerless single-item group to reorder it among groups, or release in place for [onItemHold].
  *  - Long-press and drag an item inside a headered or ungrouped list to reorder within its group ([onReorderItems]),
  *    or release in place for [onItemHold].
- *  - Optional [attached] content stays bound to its item and is not draggable; optional [footer] content spans full
- *    width at the end of its group, forces the group header to show, and does not participate in reordering.
+ *  - Optional [attached] content stays with its item. [afterGroups] scrolls with the list outside the groups.
  */
 @Composable
 fun <T> ReorderableGroups(
@@ -74,7 +73,6 @@ fun <T> ReorderableGroups(
     collapsed: Set<String> = emptySet(),
     onReorderGroups: (List<String>) -> Unit = {},
     header: (@Composable (group: ReorderGroup<T>, dragging: Boolean, handle: Modifier) -> Unit)? = null,
-    footer: ((ReorderGroup<T>) -> (@Composable () -> Unit)?)? = null,
     attached: ((T) -> (@Composable () -> Unit)?)? = null,
     /** The item that is in sight from the start. */
     startAt: String? = null,
@@ -82,7 +80,7 @@ fun <T> ReorderableGroups(
     itemContent: @Composable (item: T, dragging: Boolean, handle: Modifier) -> Unit,
 ) {
     val grid = rememberLazyGridState(remember {
-        if (startAt == null) 0 else groups.indexInGrid(startAt, itemKey, collapsed, headed = header != null) { footer?.invoke(it) != null }
+        if (startAt == null) 0 else groups.indexInGrid(startAt, itemKey, collapsed, headed = header != null)
     })
     var working by remember { mutableStateOf(groups) }
     var dragged by remember { mutableStateOf<String?>(null) }
@@ -92,14 +90,13 @@ fun <T> ReorderableGroups(
     val reorderItems by rememberUpdatedState(onReorderItems)
     val hold by rememberUpdatedState(onItemHold)
     val currentItemKey by rememberUpdatedState(itemKey)
-    val currentFooter by rememberUpdatedState(footer)
     val raised = LocalRaised.current
 
     // Sync external updates while idle so an active drag is never interrupted.
     LaunchedEffect(groups, dragged) { if (dragged == null) working = groups }
 
     fun groupHasHeader(group: ReorderGroup<T>): Boolean =
-        header != null && (group.showHeader || currentFooter?.invoke(group) != null)
+        header != null && group.showHeader
 
     fun groupAnchor(group: ReorderGroup<T>): String? =
         group.dragAnchor(currentItemKey, groupHasHeader(group))
@@ -160,8 +157,7 @@ fun <T> ReorderableGroups(
         contentPadding = contentPadding,
     ) {
         working.forEachIndexed { groupIndex, group ->
-            val groupFooter = footer?.invoke(group)
-            val showsHeader = header != null && (group.showHeader || groupFooter != null)
+            val showsHeader = header != null && group.showHeader
             val isCollapsed = showsHeader && group.key in collapsed
             if (!aside && raised && groupIndex > 0 && !showsHeader) {
                 item(key = breakKeyOf(group.key), span = { GridItemSpan(maxLineSpan) }) {
@@ -242,7 +238,7 @@ fun <T> ReorderableGroups(
                         else -> Modifier
                     }
                     val first = aside || index == 0
-                    val last = aside || (index == group.items.lastIndex && groupFooter == null)
+                    val last = aside || index == group.items.lastIndex
                     Box(outerGap.then(lifted(key))) {
                         if (itemAttached == null) {
                             SegmentSlot(first = first, last = last) {
@@ -261,24 +257,6 @@ fun <T> ReorderableGroups(
                                         itemAttached()
                                     }
                                 }
-                            }
-                        }
-                    }
-                }
-                if (groupFooter != null) {
-                    item(key = footerKeyOf(group.key), span = { GridItemSpan(maxLineSpan) }) {
-                        val boxMod = if (aside) {
-                            Modifier.padding(start = 4.dp, end = 4.dp, bottom = 8.dp)
-                                .fillMaxWidth()
-                                .clip(segmentShape(first = true, last = true))
-                        } else {
-                            Modifier.padding(top = SegmentGap)
-                                .fillMaxWidth()
-                                .clip(segmentShape(first = false, last = true))
-                        }
-                        Box(boxMod) {
-                            CompositionLocalProvider(LocalSegment provides MokeShapes.xs) {
-                                groupFooter()
                             }
                         }
                     }
@@ -320,18 +298,17 @@ internal fun <T> List<ReorderGroup<T>>.moveGroupByAnchor(
 
 /** Where [item] comes in the one column of a sheet, less one, so that it is seen that there is more before it. */
 internal fun <T> List<ReorderGroup<T>>.indexInGrid(
-    item: String, itemKey: (T) -> String, collapsed: Set<String>, headed: Boolean, hasFooter: (ReorderGroup<T>) -> Boolean,
+    item: String, itemKey: (T) -> String, collapsed: Set<String>, headed: Boolean,
 ): Int {
     var before = 0
     forEachIndexed { index, group ->
-        val foot = hasFooter(group)
-        val head = headed && (group.showHeader || foot)
+        val head = headed && group.showHeader
         // Its header, or the line that parts it from the group before.
         if (head || index > 0) before++
         if (!head || group.key !in collapsed) {
             val at = group.items.indexOfFirst { itemKey(it) == item }
             if (at >= 0) return (before + at - 1).coerceAtLeast(0)
-            before += group.items.size + if (foot) 1 else 0
+            before += group.items.size
         }
     }
     return 0
@@ -341,8 +318,6 @@ private fun <T> List<T>.moved(from: Int, to: Int): List<T> = toMutableList().app
 
 // Control-prefixed grid keys never collide with UUID item keys and remain Bundle-safe.
 private const val GROUP_HEADER_PREFIX = "\u0000moke-hdr\u0000"
-private const val GROUP_FOOTER_PREFIX = "\u0000moke-ftr\u0000"
 private const val GROUP_BREAK_PREFIX = "\u0000moke-brk\u0000"
 internal fun headerKeyOf(group: String): String = GROUP_HEADER_PREFIX + group
-private fun footerKeyOf(group: String): String = GROUP_FOOTER_PREFIX + group
 private fun breakKeyOf(group: String): String = GROUP_BREAK_PREFIX + group

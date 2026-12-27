@@ -41,10 +41,6 @@
     <string name="tmux_current">Geçerli</string>
     <string name="tmux_opened">Açık</string>
     <string name="tmux_last_opened">Son açılan</string>
-    <plurals name="tmux_more">
-        <item quantity="one">%1$d uzak oturum daha</item>
-        <item quantity="other">%1$d uzak oturum daha</item>
-    </plurals>
     <string name="tmux_others_on">%1$s üzerindeki diğer uzak oturumlar</string>
     <string name="tmux_no_others">Başka uzak oturum yok</string>
     <string name="tmux_offline">Bağlantı kesildi. Görmek için yeniden bağlanın</string>

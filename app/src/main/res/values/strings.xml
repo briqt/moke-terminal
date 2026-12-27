@@ -48,10 +48,6 @@
     <string name="tmux_current">Current</string>
     <string name="tmux_opened">Open</string>
     <string name="tmux_last_opened">Last opened</string>
-    <plurals name="tmux_more">
-        <item quantity="one">%1$d more remote session</item>
-        <item quantity="other">%1$d more remote sessions</item>
-    </plurals>
     <string name="tmux_others_on">Other remote sessions on %1$s</string>
     <string name="tmux_no_others">No other remote sessions</string>
     <string name="tmux_offline">Disconnected. Reconnect to view</string>

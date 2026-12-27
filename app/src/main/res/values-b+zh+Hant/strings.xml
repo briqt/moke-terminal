@@ -39,9 +39,6 @@
     <string name="tmux_current">目前</string>
     <string name="tmux_opened">已開啟</string>
     <string name="tmux_last_opened">上次開啟</string>
-    <plurals name="tmux_more">
-        <item quantity="other">另有 %1$d 個遠端工作階段</item>
-    </plurals>
     <string name="tmux_others_on">%1$s 上的其他遠端工作階段</string>
     <string name="tmux_no_others">沒有其他遠端工作階段</string>
     <string name="tmux_offline">未連線，重新連線後可查看</string>

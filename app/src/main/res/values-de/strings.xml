@@ -41,10 +41,6 @@
     <string name="tmux_current">Aktuell</string>
     <string name="tmux_opened">Geöffnet</string>
     <string name="tmux_last_opened">Zuletzt geöffnet</string>
-    <plurals name="tmux_more">
-        <item quantity="one">%1$d weitere entfernte Sitzung</item>
-        <item quantity="other">%1$d weitere entfernte Sitzungen</item>
-    </plurals>
     <string name="tmux_others_on">Weitere entfernte Sitzungen auf %1$s</string>
     <string name="tmux_no_others">Keine weiteren entfernten Sitzungen</string>
     <string name="tmux_offline">Getrennt. Zum Anzeigen neu verbinden</string>
