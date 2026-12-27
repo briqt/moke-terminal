@@ -1,0 +1,111 @@
+<Window
+    x:Class="MokeTerminal.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="Moke Terminal">
+    <Grid x:Name="Root">
+        <Grid.Resources>
+            <ResourceDictionary>
+                <ResourceDictionary.ThemeDictionaries>
+                    <ResourceDictionary x:Key="HighContrast">
+                        <SolidColorBrush x:Key="Chrome" Color="{ThemeResource SystemColorWindowColor}"/>
+                        <SolidColorBrush x:Key="Paper" Color="{ThemeResource SystemColorWindowColor}"/>
+                        <SolidColorBrush x:Key="Selected" Color="{ThemeResource SystemColorWindowColor}"/>
+                        <SolidColorBrush x:Key="Edge" Color="{ThemeResource SystemColorWindowTextColor}"/>
+                        <SolidColorBrush x:Key="Ink" Color="{ThemeResource SystemColorWindowTextColor}"/>
+                        <SolidColorBrush x:Key="Muted" Color="{ThemeResource SystemColorWindowTextColor}"/>
+                    </ResourceDictionary>
+                    <ResourceDictionary x:Key="Light">
+                        <SolidColorBrush x:Key="Chrome" Color="#DCF0F1F3"/>
+                        <SolidColorBrush x:Key="Paper" Color="#FCFCFC"/>
+                        <SolidColorBrush x:Key="Selected" Color="#10000000"/>
+                        <SolidColorBrush x:Key="Edge" Color="#24000000"/>
+                        <SolidColorBrush x:Key="Ink" Color="#19191A"/>
+                        <SolidColorBrush x:Key="Muted" Color="#535457"/>
+                    </ResourceDictionary>
+                    <ResourceDictionary x:Key="Default">
+                        <SolidColorBrush x:Key="Chrome" Color="#DC16171A"/>
+                        <SolidColorBrush x:Key="Paper" Color="#000000"/>
+                        <SolidColorBrush x:Key="Selected" Color="#19FFFFFF"/>
+                        <SolidColorBrush x:Key="Edge" Color="#24FFFFFF"/>
+                        <SolidColorBrush x:Key="Ink" Color="#EBEBEB"/>
+                        <SolidColorBrush x:Key="Muted" Color="#ACADB0"/>
+                    </ResourceDictionary>
+                </ResourceDictionary.ThemeDictionaries>
+            </ResourceDictionary>
+        </Grid.Resources>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition x:Name="SidebarWidth" Width="248"/>
+            <ColumnDefinition Width="*"/>
+        </Grid.ColumnDefinitions>
+        <Grid.RowDefinitions>
+            <RowDefinition x:Name="TitleHeight" Height="48"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <Border Grid.RowSpan="2" Grid.ColumnSpan="2" Background="{ThemeResource Chrome}" />
+        <Grid x:Name="TitleRow" Grid.ColumnSpan="2" Background="Transparent">
+            <Grid x:Name="Heading" Margin="262,0,0,0" ColumnSpacing="8"
+                  VerticalAlignment="Center" IsHitTestVisible="False">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="16"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <Viewbox Width="16" Height="16">
+                    <Canvas Width="20" Height="20">
+                        <Path Stroke="{ThemeResource Muted}" StrokeThickness="1.2" StrokeLineJoin="Round"
+                              Data="M5,3.5 H15 Q17,3.5 17,5.5 V14.5 Q17,16.5 15,16.5 H5 Q3,16.5 3,14.5 V5.5 Q3,3.5 5,3.5 M3,6.5 H17 M5.5,9 L8,11.5 L5.5,14 M10,14 H14" />
+                    </Canvas>
+                </Viewbox>
+                <TextBlock x:Name="SessionTitle" Grid.Column="1" FontSize="12"
+                           VerticalAlignment="Center" Foreground="{ThemeResource Ink}"
+                           TextTrimming="CharacterEllipsis"/>
+                <TextBlock x:Name="Location" Grid.Column="2" FontSize="12"
+                           VerticalAlignment="Center" Foreground="{ThemeResource Muted}"
+                           TextTrimming="CharacterEllipsis"/>
+            </Grid>
+        </Grid>
+
+        <StackPanel Grid.Row="1" Padding="0,6,0,0">
+            <Grid x:Name="Section" MinHeight="28" Padding="16,0">
+                <TextBlock x:Name="SessionsLabel" FontSize="12"
+                           VerticalAlignment="Center" Foreground="{ThemeResource Muted}"/>
+            </Grid>
+            <Grid x:Name="SelectedSession" MinHeight="44" Margin="4,0" CornerRadius="4"
+                  Background="{ThemeResource Selected}">
+                <Border Width="3" Height="16" CornerRadius="1.5"
+                        HorizontalAlignment="Left" Background="{ThemeResource Ink}"/>
+                <Canvas Width="20" Height="20" HorizontalAlignment="Left" Margin="10,0,0,0"
+                        VerticalAlignment="Center">
+                    <Path Stroke="{ThemeResource Muted}" StrokeThickness="1.1" StrokeLineJoin="Round"
+                          Data="M5,3.5 H15 Q17,3.5 17,5.5 V14.5 Q17,16.5 15,16.5 H5 Q3,16.5 3,14.5 V5.5 Q3,3.5 5,3.5 M3,6.5 H17 M5.5,9 L8,11.5 L5.5,14 M10,14 H14" />
+                </Canvas>
+                <StackPanel x:Name="SessionInfo" VerticalAlignment="Center" Margin="40,0,10,0">
+                    <TextBlock x:Name="SideTitle" FontSize="14" LineHeight="20"
+                               Foreground="{ThemeResource Ink}" TextTrimming="CharacterEllipsis"/>
+                    <TextBlock x:Name="SideLocation" FontSize="12" LineHeight="16"
+                               Foreground="{ThemeResource Muted}" TextTrimming="CharacterEllipsis"/>
+                </StackPanel>
+            </Grid>
+        </StackPanel>
+
+        <ContentControl x:Name="Terminal" Grid.Row="1" Grid.Column="1"
+            IsTabStop="True" UseSystemFocusVisuals="False"
+            HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+            HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
+            GotFocus="GotTerminal" LostFocus="LostTerminal" CharacterReceived="Character"
+            PointerPressed="Pressed" PointerReleased="Released" PointerMoved="Moved"
+            PointerWheelChanged="Wheel" PointerCaptureLost="LostPointer">
+            <Border Background="{ThemeResource Paper}" CornerRadius="8,0,0,0"
+                    BorderThickness="1,1,0,0" BorderBrush="{ThemeResource Edge}">
+                <SwapChainPanel x:Name="Panel" />
+            </Border>
+        </ContentControl>
+        <Border x:Name="Failure" Grid.Row="1" Grid.Column="1" Visibility="Collapsed" Margin="14"
+                Padding="12,6" CornerRadius="4" Background="{ThemeResource Chrome}"
+                HorizontalAlignment="Left" VerticalAlignment="Bottom" IsHitTestVisible="False">
+            <TextBlock x:Name="FailureText" AutomationProperties.LiveSetting="Assertive" Foreground="{ThemeResource Ink}" TextWrapping="Wrap"/>
+        </Border>
+    </Grid>
+</Window>

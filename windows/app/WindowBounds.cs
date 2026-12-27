@@ -1,0 +1,57 @@
+// Copyright (C) 2026 briqt
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+
+namespace MokeTerminal;
+
+internal static unsafe partial class WindowBounds
+{
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MinMaxInfo
+    {
+        public int ReservedX, ReservedY, MaxWidth, MaxHeight, MaxX, MaxY;
+        public int MinTrackWidth, MinTrackHeight, MaxTrackWidth, MaxTrackHeight;
+    }
+
+    [LibraryImport("comctl32")]
+    private static partial int SetWindowSubclass(nint window, nint callback, nuint id, nuint data);
+    [LibraryImport("comctl32")]
+    private static partial int RemoveWindowSubclass(nint window, nint callback, nuint id);
+    [LibraryImport("comctl32")]
+    private static partial nint DefSubclassProc(nint window, uint message, nuint wParam, nint lParam);
+
+    private static nint Callback => (nint)(delegate* unmanaged[Stdcall]<nint, uint, nuint, nint, nuint, nuint, nint>)&Bounds;
+    internal static void Attach(nint window, Action systemChanged)
+    {
+        var handle = GCHandle.Alloc(systemChanged);
+        if (SetWindowSubclass(window, Callback, 1, (nuint)GCHandle.ToIntPtr(handle)) == 0) handle.Free();
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
+    private static nint Bounds(nint window, uint message, nuint wParam, nint lParam, nuint id, nuint data)
+    {
+        const uint GetMinMaxInfo = 0x24, NonClientDestroy = 0x82;
+        var callback = GCHandle.FromIntPtr((nint)data);
+        if (message == NonClientDestroy)
+        {
+            RemoveWindowSubclass(window, Callback, id);
+            callback.Free();
+        }
+        else if (message is 0x15 or 0x1a or 0x31a or 0x2e0)
+        {
+            try { ((Action)callback.Target!)(); }
+            catch (Exception e) { Native.OutputDebugString($"Window change {e.HResult}"); }
+        }
+        nint result = DefSubclassProc(window, message, wParam, lParam);
+        if (message == GetMinMaxInfo && lParam != 0)
+        {
+            var limits = (MinMaxInfo*)lParam;
+            int dpi = (int)Native.GetDpiForWindow(window);
+            limits->MinTrackWidth = Math.Max(limits->MinTrackWidth, 440 * dpi / 96);
+            limits->MinTrackHeight = Math.Max(limits->MinTrackHeight, 360 * dpi / 96);
+        }
+        return result;
+    }
+}

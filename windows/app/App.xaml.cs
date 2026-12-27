@@ -1,0 +1,21 @@
+// Copyright (C) 2026 briqt
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+using Microsoft.UI.Xaml;
+
+namespace MokeTerminal;
+
+public partial class App : Application
+{
+    private Host? host;
+    private MainWindow? window;
+    public App() => InitializeComponent();
+    protected override void OnLaunched(LaunchActivatedEventArgs args)
+    {
+        Native.SetCurrentProcessExplicitAppUserModelID("com.mokelabs.terminal");
+        host ??= Host.Create(Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread());
+        if (host == null) { Exit(); return; }
+        window ??= new MainWindow(host);
+        window.Activate();
+    }
+}

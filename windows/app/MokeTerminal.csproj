@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.19041.0</TargetPlatformMinVersion>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <PlatformTarget>x64</PlatformTarget>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <UseWinUI>true</UseWinUI>
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>false</WindowsAppSDKSelfContained>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <PublishAot>true</PublishAot>
+    <IlcSingleThreaded>true</IlcSingleThreaded>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Remove="tests/**/*.cs" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="[2.7.2]" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.Runtime" Version="[2.7.2]" />
+    <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="[10.0.28000.3231]" />
+  </ItemGroup>
+  <Target Name="CopyUiResources" AfterTargets="Publish">
+    <ItemGroup><UiResource Include="$(TargetDir)*.xbf;$(TargetDir)MokeTerminal.pri" /></ItemGroup>
+    <Copy SourceFiles="@(UiResource)" DestinationFolder="$(PublishDir)" />
+  </Target>
+</Project>
