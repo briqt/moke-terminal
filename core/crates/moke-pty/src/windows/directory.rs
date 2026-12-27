@@ -70,7 +70,7 @@ impl Process {
         (ok != 0 && n == buf.len()).then_some(())
     }
     #[cfg(target_pointer_width = "64")]
-    fn directory(&self, peb: usize) -> Option<PathBuf> {
+    fn parameter(&self, peb: usize, offset: usize) -> Option<String> {
         let mut wow = 0;
         // SAFETY: the handle stays live through the call and wow is writable.
         if unsafe { IsWow64Process(self.0.as_raw_handle(), &mut wow) } == 0 || wow != 0 {
@@ -79,7 +79,7 @@ impl Process {
         // Native 64-bit PEB.ProcessParameters and RTL_USER_PROCESS_PARAMETERS.CurrentDirectory.
         let mut address = [0; 8];
         self.read(peb.checked_add(0x20)?, &mut address)?;
-        let field = usize::from_le_bytes(address).checked_add(0x38)?;
+        let field = usize::from_le_bytes(address).checked_add(offset)?;
         let mut descriptor = [0; 16];
         self.read(field, &mut descriptor)?;
         let len = u16::from_le_bytes(descriptor[0..2].try_into().ok()?);
@@ -107,11 +107,28 @@ impl Process {
         if path.chars().any(char::is_control) {
             return None;
         }
-        Some(path.into())
+        Some(path)
     }
 }
 use std::path::PathBuf;
 impl Control {
+    /// Check only the interactive invocation used by the built-in shell
+    /// launcher. Never expose the command line or treat a script as idle.
+    pub fn interactive_bash_child(&self, child: u32) -> Option<bool> {
+        #[cfg(target_pointer_width = "64")]
+        {
+            let process = Process::open(child)?;
+            let info = process.basic()?;
+            if info[5] != self.process_id() as usize {
+                return None;
+            }
+            let line = process.parameter(info[1], 0x70)?;
+            Some(interactive_bash(&line))
+        }
+        #[cfg(not(target_pointer_width = "64"))]
+        None
+    }
+
     /// Native current directory of the shell (empty chain), or one of its
     /// descendants. The shell handle and all intermediate handles stay live.
     pub fn directory(&self, children: &[u32]) -> Option<PathBuf> {
@@ -129,8 +146,33 @@ impl Control {
             id = child;
         }
         #[cfg(target_pointer_width = "64")]
-        return process.directory(info[1]);
+        return process.parameter(info[1], 0x38).map(PathBuf::from);
         #[cfg(not(target_pointer_width = "64"))]
         None
     }
+}
+
+fn interactive_bash(line: &str) -> bool {
+    let line = line.trim_start();
+    let Some(args) = (if let Some(quoted) = line.strip_prefix('"') {
+        quoted.split_once('"').map(|(_, rest)| rest)
+    } else {
+        line.split_once(char::is_whitespace).map(|(_, rest)| rest)
+    }) else {
+        return false;
+    };
+    matches!(
+        args.split_ascii_whitespace().collect::<Vec<_>>().as_slice(),
+        ["--login", "-i"] | ["-l", "-i"] | ["-li"] | ["-il"] | ["--noprofile", "--norc", "-i"]
+    )
+}
+
+#[test]
+fn fixed_bash_launcher_never_accepts_script_arguments() {
+    assert!(interactive_bash(
+        r#""C:\Program Files\Git\usr\bin\bash.exe" --login -i"#
+    ));
+    assert!(!interactive_bash("bash --login -i task.sh"));
+    assert!(!interactive_bash("bash -c read"));
+    assert!(!interactive_bash("bash task.sh"));
 }

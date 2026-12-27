@@ -608,3 +608,73 @@ mod surface {
         host.worker.take().unwrap().join().unwrap();
     }
 }
+
+#[cfg(debug_assertions)]
+#[test]
+#[ignore = "requires an isolated MOKE_TEST_HOME and Git Bash"]
+fn interactive_launcher_and_inner_bash_script_are_distinct() {
+    use moke_desktop::local_shell::{Preferences, ShellId, Start};
+    use moke_kernel::session::Input;
+    let home = std::path::PathBuf::from(std::env::var_os("MOKE_TEST_HOME").unwrap());
+    assert!(home.is_absolute() && home.is_dir());
+    let mut prefs = Preferences::default();
+    let catalog = moke_desktop::windows::probe(&prefs)
+        .unwrap()
+        .merge(&mut prefs);
+    let mut launch = moke_desktop::windows::prepare(
+        catalog.available(&ShellId::GitBash).unwrap(),
+        Start::Window,
+        true,
+        "test".into(),
+        "bash".into(),
+    )
+    .unwrap();
+    let program = &mut launch.options.program;
+    program.directory = Some(home.clone());
+    for key in [
+        "USERPROFILE",
+        "HOME",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "TEMP",
+        "TMP",
+    ] {
+        program
+            .environment
+            .push((key.into(), home.clone().into_os_string()));
+    }
+    program
+        .environment
+        .push(("HISTFILE".into(), "/dev/null".into()));
+    program
+        .environment
+        .push(("PS1".into(), "APP-READY>".into()));
+    let kernel = crate::control::Desktop::new();
+    kernel.handle().block_on(async{
+        let run=async{
+            let mut shell=session::Shell::launch(&kernel,1,moke_vt::Size{cols:100,rows:30,cell_width:8,cell_height:18},launch).await.unwrap();
+            let mut sent=false;
+            loop{
+                let snap=session::next(Some(&shell)).await.unwrap();
+                shell.through=snap.through;
+                assert!(!snap.stage.terminal());
+                if !session::ready(&snap){continue}
+                let text=shell.session.turn(|d|d.terminal().transcript_text().unwrap()).await.unwrap();
+                if !text.contains("APP-READY>"){continue;}
+                let c=shell.session.extension().await.unwrap().downcast::<moke_pty::Control>().unwrap();
+                if !sent{
+                    let initial=shell::inspect(&c,"gitBash",true);
+                    assert!(initial.unknown && initial.program.is_empty() && initial.directory.is_some());
+                    shell.write(Input::Bytes(b"/usr/bin/bash --noprofile --norc -c 'echo SCRIPT-READY; for i in 1 2 3 4 5; do read -t 1 line; done'\r".to_vec()),true).await.unwrap();
+                    sent=true;
+                }else if text.lines().any(|s|s.trim()=="SCRIPT-READY"){
+                    let fg=shell::inspect(&c,"gitBash",true);
+                    assert!(fg.unknown || fg.program.eq_ignore_ascii_case("bash"));
+                    break
+                }
+            }
+            shell.close(&kernel).await;
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(16),run).await.unwrap();
+    });
+}

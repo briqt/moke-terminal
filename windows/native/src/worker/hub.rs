@@ -20,6 +20,7 @@ pub(super) struct Hub {
     items: std::collections::HashMap<String, Value>,
     cursor: usize,
     writes: usize,
+    queries: Vec<probe::Batch>,
 }
 // Only one value lives across the select. Keep the frequent snapshot
 // inline instead of allocating and freeing a box for every output burst.
@@ -27,7 +28,7 @@ pub(super) struct Hub {
 enum Ready {
     Snapshot(usize, Result<Snapshot>),
     Transfer(usize, Result<()>),
-    Sample(usize, Option<crate::shell::Foreground>),
+    Sample(usize, (u64, crate::shell::Foreground)),
 }
 
 async fn next(views: &mut [View], cursor: usize) -> Ready {
@@ -44,9 +45,9 @@ async fn next(views: &mut [View], cursor: usize) -> Ready {
                 }
             }
             if let Some(task) = v.status.probe.as_mut()
-                && let Poll::Ready(sample) = std::pin::Pin::new(task).poll(cx)
+                && let Poll::Ready(sample) = task.as_mut().poll(cx)
             {
-                return Poll::Ready(Ready::Sample(i, sample.ok()));
+                return Poll::Ready(Ready::Sample(i, sample));
             }
             if let Some(s) = v.updates.as_mut()
                 && let Poll::Ready(result) = s.as_mut().poll(cx)
@@ -76,6 +77,7 @@ impl Hub {
             items: Default::default(),
             cursor: 0,
             writes: 0,
+            queries: vec![],
         }
     }
     pub async fn close(&mut self, kernel: &Kernel) {
@@ -111,6 +113,7 @@ impl Hub {
                 .min();
             let mut changed = true;
             tokio::select! {
+                (batch,results)=probe::next(&mut self.queries)=>self.probed(batch,results),
                 Some(answer)=self.answers.recv()=>self.answer(kernel,answer).await,
                 message=rx.recv()=>{
                     let Some(message)=message else{break};
@@ -121,11 +124,7 @@ impl Hub {
                 ready=next(&mut self.views,self.cursor)=>{
                     changed=false;
                     match ready{
-                        Ready::Sample(i,result)=>{
-                            let v=&mut self.views[i];
-                            v.status.probe=None;
-                            if let Some(current)=result{v.apply_sample(current);}
-                        }
+                        Ready::Sample(i,(epoch,result))=>self.views[i].sampled(kernel,epoch,result).await,
                         Ready::Snapshot(i,result)=>{
                             self.cursor=i+1;
                             let v=&mut self.views[i];
@@ -308,16 +307,34 @@ impl Hub {
                     return Err("already_open");
                 }
                 let after = job.args["after"].as_u64();
-                if let Some(src) = job.args["duplicate"].as_u64() {
-                    let index = self.index(src).ok_or("missing")?;
-                    let source = &mut self.views[index];
-                    if source.item["id"].as_str().is_none() {
-                        return Err("busy");
+                let mut target = None;
+                if op == Op::Open {
+                    let duplicate = job.args["duplicate"].as_u64();
+                    if let Some(source) = duplicate
+                        .or(after)
+                        .and_then(|v| self.index(v))
+                        .map(|i| &self.views[i])
+                    {
+                        if duplicate.is_some() {
+                            if source.item["id"].as_str().is_none() {
+                                return Err("busy");
+                            }
+                            job.args["shell"] = source.item["id"].clone();
+                        }
+                        if job.args["directory"].is_null() {
+                            let field = if duplicate.is_some() {
+                                "directory"
+                            } else {
+                                "current"
+                            };
+                            job.args[field] = json!(source.visible_directory());
+                            if source.shell.is_some() {
+                                target = Some(probe::Target::new(source));
+                            }
+                        }
+                    } else if duplicate.is_some() {
+                        return Err("missing");
                     }
-                    job.args["shell"] = source.item["id"].clone();
-                    job.args["directory"] = json!(source.current_directory());
-                } else if let Some(i) = after.and_then(|v| self.index(v)) {
-                    job.args["current"] = json!(self.views[i].current_directory());
                 }
                 let i = if op == Op::Restart {
                     let i = self.index(view).ok_or("missing")?;
@@ -362,6 +379,10 @@ impl Hub {
                 v.phase = "starting";
                 v.reason = "";
                 v.typed = false;
+                if let Some(target) = target {
+                    self.queries.push(probe::Batch::new(job, vec![target]));
+                    return Ok(None);
+                }
                 if self.jobs.send(job).is_err() {
                     v.opening = None;
                     v.phase = "failed";
@@ -370,26 +391,17 @@ impl Hub {
                 return Ok(None);
             }
             Op::Foreground => {
-                let (mut running, mut unknown) = (0, 0);
-                for v in &mut self.views {
-                    if view != 0 && view != v.id {
-                        continue;
-                    }
-                    let (state, program) = v.sample();
-                    if state == "running" {
-                        running += 1
-                    }
-                    if state == "unknown" {
-                        unknown += 1
-                    }
-                    if view != 0 {
-                        return Ok(Some(json!({"state":state,"program":program})));
-                    }
-                }
-                if view != 0 {
+                let targets = self
+                    .views
+                    .iter()
+                    .filter(|v| v.id != PREVIEW && v.phase != "new" && (view == 0 || view == v.id))
+                    .map(probe::Target::new)
+                    .collect::<Vec<_>>();
+                if view != 0 && targets.is_empty() {
                     return Err("missing");
                 }
-                data = json!({"running":running,"unknown":unknown})
+                self.queries.push(probe::Batch::new(job, targets));
+                return Ok(None);
             }
             Op::Close => {
                 let i = self.index(view).ok_or("missing")?;
@@ -458,6 +470,81 @@ impl Hub {
             }
         }
         Ok(Some(data))
+    }
+    fn probed(&mut self, batch: probe::Batch, results: Vec<crate::shell::Foreground>) {
+        let mut job = batch.job;
+        if job.cancel.load(Ordering::Acquire) {
+            if job.op == Op::Foreground {
+                self.shared.events.finish(job.id, Err("cancelled"))
+            }
+            return;
+        }
+        if job.op == Op::Open {
+            let Some(i) = self.index(job.view) else {
+                return;
+            };
+            if !matches!(&self.views[i].opening,Some((id,_)) if *id==job.id) {
+                return;
+            }
+            let source = &batch.targets[0];
+            if let Some(v) = self.index(source.view).map(|i| &self.views[i]) {
+                let field = if job.args["duplicate"].is_u64() {
+                    "directory"
+                } else {
+                    "current"
+                };
+                let directory = results
+                    .first()
+                    .filter(|_| source.current(v))
+                    .and_then(|s| s.directory.as_deref())
+                    .unwrap_or_else(|| v.visible_directory());
+                job.args[field] = json!(directory);
+            }
+            if self.jobs.send(job).is_err() {
+                self.views[i].phase = "failed";
+                self.views[i].finish_open(Err("panic"));
+            }
+            return;
+        }
+        let (mut running, mut unknown) = (0, 0);
+        let mut one = None;
+        for (n, t) in batch.targets.iter().enumerate() {
+            let result = results.get(n).filter(|_| {
+                self.index(t.view)
+                    .is_some_and(|i| t.current(&self.views[i]))
+            });
+            let (state, program) = match result {
+                Some(r) if !r.unknown && r.program.is_empty() => ("idle", ""),
+                Some(r) if !r.unknown => {
+                    running += 1;
+                    ("running", r.program.as_str())
+                }
+                _ => {
+                    unknown += 1;
+                    ("unknown", "")
+                }
+            };
+            if job.view != 0 {
+                one = Some(json!({"state":state,"program":program}));
+            }
+        }
+        if job.view == 0 {
+            unknown += self
+                .views
+                .iter()
+                .filter(|v| {
+                    v.phase != "new"
+                        && v.id != PREVIEW
+                        && !batch.targets.iter().any(|t| t.view == v.id)
+                })
+                .count();
+        }
+        self.shared.events.complete(
+            job.id,
+            Ok(Some(one.unwrap_or_else(
+                || json!({"running":running,"unknown":unknown}),
+            ))),
+        );
     }
     async fn answer(&mut self, kernel: &Kernel, reply: Reply) {
         let Reply {
@@ -659,6 +746,57 @@ mod tests {
                 1
             );
         })
+    }
+    #[test]
+    fn stalled_close_check_keeps_serving_commands_and_times_out_unknown() {
+        let kernel = Kernel::new();
+        let (draw, _) = watch::channel(None);
+        let shared = Shared::new(Wake(0));
+        let mut hub = Hub::new(shared.clone(), draw);
+        let i = hub.ensure(1);
+        hub.views[i].phase = "ready";
+        let (tx, rx) = mpsc::unbounded_channel();
+        let start = Instant::now();
+        kernel.handle().block_on(async {
+            let drive = async {
+                for (id, op) in [(1, Op::Foreground), (2, Op::Info), (3, Op::Foreground)] {
+                    let flag = shared.events.accept(id).unwrap();
+                    tx.send(Message::Command(
+                        if id == 2 { 0 } else { 1 },
+                        id,
+                        op,
+                        flag,
+                        json!({"fixture":"stalled"}),
+                    ))
+                    .unwrap();
+                }
+                let mut answers = vec![];
+                while answers.len() < 3 {
+                    for event in crate::tests::drain(&shared.events) {
+                        if event["id"].is_u64() {
+                            if event["id"] == 2 {
+                                assert_eq!(shared.events.cancel(3), OK);
+                                tx.send(Message::Cancel).unwrap();
+                            }
+                            answers.push(event)
+                        }
+                    }
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                assert_eq!(answers[0]["id"], 2);
+                assert_eq!(answers[1]["status"], "cancelled");
+                assert_eq!(answers[2]["data"]["state"], "unknown");
+                println!("foreground timeout {:?}", start.elapsed());
+                tx.send(Message::Shutdown).unwrap();
+            };
+            tokio::time::timeout(Duration::from_secs(2), async {
+                tokio::join!(hub.run(&kernel, rx), drive);
+            })
+            .await
+            .unwrap();
+        });
+        drop(kernel);
+        assert!(start.elapsed() < Duration::from_secs(2));
     }
     #[test]
     fn storage_warnings_are_once_per_process() {

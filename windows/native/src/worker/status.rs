@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use super::*;
-use crate::shell::{Foreground, inspect};
+use crate::shell::Foreground;
 use moke_domain::desktop_session::{self, Activity, Signal, Title, Titles};
 use moke_kernel::session::ProgramStatus;
 use moke_vt::{
@@ -14,7 +14,9 @@ use tokio::time::Instant;
 #[derive(Default)]
 pub(super) struct Status {
     pub due: Option<Instant>,
-    pub probe: Option<tokio::task::JoinHandle<Foreground>>,
+    pub probe: Option<probe::Task<(u64, Foreground)>>,
+    pub epoch: u64,
+    pub reported: Option<String>,
     foreground: Foreground,
     since: Option<Instant>,
     alternate: bool,
@@ -26,6 +28,13 @@ pub(super) struct Status {
     percent: Option<u8>,
     pub changed: bool,
     shell_title: String,
+}
+impl Status {
+    pub fn invalidate(&mut self) {
+        self.epoch += 1;
+        self.probe = None;
+        self.due = None;
+    }
 }
 fn signal(p: &ProgramStatus) -> Signal {
     match p.state {
@@ -49,15 +58,19 @@ impl View {
     // A menu, title editor or confirmation button may own the keyboard
     // while the terminal is still the active window's visible surface.
     pub(super) async fn sync_visibility(&mut self) -> Result<()> {
-        use windows::Win32::{
-            Foundation::HWND,
-            UI::WindowsAndMessaging::{GetForegroundWindow, IsIconic},
-        };
+        use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+        self.sync_window(|| unsafe { GetForegroundWindow() }).await
+    }
+    async fn sync_window(
+        &mut self,
+        front: impl FnOnce() -> windows::Win32::Foundation::HWND,
+    ) -> Result<()> {
+        use windows::Win32::{Foundation::HWND, UI::WindowsAndMessaging::IsIconic};
         let foreground = self.window != 0
             && !self.focus
             && unsafe {
                 let hwnd = HWND(self.window as _);
-                GetForegroundWindow() == hwnd && !IsIconic(hwnd).as_bool()
+                front() == hwnd && !IsIconic(hwnd).as_bool()
             };
         let shown = displayed(
             self.window != 0,
@@ -77,16 +90,12 @@ impl View {
         Ok(())
     }
 
-    fn visible_directory(&self) -> &str {
+    pub(super) fn visible_directory(&self) -> &str {
         self.status
             .foreground
             .directory
             .as_deref()
             .unwrap_or(&self.directory)
-    }
-    pub(super) fn current_directory(&mut self) -> String {
-        self.sample();
-        self.visible_directory().to_owned()
     }
     pub(super) fn changed_io(&mut self) {
         if self.item["kind"] != "wsl" && self.status.due.is_none() {
@@ -100,48 +109,14 @@ impl View {
         s.alert = None;
         s.changed = true;
     }
-    pub(super) fn start_probe(&mut self) {
-        self.status.due = None;
-        if self.status.probe.is_some() {
-            self.changed_io();
-            return;
-        }
-        let Some(control) = self.shell.as_ref().and_then(|s| s.control.clone()) else {
-            return;
-        };
-        let kind = self.item["kind"].as_str().unwrap_or("").to_owned();
-        // Process enumeration can cost an entire refresh interval. Never
-        // hold the session pump while sampling activity after I/O.
-        self.status.probe = Some(tokio::task::spawn_blocking(move || {
-            timing::mark("sample.begin");
-            let sample = inspect(&control, &kind, true);
-            timing::mark("sample.end");
-            sample
-        }));
-    }
-    pub(super) fn sample(&mut self) -> (&'static str, String) {
-        // A close or launch needs a current answer. Retire the older
-        // observation so a late result cannot overwrite this one.
-        self.status.probe = None;
-        self.status.due = None;
-        let Some(c) = self.shell.as_ref().and_then(|s| s.control.as_ref()) else {
-            return (
-                if self.phase == "starting" {
-                    "unknown"
-                } else {
-                    "idle"
-                },
-                String::new(),
-            );
-        };
-        timing::mark("sample.begin");
-        let current = inspect(c, self.item["kind"].as_str().unwrap_or(""), true);
-        timing::mark("sample.end");
-        self.apply_sample(current)
-    }
     pub(super) fn apply_sample(&mut self, current: Foreground) -> (&'static str, String) {
         let s = &mut self.status;
         if current.unknown {
+            if let Some(path) = &current.directory {
+                self.directory = path.clone();
+                s.changed |= current != s.foreground;
+                s.foreground = current;
+            }
             return ("unknown", String::new());
         }
         if s.foreground.program != current.program {
@@ -312,9 +287,62 @@ impl View {
 
 #[test]
 fn window_visibility_survives_focus_moving_to_a_dialog() {
-    assert!(displayed(true, true, true, false));
-    assert!(displayed(true, true, false, true));
-    assert!(!displayed(true, true, false, false));
-    assert!(!displayed(false, true, true, true));
-    assert!(!displayed(true, false, false, true));
+    use windows::Win32::{Foundation::HWND, UI::WindowsAndMessaging::*};
+    let kernel = Kernel::new();
+    let hwnd = unsafe {
+        CreateWindowExW(
+            Default::default(),
+            windows_core::w!("STATIC"),
+            windows_core::w!("visibility"),
+            Default::default(),
+            0,
+            0,
+            10,
+            10,
+            None,
+            None,
+            None,
+            None,
+        )
+    }
+    .unwrap();
+    let (draw, _) = watch::channel(None);
+    let mut view = View::new(Shared::new(Wake(0)), draw);
+    view.id = 1;
+    view.phase = "ready";
+    view.window = hwnd.0 as usize;
+    view.size = Size {
+        width: 600,
+        height: 300,
+        dpi: 96,
+        ..Default::default()
+    };
+    let mark = |v: &mut View| {
+        v.publish(&mut Titles::default());
+        v.last["mark"].as_str().unwrap().to_owned()
+    };
+    kernel.handle().block_on(async {
+        view.status.output = true;
+        assert_eq!(mark(&mut view), "unread");
+        // The test never activates its window. Supply the foreground
+        // handle only, leaving IsIconic and the status transition real.
+        view.sync_window(|| hwnd).await.unwrap();
+        assert!(view.on_show && !view.focus && !view.status.output);
+        assert_eq!(mark(&mut view), "none");
+        view.sync_window(HWND::default).await.unwrap();
+        assert_eq!(mark(&mut view), "none");
+        view.status.alert = Some("notice".into());
+        assert_eq!(mark(&mut view), "attention");
+        view.focus = true;
+        view.sync_visibility().await.unwrap();
+        assert!(view.status.alert.is_none());
+        view.window = 0;
+        view.sync_visibility().await.unwrap();
+        assert!(!view.on_show);
+        view.status.output = true;
+        assert_eq!(mark(&mut view), "unread");
+    });
+    unsafe {
+        DestroyWindow(hwnd).unwrap();
+    }
 }

@@ -13,6 +13,7 @@ use serde_json::json;
 use tokio::sync::watch;
 
 mod hub;
+mod probe;
 mod status;
 #[cfg(test)]
 mod tests;
@@ -123,6 +124,7 @@ struct View {
     previous: Option<Box<Previous>>,
     transfer: Option<transfer::Transfer>,
     early: Vec<Message>,
+    shift_enter: Option<input::Stroke>,
     frame: Option<Arc<Frame>>,
     title: String,
     typed: bool,
@@ -174,6 +176,7 @@ impl View {
             previous: None,
             transfer: None,
             early: Vec::new(),
+            shift_enter: None,
             frame: None,
             title: String::new(),
             typed: false,
@@ -250,8 +253,9 @@ impl View {
         };
         self.finish_transfer(Err(reason)).await;
         self.updates = None;
-        self.status.probe = None;
-        self.status.due = None;
+        self.status.invalidate();
+        self.status.reported = None;
+        self.shift_enter = None;
         self.early.clear();
         self.finish_open(Err(reason));
         if let Some(shell) = self.shell.take() {
@@ -276,20 +280,17 @@ impl View {
                 .await
                 .and_then(|ext| ext.downcast::<moke_pty::Control>().ok());
         }
-        for e in &snapshot.update.events {
-            if let moke_vt::engine::EngineEffect::Directory { uri, .. } = &e.effect
-                && let Some(marker) = shell.directory_token.as_deref()
-                && let Some(path) = crate::shell::reported_directory(uri, marker)
-                && shell
-                    .control
-                    .as_ref()
-                    .is_some_and(|c| matches!(crate::shell::child(c.process_id()), Ok(None)))
-            {
-                self.directory = path;
-                self.status.changed = true;
-            }
+        if let Some(marker) = shell.directory_token.as_deref()
+            && let Some(path) = snapshot.update.events.iter().rev().find_map(|e| {
+                if let moke_vt::engine::EngineEffect::Directory { uri, .. } = &e.effect {
+                    crate::shell::reported_directory(uri, marker)
+                } else {
+                    None
+                }
+            })
+        {
+            self.report_directory(path);
         }
-
         self.mouse = snapshot.update.mouse_mode.into();
         if self.window != 0 {
             self.shared.mouse.store(self.mouse, Ordering::Release);
@@ -363,7 +364,7 @@ impl View {
         // must remain responsive even while waiting for clipboard data.
         let interrupt = matches!(&msg, Message::Key(k)
             if !k.up() && k.ctrl() && !k.alt() && !k.shift() && k.letter == Some('C'));
-        if (self.opening.is_some() || self.pasting() && !interrupt)
+        if (self.opening.is_some() || self.shift_enter.is_some() || self.pasting() && !interrupt)
             && matches!(msg, Message::Key(_) | Message::Text(_))
         {
             if self.early.len() >= 256 {
@@ -629,23 +630,11 @@ impl View {
             self.consumed.clear();
             self.select(false);
         }
-        if !k.up()
-            && k.vk == 13
-            && k.shift()
-            && !k.ctrl()
-            && !k.alt()
-            && self
-                .shell
-                .as_ref()
-                .and_then(|s| s.control.as_ref())
-                .is_some_and(|c| {
-                    !crate::shell::inspect(c, self.item["kind"].as_str().unwrap_or(""), false)
-                        .program
-                        .is_empty()
-                })
-        {
-            self.consumed.insert(k.vk);
-            return self.write(Input::Bytes(vec![10])).await;
+        if !k.up() && k.vk == 13 && k.shift() && !k.ctrl() && !k.alt() && self.shell.is_some() {
+            self.shift_enter = Some(k);
+            self.status.invalidate();
+            self.start_probe();
+            return Ok(());
         }
         if !k.up() && shortcut == Some(Copy) {
             self.consumed.insert(k.vk);

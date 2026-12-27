@@ -30,109 +30,192 @@ fn local_path(path: &str) -> bool {
             matches!(c,'\u{061c}'|'\u{200b}'..='\u{200f}'|'\u{2028}'..='\u{202e}'|'\u{2060}'..='\u{206f}'|'\u{feff}'))
 }
 
-use windows::Win32::{Foundation::CloseHandle, System::Diagnostics::ToolHelp::*};
-// Query only direct descendants of the live console owner. Its process
-// handle is retained by the PTY. A GUI application is not the reader.
-pub fn child(shell: u32) -> Result<Option<(u32, String)>, ()> {
-    use windows::Win32::{
-        Foundation::{HWND, LPARAM},
-        UI::WindowsAndMessaging::{EnumWindows, GetWindowThreadProcessId, IsWindowVisible},
-    };
-    use windows_core::BOOL;
-    // Even a console-only reader can own USER objects. Exclude children
-    // with visible top-level windows, without inspecting window contents.
-    unsafe extern "system" fn check(window: HWND, param: LPARAM) -> BOOL {
-        let mut owner = 0;
-        unsafe {
-            GetWindowThreadProcessId(window, Some(&mut owner));
-            (owner != param.0 as u32 || !IsWindowVisible(window).as_bool()).into()
-        }
-    }
-    unsafe {
-        let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
-            return Err(());
-        };
-        let mut entry = PROCESSENTRY32W {
-            dwSize: size_of::<PROCESSENTRY32W>() as _,
-            ..Default::default()
-        };
-        let mut valid = Process32FirstW(snapshot, &mut entry);
-        let mut found = None;
-        while valid.is_ok() {
-            if entry.th32ParentProcessID == shell
-                && EnumWindows(Some(check), LPARAM(entry.th32ProcessID as isize)).is_ok()
-            {
-                let n = entry
-                    .szExeFile
-                    .iter()
-                    .position(|c| *c == 0)
-                    .unwrap_or(entry.szExeFile.len());
-                let mut name = String::from_utf16_lossy(&entry.szExeFile[..n]);
-                if name.to_ascii_lowercase().ends_with(".exe") {
-                    name.truncate(name.len() - 4);
-                }
-                found = Some((entry.th32ProcessID, name));
-                break;
-            }
-            valid = Process32NextW(snapshot, &mut entry);
-        }
-        let _ = CloseHandle(snapshot);
-        Ok(found)
-    }
-}
+use windows::Win32::{
+    Foundation::{CloseHandle, ERROR_NO_MORE_FILES, HWND, LPARAM},
+    System::Diagnostics::ToolHelp::*,
+    UI::WindowsAndMessaging::{EnumWindows, GetWindowThreadProcessId, IsWindowVisible},
+};
+use windows_core::{BOOL, HRESULT};
 
-#[derive(Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq, Debug)]
 pub struct Foreground {
     pub program: String,
     pub directory: Option<String>,
     pub unknown: bool,
 }
-pub fn inspect(control: &moke_pty::Control, kind: &str, with_directory: bool) -> Foreground {
-    let unknown = Foreground {
-        unknown: true,
-        ..Default::default()
-    };
-    if kind == "wsl" {
-        return unknown;
-    }
-    let mut chain = Vec::new();
-    let Ok(mut running) = child(control.process_id()) else {
-        return unknown;
-    };
-    if matches!(kind, "gitBash" | "msys2" | "cygwin") {
-        for _ in 0..3 {
-            let Some((id, ref name)) = running else { break };
-            if !matches!(
-                name.to_ascii_lowercase().as_str(),
-                "bash" | "sh" | "mintty" | "conhost"
-            ) {
-                break;
-            }
-            chain.push(id);
-            let Ok(next) = child(id) else { return unknown };
-            running = next;
+impl Foreground {
+    pub fn unknown() -> Self {
+        Self {
+            unknown: true,
+            ..Self::default()
         }
     }
-    let mut result = Foreground::default();
-    if let Some((id, name)) = running {
-        chain.push(id);
-        result.program = name;
-    } else if matches!(kind, "powerShell" | "preview" | "windowsPowerShell") {
+}
+
+#[derive(Debug)]
+struct Child {
+    pid: u32,
+    name: String,
+}
+
+fn children(parent: u32) -> Result<(String, Vec<Child>), ()> {
+    // Only keep entries that name this live console owner or its children.
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).map_err(|_| ())?;
+        let mut current = PROCESSENTRY32W {
+            dwSize: size_of::<PROCESSENTRY32W>() as _,
+            ..Default::default()
+        };
+        let mut result = Process32FirstW(snapshot, &mut current);
+        let mut root = None;
+        let mut found = vec![];
+        while result.is_ok() {
+            if current.th32ProcessID == parent || current.th32ParentProcessID == parent {
+                let len = current
+                    .szExeFile
+                    .iter()
+                    .position(|c| *c == 0)
+                    .unwrap_or(current.szExeFile.len());
+                let mut name = String::from_utf16_lossy(&current.szExeFile[..len]);
+                if name.to_ascii_lowercase().ends_with(".exe") {
+                    name.truncate(name.len() - 4);
+                }
+                if current.th32ProcessID == parent {
+                    root = Some(name)
+                } else {
+                    found.push(Child {
+                        pid: current.th32ProcessID,
+                        name,
+                    })
+                }
+            }
+            result = Process32NextW(snapshot, &mut current);
+        }
+        let _ = CloseHandle(snapshot);
+        if result.unwrap_err().code() != HRESULT::from_win32(ERROR_NO_MORE_FILES.0) {
+            return Err(());
+        }
+        Ok((root.filter(|n| !n.is_empty()).ok_or(())?, found))
+    }
+}
+
+fn visible(pid: u32) -> Result<bool, ()> {
+    struct Check {
+        pid: u32,
+        found: bool,
+    }
+    unsafe extern "system" fn visit(window: HWND, param: LPARAM) -> BOOL {
+        let mut owner = 0;
+        // SAFETY: EnumWindows calls synchronously with our stack pointer.
+        unsafe {
+            let check = &mut *(param.0 as *mut Check);
+            GetWindowThreadProcessId(window, Some(&mut owner));
+            check.found |= owner == check.pid && IsWindowVisible(window).as_bool();
+        }
+        // Never stop early. A FALSE return from EnumWindows is an error.
+        true.into()
+    }
+    let mut check = Check { pid, found: false };
+    unsafe { EnumWindows(Some(visit), LPARAM(std::ptr::from_mut(&mut check) as isize)) }
+        .map_err(|_| ())?;
+    Ok(check.found)
+}
+
+fn classify(
+    root: &str,
+    kind: &str,
+    mut direct: Vec<Child>,
+    visible: impl FnOnce(u32) -> Result<bool, ()>,
+    interactive: impl FnOnce(u32) -> Option<bool>,
+    nested: impl FnOnce(u32) -> Result<(String, Vec<Child>), ()>,
+) -> Result<(String, Vec<u32>), ()> {
+    if root.eq_ignore_ascii_case("wsl") || kind == "wsl" || direct.len() > 1 {
+        return Err(());
+    }
+    let Some(child) = direct.pop() else {
+        return Ok(Default::default());
+    };
+    if child.name.is_empty() || child.name.eq_ignore_ascii_case("wsl") {
+        return Err(());
+    }
+    let window = visible(child.pid)?;
+    // A console program may also own a plot or login window. The only
+    // transparent layer is a verified, built-in interactive bash launcher.
+    let launcher = match kind {
+        "gitBash" => root.eq_ignore_ascii_case("bash"),
+        "msys2" => root.eq_ignore_ascii_case("cmd"),
+        _ => false,
+    };
+    let mut chain = vec![child.pid];
+    if launcher
+        && !window
+        && child.name.eq_ignore_ascii_case("bash")
+        && interactive(child.pid).ok_or(())?
+    {
+        let (owner, mut descendants) = nested(child.pid)?;
+        if !owner.eq_ignore_ascii_case("bash") || descendants.len() > 1 {
+            return Err(());
+        }
+        if let Some(task) = descendants.pop() {
+            if task.name.is_empty() || task.name.eq_ignore_ascii_case("wsl") {
+                return Err(());
+            }
+            chain.push(task.pid);
+            return Ok((task.name, chain));
+        }
+        return Ok((String::new(), chain));
+    }
+    Ok((child.name, chain))
+}
+
+pub fn inspect(control: &moke_pty::Control, kind: &str, with_directory: bool) -> Foreground {
+    if kind == "wsl" {
+        return Foreground::unknown();
+    }
+    let Ok((root, direct)) = children(control.process_id()) else {
+        return Foreground::unknown();
+    };
+    let Ok((program, chain)) = classify(
+        &root,
+        kind,
+        direct,
+        visible,
+        |pid| control.interactive_bash_child(pid),
+        children,
+    ) else {
+        return Foreground::unknown();
+    };
+    // MSYS can replace a fork helper before the sample. The remaining
+    // interactive launcher proves a directory but not an idle console.
+    let unknown = program.is_empty() && matches!(kind, "gitBash" | "msys2" | "cygwin");
+    let mut result = Foreground {
+        unknown,
+        program,
+        ..Default::default()
+    };
+    if !with_directory
+        || result.program.is_empty()
+            && matches!(kind, "powerShell" | "preview" | "windowsPowerShell")
+    {
         return result;
     }
-    if with_directory
-        && let Some(path) = control.directory(&chain)
-        && let Some(path) = path.to_str()
-        && local_path(path)
-    {
-        result.directory = Some(
-            if path.len() > 3 {
-                path.trim_end_matches(['\\', '/'])
-            } else {
-                path
+    match control.directory(&chain) {
+        Some(path) => {
+            if let Some(path) = path.to_str()
+                && local_path(path)
+            {
+                result.directory = Some(
+                    if path.len() > 3 {
+                        path.trim_end_matches(['\\', '/'])
+                    } else {
+                        path
+                    }
+                    .to_owned(),
+                );
             }
-            .to_owned(),
-        );
+        }
+        None if !chain.is_empty() && result.program.is_empty() => return Foreground::unknown(),
+        None => (),
     }
     result
 }
@@ -147,6 +230,62 @@ mod tests {
     use moke_kernel::session::Input;
     use std::{path::PathBuf, time::Duration};
 
+    #[test]
+    fn uncertain_or_interactive_children_are_not_idle() {
+        let bash = || Child {
+            pid: 10,
+            name: "bash".into(),
+        };
+        for (kind, root, window, interactive, nested, want) in [
+            ("manual", "wsl", Ok(false), None, Ok(vec![]), None),
+            ("cmd", "cmd", Err(()), None, Ok(vec![]), None),
+            ("cmd", "cmd", Ok(true), None, Ok(vec![]), Some("bash")),
+            ("gitBash", "bash", Ok(false), None, Ok(vec![]), None),
+            ("gitBash", "bash", Ok(false), Some(true), Err(()), None),
+            (
+                "gitBash",
+                "bash",
+                Ok(false),
+                Some(true),
+                Ok(vec![]),
+                Some(""),
+            ),
+            (
+                "gitBash",
+                "bash",
+                Ok(false),
+                Some(false),
+                Ok(vec![]),
+                Some("bash"),
+            ),
+            (
+                "gitBash",
+                "bash",
+                Ok(false),
+                Some(true),
+                Ok(vec![bash()]),
+                Some("bash"),
+            ),
+            (
+                "cygwin",
+                "bash",
+                Ok(false),
+                Some(true),
+                Ok(vec![]),
+                Some("bash"),
+            ),
+        ] {
+            let got = classify(
+                root,
+                kind,
+                if root == "wsl" { vec![] } else { vec![bash()] },
+                |_| window,
+                |_| interactive,
+                |_| nested.map(|c| ("bash".into(), c)),
+            );
+            assert_eq!(got.ok().map(|(program, _)| program).as_deref(), want)
+        }
+    }
     #[test]
     fn directory_and_child_belong_to_this_session() {
         let kernel = Desktop::new();
