@@ -1,0 +1,245 @@
+// Copyright (C) 2026 briqt
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! One adapter per kernel. Dispatch HostRequest::Storage on a blocking worker.
+//! Desktop preferences have no representation in the kernel's backup blocks.
+mod blocks;
+mod document;
+mod dpapi;
+mod private;
+
+use crate::local_shell::Preferences;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use std::{
+    fs::{self, File},
+    io::{self, Read, Write},
+    path::PathBuf,
+    sync::Mutex,
+};
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Settings {
+    pub shells: Preferences,
+    pub appearance: Map<String, Value>,
+    pub terminal: Terminal,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Terminal {
+    pub new_tab_at_home: bool,
+    pub confirm_close: bool,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+impl Default for Terminal {
+    fn default() -> Self {
+        Self {
+            new_tab_at_home: false,
+            confirm_close: true,
+            extra: Default::default(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DirectoryAccess {
+    Private,
+    TooBroad,
+    Unverified,
+}
+
+#[must_use = "surface directory warnings and forward the kernel reply"]
+pub struct BlockAnswer {
+    pub access: DirectoryAccess,
+    pub reply: moke_kernel::store::StoreReply,
+}
+
+#[must_use = "surface directory warnings and the recovery path"]
+pub struct Loaded {
+    pub settings: Settings,
+    pub recovered: Option<PathBuf>,
+    pub access: DirectoryAccess,
+    opaque: document::Opaque,
+}
+
+pub struct Storage {
+    root: PathBuf,
+    directory: File,
+    round: Mutex<blocks::Round>,
+}
+
+const SETTINGS: &str = "settings.json";
+impl Storage {
+    pub fn open() -> io::Result<Self> {
+        Self::at(super::profile()?.join(".moke"))
+    }
+    fn at(root: PathBuf) -> io::Result<Self> {
+        let directory = private::directory(&root)?;
+        let store = Self {
+            root,
+            directory,
+            round: Mutex::default(),
+        };
+        store.cleanup();
+        Ok(store)
+    }
+
+    pub fn directory_access(&self) -> DirectoryAccess {
+        private::access(&self.directory)
+    }
+
+    pub fn load(&self) -> io::Result<Loaded> {
+        // Atomic replacement lets readers keep a complete snapshot without
+        // opening a writable lock file. Only quarantine needs serialization.
+        self.read_settings(false)
+    }
+
+    pub fn update(&self, edit: impl FnOnce(&mut Settings)) -> io::Result<Loaded> {
+        self.edit(edit).map(|(loaded, ())| loaded)
+    }
+
+    /// Probe without holding the store lock, then merge into a fresh snapshot.
+    pub fn refresh_shells(&self) -> io::Result<(Loaded, crate::local_shell::Catalog)> {
+        let first = self.load()?;
+        let probe = super::probe(&first.settings.shells)?;
+        let (mut loaded, catalog) = self.edit(|s| probe.merge(&mut s.shells))?;
+        loaded.recovered = loaded.recovered.or(first.recovered);
+        Ok((loaded, catalog))
+    }
+
+    fn edit<T>(&self, edit: impl FnOnce(&mut Settings) -> T) -> io::Result<(Loaded, T)> {
+        let _lock = self.lock()?;
+        let mut loaded = self.read_settings(true)?;
+        let result = edit(&mut loaded.settings);
+        let bytes = loaded.opaque.encode(&loaded.settings)?;
+        self.write(SETTINGS, &bytes, || true)?;
+        Ok((loaded, result))
+    }
+
+    fn read_settings(&self, locked: bool) -> io::Result<Loaded> {
+        let mut loaded = Loaded {
+            settings: Settings::default(),
+            recovered: None,
+            access: self.directory_access(),
+            opaque: Default::default(),
+        };
+        let Some(bytes) = self.read(SETTINGS)? else {
+            return Ok(loaded);
+        };
+        let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
+        match serde_json::from_slice::<Value>(bytes) {
+            Ok(doc) => (loaded.settings, loaded.opaque) = document::Opaque::decode(doc),
+            Err(_) if !locked => {
+                let _lock = self.lock()?;
+                return self.read_settings(true);
+            }
+            Err(_) => {
+                for i in 1u64.. {
+                    let path = self.root.join(format!("{SETTINGS}.bad-{i}"));
+                    match private::replace(&self.root.join(SETTINGS), &path, false) {
+                        Ok(()) => {
+                            loaded.recovered = Some(path);
+                            break;
+                        }
+                        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                        Err(e) => return Err(e),
+                    }
+                }
+            }
+        }
+        Ok(loaded)
+    }
+
+    fn cleanup(&self) {
+        // A live writer owns this lock. Skip cleanup if read-only or busy.
+        let Ok(lock) = private::read(&self.root.join("store.lock")) else {
+            return;
+        };
+        if lock.try_lock().is_err() {
+            return;
+        }
+        let Ok(entries) = fs::read_dir(&self.root) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            if entry.file_name().to_str().is_some_and(temporary_name)
+                && entry.file_type().is_ok_and(|t| t.is_file())
+            {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+    }
+
+    fn lock(&self) -> io::Result<File> {
+        private::lock(&self.root.join("store.lock"))
+    }
+    fn read(&self, name: &str) -> io::Result<Option<Vec<u8>>> {
+        let mut file = match private::read(&self.root.join(name)) {
+            Ok(file) => file,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes)?;
+        Ok(Some(bytes))
+    }
+
+    /// Call under store.lock. Retry only the rename, never the authorization.
+    fn write(
+        &self,
+        name: &str,
+        bytes: &[u8],
+        authorize: impl FnOnce() -> bool,
+    ) -> io::Result<bool> {
+        let tmp = self.root.join(temporary()?);
+        let mut f = private::stage(&tmp)?;
+        let result = (|| {
+            f.write_all(bytes)?;
+            f.sync_all()?;
+            drop(f);
+            if !authorize() {
+                return Ok(false);
+            }
+            private::replace(&tmp, &self.root.join(name), true)?;
+            Ok(true)
+        })();
+        if !matches!(result, Ok(true)) {
+            let _ = fs::remove_file(tmp);
+        }
+        result
+    }
+}
+
+fn temporary() -> io::Result<String> {
+    let mut id = windows_sys::core::GUID::default();
+    // SAFETY: output is a single writable GUID.
+    let hr = unsafe { windows_sys::Win32::System::Com::CoCreateGuid(&mut id) };
+    if hr < 0 {
+        return Err(io::Error::from_raw_os_error(hr));
+    }
+    Ok(format!(
+        ".moke-write-{:08x}{:04x}{:04x}{:016x}.tmp",
+        id.data1,
+        id.data2,
+        id.data3,
+        u64::from_be_bytes(id.data4)
+    ))
+}
+
+fn temporary_name(name: &str) -> bool {
+    name.strip_prefix(".moke-write-")
+        .and_then(|s| s.strip_suffix(".tmp"))
+        .is_some_and(|s| {
+            s.len() == 32
+                && s.bytes()
+                    .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+        })
+}
+
+#[cfg(test)]
+mod tests;

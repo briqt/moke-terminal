@@ -1396,8 +1396,12 @@ dependencies = [
  "moke-pty",
  "moke-ssh",
  "moke-vt",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
  "tokio",
  "windows-sys",
+ "zeroize",
 ]
 
 [[package]]
