@@ -172,6 +172,7 @@ pub(crate) fn seed() -> Seed {
         size: SIZE,
         cursor: 0,
         palette: None,
+        history: HISTORY,
         forwards: Vec::new(),
     }
 }

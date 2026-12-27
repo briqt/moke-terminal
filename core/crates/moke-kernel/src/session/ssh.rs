@@ -58,6 +58,7 @@ impl Start {
                 size: self.size,
                 cursor: self.cursor,
                 palette: self.palette,
+                history: HISTORY,
                 forwards: self.forwards,
             },
             SshOptions {

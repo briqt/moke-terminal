@@ -60,6 +60,7 @@ fn seed(id: &str) -> Seed {
         },
         cursor: 0,
         palette: None,
+        history: HISTORY,
         forwards: Vec::new(),
     }
 }

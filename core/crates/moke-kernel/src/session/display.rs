@@ -239,7 +239,7 @@ impl Display {
         port: Port,
         changed: watch::Sender<u64>,
     ) -> moke_vt::Result<Self> {
-        let mut terminal = Terminal::new(spec.size, 2000.max(spec.size.rows as usize))?;
+        let mut terminal = Terminal::new(spec.size, spec.history.max(spec.size.rows as usize))?;
         let update =
             terminal.apply_mutation(spec.id.clone(), Mutation::CursorStyle(spec.cursor))?;
         let now = port.clock.sample().elapsed;

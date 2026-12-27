@@ -63,6 +63,7 @@ fn seed(target: &EffectiveTarget) -> Seed {
         size: SIZE,
         cursor: 0,
         palette: None,
+        history: moke_kernel::session::HISTORY,
         forwards: Vec::new(),
     }
 }

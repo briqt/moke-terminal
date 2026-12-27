@@ -41,6 +41,9 @@ use std::{pin::Pin, sync::Arc, time::Duration};
 pub use telnet::{TelnetCoding, TelnetOptions};
 use tokio::sync::{mpsc, oneshot, watch};
 
+/// Rows a terminal keeps unless its host asks for another number.
+pub const HISTORY: usize = 2000;
+
 pub struct Text {
     pub connecting: String,
     pub failed: String,
@@ -59,6 +62,8 @@ pub struct Seed {
     pub size: Size,
     pub cursor: u8,
     pub palette: Option<moke_vt::Palette>,
+    /// Rows kept, those of the screen included. At most 50 000.
+    pub history: usize,
     /// Remote ports forwarded as `localhost:port` once the link is ready.
     pub forwards: Vec<u16>,
 }

@@ -210,6 +210,7 @@ impl TerminalSeed {
             size,
             cursor: self.cursor,
             palette: Some(*colors),
+            history: moke_kernel::session::HISTORY,
             forwards: self.forwards,
         })
     }
