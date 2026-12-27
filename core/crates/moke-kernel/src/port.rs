@@ -27,8 +27,16 @@ pub(crate) enum Unanswered {
     Closed,
 }
 
+/// Called once per hop, with the owning operation and its route snapshot.
+/// Resolve settings in memory. An obsolete snapshot must return an error.
+pub type LocalSshResolver = dyn Fn(OperationId, &moke_domain::EffectiveTarget, moke_ssh::Hop)
+        -> Result<Option<moke_ssh::local::LocalSsh>, moke_ssh::SshError>
+    + Send
+    + Sync;
+
 #[derive(Clone)]
 pub struct Port {
+    pub(crate) local_ssh: Option<Arc<LocalSshResolver>>,
     pub(crate) handle: Handle,
     pub(crate) interactive_credential_timeout: Option<Duration>,
     #[cfg(feature = "vt")]
@@ -89,6 +97,7 @@ impl Port {
         Self {
             handle: handle.clone(),
             interactive_credential_timeout: None,
+            local_ssh: None,
             #[cfg(feature = "vt")]
             effects: Arc::new(tokio::sync::Semaphore::new(256 << 10)),
             #[cfg(feature = "vt")]
@@ -116,6 +125,13 @@ impl Port {
     /// this port. Other callers keep the normal authentication deadline.
     pub fn with_interactive_credential_timeout(mut self, timeout: Duration) -> Self {
         self.interactive_credential_timeout = Some(timeout);
+        self
+    }
+
+    /// Enable local identities and read-only host key files on this port.
+    /// Clones made before this call keep their original behavior.
+    pub fn with_local_ssh(mut self, resolve: Arc<LocalSshResolver>) -> Self {
+        self.local_ssh = Some(resolve);
         self
     }
 
@@ -782,6 +798,55 @@ mod bridge_tests {
             .unwrap(),
             Admission::Accepted
         );
+    }
+
+    #[cfg(feature = "vt")]
+    #[tokio::test(start_paused = true)]
+    async fn local_identities_are_opt_in_and_recheck_the_route_after_trust() {
+        use crate::identity::SessionNetworkEpoch;
+        use crate::platform::{DialApproval, NetworkDial, Platform};
+        use moke_ssh::{Hop, SshError, hooks::AsyncHooks, local::LocalSsh};
+
+        let port = Port::start(&Handle::current(), 16, Arc::new(SystemClock(tokio::time::Instant::now())));
+        let root = OperationId { instance: 16, serial: 1 };
+        let target = Arc::new(crate::session::fake::seed().target);
+        let (notices, _rx) = tokio::sync::mpsc::channel(4);
+        let mut platform = Platform {
+            port: port.clone(),
+            root,
+            target: target.clone(),
+            epoch: SessionNetworkEpoch(1),
+            notices,
+            approval: DialApproval::new(&port),
+            dial: NetworkDial::session(&port, root, root),
+            seen: Arc::new(false.into()),
+        };
+        assert!(platform.local_ssh(Hop::Target).unwrap().is_none());
+        platform.port = port.clone().with_local_ssh(Arc::new(move |op, _, hop| {
+            assert_eq!(op, root);
+            Ok((hop == Hop::Target).then(|| LocalSsh {
+                known_hosts: Default::default(),
+                identities: Some(Default::default()),
+                report: Arc::new(|_| {}),
+            }))
+        }));
+        assert!(platform.local_ssh(Hop::Target).unwrap().is_some());
+        assert!(platform.local_ssh(Hop::Jump).unwrap().is_none());
+        assert!(port.local_ssh.is_none());
+
+        tokio::time::timeout(Duration::from_secs(2), async {
+            let check = tokio::spawn(platform.before_local_auth(Hop::Target));
+            let batch = port.next_control().await.unwrap();
+            let id = batch.items.iter().find_map(|item| match item {
+                Notice::Request { id, .. } => Some(*id),
+                _ => None,
+            }).unwrap();
+            assert!(port.ack(16, batch.sequence).await.unwrap());
+            assert!(matches!(port.host_request(id).await.unwrap(), Some((HostRequest::Route { jump: false, .. }, _))));
+            let changed = HostAnswer::Route { target: (*target).clone(), epoch: 2, lineage: 0 };
+            assert_eq!(port.host_answer(id, changed).await.unwrap(), Decision::Accepted);
+            assert!(matches!(check.await.unwrap(), Err(SshError::Dial { .. })));
+        }).await.unwrap();
     }
 
     #[cfg(feature = "vt")]

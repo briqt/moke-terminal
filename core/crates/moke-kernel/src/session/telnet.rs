@@ -141,6 +141,15 @@ async fn start(
 /// Authenticates a jump host as the only secure shell hop of a Telnet route.
 struct JumpOnly<H>(Arc<H>);
 impl<H: AsyncHooks> AsyncHooks for JumpOnly<H> {
+    fn local_ssh(&self, _: Hop) -> Result<Option<moke_ssh::local::LocalSsh>, SshError> {
+        self.0.local_ssh(Hop::Jump)
+    }
+    fn check_pin(&self, _: Hop, fingerprint: &str) -> Result<(), SshError> {
+        self.0.check_pin(Hop::Jump, fingerprint)
+    }
+    fn before_local_auth(&self, _: Hop) -> Hook<()> {
+        self.0.before_local_auth(Hop::Jump)
+    }
     fn before_dial(&self, _: Hop) -> Hook<()> {
         self.0.before_dial(Hop::Jump)
     }
@@ -573,6 +582,17 @@ mod tests {
         }
     }
     impl AsyncHooks for Hops {
+        fn local_ssh(&self, hop: Hop) -> Result<Option<moke_ssh::local::LocalSsh>, SshError> {
+            self.0.lock().unwrap().push(hop);
+            Ok(None)
+        }
+        fn check_pin(&self, hop: Hop, _: &str) -> Result<(), SshError> {
+            self.0.lock().unwrap().push(hop);
+            Ok(())
+        }
+        fn before_local_auth(&self, hop: Hop) -> Hook<()> {
+            self.note(hop, ())
+        }
         fn before_dial(&self, hop: Hop) -> Hook<()> {
             self.note(hop, ())
         }
@@ -609,6 +629,9 @@ mod tests {
             legacy_spki_sha256: None,
         };
         jump.before_dial(Hop::Target).await.unwrap();
+        assert!(jump.local_ssh(Hop::Target).unwrap().is_none());
+        jump.check_pin(Hop::Target, "key").unwrap();
+        jump.before_local_auth(Hop::Target).await.unwrap();
         assert!(jump.open_dial(Hop::Target).await.unwrap().is_none());
         jump.verify_host_key(Hop::Target, key).await.unwrap();
         jump.credentials(Hop::Target, Box::new(|| false))
@@ -633,6 +656,6 @@ mod tests {
             jump.dial_error(ticket).await.unwrap().as_deref(),
             Some("code")
         );
-        assert_eq!(*hops.0.lock().unwrap(), [Hop::Jump; 6]);
+        assert_eq!(*hops.0.lock().unwrap(), [Hop::Jump; 9]);
     }
 }

@@ -196,12 +196,8 @@ impl Native {
             else {
                 return Err(SshError::Callback);
             };
-            let mut target = session::address(&self.target.host)?;
-            if let Some(dial) = &self.dial {
-                target.host = dial.clone();
-            }
             let connect = SshConnect::with_provider(
-                target,
+                session::address(&self.target.host)?,
                 self.target
                     .jump
                     .as_ref()
@@ -212,7 +208,7 @@ impl Native {
                     trust_wait,
                 },
                 Expecting::over(Some(server), platform.clone()),
-            );
+            ).with_dial_host(self.dial.clone());
             let route = connect.connect(self.executor.clone()).await?;
             platform.ask(platform.authenticated()).await?;
             Ok(route)

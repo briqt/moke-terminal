@@ -716,6 +716,22 @@ impl Platform {
 }
 
 impl AsyncHooks for Platform {
+    fn local_ssh(&self, hop: Hop) -> Result<Option<moke_ssh::local::LocalSsh>, SshError> {
+        match &self.port.local_ssh {
+            Some(resolve) => resolve(self.root, &self.target, hop),
+            None => Ok(None),
+        }
+    }
+    fn before_local_auth(&self, hop: Hop) -> Hook<()> {
+        let this = self.clone();
+        Box::pin(async move {
+            this.checked(hop).await?;
+            this.notices
+                .send(Progress::Stage(crate::rules::Stage::Authenticating))
+                .await
+                .map_err(|_| SshError::Cancelled)
+        })
+    }
     fn before_dial(&self, hop: Hop) -> Hook<()> {
         let this = self.clone();
         Box::pin(async move {

@@ -218,10 +218,8 @@ impl Dialer {
             turn: Some(turn),
         };
         let mut dismissed = platform.approval.dismissed();
-        let mut address = ssh::address(&self.target.host)?;
-        if let Some(dial) = self.dial.lock().unwrap().clone() {
-            address.host = dial;
-        }
+        let address = ssh::address(&self.target.host)?;
+        let dial_host = self.dial.lock().unwrap().clone();
         let jump = self.target.jump.as_ref().map(ssh::address).transpose()?;
         let executor = self.executor.clone();
         let dialing = platform.clone();
@@ -236,7 +234,8 @@ impl Dialer {
                 trust_wait,
             };
             let hooks = Expecting::over(Some(server), dialing.clone());
-            let connect = SshConnect::with_provider(address, jump, options, hooks);
+            let connect = SshConnect::with_provider(address, jump, options, hooks)
+                .with_dial_host(dial_host);
             let route = connect.connect(executor).await?;
             dialing.ask(dialing.authenticated()).await?;
             Ok(route)
@@ -549,14 +548,15 @@ impl Start {
             return Err(SshError::Callback.into());
         };
         let target = platform.target.clone();
-        let mut address = ssh::address(&target.host)?;
+        let address = ssh::address(&target.host)?;
+        let mut dial_host = None;
         let mut setup = native::Setup::new(platform.clone(), self.hooks.clone()).await?;
         // Through a network without a jump host, datagrams take a relay.
         if target.network.is_some() && target.jump.is_none() {
             // The server binds to the address the bootstrap reaches, so the
             // relay and every later connection use the same one.
             if let Some(literal) = setup.open(&self.cell, &address.host, address.port).await? {
-                address.host = literal.clone();
+                dial_host = Some(literal.clone());
                 *self.dial.lock().unwrap() = Some(literal);
             }
         }
@@ -568,7 +568,7 @@ impl Start {
                 trust_wait,
             },
             Expecting::over(self.options.server.clone(), platform.clone()),
-        );
+        ).with_dial_host(dial_host);
         let route = Arc::new(connect.connect(self.executor.clone()).await?);
         let _ = self.server.set(route.host_keys());
         platform.ask(platform.authenticated()).await?;
