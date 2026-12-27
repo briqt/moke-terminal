@@ -278,7 +278,7 @@ fun TerminalScreen(
         keyboard?.hide()
         if (closeTarget != null) return
         val now = ts.tmuxState.value
-        when (val action = sessionCloseAction(now, confirmClose, remoteCloseAction, observeCurrent, alive)) {
+        when (val action = if (ts.undecided) SessionCloseAction.CLOSE else sessionCloseAction(now, confirmClose, remoteCloseAction, observeCurrent, alive)) {
             SessionCloseAction.CLOSE -> onClose()
             SessionCloseAction.ASK, SessionCloseAction.END_REMOTE -> closeTarget = freezeSessionCloseTarget(
                 now,
@@ -840,7 +840,7 @@ fun TerminalScreen(
                             controller.pasteFromMenu(ts.session, expectedUpload, token)
                         }
                     },
-                    onUpload = if (ts.keepAliveEligible) ({ putKeyboardAway(); showAttachmentSources = true }) else null,
+                    onUpload = if (ts.keepAliveEligible && !ts.undecided) ({ putKeyboardAway(); showAttachmentSources = true }) else null,
                     onOpenSearch = {
                         keysOpen = false
                         showComposer = false

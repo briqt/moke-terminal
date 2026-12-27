@@ -6,6 +6,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.briqt.moke.MokeApplication
 import com.briqt.moke.R
 import com.briqt.moke.core.uniffi.Block
+import com.briqt.moke.core.uniffi.TmuxAction
 import com.briqt.moke.data.Host
 import com.briqt.moke.data.SessionPersistence
 import com.briqt.moke.data.TmuxTargetStamp
@@ -155,6 +156,15 @@ class KernelTmuxTest {
             val target = action("another session") { sessions.tmux.create(live, name + "b") }?.let(sessions::get)
             checkNotNull(target).session.updateSize(80, 24, 8, 16)
             action("listed") { while (live.tmux.refresh().sessions.none { it.name == name + "b" }) yield() }
+            // A delivered open that no longer has an owner must not publish a row.
+            val unowned = live.tmuxState.value.let { state ->
+                checkNotNull(state.selectionFor(state.sessions.single { it.name == name + "b" }))
+            }
+            val rows = sessions.sessions.value
+            action("unowned open") {
+                sessions.tmux.request(live.scopeKey.core(), TmuxAction.Select(unowned.core(), true))
+            }
+            assertEquals(rows, sessions.sessions.value)
             route.leads = servers[1]!!
             val record = KnownHosts.idOf("127.0.0.1", route.port)
             suspend fun forget() = assertEquals(KnownHosts.Commit.Written, action("cleared") {

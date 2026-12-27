@@ -184,8 +184,13 @@ internal abstract class TmuxBackend(
         manage(ts, TmuxAction.EndCurrent(selection.core(), onlyIfAlone))
 
     suspend fun select(source: TermSession, target: TmuxSelection, detachOthers: Boolean) =
-        (submit(source, TmuxAction.Select(target.core(), detachOthers)) as? TmuxOutcome.Session)?.connectionId
+        sessions.choose(source, target, null, null, answering = false, takeOver = detachOthers)
 
     suspend fun create(source: TermSession, name: String) =
-        (submit(source, TmuxAction.Create(name)) as? TmuxOutcome.Session)?.connectionId
+        sessions.choose(source, null, name, null, answering = false, takeOver = false)
+
+    suspend fun submitChoice(source: TermSession, target: TmuxSelection?, name: String?, takeOver: Boolean): String? {
+        val action = if (target == null) TmuxAction.Create(checkNotNull(name)) else TmuxAction.Select(target.core(), takeOver)
+        return (submit(source, action) as? TmuxOutcome.Session)?.connectionId
+    }
 }

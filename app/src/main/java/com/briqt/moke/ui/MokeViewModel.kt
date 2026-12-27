@@ -22,6 +22,7 @@ import com.briqt.moke.data.Host
 import com.briqt.moke.terminal.HostKeyChangePrompt
 import com.briqt.moke.terminal.HostKeyPrompt
 import com.briqt.moke.terminal.KnownHosts
+import com.briqt.moke.terminal.TerminalAlerts
 import com.briqt.moke.terminal.TermSession
 import com.briqt.moke.terminal.TmuxIntent
 import com.briqt.moke.terminal.TmuxLaunchPolicy
@@ -840,30 +841,35 @@ class MokeViewModel(app: Application) : AndroidViewModel(app) {
         sessions.tmux.endCurrent(ts, selection, onlyIfAlone)
 
     suspend fun openTmuxSession(source: TermSession, target: TmuxSelection, detachOthers: Boolean = false): String? =
-        sessions.tmux.select(source, target, detachOthers)
+        sessions.choose(source, target, null, TerminalAlerts.visibleSessionId, false, detachOthers)
 
-    suspend fun tmuxNew(source: TermSession, name: String): String? = sessions.tmux.create(source, name)
+    suspend fun tmuxNew(source: TermSession, name: String): String? = sessions.choose(source, null, name, TerminalAlerts.visibleSessionId, false, false)
 
     /** [useSsh]: open this time over SSH because the server has no mosh-server; saved host settings stay as they are. */
-    suspend fun reconnectSession(source: TermSession, useSsh: Boolean = false): String {
+    suspend fun reconnectSession(source: TermSession, useSsh: Boolean = false, missing: Boolean = false): String {
         tmuxSheets.invalidate(source.scopeKey)
         val epoch = sessions.nextTmuxChoice(source.host.id)
         return storeMutex.withLock {
             val saved = sessions.storedRouteOf(source.host.id)
             val route = saved.route
             val ok = route as? Route.Ok
+            if (sessions.get(source.id) !== source) return@withLock ""
             if (ok != null && !sessions.routeMatches(source, saved)) return@withLock openSessionLocked(ok.host, epoch)
             touchHost(source.host)
-            val intent = source.tmux.reconnectIntent()
-            val picker = intent == TmuxIntent.None && ok?.host?.persistence == SessionPersistence.TMUX
+            val picker = missing || source.undecided
+            val plain = source.tmuxIntent == TmuxIntent.None &&
+                source.destination.value == com.briqt.moke.core.uniffi.Destination.Shell
+            val intent = if (picker || plain) TmuxIntent.None else source.tmux.reconnectIntent()
+            if (sessions.get(source.id) !== source || missing && !source.tmuxState.value.restoreMissing) return@withLock ""
             val host = ok?.host ?: source.host
             val refused = refusalOf(source.host.id, route)
             val session = sessions.open(
+                inPlaceOf = source, undecided = picker, missing = missing,
                 networkEpoch = saved.epoch,
                 host = host, suppressLogin = picker,
                 jumpHost = ok?.jump, network = ok?.network,
                 refusal = refused?.connectFailureText(getApplication()),
-                tmuxIntent = intent, rememberEpoch = epoch, observeTmux = picker || intent != TmuxIntent.None,
+                tmuxIntent = intent, rememberEpoch = epoch, observeTmux = picker || source.group.remote || intent != TmuxIntent.None,
                 sshInsteadOfMosh = useSsh || source.sshInsteadOfMosh,
             ).also {
                 it.recovery.value = refused?.networkRecovery()
@@ -892,11 +898,14 @@ class MokeViewModel(app: Application) : AndroidViewModel(app) {
         touchHost(current)
         // A host-card action starts a new choice, not an implicit attachment to saved memory.
         val intent = TmuxIntent.None
-        val picker = TmuxLaunchPolicy.requestsPicker(route)
+        val picker = !current.isTelnet && TmuxLaunchPolicy.requestsPicker(route)
+        val pending = sessions.sessions.value.firstOrNull { it.host.id == host.id && it.undecided &&
+            !it.tmuxState.value.targetChanged && sessions.routeMatches(it, saved) }?.takeIf { picker }
+        if (pending != null && pending.alive.value) return pending.id
         val refused = refusalOf(host.id, route)
         val ts = sessions.open(
             networkEpoch = saved.epoch,
-            host = current, suppressLogin = picker,
+            host = current, suppressLogin = picker, inPlaceOf = pending, undecided = picker,
             jumpHost = ok?.jump, network = ok?.network, refusal = refused?.connectFailureText(getApplication()),
             tmuxIntent = intent,
             rememberEpoch = epoch, observeTmux = picker,
@@ -906,30 +915,30 @@ class MokeViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun tmuxSheetSource(request: TmuxSheetRequest): TermSession? =
-        sessions.get(request.source.connectionId)?.takeIf { tmuxSheets.owns(request) && it.scopeKey == request.source }
+        sessions.sessions.value.firstOrNull { it.scopeKey == request.source }?.takeIf { tmuxSheets.owns(request) && it.scopeKey == request.source }
 
     private fun finishTmuxSheet(request: TmuxSheetRequest, newId: String) {
-        val disposable = tmuxSheets.finish(request, newId) ?: return
-        // A late completion from an abandoned visit cannot dispose a source now used independently.
-        sessions.get(disposable.connectionId)?.takeIf { it.scopeKey == disposable }?.let { closeSession(it.id) }
+        tmuxSheets.finish(request, newId)
     }
 
     internal suspend fun pickTmuxSession(request: TmuxSheetRequest, target: TmuxSelection): String? {
         val source = tmuxSheetSource(request) ?: return null
-        val id = openTmuxSession(source, target) ?: return null
+        val id = sessions.choose(source, target, null, source.id, true, false) ?: return null
         finishTmuxSheet(request, id)
         return id
     }
 
     internal suspend fun createPickedTmuxSession(request: TmuxSheetRequest, name: String): String? {
         val source = tmuxSheetSource(request) ?: return null
-        val id = tmuxNew(source, name) ?: return null
+        val id = sessions.choose(source, null, name, source.id, true, false) ?: return null
         finishTmuxSheet(request, id)
         return id
     }
 
     suspend fun duplicateSession(id: String): String? = storeMutex.withLock {
         val source = sessions.get(id) ?: return@withLock null
+        if (source.destination.value != com.briqt.moke.core.uniffi.Destination.Shell)
+            return@withLock openSessionLocked(source.host, sessions.nextTmuxChoice(source.host.id))
         val saved = sessions.storedRouteOf(source.host.id)
         val route = saved.route
         val ok = route as? Route.Ok
@@ -1069,7 +1078,7 @@ class MokeViewModel(app: Application) : AndroidViewModel(app) {
     /** 把远端路径写进终端输入行（已 shell 转义），省掉在手机上手打长路径。 */
     fun sendToTerminal(sessionId: String, text: String) {
         val ts = sessions.get(sessionId) ?: return
-        if (!ts.alive.value || !ts.dataReady.value || ts.tmuxState.value.targetChanged) return
+        if (ts.undecided || !ts.alive.value || !ts.dataReady.value || ts.tmuxState.value.targetChanged) return
         ts.session.write(text)
     }
 

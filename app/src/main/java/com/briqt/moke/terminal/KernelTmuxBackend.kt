@@ -217,6 +217,8 @@ internal class KernelTmuxBackend(
                 is TmuxEffect.OpenTemp, is TmuxEffect.OpenSession -> withContext(Dispatchers.Main.immediate) {
                     val key = if (effect is TmuxEffect.OpenTemp) effect.step.scope
                         else (effect as TmuxEffect.OpenSession).step.scope
+                    val opening = sessions.openings[key.scope()]
+                    if (effect is TmuxEffect.OpenSession && opening == null) return@withContext
                     retryRoute(key) { route, saved ->
                         // Asked first: nothing may wait between the claim and the connection it stands for.
                         val refused = (context.applicationContext as MokeApplication)
@@ -245,7 +247,10 @@ internal class KernelTmuxBackend(
                                     if (!transferred && kernel.tmuxExecution(id) == execution) dispose(link.key)
                                 }
                             } else if (effect is TmuxEffect.OpenSession) {
+                                val plan = opening ?: return@withLock false
+                                if (sessions.openings[key.scope()] !== plan || !plan.valid(sessions)) return@withLock false
                                 val destination = sessions.open(
+                                    inPlaceOf = plan.old, staged = true,
                                     networkEpoch = saved.target.epoch,
                                     host = route.host, jumpHost = route.jump, network = route.network,
                                     tmuxIntent = TmuxIntent.Open(effect.target.ref(), effect.takeOver),
@@ -253,7 +258,8 @@ internal class KernelTmuxBackend(
                                     refusal = refused?.connectFailureText(context), server = server,
                                 )
                                 destination.recovery.value = refused?.networkRecovery()
-                                finish(TmuxAnswer.Opened(destination.id))
+                                plan.staged = destination
+                                finish(TmuxAnswer.Opened(destination.connectionId))
                             }
                             false
                         }

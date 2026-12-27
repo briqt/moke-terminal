@@ -361,7 +361,7 @@ private fun rememberSessionCloser(
             sessions.firstOrNull { it.id == id }?.let { session ->
                 val state = session.tmuxState.value
                 val observe = observes(session)
-                when (val action = sessionCloseAction(state, confirmClose, remoteCloseAction, observe, session.alive.value)) {
+                when (val action = if (session.undecided) SessionCloseAction.CLOSE else sessionCloseAction(state, confirmClose, remoteCloseAction, observe, session.alive.value)) {
                     SessionCloseAction.CLOSE -> onClose(id)
                     SessionCloseAction.ASK, SessionCloseAction.END_REMOTE -> {
                         val viaJump = session.jumpHost?.let { resources.getString(R.string.tmux_via_jump, it.displayName) }.orEmpty()

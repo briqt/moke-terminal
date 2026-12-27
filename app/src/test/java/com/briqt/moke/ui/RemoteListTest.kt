@@ -4,6 +4,7 @@ import androidx.activity.ComponentActivity
 import androidx.test.core.app.ApplicationProvider
 import com.briqt.moke.MokeApplication
 import com.briqt.moke.R
+import com.briqt.moke.core.uniffi.Destination
 import com.briqt.moke.core.uniffi.Kernel
 import com.briqt.moke.core.uniffi.TmuxAction
 import com.briqt.moke.core.uniffi.TmuxAnswer
@@ -90,9 +91,12 @@ internal class ServerWithSessions {
             ClassParameter.from(TmuxScope::class.java, source), ClassParameter.from(TmuxAction::class.java, action),
             ClassParameter.from(Boolean::class.javaPrimitiveType, waiterOnly), ClassParameter.from(Continuation::class.java, next))
         val sessions = ApplicationProvider.getApplicationContext<MokeApplication>().sessions
-        val from = checkNotNull(sessions.get(source.connectionId))
+        val from = checkNotNull(sessions.sessions.value.find { it.connectionId == source.connectionId })
         val intent = if (action is TmuxAction.Select) TmuxIntent.Open(action.selection.session.ref(), action.takeOver) else TmuxIntent.None
-        val opened = TmuxOutcome.Session(sessions.open(from.host, networkEpoch = 0, tmuxIntent = intent).id)
+        val plan = sessions.openings[from.scopeKey]
+        val destination = sessions.open(from.host, networkEpoch = 0, tmuxIntent = intent, inPlaceOf = plan?.old, staged = plan != null)
+        plan?.staged = destination
+        val opened = TmuxOutcome.Session(destination.connectionId)
         val telling: suspend () -> TmuxOutcome = { gate?.await(); opened }
         return telling.startCoroutineUninterceptedOrReturn(next)
     }
@@ -144,7 +148,7 @@ class RemoteListTest {
         fun count(n: Int) = n.toString() in row(heading)
         /** The server let it in, and it is in [name] from the start. */
         suspend fun connect(ts: TermSession, name: String?) {
-            if (name != null) ServerWithSessions.inside[ts.id] = name
+            if (name != null) ServerWithSessions.inside[ts.connectionId] = name
             meanwhile { app.sessions.tmux.fact(TmuxInput.Ready(ts.scopeKey.core(), TmuxReady("a".repeat(32), true, null))) }
             ts.dataReady.value = true
             look(ts)
@@ -161,7 +165,7 @@ class RemoteListTest {
         }
         suspend fun open(host: Host, name: String?) = app.sessions.open(host.summary(), networkEpoch = 0, observeTmux = true).also { connect(it, name) }
         suspend fun lose(ts: TermSession) {
-            ServerWithSessions.inside -= ts.id
+            ServerWithSessions.inside -= ts.connectionId
             meanwhile { app.sessions.tmux.fact(TmuxInput.Eof(ts.scopeKey.core())) }
             ts.controller.onSessionFinished(255)
             until { !ts.alive.value }
@@ -183,6 +187,24 @@ class RemoteListTest {
         work()
         // They outlast the application, and the next test has its own.
         for (it in listOf(host, plain)) meanwhile { app.kernelStores.removeHost(it.id) }
+    }
+
+    @Test(timeout = 90_000)
+    fun manualDetachReturnsTheRowToItsShell() = onPage {
+        val shell = open(host, "agent")
+        until { shell.destination.value is Destination.Remote }
+        ServerWithSessions.inside.remove(shell.connectionId)
+        look(shell)
+        assertTrue(shell.tmuxState.value.presence is TmuxPresence.Shell)
+        assertEquals(Destination.Shell, shell.destination.value)
+        assertEquals("", shell.automaticPrefix.value)
+        toSessions()
+        until { count(3) }
+        tap(heading)
+        tap("agent")
+        val fresh = opened(listOf(shell))
+        inFront(fresh)
+        assertEquals(listOf(shell, fresh), sessions)
     }
 
     // What stays as it was.
@@ -256,6 +278,8 @@ class RemoteListTest {
         tap(text(R.string.reconnect))
         val again = opened(listOf(ts))
         inFront(again)
+        assertEquals(ts.id, again.id)
+        assertTrue(ts.connectionId != again.connectionId)
         assertEquals(TmuxIntent.Open(binding), again.tmuxIntent)
         connect(again, "agent")
         assertNull(vm.tmuxSheet.value)
@@ -295,7 +319,7 @@ class RemoteListTest {
         toSessions()
         // The list it got first is older than its terminal, and nobody looks on this page.
         connect(late, null)
-        ServerWithSessions.inside[late.id] = "agent"
+        ServerWithSessions.inside[late.connectionId] = "agent"
         tap(heading)
         until { row("agent") == listOf("agent", text(R.string.tmux_opened)) }
         tap("agent")
@@ -312,10 +336,12 @@ class RemoteListTest {
         until { shows("build") }
         val gate = CompletableDeferred<Unit>().also { ServerWithSessions.gate = it }
         tap("build")
+        try {
+            until { app.sessions.openings[ts.scopeKey]?.staged != null }
+            assertEquals(listOf(ts), sessions)
+            assertEquals(ts.id, TerminalAlerts.visibleSessionId)
+        } finally { gate.complete(Unit) }
         val opened = opened(listOf(ts))
-        until { row("build").isEmpty() }
-        assertEquals(ts.id, TerminalAlerts.visibleSessionId)
-        gate.complete(Unit)
         inFront(opened)
         assertEquals(listOf(ts, opened), sessions)
     }
@@ -335,9 +361,8 @@ class RemoteListTest {
         tap(heading)
         until { row("agent") == listOf("agent") }
         tap("agent")
-        val again = opened(listOf(ts, astray))
-        inFront(again)
-        assertEquals("agent", (again.tmuxIntent as TmuxIntent.Open).target.name)
+        inFront(astray)
+        assertEquals(listOf(ts, astray), sessions)
     }
 
     @Test(timeout = 90_000)

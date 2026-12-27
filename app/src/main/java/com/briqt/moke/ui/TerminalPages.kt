@@ -90,9 +90,7 @@ internal fun TerminalPage(app: AppPages, page: Screen.Terminal, ts: TermSession,
         app.launchSessionRequest("session:${ts.id}", page, context) {
             vm.refreshNetworkReads()
             if (nav.screen !== page || vm.sessions.get(ts.id) !== ts) return@launchSessionRequest null
-            val newId = vm.reconnectSession(ts, useSsh)
-            if (newId.isNotBlank() && newId != ts.id) vm.closeSession(ts.id)
-            newId
+            vm.reconnectSession(ts, useSsh)
         }
     }
     // 连接失败 → 改配置：失败的会话只有一行报错，关掉它，编辑的是主机的**最新**配置（ts.host 是打开那一刻的快照）。
@@ -220,7 +218,7 @@ private fun TmuxPicker(app: AppPages, page: Screen.Terminal, ts: TermSession, re
         onPick = { selection -> app.requestSession("session:${ts.id}", page) { vm.pickTmuxSession(request, selection) } },
         onNew = { name -> app.requestSession("session:${ts.id}", page) { vm.createPickedTmuxSession(request, name) } },
         onRefresh = refresh,
-        onPlainShell = { vm.dismissTmuxSheet(request) },
+        onPlainShell = { vm.sessions.settle(ts, ts.tmuxState.value.currentBinding?.session); vm.dismissTmuxSheet(request) },
         onPresented = remember(request.serial) { { vm.tmuxSheetPresented(request) } },
     )
 }

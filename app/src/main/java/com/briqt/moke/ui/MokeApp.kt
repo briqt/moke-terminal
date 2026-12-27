@@ -157,7 +157,7 @@ fun MokeApp(vm: MokeViewModel = viewModel()) {
             middle = {
                 when {
                     terminal != null && session == null && held == null -> GoneSession(app, terminal.sessionId)
-                    terminal != null -> key(terminal.sessionId) {
+                    terminal != null -> key(terminal.sessionId, session) {
                         if (session != null) SessionVisit(app, session, terminal.visit)
                         if (screen is Screen.FileViewer) DocumentPage(app, screen)
                         else if (session != null) TerminalPage(app, terminal, session, arrangement, stays = openSessionsRequest == null, pickAttachments, back)

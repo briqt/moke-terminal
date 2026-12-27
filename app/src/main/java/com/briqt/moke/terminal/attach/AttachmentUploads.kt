@@ -119,7 +119,7 @@ class AttachmentUploads(
         }
     }
 
-    fun canUpload(ts: TermSession): Boolean = !ts.host.isTelnet && ts.transport !is RefusedTransport && ts.keepAliveEligible
+    fun canUpload(ts: TermSession): Boolean = !ts.undecided && !ts.host.isTelnet && ts.transport !is RefusedTransport && ts.keepAliveEligible
 
     /** A separate upload connection can be used while the terminal is still starting. */
     fun canTake(ts: TermSession): Boolean = isCurrent(ts) && ts.alive.value && !ts.connectFailed.value && canUpload(ts)

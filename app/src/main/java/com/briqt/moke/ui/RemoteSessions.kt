@@ -87,7 +87,7 @@ internal data class RemoteViewer(
     val ready: Boolean,
 ) {
     fun connection() = RemoteConnection(
-        scope.core(), host, persistent, telnet, alive, ready, readAt,
+        scope.copy(connectionId = id).core(), host, persistent, telnet, alive, ready, readAt,
         TmuxPhase.valueOf(state.phase.name), state.targetChanged, state.presence is TmuxPresence.Ended,
         state.currentBinding?.session?.core(), intent.core(), state.snapshot?.verified == true,
         (state.presence as? TmuxPresence.Unknown)?.reason?.let { reason ->
