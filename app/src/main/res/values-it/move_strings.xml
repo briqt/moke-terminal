@@ -61,7 +61,7 @@
     <string name="move_end_sessions_title">Termina prima le sessioni</string>
     <string name="move_end_sessions_body">L’importazione riavvia la nuova app. Termina prima le sue sessioni e trasferimenti.</string>
     <string name="move_wake_failed_title">Impossibile raggiungere la vecchia app</string>
-    <string name="move_wake_failed_body">Il sistema ha bloccato la lettura dalla vecchia app. Aprila prima, poi torna qui e tocca Riprova.</string>
+    <string name="move_wake_failed_body">Il sistema ha bloccato la lettura dalla vecchia app. Aprila prima, poi torna qui.</string>
     <string name="move_stuck_title">Spostamento non completato</string>
     <string name="move_stuck_body">Impossibile scrivere nell’archivio. Libera spazio e riprova. La nuova app non può essere usata fino al completamento.</string>
 

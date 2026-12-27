@@ -57,7 +57,7 @@
     <string name="move_end_sessions_title">Akhiri sesi terlebih dahulu</string>
     <string name="move_end_sessions_body">Mengimpor akan memulai ulang aplikasi baru. Akhiri sesi dan transfernya terlebih dahulu.</string>
     <string name="move_wake_failed_title">Tidak dapat menjangkau aplikasi lama</string>
-    <string name="move_wake_failed_body">Sistem memblokir pembacaan dari aplikasi lama. Buka aplikasi lama terlebih dahulu, lalu kembali ke sini dan ketuk Coba lagi.</string>
+    <string name="move_wake_failed_body">Sistem memblokir pembacaan dari aplikasi lama. Buka aplikasi lama terlebih dahulu, lalu kembali ke sini.</string>
     <string name="move_stuck_title">Pemindahan belum selesai</string>
     <string name="move_stuck_body">Tidak dapat menulis ke penyimpanan. Kosongkan ruang lalu coba lagi. Aplikasi baru tidak dapat digunakan hingga selesai.</string>
 

@@ -59,7 +59,7 @@
     <string name="move_end_sessions_title">Önce oturumları sonlandırın</string>
     <string name="move_end_sessions_body">İçe aktarma yeni uygulamayı yeniden başlatır. Önce oturumlarını ve aktarımlarını sonlandırın.</string>
     <string name="move_wake_failed_title">Eski uygulamaya ulaşılamadı</string>
-    <string name="move_wake_failed_body">Sistem eski uygulamadan okumayı engelledi. Önce eski uygulamayı açın, ardından buraya dönüp Tekrar dene düğmesine dokunun.</string>
+    <string name="move_wake_failed_body">Sistem eski uygulamadan okumayı engelledi. Önce eski uygulamayı açın, ardından buraya dönün.</string>
     <string name="move_stuck_title">Taşıma tamamlanmadı</string>
     <string name="move_stuck_body">Depolama alanına yazılamadı. Yer açın ve tekrar deneyin. Tamamlanmadan yeni uygulama kullanılamaz.</string>
 

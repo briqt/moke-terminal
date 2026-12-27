@@ -63,7 +63,7 @@
     <string name="move_end_sessions_title">Najpierw zakończ sesje</string>
     <string name="move_end_sessions_body">Import uruchamia ponownie nową aplikację. Najpierw zakończ jej sesje i transfery.</string>
     <string name="move_wake_failed_title">Nie można połączyć ze starą aplikacją</string>
-    <string name="move_wake_failed_body">System zablokował odczyt ze starej aplikacji. Najpierw otwórz starą aplikację, potem wróć tutaj i stuknij Ponów.</string>
+    <string name="move_wake_failed_body">System zablokował odczyt ze starej aplikacji. Najpierw otwórz starą aplikację, potem wróć tutaj.</string>
     <string name="move_stuck_title">Przenoszenie nie zostało ukończone</string>
     <string name="move_stuck_body">Nie udało się zapisać w pamięci. Zwolnij miejsce i spróbuj ponownie. Do czasu ukończenia nie można korzystać z nowej aplikacji.</string>
 

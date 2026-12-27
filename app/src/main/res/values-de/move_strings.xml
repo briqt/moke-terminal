@@ -59,7 +59,7 @@
     <string name="move_end_sessions_title">Sitzungen zuerst beenden</string>
     <string name="move_end_sessions_body">Für den Import startet die neue App neu. Beende zuerst ihre Sitzungen und Übertragungen.</string>
     <string name="move_wake_failed_title">Alte App nicht erreichbar</string>
-    <string name="move_wake_failed_body">Das System hat das Lesen aus der alten App blockiert. Öffne zuerst die alte App, kehre dann hierher zurück und tippe auf Erneut versuchen.</string>
+    <string name="move_wake_failed_body">Das System hat das Lesen aus der alten App blockiert. Öffne zuerst die alte App und kehre dann hierher zurück.</string>
     <string name="move_stuck_title">Übernahme nicht abgeschlossen</string>
     <string name="move_stuck_body">Speicher konnte nicht beschrieben werden. Gib Speicherplatz frei und versuche es erneut. Bis dahin kann die neue App nicht verwendet werden.</string>
 

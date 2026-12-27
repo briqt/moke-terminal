@@ -61,7 +61,7 @@
     <string name="move_end_sessions_title">Terminez d’abord vos sessions</string>
     <string name="move_end_sessions_body">L’importation redémarre la nouvelle app. Terminez d’abord ses sessions et transferts.</string>
     <string name="move_wake_failed_title">Impossible de joindre l’ancienne app</string>
-    <string name="move_wake_failed_body">Le système a bloqué la lecture depuis l’ancienne app. Ouvrez-la d’abord, puis revenez ici et appuyez sur Réessayer.</string>
+    <string name="move_wake_failed_body">Le système a bloqué la lecture depuis l’ancienne app. Ouvrez-la d’abord, puis revenez ici.</string>
     <string name="move_stuck_title">Le transfert n’est pas terminé</string>
     <string name="move_stuck_body">Impossible d’écrire dans le stockage. Libérez de l’espace et réessayez. La nouvelle app ne peut pas être utilisée tant que ce n’est pas terminé.</string>
 

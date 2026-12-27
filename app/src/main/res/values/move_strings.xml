@@ -59,7 +59,7 @@
     <string name="move_end_sessions_title">End your sessions first</string>
     <string name="move_end_sessions_body">Importing restarts the new app. End its sessions and transfers first.</string>
     <string name="move_wake_failed_title">Couldn\'t reach the old app</string>
-    <string name="move_wake_failed_body">The system blocked reading from the old app. Open the old app first, then return here and tap Retry.</string>
+    <string name="move_wake_failed_body">The system blocked reading from the old app. Open the old app, then return here.</string>
     <string name="move_stuck_title">Moving isn\'t finished</string>
     <string name="move_stuck_body">Couldn\'t write to storage. Free up space and try again. The new app can\'t be used until this is done.</string>
 

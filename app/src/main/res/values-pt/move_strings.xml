@@ -61,7 +61,7 @@
     <string name="move_end_sessions_title">Encerre suas sessões primeiro</string>
     <string name="move_end_sessions_body">Importar reinicia o novo app. Encerre primeiro suas sessões e transferências.</string>
     <string name="move_wake_failed_title">Não foi possível acessar o app antigo</string>
-    <string name="move_wake_failed_body">O sistema bloqueou a leitura do app antigo. Abra o app antigo primeiro, depois volte aqui e toque em Tentar novamente.</string>
+    <string name="move_wake_failed_body">O sistema bloqueou a leitura do app antigo. Abra o app antigo primeiro e depois volte aqui.</string>
     <string name="move_stuck_title">A migração não terminou</string>
     <string name="move_stuck_body">Não foi possível gravar no armazenamento. Libere espaço e tente novamente. O novo app não pode ser usado até concluir.</string>
 

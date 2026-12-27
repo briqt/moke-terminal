@@ -8,8 +8,11 @@ import android.content.pm.Signature
 import android.net.Uri
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
+import android.os.RemoteException
 import android.os.SystemClock
+import android.system.ErrnoException
 import android.system.Os
+import android.system.OsConstants
 import android.system.StructPollfd
 import androidx.test.core.app.ApplicationProvider
 import com.briqt.moke.BuildConfig
@@ -20,7 +23,10 @@ import com.briqt.moke.data.StoreResult
 import com.briqt.moke.ui.PreviewTestStorage
 import com.briqt.moke.ui.finishTerminalApplication
 import java.io.File
+import java.io.FileNotFoundException
+import java.io.IOException
 import java.io.OutputStream
+import java.nio.file.AccessDeniedException
 import java.time.Duration
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -57,6 +63,15 @@ internal class NeverWaits {
     }
 }
 
+/** The provider returned a pipe, but access failed when reading from it. */
+@Implements(Os::class)
+internal class DeniedRead {
+    companion object {
+        @Suppress("unused", "UNUSED_PARAMETER")
+        @JvmStatic @Implementation fun poll(files: Array<StructPollfd>, timeoutMs: Int): Int = throw SecurityException()
+    }
+}
+
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36], application = MokeApplication::class, shadows = [PreviewTestStorage::class, NeverWaits::class])
 class MoverTest {
@@ -75,6 +90,8 @@ class MoverTest {
         var before: () -> Unit = {}
         var after: () -> Unit = {}
         var comparing: () -> Unit = {}
+        var deny = false
+        var noPipe = false
         var read = 0
         val leaving get() = movedOut.state.value
 
@@ -97,7 +114,9 @@ class MoverTest {
             end(unreadable, emptySet())
         }
 
-        override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
+        override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor? {
+            if (deny) throw SecurityException()
+            if (noPipe) return null
             read++
             val parcel = temporary.newFile().also { file -> file.outputStream().use { pack(it) } }
             return ParcelFileDescriptor.open(parcel, ParcelFileDescriptor.MODE_READ_ONLY)
@@ -151,6 +170,61 @@ class MoverTest {
         }
     }
 
+    @Test fun onlyRefusalBeforeReceivingTheParcelMeansTheOldAppIsUnreachable() {
+        val failures = listOf(
+            SecurityException(), IOException(SecurityException()), AccessDeniedException("pipe"), RemoteException(),
+            FileNotFoundException(), ErrnoException("open", OsConstants.EACCES), ErrnoException("open", OsConstants.EPERM),
+        )
+        for (error in failures) {
+            assertEquals(Mover.Failure.UNREACHABLE, moveFailure(error, opening = true))
+            assertEquals(Mover.Failure.UNREADABLE, moveFailure(error, opening = false))
+        }
+        assertEquals(Mover.Failure.UNREADABLE, moveFailure(IOException(), opening = true))
+        assertEquals(Mover.Failure.NO_SPACE, moveFailure(IOException(ErrnoException("write", OsConstants.ENOSPC)), opening = false))
+        assertEquals(Mover.Failure.NEWER, moveFailure(NewerParcel(), opening = false))
+    }
+
+    @Test(timeout = 30_000) fun accessDeniedWhenOpeningThePipeLetsTheUserWakeTheOldApp(): Unit = runBlocking {
+        app.maintenance?.join()
+        val other = OtherApp("first").apply { deny = true }
+        val run = Run().does { offer() }
+        assertEquals(Mover.State.Failed(Mover.Failure.UNREACHABLE), run.take())
+        assertTrue(app.changes.open)
+        other.deny = false
+        other.noPipe = true
+        assertEquals(Mover.State.Failed(Mover.Failure.UNREACHABLE), run.take())
+        other.noPipe = false
+        assertEquals(Mover.State.Arrived, run.take())
+    }
+
+    @Test(timeout = 30_000)
+    @Config(shadows = [DeniedRead::class])
+    fun aReadDeniedAfterOpeningThePipeIsStillAReadFailure(): Unit = runBlocking {
+        app.maintenance?.join()
+        val other = OtherApp("first")
+        assertEquals(Mover.State.Failed(Mover.Failure.UNREADABLE), Run().take())
+        assertEquals(1, other.read)
+        assertEquals(Leaving.NOT, other.leaving)
+        assertTrue(app.changes.open)
+    }
+
+    @Test(timeout = 30_000) fun aPendingRetryBelongsToThisRunAndEndsOnManualRetryOrDecline(): Unit = runBlocking {
+        app.maintenance?.join()
+        OtherApp("first").deny = true
+        val run = Run().does { offer() }
+        val denied = Mover.State.Failed(Mover.Failure.UNREACHABLE)
+        assertEquals(denied, run.take())
+        run.mover.retryOnReturn(true)
+        assertFalse(Run().mover.consumeRetryOnReturn())
+        assertTrue(run.mover.consumeRetryOnReturn())
+        assertFalse(run.mover.consumeRetryOnReturn())
+        run.mover.retryOnReturn(true)
+        assertEquals(denied, run.take())
+        assertFalse(run.mover.consumeRetryOnReturn())
+        run.does { retryOnReturn(true); decline() }
+        assertFalse(run.mover.consumeRetryOnReturn())
+    }
+
     @Test(timeout = 60_000) fun whatArrivedEarlierDoesNotStandForWhatIsHandedOverNow(): Unit = runBlocking {
         app.maintenance?.join()
         val first = OtherApp("first")
@@ -163,6 +237,11 @@ class MoverTest {
         assertTrue(here.goes())
         assertFalse(here.does { sent(); resultSeen() }.offered)
         assertTrue("the user may want to once more", here.does { offer() }.offered)
+
+        var askedAgain = false
+        first.before = { askedAgain = true }
+        here.does { sent() }
+        assertFalse("already offering a move", askedAgain)
 
         // Installed anew, with something else.
         val second = OtherApp("second")

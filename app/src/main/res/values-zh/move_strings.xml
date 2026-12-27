@@ -57,7 +57,7 @@
     <string name="move_end_sessions_title">请先结束会话</string>
     <string name="move_end_sessions_body">迁入数据需要重新启动新版应用。请先结束新版应用中的会话与传输。</string>
     <string name="move_wake_failed_title">无法连接旧版应用</string>
-    <string name="move_wake_failed_body">系统阻止跨应用读取。请先打开旧版应用，再返回此处点按重试。</string>
+    <string name="move_wake_failed_body">系统阻止跨应用读取。请先打开旧版应用，再返回此处。</string>
     <string name="move_stuck_title">数据还未迁入完成</string>
     <string name="move_stuck_body">无法写入存储。请清理空间后重试，完成前无法使用新版应用。</string>
 

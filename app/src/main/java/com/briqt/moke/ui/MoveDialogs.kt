@@ -43,6 +43,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.app.ActivityCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.briqt.moke.BuildConfig
 import com.briqt.moke.MokeApplication
@@ -291,10 +293,10 @@ private fun NewMoveDialogs(app: AppPages, application: MokeApplication) {
         null -> Unit
     }
     val failed = moverState as? Mover.State.Failed
-    if (failed != null && !failureDismissed) {
+    if (failed != null && !failureDismissed && question == null) {
         val retry = { start(replace = false) }
         val dismiss = { failureDismissed = true }
-        if (failed.reason == Mover.Failure.UNREACHABLE) WakeOldAppDialog({ context.openOtherApp() }, retry, dismiss)
+        if (failed.reason == Mover.Failure.UNREACHABLE) WakeOldAppDialog(mover, { context.openOtherApp() }, retry, dismiss)
         else MoveFailedDialog(failed.reason, { context.openOtherApp() }, retry, dismiss)
     }
 }
@@ -710,22 +712,30 @@ internal fun EndSessionsDialog(onClose: () -> Unit) {
 
 @Composable
 internal fun WakeOldAppDialog(
-    onOpenOld: () -> Unit,
+    mover: Mover,
+    onOpenOld: () -> Boolean,
     onRetry: () -> Unit,
     onLater: () -> Unit,
 ) {
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        if (mover.consumeRetryOnReturn()) onRetry()
+    }
+    fun later() {
+        mover.retryOnReturn(false)
+        onLater()
+    }
     MokeDialog(
-        onDismissRequest = onLater,
+        onDismissRequest = ::later,
         title = { Text(stringResource(R.string.move_wake_failed_title)) },
         text = { Text(stringResource(R.string.move_wake_failed_body), Modifier.verticalScroll(rememberScrollState())) },
         dismissButton = {
-            TextButton(onClick = onLater) {
+            TextButton(onClick = ::later) {
                 Text(stringResource(R.string.move_action_later), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            TextButton(onClick = onRetry) { Text(stringResource(R.string.action_retry)) }
+            TextButton(onClick = { mover.retryOnReturn(false); onRetry() }) { Text(stringResource(R.string.action_retry)) }
         },
         confirmButton = {
-            TextButton(onClick = onOpenOld) { Text(stringResource(R.string.move_action_open_old)) }
+            TextButton(onClick = { mover.retryOnReturn(onOpenOld()) }) { Text(stringResource(R.string.move_action_open_old)) }
         },
     )
 }

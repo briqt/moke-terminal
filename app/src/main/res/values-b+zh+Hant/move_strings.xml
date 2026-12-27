@@ -57,7 +57,7 @@
     <string name="move_end_sessions_title">請先結束工作階段</string>
     <string name="move_end_sessions_body">遷入資料需要重新啟動新版應用程式。請先結束新版應用程式中的工作階段與傳輸。</string>
     <string name="move_wake_failed_title">無法連線至舊版應用程式</string>
-    <string name="move_wake_failed_body">系統阻擋跨應用程式讀取。請先開啟舊版應用程式，再返回此處輕觸重試。</string>
+    <string name="move_wake_failed_body">系統阻擋跨應用程式讀取。請先開啟舊版應用程式，再返回此處。</string>
     <string name="move_stuck_title">資料尚未遷入完成</string>
     <string name="move_stuck_body">無法寫入儲存空間。請清理空間後重試，完成前無法使用新版應用程式。</string>
 
