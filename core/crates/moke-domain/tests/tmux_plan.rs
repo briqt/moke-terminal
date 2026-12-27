@@ -246,3 +246,28 @@ fn kill_only_if_alone_adds_attached_client_guard() {
     let expected = format!("#{{&&:{base},#{{==:#{{session_attached}},1}}}}");
     assert!(guarded.contains(&expected));
 }
+
+#[cfg(unix)]
+#[test]
+fn reported_socket_may_repeat_separators_but_not_change_components() {
+    let script = concat!(
+        include_str!("../src/tmux_plan/scripts/common.sh"),
+        r#"
+moke_select_socket() { return 1; }
+moke_socket=/tmp/tmux-1000/default
+moke_pid=42; moke_started=123
+matches() {
+    moke_reported=$1; moke_raw="42|123|$1"
+    moke_report_matches
+}
+matches /tmp//tmux-1000///default &&
+    ! matches /tmp/./tmux-1000/default &&
+    ! matches /tmp//tmux-1001/default
+"#
+    );
+    let status = std::process::Command::new("/bin/sh")
+        .args(["-c", script])
+        .status()
+        .unwrap();
+    assert!(status.success());
+}

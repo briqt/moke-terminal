@@ -197,7 +197,7 @@ moke_default_at() {
     moke_uint "$moke_uid" || return 1
     moke_base=$1
     [ "$(moke_canonical_dir "$moke_base")" = "$moke_base" ] && moke_safe_base "$moke_base" || return 1
-    moke_dir="$moke_base/tmux-$moke_uid"; moke_socket="$moke_dir/default"
+    moke_dir="${moke_base%/}/tmux-$moke_uid"; moke_socket="$moke_dir/default"
     if [ -e "$moke_dir" ] || [ -L "$moke_dir" ]; then moke_private_dir "$moke_dir" || return 1; fi
 }
 moke_default() {
@@ -215,7 +215,7 @@ moke_select_socket() {
     moke_uint "$moke_uid" || return 1
     moke_known_parent=${moke_socket%/*}; moke_base=${moke_known_parent%/*}
     case "$moke_socket" in
-        "$moke_base/tmux-$moke_uid/default") moke_default_at "$moke_base";;
+        "$moke_base/tmux-$moke_uid/default") moke_default_at "${moke_base:-/}";;
         *) moke_dir=
             [ "$(moke_canonical_dir "$moke_known_parent")" = "$moke_known_parent" ] && moke_safe_base "$moke_known_parent";;
     esac
@@ -263,7 +263,7 @@ moke_server() {
 $moke_raw
 MOKE_DARWIN_SERVER
     moke_uint "$moke_pid" && [ "$moke_pid" -gt 1 ] && moke_uint "$moke_started" && [ "$moke_started" -gt 0 ] || return 3
-    [ "$moke_reported" = "$moke_socket" ] && [ "$moke_raw" = "$moke_pid|$moke_started|$moke_reported" ] || return 3
+    moke_report_matches || return 3
     moke_darwin_proc "$moke_pid" && moke_socket_identity || return 3
     [ "$moke_socket_before" = "$moke_dev:$moke_ino" ] || return 3
     moke_server_row="$moke_pid|$moke_started|$moke_start_ticks|$moke_dev|$moke_ino|$moke_boot_id|$moke_socket"
