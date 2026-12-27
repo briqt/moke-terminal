@@ -6,7 +6,8 @@
 //! runs between the two session turns of a press, outside the session.
 mod recognize;
 use moke_text::{DirectoryEvidence, PaneLines};
-use moke_text::{GridSpan, SelectionCaps, SelectionStamp, TextAction, TextEntity, TextHit};
+pub use moke_text::SelectionCaps;
+use moke_text::{GridSpan, SelectionStamp, TextAction, TextEntity, TextHit};
 use moke_vt::Error as VtError;
 use moke_vt::engine::PointerStep;
 use moke_vt::engine::{Basis, FrameCell, Kind, Outcome, Probe, Reject};

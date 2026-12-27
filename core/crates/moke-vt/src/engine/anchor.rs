@@ -969,6 +969,24 @@ impl Terminal {
         Ok((!self.recheck_selection()).then_some(Reject::Changed))
     }
 
+    /// Validate the held selection before borrowing its current half-open
+    /// cell intervals. Rows and shift are sampled together. This does not
+    /// change the gesture, allocate a frame, or copy selected text.
+    pub fn selection_spans(
+        &mut self,
+        binding: i64,
+        id: i64,
+        revision: i64,
+    ) -> Result<Outcome<(Basis, &[Span])>> {
+        if let Some(reason) = self.identified(binding, id, revision)? {
+            return Ok(Outcome::Rejected(reason));
+        }
+        Ok(Outcome::Done((
+            self.basis(),
+            &self.frames.overlays.selected,
+        )))
+    }
+
     pub fn selection_text(
         &mut self,
         binding: i64,
@@ -1057,3 +1075,49 @@ impl Terminal {
 #[cfg(test)]
 #[path = "anchor_tests.rs"]
 mod tests;
+
+#[test]
+fn selection_spans_follow_only_the_held_revision() {
+    let mut t = super::tests::terminal(10, 3);
+    t.feed(b"abc").unwrap();
+    let frame = t
+        .freeze_frame(super::reference::request(0), 1 << 20)
+        .unwrap();
+    t.confirm_frame(frame.stamp()).unwrap();
+    let Outcome::Done(held) = t.select_all(1, 1).unwrap() else {
+        panic!()
+    };
+    let Outcome::Done((basis, spans)) = t.selection_spans(1, held.id, held.revision).unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(basis.shift, 0);
+    assert_eq!(
+        spans[0],
+        Span {
+            row: 0,
+            start: 0,
+            end: 10
+        }
+    );
+    assert_eq!(spans.len(), 3);
+    for (binding, id, rev) in [
+        (2, held.id, held.revision),
+        (1, held.id + 1, held.revision),
+        (1, held.id, held.revision + 1),
+    ] {
+        assert!(matches!(
+            t.selection_spans(binding, id, rev).unwrap(),
+            Outcome::Rejected(_)
+        ));
+    }
+    assert!(matches!(
+        t.selection_spans(1, held.id, held.revision).unwrap(),
+        Outcome::Done(_)
+    ));
+    t.feed(b"\rX").unwrap();
+    assert!(matches!(
+        t.selection_spans(1, held.id, held.revision).unwrap(),
+        Outcome::Rejected(_)
+    ));
+}
