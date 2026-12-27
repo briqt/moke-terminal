@@ -78,6 +78,14 @@ impl Storage {
     pub fn open() -> io::Result<Self> {
         Self::at(super::profile()?.join(".moke"))
     }
+    /// Use a separate profile for an isolated host. Never accept this path
+    /// from terminal output or a settings document.
+    pub fn open_profile(profile: &std::path::Path) -> io::Result<Self> {
+        if !profile.is_absolute() {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        Self::at(profile.join(".moke"))
+    }
     fn at(root: PathBuf) -> io::Result<Self> {
         let directory = private::directory(&root)?;
         let store = Self {

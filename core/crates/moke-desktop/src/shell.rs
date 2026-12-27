@@ -13,7 +13,7 @@ use moke_kernel::{
 };
 use moke_pty::{Control, Input as Keyboard, Output, Program};
 use moke_ssh::{Pty, SshError};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// How a local shell starts, besides its seed.
 pub struct ShellOptions {
@@ -29,9 +29,16 @@ impl ShellOptions {
     }
 
     pub(crate) fn link_raw(self, raw: std::ffi::OsString) -> (Membership, Connector) {
+        self.link_diagnosed(raw, Default::default())
+    }
+    pub(crate) fn link_diagnosed(
+        self,
+        raw: std::ffi::OsString,
+        diagnostic: Arc<OnceLock<i32>>,
+    ) -> (Membership, Connector) {
         (
             Membership::Absent,
-            Box::new(move |opening| Box::pin(start(self, opening, raw))),
+            Box::new(move |opening| Box::pin(start(self, opening, raw, diagnostic))),
         )
     }
 }
@@ -46,6 +53,8 @@ fn cells(size: &Pty) -> moke_pty::Size {
 
 fn failed(error: std::io::Error) -> Failure {
     let key = match error.kind() {
+        _ if matches!(error.raw_os_error(), Some(225 | 226 | 577 | 1260)) => "ShellBlocked",
+        std::io::ErrorKind::PermissionDenied => "ShellDenied",
         std::io::ErrorKind::NotFound => "ShellMissing",
         _ => "ShellFailed",
     };
@@ -60,6 +69,7 @@ async fn start(
     options: ShellOptions,
     opening: Opening,
     raw: std::ffi::OsString,
+    diagnostic: Arc<OnceLock<i32>>,
 ) -> Result<Live, Failure> {
     let ShellOptions {
         mut program,
@@ -86,7 +96,12 @@ async fn start(
     let (control, output, input) = started
         .await
         .map_err(|_| failed(std::io::Error::other("shell start task ended")))?
-        .map_err(failed)?;
+        .map_err(|e| {
+            if let Some(code) = e.raw_os_error() {
+                let _ = diagnostic.set(code);
+            }
+            failed(e)
+        })?;
     let observer = control.clone();
     Ok(Live {
         link: Arc::new(Shell {
@@ -179,6 +194,17 @@ mod tests {
     use moke_vt::{Size, engine::Mutation};
     use std::{path::Path, time::Duration};
 
+    #[test]
+    fn shell_failure_causes_are_distinct() {
+        for (code, want) in [
+            (2, "ShellMissing"),
+            (5, "ShellDenied"),
+            (1260, "ShellBlocked"),
+            (193, "ShellFailed"),
+        ] {
+            assert_eq!(failed(std::io::Error::from_raw_os_error(code)).key, want);
+        }
+    }
     #[test]
     fn local_shell_runs_behind_the_kernel_session() {
         exercise(false)

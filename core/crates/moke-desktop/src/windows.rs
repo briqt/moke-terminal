@@ -128,6 +128,14 @@ pub struct Launch {
     pub raw: OsString,
 }
 impl Launch {
+    /// A process-local diagnostic slot keeps the platform error code separate
+    /// from the portable connection failure and the terminal's displayed text.
+    pub fn link_diagnosed(
+        self,
+        diagnostic: std::sync::Arc<std::sync::OnceLock<i32>>,
+    ) -> (Membership, Connector) {
+        self.options.link_diagnosed(self.raw, diagnostic)
+    }
     pub fn link(self) -> (Membership, Connector) {
         self.options.link_raw(self.raw)
     }
