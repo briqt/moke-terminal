@@ -37,7 +37,11 @@ public sealed partial class SessionRow : UserControl
         AutomationProperties.SetName(Editor, Strings.Rename);
         AutomationProperties.SetName(Dismiss, Strings.CloseSession);
         ToolTipService.SetToolTip(Dismiss, Strings.CloseSession);
-        ActivateRow.Click += (_, _) => Selected?.Invoke();
+        ActivateRow.Click += (_, _) =>
+        {
+            // WinUI raises the second Click after DoubleTapped opened the editor.
+            if (Editor.Visibility != Visibility.Visible) Selected?.Invoke();
+        };
         ActivateRow.AddHandler(DoubleTappedEvent, new DoubleTappedEventHandler((_, e) =>
         {
             e.Handled = true;
