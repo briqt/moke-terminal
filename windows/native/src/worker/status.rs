@@ -40,7 +40,42 @@ fn signal(p: &ProgramStatus) -> Signal {
         ProgramState::Failed => Signal::Failed,
     }
 }
+fn displayed(bound: bool, visible: bool, keyboard: bool, foreground: bool) -> bool {
+    bound && visible && (keyboard || foreground)
+}
+
 impl View {
+    // A menu, title editor or confirmation button may own the keyboard
+    // while the terminal is still the active window's visible surface.
+    pub(super) async fn sync_visibility(&mut self) -> Result<()> {
+        use windows::Win32::{
+            Foundation::HWND,
+            UI::WindowsAndMessaging::{GetForegroundWindow, IsIconic},
+        };
+        let foreground = self.window != 0
+            && !self.focus
+            && unsafe {
+                let hwnd = HWND(self.window as _);
+                GetForegroundWindow() == hwnd && !IsIconic(hwnd).as_bool()
+            };
+        let shown = displayed(
+            self.window != 0,
+            self.size.visible(),
+            self.focus,
+            foreground,
+        );
+        if self.on_show != shown {
+            self.on_show = shown;
+            if shown {
+                self.seen()
+            }
+            if let Some(shell) = &mut self.shell {
+                shell.visibility(shown).await?;
+            }
+        }
+        Ok(())
+    }
+
     fn visible_directory(&self) -> &str {
         self.status
             .foreground
@@ -85,7 +120,7 @@ impl View {
         }
         if s.foreground.program != current.program {
             if current.program.is_empty() {
-                s.completed = !self.focus && !s.alternate && s.report.is_none();
+                s.completed = !self.on_show && !s.alternate && s.report.is_none();
                 s.shell_title = self.title.clone();
                 if s.report
                     .as_ref()
@@ -97,6 +132,9 @@ impl View {
                 s.completed = false;
             }
             s.since = Some(Instant::now());
+        }
+        if current.program.is_empty() {
+            s.shell_title = self.title.clone();
         }
         if current.program.is_empty()
             && let Some(dir) = &current.directory
@@ -143,7 +181,7 @@ impl View {
             s.alternate = update.alternate;
             s.changed = true;
         }
-        if s.report.is_none() && !self.focus {
+        if s.report.is_none() && !self.on_show {
             if has_output && !s.alternate && !s.output {
                 s.output = true;
                 s.changed = true
@@ -218,7 +256,7 @@ impl View {
         let row = desktop_session::decorate(Activity {
             report: report.map(signal),
             ended,
-            seen: self.focus,
+            seen: self.on_show,
             foreground,
             alternate: s.alternate,
             alert: s.alert.is_some(),
@@ -241,4 +279,13 @@ impl View {
             self.shared.events.notify(self.id, "session", value);
         }
     }
+}
+
+#[test]
+fn window_visibility_survives_focus_moving_to_a_dialog() {
+    assert!(displayed(true, true, true, false));
+    assert!(displayed(true, true, false, true));
+    assert!(!displayed(true, true, false, false));
+    assert!(!displayed(false, true, true, true));
+    assert!(!displayed(true, false, false, true));
 }

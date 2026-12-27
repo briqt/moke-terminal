@@ -111,6 +111,7 @@ struct View {
     title: String,
     typed: bool,
     focus: bool,
+    on_show: bool,
     preedit: String,
     anchor: Option<Mark>,
     end: Option<Mark>,
@@ -160,6 +161,7 @@ impl View {
             title: String::new(),
             typed: false,
             focus: false,
+            on_show: false,
             preedit: String::new(),
             anchor: None,
             end: None,
@@ -198,6 +200,7 @@ impl View {
     }
     async fn update(&mut self, kernel: &Kernel, snapshot: Snapshot) {
         timing::mark("snapshot");
+        let _ = self.sync_visibility().await;
         self.observe(&snapshot);
         let shell = self.shell.as_mut().unwrap();
         shell.through = snapshot.through;
@@ -343,6 +346,7 @@ impl View {
                     self.period = graphics::refresh_period();
                 }
                 self.size = s;
+                self.sync_visibility().await?;
                 if self.id == PREVIEW && s.visible() {
                     let grid = s.grid();
                     let mut sample = moke_vt::Terminal::new(grid, 512).map_err(|_| "frame")?;
@@ -387,6 +391,7 @@ impl View {
                 self.consumed.clear();
                 self.window = window;
                 self.id = view;
+                self.sync_visibility().await?;
                 if window != 0 {
                     self.shared.mouse.store(self.mouse, Ordering::Release);
                     self.shared
@@ -421,9 +426,6 @@ impl View {
             }
             Message::Focus(on) => {
                 self.focus = on;
-                if on {
-                    self.seen();
-                }
                 if !on {
                     if self.pasting() {
                         self.finish_transfer(Err("cancelled")).await;
@@ -431,9 +433,7 @@ impl View {
                     }
                     self.consumed.clear();
                 }
-                if let Some(s) = &mut self.shell {
-                    s.visibility(on).await?;
-                }
+                self.sync_visibility().await?;
                 self.paint();
             }
             Message::Shutdown | Message::Cancel | Message::Text(_) => {}

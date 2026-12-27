@@ -194,6 +194,8 @@ impl Hub {
                 if let Some(i) = self.index(self.active) {
                     let v = &mut self.views[i];
                     v.window = 0;
+                    v.focus = false;
+                    let _ = v.sync_visibility().await;
                     if v.pasting() {
                         v.early.clear();
                     }
@@ -509,7 +511,7 @@ impl Hub {
         };
         match Shell::launch(kernel, self.serial, size, launch).await {
             Ok(mut shell) => {
-                let _ = shell.visibility(v.focus).await;
+                let _ = shell.visibility(v.on_show).await;
                 v.updates = Some(Box::pin(session::next(Some(&shell))));
                 v.shell = Some(shell);
             }
