@@ -33,6 +33,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuDefaults
@@ -630,6 +631,17 @@ internal fun TopBarTitle(text: String, modifier: Modifier = Modifier) {
         overflow = TextOverflow.Ellipsis,
         modifier = modifier.semantics { heading() },
     )
+}
+
+internal fun progressFraction(done: Long, total: Long?): Float? =
+    if (total == null || total <= 0) null else (done.toFloat() / total).coerceIn(0f, 1f)
+
+@Composable
+internal fun MokeProgressBar(modifier: Modifier = Modifier, fraction: Float? = null, paused: Boolean = false) {
+    val bar = modifier.fillMaxWidth()
+    val color = if (paused) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
+    if (fraction == null) LinearProgressIndicator(modifier = bar, color = color)
+    else LinearProgressIndicator(progress = { fraction }, modifier = bar, color = color)
 }
 
 /** The one thing to do on a page, or with [tonal] something beside it: as wide as its text. */

@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -195,10 +194,7 @@ internal fun UpdateSheet(
                     Quiet(R.string.update_notes, inBrowser)
                 }
                 is UpdateInstaller.State.Downloading -> {
-                    val bar = Modifier.fillMaxWidth()
-                    val color = MaterialTheme.colorScheme.onSurface
-                    if (state.totalBytes > 0) LinearProgressIndicator({ state.downloadedBytes.toFloat() / state.totalBytes }, bar, color)
-                    else LinearProgressIndicator(bar, color)
+                    MokeProgressBar(fraction = progressFraction(state.downloadedBytes, state.totalBytes))
                     Note(R.string.update_background_note)
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         MokeButton(tonal = true, onClick = installer::cancel, modifier = Modifier.weight(1f).heightIn(min = 44.dp)) {
@@ -211,7 +207,7 @@ internal fun UpdateSheet(
                     Quiet(R.string.update_browser, inBrowser)
                 }
                 UpdateInstaller.State.Verifying -> {
-                    LinearProgressIndicator(Modifier.fillMaxWidth(), MaterialTheme.colorScheme.onSurface)
+                    MokeProgressBar()
                     Note(R.string.update_verifying)
                 }
                 is UpdateInstaller.State.Ready -> {

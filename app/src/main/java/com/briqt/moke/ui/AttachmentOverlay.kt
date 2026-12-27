@@ -16,7 +16,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -100,7 +99,6 @@ internal fun attachmentAtTop(
     else -> bottomOccupied || topRow < 0 || cursorAtBottom || (status is AttachmentStatus.Uploaded && status.inserted)
 }
 
-@OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun AttachmentOverlay(
     ts: TermSession,
@@ -167,10 +165,10 @@ internal fun AttachmentOverlay(
                 }
             }
             if (status is AttachmentStatus.Uploading) {
-                val bar = Modifier.fillMaxWidth().padding(end = 10.dp, bottom = 10.dp)
-                val total = status.totalBytes
-                if (total == null || total <= 0) LinearWavyProgressIndicator(modifier = bar)
-                else LinearWavyProgressIndicator(progress = { (status.bytes.toFloat() / total).coerceIn(0f, 1f) }, modifier = bar)
+                MokeProgressBar(
+                    modifier = Modifier.padding(end = 10.dp, bottom = 10.dp),
+                    fraction = progressFraction(status.bytes, status.totalBytes),
+                )
             }
         }
     }

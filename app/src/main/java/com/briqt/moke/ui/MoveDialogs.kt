@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Text
@@ -380,12 +379,11 @@ internal fun UpdateOldDialog(
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 when (state) {
                     is UpdateInstaller.State.Downloading -> {
-                        if (state.totalBytes > 0) LinearProgressIndicator({ state.downloadedBytes.toFloat() / state.totalBytes }, Modifier.fillMaxWidth())
-                        else LinearProgressIndicator(Modifier.fillMaxWidth())
+                        MokeProgressBar(fraction = progressFraction(state.downloadedBytes, state.totalBytes))
                         Text(downloaded(context, state))
                     }
                     UpdateInstaller.State.Verifying -> {
-                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                        MokeProgressBar()
                         Text(stringResource(R.string.update_verifying))
                     }
                     is UpdateInstaller.State.Installing -> Text(stringResource(R.string.update_confirming))
@@ -456,9 +454,7 @@ internal fun ImportingDialog() {
         ProvideTextStyle(MaterialTheme.typography.titleMedium) {
             Text(stringResource(R.string.move_importing_title))
         }
-        LinearProgressIndicator(
-            modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 10.dp),
-        )
+        MokeProgressBar(Modifier.padding(top = 4.dp, bottom = 10.dp))
     }
 }
 
