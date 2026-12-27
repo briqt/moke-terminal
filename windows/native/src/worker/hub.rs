@@ -13,7 +13,9 @@ pub(super) struct Hub {
     active: u64,
     serial: u64,
     high: u64,
-    jobs: mpsc::UnboundedSender<Job>,
+    jobs: preferences::Jobs,
+    warned_access: bool,
+    warned_read: bool,
     answers: mpsc::UnboundedReceiver<Reply>,
     items: std::collections::HashMap<String, Value>,
     cursor: usize,
@@ -64,6 +66,8 @@ impl Hub {
             shared,
             draw,
             jobs,
+            warned_access: false,
+            warned_read: false,
             answers,
             views: vec![],
             active: 0,
@@ -182,6 +186,7 @@ impl Hub {
                 self.message(kernel, message).await;
             }
         }
+        self.jobs.prioritize_writes();
         let _ = tokio::time::timeout(Duration::from_millis(750), async {
             while self.writes != 0 {
                 let Some(reply) = self.answers.recv().await else {
@@ -443,6 +448,13 @@ impl Hub {
             self.writes -= 1;
         }
         for warning in warnings {
+            match warning {
+                "tooBroad" | "unverified" if std::mem::replace(&mut self.warned_access, true) => {
+                    continue;
+                }
+                "read" if std::mem::replace(&mut self.warned_read, true) => continue,
+                _ => (),
+            }
             self.shared.events.notify(0, "storage", json!(warning));
         }
         if !matches!(op, Op::Open | Op::Restart) {
@@ -546,6 +558,32 @@ impl Hub {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn storage_warnings_are_once_per_process() {
+        let kernel = Kernel::new();
+        let (draw, _) = watch::channel(None);
+        let shared = Shared::new(Wake(0));
+        let mut hub = Hub::new(shared.clone(), draw);
+        kernel.handle().block_on(async {
+            for id in 1..=3 {
+                hub.answer(
+                    &kernel,
+                    Reply {
+                        id,
+                        view: 0,
+                        op: Op::Settings,
+                        answer: Ok(Answer::Data(json!({}))),
+                        warnings: vec!["read", "tooBroad", "unverified"],
+                    },
+                )
+                .await;
+            }
+        });
+        let events = crate::tests::drain(&shared.events);
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0]["value"], "read");
+        assert_eq!(events[1]["value"], "tooBroad");
+    }
     #[test]
     fn undo_keeps_running_shell_and_deadline_releases_it() {
         let kernel = Kernel::new();

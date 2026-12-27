@@ -37,46 +37,150 @@ pub struct Reply {
     pub answer: Result<Answer>,
     pub warnings: Vec<&'static str>,
 }
-pub fn start() -> (mpsc::UnboundedSender<Job>, mpsc::UnboundedReceiver<Reply>) {
-    let (tx, mut rx) = mpsc::unbounded_channel::<Job>();
+// File access, profile lookup and discovery may wait on a network drive.
+// The queue is owned independently of the service. No UI pointers or event
+// handles cross into either of the detached workers.
+#[derive(Default)]
+struct Pending {
+    queue: std::collections::VecDeque<Job>,
+    active: Option<Op>,
+}
+pub struct Jobs {
+    pending: Arc<Mutex<Pending>>,
+    wake: mpsc::UnboundedSender<()>,
+    out: mpsc::UnboundedSender<Reply>,
+}
+impl Jobs {
+    pub fn send(&self, job: Job) -> Result<()> {
+        let mut p = self.pending.lock().unwrap();
+        self.wake.send(()).map_err(|_| "closed")?;
+        p.queue.push_back(job);
+        Ok(())
+    }
+
+    /// Retire discovery and preparation first. A write already inside the
+    /// service keeps its single writer. Otherwise transfer unclaimed patches
+    /// to a separate writer, in order and exactly once.
+    pub fn prioritize_writes(&self) {
+        let mut p = self.pending.lock().unwrap();
+        p.queue.retain(|j| j.op == Op::Set);
+        if p.active == Some(Op::Set) || p.queue.is_empty() {
+            return;
+        }
+        let jobs = std::mem::take(&mut p.queue);
+        let out = self.out.clone();
+        drop(p);
+        let _ = std::thread::Builder::new()
+            .name("save".into())
+            .spawn(move || {
+                let mut service = Service::default();
+                for job in jobs {
+                    let reply = execute(&mut service, &job).unwrap_or_else(|_| panicked(&job));
+                    if out.send(reply).is_err() {
+                        break;
+                    }
+                }
+            });
+    }
+}
+fn panicked(j: &Job) -> Reply {
+    Reply {
+        id: j.id,
+        op: j.op,
+        view: j.view,
+        answer: Err("panic"),
+        warnings: vec![],
+    }
+}
+fn execute(service: &mut Service, job: &Job) -> std::thread::Result<Reply> {
+    catch_unwind(AssertUnwindSafe(|| {
+        #[cfg(test)]
+        match job.args["fixture"].as_str() {
+            Some("panic") => panic!("test preference failure"),
+            Some("slow") => {
+                std::thread::sleep(std::time::Duration::from_secs(2));
+                return Reply {
+                    id: job.id,
+                    op: job.op,
+                    view: job.view,
+                    answer: Err("closed"),
+                    warnings: vec![],
+                };
+            }
+            _ => {}
+        }
+        if job.op == Op::Set {
+            timing::mark("settings.begin");
+        }
+        let answer = if job.cancel.load(Ordering::Acquire) {
+            Err("cancelled")
+        } else {
+            service.answer(job)
+        };
+        if job.op == Op::Set {
+            timing::mark("settings.end");
+        }
+        Reply {
+            id: job.id,
+            op: job.op,
+            view: job.view,
+            answer,
+            warnings: std::mem::take(&mut service.warnings),
+        }
+    }))
+}
+pub fn start() -> (Jobs, mpsc::UnboundedReceiver<Reply>) {
+    let (wake, mut rx) = mpsc::unbounded_channel();
     let (out, answers) = mpsc::unbounded_channel();
-    // File access, user profile lookup and discovery may wait on the network.
-    // The service owns no UI references or wake handles.
+    let pending = Arc::new(Mutex::new(Pending::default()));
+    let jobs = Jobs {
+        pending: pending.clone(),
+        wake,
+        out: out.clone(),
+    };
     std::thread::Builder::new()
         .name("preferences".into())
         .spawn(move || {
-            let mut state = Service::default();
-            while let Some(job) = rx.blocking_recv() {
+            let mut service = Service::default();
+            while rx.blocking_recv().is_some() {
                 if out.is_closed() {
                     break;
                 }
-                if job.op == Op::Set {
-                    timing::mark("settings.begin");
-                }
-                let answer = if job.cancel.load(Ordering::Acquire) {
-                    Err("cancelled")
-                } else {
-                    state.answer(&job)
+                let job = {
+                    let mut p = pending.lock().unwrap();
+                    let Some(job) = p.queue.pop_front() else {
+                        continue;
+                    };
+                    p.active = Some(job.op);
+                    job
                 };
-                if job.op == Op::Set {
-                    timing::mark("settings.end");
-                }
-                let reply = Reply {
-                    id: job.id,
-                    view: job.view,
-                    op: job.op,
-                    answer,
-                    warnings: std::mem::take(&mut state.warnings),
-                };
-                if out.send(reply).is_err() {
-                    break;
+                let result = execute(&mut service, &job);
+                let mut p = pending.lock().unwrap();
+                p.active = None;
+                match result {
+                    Ok(reply) => {
+                        if out.send(reply).is_err() {
+                            break;
+                        }
+                    }
+                    Err(_) => {
+                        // None of the entries accepted before this boundary
+                        // may remain dependent on the damaged service state.
+                        let _ = out.send(panicked(&job));
+                        for other in p.queue.drain(..) {
+                            let _ = out.send(panicked(&other));
+                        }
+                        service = Service {
+                            chinese: service.chinese,
+                            ..Default::default()
+                        };
+                    }
                 }
             }
         })
         .expect("preferences");
-    (tx, answers)
+    (jobs, answers)
 }
-
 fn test_home() -> Option<PathBuf> {
     #[cfg(debug_assertions)]
     {
@@ -207,6 +311,9 @@ fn read(s: &Settings) -> Value {
 }
 impl Service {
     fn install(&mut self, loaded: Loaded) {
+        if loaded.unsupported_root() {
+            self.warnings.push("read");
+        }
         match loaded.access {
             DirectoryAccess::Private => (),
             DirectoryAccess::TooBroad => self.warnings.push("tooBroad"),
@@ -450,6 +557,70 @@ mod tests {
     use super::*;
 
     #[test]
+    fn panic_fails_inflight_and_queued_requests_then_service_recovers() {
+        let (jobs, mut answers) = start();
+        let job = |id, op, fixture| Job {
+            id,
+            op,
+            view: 0,
+            args: json!({"fixture":fixture}),
+            cancel: Default::default(),
+        };
+        // Enqueue as one batch so the fault cannot happen before the tail.
+        {
+            let mut p = jobs.pending.lock().unwrap();
+            for (i, op) in [Op::Settings, Op::Shells, Op::Open, Op::Restart, Op::Set]
+                .into_iter()
+                .enumerate()
+            {
+                p.queue
+                    .push_back(job(i as u64 + 1, op, if i == 0 { "panic" } else { "" }));
+                jobs.wake.send(()).unwrap();
+            }
+        }
+        let kernel = crate::control::Desktop::new();
+        kernel.handle().block_on(async {
+            let test = async {
+                for id in 1..=5 {
+                    let reply = answers.recv().await.unwrap();
+                    assert_eq!(reply.id, id);
+                    assert!(matches!(reply.answer, Err("panic")));
+                }
+                let next = job(6, Op::Settings, "");
+                next.cancel.store(true, Ordering::Release);
+                jobs.send(next).unwrap();
+                let reply = answers.recv().await.unwrap();
+                assert_eq!(reply.id, 6);
+                assert!(matches!(reply.answer, Err("cancelled")));
+            };
+            tokio::time::timeout(std::time::Duration::from_secs(5), test)
+                .await
+                .unwrap();
+        });
+    }
+    #[test]
+    fn unsupported_settings_root_is_reported_and_preserved() {
+        let root = std::env::temp_dir().join(format!("moke-root-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        {
+            let mut service = Service {
+                storage: Some(Storage::open_profile(&root).unwrap()),
+                ..Default::default()
+            };
+            for raw in ["[]", "null", "42"] {
+                let path = root.join(".moke").join("settings.json");
+                std::fs::write(&path, raw).unwrap();
+                service.warnings.clear();
+                service.load();
+                assert!(service.warnings.contains(&"read"));
+                assert_eq!(service.change(&json!({"font":30})), Err("write"));
+                assert_eq!(std::fs::read_to_string(path).unwrap(), raw);
+            }
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn patch_keeps_concurrent_edits_and_validates_each_field() {
         let root = std::env::temp_dir().join(format!("moke-settings-patch-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
@@ -485,4 +656,49 @@ mod tests {
         }
         std::fs::remove_dir_all(root).unwrap();
     }
+}
+
+#[cfg(all(test, debug_assertions))]
+#[test]
+#[ignore = "requires an isolated MOKE_TEST_HOME"]
+fn shutdown_write_bypasses_active_discovery_and_following_launch() {
+    use std::time::{Duration, Instant};
+    let home = test_home().unwrap();
+    let (jobs, mut answers) = start();
+    let send = |id, op, args| {
+        jobs.send(Job {
+            id,
+            op,
+            view: 0,
+            args,
+            cancel: Default::default(),
+        })
+        .unwrap()
+    };
+    send(1, Op::Shells, json!({"fixture":"slow"}));
+    let start = Instant::now();
+    while jobs.pending.lock().unwrap().active != Some(Op::Shells) {
+        assert!(start.elapsed() < Duration::from_secs(2));
+        std::thread::yield_now();
+    }
+    send(2, Op::Open, json!({"fixture":"slow"}));
+    send(3, Op::Set, json!({"patch":{"font":27}}));
+    send(4, Op::Set, json!({"patch":{"font":29,"sidebarWidth":313}}));
+    jobs.prioritize_writes();
+    let kernel = crate::control::Desktop::new();
+    kernel.handle().block_on(async {
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(750);
+        for id in 3..=4 {
+            let reply = tokio::time::timeout_at(deadline, answers.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(reply.id, id);
+            assert!(reply.answer.is_ok());
+        }
+    });
+    let saved = Storage::open_profile(&home).unwrap().load().unwrap();
+    assert_eq!(read(&saved.settings)["font"], 29);
+    assert_eq!(read(&saved.settings)["sidebarWidth"], 313);
+    println!("two patches saved in {:?}", start.elapsed());
 }

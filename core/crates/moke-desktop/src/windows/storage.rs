@@ -67,6 +67,14 @@ pub struct Loaded {
     opaque: document::Opaque,
 }
 
+impl Loaded {
+    /// A valid document with a different root must be reported to the user
+    /// and preserved intact. Defaults are only a read-only projection.
+    pub fn unsupported_root(&self) -> bool {
+        self.opaque.unsupported_root
+    }
+}
+
 pub struct Storage {
     root: PathBuf,
     directory: File,

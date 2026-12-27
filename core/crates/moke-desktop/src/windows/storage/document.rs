@@ -13,7 +13,7 @@ use std::io;
 pub(super) struct Opaque {
     fields: Vec<(String, Value)>,
     entries: Vec<(&'static str, usize, Value)>,
-    unsupported_root: bool,
+    pub(super) unsupported_root: bool,
 }
 
 impl Opaque {
@@ -50,7 +50,9 @@ impl Opaque {
 
     pub(super) fn decode(mut doc: Value) -> (Settings, Self) {
         let mut opaque = Self::default();
-        if let Ok(s) = Settings::deserialize(&doc) {
+        if doc.is_object()
+            && let Ok(s) = Settings::deserialize(&doc)
+        {
             return (s, opaque);
         }
         let Some(root) = doc.as_object_mut() else {
