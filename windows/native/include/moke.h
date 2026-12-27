@@ -10,7 +10,8 @@
 extern "C" {
 #endif
 
-#define MOKE_ABI 2u
+#define MOKE_ABI 3u
+#define MOKE_PREVIEW UINT64_C(0x7fffffffffffffff)
 typedef struct Moke Moke;
 enum MokeStatus {
     MOKE_OK = 0, MOKE_EMPTY = 1, MOKE_MORE = 2, MOKE_PASS = 3,
@@ -22,6 +23,7 @@ typedef struct {
     int32_t x, y;                 // origin in client pixels
     uint32_t width, height, dpi;
     uint32_t light;               // 0 dark, 1 light, 2 system contrast
+    uint32_t font;                // font size in DIP, 8..32, zero means 14
 } MokeSize;
 typedef struct {
     uint32_t message, vk, scan_flags, modifiers; // MSG, VK, low 32 bits of LPARAM, FVIRTKEY flags
@@ -30,14 +32,17 @@ enum MokeAction { MOKE_MOVE, MOKE_DOWN, MOKE_UP, MOKE_WHEEL, MOKE_LOST };
 typedef struct {
     int32_t x, y, delta;          // panel pixels and signed wheel delta (120 per detent)
     uint32_t action, button, modifiers; // 0 none, 1 left, 2 middle, 3 right. Shift=4 Ctrl=8 Alt=16
+    uint32_t clicks;              // left DOWN only, 0/1 single, 2 word, 3 line
 } MokePointer;
 
 // All calls on the creating UI thread. See INTERFACE.md for the lifetime protocol.
 int32_t moke_create(uint32_t abi, void *wake_event, Moke **out);
 int32_t moke_surface(Moke *, uint64_t view, void *window, void *panel);
-int32_t moke_measure(uint32_t dpi, uint32_t cols, uint32_t rows, MokeSize *out);
+int32_t moke_measure(uint32_t dpi, uint32_t cols, uint32_t rows, uint32_t font, MokeSize *out);
 int32_t moke_resize(Moke *, uint64_t view, const MokeSize *);
 int32_t moke_focus(Moke *, uint64_t view, void *input_window);
+// OK for an application shortcut, PASS for composition or AltGr. No key is sent.
+int32_t moke_shortcut(Moke *, const MokeKey *);
 int32_t moke_key(Moke *, uint64_t view, const MokeKey *);
 int32_t moke_text(Moke *, uint64_t view, const uint16_t *text, size_t units);
 int32_t moke_pointer(Moke *, uint64_t view, const MokePointer *);

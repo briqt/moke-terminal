@@ -1,4 +1,4 @@
-# Terminal host ABI 2
+# Terminal host ABI 3
 
 Use the C calling convention and natural alignment from [moke.h](include/moke.h).
 Create one host per process. All windows share one UI thread. Pass the ABI constant
@@ -16,37 +16,109 @@ owns terminal state. A separate render thread presents visible changes.
 
 ## Views and input
 
-The current implementation accepts one view per process. A view identifies a terminal, with or without a surface. Its nonzero ID
-is never reused in the process. Bind a top-level HWND and a panel IUnknown.
-Keep the HWND valid through detach. The host owns a panel reference until
-replacement or detach (both null). An unbound terminal keeps running without
-GPU resources. Rebinding in another window does not reopen the session.
-Closing a window detaches or closes its views. Only process exit calls shutdown. Resize in physical pixels relative to the client
-area. Call moke_measure with the target DPI, columns and rows for the required
-panel size including padding. Repeat moke_resize on window moves even if the
-client rectangle is unchanged, so TSF can update its screen coordinates.
-Light values 0, 1 and 2 select dark, light and system contrast colors.
-A zero extent suspends drawing without resizing the shell to zero.
-Focus receives the actual keyboard HWND, or null on blur. End composition
-before changing focus. Forward key messages before XAML translation. Only
-PASS leaves them to the system. Use text for UTF-16 character input, never
-for keys already handled. Pointer coordinates are relative to the panel. PASS on right click opens the host menu unless the
-program requested mouse input and Shift is up.
+Assign a fresh increasing view ID in 1..2^63-2 for each new session.
+One process owns multiple sessions and one visible panel. For a new session
+bind with moke_surface(host, view, hwnd, panel), send moke_resize, submit
+open, then focus. For a switch, blur the old view, bind the new one, resize
+and focus. Never open again on switch. Binding automatically detaches the
+previous view. Explicit detach passes the current view and two nulls. The host
+retains a panel IUnknown until detach or replacement. Keep HWND alive until then.
+Detached shells keep running without rendering. Only process exit calls shutdown.
 
-## Commands and events
+The reserved view MOKE_PREVIEW shows sample content through the same renderer.
+Bind and resize it like a terminal without open, focus or input. Detach when done.
+Pass physical client coordinates to resize, also on moves. Light 0/1/2 means
+dark/light/system contrast. Append uint32 font to MokeSize. Use the same
+font in moke_measure(dpi, cols, rows, font, out) and resize, including after
+settings changes. A zero extent suspends drawing. Focus takes the actual input
+HWND or null. Route application shortcuts on the UI thread.
+Before consuming a shortcut call moke_shortcut(host, key). OK permits the
+application action. PASS leaves it to system text services. It does not post
+a key. Send ordinary terminal keys only through moke_key. Forward terminal
+keys before XAML translation, then UTF-16 text only for unclaimed characters.
+Only PASS leaves a key to the system. Pointer coordinates are in panel pixels.
+Append uint32 clicks to MokePointer. Supply system click count on left DOWN.
+The native layer handles Shift extension, copy-on-select and direct right clicks.
+PASS on right DOWN opens the menu. Shift+right always opens it locally.
 
-IDs are strictly increasing nonzero uint64 values scoped to a host. Submit
-one UTF-8 object per command. OK means accepted, with one final result in
-the event stream. All other return values mean no acceptance and no result.
-Examples below use view 1. A view identifies the target even if focus changes.
+## Commands
 
-| Request | Effect |
+Command IDs are independent increasing positive uint64 values. OK accepts one
+UTF-8 JSON object for exactly one result. Other return codes reject it without
+a result. All operation names and field names are case-sensitive. Missing
+optional fields use the defaults below. Global commands omit view.
+
+| Request | Result data and effect |
 | --- | --- |
-| `{"op":"info"}` | Read host information without a view. The success result includes `"data":{"abi":2}`. |
-| `{"op":"open","view":1}` | Start the default local shell at the supplied dimensions. |
-| `{"op":"close","view":1}` | Stop the session and release its resources. |
-| `{"op":"copy","view":1}` | Copy the selected text. |
-| `{"op":"paste","view":1}` | Read and paste clipboard text. |
+| `{"op":"info"}` | `{"abi":3}` |
+| `{"op":"settings","language":"zh"}` | Read preferences. Optional language zh or en sets built-in shell names in this process. Send first on startup. |
+| `{"op":"set","patch":{"font":16}}` | Merge changed fields only, persist, return full preferences. |
+| `{"op":"shells","refresh":true}` | Discover and merge shells, return menu. False or omitted reads cache, scanning if empty. Keep the last menu visible while refreshing. |
+| `{"op":"open","view":2,"after":1,"shell":"cmd","directory":"D:/","clean":false}` | Omit shell for default, after for first window, directory to inherit from after according to settings. Insert after that view. Completion means ready. |
+| `{"op":"open","view":3,"after":2,"duplicate":1}` | Same shell and current directory as view 1. |
+| `{"op":"restart","view":2,"clean":true}` | Retry a failed or ended session in place. Default clean false. |
+| `{"op":"rename","view":2,"title":"api"}` | Empty resets the title. |
+| `{"op":"foreground","view":2}` | `{"state":"running","program":"vim"}`, state idle/running/unknown. |
+| `{"op":"foreground"}` | Window summary `{"running":2,"unknown":0}` counting live sessions including pending closes. |
+| `{"op":"close","view":2}` | UI confirms first. Immediately hide the row, return `{"undo":true}`. The last visible session closes without undo and returns false. |
+| `{"op":"undo","view":2}` | Within 5000 ms restore in place. Rebind and focus on success. Error expired otherwise. |
+| `{"op":"copy","view":2}`, `paste`, `selectAll` | Clipboard or selection operation on this view. |
+
+UI asks foreground before closing a running or unknown session when confirmClose
+is on, and always checks the last session. On window close query the global
+summary once, then call shutdown after confirmation. A close result with
+undo false on the last view or the last exit means close the window.
+The UI owns active view choice and the undo strip. A hidden view keeps its
+position until the deadline. No restart or open is needed on undo.
+
+## Data and events
+
+Settings data, also the allowed patch fields (window is a complete object in
+physical pixels for the restored bounds, or null). Theme is system/light/dark,
+font an integer 8..32, sidebarWidth an integer 200..360, defaultShell null for
+automatic or an opaque menu ID. UI applies transparency, theme, window and
+sidebar settings. Resize the visible surface with the resolved theme and font.
+
+```json
+{"theme":"system","transparent":true,"font":14,"rightClickPaste":false,"copyOnSelect":false,"defaultShell":null,"newTabAtHome":false,"confirmClose":true,"sidebarWidth":248,"collapsed":false,"window":null}
+{"window":{"x":80,"y":80,"width":1237,"height":610,"maximized":false}}
+```
+
+Shell menu data in shortcut order. Use name as supplied. automatic and default
+are the currently resolved IDs or null. kind is powerShell, windowsPowerShell,
+preview, cmd, gitBash, wsl, nu, msys2, cygwin or manual. After changing the
+default request shells again. No executable paths or arguments come from UI.
+
+```json
+{"automatic":"powerShell","default":"powerShell","items":[{"id":"powerShell","kind":"powerShell","name":"PowerShell","icon":"window_console_20_regular","clean":true}]}
+```
+
+The session event replaces title and directory events. One full value per
+changed view. Keep an ordered UI list using after and the original undo slot.
+Title includes the duplicate suffix. userTitle is the editable override or
+empty. Render detail from its localization key and fields. program and message
+are plain text. Seconds is elapsed at delivery, increment locally while visible.
+Use mark and bold verbatim. The collapsed indicator counts attention marks.
+Phase starting/ready/ended/failed. On ended or failed retain the row and
+screen, offer restart and clean if supported. reason is empty or missing,
+denied, blocked, start, crash. detailCode is the optional system error number.
+An explicit close never sends exit. A natural exit after input sends exit
+instead of leaving the session visible. Discard late events for removed views.
+
+```json
+{"event":"session","view":2,"value":{"shell":"cmd","name":"Command Prompt","icon":"window_console_20_regular","clean":false,"title":"api · 2","userTitle":"","directory":"D:/api","phase":"ready","reason":"","detailCode":null,"mark":"none","bold":false,"detail":"directory","program":"","message":"","percent":null,"seconds":0,"exitCode":null}}
+{"event":"fallback","view":2,"value":{"missing":"PowerShell","opened":"Windows PowerShell"}}
+{"event":"storage","view":0,"value":"tooBroad"}
+```
+
+mark is none, progress, attention, unread, failed, disconnected or ended.
+detail is directory, running, fullScreen, working, blocked, permission, answer,
+login, bell, notification, done, finished, failed, output, disconnected or ended.
+Show message first if nonempty. Otherwise working uses percent if present,
+then program. running uses program and seconds, fullScreen just program,
+done uses seconds, failed uses exitCode when present, output uses directory.
+Storage warnings are tooBroad, unverified, recovered, read or write. Failed
+writes also return status error with code write. Surface these to the user.
 
 A result is `{"id":1,"status":"ok"}` or `{"id":1,"status":"error","code":"start"}`.
 Cancellation and shutdown use status `cancelled` and `closed`. Cancellation
@@ -58,8 +130,7 @@ have no id: `{"event":"exit","view":1,"code":0}` (code may be null),
 After a render error, a successful rebuild emits an event named recovered
 with value render. A clipboard operation can fail with busy, no_text,
 clipboard or too_large. Ctrl+C interrupts a pending paste.
-State notifications such as `{"event":"title","view":1,"value":"Shell"}`,
-`{"event":"directory","view":1,"value":"…"}` and `{"event":"selection","view":1,"value":true}` replace any unread state
+Session state and `{"event":"selection","view":1,"value":true}` replace any unread state
 of the same kind and view. Never merge or reorder results or exit notices.
 Call shutdown once, reject new work, drain through stopped, then destroy.
 Destroy returns BUSY until drained. Handle command and worker panics as
