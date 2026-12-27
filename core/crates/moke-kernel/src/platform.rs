@@ -283,10 +283,10 @@ impl HostAnswer {
 impl HostAnswer {
     /// A file answer offering `resource`, with a descriptor of its own.
     pub(crate) fn file(resource: u64, token: u64) -> Self {
-        let file = std::fs::File::open("/dev/null").unwrap();
+        let file = std::fs::File::open(if cfg!(windows) { "NUL" } else { "/dev/null" }).unwrap();
         Self::File {
             resource,
-            fd: HostFd::from(std::os::fd::OwnedFd::from(file)),
+            fd: HostFd::from(crate::files::local::OwnedFd::from(file)),
             uri: String::new(),
             token,
             seekable: false,

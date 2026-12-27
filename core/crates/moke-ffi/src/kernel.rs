@@ -215,7 +215,7 @@ impl HostAnswer {
             } => K::File {
                 resource,
                 // SAFETY: the caller's contract for file answers.
-                fd: unsafe { HostFd::detached(fd) },
+                fd: unsafe { HostFd::detached(fd as _) },
                 uri,
                 token,
                 seekable,

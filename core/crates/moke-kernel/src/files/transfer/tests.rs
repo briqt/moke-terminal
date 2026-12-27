@@ -6,14 +6,14 @@ use crate::{
     control::{Decision, Notice},
     files::{
         fake::{Fs, Node, UID, bounded, reset},
-        local::{HostFd, Lane},
+        local::{HostFd, Lane, OwnedFd},
         queue::{Leftover, row},
         remote::connect_owned,
     },
     port::{Port, SystemClock},
 };
 use moke_domain::{RouteAuth, RouteEndpoint, RouteHost, transfer_destination};
-use std::{fs, os::fd::OwnedFd, path::PathBuf};
+use std::{fs, path::PathBuf};
 use tokio::runtime::Handle;
 
 fn root(serial: u64) -> OperationId {
@@ -729,7 +729,7 @@ async fn an_older_record_goes_on_only_where_everything_it_says_still_holds() {
             f.fs.file("/item", b"abcd");
             fs::write(&f.path, local).unwrap();
             let record = FROM_0_2_6
-                .replace("FILE", &f.path.display().to_string())
+                .replace(r#""FILE""#, &serde_json::to_string(&f.path).unwrap())
                 .replace(said, instead);
             // The list is written again before anybody asks to go on.
             let written = encode(&decode(record.as_bytes(), "").unwrap().rows);
@@ -1161,7 +1161,8 @@ async fn an_upload_goes_on_once_its_source_can_be_read_again() {
 #[tokio::test(start_paused = true)]
 async fn an_upload_from_a_stream_goes_on_where_it_was_cut_off() {
     bounded(async {
-        let bytes: Vec<u8> = (0..300_000u32).map(|n| (n % 251) as u8).collect();
+        // A pipe may fill every read. Even then there must be a third write.
+        let bytes: Vec<u8> = (0..=2 * UPLOAD_BATCH_BYTES).map(|n| (n % 251) as u8).collect();
         // The connection was lost with the first batch, or with the third.
         for broken_after in [2, 4] {
             for (trouble, altered) in [
@@ -2402,7 +2403,7 @@ async fn a_file_that_anything_else_wrote_to_is_not_deleted_with_its_task() {
             f.path = dir.join("1");
             let list = |before, rows| {
                 f.files.stop_queue(before);
-                let run = f.files.start_queue(&format!("{}/", dir.display())).unwrap();
+                let run = f.files.start_queue(&format!("{}{}", dir.display(), std::path::MAIN_SEPARATOR)).unwrap();
                 let mut book = f.files.book.lock().unwrap();
                 book.queue.restore(run, rows, None, false);
                 run

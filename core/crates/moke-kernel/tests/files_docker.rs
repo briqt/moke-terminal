@@ -10,7 +10,7 @@ use moke_kernel::{
     control::*,
     files::{
         FileError,
-        local::{CreateKind, HostFd, HostFiles, Local},
+        local::{CreateKind, HostFd, HostFiles, Local, OwnedFd},
         page::{Change, Changed, Directory, Kept, Page, Preview},
         registry::Kind,
         transfer::{TransferCall,Transfers},
@@ -27,7 +27,6 @@ use moke_ssh::{
 use std::{
     collections::HashMap,
     env,
-    os::fd::OwnedFd,
     path::PathBuf,
     sync::{Arc, Mutex},
     time::Duration,

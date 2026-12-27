@@ -1662,7 +1662,7 @@ mod tests {
     use super::*;
     use crate::files::{
         fake::{Fs, HOME, reset},
-        local::{Descriptor, Reservation},
+        local::{Descriptor, OwnedFd, Reservation},
     };
     use moke_ssh::{
         IoKind,
@@ -1670,7 +1670,6 @@ mod tests {
     };
     use std::{
         future::Future,
-        os::fd::OwnedFd,
         path::PathBuf,
         sync::atomic::AtomicU64,
         task::{Context, Waker},

@@ -411,7 +411,7 @@ mod tests {
             registry::Kind,
         },
     };
-    use std::{future::pending, io::Write, os::unix::net::UnixStream, sync::Arc};
+    use std::{future::pending, io::Write, sync::Arc};
     use tokio::{runtime::Handle, sync::oneshot};
 
     struct Input(Lane);
@@ -422,8 +422,7 @@ mod tests {
                     kind: LocalRefusal::Denied,
                 });
             }
-            let (read, mut write) = UnixStream::pair().unwrap();
-            write.set_nonblocking(true).unwrap();
+            let (read, mut write) = std::io::pipe().unwrap();
             write.write_all(b"data").unwrap();
             Ok(Opened {
                 descriptor: Descriptor::adopt(read.into(), reservation, self.0.clone()),

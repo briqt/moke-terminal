@@ -20,10 +20,59 @@ use std::{
     future::Future,
     io,
     mem::ManuallyDrop,
-    os::fd::{FromRawFd, IntoRawFd, OwnedFd, RawFd},
     sync::Arc,
 };
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+
+/// What an open local file is called here: a descriptor, or a handle on Windows.
+#[cfg(unix)]
+mod native {
+    use std::os::fd::{FromRawFd, IntoRawFd};
+    pub use std::os::fd::{OwnedFd, RawFd};
+    pub fn into_raw(fd: OwnedFd) -> RawFd {
+        fd.into_raw_fd()
+    }
+    #[cfg(test)]
+    pub fn as_raw(fd: &OwnedFd) -> RawFd {
+        use std::os::fd::AsRawFd;
+        fd.as_raw_fd()
+    }
+    /// # Safety
+    ///
+    /// `fd` must be open and have no other owner.
+    pub unsafe fn from_raw(fd: RawFd) -> OwnedFd {
+        unsafe { OwnedFd::from_raw_fd(fd) }
+    }
+    pub fn valid(fd: RawFd) -> bool {
+        fd >= 0
+    }
+}
+#[cfg(windows)]
+mod native {
+    pub use std::os::windows::io::OwnedHandle as OwnedFd;
+    use std::os::windows::io::{FromRawHandle, IntoRawHandle, RawHandle};
+    /// A handle value. As a number it can cross threads before it is adopted.
+    pub type RawFd = isize;
+    pub fn into_raw(fd: OwnedFd) -> RawFd {
+        fd.into_raw_handle() as RawFd
+    }
+    #[cfg(test)]
+    pub fn as_raw(fd: &OwnedFd) -> RawFd {
+        use std::os::windows::io::AsRawHandle;
+        fd.as_raw_handle() as RawFd
+    }
+    /// # Safety
+    ///
+    /// `fd` must be open and have no other owner.
+    pub unsafe fn from_raw(fd: RawFd) -> OwnedFd {
+        unsafe { OwnedFd::from_raw_handle(fd as RawHandle) }
+    }
+    /// Zero and minus one never name an open file.
+    pub fn valid(fd: RawFd) -> bool {
+        fd != 0 && fd != -1
+    }
+}
+pub use native::{OwnedFd, RawFd};
 
 pub type Close = Arc<dyn Fn(OwnedFd) -> io::Result<()> + Send + Sync>;
 
@@ -87,15 +136,13 @@ pub struct Reservation {
 /// A number or a borrowed descriptor is not one:
 ///
 /// ```compile_fail,E0277
-/// use std::os::fd::AsRawFd;
-/// let file = std::fs::File::open("/dev/null").unwrap();
-/// let fd = moke_kernel::files::local::HostFd::from(file.as_raw_fd());
+/// let raw: moke_kernel::files::local::RawFd = 0;
+/// let _fd = moke_kernel::files::local::HostFd::from(raw);
 /// ```
 ///
 /// ```compile_fail,E0277
-/// use std::os::fd::AsFd;
-/// let file = std::fs::File::open("/dev/null").unwrap();
-/// let fd = moke_kernel::files::local::HostFd::from(file.as_fd());
+/// let file = std::fs::File::open(if cfg!(windows) { "NUL" } else { "/dev/null" }).unwrap();
+/// let _fd = moke_kernel::files::local::HostFd::from(&file);
 /// ```
 pub struct HostFd {
     fd: RawFd,
@@ -105,7 +152,7 @@ pub struct HostFd {
 impl From<OwnedFd> for HostFd {
     fn from(fd: OwnedFd) -> Self {
         Self {
-            fd: fd.into_raw_fd(),
+            fd: native::into_raw(fd),
             owned: true,
         }
     }
@@ -132,7 +179,7 @@ impl HostFd {
         let this = ManuallyDrop::new(self);
         // SAFETY: from `From<OwnedFd>`, this value is the only owner; a
         // detached number has no other owner once its offer converted.
-        unsafe { OwnedFd::from_raw_fd(this.fd) }
+        unsafe { native::from_raw(this.fd) }
     }
 }
 
@@ -140,7 +187,7 @@ impl Drop for HostFd {
     fn drop(&mut self) {
         if self.owned {
             // SAFETY: made from an owned descriptor and never adopted.
-            drop(unsafe { OwnedFd::from_raw_fd(self.fd) });
+            drop(unsafe { native::from_raw(self.fd) });
         }
     }
 }
@@ -156,7 +203,7 @@ pub struct Handoff {
 /// Whether a handoff can carry `fd` for `resource`: any open descriptor
 /// number, and a resource the host named.
 fn carries(resource: u64, fd: RawFd) -> bool {
-    fd >= 0 && resource != 0
+    native::valid(fd) && resource != 0
 }
 
 impl Handoff {
@@ -386,7 +433,6 @@ mod tests {
         platform::{Child, HostAnswer, HostRequest},
         port::{Port, SystemClock},
     };
-    use std::os::{fd::IntoRawFd, unix::net::UnixStream};
     use std::task::{Context, Waker};
     use tokio::{runtime::Handle, sync::mpsc};
 
@@ -454,8 +500,8 @@ mod tests {
 
     /// A descriptor this test owns, as the host's detached one would be.
     fn handoff(op: OperationId, resource: u64) -> (Handoff, RawFd) {
-        let (a, _) = UnixStream::pair().unwrap();
-        let fd = a.into_raw_fd();
+        let (a, _) = std::io::pipe().unwrap();
+        let fd = native::into_raw(OwnedFd::from(a));
         // SAFETY: `fd` was just detached here; this test closes it unless the
         // kernel adopts it.
         let fd = (unsafe { HostFd::detached(fd) }, fd);
@@ -470,8 +516,7 @@ mod tests {
             pools.cleanup().clone(),
             limit,
             Arc::new(move |fd: OwnedFd| {
-                use std::os::fd::AsRawFd;
-                closing.send(fd.as_raw_fd()).unwrap();
+                closing.send(native::as_raw(&fd)).unwrap();
                 drop(fd);
                 Ok(())
             }),
@@ -481,31 +526,40 @@ mod tests {
 
     #[test]
     fn a_handoff_closes_only_a_descriptor_it_was_given() {
-        use std::io::Read;
+        use std::io::{Read, Write};
         // Given up by a Rust host and never adopted: dropping it closes it.
-        let (a, mut peer) = UnixStream::pair().unwrap();
-        peer.set_nonblocking(true).unwrap();
-        drop(HostFd::from(OwnedFd::from(a)));
+        let (mut peer, writer) = std::io::pipe().unwrap();
+        drop(HostFd::from(OwnedFd::from(writer)));
+        let (send, receive) = std::sync::mpsc::channel();
+        std::thread::spawn(move || send.send(peer.read(&mut [0u8]).ok()));
         assert_eq!(
-            peer.read(&mut [0u8]).ok(),
-            Some(0),
+            receive.recv_timeout(std::time::Duration::from_secs(5)),
+            Ok(Some(0)),
             "an owned descriptor leaked"
         );
         // A detached number stays with its host.
-        let (a, mut peer) = UnixStream::pair().unwrap();
-        let fd = a.into_raw_fd();
+        let (mut peer, writer) = std::io::pipe().unwrap();
+        let fd = native::into_raw(OwnedFd::from(writer));
         // SAFETY: this test is the host and closes `fd` below.
         drop(unsafe { HostFd::detached(fd) });
-        peer.set_nonblocking(true).unwrap();
-        let open = peer.read(&mut [0u8]).unwrap_err().kind() == io::ErrorKind::WouldBlock;
-        assert!(open, "a detached descriptor was closed");
-        // SAFETY: the peer saw no end, so `fd` still names this socket.
-        drop(unsafe { OwnedFd::from_raw_fd(fd) });
+        // SAFETY: `fd` was detached and must still be open for this write.
+        let mut writer = File::from(unsafe { native::from_raw(fd) });
+        writer
+            .write_all(b"k")
+            .expect("a detached descriptor was closed");
+        drop(writer);
+        let mut byte = [0u8; 1];
+        assert_eq!(peer.read(&mut byte).ok(), Some(1));
+        assert_eq!(&byte, b"k");
     }
 
     #[test]
     fn a_handoff_carries_any_open_descriptor_number() {
+        #[cfg(unix)]
         assert!(carries(5, 0));
+        #[cfg(windows)]
+        assert!(!carries(5, 0));
+        assert!(carries(5, 1));
         assert!(!carries(5, -1));
         assert!(!carries(0, 3));
     }
@@ -598,7 +652,7 @@ mod tests {
         drain(&port, &mut seen).await;
         assert_eq!(released(&seen, id), 1);
         // SAFETY: the host closes what it still owns.
-        drop(unsafe { <OwnedFd as std::os::fd::FromRawFd>::from_raw_fd(fd) });
+        drop(unsafe { native::from_raw(fd) });
         requests.push(id);
 
         // Closed after the answer and before adoption: the host keeps it.
@@ -628,7 +682,7 @@ mod tests {
             [Notice::Release { .. }, Notice::Terminal { .. }]
         ));
         // SAFETY: the host closes what it still owns.
-        drop(unsafe { <OwnedFd as std::os::fd::FromRawFd>::from_raw_fd(fd) });
+        drop(unsafe { native::from_raw(fd) });
         requests.push(id);
 
         // Refused before the answer: the handoff is refused and the kernel never adopts.
@@ -724,10 +778,10 @@ mod tests {
                     .await
             }
         });
-        let (ours, mut peer) = UnixStream::pair().unwrap();
-        peer.set_nonblocking(true).unwrap();
-        let fd = std::os::fd::AsRawFd::as_raw_fd(&ours);
-        let handed = HostFd::from(OwnedFd::from(ours));
+        let (mut peer, ours) = std::io::pipe().unwrap();
+        let ours = OwnedFd::from(ours);
+        let fd = native::as_raw(&ours);
+        let handed = HostFd::from(ours);
         let id = host(&port, &mut seen, |id, request| {
             assert!(matches!(
                 request,
@@ -809,9 +863,10 @@ mod tests {
         let files = Registry::default();
         let owner = files.admit(ROOT, Kind::Page, None).unwrap();
         let reservation = lane.reserve(&owner).unwrap();
-        let (a, _) = UnixStream::pair().unwrap();
-        let fd = std::os::fd::AsRawFd::as_raw_fd(&a);
-        let descriptor = Descriptor::adopt(OwnedFd::from(a), reservation, lane.clone());
+        let (a, _) = std::io::pipe().unwrap();
+        let a = OwnedFd::from(a);
+        let fd = native::as_raw(&a);
+        let descriptor = Descriptor::adopt(a, reservation, lane.clone());
         // The budget is spent until that descriptor is closed.
         assert_eq!(lane.reserve(&Owner::default()).err(), Some(FileError::Busy));
         // A stuck close holds the lane.
@@ -856,7 +911,7 @@ mod tests {
                 Err(io::Error::other("injected"))
             }),
         );
-        let (a, _) = UnixStream::pair().unwrap();
+        let (a, _) = std::io::pipe().unwrap();
         let descriptor = Descriptor::adopt(
             OwnedFd::from(a),
             lane.reserve(&owner).unwrap(),
@@ -864,7 +919,7 @@ mod tests {
         );
         assert!(descriptor.close(false).is_err());
         let lane = Lane::new(pools.cleanup().clone());
-        let (a, _) = UnixStream::pair().unwrap();
+        let (a, _) = std::io::pipe().unwrap();
         let descriptor = Descriptor::adopt(OwnedFd::from(a), lane.reserve(&owner).unwrap(), lane);
         assert!(descriptor.close(false).is_ok());
         owner.revoke();

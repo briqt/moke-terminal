@@ -723,12 +723,25 @@ impl Written {
 }
 /// `None` for what is no file, as when a provider takes a stream.
 fn version(file: &std::fs::File) -> Option<Version> {
-    use std::os::unix::fs::MetadataExt;
     let data = file.metadata().ok().filter(|m| m.is_file())?;
-    let modified = data.mtime().checked_mul(1_000_000_000)?;
+    #[cfg(unix)]
+    let modified = {
+        use std::os::unix::fs::MetadataExt;
+        data.mtime()
+            .checked_mul(1_000_000_000)?
+            .checked_add(data.mtime_nsec())?
+    };
+    #[cfg(windows)]
+    let modified = {
+        use std::os::windows::fs::MetadataExt;
+        // FILETIME counts 100 ns ticks since 1601-01-01 UTC.
+        const UNIX_EPOCH_100NS: i64 = 116_444_736_000_000_000;
+        let ticks = i64::try_from(data.last_write_time()).ok()?;
+        ticks.checked_sub(UNIX_EPOCH_100NS)?.checked_mul(100)?
+    };
     Some(Version {
         length: data.len(),
-        modified: modified.checked_add(data.mtime_nsec())?,
+        modified,
     })
 }
 
@@ -1005,7 +1018,6 @@ fn unreadable() -> Error {
 // Sample and position the same descriptor used for the subsequent copy. A
 // failure to read says nothing about the contents, unlike a file that ends.
 fn position(opened: &Opened, length: i64, plan: &TransferPlan) -> ResultOf<Vec<u8>> {
-    use std::os::unix::fs::FileExt;
     let fault = |e: std::io::Error| match e.kind() {
         std::io::ErrorKind::UnexpectedEof => confirm(),
         _ => unreadable(),
@@ -1017,7 +1029,12 @@ fn position(opened: &Opened, length: i64, plan: &TransferPlan) -> ResultOf<Vec<u
     }
     let offset = plan.offset as u64;
     let mut sample = vec![0; plan.sample_size as usize];
-    fd.read_exact_at(&mut sample, offset - u64::from(plan.sample_size))
+    let start = offset - u64::from(plan.sample_size);
+    #[cfg(unix)]
+    std::os::unix::fs::FileExt::read_exact_at(fd, &mut sample, start).map_err(fault)?;
+    #[cfg(windows)]
+    fd.seek(SeekFrom::Start(start))
+        .and_then(|_| fd.read_exact(&mut sample))
         .map_err(fault)?;
     if fd.seek(SeekFrom::Start(offset)).map_err(|_| confirm())? != offset {
         return Err(confirm());
