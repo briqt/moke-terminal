@@ -123,6 +123,7 @@ pub fn argument_text(shell: &Shell) -> String {
 
 /// Prepared once per open.
 pub struct Launch {
+    pub directory_token: Option<String>,
     pub options: ShellOptions,
     pub raw: OsString,
 }
@@ -167,6 +168,39 @@ pub fn prepare(
         // Login startup files otherwise change back to the home directory.
         environment.push(("CHERE_INVOKING".into(), "1".into()));
     }
+    let directory_token = if !clean
+        && matches!(
+            shell.id,
+            ShellId::PowerShell
+                | ShellId::WindowsPowerShell
+                | ShellId::Preview
+                | ShellId::OtherPowerShell(_)
+        ) {
+        use windows_sys::Win32::Security::Cryptography::{
+            BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom,
+        };
+        let mut bytes = [0u8; 16];
+        // SAFETY: the system RNG writes exactly the supplied buffer.
+        if unsafe {
+            BCryptGenRandom(
+                null_mut(),
+                bytes.as_mut_ptr(),
+                bytes.len() as u32,
+                BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+            )
+        } < 0
+        {
+            return Err(io::Error::other("Cannot initialize directory reports"));
+        }
+        let token = format!("{:032x}", u128::from_le_bytes(bytes));
+        environment.push((
+            crate::local_shell::DIRECTORY_TOKEN.into(),
+            OsString::from(&token),
+        ));
+        Some(token)
+    } else {
+        None
+    };
     let mut program = Program {
         program,
         args,
@@ -183,6 +217,7 @@ pub fn prepare(
         text.into()
     };
     Ok(Launch {
+        directory_token,
         options: ShellOptions {
             program,
             version,

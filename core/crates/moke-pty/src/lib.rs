@@ -43,6 +43,11 @@ pub struct Size {
 pub struct Control(Arc<Inner>);
 
 impl Control {
+    /// The exit watcher holds a process handle for this control's lifetime.
+    pub fn process_id(&self) -> u32 {
+        self.0.process_id
+    }
+
     pub async fn resize(&self, size: Size) -> io::Result<()> {
         self.0.resize(size).await
     }

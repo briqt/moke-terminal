@@ -301,6 +301,7 @@ struct Active {
 }
 
 pub(super) struct Inner {
+    pub(super) process_id: u32,
     active: Arc<Mutex<Option<Active>>>,
     closing: AtomicBool,
     runtime: tokio::runtime::Handle,
@@ -567,6 +568,7 @@ pub fn spawn_raw(
     };
     let (exit, status) = Exit::watch(process)?;
     let control = Control(Arc::new(Inner {
+        process_id: info.dwProcessId,
         active: Arc::new(Mutex::new(Some(Active { console, size }))),
         closing: AtomicBool::new(false),
         runtime,

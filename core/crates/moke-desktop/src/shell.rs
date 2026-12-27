@@ -87,7 +87,6 @@ async fn start(
         .await
         .map_err(|_| failed(std::io::Error::other("shell start task ended")))?
         .map_err(failed)?;
-    #[cfg(test)]
     let observer = control.clone();
     Ok(Live {
         link: Arc::new(Shell {
@@ -103,10 +102,7 @@ async fn start(
         dial: None,
         server: None,
         exit_notice: Some(name),
-        #[cfg(test)]
         extension: Some(Arc::new(observer)),
-        #[cfg(not(test))]
-        extension: None,
     })
 }
 

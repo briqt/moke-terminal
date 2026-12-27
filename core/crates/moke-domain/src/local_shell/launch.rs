@@ -118,12 +118,14 @@ impl Shell {
 
 // The original prompt must see $? before any other command runs. In strict
 // mode an empty pipeline has no element zero. Return a single string.
+pub const DIRECTORY_TOKEN: &str = "MOKE_DIRECTORY_TOKEN";
 const PROMPT: &str = concat!(
-    "$global:__moke=$function:prompt; function global:prompt { ",
-    "$r=& $global:__moke; $r=@($r); ",
-    "if($r.Count){$r=[string]$r[0]}else{$r=''}; ",
+    "try { $global:__mokeToken=$env:MOKE_DIRECTORY_TOKEN; $env:MOKE_DIRECTORY_TOKEN=$null; ",
+    "$global:__mokePrompt=$function:prompt; if($global:__mokePrompt){ function global:prompt { ",
+    "$r=& $global:__mokePrompt; $r=@($r); ",
+    "if($r.Count -eq 0 -or !$r[0]){return 'PS> '}; $r=[string]$r[0]; ",
     "try { $l=$executionContext.SessionState.Path.CurrentLocation; ",
-    "if($l.Provider.Name -eq 'FileSystem'){ ",
-    "$r+=[string][char]27+']9;9;'+[char]34+$l.ProviderPath+[char]34+[char]27+[char]92 } ",
-    "} catch {}; $r }"
+    "if($global:__mokeToken -and $l.Provider.Name -eq 'FileSystem'){ ",
+    "$r+=[string][char]27+']7;'+$global:__mokeToken+';'+[uri]::EscapeDataString($l.ProviderPath)+[char]7 } ",
+    "} catch {}; $r } } } catch {}"
 );
