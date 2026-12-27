@@ -1,6 +1,7 @@
 # Windows terminal
 
-The unpackaged x64 executable uses the Windows App Runtime 2.7.2. It loads
+The unpackaged x64 release ships with Windows App Runtime 2.7.2. Keep the full
+publish directory, including the language folders and XAML resources. It loads
 the native host next to the executable. The host owns local console sessions,
 composition surfaces and text services. Use a matching [ABI 3 host](native/INTERFACE.md).
 
