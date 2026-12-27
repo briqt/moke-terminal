@@ -6,7 +6,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Media;
+using System.Text.Json.Nodes;
 
 namespace MokeTerminal;
 
@@ -31,7 +31,7 @@ public sealed partial class MainWindow
         undoDeadline.Tick += (_, _) => UpdateUndo();
     }
 
-    private void RequestClose(SessionRow? row)
+    private void RequestClose(SessionRow? row, bool forceCheck = false)
     {
         if (host.Closing || closing || row?.Hidden == true) return;
         if (current == null) { Shutdown(); return; }
@@ -45,9 +45,9 @@ public sealed partial class MainWindow
             if (row != null)
             {
                 bool lastVisible = sessions.Count(s => !s.Hidden) == 1;
-                if ((!lastVisible && !ask.IsOn) || data.Str("state") == "idle")
+                if ((!forceCheck && !lastVisible && !ask.IsOn) || data.Str("state") == "idle")
                 {
-                    CommitClose();
+                    CommitClose(requireUndo: !forceCheck && !lastVisible);
                     return;
                 }
                 message = data.Str("state") == "running" && data.Str("program") is { Length: > 0 } program
@@ -64,7 +64,9 @@ public sealed partial class MainWindow
             Question.Text = row == null ? Strings.ConfirmWindow : Strings.ConfirmSession;
             Consequence.Text = message;
             AutomationProperties.SetHelpText(Cancel, Question.Text + " " + message);
+            SetFocus(false);
             Shield.Visibility = Visibility.Visible;
+            Shield.UpdateLayout();
             Cancel.Focus(FocusState.Programmatic);
         })) CancelClose();
     }
@@ -74,26 +76,28 @@ public sealed partial class MainWindow
         Shield.Visibility = Visibility.Collapsed;
         closing = false;
         closeTarget = null;
-        if (settings) SettingsButton.Focus(FocusState.Programmatic);
+        if (settings) (ReferenceEquals(options.Content, input) ? inputButton : appearanceButton).Focus(FocusState.Programmatic);
         else FocusTerminal();
     }
 
-    private void CommitClose()
+    private void CommitClose(bool requireUndo = false)
     {
         var row = closeTarget;
         Shield.Visibility = Visibility.Collapsed;
         if (row == null)
         {
-            SaveBounds();
             Shutdown();
             return;
         }
-        if (!host.Send("close", row.Id, complete: result =>
+        // A different session can exit between foreground inspection and close.
+        var args = requireUndo ? new JsonObject { ["requireUndo"] = true } : null;
+        if (!host.Send("close", row.Id, args, result =>
         {
             if (!closing || closeTarget != row) return;
             closing = false;
             closeTarget = null;
             if (result.Ok()) Remove(row, result.Field("data").Flag("undo"));
+            else if (requireUndo && result.Str("code") == "last") RequestClose(row, true);
             else { ShowError(result.Str("code")); FocusTerminal(); }
         })) CancelClose();
     }
@@ -114,7 +118,7 @@ public sealed partial class MainWindow
         if (activeRow || current == null)
         {
             current = sessions.Skip(index).FirstOrDefault(r => !r.Hidden) ?? sessions.LastOrDefault(r => !r.Hidden);
-            if (current == null) { SaveBounds(); Shutdown(); return; }
+            if (current == null) { Shutdown(); return; }
             if (!settings) Switch(current);
         }
         UpdateHeader();
@@ -160,9 +164,17 @@ public sealed partial class MainWindow
                 row.Visibility = Visibility.Visible;
                 Switch(row);
             }
-            else ShowError(result.Str("code"));
+            else if (!result.Ok()) ShowError(result.Str("code"));
             UpdateUndo();
         })) restoring = null;
+    }
+
+    // Launch failures have an actionable, persistent notice on the affected view.
+    private void LaunchResult(SessionRow row, JsonElement result)
+    {
+        if (result.Ok() || row.Hidden || !sessions.Contains(row)) return;
+        var code = result.Str("code");
+        if (code is not ("start" or "missing" or "denied" or "blocked")) ShowError(code);
     }
 
     private void UpdateNotice()
@@ -179,7 +191,7 @@ public sealed partial class MainWindow
         {
             if (current != row || host.Closing) return;
             FocusTerminal();
-            host.Send("restart", row.Id, new() { ["clean"] = clean });
+            host.Send("restart", row.Id, new() { ["clean"] = clean }, result => LaunchResult(row, result));
         }
         if (phase == "failed")
         {
@@ -188,7 +200,7 @@ public sealed partial class MainWindow
                 (Strings.Details, () =>
                 {
                     string code = row.State.Field("detailCode").ToString();
-                    ShowError("details", code.Length > 0 ? Strings.ErrorNumber(code) : Strings.Failed(name, reason));
+                    ShowError("details", code.Length > 0 ? Strings.ErrorNumber(code) : Strings.Help(reason));
                 })));
         }
         else if (phase == "ended")

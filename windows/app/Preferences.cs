@@ -30,13 +30,14 @@ public sealed partial class MainWindow
     private readonly DispatcherTimer placement = new() { Interval = TimeSpan.FromMilliseconds(300) };
     private static readonly string[] themeIds = ["system", "light", "dark"];
     private bool loading = true;
+    private int writes;
     private int font = 21;
     private string defaultId = "";
     private RectInt32? normal;
     private bool maximized, dirtyBounds;
 
     private static ComboBox Picker() => new() { MinWidth = 168, MaxWidth = 236 };
-    private static ToggleSwitch SwitchControl() => new() { OnContent = Strings.On, OffContent = Strings.Off, MinWidth = 0 };
+    private static ToggleSwitch SwitchControl() => new() { MinWidth = 0 };
 
     private void SetupPreferences()
     {
@@ -54,7 +55,7 @@ public sealed partial class MainWindow
         {
             bool small = e.NewSize.Width < 780;
             navigation.Orientation = small ? Orientation.Horizontal : Orientation.Vertical;
-            navigation.Width = small ? double.NaN : 220;
+            navigation.Width = small ? double.NaN : 212;
             navigation.Margin = new Thickness(4, 12, 4, 0);
             Grid.SetColumnSpan(navigation, small ? 2 : 1);
             Grid.SetRowSpan(navigation, small ? 1 : 2);
@@ -159,15 +160,26 @@ public sealed partial class MainWindow
             Text = hint, TextWrapping = TextWrapping.Wrap, Style = (Style)Application.Current.Resources["Subtle"]
         });
         Grid.SetColumn(info, 1);
-        Grid.SetColumn(control, 2);
+        FrameworkElement field = control;
+        if (control is ToggleSwitch toggle)
+        {
+            var text = new TextBlock { Text = Strings.Off, VerticalAlignment = VerticalAlignment.Center };
+            toggle.OffContent = toggle.OnContent = null;
+            toggle.Toggled += (_, _) => text.Text = toggle.IsOn ? Strings.On : Strings.Off;
+            var pair = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
+            pair.Children.Add(text);
+            pair.Children.Add(toggle);
+            field = pair;
+        }
+        Grid.SetColumn(field, 2);
         row.Children.Add(info);
-        row.Children.Add(control);
+        row.Children.Add(field);
         group.Children.Add(row);
     }
 
     private void Settings(bool terminalPage)
     {
-        if (host.Closing || modal) return;
+        if (host.Closing || closeDeadline.IsEnabled || modal) return;
         SetFocus(false);
         Terminal.Visibility = Visibility.Collapsed;
         Preferences.Visibility = Visibility.Visible;
@@ -184,11 +196,16 @@ public sealed partial class MainWindow
     private void Save(string key, JsonNode? value)
     {
         if (loading || host.Closing) return;
-        host.Send("set", args: new() { ["patch"] = new JsonObject { [key] = value } }, complete: result =>
+        if (host.Send("set", args: new() { ["patch"] = new JsonObject { [key] = value } }, complete: result =>
         {
+            --writes;
             if (!result.Ok()) ShowError("write");
-            if (key == "defaultShell") RefreshShells();
-        });
+            if (closeDeadline.IsEnabled)
+            {
+                if (writes == 0) host.Shutdown();
+            }
+            else if (key == "defaultShell") RefreshShells();
+        })) ++writes;
     }
 
     private void ApplyTheme()
@@ -275,7 +292,7 @@ public sealed partial class MainWindow
 
     private void RememberBounds()
     {
-        if (loading || keys == null || host.Closing || AppWindow.Presenter is not OverlappedPresenter p ||
+        if (loading || keys == null || closeDeadline.IsEnabled || host.Closing || AppWindow.Presenter is not OverlappedPresenter p ||
             p.State == OverlappedPresenterState.Minimized) return;
         maximized = p.State == OverlappedPresenterState.Maximized;
         if (!maximized) normal = new RectInt32(AppWindow.Position.X, AppWindow.Position.Y, AppWindow.Size.Width, AppWindow.Size.Height);

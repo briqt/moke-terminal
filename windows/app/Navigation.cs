@@ -75,7 +75,7 @@ public sealed partial class MainWindow
         if (Root.XamlRoot == null || width <= 0 || done || host.Closing) return;
         double scale = Root.XamlRoot.RasterizationScale;
         var title = AppWindow.TitleBar;
-        TitleHeight.Height = new GridLength(title.Height > 0 ? title.Height / scale : 48);
+        TitleHeight.Height = new GridLength(Math.Max(48, title.Height / scale));
         double left = title.LeftInset / scale, right = title.RightInset / scale;
         host.Check(Native.moke_measure((uint)Math.Round(96 * scale), 80, 1, (uint)font, out var grid));
         narrow = width < sidebarWidth + 1 + grid.Width / scale;

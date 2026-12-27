@@ -53,6 +53,12 @@ internal static class Strings
             "blocked" => Zh ? "系统已阻止运行。" : "The system blocked the program.",
             _ => Zh ? "请检查程序和起始目录。" : "Check the program and starting folder."
         });
+    internal static string Help(string reason) => reason switch
+    {
+        "missing" => Zh ? "请检查程序是否已安装。" : "Check that the program is installed.",
+        "denied" or "blocked" => Zh ? "请检查程序的运行权限。" : "Check permission to run the program.",
+        _ => Zh ? "暂无其他错误信息。" : "No additional error information is available."
+    };
     internal static string ErrorNumber(string code) => Zh ? $"系统错误 {code}" : $"System error {code}";
     internal static string Settings => Zh ? "设置" : "Settings";
     internal static string Appearance => Zh ? "外观" : "Appearance";

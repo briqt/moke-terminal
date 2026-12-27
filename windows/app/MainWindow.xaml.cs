@@ -103,7 +103,7 @@ public sealed partial class MainWindow : Window
         menu.Items.Add(select);
         menu.Closed += (_, _) =>
         {
-            if (host.Closing || bound != menuView) return;
+            if (host.Closing || bound != menuView || modal) return;
             FocusTerminal();
             if (menuAction.Length > 0 && focus) host.Send(menuAction, bound);
         };
@@ -159,7 +159,7 @@ public sealed partial class MainWindow : Window
         if (kind == "storage") { ShowError(value.GetString() ?? "read"); return; }
         if (kind == "error") { ShowError(msg.Str("code")); return; }
         if (kind == "recovered" && failureCode == "render") { Errors.Children.Clear(); return; }
-        if (!msg.Field("view").TryGetUInt64(out ulong id)) return;
+        if (msg.Field("view") is not { ValueKind: JsonValueKind.Number } view || !view.TryGetUInt64(out ulong id)) return;
         var row = sessions.Find(r => r.Id == id);
         if (row == null) return;
         switch (kind)
@@ -179,7 +179,7 @@ public sealed partial class MainWindow : Window
 
     private void Open(string? shell = null, SessionRow? duplicate = null)
     {
-        if (host.Closing || closing || modal) return;
+        if (host.Closing || closing || modal || keys == null) return;
         var args = new JsonObject();
         if (current != null) args["after"] = current.Id;
         if (shell != null) args["shell"] = shell;
@@ -192,11 +192,7 @@ public sealed partial class MainWindow : Window
         row.Duplicate += () => Open(duplicate: row);
         row.CloseRequested += () => RequestClose(row);
         row.Renamed += title => host.Send("rename", row.Id, new() { ["title"] = title });
-        if (!Switch(row, true) || !host.Send("open", row.Id, args, result =>
-        {
-            if (!result.Ok() && sessions.Contains(row) && !row.Hidden && result.Str("code") != "start")
-                ShowError(result.Str("code"));
-        }))
+        if (!Switch(row, true) || !host.Send("open", row.Id, args, result => LaunchResult(row, result)))
         {
             Remove(row, false);
             return;
@@ -206,7 +202,7 @@ public sealed partial class MainWindow : Window
 
     private bool Switch(SessionRow row, bool opening = false)
     {
-        if (row.Hidden || host.Closing || modal || !sessions.Contains(row)) return false;
+        if (row.Hidden || host.Closing || closeDeadline.IsEnabled || modal || !sessions.Contains(row)) return false;
         if (settings)
         {
             Preferences.Visibility = Visibility.Collapsed;
@@ -246,7 +242,7 @@ public sealed partial class MainWindow : Window
         if (host.Closing) return false;
         if (button != 0)
         {
-            LostPointer(this, null!);
+            CancelDrag();
             Terminal.ReleasePointerCaptures();
         }
         SetFocus(false);
@@ -323,13 +319,16 @@ public sealed partial class MainWindow : Window
     }
     private void Shutdown()
     {
-        if (!closeDeadline.IsEnabled) closeDeadline.Start();
-        if (host.Closing) return;
+        if (host.Closing || closeDeadline.IsEnabled) return;
+        closeDeadline.Start();
+        closing = true;
+        SaveBounds();
         edge.Stop();
         SetFocus(false);
         keys?.Dispose();
         Bind(0, null);
-        host.Shutdown();
+        // Let accepted settings writes settle before shutdown cancels outstanding requests.
+        if (writes == 0) host.Shutdown();
     }
     private void RestoreFocus()
     {
@@ -448,9 +447,11 @@ public sealed partial class MainWindow : Window
         Terminal.ReleasePointerCapture(e.Pointer);
         e.Handled = true;
     }
-    private void LostPointer(object sender, PointerRoutedEventArgs e)
+    private void LostPointer(object sender, PointerRoutedEventArgs e) => CancelDrag();
+    private void CancelDrag()
     {
-        if (button != 0 && !host.Closing) Native.moke_pointer(host.Handle, bound, Pointer(e, 4));
+        if (button != 0 && attached && !host.Closing)
+            Native.moke_pointer(host.Handle, bound, new Native.Pointer { Action = 4, Button = button });
         button = 0;
         edge.Stop();
     }
