@@ -1,0 +1,113 @@
+// Copyright (C) 2026 briqt
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use crate::session::Result;
+use windows::Win32::{
+    Foundation::*,
+    System::{DataExchange::*, Memory::*},
+};
+const UNICODE: u32 = 13;
+
+struct Open;
+impl Drop for Open {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = CloseClipboard();
+        }
+    }
+}
+
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
+
+// A delayed-rendering owner can hang inside GetClipboardData. Keep at most
+// one such call alive, outside both the event loop and runtime shutdown.
+static ACTIVE: AtomicBool = AtomicBool::new(false);
+pub async fn exchange(
+    window: usize,
+    text: Option<String>,
+    cancel: Arc<AtomicBool>,
+) -> Result<String> {
+    if window == 0 {
+        return Err("clipboard");
+    }
+    if ACTIVE.swap(true, Ordering::AcqRel) {
+        return Err("busy");
+    }
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let start = std::thread::Builder::new()
+        .name("clipboard".into())
+        .spawn(move || {
+            let result = access(window, text, &cancel);
+            ACTIVE.store(false, Ordering::Release);
+            let _ = tx.send(result);
+        });
+    if start.is_err() {
+        ACTIVE.store(false, Ordering::Release);
+        return Err("clipboard");
+    }
+    rx.await.map_err(|_| "clipboard")?
+}
+
+fn access(window: usize, text: Option<String>, cancel: &AtomicBool) -> Result<String> {
+    unsafe {
+        let hwnd = HWND(window as _);
+        for wait in [0, 10, 20, 40, 80, 120] {
+            std::thread::sleep(Duration::from_millis(wait));
+            if cancel.load(Ordering::Acquire) {
+                return Err("cancelled");
+            }
+            if OpenClipboard(Some(hwnd)).is_ok() {
+                return exchange_open(text, cancel);
+            }
+        }
+        Err("busy")
+    }
+}
+fn exchange_open(text: Option<String>, cancel: &AtomicBool) -> Result<String> {
+    unsafe {
+        let _open = Open;
+        if let Some(text) = text {
+            let data: Vec<_> = text.encode_utf16().chain([0]).collect();
+            let mem = GlobalAlloc(GMEM_MOVEABLE, data.len() * 2).map_err(|_| "clipboard")?;
+            let dst = GlobalLock(mem).cast::<u16>();
+            if !dst.is_null() {
+                dst.copy_from_nonoverlapping(data.as_ptr(), data.len());
+                let _ = GlobalUnlock(mem);
+                if !cancel.load(Ordering::Acquire)
+                    && EmptyClipboard().is_ok()
+                    && SetClipboardData(UNICODE, Some(HANDLE(mem.0))).is_ok()
+                {
+                    return Ok(String::new());
+                }
+            }
+            let _ = GlobalFree(Some(mem));
+            Err("clipboard")
+        } else {
+            if IsClipboardFormatAvailable(UNICODE).is_err() {
+                return Err("no_text");
+            }
+            let mem = HGLOBAL(GetClipboardData(UNICODE).map_err(|_| "clipboard")?.0);
+            let count = GlobalSize(mem) / 2;
+            const LIMIT: usize = 4 * 1024 * 1024;
+            let src = GlobalLock(mem).cast::<u16>();
+            if src.is_null() {
+                return Err("clipboard");
+            }
+            let raw = std::slice::from_raw_parts(src, count.min(LIMIT + 1));
+            let length = raw.iter().position(|c| *c == 0).unwrap_or(raw.len());
+            let result = if length > LIMIT {
+                Err("too_large")
+            } else {
+                Ok(String::from_utf16_lossy(&raw[..length]))
+            };
+            let _ = GlobalUnlock(mem);
+            result
+        }
+    }
+}

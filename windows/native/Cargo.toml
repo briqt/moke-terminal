@@ -1,0 +1,34 @@
+[package]
+name = "moke-win"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+moke-desktop = { path = "../../core/crates/moke-desktop" }
+moke-domain = { path = "../../core/crates/moke-domain" }
+moke-glyph = { path = "../../core/crates/moke-glyph" }
+moke-kernel = { path = "../../core/crates/moke-kernel", features = ["vt"] }
+moke-pty = { path = "../../core/crates/moke-pty" }
+moke-vt = { path = "../../core/crates/moke-vt" }
+serde_json = "=1.0.157"
+tokio = { version = "=1.54.1", features = ["macros", "sync", "time"] }
+windows-core = "=0.62.2"
+windows-numerics = "=0.3.1"
+windows = { version = "=0.62.2", features = [
+  "Foundation_Numerics", "Win32_Foundation",
+  "Win32_Graphics_Direct2D_Common", "Win32_Graphics_Direct3D11",
+  "Win32_Graphics_Direct3D", "Win32_Graphics_DirectWrite",
+  "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Gdi", "Win32_Graphics_Imaging",
+  "Win32_System_Com", "Win32_System_Ole", "Win32_System_Variant",
+  "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Threading",
+  "Win32_UI_TextServices", "Win32_UI_WindowsAndMessaging",
+  "Win32_UI_Input_KeyboardAndMouse", "Win32_System_Diagnostics_ToolHelp"
+] }
+
+[profile.release]
+panic = "unwind"

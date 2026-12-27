@@ -1,0 +1,4 @@
+native/target/
+app/bin/
+app/obj/
+out/

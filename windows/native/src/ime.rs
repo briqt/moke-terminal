@@ -1,0 +1,647 @@
+// Copyright (C) 2026 briqt
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! A transient UTF-16 text store. The system owns edits while a document
+//! lock is granted. Only a completed edit leaves the UI apartment.
+use super::{Message, Sender, Size};
+use std::{
+    cell::{Cell, RefCell},
+    ffi::c_void,
+    rc::Rc,
+};
+use windows::{
+    Win32::{
+        Foundation::*,
+        Graphics::Gdi::ClientToScreen,
+        System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, FORMATETC, IDataObject},
+        UI::TextServices::*,
+    },
+    core::*,
+};
+
+struct State {
+    window: HWND,
+    tx: Sender,
+    sink: RefCell<Option<ITextStoreACPSink>>,
+    text: RefCell<Vec<u16>>,
+    selection: Cell<(i32, i32)>,
+    lock: Cell<u32>,
+    pending: Cell<u32>,
+    notifying: Cell<bool>,
+    retiring: RefCell<Option<Binding>>,
+    draining: Cell<bool>,
+    depth: Cell<u32>,
+    active: Cell<bool>,
+    caret: Cell<RECT>,
+    screen: Cell<RECT>,
+}
+
+impl State {
+    fn new(window: *mut c_void, tx: Sender) -> Rc<Self> {
+        Rc::new(State {
+            window: HWND(window),
+            tx,
+            sink: Default::default(),
+            text: Default::default(),
+            selection: Default::default(),
+            lock: Cell::new(0),
+            pending: Cell::new(0),
+            notifying: Cell::new(false),
+            retiring: Default::default(),
+            draining: Cell::new(false),
+            depth: Cell::new(0),
+            active: Cell::new(true),
+            caret: Default::default(),
+            screen: Default::default(),
+        })
+    }
+    fn sink(&self) -> Option<ITextStoreACPSink> {
+        self.sink.borrow().clone()
+    }
+    fn writable(&self) -> Result<()> {
+        if self.lock.get() != TS_LF_READWRITE.0 {
+            return Err(TS_E_NOLOCK.into());
+        }
+        Ok(())
+    }
+    fn range(&self, a: i32, b: i32) -> Result<(usize, usize)> {
+        let n = self.text.borrow().len() as i32;
+        let b = if b == -1 { n } else { b };
+        if !(0..=n).contains(&a) || !(a..=n).contains(&b) {
+            return Err(TS_E_INVALIDPOS.into());
+        }
+        Ok((a as usize, b as usize))
+    }
+    fn update(&self) {
+        if !self.active.get() {
+            return;
+        }
+        let text = String::from_utf16_lossy(&self.text.borrow());
+        let _ = self.tx.send(Message::Compose(text));
+    }
+    fn grant(&self, sink: &ITextStoreACPSink, mode: u32) -> Result<()> {
+        self.lock.set(mode);
+        let result = unsafe { sink.OnLockGranted(TEXT_STORE_LOCK_FLAGS(mode)) };
+        self.lock.set(0);
+        result
+    }
+    fn flush(&self) {
+        if self.lock.get() != 0 || self.draining.replace(true) {
+            return;
+        }
+        loop {
+            while self.pending.get() != 0 {
+                let next = self.pending.replace(0);
+                if let Some(sink) = self.sink() {
+                    let _ = self.grant(&sink, next);
+                }
+            }
+            self.commit();
+            if self.pending.get() != 0 {
+                continue;
+            }
+            // A blur inside a granted edit retires the document only after
+            // the lock and any queued upgrades have been released.
+            let retiring = self.retiring.take();
+            if let Some(binding) = retiring {
+                binding.detach(self);
+            }
+            if self.pending.get() == 0 {
+                break;
+            }
+        }
+        self.draining.set(false);
+    }
+    fn commit(&self) {
+        if self.depth.get() != 0 || self.lock.get() != 0 || !self.active.get() {
+            return;
+        }
+        let text = self.text.take();
+        if text.is_empty() {
+            return;
+        }
+        self.selection.set((0, 0));
+        let _ = self.tx.send(Message::Text(String::from_utf16_lossy(&text)));
+        if let Some(sink) = self.sink() {
+            let change = TS_TEXTCHANGE {
+                acpStart: 0,
+                acpOldEnd: text.len() as i32,
+                acpNewEnd: 0,
+            };
+            unsafe {
+                self.notifying.set(true);
+                let _ = sink.OnTextChange(TEXT_STORE_TEXT_CHANGE_FLAGS(0), &change);
+                let _ = sink.OnSelectionChange();
+                self.notifying.set(false);
+            }
+        }
+    }
+}
+
+struct Thread(ITfThreadMgr);
+impl Drop for Thread {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = self.0.Deactivate();
+        }
+    }
+}
+
+pub struct Context {
+    state: Rc<State>,
+    binding: Option<Binding>,
+}
+struct Binding {
+    thread: Thread,
+    document: ITfDocumentMgr,
+    context: ITfContext,
+    previous: Option<ITfDocumentMgr>,
+}
+impl Context {
+    pub fn new(window: *mut c_void, tx: Sender) -> Result<Self> {
+        let state = State::new(window, tx);
+        unsafe {
+            let manager: ITfThreadMgr =
+                CoCreateInstance(&CLSID_TF_ThreadMgr, None, CLSCTX_INPROC_SERVER)?;
+            let client = manager.Activate()?;
+            let thread = Thread(manager);
+            let document = thread.0.CreateDocumentMgr()?;
+            let store: ITextStoreACP = Store(state.clone()).into();
+            let mut context = None;
+            let mut cookie = 0;
+            document.CreateContext(client, 0, &store, &mut context, &mut cookie)?;
+            let context = context.ok_or(Error::from(E_FAIL))?;
+            document.Push(&context)?;
+            // A null previous manager is a normal initial association.
+            let previous = thread.0.AssociateFocus(state.window, &document).ok();
+            let binding = Binding {
+                thread,
+                document,
+                context,
+                previous,
+            };
+            let result = binding.thread.0.SetFocus(&binding.document);
+            let this = Self {
+                state,
+                binding: Some(binding),
+            };
+            result?;
+            Ok(this)
+        }
+    }
+    pub fn composing(&self) -> bool {
+        self.state.depth.get() != 0
+    }
+    pub fn layout(&self, window: usize, size: Size, cursor: u32) {
+        let mut origin = POINT {
+            x: size.x,
+            y: size.y,
+        };
+        if !unsafe { ClientToScreen(HWND(window as _), &mut origin) }.as_bool() {
+            return;
+        }
+        let grid = size.grid();
+        let x = origin.x + size.padding() + i32::from(grid.cell_width) * ((cursor & 65535) as i32);
+        let y =
+            origin.y + size.px(10) as i32 + i32::from(grid.cell_height) * ((cursor >> 16) as i32);
+        let caret = RECT {
+            left: x,
+            top: y,
+            right: x + grid.cell_width as i32,
+            bottom: y + grid.cell_height as i32,
+        };
+        let screen = RECT {
+            left: origin.x,
+            top: origin.y,
+            right: origin.x + size.width as i32,
+            bottom: origin.y + size.height as i32,
+        };
+        let moved = self.state.caret.replace(caret) != caret;
+        if (self.state.screen.replace(screen) != screen || moved)
+            && let Some(sink) = self.state.sink()
+        {
+            unsafe {
+                let _ = sink.OnLayoutChange(TS_LC_CHANGE, 1);
+            }
+        }
+    }
+    pub fn blur(&mut self) {
+        if !self.state.active.replace(false) {
+            return;
+        }
+        let _ = self.state.tx.send(Message::Compose(String::new()));
+        self.state.retiring.replace(self.binding.take());
+        self.state.flush();
+    }
+}
+impl Binding {
+    fn detach(self, state: &State) {
+        unsafe {
+            if state.depth.get() > 0
+                && let Ok(service) = self.context.cast::<ITfContextOwnerCompositionServices>()
+            {
+                let _ = service.TerminateComposition(None);
+            }
+            let _ = self
+                .thread
+                .0
+                .AssociateFocus(state.window, self.previous.as_ref());
+            if self
+                .thread
+                .0
+                .GetFocus()
+                .is_ok_and(|doc| doc == self.document)
+            {
+                let _ = self.thread.0.SetFocus(self.previous.as_ref());
+            }
+            let _ = self.document.Pop(TF_POPF_ALL);
+            state.sink.take();
+        }
+    }
+}
+impl Drop for Context {
+    fn drop(&mut self) {
+        self.blur();
+    }
+}
+
+#[implement(ITextStoreACP, ITfContextOwnerCompositionSink)]
+struct Store(Rc<State>);
+
+impl ITfContextOwnerCompositionSink_Impl for Store_Impl {
+    fn OnStartComposition(&self, _: Ref<ITfCompositionView>) -> Result<BOOL> {
+        if !self.0.active.get() {
+            return Ok(false.into());
+        }
+        self.0.depth.set(self.0.depth.get().saturating_add(1));
+        Ok(true.into())
+    }
+    fn OnUpdateComposition(&self, _: Ref<ITfCompositionView>, _: Ref<ITfRange>) -> Result<()> {
+        self.0.update();
+        Ok(())
+    }
+    fn OnEndComposition(&self, _: Ref<ITfCompositionView>) -> Result<()> {
+        self.0.depth.set(self.0.depth.get().saturating_sub(1));
+        if self.0.depth.get() == 0 && self.0.active.get() {
+            let _ = self.0.tx.send(Message::Compose(String::new()));
+            self.0.flush();
+        }
+        Ok(())
+    }
+}
+
+impl ITextStoreACP_Impl for Store_Impl {
+    fn AdviseSink(&self, iid: *const GUID, obj: Ref<IUnknown>, _: u32) -> Result<()> {
+        if iid.is_null() || unsafe { *iid } != ITextStoreACPSink::IID {
+            return Err(E_INVALIDARG.into());
+        }
+        let sink = obj.ok()?.cast::<ITextStoreACPSink>()?;
+        self.0.sink.replace(Some(sink));
+        Ok(())
+    }
+    fn UnadviseSink(&self, _: Ref<IUnknown>) -> Result<()> {
+        self.0.sink.take();
+        Ok(())
+    }
+    fn RequestLock(&self, flags: u32) -> Result<HRESULT> {
+        let s = &self.0;
+        let sink = s.sink().ok_or(Error::from(E_UNEXPECTED))?;
+        let requested = flags & TS_LF_READWRITE.0;
+        if s.lock.get() != 0 || s.notifying.get() {
+            if flags & TS_LF_SYNC != 0 {
+                return Ok(TS_E_SYNCHRONOUS);
+            }
+            s.pending.set(s.pending.get() | requested);
+            return Ok(TS_S_ASYNC);
+        }
+        if requested == 0 {
+            return Err(E_INVALIDARG.into());
+        }
+        let result = s.grant(&sink, requested);
+        s.flush();
+        Ok(result.err().map_or(S_OK, |e| e.code()))
+    }
+    fn GetStatus(&self) -> Result<TS_STATUS> {
+        Ok(TS_STATUS {
+            dwDynamicFlags: 0,
+            dwStaticFlags: TS_SS_NOHIDDENTEXT,
+        })
+    }
+    fn QueryInsert(&self, a: i32, b: i32, _: u32, start: *mut i32, end: *mut i32) -> Result<()> {
+        self.0.range(a, b)?;
+        unsafe {
+            *start = a;
+            *end = b;
+        }
+        Ok(())
+    }
+    fn GetSelection(
+        &self,
+        index: u32,
+        count: u32,
+        out: *mut TS_SELECTION_ACP,
+        n: *mut u32,
+    ) -> Result<()> {
+        if self.0.lock.get() == 0 {
+            return Err(TS_E_NOLOCK.into());
+        }
+        let (a, b) = self.0.selection.get();
+        unsafe {
+            *n = 0;
+            if count != 0 && (index == 0 || index == u32::MAX) {
+                *out = TS_SELECTION_ACP {
+                    acpStart: a,
+                    acpEnd: b,
+                    style: TS_SELECTIONSTYLE {
+                        ase: TS_AE_END,
+                        fInterimChar: false.into(),
+                    },
+                };
+                *n = 1;
+            }
+        }
+        Ok(())
+    }
+    fn SetSelection(&self, count: u32, selection: *const TS_SELECTION_ACP) -> Result<()> {
+        self.0.writable()?;
+        if count != 0 {
+            let item = unsafe { *selection };
+            let (a, b) = self.0.range(item.acpStart, item.acpEnd)?;
+            self.0.selection.set((a as i32, b as i32));
+        }
+        Ok(())
+    }
+    fn GetText(
+        &self,
+        a: i32,
+        b: i32,
+        out: PWSTR,
+        capacity: u32,
+        used: *mut u32,
+        run: *mut TS_RUNINFO,
+        runs: u32,
+        got: *mut u32,
+        next: *mut i32,
+    ) -> Result<()> {
+        if self.0.lock.get() == 0 {
+            return Err(TS_E_NOLOCK.into());
+        }
+        let (start, end) = self.0.range(a, b)?;
+        let text = self.0.text.borrow();
+        let mut n = if capacity == 0 && runs == 0 {
+            0
+        } else {
+            end - start
+        };
+        unsafe {
+            if !used.is_null() {
+                *used = 0
+            }
+            if !got.is_null() {
+                *got = 0
+            }
+            if capacity != 0 && !out.is_null() {
+                n = n.min(capacity as usize);
+                out.0.copy_from_nonoverlapping(text.as_ptr().add(start), n);
+                if !used.is_null() {
+                    *used = n as u32;
+                }
+            }
+            if n > 0 && runs > 0 && !run.is_null() {
+                *run = TS_RUNINFO {
+                    uCount: n as u32,
+                    r#type: TS_RT_PLAIN,
+                };
+                if !got.is_null() {
+                    *got = 1;
+                }
+            }
+            *next = a + n as i32;
+        }
+        Ok(())
+    }
+    fn SetText(&self, _: u32, a: i32, b: i32, src: &PCWSTR, count: u32) -> Result<TS_TEXTCHANGE> {
+        self.0.writable()?;
+        let (start, end) = self.0.range(a, b)?;
+        let data = if count == 0 {
+            &[][..]
+        } else {
+            if src.is_null() || count > 1 << 20 {
+                return Err(E_INVALIDARG.into());
+            }
+            unsafe { std::slice::from_raw_parts(src.0, count as usize) }
+        };
+        if self.0.text.borrow().len() - (end - start) + data.len() > 1 << 20 {
+            return Err(E_INVALIDARG.into());
+        }
+        self.0
+            .text
+            .borrow_mut()
+            .splice(start..end, data.iter().copied());
+        let pos = a + count as i32;
+        self.0.selection.set((pos, pos));
+        if self.0.depth.get() > 0 {
+            self.0.update();
+        }
+        Ok(TS_TEXTCHANGE {
+            acpStart: a,
+            acpOldEnd: end as i32,
+            acpNewEnd: pos,
+        })
+    }
+    fn InsertTextAtSelection(
+        &self,
+        flags: u32,
+        text: &PCWSTR,
+        n: u32,
+        a: *mut i32,
+        b: *mut i32,
+        change: *mut TS_TEXTCHANGE,
+    ) -> Result<()> {
+        self.0.writable()?;
+        let (start, end) = self.0.selection.get();
+        let mut finish = end;
+        if flags & TS_IAS_QUERYONLY == 0 {
+            let c = self.SetText(0, start, end, text, n)?;
+            finish = c.acpNewEnd;
+            if !change.is_null() {
+                unsafe { *change = c }
+            }
+        }
+        unsafe {
+            if !a.is_null() {
+                *a = start
+            }
+            if !b.is_null() {
+                *b = finish
+            }
+        }
+        Ok(())
+    }
+    fn GetEndACP(&self) -> Result<i32> {
+        Ok(self.0.text.borrow().len() as i32)
+    }
+    fn GetActiveView(&self) -> Result<u32> {
+        Ok(1)
+    }
+    fn GetACPFromPoint(&self, _: u32, _: *const POINT, _: u32) -> Result<i32> {
+        Ok(self.0.selection.get().1)
+    }
+    fn GetTextExt(
+        &self,
+        _: u32,
+        _: i32,
+        _: i32,
+        rect: *mut RECT,
+        clipped: *mut BOOL,
+    ) -> Result<()> {
+        unsafe {
+            *rect = self.0.caret.get();
+            *clipped = false.into();
+        }
+        Ok(())
+    }
+    fn GetScreenExt(&self, _: u32) -> Result<RECT> {
+        Ok(self.0.screen.get())
+    }
+    fn GetWnd(&self, _: u32) -> Result<HWND> {
+        Ok(self.0.window)
+    }
+    fn GetFormattedText(&self, _: i32, _: i32) -> Result<IDataObject> {
+        Err(E_NOTIMPL.into())
+    }
+    fn GetEmbedded(&self, _: i32, _: *const GUID, _: *const GUID) -> Result<IUnknown> {
+        Err(TS_E_NOOBJECT.into())
+    }
+    fn QueryInsertEmbedded(&self, _: *const GUID, _: *const FORMATETC) -> Result<BOOL> {
+        Ok(false.into())
+    }
+    fn InsertEmbedded(&self, _: u32, _: i32, _: i32, _: Ref<IDataObject>) -> Result<TS_TEXTCHANGE> {
+        Err(E_NOTIMPL.into())
+    }
+    fn InsertEmbeddedAtSelection(
+        &self,
+        _: u32,
+        _: Ref<IDataObject>,
+        _: *mut i32,
+        _: *mut i32,
+        _: *mut TS_TEXTCHANGE,
+    ) -> Result<()> {
+        Err(E_NOTIMPL.into())
+    }
+    fn RequestSupportedAttrs(&self, _: u32, _: u32, _: *const GUID) -> Result<()> {
+        Ok(())
+    }
+    fn RequestAttrsAtPosition(&self, _: i32, _: u32, _: *const GUID, _: u32) -> Result<()> {
+        Ok(())
+    }
+    fn RequestAttrsTransitioningAtPosition(
+        &self,
+        _: i32,
+        _: u32,
+        _: *const GUID,
+        _: u32,
+    ) -> Result<()> {
+        Ok(())
+    }
+    fn FindNextAttrTransition(
+        &self,
+        _: i32,
+        halt: i32,
+        _: u32,
+        _: *const GUID,
+        _: u32,
+        next: *mut i32,
+        found: *mut BOOL,
+        offset: *mut i32,
+    ) -> Result<()> {
+        unsafe {
+            *next = halt;
+            *found = false.into();
+            *offset = 0;
+        }
+        Ok(())
+    }
+    fn RetrieveRequestedAttrs(&self, _: u32, _: *mut TS_ATTRVAL, fetched: *mut u32) -> Result<()> {
+        unsafe { *fetched = 0 };
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[implement(ITextStoreACPSink)]
+    struct Sink(ITextStoreACP, Rc<RefCell<String>>);
+    impl ITextStoreACPSink_Impl for Sink_Impl {
+        fn OnLockGranted(&self, _: TEXT_STORE_LOCK_FLAGS) -> Result<()> {
+            self.1.borrow_mut().push('L');
+            if self.1.borrow().len() == 1 {
+                unsafe {
+                    self.0.RequestLock(TS_LF_READWRITE.0)?.ok()?;
+                }
+            }
+            Ok(())
+        }
+        fn OnTextChange(
+            &self,
+            _: TEXT_STORE_TEXT_CHANGE_FLAGS,
+            _: *const TS_TEXTCHANGE,
+        ) -> Result<()> {
+            self.1.borrow_mut().push('T');
+            unsafe {
+                self.0.RequestLock(TS_LF_READ.0)?.ok()?;
+            }
+            Ok(())
+        }
+        fn OnSelectionChange(&self) -> Result<()> {
+            self.1.borrow_mut().push('S');
+            Ok(())
+        }
+        fn OnLayoutChange(&self, _: TsLayoutCode, _: u32) -> Result<()> {
+            Ok(())
+        }
+        fn OnStatusChange(&self, _: u32) -> Result<()> {
+            Ok(())
+        }
+        fn OnAttrsChange(&self, _: i32, _: i32, _: u32, _: *const GUID) -> Result<()> {
+            Ok(())
+        }
+        fn OnStartEditTransaction(&self) -> Result<()> {
+            Ok(())
+        }
+        fn OnEndEditTransaction(&self) -> Result<()> {
+            Ok(())
+        }
+    }
+    #[test]
+    fn nested_requests_wait_for_the_whole_notification() -> Result<()> {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let state = State::new(std::ptr::null_mut(), tx);
+        let store: ITextStoreACP = Store(state.clone()).into();
+        let trace = Rc::new(RefCell::new(String::new()));
+        state
+            .sink
+            .replace(Some(Sink(store.clone(), trace.clone()).into()));
+        state.text.replace("中文".encode_utf16().collect());
+        state.lock.set(TS_LF_READWRITE.0);
+        unsafe {
+            store.SetSelection(&[TS_SELECTION_ACP {
+                acpStart: 1,
+                acpEnd: -1,
+                ..Default::default()
+            }])?;
+            assert_eq!(state.selection.get(), (1, 2));
+            let (mut used, mut got, mut next) = (1, 1, 0);
+            store.GetText(1, -1, &mut [], &mut used, &mut [], &mut got, &mut next)?;
+            assert_eq!((used, got, next), (0, 0, 1));
+            state.lock.set(0);
+            store.RequestLock(TS_LF_READ.0)?.ok()?;
+        }
+        state.sink.take();
+        assert_eq!(trace.borrow().as_str(), "LLTSL");
+        assert!(matches!(rx.try_recv(),Ok(Message::Text(s)) if s=="中文"));
+        assert!(rx.try_recv().is_err());
+        Ok(())
+    }
+}
