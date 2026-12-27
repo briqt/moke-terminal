@@ -391,6 +391,10 @@ impl View {
                 }
                 self.finish_transfer(Err("cancelled")).await;
                 self.consumed.clear();
+                // Wait for this binding's first size. Replaying the previous
+                // window's extent would publish an unattachable swap chain.
+                self.size = Size::default();
+                self.dirty = false;
                 self.window = window;
                 self.id = view;
                 self.sync_visibility().await?;
@@ -403,13 +407,14 @@ impl View {
                         .events
                         .notify(self.id, "selection", json!(self.end.is_some()));
                 }
-                if window != 0 && self.shell.is_some() && self.size.visible() {
-                    self.refresh().await?
-                } else {
-                    self.paint()
-                }
             }
-            Message::Pointer(p) => self.pointer(p).await?,
+            Message::Pointer(p) => match self.pointer(p).await {
+                Err("changed") => {
+                    self.select(false);
+                    self.paint();
+                }
+                other => other?,
+            },
             Message::Key(k) => self.key(k).await?,
             Message::Text(text) if !text.is_empty() => {
                 let input = if text.contains(['\r', '\n']) {

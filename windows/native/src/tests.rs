@@ -4,7 +4,7 @@
 use super::*;
 use serde_json::{Value, json};
 
-fn drain(events: &Events) -> Vec<Value> {
+pub(crate) fn drain(events: &Events) -> Vec<Value> {
     let mut all = Vec::new();
     loop {
         let mut len = 0;
@@ -477,5 +477,134 @@ fn empty_prompt_and_process_directory() {
                 .await
                 .unwrap();
         });
+    }
+}
+
+#[cfg(debug_assertions)]
+mod surface {
+    use super::*;
+    use std::{
+        cell::Cell,
+        rc::Rc,
+        time::{Duration, Instant},
+    };
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    use windows_core::{HRESULT, IUnknown_Vtbl, implement, interface};
+
+    #[interface("63aad0b8-7c24-40ff-85a8-640d944cc325")]
+    unsafe trait IPanel: IUnknown {
+        fn set_swap_chain(&self, chain: *mut c_void) -> HRESULT;
+    }
+    #[implement(IPanel)]
+    struct Panel(Rc<Cell<bool>>, Rc<Cell<bool>>);
+    impl IPanel_Impl for Panel_Impl {
+        unsafe fn set_swap_chain(&self, chain: *mut c_void) -> HRESULT {
+            if !chain.is_null() && self.1.replace(false) {
+                return HRESULT(0x80004005u32 as i32);
+            }
+            self.0.set(!chain.is_null());
+            HRESULT(0)
+        }
+    }
+
+    #[test]
+    #[ignore = "requires an isolated MOKE_TEST_HOME, staged runtime and DXGI"]
+    fn poll_before_resize_keeps_rebound_and_undone_surfaces() {
+        assert!(
+            std::path::PathBuf::from(std::env::var_os("MOKE_TEST_HOME").unwrap()).is_absolute()
+        );
+        let mut host = Host::start(Wake(0)).unwrap();
+        let h = std::ptr::from_mut(&mut host);
+        let attached = Rc::new(Cell::new(false));
+        let reject = Rc::new(Cell::new(false));
+        let panel: IPanel = Panel(attached.clone(), reject.clone()).into();
+        let size = Size {
+            width: 640,
+            height: 390,
+            dpi: 96,
+            ..Default::default()
+        };
+        unsafe {
+            let hwnd = CreateWindowExW(
+                Default::default(),
+                windows_core::w!("STATIC"),
+                windows_core::w!("panel"),
+                Default::default(),
+                0,
+                0,
+                1,
+                1,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+            let poll = || {
+                let mut bytes = [0; 8192];
+                let mut n = 0;
+                match moke_poll(h, bytes.as_mut_ptr(), bytes.len(), &mut n) {
+                    OK => serde_json::from_slice::<Value>(&bytes[..n]).unwrap(),
+                    EMPTY => Value::Null,
+                    code => panic!("poll {code}"),
+                }
+            };
+            let wait = |check: &dyn Fn(&Value) -> bool| {
+                let start = Instant::now();
+                while !check(&poll()) {
+                    assert!(start.elapsed() < Duration::from_secs(8));
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+            };
+            let send = |id, cmd: Value| {
+                let bytes = cmd.to_string();
+                assert_eq!(moke_command(h, id, bytes.as_ptr(), bytes.len()), OK);
+                wait(&|v| v["id"] == id && v["status"] == "ok");
+            };
+            let bind = |view| {
+                assert_eq!(moke_surface(h, view, hwnd.0, panel.as_raw()), OK);
+                let until = Instant::now() + Duration::from_millis(75);
+                while Instant::now() < until {
+                    let value = poll();
+                    assert_ne!(
+                        value["event"], "device",
+                        "published before first visible size"
+                    );
+                    assert!(!attached.get());
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+            };
+            for view in 1..=2 {
+                bind(view);
+                assert_eq!(moke_resize(h, view, &size), OK);
+                send(view, json!({"op":"open","shell":"cmd","view":view}));
+                wait(&|_| attached.get());
+            }
+            bind(1);
+            reject.set(true);
+            assert_eq!(moke_resize(h, 1, &size), OK);
+            wait(&|_| attached.get());
+            assert!(!reject.get());
+            send(3, json!({"op":"close","view":2}));
+            send(4, json!({"op":"undo","view":2}));
+            bind(2);
+            assert_eq!(moke_resize(h, 2, &size), OK);
+            wait(&|_| attached.get());
+            let empty = Size {
+                width: 0,
+                height: 0,
+                ..size
+            };
+            assert_eq!(moke_resize(h, 2, &empty), OK);
+            bind(1);
+            assert_eq!(moke_resize(h, 1, &empty), OK);
+            poll();
+            assert_eq!(moke_resize(h, 1, &size), OK);
+            wait(&|_| attached.get());
+            assert_eq!(moke_shutdown(h), OK);
+            wait(&|v| v["event"] == "stopped");
+            DestroyWindow(hwnd).unwrap();
+        }
+        host.worker.take().unwrap().join().unwrap();
     }
 }

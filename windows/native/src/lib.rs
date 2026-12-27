@@ -147,6 +147,7 @@ type Sender = mpsc::UnboundedSender<Message>;
 pub struct Host {
     shared: Arc<Shared>,
     worker: Option<std::thread::JoinHandle<()>>,
+    failed_binding: Option<u64>,
     tx: Sender,
     panel: Option<IUnknown>,
     window: usize,
@@ -172,6 +173,7 @@ impl Host {
         Ok(Self {
             shared,
             worker: Some(worker),
+            failed_binding: None,
             tx,
             panel: None,
             window: 0,
@@ -397,6 +399,17 @@ pub unsafe extern "C" fn moke_resize(h: *mut Host, view: u64, size: *const Size)
                 h.layout();
                 return OK;
             }
+            if s.visible()
+                && !h.size.visible()
+                && h.shared
+                    .chain
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .as_ref()
+                    .is_some_and(|(generation, _)| *generation == h.generation)
+            {
+                h.shared.events.wake.signal();
+            }
             h.size = s;
             h.layout();
             h.post(Message::Size(s, h.generation))
@@ -545,21 +558,42 @@ pub unsafe extern "C" fn moke_poll(
             {
                 return INVALID;
             }
-            let chain = h
-                .shared
-                .chain
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .take();
-            if let Some((generation, chain)) = chain
-                && generation == h.generation
-                && h.size.visible()
+            // COM can pump messages. Never hold the mailbox lock over a
+            // panel call or consume another chain published during that call.
+            if h.size.visible()
                 && let Some(panel) = &h.panel
-                && graphics::bind(panel, Some(&chain)).is_err()
             {
-                h.shared
-                    .events
-                    .notify(h.view, "error", serde_json::json!("surface"));
+                let current = h
+                    .shared
+                    .chain
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .as_ref()
+                    .filter(|(generation, _)| *generation == h.generation)
+                    .map(|(_, chain)| chain.clone());
+                if let Some(chain) = current {
+                    if graphics::bind(panel, Some(&chain)).is_ok() {
+                        if h.failed_binding.take() == Some(h.generation) {
+                            h.shared.events.notify(
+                                h.view,
+                                "recovered",
+                                serde_json::json!("surface"),
+                            );
+                        }
+                        let mut mailbox = h.shared.chain.lock().unwrap_or_else(|e| e.into_inner());
+                        if mailbox.as_ref().is_some_and(|(generation, pending)| {
+                            *generation == h.generation && *pending == chain
+                        }) {
+                            mailbox.take();
+                        }
+                    } else if h.failed_binding.replace(h.generation) != Some(h.generation) {
+                        // One notification per generation. Otherwise a failed
+                        // poll would enqueue its own next retry forever.
+                        h.shared
+                            .events
+                            .notify(h.view, "error", serde_json::json!("surface"));
+                    }
+                }
             }
             h.layout();
             let dst = if capacity == 0 {
