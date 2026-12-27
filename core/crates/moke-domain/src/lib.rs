@@ -6,6 +6,7 @@ mod extra_keys;
 mod host_form;
 mod host_trust;
 mod identity;
+pub mod keyboard;
 mod lists;
 pub mod local_relay;
 pub mod local_shell;
