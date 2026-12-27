@@ -213,7 +213,7 @@ class RemoteListTest {
     }
 
     @Test(timeout = 90_000)
-    fun theNewOneStaysInPlaceWhenThePlainShellCanBeChosen() = onPage {
+    fun theNewOneStaysInPlaceWhenTheSessionsArrive() = onPage {
         suspend fun settle() { var frames = 0; until { ++frames > 60 } }
         tap(text(R.string.nav_connections))
         tap(host.label)
@@ -224,11 +224,11 @@ class RemoteListTest {
         first.dataReady.value = true
         see(text(R.string.tmux_select_session))
         settle()
-        assertTrue(shows(text(R.string.tmux_plain_shell)))
-        assertFalse(open(text(R.string.tmux_plain_shell)))
+        assertTrue(open(text(R.string.tmux_plain_shell)))
+        assertFalse(shows("build"))
         val before = top(text(R.string.tmux_new))
         look.complete(Unit)
-        until { open(text(R.string.tmux_plain_shell)) && shows("build") }
+        until { shows("build") }
         settle()
         assertEquals(before, top(text(R.string.tmux_new)), 0f)
     }

@@ -94,14 +94,14 @@ class TmuxLaunchPolicyTest {
         assertEquals(stamp, remembered.host.tmuxTargetStamp)
     }
 
-    @Test fun `only a confirmed shell offers a plain shell choice`() {
+    @Test fun `a plain shell is offered unless tmux is already open`() {
         val server = TmuxServerId(90, 100, "/tmp/test/socket")
         val owner = TmuxOwnerProof("a".repeat(32), 70, 1000, 150, "/dev/pts/2")
         val row = TmuxSession("\$0", "chosen", 1, 1, 1000)
         val binding = TmuxBinding(scope, owner, TmuxClientId(80, 900, owner.tty), row.ref(server))
         val attached = TmuxUiState(presence = TmuxPresence.Attached(binding))
         assertFalse(TmuxLaunchPolicy.offersPlainShell(attached))
-        assertFalse(TmuxLaunchPolicy.offersPlainShell(attached.copy(presence = TmuxPresence.Unknown())))
+        assertTrue(TmuxLaunchPolicy.offersPlainShell(attached.copy(presence = TmuxPresence.Unknown())))
         assertTrue(TmuxLaunchPolicy.offersPlainShell(attached.copy(presence = TmuxPresence.Shell(owner))))
     }
 
