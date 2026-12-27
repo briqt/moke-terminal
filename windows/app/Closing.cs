@@ -12,14 +12,14 @@ namespace MokeTerminal;
 
 public sealed partial class MainWindow
 {
-    private bool closing;
     private SessionRow? closeTarget;
+    private long inspection;
     private readonly DispatcherTimer undoDeadline = new();
     private readonly List<(SessionRow Row, long Until)> undo = [];
     private SessionRow? restoring;
     private readonly DispatcherTimer dismiss = new() { Interval = TimeSpan.FromSeconds(4) };
-    private string failureCode = "";
-    private string noticeKey = "";
+    private readonly Dictionary<string, Grid> alerts = new();
+    private (ulong View, string Phase, string? Fallback, string Reason, bool Clean, string Name, string Code) noticeKey;
 
     private void SetupClosing()
     {
@@ -27,19 +27,20 @@ public sealed partial class MainWindow
         Cancel.Content = Strings.Cancel;
         Confirm.Click += (_, _) => CommitClose();
         Cancel.Click += (_, _) => CancelClose();
-        dismiss.Tick += (_, _) => { dismiss.Stop(); Errors.Children.Clear(); };
+        dismiss.Tick += (_, _) => { dismiss.Stop(); ClearError("temporary"); };
         undoDeadline.Tick += (_, _) => UpdateUndo();
     }
 
     private void RequestClose(SessionRow? row, bool forceCheck = false)
     {
-        if (host.Closing || closing || row?.Hidden == true) return;
-        if (current == null) { Shutdown(); return; }
-        closing = true;
+        if (host.Phase != ClosePhase.Ready || row?.Hidden == true) return;
+        if (current == null) { host.Shutdown(); return; }
+        host.Phase = ClosePhase.Checking;
         closeTarget = row;
-        if (!host.Send("foreground", row?.Id ?? 0, complete: result =>
+        long ticket = ++inspection;
+        void Inspected(JsonElement result)
         {
-            if (!closing || closeTarget != row) return;
+            if (host.Phase != ClosePhase.Checking || inspection != ticket || closeTarget != row) return;
             var data = result.Field("data");
             string message;
             if (row != null)
@@ -61,6 +62,7 @@ public sealed partial class MainWindow
                 message = count > 0 ? Strings.RunningCount(count) : "";
                 if (unknown) message += (count > 0 ? "\n" : "") + Strings.Unknown;
             }
+            host.Phase = ClosePhase.Confirming;
             Question.Text = row == null ? Strings.ConfirmWindow : Strings.ConfirmSession;
             Consequence.Text = message;
             AutomationProperties.SetHelpText(Confirm, Question.Text + " " + message);
@@ -68,37 +70,57 @@ public sealed partial class MainWindow
             Shield.Visibility = Visibility.Visible;
             Shield.UpdateLayout();
             Confirm.Focus(FocusState.Programmatic);
-        })) CancelClose();
+        }
+        if (!host.Send("foreground", row?.Id ?? 0, complete: Inspected))
+            Inspected(default);
+        else
+            _ = LimitInspection();
+
+        async Task LimitInspection()
+        {
+            // A lost reply cannot certify an idle window. Ask before ending its programs.
+            await Task.Delay(1500);
+            Inspected(default);
+        }
     }
 
     private void CancelClose()
     {
+        if (host.Closing) return;
         Shield.Visibility = Visibility.Collapsed;
-        closing = false;
+        host.Phase = ClosePhase.Ready;
         closeTarget = null;
+        RestorePageFocus();
+    }
+
+    private void RestorePageFocus()
+    {
+        if (host.Closing || modal) return;
         if (settings) (ReferenceEquals(options.Content, input) ? inputButton : appearanceButton).Focus(FocusState.Programmatic);
-        else FocusTerminal();
+        else if (current is { } row) Switch(row);
     }
 
     private void CommitClose(bool requireUndo = false)
     {
+        if (host.Phase is not (ClosePhase.Checking or ClosePhase.Confirming)) return;
+        host.Phase = ClosePhase.Removing;
         var row = closeTarget;
         Shield.Visibility = Visibility.Collapsed;
         if (row == null)
         {
-            Shutdown();
+            host.Shutdown();
             return;
         }
         // A different session can exit between foreground inspection and close.
         var args = requireUndo ? new JsonObject { ["requireUndo"] = true } : null;
         if (!host.Send("close", row.Id, args, result =>
         {
-            if (!closing || closeTarget != row) return;
-            closing = false;
+            if (host.Phase != ClosePhase.Removing || closeTarget != row) return;
+            host.Phase = ClosePhase.Ready;
             closeTarget = null;
             if (result.Ok()) Remove(row, result.Field("data").Flag("undo"));
             else if (requireUndo && result.Str("code") == "last") RequestClose(row, true);
-            else { ShowError(result.Str("code")); FocusTerminal(); }
+            else { ShowError(result.Str("code")); RestorePageFocus(); }
         })) CancelClose();
     }
 
@@ -106,7 +128,13 @@ public sealed partial class MainWindow
     {
         int index = sessions.IndexOf(row);
         if (index < 0) return;
-        if (closeTarget == row) CancelClose();
+        bool cancelled = closeTarget == row;
+        if (cancelled)
+        {
+            Shield.Visibility = Visibility.Collapsed;
+            host.Phase = ClosePhase.Ready;
+            closeTarget = null;
+        }
         bool activeRow = row == current;
         row.Visibility = Visibility.Collapsed;
         if (canUndo) undo.Add((row, Environment.TickCount64 + 5000));
@@ -115,12 +143,12 @@ public sealed partial class MainWindow
             undo.RemoveAll(x => x.Row == row);
             Forget(row);
         }
-        if (!activeRow && !settings && !modal) FocusTerminal();
+        if (!activeRow && (canUndo || cancelled)) RestorePageFocus();
         if (activeRow || current == null)
         {
             current = sessions.Skip(index).FirstOrDefault(r => !r.Hidden) ?? sessions.LastOrDefault(r => !r.Hidden);
-            if (current == null) { Shutdown(); return; }
-            if (!settings) Switch(current);
+            if (current == null) { host.Shutdown(); return; }
+            if (!modal) RestorePageFocus();
         }
         UpdateHeader();
         UpdateUndo();
@@ -154,7 +182,7 @@ public sealed partial class MainWindow
 
     private void Undo(SessionRow row)
     {
-        if (restoring != null || closing || host.Closing) return;
+        if (restoring != null || host.Phase != ClosePhase.Ready) return;
         restoring = row;
         if (!host.Send("undo", row.Id, complete: result =>
         {
@@ -165,16 +193,42 @@ public sealed partial class MainWindow
                 row.Visibility = Visibility.Visible;
                 Switch(row);
             }
-            else if (!result.Ok()) ShowError(result.Str("code"));
+            else
+            {
+                if (result.Str("code") == "expired")
+                {
+                    undo.RemoveAll(t => t.Row == row);
+                    if (sessions.Contains(row) && row.Hidden) Forget(row);
+                }
+                ShowError(result.Str("code"));
+                RestorePageFocus();
+            }
             UpdateUndo();
-        })) restoring = null;
+        }))
+        {
+            restoring = null;
+            RestorePageFocus();
+            UpdateUndo();
+        }
     }
 
     // Launch failures have an actionable, persistent notice on the affected view.
-    private void LaunchResult(SessionRow row, JsonElement result)
+    private void LaunchResult(SessionRow row, JsonElement result, bool duplicate = false)
     {
         if (result.Ok() || row.Hidden || !sessions.Contains(row)) return;
         var code = result.Str("code");
+        if (duplicate && code is ("busy" or "missing") && row.State.ValueKind == JsonValueKind.Undefined)
+        {
+            // A rejection before creation has no session event. Allow queued state to arrive first.
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (host.Closing || !sessions.Contains(row) || row.Hidden ||
+                    row.State.ValueKind != JsonValueKind.Undefined) return;
+                Remove(row, false);
+                ShowError(code);
+            });
+            return;
+        }
         if (code is not ("start" or "missing" or "denied" or "blocked")) ShowError(code);
     }
 
@@ -182,7 +236,9 @@ public sealed partial class MainWindow
     {
         var row = current;
         string phase = row?.State.Str("phase") ?? "";
-        var key = settings || row == null ? "" : $"{row.Id}/{phase}/{row.Fallback}";
+        var key = settings || row == null ? default :
+            (row.Id, phase, row.Fallback, row.State.Str("reason"), row.State.Flag("clean"),
+                row.State.Str("name"), row.State.Field("detailCode").ToString());
         if (key == noticeKey) return;
         noticeKey = key;
         Notices.Children.Clear();
@@ -220,11 +276,26 @@ public sealed partial class MainWindow
 
     private void ShowError(string code, string message)
     {
-        failureCode = code;
-        Errors.Children.Clear();
-        Errors.Children.Add(Bar(message, false, (Strings.Close, () => { Errors.Children.Clear(); FocusTerminal(); })));
-        dismiss.Stop();
-        if (code is "no_text" or "clipboard" or "busy" or "changed" or "too_large" or "expired") dismiss.Start();
+        bool transient = code is "no_text" or "clipboard" or "busy" or "changed" or "too_large" or "expired";
+        string key = transient ? "temporary" : code;
+        ClearError(key);
+        var bar = Bar(message, false, (Strings.Close, () =>
+        {
+            ClearError(key);
+            RestorePageFocus();
+        }));
+        alerts.Add(key, bar);
+        Errors.Children.Add(bar);
+        if (transient)
+        {
+            dismiss.Stop();
+            dismiss.Start();
+        }
+    }
+
+    private void ClearError(string key)
+    {
+        if (alerts.Remove(key, out var bar)) Errors.Children.Remove(bar);
     }
 
     private static Grid Bar(string message, bool small, params (string Label, Action Run)[] actions)

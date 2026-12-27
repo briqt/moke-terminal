@@ -16,7 +16,7 @@ public sealed partial class MainWindow
 
     private void UpdateBackdrop()
     {
-        if (done) return;
+        if (host.Closing) return;
         Chrome.Visibility = Visibility.Visible;
         if (!transparent.IsOn || accessibility.HighContrast || !MicaController.IsSupported())
         {

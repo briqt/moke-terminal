@@ -93,6 +93,11 @@
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
+                <Grid x:Name="Preferences" Visibility="Collapsed"/>
+                <StackPanel x:Name="PaneUndo" Grid.Row="1"/>
+                <StackPanel x:Name="Notices" Grid.Row="2"/>
+                <StackPanel x:Name="Errors" Grid.Row="3"/>
+                <!-- Tab reaches pane actions before entering the terminal. -->
                 <ContentControl x:Name="Terminal"
                     IsTabStop="True" UseSystemFocusVisuals="False"
                     HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
@@ -105,10 +110,6 @@
                         <SwapChainPanel x:Name="Panel" />
                     </Border>
                 </ContentControl>
-                <Grid x:Name="Preferences" Visibility="Collapsed"/>
-                <StackPanel x:Name="PaneUndo" Grid.Row="1"/>
-                <StackPanel x:Name="Notices" Grid.Row="2"/>
-                <StackPanel x:Name="Errors" Grid.Row="3"/>
             </Grid>
             <Grid x:Name="Splitter" Grid.Row="1" Grid.ColumnSpan="2" HorizontalAlignment="Left" Width="8" Background="Transparent"/>
             <Grid x:Name="Shield" Grid.RowSpan="2" Grid.ColumnSpan="2" Visibility="Collapsed" Background="#50000000"

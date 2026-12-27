@@ -31,7 +31,6 @@ public sealed partial class MainWindow
     private readonly StackPanel choices = new() { MinWidth = 260, Spacing = 2 };
     private JsonElement catalog;
     private readonly List<(string Id, string Name)> shells = [];
-    private bool menuVisible;
     private string? launchChoice;
 
     private static void Describe(FrameworkElement control, string name)
@@ -42,6 +41,16 @@ public sealed partial class MainWindow
 
     private void SetupControls()
     {
+        Root.KeyDown += (_, e) =>
+        {
+            // Let text services, editors and flyouts handle Escape before the page.
+            if (e.Handled || e.Key != Windows.System.VirtualKey.Escape || !settings || current == null ||
+                host.Closing || modal || shellMenu.IsOpen || menu.IsOpen ||
+                e.OriginalSource is TextBox or NumberBox || size.FocusState != FocusState.Unfocused ||
+                shellChoice.IsDropDownOpen || themes.IsDropDownOpen || folders.IsDropDownOpen ||
+                sessions.Any(row => row.Editing || row.MenuOpen)) return;
+            e.Handled = Switch(current);
+        };
         Describe(Add, Strings.New(""));
         Describe(Drop, Strings.Shells);
         Add.Click += (_, _) => Open();
@@ -50,7 +59,6 @@ public sealed partial class MainWindow
         shellMenu.FlyoutPresenterStyle = StyleFor("PickerStyle");
         shellMenu.Closed += (_, _) =>
         {
-            menuVisible = false;
             if (launchChoice is { } id) Open(id);
             else FocusTerminal();
             launchChoice = null;
@@ -82,7 +90,7 @@ public sealed partial class MainWindow
 
     private void Layout(double width)
     {
-        if (Root.XamlRoot == null || width <= 0 || done || host.Closing) return;
+        if (Root.XamlRoot == null || width <= 0 || host.Closing) return;
         double scale = Root.XamlRoot.RasterizationScale;
         var title = AppWindow.TitleBar;
         TitleHeight.Height = new GridLength(Math.Max(48, title.Height / scale));
@@ -121,6 +129,7 @@ public sealed partial class MainWindow
 
     private void ToggleSidebar()
     {
+        if (host.Closing) return;
         if (narrow && !collapsed) expandOnce = compact;
         else
         {
@@ -151,7 +160,6 @@ public sealed partial class MainWindow
 
     private void ShowShells()
     {
-        menuVisible = true;
         shellMenu.ShowAt(Add);
         RefreshShells();
     }
@@ -196,7 +204,7 @@ public sealed partial class MainWindow
 
     private bool RouteKey(Native.Key key)
     {
-        if (host.Closing || closeDeadline.IsEnabled) return false;
+        if (host.Closing) return false;
         bool down = key.Message is 256 or 260;
         if (!down && consumed.Remove(key.Vk)) return true;
         if (modal)
@@ -207,7 +215,7 @@ public sealed partial class MainWindow
         }
         if (!focus) RestoreFocus();
         uint mods = key.Modifiers & 28;
-        if (down && !menuVisible && !menu.IsOpen && Shortcut(key.Vk, mods) is { } action)
+        if (down && !shellMenu.IsOpen && !menu.IsOpen && Shortcut(key.Vk, mods) is { } action)
         {
             int allowed = Native.moke_shortcut(host.Handle, key);
             if (allowed == Native.Pass) return false;
@@ -218,7 +226,7 @@ public sealed partial class MainWindow
             }
             return true;
         }
-        if (!focus || menuVisible || menu.IsOpen) return false;
+        if (!focus || shellMenu.IsOpen || menu.IsOpen) return false;
         int status = Native.moke_key(host.Handle, bound, key);
         if (status == Native.Pass) return false;
         host.Check(status);
@@ -233,8 +241,6 @@ public sealed partial class MainWindow
             else if (settings && current != null) Switch(current);
             else FocusTerminal();
         },
-        (0, 27) when settings && current != null && !shellChoice.IsDropDownOpen && !themes.IsDropDownOpen && !folders.IsDropDownOpen
-            => () => Switch(current),
         (0, 93) or (4, 121) when focus => () =>
         {
             ulong target = bound;

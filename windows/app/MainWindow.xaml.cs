@@ -23,12 +23,11 @@ public sealed partial class MainWindow : Window
     private readonly Host host;
     private readonly nint hwnd;
     private TerminalKeys? keys;
-    private bool active, focus, done;
+    private bool active, focus;
     private ulong bound, next;
     private bool attached => bound != 0 && bound != Native.Preview;
     private nint lastInput;
     private readonly Windows.UI.ViewManagement.AccessibilitySettings accessibility = new();
-    private readonly DispatcherTimer closeDeadline = new() { Interval = TimeSpan.FromSeconds(5) };
     private uint button;
     private char high;
     private Native.Size last;
@@ -41,7 +40,7 @@ public sealed partial class MainWindow : Window
     private SessionRow? current;
     private readonly DispatcherTimer elapsed = new() { Interval = TimeSpan.FromSeconds(1) };
     private bool settings => Preferences.Visibility == Visibility.Visible;
-    private bool modal => Shield.Visibility == Visibility.Visible;
+    private bool modal => host.Phase == ClosePhase.Confirming;
     private ulong menuView;
     private string menuAction = "";
 
@@ -63,7 +62,7 @@ public sealed partial class MainWindow : Window
         AutomationProperties.SetName(Panel, Strings.Output);
         WindowBounds.Attach(hwnd, () => DispatcherQueue.TryEnqueue(() =>
         {
-            if (done) return;
+            if (host.Closing) return;
             CaptionColors();
             UpdateBackdrop();
             Layout(Root.ActualWidth);
@@ -71,21 +70,18 @@ public sealed partial class MainWindow : Window
         }));
         host.Failed += ShowError;
         host.Received += Receive;
+        host.PrepareShutdown = PrepareShutdown;
         host.Stopped += Finish;
-        closeDeadline.Tick += (_, _) =>
-        {
-            Native.OutputDebugString("Terminal shutdown timed out\n");
-            Finish();
-        };
         AppWindow.Closing += (_, e) =>
         {
-            if (done) return;
+            if (host.Phase == ClosePhase.Finished) return;
             e.Cancel = true;
             RequestClose(null);
         };
         Activated += (_, e) =>
         {
             active = e.WindowActivationState != WindowActivationState.Deactivated;
+            if (host.Closing) return;
             if (backdropConfig != null) backdropConfig.IsInputActive = active;
             if (active) DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.High, RestoreFocus);
             else SetFocus(false);
@@ -109,9 +105,13 @@ public sealed partial class MainWindow : Window
         menu.Items.Add(select);
         menu.Closed += (_, _) =>
         {
-            if (host.Closing || bound != menuView || modal) return;
+            var action = menuAction;
+            menuAction = "";
+            if (host.Closing || modal || settings) return;
             FocusTerminal();
-            if (menuAction.Length > 0 && focus) host.Send(menuAction, bound);
+            // Commands target the view; focus can be restored later by WinUI.
+            if (action.Length > 0 && bound == menuView && current?.Id == menuView)
+                host.Send(action, menuView);
         };
         edge.Tick += (_, _) => { if (attached && !host.Closing) Native.moke_pointer(host.Handle, bound, drag); };
         elapsed.Tick += (_, _) =>
@@ -128,6 +128,7 @@ public sealed partial class MainWindow : Window
     {
         void Begin(JsonElement result)
         {
+            if (host.Closing) return;
             if (!result.Ok()) ShowError("read");
             Restore(result.Field("data"));
             RefreshShells();
@@ -165,7 +166,12 @@ public sealed partial class MainWindow : Window
         var value = msg.Field("value");
         if (kind == "storage") { ShowError(value.GetString() ?? "read"); return; }
         if (kind == "error") { ShowError(msg.Str("code")); return; }
-        if (kind == "recovered" && failureCode == "render") { Errors.Children.Clear(); return; }
+        if (kind == "recovered")
+        {
+            ClearError("render");
+            ClearError("surface");
+            return;
+        }
         if (msg.Field("view") is not { ValueKind: JsonValueKind.Number } view || !view.TryGetUInt64(out ulong id)) return;
         var row = sessions.Find(r => r.Id == id);
         if (row == null) return;
@@ -186,7 +192,13 @@ public sealed partial class MainWindow : Window
 
     private void Open(string? shell = null, SessionRow? duplicate = null)
     {
-        if (host.Closing || closing || modal || keys == null) return;
+        if (host.Phase != ClosePhase.Ready || keys == null) return;
+        if (duplicate != null && (duplicate.Hidden || !sessions.Contains(duplicate) ||
+            duplicate.State.Str("shell").Length == 0))
+        {
+            ShowError("busy");
+            return;
+        }
         var args = new JsonObject();
         if (current != null) args["after"] = current.Id;
         if (shell != null) args["shell"] = shell;
@@ -196,10 +208,11 @@ public sealed partial class MainWindow : Window
         sessions.Insert(index, row);
         Rows.Children.Insert(index, row);
         row.Selected += () => Switch(row);
+        row.EditCancelled += RestorePageFocus;
         row.Duplicate += () => Open(duplicate: row);
         row.CloseRequested += () => RequestClose(row);
         row.Renamed += title => host.Send("rename", row.Id, new() { ["title"] = title });
-        if (!Switch(row, true) || !host.Send("open", row.Id, args, result => LaunchResult(row, result)))
+        if (!Switch(row, true) || !host.Send("open", row.Id, args, result => LaunchResult(row, result, duplicate != null)))
         {
             Remove(row, false);
             return;
@@ -209,7 +222,7 @@ public sealed partial class MainWindow : Window
 
     private bool Switch(SessionRow row, bool opening = false)
     {
-        if (row.Hidden || host.Closing || closeDeadline.IsEnabled || modal || !sessions.Contains(row)) return false;
+        if (row.Hidden || host.Closing || modal || !sessions.Contains(row)) return false;
         if (settings)
         {
             Preferences.Visibility = Visibility.Collapsed;
@@ -310,34 +323,32 @@ public sealed partial class MainWindow : Window
         if (status == Native.Busy) DispatcherQueue.TryEnqueue(() => Resize(moved));
         else if (host.Check(status)) last = size;
     }
-    private void Finish()
+    private ulong PrepareShutdown(bool flush)
     {
-        if (done) return;
-        done = true;
-        closeDeadline.Stop();
+        var view = bound;
+        bound = 0;
+        focus = false;
+        edge.Stop();
         dismiss.Stop();
         elapsed.Stop();
         placement.Stop();
         undoDeadline.Stop();
-        edge.Stop();
+        keys?.Dispose();
+        if (flush)
+        {
+            SaveFont();
+            SaveBounds();
+        }
+        else fontDelay.Stop();
+        return view;
+    }
 
-        keys?.Dispose();
-        mica?.Dispose();
-        Close();
-    }
-    private void Shutdown()
+    private void Finish()
     {
-        if (host.Closing || closeDeadline.IsEnabled) return;
-        closeDeadline.Start();
-        closing = true;
-        SaveBounds();
-        edge.Stop();
-        SetFocus(false);
-        keys?.Dispose();
-        Bind(0, null);
-        // Let accepted settings writes settle before shutdown cancels outstanding requests.
-        if (writes == 0) host.Shutdown();
+        try { mica?.Dispose(); }
+        finally { Close(); }
     }
+
     private void RestoreFocus()
     {
         if (active && !modal && !settings && Terminal.FocusState != FocusState.Unfocused) SetFocus(true);

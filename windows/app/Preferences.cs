@@ -31,9 +31,11 @@ public sealed partial class MainWindow
     private readonly DispatcherTimer placement = new() { Interval = TimeSpan.FromMilliseconds(300) };
     private static readonly string[] themeIds = ["system", "light", "dark"];
     private bool loading = true;
-    private int writes;
     private int font = 21;
-    private string defaultId = "";
+    private string defaultId = "", savedDefault = "";
+    private long defaultRevision, savedRevision;
+    private bool defaultPending;
+    private readonly DispatcherTimer fontDelay = new() { Interval = TimeSpan.FromMilliseconds(250) };
     private RectInt32? normal;
     private bool maximized, dirtyBounds;
 
@@ -136,6 +138,7 @@ public sealed partial class MainWindow
         autoCopy.Toggled += (_, _) => Save("copyOnSelect", autoCopy.IsOn);
         rightClick.Toggled += (_, _) => Save("rightClickPaste", rightClick.IsOn);
         placement.Tick += (_, _) => SaveBounds();
+        fontDelay.Tick += (_, _) => SaveFont();
     }
 
     private void MeasurePreview(double scale)
@@ -213,7 +216,7 @@ public sealed partial class MainWindow
 
     private void Settings(bool terminalPage)
     {
-        if (host.Closing || closeDeadline.IsEnabled || modal) return;
+        if (host.Closing || modal) return;
         SetFocus(false);
         Terminal.Visibility = Visibility.Collapsed;
         Preferences.Visibility = Visibility.Visible;
@@ -227,19 +230,14 @@ public sealed partial class MainWindow
         (terminalPage ? inputButton : appearanceButton).Focus(FocusState.Programmatic);
     }
 
-    private void Save(string key, JsonNode? value)
+    private void Save(string key, JsonNode? value, Action<bool>? complete = null)
     {
-        if (loading || host.Closing) return;
-        if (host.Send("set", args: new() { ["patch"] = new JsonObject { [key] = value } }, complete: result =>
+        if (loading || (host.Closing && host.Phase != ClosePhase.Preparing)) return;
+        if (!host.Send("set", args: new() { ["patch"] = new JsonObject { [key] = value } }, complete: result =>
         {
-            --writes;
             if (!result.Ok()) ShowError("write");
-            if (closeDeadline.IsEnabled)
-            {
-                if (writes == 0) host.Shutdown();
-            }
-            else if (key == "defaultShell") RefreshShells();
-        })) ++writes;
+            complete?.Invoke(result.Ok());
+        })) complete?.Invoke(false);
     }
 
     private void ApplyTheme()
@@ -256,14 +254,43 @@ public sealed partial class MainWindow
         if (previous == font) return;
         Layout(Root.ActualWidth);
         Resize();
+        fontDelay.Stop();
+        fontDelay.Start();
+    }
+
+    private void SaveFont()
+    {
+        if (!fontDelay.IsEnabled) return;
+        fontDelay.Stop();
         Save("font", font);
     }
 
     private void SetDefault(string id)
     {
+        if (host.Closing) return;
         defaultId = id;
-        Save("defaultShell", id == "" ? null : id);
-        UpdateDefault();
+        defaultPending = true;
+        long revision = ++defaultRevision;
+        Save("defaultShell", id == "" ? null : id, ok =>
+        {
+            if (host.Closing) return;
+            if (ok && revision > savedRevision)
+            {
+                savedDefault = id;
+                savedRevision = revision;
+            }
+            if (revision == defaultRevision) defaultPending = false;
+            if (defaultPending || (revision < defaultRevision && (!ok || revision < savedRevision))) return;
+            defaultId = savedDefault;
+            long displayedRevision = defaultRevision;
+            // Rebuild outside SelectionChanged even on synchronous rejection.
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (host.Closing || displayedRevision != defaultRevision) return;
+                UpdateDefault();
+                RefreshShells();
+            });
+        });
     }
 
     private void UpdateDefault()
@@ -295,7 +322,7 @@ public sealed partial class MainWindow
         rightClick.IsOn = data.Flag("rightClickPaste");
         autoCopy.IsOn = data.Flag("copyOnSelect");
         folders.SelectedIndex = data.Flag("newTabAtHome") ? 1 : 0;
-        defaultId = data.Str("defaultShell");
+        defaultId = savedDefault = data.Str("defaultShell");
         ApplyTheme();
         var bounds = data.Field("window");
         uint dpi = Native.GetDpiForWindow(hwnd);
@@ -325,7 +352,7 @@ public sealed partial class MainWindow
 
     private void RememberBounds()
     {
-        if (loading || keys == null || closeDeadline.IsEnabled || host.Closing || AppWindow.Presenter is not OverlappedPresenter p ||
+        if (loading || keys == null || host.Closing || AppWindow.Presenter is not OverlappedPresenter p ||
             p.State == OverlappedPresenterState.Minimized) return;
         maximized = p.State == OverlappedPresenterState.Maximized;
         if (!maximized) normal = new RectInt32(AppWindow.Position.X, AppWindow.Position.Y, AppWindow.Size.Width, AppWindow.Size.Height);

@@ -7,6 +7,11 @@ using Microsoft.UI.Dispatching;
 
 namespace MokeTerminal;
 
+internal enum ClosePhase
+{
+    Ready, Checking, Confirming, Removing, Preparing, Saving, Detaching, Stopping, Draining, Finished
+}
+
 internal sealed class Host
 {
     private readonly AutoResetEvent wake;
@@ -17,9 +22,15 @@ internal sealed class Host
     private int dispatched;
     private ulong serial;
     private nint handle;
-    private bool draining, shutdownPending, stopped;
+    private bool polling;
+    private readonly DispatcherQueueTimer shutdownTimer;
+    private long started;
+    private ulong detachView;
+    private int writes;
     internal nint Handle => handle;
-    internal bool Closing { get; private set; }
+    internal ClosePhase Phase { get; set; }
+    internal bool Closing => Phase >= ClosePhase.Preparing;
+    internal Func<bool, ulong>? PrepareShutdown { get; set; }
     internal event Action<JsonElement>? Received;
     internal event Action? Stopped;
     internal event Action<string>? Failed;
@@ -47,18 +58,34 @@ internal sealed class Host
         fallback.Interval = TimeSpan.FromSeconds(2);
         fallback.Tick += (_, _) => Drain();
         fallback.Start();
+        shutdownTimer = queue.CreateTimer();
+        shutdownTimer.IsRepeating = true;
+        shutdownTimer.Interval = TimeSpan.FromMilliseconds(50);
+        shutdownTimer.Tick += (_, _) =>
+        {
+            if (Phase is < ClosePhase.Saving or ClosePhase.Finished || polling) return;
+            AdvanceShutdown();
+            Drain();
+        };
     }
 
     private void Schedule()
     {
-        if (Interlocked.Exchange(ref dispatched, 1) == 0 && !queue.TryEnqueue(Drain))
+        if (Interlocked.Exchange(ref dispatched, 1) == 0 &&
+            !queue.TryEnqueue(Dispatch))
             Interlocked.Exchange(ref dispatched, 0);
+    }
+
+    private void Dispatch()
+    {
+        Interlocked.Exchange(ref dispatched, 0);
+        Drain();
     }
 
     internal bool Check(int result, [System.Runtime.CompilerServices.CallerMemberName] string method = "")
     {
         if (result == 0) return true;
-        if (result == Native.Closed) { Shutdown(); return false; }
+        if (result == Native.Closed) { Shutdown(flush: false); return false; }
         if (result == Native.Busy) { if (!Closing) Failed?.Invoke("busy"); return false; }
         Native.OutputDebugString($"Terminal host {method} failed ({result})\n");
         if (!Closing) Failed?.Invoke("host");
@@ -66,12 +93,13 @@ internal sealed class Host
     }
 
     // Results and events borrow the poll buffer. Only retain cloned data.
-    private readonly Dictionary<ulong, Action<JsonElement>> pending = new();
+    private readonly Dictionary<ulong, (bool Write, Action<JsonElement>? Complete)> pending = new();
 
     internal unsafe bool Send(string operation, ulong view = 0, JsonObject? args = null,
         Action<JsonElement>? complete = null)
     {
-        if (Closing) return false;
+        bool write = operation == "set";
+        if (Closing && !(write && Phase == ClosePhase.Preparing)) return false;
         args ??= new JsonObject();
         args["op"] = operation;
         if (view != 0) args["view"] = view;
@@ -80,7 +108,8 @@ internal sealed class Host
         ulong id = ++serial;
         fixed (byte* ptr = output.GetBuffer())
             if (!Check(Native.moke_command(handle, id, ptr, (nuint)output.Length))) return false;
-        if (complete != null) pending.Add(id, complete);
+        if (write) ++writes;
+        if (write || complete != null) pending.Add(id, (write, complete));
         return true;
     }
 
@@ -96,81 +125,124 @@ internal sealed class Host
 
     private unsafe void Drain()
     {
-        Interlocked.Exchange(ref dispatched, 0);
-        if (draining || handle == 0) return;
-        draining = true;
+        if (polling || handle == 0) return;
+        polling = true;
         try
         {
-            if (shutdownPending) RequestShutdown();
-            for (int i = 0; i < 128; ++i)
+            for (int i = 0; i < 128 && handle != 0; ++i)
             {
-                if (stopped)
-                {
-                    int close = Native.moke_destroy(handle);
-                    if (close == Native.Busy) { Schedule(); return; }
-                    if (!Check(close)) return;
-                    handle = 0;
-                    fallback.Stop();
-                    pending.Clear();
-                    Unregister();
-                    Stopped?.Invoke();
-                    return;
-                }
                 int status;
                 nuint length;
                 fixed (byte* ptr = buffer)
                     status = Native.moke_poll(handle, ptr, (nuint)buffer.Length, out length);
-                if (status == Native.Empty) return;
-                if (status == Native.Busy) { Schedule(); return; }
+                if (status is Native.Empty or Native.Busy) return;
                 if (status == Native.More) { buffer = new byte[checked((int)length)]; continue; }
-                if (!Check(status)) return;
+                if (status != 0)
+                {
+                    Native.OutputDebugString($"Terminal poll failed ({status})\n");
+                    Shutdown(flush: false);
+                    return;
+                }
                 using var doc = JsonDocument.Parse(buffer.AsMemory(0, (int)length));
                 var message = doc.RootElement;
-                if (message.TryGetProperty("event", out var kind) && kind.GetString() == "stopped")
+                if (message.Str("event") == "stopped")
                 {
-                    Closing = stopped = true;
-                    continue;
+                    Shutdown(flush: false);
+                    Finish(drained: true);
+                    return;
                 }
-                if (message.TryGetProperty("id", out var id) && pending.Remove(id.GetUInt64(), out var complete))
+                if (message.TryGetProperty("id", out var id) && pending.Remove(id.GetUInt64(), out var request))
                 {
-                    if (!Closing) complete(message);
+                    if (request.Write) --writes;
+                    if (!Closing) request.Complete?.Invoke(message);
+                    if (Phase == ClosePhase.Saving && writes == 0) AdvanceShutdown();
                 }
                 else if (!Closing) Received?.Invoke(message);
             }
-            Schedule();
+            if (handle != 0) Schedule();
         }
         catch (Exception ex)
         {
             Native.OutputDebugString($"Terminal event error {ex.GetType().Name} {ex.HResult}\n");
-            Shutdown();
+            Shutdown(flush: false);
         }
-        finally { draining = false; }
+        finally { polling = false; }
     }
 
-    private void Unregister()
+    private void Unregister(bool releaseWake)
     {
         var finished = new ManualResetEvent(false);
         if (!watch.Unregister(finished)) { finished.Dispose(); return; }
         ThreadPool.QueueUserWorkItem(_ =>
         {
             using (finished) finished.WaitOne();
-            wake.Dispose();
+            // If native shutdown timed out, keep its borrowed wake handle alive until exit.
+            if (releaseWake) wake.Dispose();
         });
     }
 
-    internal void Shutdown()
+    internal void Shutdown(bool flush = true)
     {
         if (Closing) return;
-        Closing = true;
-        RequestShutdown();
+        Phase = ClosePhase.Preparing;
+        started = Environment.TickCount64;
+        fallback.Stop();
+        shutdownTimer.Start();
+        try { detachView = PrepareShutdown?.Invoke(flush) ?? 0; }
+        catch (Exception ex) { Native.OutputDebugString($"Shutdown preparation {ex.HResult}\n"); }
+        Phase = flush && writes > 0 ? ClosePhase.Saving : ClosePhase.Detaching;
+        AdvanceShutdown();
         Schedule();
     }
 
-    private void RequestShutdown()
+    private void AdvanceShutdown()
     {
-        int status = Native.moke_shutdown(handle);
-        shutdownPending = status == Native.Busy;
-        if (shutdownPending) Schedule();
-        else if (status != Native.Closed) Check(status);
+        long elapsed = Environment.TickCount64 - started;
+        if (Phase == ClosePhase.Saving)
+        {
+            if (writes > 0 && elapsed < 750) return;
+            Phase = ClosePhase.Detaching;
+        }
+        if (Phase == ClosePhase.Detaching)
+        {
+            if (detachView != 0)
+            {
+                int status = Native.moke_surface(handle, detachView, 0, 0);
+                if (status == Native.Busy && elapsed < 1000) return;
+                if (status is not (0 or Native.Closed))
+                    Native.OutputDebugString($"Surface detach failed ({status})\n");
+            }
+            Phase = ClosePhase.Stopping;
+        }
+        if (Phase == ClosePhase.Stopping)
+        {
+            int status = Native.moke_shutdown(handle);
+            if (status != Native.Busy) Phase = ClosePhase.Draining;
+            if (status is not (0 or Native.Closed or Native.Busy))
+                Native.OutputDebugString($"Terminal shutdown failed ({status})\n");
+        }
+        if (elapsed >= 5000) Finish(drained: false);
+    }
+
+    private void Finish(bool drained)
+    {
+        if (Phase == ClosePhase.Finished) return;
+        Phase = ClosePhase.Finished;
+        shutdownTimer.Stop();
+        pending.Clear();
+        // Destroy can fail after consuming the native allocation. Never reuse its address.
+        nint owned = handle;
+        handle = 0;
+        bool released = false;
+        try
+        {
+            if (drained) released = Native.moke_destroy(owned) == 0;
+            if (!released) Native.OutputDebugString("Terminal host cleanup incomplete\n");
+        }
+        finally
+        {
+            Unregister(released);
+            Stopped?.Invoke();
+        }
     }
 }

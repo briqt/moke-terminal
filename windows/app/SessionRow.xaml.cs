@@ -22,7 +22,9 @@ public sealed partial class SessionRow : UserControl
     internal bool NeedsAttention => State.Str("mark") == "attention";
     internal bool Ticking => State.Str("detail") is "running" or "done";
     internal bool Hidden => Visibility == Visibility.Collapsed;
-    internal event Action? Selected, Duplicate, CloseRequested;
+    internal bool Editing => Editor.Visibility == Visibility.Visible;
+    internal bool MenuOpen => actions.IsOpen;
+    internal event Action? Selected, Duplicate, CloseRequested, EditCancelled;
     internal event Action<string>? Renamed;
 
     private bool hovering;
@@ -63,12 +65,16 @@ public sealed partial class SessionRow : UserControl
         Row.GotFocus += (_, _) => ShowClose();
         Row.LostFocus += (_, _) => ShowClose();
         Editor.LostFocus += (_, _) => FinishEdit(true);
+        bool composing = false;
+        Editor.TextCompositionStarted += (_, _) => composing = true;
+        Editor.TextCompositionEnded += (_, _) => composing = false;
         Editor.KeyDown += (_, e) =>
         {
-            if (e.Key is not (VirtualKey.Enter or VirtualKey.Escape)) return;
+            if (composing || e.Key is not (VirtualKey.Enter or VirtualKey.Escape)) return;
             e.Handled = true;
             FinishEdit(e.Key == VirtualKey.Enter);
-            Selected?.Invoke();
+            if (e.Key == VirtualKey.Escape) EditCancelled?.Invoke();
+            else Selected?.Invoke();
         };
         DetailArea.SizeChanged += (_, _) => FitPath();
         ActualThemeChanged += (_, _) => UpdateColors();
