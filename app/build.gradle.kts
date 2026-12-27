@@ -48,8 +48,8 @@ android {
         applicationId = if (legacy) legacyApplicationId else currentApplicationId
         minSdk = 30
         targetSdk = 36
-        versionCode = 94
-        versionName = "0.3.0"
+        versionCode = 95
+        versionName = "0.3.1-rc.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables { useSupportLibrary = true }
         // 原生库只提供 arm64-v8a。
