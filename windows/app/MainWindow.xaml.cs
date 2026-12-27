@@ -58,7 +58,7 @@ public sealed partial class MainWindow : Window
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(Panel, Chinese ? "终端内容" : "Terminal output");
 
         host.Failed += ShowError;
-        host.Check(Native.moke_measure(dpi, 120, 30, out var initial));
+        host.Check(Native.moke_measure(dpi, 120, 30, 21, out var initial));
         int width = Px(248) + Px(1) + (int)initial.Width;
         int height = Math.Max(Px(48), AppWindow.TitleBar.Height) + Px(1) + (int)initial.Height;
         AppWindow.ResizeClient(new SizeInt32(Math.Min(width, area.Width - Px(32)),
@@ -160,7 +160,7 @@ public sealed partial class MainWindow : Window
         var title = AppWindow.TitleBar;
         TitleHeight.Height = new GridLength(title.Height > 0 ? title.Height / scale : 48);
         double left = title.LeftInset / scale, right = title.RightInset / scale;
-        host.Check(Native.moke_measure((uint)Math.Round(96 * scale), 80, 1, out var compactGrid));
+        host.Check(Native.moke_measure((uint)Math.Round(96 * scale), 80, 1, 21, out var compactGrid));
         bool compact = width < 249 + compactGrid.Width / scale;
         double sidebar = compact ? 48 : 248;
         SidebarWidth.Width = new GridLength(sidebar);

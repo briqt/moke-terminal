@@ -1,7 +1,7 @@
 // Copyright (C) 2026 briqt
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-using System.Text;
+using System.Text.Json.Nodes;
 using System.Text.Json;
 using Microsoft.UI.Dispatching;
 
@@ -65,12 +65,23 @@ internal sealed class Host
         return false;
     }
 
-    internal unsafe ulong Send(string operation, ulong view)
+    // Results and events borrow the poll buffer. Only retain cloned data.
+    private readonly Dictionary<ulong, Action<JsonElement>> pending = new();
+
+    internal unsafe bool Send(string operation, ulong view = 0, JsonObject? args = null,
+        Action<JsonElement>? complete = null)
     {
-        if (Closing) return 0;
-        var data = Encoding.UTF8.GetBytes($"{{\"op\":\"{operation}\",\"view\":{view}}}");
-        fixed (byte* ptr = data)
-            return Check(Native.moke_command(handle, ++serial, ptr, (nuint)data.Length)) ? serial : 0;
+        if (Closing) return false;
+        args ??= new JsonObject();
+        args["op"] = operation;
+        if (view != 0) args["view"] = view;
+        using var output = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(output)) args.WriteTo(writer);
+        ulong id = ++serial;
+        fixed (byte* ptr = output.GetBuffer())
+            if (!Check(Native.moke_command(handle, id, ptr, (nuint)output.Length))) return false;
+        if (complete != null) pending.Add(id, complete);
+        return true;
     }
 
     internal unsafe void Text(ulong view, string value)
@@ -100,6 +111,7 @@ internal sealed class Host
                     if (!Check(close)) return;
                     handle = 0;
                     fallback.Stop();
+                    pending.Clear();
                     Unregister();
                     Stopped?.Invoke();
                     return;
@@ -119,7 +131,11 @@ internal sealed class Host
                     Closing = stopped = true;
                     continue;
                 }
-                Received?.Invoke(message);
+                if (message.TryGetProperty("id", out var id) && pending.Remove(id.GetUInt64(), out var complete))
+                {
+                    if (!Closing) complete(message);
+                }
+                else if (!Closing) Received?.Invoke(message);
             }
             Schedule();
         }

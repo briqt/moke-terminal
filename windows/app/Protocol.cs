@@ -1,0 +1,19 @@
+// Copyright (C) 2026 briqt
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+using System.Text.Json;
+
+namespace MokeTerminal;
+
+internal static class Protocol
+{
+    internal static JsonElement Field(this JsonElement item, string key)
+        => item.ValueKind == JsonValueKind.Object && item.TryGetProperty(key, out var value) ? value : default;
+    internal static string Str(this JsonElement item, string key)
+        => item.Field(key) is { ValueKind: JsonValueKind.String } value ? value.GetString()! : "";
+    internal static int Int(this JsonElement item, string key, int fallback = 0)
+        => item.Field(key) is { ValueKind: JsonValueKind.Number } value && value.TryGetInt32(out int n) ? n : fallback;
+    internal static bool Flag(this JsonElement item, string key)
+        => item.Field(key).ValueKind == JsonValueKind.True;
+    internal static bool Ok(this JsonElement result) => result.Str("status") == "ok";
+}

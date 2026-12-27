@@ -90,11 +90,11 @@ internal static unsafe class Program
     }
     public static void Main()
     {
-        Expect(Native.moke_measure(96, 120, 30, out var normal));
-        Expect(Native.moke_measure(192, 120, 30, out var large));
+        Expect(Native.moke_measure(96, 120, 30, 21, out var normal));
+        Expect(Native.moke_measure(192, 120, 30, 21, out var large));
         Expect((int)large.Width, (int)normal.Width * 2);
         Expect((int)large.Height, (int)normal.Height * 2);
-        Expect(Native.moke_measure(0, 120, 30, out _), -2);
+        Expect(Native.moke_measure(0, 120, 30, 21, out _), -2);
         Run(false);
         Run(false, true);
         Run(true);
