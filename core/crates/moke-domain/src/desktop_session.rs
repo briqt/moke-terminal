@@ -19,7 +19,9 @@ impl Titles {
     pub fn next_title(&mut self, source: Title<'_>) -> String {
         let dir = source.directory.trim_end_matches(['\\', '/']);
         let home = source.home.trim_end_matches(['\\', '/']);
-        let leaf = if dir == home || dir.eq_ignore_ascii_case(home) && dir.contains('\\') {
+        let leaf = if source.directory == "/" {
+            "/"
+        } else if dir == home || dir.eq_ignore_ascii_case(home) && dir.contains('\\') {
             ""
         } else {
             dir.rsplit(['\\', '/']).next().unwrap_or("")
@@ -36,7 +38,7 @@ impl Titles {
         .find(|v| !v.is_empty())
         .unwrap_or("")
         .to_owned();
-        if !source.ungrouped_host.is_empty() {
+        if !source.ungrouped_host.is_empty() && name != source.ungrouped_host {
             name.push_str(" · ");
             name.push_str(source.ungrouped_host);
         }
@@ -75,65 +77,98 @@ pub struct Activity {
     pub alternate: bool,
     pub output: bool,
 }
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Mark {
+    None,
+    Disconnected,
+    Ended,
+    Progress,
+    Attention,
+    Unread,
+    Failed,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Detail {
+    Directory,
+    Working,
+    Blocked,
+    Permission,
+    Answer,
+    Login,
+    Done,
+    Failed,
+    Notification,
+    Bell,
+    Finished,
+    FullScreen,
+    Running,
+    Output,
+    Disconnected,
+    Ended,
+}
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Decoration {
-    pub mark: &'static str,
-    pub detail: &'static str,
+    pub mark: Mark,
+    pub detail: Detail,
     pub bold: bool,
 }
 pub fn decorate(a: Activity) -> Decoration {
+    use Detail as D;
+    use Mark as M;
     use Signal::*;
     let (mark, detail, bold) = if a.disconnected {
-        ("disconnected", "disconnected", false)
+        (M::Disconnected, D::Disconnected, false)
     } else if a.ended {
-        ("ended", "ended", false)
+        (M::Ended, D::Ended, false)
     } else if let Some(report) = a.report {
         match report {
-            Working => ("progress", "working", false),
-            Blocked => ("attention", "blocked", true),
-            Permission => ("attention", "permission", true),
-            Answer => ("attention", "answer", true),
-            Login => ("attention", "login", true),
-            Done if !a.seen => ("unread", "done", true),
-            Failed if !a.seen => ("failed", "failed", true),
-            Done | Failed | Idle => ("none", "directory", false),
+            Working => (M::Progress, D::Working, false),
+            Blocked => (M::Attention, D::Blocked, true),
+            Permission => (M::Attention, D::Permission, true),
+            Answer => (M::Attention, D::Answer, true),
+            Login => (M::Attention, D::Login, true),
+            Done if !a.seen => (M::Unread, D::Done, true),
+            Failed if !a.seen => (M::Failed, D::Failed, true),
+            Done | Failed | Idle => (M::None, D::Directory, false),
         }
     } else if !a.seen && a.alert {
         (
-            "attention",
+            M::Attention,
             if a.notification {
-                "notification"
+                D::Notification
             } else {
-                "bell"
+                D::Bell
             },
             true,
         )
     } else if !a.seen && a.completed && !a.foreground {
         match a.exit_code {
-            Some(0) => ("unread", "done", true),
-            Some(_) => ("failed", "failed", true),
-            None => ("unread", "finished", true),
+            Some(0) => (M::Unread, D::Done, true),
+            Some(_) => (M::Failed, D::Failed, true),
+            None => (M::Unread, D::Finished, true),
         }
     } else if a.alternate {
         (
-            "none",
+            M::None,
             if a.foreground {
-                "fullScreen"
+                D::FullScreen
             } else {
-                "directory"
+                D::Directory
             },
             false,
         )
     } else {
         let unread = !a.seen && a.output;
         (
-            if unread { "unread" } else { "none" },
+            if unread { M::Unread } else { M::None },
             if a.foreground {
-                "running"
+                D::Running
             } else if unread {
-                "output"
+                D::Output
             } else {
-                "directory"
+                D::Directory
             },
             false,
         )
@@ -149,6 +184,34 @@ pub fn keep_after_exit(typed: bool, crashed: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn root_and_host_fallback_do_not_repeat() {
+        let title = |directory| {
+            Titles::default().next_title(Title {
+                custom: "",
+                remote_session: "",
+                program_title: "",
+                directory,
+                home: "/home",
+                fallback: "server",
+                ungrouped_host: "server",
+            })
+        };
+        assert_eq!(title("/home"), "server");
+        assert_eq!(title("/"), "/ · server");
+        assert_eq!(
+            Titles::default().next_title(Title {
+                custom: "",
+                remote_session: "",
+                program_title: "",
+                directory: "/",
+                home: "/home",
+                fallback: "bash",
+                ungrouped_host: ""
+            }),
+            "/"
+        );
+    }
     #[test]
     fn local_and_remote_title_order() {
         let mut titles = Titles::default();
@@ -311,7 +374,12 @@ mod tests {
                 false,
             ),
         ] {
-            assert_eq!(decorate(a), Decoration { mark, detail, bold }, "{a:?}")
+            let row = decorate(a);
+            assert_eq!(
+                serde_json::json!([row.mark, row.detail, row.bold]),
+                serde_json::json!([mark, detail, bold]),
+                "{a:?}"
+            );
         }
     }
     #[test]
@@ -337,7 +405,10 @@ mod tests {
                 foreground: true,
                 ..Default::default()
             });
-            assert_eq!((row.mark, row.detail), (mark, detail));
+            assert_eq!(
+                serde_json::json!([row.mark, row.detail]),
+                serde_json::json!([mark, detail])
+            );
         }
     }
     #[test]
