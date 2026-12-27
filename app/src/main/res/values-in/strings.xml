@@ -693,6 +693,13 @@
     <string name="files_delete_symlink_confirm">Hapus tautan “%1$s”? Targetnya tidak ikut dihapus. Tindakan ini tidak dapat dibatalkan.</string>
     <string name="files_delete_folder_title">Hapus folder?</string>
     <string name="files_delete_folder_confirm">Hapus “%1$s” beserta seluruh isinya? Tindakan ini tidak dapat dibatalkan.</string>
+    <plurals name="viewer_local_missing">
+        <item quantity="other">%1$d file di halaman ini tidak ditampilkan</item>
+    </plurals>
+    <string name="viewer_local_path">Di luar folder halaman</string>
+    <string name="viewer_local_unsupported">Hanya gambar yang ditampilkan</string>
+    <string name="viewer_local_limit">File terlalu besar</string>
+    <string name="viewer_local_unavailable">Tidak dapat dibaca</string>
     <string name="viewer_mode_preview">Pratinjau</string>
     <string name="viewer_mode_source">Sumber</string>
     <string name="viewer_mode_edit">Edit</string>

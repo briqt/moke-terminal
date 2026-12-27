@@ -36,6 +36,9 @@ use tokio::{
     time::timeout,
 };
 
+mod image;
+pub use image::PageImage;
+
 const READ: u32 = 1;
 const WRITE: u32 = 2;
 const CREAT: u32 = 8;
@@ -280,6 +283,7 @@ enum Job {
         server: Option<HostKeys>,
         reply: Reply<Preview>,
     },
+    Image(String, String, HostKeys, u32, Reply<PageImage>),
     Tail(String, Option<HostKeys>, Reply<Tail>),
     Export {
         path: String,
@@ -309,6 +313,7 @@ impl Job {
             Self::Inspect(_, _, _, r) => r.is_closed(),
             Self::Snapshot(_, r) => r.is_closed(),
             Self::Preview { reply, .. } => reply.is_closed(),
+            Self::Image(_, _, _, _, r) => r.is_closed(),
             Self::Tail(_, _, r) => r.is_closed(),
             Self::Export { reply, .. } => reply.is_closed(),
             Self::Change { .. } => false,
@@ -459,6 +464,17 @@ impl Page {
             reply,
         })
         .await
+    }
+    /// Reads a relative image below the canonical directory recorded with the document.
+    pub async fn image(
+        &self,
+        folder: String,
+        relative: String,
+        server: HostKeys,
+        remaining: u32,
+    ) -> Result<PageImage, FileError> {
+        self.ask(|r| Job::Image(folder, relative, server, remaining, r))
+            .await
     }
     pub async fn tail(&self, path: String, server: Option<HostKeys>) -> Result<Tail, FileError> {
         self.ask(|r| Job::Tail(path, server, r)).await
@@ -835,6 +851,26 @@ impl<C: Connector, L: Local> Actor<C, L> {
                 let work = self.preview(&path, confirmed, read, server.as_ref(), &leave);
                 let result = self.streaming(&reply, &leave, work).await;
                 self.deliver(reply, result);
+            }
+            Job::Image(folder, relative, server, remaining, mut reply) => {
+                let remote = self.link.lock().unwrap().as_ref().map(Connection::remote);
+                let result = match remote {
+                    Some(remote) if server.same_servers(&remote.host_keys()) => {
+                        image::read(&*remote, &folder, &relative, remaining, &mut reply).await
+                    }
+                    Some(_) => Err(FileError::OtherServer),
+                    None => Err(FileError::Gone),
+                };
+                if result.as_ref().is_err_and(|e| e.browse_retry(false)) {
+                    self.retire();
+                }
+                let result = match result {
+                    Err(FileError::Operation { error }) if refused(&error) => {
+                        Ok(PageImage::Unavailable { spent: 0 })
+                    }
+                    other => other,
+                };
+                let _ = reply.send(result);
             }
             Job::Tail(path, server, reply) => {
                 let reply = Mutex::new(reply);
@@ -1754,6 +1790,89 @@ mod tests {
             pools,
         }
     }
+    #[tokio::test(start_paused = true)]
+    async fn only_verified_siblings_on_the_document_connection_are_returned() {
+        crate::files::fake::bounded(async {
+            use image::tests::GIF;
+            let Harness { fs, page, .. } = harness();
+            fs.dir("/home/u/d");
+            fs.file("/home/u/d/a.gif", GIF);
+            fs.file("/home/u/b.png", GIF);
+            fs.file("/home/u/env.png", &vec![b'x'; 4_000_000]);
+            fs.file("/home/private.gif", GIF);
+            fs.link("/home/u/l.gif", "/home/private.gif");
+            fs.link("/home/u/out", "/home");
+            let image =
+                |name: &str| page.image(HOME.into(), name.to_owned(), server("first"), 4_000_000);
+            assert!(image("d/a.gif").await.is_err());
+            assert_eq!(fs.calls("connect"), 0);
+            page.connect().await.unwrap();
+            let request =
+                |dir: &str, key: &str| page.image(dir.into(), "d/a.gif".into(), server(key), 100);
+            assert!(request(HOME, "other").await.is_err());
+            assert_eq!(request("/", "first").await.unwrap(), PageImage::Blocked);
+            for path in ["../private.gif", "l.gif", "out/private.gif"] {
+                assert_eq!(image(path).await.unwrap(), PageImage::Blocked);
+            }
+            for path in [".env", "x.svg", "a.js", "a.css", "a.woff", "a.mp4"] {
+                assert_eq!(image(path).await.unwrap(), PageImage::Unsupported);
+            }
+            let tiny = page.image(HOME.into(), "d/a.gif".into(), server("first"), 5);
+            assert_eq!(tiny.await.unwrap(), PageImage::Limit);
+            assert_eq!(fs.calls("open"), 0);
+            let rejected = image("env.png").await.unwrap();
+            assert_eq!(rejected, PageImage::Unavailable { spent: BUFFER });
+            assert_eq!(fs.calls("read"), 1);
+            let wrong = image("b.png").await.unwrap();
+            assert!(matches!(wrong, PageImage::Unavailable { .. }));
+            let PageImage::Ready { bytes, mime } = image("d/a.gif").await.unwrap() else {
+                panic!()
+            };
+            assert_eq!((bytes.as_slice(), mime.as_str()), (GIF, "image/gif"));
+            // A foreground request queues behind the cancelled image. Only a
+            // pending OPEN may delay it, and only until its reply or the deadline.
+            for (step, wait_ms) in [("read", 0), ("open_reply", 500), ("open_reply", 1000)] {
+                fs.hold(step);
+                let next = fs.calls(step) + 1;
+                let reader = page.clone();
+                let pending = tokio::spawn(async move {
+                    reader
+                        .image(HOME.into(), "d/a.gif".into(), server("first"), 100)
+                        .await
+                });
+                fs.entered(step, next).await;
+                let reads = fs.calls("read");
+                pending.abort();
+                assert!(pending.await.unwrap_err().is_cancelled());
+                let start = tokio::time::Instant::now();
+                let next_job = page.home();
+                tokio::pin!(next_job);
+                let wait = Duration::from_millis(wait_ms);
+                if wait_ms == 500 {
+                    assert!(tokio::time::timeout(wait, &mut next_job).await.is_err());
+                    fs.release(step);
+                }
+                assert_eq!(next_job.await.unwrap(), HOME);
+                fs.release(step);
+                assert_eq!(start.elapsed(), wait);
+                assert_eq!(fs.calls("read"), reads);
+                if wait_ms < 1000 {
+                    let (opened, closed) = fs.handles();
+                    assert_eq!(opened, closed);
+                    assert_eq!(fs.aborts(), 0);
+                    assert_eq!(fs.connections(), 1);
+                } else {
+                    assert_eq!(fs.aborts(), 1);
+                    assert_eq!(fs.connections(), 2);
+                }
+            }
+            fs.fail("read", timeout());
+            assert!(image("d/a.gif").await.is_err());
+            assert_eq!(fs.aborts(), 2);
+        })
+        .await;
+    }
+
     fn timeout() -> SshError {
         SshError::Io {
             kind: IoKind::Timeout,

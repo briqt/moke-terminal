@@ -717,6 +717,15 @@
     <string name="files_delete_symlink_confirm">Excluir o link “%1$s”? O destino dele não é excluído. Esta ação não pode ser desfeita.</string>
     <string name="files_delete_folder_title">Excluir pasta?</string>
     <string name="files_delete_folder_confirm">Excluir “%1$s” e todo o seu conteúdo? Esta ação não pode ser desfeita.</string>
+    <plurals name="viewer_local_missing">
+        <item quantity="one">%1$d arquivo da página não exibido</item>
+        <item quantity="other">%1$d arquivos da página não exibidos</item>
+        <item quantity="many">%1$d arquivos da página não exibidos</item>
+    </plurals>
+    <string name="viewer_local_path">Fora da pasta da página</string>
+    <string name="viewer_local_unsupported">Apenas imagens são exibidas</string>
+    <string name="viewer_local_limit">Arquivo muito grande</string>
+    <string name="viewer_local_unavailable">Não foi possível ler</string>
     <string name="viewer_mode_preview">Prévia</string>
     <string name="viewer_mode_source">Código</string>
     <string name="viewer_mode_edit">Editar</string>

@@ -717,6 +717,15 @@
     <string name="files_delete_symlink_confirm">Eliminare il collegamento «%1$s»? La destinazione non verrà eliminata. Questa azione non può essere annullata.</string>
     <string name="files_delete_folder_title">Eliminare la cartella?</string>
     <string name="files_delete_folder_confirm">Eliminare «%1$s» e tutto il suo contenuto? Questa azione non può essere annullata.</string>
+    <plurals name="viewer_local_missing">
+        <item quantity="one">%1$d file della pagina non visualizzato</item>
+        <item quantity="other">%1$d file della pagina non visualizzati</item>
+        <item quantity="many">%1$d file della pagina non visualizzati</item>
+    </plurals>
+    <string name="viewer_local_path">Fuori dalla cartella della pagina</string>
+    <string name="viewer_local_unsupported">Sono mostrate solo le immagini</string>
+    <string name="viewer_local_limit">File troppo grande</string>
+    <string name="viewer_local_unavailable">Lettura non riuscita</string>
     <string name="viewer_mode_preview">Anteprima</string>
     <string name="viewer_mode_source">Sorgente</string>
     <string name="viewer_mode_edit">Modifica</string>

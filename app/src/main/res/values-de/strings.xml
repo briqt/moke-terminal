@@ -705,6 +705,14 @@
     <string name="files_delete_symlink_confirm">Link „%1$s“ löschen? Das Ziel bleibt erhalten. Dies kann nicht rückgängig gemacht werden.</string>
     <string name="files_delete_folder_title">Ordner löschen?</string>
     <string name="files_delete_folder_confirm">„%1$s“ und den gesamten Inhalt löschen? Dies kann nicht rückgängig gemacht werden.</string>
+    <plurals name="viewer_local_missing">
+        <item quantity="one">%1$d Datei auf dieser Seite nicht angezeigt</item>
+        <item quantity="other">%1$d Dateien auf dieser Seite nicht angezeigt</item>
+    </plurals>
+    <string name="viewer_local_path">Außerhalb des Seitenordners</string>
+    <string name="viewer_local_unsupported">Nur Bilder werden angezeigt</string>
+    <string name="viewer_local_limit">Datei zu groß</string>
+    <string name="viewer_local_unavailable">Nicht lesbar</string>
     <string name="viewer_mode_preview">Vorschau</string>
     <string name="viewer_mode_source">Quelltext</string>
     <string name="viewer_mode_edit">Bearbeiten</string>

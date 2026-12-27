@@ -208,6 +208,7 @@ internal fun DocumentPage(app: AppPages, page: Screen.FileViewer) {
                 if (!retried && nav.screen === page) Toast.makeText(context, R.string.terminal_preview_unavailable, Toast.LENGTH_SHORT).show()
             }
         },
+        readImage = files.readImage,
         onRefresh = { files.refreshDocument() },
         onContinuePreview = { files.continuePreview() },
         onCancelLargePreview = { files.cancelLargePreview() },

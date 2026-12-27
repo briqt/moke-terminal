@@ -763,6 +763,13 @@
     <string name="files_delete_symlink_confirm">删除符号链接「%1$s」？链接指向的内容不会删除。此操作无法撤销。</string>
     <string name="files_delete_folder_title">删除目录？</string>
     <string name="files_delete_folder_confirm">删除「%1$s」及其中的全部内容？此操作无法撤销。</string>
+    <plurals name="viewer_local_missing">
+        <item quantity="other">网页中的 %1$d 个文件未显示</item>
+    </plurals>
+    <string name="viewer_local_path">不在网页所在目录中</string>
+    <string name="viewer_local_unsupported">仅显示图片</string>
+    <string name="viewer_local_limit">文件过大</string>
+    <string name="viewer_local_unavailable">无法读取</string>
     <string name="viewer_mode_preview">预览</string>
     <string name="viewer_mode_source">源码</string>
     <string name="viewer_mode_edit">编辑</string>

@@ -277,6 +277,7 @@ class FilesModel internal constructor(
         if (resumeForRecovery(hostId, forDocument = controller.documentHasServer) && viewer.value === document) controller.retryViewer()
     }
 
+    internal val readImage = controller::readImage
     fun refreshDocument() = controller.refreshViewer()
     fun continuePreview() = controller.continueLargePreview()
     fun cancelLargePreview(): Boolean = controller.cancelLargePreview()

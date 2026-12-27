@@ -45,6 +45,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.briqt.moke.core.uniffi.PageImage
 import com.briqt.moke.R
 import com.briqt.moke.net.NetworkRecovery
 import com.briqt.moke.net.RecoveryKind
@@ -81,6 +82,7 @@ fun FileViewerScreen(
     schemeId: String = TerminalThemes.DEFAULT_ID,
     openFontStream: (String) -> InputStream? = { null },
     onRetry: () -> Unit,
+    readImage: suspend (RemoteFileContent, String, UInt) -> PageImage = { _, _, _ -> PageImage.Blocked },
     onRefresh: () -> Unit = onRetry,
     onContinuePreview: () -> Unit = {},
     /** Returns false when no confirmation card exists to fall back to; the screen then closes. */
@@ -471,6 +473,7 @@ fun FileViewerScreen(
                         if (isUntrustedHtmlPreview) {
                             val html = content.decoded.text
                             UntrustedHtmlPreviewWebView(
+                                readImage = { name, limit -> readImage(content, name, limit) },
                                 searchHandle = untrustedSearchHandle,
                                 documentKey = Pair(state.documentRevision, html),
                                 charsetName = "utf-8",
@@ -510,6 +513,7 @@ fun FileViewerScreen(
                         val file = content.localCacheFile
                         if (isUntrustedHtmlPreview) {
                             UntrustedHtmlPreviewWebView(
+                                readImage = { name, limit -> readImage(content, name, limit) },
                                 searchHandle = untrustedSearchHandle,
                                 documentKey = Pair(state.documentRevision, file.path),
                                 charsetName = content.charset.webLabel,

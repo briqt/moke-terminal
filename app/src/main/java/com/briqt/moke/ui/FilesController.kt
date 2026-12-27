@@ -5,6 +5,7 @@ import com.briqt.moke.R
 import com.briqt.moke.core.uniffi.EffectiveTarget
 import com.briqt.moke.core.uniffi.HostKeys
 import com.briqt.moke.core.uniffi.OperationId
+import com.briqt.moke.core.uniffi.PageImage
 import com.briqt.moke.core.uniffi.PreviewMode
 import com.briqt.moke.core.uniffi.PreviewTextKind
 import com.briqt.moke.core.uniffi.SaveReason
@@ -61,6 +62,7 @@ import com.briqt.moke.terminal.sftp.TextCharset
 import com.briqt.moke.terminal.sftp.UploadDestination
 import com.briqt.moke.terminal.sftp.ViewerFormat
 import com.briqt.moke.terminal.sftp.fileRoute
+import com.briqt.moke.terminal.sftp.imageFolder
 import com.briqt.moke.terminal.sftp.isLiveServerSftpStatus
 import com.briqt.moke.terminal.sftp.isMissingSftpPath
 import com.briqt.moke.terminal.sftp.isValidEntryName
@@ -560,6 +562,19 @@ class FilesController(context: Context, private val scope: CoroutineScope, priva
             }
         } catch (t: CancellationException) { throw t }
         catch (t: Throwable) { fail(ticket, t); false }
+    }
+
+    internal suspend fun readImage(document: RemoteFileContent, relative: String, remaining: UInt): PageImage {
+        fun checkDocument() = with(viewerState.value) {
+            if (!active || content !== document || docMode != DocViewMode.PREVIEW || loading || refreshing ||
+                saving || sharingExternal || _state.value.loading) throw CancellationException()
+        }
+        val origin = document.origin ?: return PageImage.Blocked
+        val folder = document.snapshot.imageFolder() ?: return PageImage.Blocked
+        return work.image {
+            checkDocument()
+            it.image(origin, folder, relative, remaining).also { checkDocument() }
+        }
     }
 
     fun openViewer(entry: RemoteEntry) =

@@ -729,6 +729,16 @@
     <string name="files_delete_symlink_confirm">Usunąć dowiązanie „%1$s”? Element docelowy nie zostanie usunięty. Tej operacji nie można cofnąć.</string>
     <string name="files_delete_folder_title">Usunąć katalog?</string>
     <string name="files_delete_folder_confirm">Usunąć „%1$s” i całą jego zawartość? Tej operacji nie można cofnąć.</string>
+    <plurals name="viewer_local_missing">
+        <item quantity="one">Nie wyświetlono %1$d pliku na stronie</item>
+        <item quantity="other">Nie wyświetlono %1$d plików na stronie</item>
+        <item quantity="few">Nie wyświetlono %1$d plików na stronie</item>
+        <item quantity="many">Nie wyświetlono %1$d plików na stronie</item>
+    </plurals>
+    <string name="viewer_local_path">Poza folderem strony</string>
+    <string name="viewer_local_unsupported">Wyświetlane są tylko obrazy</string>
+    <string name="viewer_local_limit">Plik jest za duży</string>
+    <string name="viewer_local_unavailable">Nie można odczytać</string>
     <string name="viewer_mode_preview">Podgląd</string>
     <string name="viewer_mode_source">Źródło</string>
     <string name="viewer_mode_edit">Edycja</string>

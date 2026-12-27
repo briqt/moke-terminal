@@ -705,6 +705,14 @@
     <string name="files_delete_symlink_confirm">“%1$s” bağlantısı silinsin mi? İşaret ettiği hedef silinmez. Bu işlem geri alınamaz.</string>
     <string name="files_delete_folder_title">Klasör silinsin mi?</string>
     <string name="files_delete_folder_confirm">“%1$s” ve tüm içeriği silinsin mi? Bu işlem geri alınamaz.</string>
+    <plurals name="viewer_local_missing">
+        <item quantity="one">Sayfadaki %1$d dosya gösterilmedi</item>
+        <item quantity="other">Sayfadaki %1$d dosya gösterilmedi</item>
+    </plurals>
+    <string name="viewer_local_path">Sayfanın klasörü dışında</string>
+    <string name="viewer_local_unsupported">Yalnızca resimler gösterilir</string>
+    <string name="viewer_local_limit">Dosya çok büyük</string>
+    <string name="viewer_local_unavailable">Okunamadı</string>
     <string name="viewer_mode_preview">Önizleme</string>
     <string name="viewer_mode_source">Kaynak</string>
     <string name="viewer_mode_edit">Düzenle</string>

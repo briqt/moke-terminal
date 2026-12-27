@@ -717,6 +717,15 @@
     <string name="files_delete_symlink_confirm">Supprimer le lien « %1$s » ? Sa cible n’est pas supprimée. Cette action est irréversible.</string>
     <string name="files_delete_folder_title">Supprimer le dossier ?</string>
     <string name="files_delete_folder_confirm">Supprimer « %1$s » et tout son contenu ? Cette action est irréversible.</string>
+    <plurals name="viewer_local_missing">
+        <item quantity="one">%1$d fichier de la page non affiché</item>
+        <item quantity="other">%1$d fichiers de la page non affichés</item>
+        <item quantity="many">%1$d fichiers de la page non affichés</item>
+    </plurals>
+    <string name="viewer_local_path">Hors du dossier de la page</string>
+    <string name="viewer_local_unsupported">Seules les images sont affichées</string>
+    <string name="viewer_local_limit">Fichier trop volumineux</string>
+    <string name="viewer_local_unavailable">Lecture impossible</string>
     <string name="viewer_mode_preview">Aperçu</string>
     <string name="viewer_mode_source">Source</string>
     <string name="viewer_mode_edit">Modifier</string>

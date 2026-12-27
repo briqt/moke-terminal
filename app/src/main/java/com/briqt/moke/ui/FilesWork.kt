@@ -3,7 +3,9 @@ package com.briqt.moke.ui
 import java.io.Closeable
 import com.briqt.moke.terminal.sftp.validUploadName
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -20,7 +22,11 @@ private class ObsoleteFilesOperation : CancellationException("obsolete files ope
 
 /** Page ownership and latest-operation publication; no Android or SFTP implementation required. */
 internal class FilesWork<C : Closeable> {
-    internal class Page<C : Closeable>(val connection: C) { val io = Mutex() }
+    internal class Page<C : Closeable>(val connection: C) {
+        val io = Mutex()
+        var image: Job? = null
+        var users = 0
+    }
     /** [operation] is given once. A listing and a document are read beside each other, so one never supersedes the other. */
     internal class Ticket<C : Closeable>(val page: Page<C>, val operation: Long, val forDocument: Boolean = false)
     private val lock = Any()
@@ -37,6 +43,7 @@ internal class FilesWork<C : Closeable> {
         Ticket(next, listing)
     }
     fun begin(forDocument: Boolean = false): Ticket<C>? = synchronized(lock) {
+        page?.image?.cancel()
         page?.let { Ticket(it, ++operation, forDocument) }?.also { if (forDocument) document = operation else listing = operation }
     }
     /** Whatever was asked for the listing until now comes too late. */
@@ -44,7 +51,7 @@ internal class FilesWork<C : Closeable> {
     /** What was last asked for the listing. */
     fun snapshot(): Ticket<C>? = synchronized(lock) { page?.let { Ticket(it, listing) } }
     fun isAttached(): Boolean = synchronized(lock) { page != null }
-    fun detachPage(): Page<C>? = synchronized(lock) { page.also { page = null } }
+    fun detachPage(): Page<C>? = synchronized(lock) { page.also { page = null; it?.image?.cancel() } }
     fun detach(): C? = detachPage()?.connection
     suspend fun closeAndDrain(retired: Page<C>) {
         runCatching { retired.connection.close() }
@@ -69,8 +76,27 @@ internal class FilesWork<C : Closeable> {
         if (!current(ticket)) false else { update(); true }
     }
 
-    /** Serialize page operations and check the ticket again after waiting for the lock. */
-    suspend fun <T> execute(ticket: Ticket<C>, action: suspend (C) -> T): T = ticket.page.io.withLock {
+    /** Only borrow an idle page. Foreground operations revoke the loan before waiting for IO. */
+    suspend fun <T> image(action: suspend (C) -> T): T = kotlinx.coroutines.coroutineScope {
+        val ticket = synchronized(lock) {
+            val p = page?.takeIf { it.users == 0 && it.image == null } ?: throw ObsoleteFilesOperation()
+            p.image = coroutineContext.job
+            Ticket(p, document, forDocument = true)
+        }
+        try { serial(ticket, action).also { if (!current(ticket)) throw ObsoleteFilesOperation() } }
+        finally { synchronized(lock) { ticket.page.image = null } }
+    }
+
+    suspend fun <T> execute(ticket: Ticket<C>, action: suspend (C) -> T): T {
+        synchronized(lock) {
+            if (!current(ticket)) throw ObsoleteFilesOperation()
+            ticket.page.users++
+            ticket.page.image?.cancel()
+        }
+        return try { serial(ticket, action) } finally { synchronized(lock) { ticket.page.users-- } }
+    }
+
+    private suspend fun <T> serial(ticket: Ticket<C>, action: suspend (C) -> T): T = ticket.page.io.withLock {
         currentCoroutineContext().ensureActive()
         if (!current(ticket)) throw ObsoleteFilesOperation()
         try {

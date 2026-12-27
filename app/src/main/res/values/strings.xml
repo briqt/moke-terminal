@@ -775,6 +775,14 @@
     <string name="files_delete_symlink_confirm">Delete the link “%1$s”? What it points to is not deleted. This can\'t be undone.</string>
     <string name="files_delete_folder_title">Delete folder?</string>
     <string name="files_delete_folder_confirm">Delete “%1$s” and all of its contents? This can\'t be undone.</string>
+    <plurals name="viewer_local_missing">
+        <item quantity="one">%1$d file on this page not shown</item>
+        <item quantity="other">%1$d files on this page not shown</item>
+    </plurals>
+    <string name="viewer_local_path">Outside the page’s folder</string>
+    <string name="viewer_local_unsupported">Only images are shown</string>
+    <string name="viewer_local_limit">File too large</string>
+    <string name="viewer_local_unavailable">Could not read file</string>
     <string name="viewer_mode_preview">Preview</string>
     <string name="viewer_mode_source">Source</string>
     <string name="viewer_mode_edit">Edit</string>

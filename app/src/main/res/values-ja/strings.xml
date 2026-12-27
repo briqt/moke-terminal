@@ -693,6 +693,13 @@
     <string name="files_delete_symlink_confirm">リンク「%1$s」を削除しますか？リンク先は削除されません。この操作は取り消せません。</string>
     <string name="files_delete_folder_title">フォルダを削除しますか？</string>
     <string name="files_delete_folder_confirm">「%1$s」と中のすべての内容を削除しますか？この操作は取り消せません。</string>
+    <plurals name="viewer_local_missing">
+        <item quantity="other">ページ内の %1$d 件のファイルを表示できません</item>
+    </plurals>
+    <string name="viewer_local_path">ページのフォルダ外です</string>
+    <string name="viewer_local_unsupported">画像のみ表示</string>
+    <string name="viewer_local_limit">ファイルが大きすぎます</string>
+    <string name="viewer_local_unavailable">読み取れません</string>
     <string name="viewer_mode_preview">プレビュー</string>
     <string name="viewer_mode_source">ソース</string>
     <string name="viewer_mode_edit">編集</string>

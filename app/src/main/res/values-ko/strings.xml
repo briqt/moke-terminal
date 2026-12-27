@@ -693,6 +693,13 @@
     <string name="files_delete_symlink_confirm">“%1$s” 링크를 삭제하시겠습니까? 링크가 가리키는 대상은 삭제되지 않습니다. 이 작업은 되돌릴 수 없습니다.</string>
     <string name="files_delete_folder_title">폴더를 삭제하시겠습니까?</string>
     <string name="files_delete_folder_confirm">“%1$s” 폴더와 내부의 모든 항목을 삭제하시겠습니까? 이 작업은 되돌릴 수 없습니다.</string>
+    <plurals name="viewer_local_missing">
+        <item quantity="other">이 페이지의 파일 %1$d개가 표시되지 않음</item>
+    </plurals>
+    <string name="viewer_local_path">페이지 폴더 외부에 있음</string>
+    <string name="viewer_local_unsupported">이미지만 표시</string>
+    <string name="viewer_local_limit">파일이 너무 큼</string>
+    <string name="viewer_local_unavailable">읽을 수 없음</string>
     <string name="viewer_mode_preview">미리보기</string>
     <string name="viewer_mode_source">소스</string>
     <string name="viewer_mode_edit">편집</string>

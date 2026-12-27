@@ -23,6 +23,12 @@ data class RemoteFileSnapshot(
     val origin: FileOrigin? = null,
 )
 
+/** A report link grants access only beside its resolved target. Never fall back to the link's parent. */
+internal fun RemoteFileSnapshot.imageFolder(): String? {
+    val directory = if (isSymlink) evidence?.resolvedLink?.substringBeforeLast('/', "") else evidence?.folder
+    return directory?.takeIf { it.startsWith('/') && it != "/" }
+}
+
 typealias ViewerFormat = PreviewFormat
 
 enum class TextCharset(val displayName: String) {
