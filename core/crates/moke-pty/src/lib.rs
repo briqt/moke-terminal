@@ -15,7 +15,7 @@
 
 mod windows;
 use windows::Inner;
-pub use windows::{Input, Output, spawn};
+pub use windows::{Input, Output, argument_text, spawn, spawn_raw, user_environment};
 
 use std::{ffi::OsString, io, path::PathBuf, sync::Arc};
 

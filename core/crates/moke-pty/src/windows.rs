@@ -4,6 +4,7 @@
 //! ConPTY. A console host sits between the program and the two pipes.
 mod environment;
 use super::{Control, Program, Size};
+pub use environment::user_environment;
 use std::{
     ffi::{OsStr, c_void},
     io, mem,
@@ -218,12 +219,27 @@ fn quote(arg: &OsStr, line: &mut Vec<u16>) {
     line.extend(std::iter::repeat_n(u16::from(b'\\'), slashes));
     line.push(u16::from(b'"'));
 }
-fn command_line(program: &Program) -> Vec<u16> {
+/// Argument text for copying a built-in profile to a custom program.
+pub fn argument_text(args: &[String]) -> String {
+    let mut line = Vec::new();
+    for (i, arg) in args.iter().enumerate() {
+        if i > 0 {
+            line.push(b' ' as u16);
+        }
+        quote(OsStr::new(arg), &mut line);
+    }
+    String::from_utf16(&line).expect("quoted Unicode arguments")
+}
+fn command_line(program: &Program, raw: &OsStr) -> Vec<u16> {
     let mut line = Vec::new();
     quote(program.program.as_os_str(), &mut line);
     for arg in &program.args {
         line.push(u16::from(b' '));
         quote(arg, &mut line);
+    }
+    if !raw.is_empty() {
+        line.push(u16::from(b' '));
+        line.extend(raw.encode_wide());
     }
     line.push(0);
     line
@@ -440,6 +456,16 @@ impl Input {
 /// Starts `program`. This takes some milliseconds and belongs on a blocking
 /// thread, inside a runtime, which later closes the pseudo console.
 pub fn spawn(program: &Program, size: Size) -> io::Result<(Control, Output, Input)> {
+    spawn_raw(program, size, OsStr::new(""))
+}
+
+/// Append user-supplied argument text verbatim after the structured arguments.
+/// The executable is still supplied separately to CreateProcessW.
+pub fn spawn_raw(
+    program: &Program,
+    size: Size,
+    raw: &OsStr,
+) -> io::Result<(Control, Output, Input)> {
     let runtime = tokio::runtime::Handle::current();
     // Clear an inherited "ignore Ctrl+C" flag so child shells respond to Ctrl+C.
     // SAFETY: NULL with FALSE only restores default Ctrl+C inheritance.
@@ -485,6 +511,7 @@ pub fn spawn(program: &Program, size: Size) -> io::Result<(Control, Output, Inpu
     let invalid = |s: &OsStr| s.encode_wide().any(|c| c == 0);
     if !program.program.is_absolute()
         || invalid(program.program.as_os_str())
+        || invalid(raw)
         || program
             .directory
             .as_ref()
@@ -508,7 +535,7 @@ pub fn spawn(program: &Program, size: Size) -> io::Result<(Control, Output, Inpu
             fresh = false;
             continue;
         };
-        let mut line = command_line(program);
+        let mut line = command_line(program, raw);
         // SAFETY: every pointer refers to a live, terminated buffer.
         let started = unsafe {
             CreateProcessW(
@@ -578,11 +605,22 @@ mod tests {
                 .into(),
             ..Program::default()
         };
-        let line = String::from_utf16(&command_line(&program)).unwrap();
+        let line = String::from_utf16(&command_line(&program, OsStr::new(""))).unwrap();
         assert_eq!(
             line,
             "\"C:\\a b\\x.exe\" plain \"\" \"two words\" \"a\\\"b\" end\\ \"end \\\\\"\0"
         );
+    }
+
+    #[test]
+    fn manual_suffix_is_verbatim() {
+        let program = Program {
+            program: r"C:\a b\x.exe".into(),
+            ..Program::default()
+        };
+        let raw = r#" /c echo "" "中 文" \"#;
+        let line = String::from_utf16(&command_line(&program, OsStr::new(raw))).unwrap();
+        assert_eq!(line, format!("\"C:\\a b\\x.exe\" {raw}\0"));
     }
 
     #[tokio::test(flavor = "multi_thread")]

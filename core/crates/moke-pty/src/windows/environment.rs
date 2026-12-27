@@ -80,6 +80,15 @@ fn user() -> Option<Vars> {
     Some(vars)
 }
 
+/// Search for programs in the same user environment a new child would get.
+pub fn user_environment() -> impl Fn(&str) -> Option<OsString> {
+    let vars = user();
+    move |name| match &vars {
+        Some(vars) => vars.get(&name.to_uppercase()).map(|(_, v)| v.clone()),
+        None => std::env::var_os(name),
+    }
+}
+
 fn expand(mut rest: &str, vars: &Vars) -> String {
     let mut out = String::new();
     while let Some((prefix, tail)) = rest.split_once('%') {
