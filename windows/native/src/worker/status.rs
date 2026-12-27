@@ -14,6 +14,7 @@ use tokio::time::Instant;
 #[derive(Default)]
 pub(super) struct Status {
     pub due: Option<Instant>,
+    pub probe: Option<tokio::task::JoinHandle<Foreground>>,
     foreground: Foreground,
     since: Option<Instant>,
     alternate: bool,
@@ -99,9 +100,30 @@ impl View {
         s.alert = None;
         s.changed = true;
     }
+    pub(super) fn start_probe(&mut self) {
+        self.status.due = None;
+        if self.status.probe.is_some() {
+            self.changed_io();
+            return;
+        }
+        let Some(control) = self.shell.as_ref().and_then(|s| s.control.clone()) else {
+            return;
+        };
+        let kind = self.item["kind"].as_str().unwrap_or("").to_owned();
+        // Process enumeration can cost an entire refresh interval. Never
+        // hold the session pump while sampling activity after I/O.
+        self.status.probe = Some(tokio::task::spawn_blocking(move || {
+            timing::mark("sample.begin");
+            let sample = inspect(&control, &kind, true);
+            timing::mark("sample.end");
+            sample
+        }));
+    }
     pub(super) fn sample(&mut self) -> (&'static str, String) {
-        let s = &mut self.status;
-        s.due = None;
+        // A close or launch needs a current answer. Retire the older
+        // observation so a late result cannot overwrite this one.
+        self.status.probe = None;
+        self.status.due = None;
         let Some(c) = self.shell.as_ref().and_then(|s| s.control.as_ref()) else {
             return (
                 if self.phase == "starting" {
@@ -115,6 +137,10 @@ impl View {
         timing::mark("sample.begin");
         let current = inspect(c, self.item["kind"].as_str().unwrap_or(""), true);
         timing::mark("sample.end");
+        self.apply_sample(current)
+    }
+    pub(super) fn apply_sample(&mut self, current: Foreground) -> (&'static str, String) {
+        let s = &mut self.status;
         if current.unknown {
             return ("unknown", String::new());
         }
@@ -273,9 +299,12 @@ impl View {
             s.alert.as_deref().unwrap_or("")
         };
         let seconds = s.since.map(|t| t.elapsed().as_secs()).unwrap_or_default();
-        let value = json!({"title":title,"userTitle":self.custom,"shell":self.item["id"].as_str().unwrap_or(""),"name":name,"icon":self.item["icon"].as_str().unwrap_or(""),"clean":self.item["clean"]==true,"phase":self.phase,"reason":self.reason,"detailCode":self.detail_code,"mark":row.mark,"bold":row.bold,"detail":row.detail,"directory":directory,"program":program,"message":message,"percent":s.percent,"seconds":seconds,"exitCode":null});
+        let mut value = json!({"title":title,"userTitle":self.custom,"shell":self.item["id"].as_str().unwrap_or(""),"name":name,"icon":self.item["icon"].as_str().unwrap_or(""),"clean":self.item["clean"]==true,"phase":self.phase,"reason":self.reason,"detailCode":self.detail_code,"mark":row.mark,"bold":row.bold,"detail":row.detail,"directory":directory,"program":program,"message":message,"percent":s.percent,"exitCode":null});
         if value != self.last {
+            // The UI advances elapsed time locally. A clock tick alone
+            // must not rebuild the header or invalidate sidebar layout.
             self.last = value.clone();
+            value["seconds"] = seconds.into();
             self.shared.events.notify(self.id, "session", value);
         }
     }

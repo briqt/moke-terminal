@@ -192,6 +192,8 @@ impl View {
         };
         self.finish_transfer(Err(reason)).await;
         self.updates = None;
+        self.status.probe = None;
+        self.status.due = None;
         self.early.clear();
         self.finish_open(Err(reason));
         if let Some(shell) = self.shell.take() {

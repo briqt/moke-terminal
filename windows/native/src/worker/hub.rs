@@ -25,6 +25,7 @@ pub(super) struct Hub {
 enum Ready {
     Snapshot(usize, Result<Snapshot>),
     Transfer(usize, Result<()>),
+    Sample(usize, Option<crate::shell::Foreground>),
 }
 
 async fn next(views: &mut [View], cursor: usize) -> Ready {
@@ -39,6 +40,11 @@ async fn next(views: &mut [View], cursor: usize) -> Ready {
                 if let Poll::Ready(result) = t.task.as_mut().poll(cx) {
                     return Poll::Ready(Ready::Transfer(i, result));
                 }
+            }
+            if let Some(task) = v.status.probe.as_mut()
+                && let Poll::Ready(sample) = std::pin::Pin::new(task).poll(cx)
+            {
+                return Poll::Ready(Ready::Sample(i, sample.ok()));
             }
             if let Some(s) = v.updates.as_mut()
                 && let Poll::Ready(result) = s.as_mut().poll(cx)
@@ -111,6 +117,11 @@ impl Hub {
                 ready=next(&mut self.views,self.cursor)=>{
                     changed=false;
                     match ready{
+                        Ready::Sample(i,result)=>{
+                            let v=&mut self.views[i];
+                            v.status.probe=None;
+                            if let Some(current)=result{v.apply_sample(current);}
+                        }
                         Ready::Snapshot(i,result)=>{
                             self.cursor=i+1;
                             let v=&mut self.views[i];
@@ -130,7 +141,7 @@ impl Hub {
                         }
                     }
                 }
-                _=tokio::time::sleep_until(wake.unwrap_or_else(Instant::now)),if wake.is_some()=>{}
+                _=tokio::time::sleep_until(wake.unwrap_or_else(Instant::now)),if wake.is_some()=>{changed=false;}
             }
             let now = Instant::now();
             for v in &mut self.views {
@@ -143,7 +154,7 @@ impl Hub {
                     v.removed = true;
                 }
                 if v.status.due.is_some_and(|at| now >= at) {
-                    v.sample();
+                    v.start_probe();
                 }
                 changed |= v.status.changed || v.removed;
                 v.status.changed = false;
