@@ -64,6 +64,10 @@ optional fields use the defaults below. Global commands omit view.
 | `{"op":"undo","view":2}` | Within 5000 ms restore in place. Rebind and focus on success. Error expired otherwise. |
 | `{"op":"copy","view":2}`, `paste`, `selectAll` | Clipboard or selection operation on this view. |
 
+Pass optional `"requireUndo":true` on close when relying on the undo period.
+If this would now close the last session, the command returns status error
+and code last without changing any state. Repeat the last-session check.
+
 UI asks foreground before closing a running or unknown session when confirmClose
 is on, and always checks the last session. On window close query the global
 summary once, then call shutdown after confirmation. A close result with
@@ -75,12 +79,12 @@ position until the deadline. No restart or open is needed on undo.
 
 Settings data, also the allowed patch fields (window is a complete object in
 physical pixels for the restored bounds, or null). Theme is system/light/dark,
-font an integer 8..32, sidebarWidth an integer 200..360, defaultShell null for
+font in half points (12..72, 0 selects 21), sidebarWidth an integer 200..360, defaultShell null for
 automatic or an opaque menu ID. UI applies transparency, theme, window and
 sidebar settings. Resize the visible surface with the resolved theme and font.
 
 ```json
-{"theme":"system","transparent":true,"font":14,"rightClickPaste":false,"copyOnSelect":false,"defaultShell":null,"newTabAtHome":false,"confirmClose":true,"sidebarWidth":248,"collapsed":false,"window":null}
+{"theme":"system","transparent":true,"font":21,"rightClickPaste":false,"copyOnSelect":false,"defaultShell":null,"newTabAtHome":false,"confirmClose":true,"sidebarWidth":248,"collapsed":false,"window":null}
 {"window":{"x":80,"y":80,"width":1237,"height":610,"maximized":false}}
 ```
 

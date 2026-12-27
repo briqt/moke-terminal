@@ -23,7 +23,7 @@ typedef struct {
     int32_t x, y;                 // origin in client pixels
     uint32_t width, height, dpi;
     uint32_t light;               // 0 dark, 1 light, 2 system contrast
-    uint32_t font;                // font size in DIP, 8..32, zero means 14
+    uint32_t font;                // font in half points, 12..72, zero means 21
 } MokeSize;
 typedef struct {
     uint32_t message, vk, scan_flags, modifiers; // MSG, VK, low 32 bits of LPARAM, FVIRTKEY flags
