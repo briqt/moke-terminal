@@ -11,7 +11,14 @@ Click + for the default shell or use its dropdown to choose a shell.
 Right-click a choice to set the default. Double-click a session to edit its
 title. The session context menu also offers duplication and closing.
 Closing a session leaves five seconds to undo while another session is open.
-Closing the last session closes the window.
+Closing the last session closes the window. When a program is running or its
+status is unknown, the last session always asks for confirmation. Enter
+confirms and Escape cancels. The setting for close prompts applies to
+individual sessions that still have an undo option.
+
+Press F6 to leave the terminal and Tab through the window controls, including
+undo and retry actions. Once focus enters the terminal, Tab goes to the
+running program. Escape cancels a title edit before leaving Settings.
 
 | Action | Shortcut |
 | --- | --- |
@@ -23,11 +30,14 @@ Closing the last session closes the window.
 | Close session | Ctrl+Shift+W |
 | Toggle sidebar | Ctrl+Shift+B |
 | Move focus between terminal and window controls | F6 |
-| Settings | Ctrl+, |
+| Settings | Ctrl+, if the keystroke reaches the window |
 | Adjust or reset font size | Ctrl+Plus, Ctrl+Minus or Ctrl+0 |
 
-Settings apply immediately. The host stores preferences and restored window
-bounds in the profile's `.moke` directory. Each launch starts a fresh session.
+Open Settings from the sidebar to change the theme, transparency, font size,
+copy and paste behavior, default shell, starting folder and close prompts.
+Changes apply immediately. Repeated font changes are saved together. The
+host stores these settings, the sidebar state and window bounds in the
+profile's `.moke` directory. Each launch starts a fresh session.
 The appearance preview uses the terminal renderer without opening a shell.
 
 ## Development capture
