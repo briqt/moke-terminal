@@ -4,9 +4,12 @@
 use std::{env, path::PathBuf};
 
 fn main() {
-    let platform = match env::var("TARGET").unwrap().as_str() {
+    let target = env::var("TARGET").unwrap();
+    let msvc = env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc");
+    let platform = match target.as_str() {
         "aarch64-apple-darwin" | "x86_64-unknown-linux-gnu" => "host",
         "aarch64-linux-android" => "android",
+        "x86_64-pc-windows-msvc" => "windows",
         target => panic!("unsupported target: {target}"),
     };
     println!("cargo:rerun-if-env-changed=MOKE_VT_NATIVE");
@@ -31,15 +34,21 @@ fn main() {
     if cfg!(feature = "replay") {
         build.file("src/input_probe.c").define("VT_REPLAY", None);
     }
-    build
-        .flag(format!("-ffile-prefix-map={}=/vt", root.display()))
-        .flag(format!("-ffile-prefix-map={}=/moke", repo.display()))
-        .include(headers)
-        .file("src/bridge.c")
-        .std("c11")
-        .flag("-fvisibility=hidden")
-        .compile("vt_bridge");
-    let archive = dir.join("libghostty-vt.a");
+    build.include(headers).file("src/bridge.c").std("c11");
+    if msvc {
+        build.define("GHOSTTY_STATIC", None);
+    } else {
+        build
+            .flag(format!("-ffile-prefix-map={}=/vt", root.display()))
+            .flag(format!("-ffile-prefix-map={}=/moke", repo.display()))
+            .flag("-fvisibility=hidden");
+    }
+    build.compile("vt_bridge");
+    let archive = dir.join(if msvc {
+        "ghostty-vt.lib"
+    } else {
+        "libghostty-vt.a"
+    });
     assert!(archive.is_file(), "missing {}", archive.display());
     println!("cargo:rerun-if-changed={}", archive.display());
     println!("cargo:rustc-link-search=native={}", dir.display());
