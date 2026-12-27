@@ -5,7 +5,7 @@
 //! These projections never grant authority to act on a cached observation.
 
 use crate::{
-    TmuxIntent, TmuxScope, TmuxSessionRef, TmuxWireServer,
+    ListingState, RemoteCatalog, TmuxIntent, TmuxScope, TmuxSessionRef, TmuxWireServer,
     tmux_machine::{TmuxPhase, TmuxUnknownReason},
 };
 use std::collections::HashSet;
@@ -293,4 +293,40 @@ pub fn remote_peers_to_refresh(all: &[RemoteConnection], source: &str) -> Vec<St
         })
         .map(|c| c.scope.connection_id.clone())
         .collect()
+}
+
+/// Opaque for the lifetime of this process. Never used to authorize an operation.
+pub fn tmux_listing_key(server: &TmuxWireServer, id: &str, created: i64) -> String {
+    format!("tmux:{server:?}:{id:?}:{created}")
+}
+pub fn tmux_catalog(c: &RemoteConnection) -> RemoteCatalog {
+    use ListingState::*;
+    let state = if !c.alive || c.target_changed {
+        Offline
+    } else if !c.ready {
+        Connecting
+    } else {
+        match c.status() {
+            RemoteStatus::List | RemoteStatus::Empty if c.verified => Known,
+            RemoteStatus::Checking => Checking,
+            RemoteStatus::NotInstalled => NotInstalled,
+            _ => Unreadable,
+        }
+    };
+    let keys = c
+        .server
+        .as_ref()
+        .map(|server| {
+            c.rows
+                .iter()
+                .flatten()
+                .map(|r| tmux_listing_key(server, &r.id, r.created))
+                .collect()
+        })
+        .unwrap_or_default();
+    RemoteCatalog {
+        state,
+        read_at: c.read_at,
+        keys,
+    }
 }

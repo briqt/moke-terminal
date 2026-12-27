@@ -83,3 +83,79 @@ pub fn commit_list_order(
 ) -> Vec<u32> {
     domain::commit_list_order(list, &current, &requested)
 }
+
+#[uniffi::remote(Enum)]
+pub enum Destination {
+    Undecided,
+    Shell,
+    Remote { key: String },
+}
+
+#[uniffi::remote(Enum)]
+pub enum ListingState {
+    Known,
+    Checking,
+    Connecting,
+    Offline,
+    NotInstalled,
+    Unreadable,
+}
+
+#[uniffi::remote(Record)]
+pub struct RemoteCatalog {
+    pub state: ListingState,
+    pub read_at: i64,
+    pub keys: Vec<String>,
+}
+
+#[uniffi::remote(Record)]
+pub struct ListedSession {
+    pub host: String,
+    pub row: SessionListRow,
+    pub epoch: i64,
+    pub changed: bool,
+    pub destination: Destination,
+    pub catalog: Option<RemoteCatalog>,
+}
+
+#[uniffi::remote(Record)]
+pub struct RemoteLine {
+    pub section: Option<u32>,
+    pub anchor: u32,
+    pub source: Option<u32>,
+    pub state: ListingState,
+    pub others: Vec<u32>,
+}
+
+#[uniffi::remote(Record)]
+pub struct SessionList {
+    pub list: ListProjection,
+    pub remotes: Vec<RemoteLine>,
+}
+
+#[uniffi::remote(Enum)]
+pub enum Landing {
+    Row { index: u32 },
+    Undecided { index: u32 },
+    New,
+}
+
+#[uniffi::export]
+pub fn session_list(
+    all: Vec<ListedSession>,
+    grouping: SessionGrouping,
+    sort: SessionSort,
+    order: Vec<String>,
+    hosts: Vec<String>,
+) -> SessionList {
+    domain::session_list(&all, grouping, sort, &order, &hosts)
+}
+#[uniffi::export]
+pub fn landing(
+    all: Vec<ListedSession>,
+    source: u32,
+    key: Option<String>,
+    front: Option<u32>,
+) -> Landing {
+    domain::landing(&all, source, key.as_deref(), front)
+}

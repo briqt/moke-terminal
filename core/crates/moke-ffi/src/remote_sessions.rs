@@ -94,3 +94,13 @@ pub fn remote_list_status(phase: TmuxPhase, empty: Option<bool>) -> RemoteStatus
 pub fn remote_peers_to_refresh(all: Vec<RemoteConnection>, source: String) -> Vec<String> {
     domain::remote_peers_to_refresh(&all, &source)
 }
+
+#[uniffi::export]
+pub fn tmux_catalog(connection: RemoteConnection) -> RemoteCatalog {
+    domain::tmux_catalog(&connection)
+}
+
+#[uniffi::export]
+pub fn tmux_listing_key(server: TmuxWireServer, id: String, created: i64) -> String {
+    domain::tmux_listing_key(&server, &id, created)
+}
