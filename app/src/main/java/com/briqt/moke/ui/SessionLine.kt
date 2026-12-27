@@ -18,6 +18,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.briqt.moke.R
+import com.briqt.moke.data.GroupBy
 import com.briqt.moke.core.uniffi.ProgramState
 import com.briqt.moke.terminal.SessionDirectory
 import com.briqt.moke.terminal.SessionMark
@@ -31,27 +32,18 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.transform
 
-/**
- * The second line of a session's row: its host, what it has to say or else where it is, and how it is connected if not
- * over SSH. What the [header] of its group or the [title] says already is left out. Null when nothing is left to say.
- */
 internal fun sessionLine(
     host: String,
     title: String,
-    header: String?,
+    groupBy: GroupBy,
     directory: SessionDirectory?,
     status: String?,
     protocol: String?,
-): String? {
-    // How a header and a title that nobody set name the directory.
-    val place = SessionTitlePolicy.fallback(host, directory)
-    val titled = title == host || title == place && directory?.targetLabel == host
-    return listOfNotNull(
-        host.takeUnless { titled || header == host },
-        status ?: directory?.path?.takeUnless { place == header || place == title },
-        protocol,
-    ).joinToString(" · ").ifEmpty { null }
-}
+): String = listOfNotNull(
+    host.takeIf { groupBy == GroupBy.CONNECTION || groupBy == GroupBy.NONE },
+    status ?: directory?.path?.takeUnless { groupBy == GroupBy.PROJECT || SessionTitlePolicy.fallback(host, directory) == title },
+    protocol,
+).joinToString(" · ")
 
 /** What a row shows of its session: how it ended, or else what goes on in it. */
 internal data class RowStatus(val text: String?, val mark: SessionMark? = null)

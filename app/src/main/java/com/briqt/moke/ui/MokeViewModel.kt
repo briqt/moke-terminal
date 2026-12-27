@@ -426,10 +426,10 @@ class MokeViewModel(app: Application) : AndroidViewModel(app) {
         .stateIn(viewModelScope, SharingStarted.Eagerly, SortBy.CREATED)
 
     // 会话分组的顺序/折叠：会话本身是内存态（重启即清空），故这两项也只放内存、不持久化。
-    private val _sessionGroupOrder = MutableStateFlow<List<String>>(emptyList())
-    val sessionGroupOrder: StateFlow<List<String>> = _sessionGroupOrder.asStateFlow()
-    private val _sessionCollapsedGroups = MutableStateFlow<Set<String>>(emptySet())
-    val sessionCollapsedGroups: StateFlow<Set<String>> = _sessionCollapsedGroups.asStateFlow()
+    val sessionGroupOrder = MutableStateFlow<Map<GroupBy, List<String>>>(emptyMap())
+    private val collapsed = MutableStateFlow<Map<GroupBy, Set<String>>>(emptyMap())
+    val sessionCollapsedGroups = combine(sessionGroupBy, collapsed) { grouping, stored -> stored[grouping].orEmpty() }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
 
     val lineSpacing: StateFlow<Float> = settings.lineSpacing
         .stateIn(viewModelScope, SharingStarted.Eagerly, SettingsStore.DEFAULT_SPACING)
@@ -777,11 +777,14 @@ class MokeViewModel(app: Application) : AndroidViewModel(app) {
     fun setSessionSortBy(s: SortBy) = viewModelScope.launch { settings.setSessionSortBy(s) }
 
     /** 会话分组之间顺序（长按分组头拖动，内存态）。 */
-    fun setSessionGroupOrder(order: List<String>) { _sessionGroupOrder.value = order }
+    fun setSessionGroupOrder(order: List<String>) = sessionGroupOrder.update { it + (sessionGroupBy.value to order) }
 
     /** 折叠/展开某个会话分组（内存态）。 */
-    fun toggleSessionGroupCollapsed(group: String) =
-        _sessionCollapsedGroups.update { if (group in it) it - group else it + group }
+    fun toggleSessionGroupCollapsed(group: String) = collapsed.update { stored ->
+        val mode = sessionGroupBy.value
+        val keys = stored[mode].orEmpty()
+        stored + (mode to if (group in keys) keys - group else keys + group)
+    }
 
     /** 连接页分组之间的顺序（长按分组头拖动后持久化）。 */
     fun setHostGroupOrder(order: List<String>) = viewModelScope.launch { writes.setLayout(order = order) }
@@ -1168,6 +1171,9 @@ class MokeViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { application.kernelHost.networkCuts.collect { cuts -> cuts?.let { places.value.values.forEach { files -> files.cut(it) } } } }
         transfers.uploadCompletions.onEach { (hostId, dir) -> places.value.values.forEach { it.uploaded(hostId, dir) } }.launchIn(viewModelScope)
         sessions.sessions.onEach { current ->
+            val hosts = current.map { it.host.id }.toSet()
+            sessionGroupOrder.update { it + (GroupBy.HOST to it[GroupBy.HOST].orEmpty().filter(hosts::contains)) }
+            collapsed.update { it + (GroupBy.HOST to it[GroupBy.HOST].orEmpty().intersect(hosts)) }
             val ids = current.map { it.id }.toSet()
             places.value.keys.filter { place -> place.sessionId.let { it != null && it !in ids } }.forEach(::retireFiles)
         }.launchIn(viewModelScope)

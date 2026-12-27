@@ -2,19 +2,13 @@ package com.briqt.moke.ui
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -32,30 +26,30 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import com.briqt.moke.R
 import com.briqt.moke.core.uniffi.RemoteConnection
 import com.briqt.moke.core.uniffi.RemoteRow
-import com.briqt.moke.core.uniffi.RemoteSection
-import com.briqt.moke.core.uniffi.RemoteStatus
+import com.briqt.moke.core.uniffi.ListingState
+import com.briqt.moke.core.uniffi.SessionGrouping
+import com.briqt.moke.core.uniffi.SessionSort
+import com.briqt.moke.core.uniffi.sessionList
+import com.briqt.moke.core.uniffi.tmuxCatalog
+import com.briqt.moke.data.GroupBy
+import com.briqt.moke.data.SortBy
+import com.briqt.moke.terminal.sameInstance
 import com.briqt.moke.core.uniffi.TmuxPhase
 import com.briqt.moke.core.uniffi.TmuxUnknownReason as CoreReason
 import com.briqt.moke.core.uniffi.remotePeersToRefresh
 import com.briqt.moke.core.uniffi.remotePlaces
-import com.briqt.moke.core.uniffi.remoteSections
 import com.briqt.moke.data.SessionPersistence
 import com.briqt.moke.terminal.TermSession
 import com.briqt.moke.terminal.Tmux
@@ -106,23 +100,45 @@ internal fun List<RemoteViewer>.toLookAt(id: String): List<RemoteViewer> {
     return filter { it.id in peers }
 }
 
-/** Keep row indices tied to the exact snapshot that was projected. */
-internal data class RemoteSessions(
-    val section: RemoteSection,
-    val source: RemoteViewer?,
-    val unopened: List<TmuxSession>,
-)
-
-internal fun remoteSessions(viewers: List<RemoteViewer>, front: String?): List<RemoteSessions> =
-    remoteSections(viewers.map { it.connection() }, front).map { section ->
-        val source = viewers.firstOrNull { it.id == section.source }
-        RemoteSessions(section, source, section.unopened.orEmpty().map { checkNotNull(source).state.sessions[it.toInt()] })
-    }
+/** The line and its items always use indices from the same snapshot. */
+internal class HostLine(val host: String, val label: String, val section: String?, val state: ListingState,
+                        val source: RemoteViewer?, val others: List<TmuxSession>, val targets: List<TmuxSessionRef>)
 
 @Composable
-internal fun rememberRemotes(sessions: List<TermSession>, front: String?): List<RemoteSessions> {
-    val viewers = remoteViewers(sessions)
-    return remember(viewers, front) { remoteSessions(viewers, front) }
+internal fun sessionLayout(sessions: List<TermSession>, grouping: GroupBy, sort: SortBy, order: Map<GroupBy,List<String>>) =
+    remoteViewers(sessions).let { viewers ->
+        val rows = sessions.mapIndexed { i, ts -> key(ts) {
+            val directory by ts.directory.collectAsState()
+            val where by ts.destination.collectAsState()
+            val viewer = viewers[i]
+            val cached = ts.previousCatalog?.takeIf { viewer.alive && viewer.state.snapshot == null &&
+                viewer.state.phase in listOf(com.briqt.moke.terminal.TmuxPhase.IDLE, com.briqt.moke.terminal.TmuxPhase.CHECKING) }
+            val catalog = if (ts.group.remote) tmuxCatalog(
+                (cached?.let { viewer.copy(state = it, ready = true, readAt = 0) } ?: viewer).connection()
+            ) else null
+            ts.listing(directory ?: ts.lastDirectory, where).copy(catalog = catalog)
+        } }
+        val hosts = sessions.sortedBy { it.group.order }.map { it.host.id }.distinct()
+        val ordered = (order[GroupBy.HOST].orEmpty().filter { it in hosts } + hosts).distinct()
+        val result = remember(rows, grouping, sort, order, ordered) {
+            sessionList(rows, SessionGrouping.valueOf(grouping.name), SessionSort.valueOf(sort.name), order[grouping].orEmpty(), ordered)
+        }
+        result.list to result.remotes.map { line ->
+            val anchor = sessions[line.anchor.toInt()]
+            val source = line.source?.let { viewers[it.toInt()] }
+            val state = source?.state?.takeIf { it.snapshot != null } ?: line.source?.let { sessions[it.toInt()].previousCatalog }
+            val others = line.others.mapNotNull { state?.sessions?.getOrNull(it.toInt()) }
+            val targets = state?.snapshot?.observation?.server?.let { server -> others.map { it.ref(server) } }.orEmpty()
+            HostLine(anchor.host.id, anchor.group.name, line.section?.let { result.list.sections[it.toInt()].key },
+                line.state, source, others, targets)
+        }
+    }
+
+/** A switcher and the management page opened over it share one visit. */
+internal class Switcher {
+    var frozen: HostLine? = null
+    var initialized = false
+    var collapsed by mutableStateOf(emptySet<String>())
 }
 
 /** Where a row of the list is open already. */
@@ -161,8 +177,6 @@ internal class RemoteActions(
     val refresh: (String) -> Unit,
     val opener: RemoteOpener,
     val add: (String) -> Unit,
-    val retry: (String) -> Unit,
-    val retrying: String?,
 )
 
 /** Held above the lazy rows, including while the source loses its connection. */
@@ -178,12 +192,6 @@ internal fun rememberRemoteActions(
     val held = sheetHeld ?: remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val opener = remember(page, held) { RemoteOpener(scope, held) { id, session -> app.openRemote(id, session, page) } }
-    // Like the full list, only animate an explicit retry. Scrolling the row away
-    // must not dispose the waiter or allow another tap while it is in flight.
-    val feedback = remember(page) { TmuxRefreshFeedback(scope) }
-    DisposableEffect(feedback) { onDispose { feedback.dispose() } }
-    val refreshing by feedback.refreshing.collectAsState()
-    var retrySource by remember(page) { mutableStateOf<String?>(null) }
     var creating by remember(page) { mutableStateOf<TermSession?>(null) }
     val source = creating?.takeIf { it in sessions }
     val state = source?.tmuxState?.collectAsState()?.value
@@ -204,15 +212,6 @@ internal fun rememberRemoteActions(
         refresh = { id -> vm.sessions.get(id)?.let { vm.refreshTmux(it); vm.lookBeside(it) } },
         opener = opener,
         add = { creating = vm.sessions.get(it) },
-        retry = { id ->
-            vm.sessions.get(id)?.let { ts ->
-                feedback.refresh {
-                    retrySource = id
-                    vm.refreshTmux(ts)
-                }
-            }
-        },
-        retrying = retrySource.takeIf { refreshing },
     )
 }
 
@@ -246,156 +245,79 @@ internal class RemoteOpener(private val scope: CoroutineScope, private val held:
 
 internal val TmuxSession.key get() = "$id:$created"
 
-/** Refresh once on entry. A newer read from another connection must not start a chain of reads. */
 @Composable
-internal fun RefreshRemotes(remotes: List<RemoteSessions>, front: String?, actions: RemoteActions) {
-    remotes.forEach { remote ->
-        val source = remote.source ?: return@forEach
-        key(source.host) {
-            LaunchedEffect(front, source.id == front) { actions.refresh(source.id) }
-        }
+internal fun RefreshRemotes(lines: List<HostLine>, actions: RemoteActions) {
+    for (line in lines) key(line.host) {
+        val ready = line.source?.takeIf { it.ready }
+        LaunchedEffect(ready != null) { ready?.let { actions.refresh(it.id) } }
     }
 }
 
-internal fun LazyGridScope.remoteRows(
-    remotes: List<RemoteSessions>,
-    sessions: List<TermSession>,
-    expanded: Boolean,
-    actions: RemoteActions,
-) {
-    remotes.forEachIndexed { index, remote ->
-        val section = remote.section
-        val host = sessions.first { it.id == section.anchor }.host
-        val prefix = "\u0000remote:${host.id}:"
-        item(key = prefix + "heading", span = { GridItemSpan(maxLineSpan) }) {
-            Column {
-                if (index == 0) HorizontalDivider(
-                    Modifier.padding(horizontal = RowPad, vertical = 8.dp),
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f),
-                )
-                if (expanded) RemoteHeading(host.displayName, section, actions)
-                else Segment(index, remotes.size) {
-                    Column(Modifier.fillMaxWidth().segment()) {
-                        RemoteLink(host.displayName, section, actions, Modifier.fillMaxWidth(), section.unopened?.size)
-                        if (section.status == RemoteStatus.TARGET_CHANGED) RemoteStatusLine(section.status)
+@Composable
+internal fun RemoteLines(lines: List<HostLine>, named: Boolean, front: String?, frozen: HostLine?, actions: RemoteActions) {
+    for ((index, line) in lines.withIndex()) key(line.host) {
+        val source = line.source
+        val active = source?.takeIf { it.ready }
+        val expanded = line.host == front
+        val label = stringResource(R.string.remote_others)
+        SegmentSlot(first = named && index == 0, last = index == lines.lastIndex) {
+            Row(Modifier.fillMaxWidth().segment(), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.weight(1f).clickable(enabled = active != null && actions.opener.opening == null) {
+                    active?.let { actions.onList(it.id) }
+                }.heightIn(min = 48.dp).padding(start = if (named || largeText()) RowPad else 48.dp, end = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (named) "${line.label} · $label" else label,
+                        Modifier.weight(1f).padding(end = 4.dp), style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    when (line.state) {
+                        ListingState.KNOWN -> Text(line.others.size.toString(), style = MaterialTheme.typography.bodyMedium)
+                        ListingState.CONNECTING, ListingState.CHECKING -> CircularProgressIndicator(
+                            Modifier.size(16.dp).semantics { stateDescription = label }, strokeWidth = 2.dp)
+                        else -> Text(stringResource(when (line.state) {
+                            ListingState.OFFLINE -> R.string.remote_offline
+                            ListingState.NOT_INSTALLED -> R.string.remote_not_installed
+                            else -> R.string.remote_check_failed
+                        }), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Icon(MokeIcons.KeyboardArrowRight, contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(RowIcon))
+                }
+                if (expanded) {
+                    val create = stringResource(R.string.tmux_new)
+                    val enabled = active?.state?.let(::canCreateTmuxFromEndNotice) == true && actions.opener.opening == null
+                    androidx.compose.material3.TextButton(onClick = { active?.let { actions.add(it.id) } }, enabled = enabled,
+                        modifier = Modifier.semantics { contentDescription = create }) {
+                        Icon(MokeIcons.Add, contentDescription = null, modifier = Modifier.size(RowIcon))
+                        if (!largeText()) Text(stringResource(R.string.action_create), Modifier.clearAndSetSemantics {}, maxLines = 1)
                     }
                 }
             }
         }
-        if (expanded) {
-            item(key = prefix + "status", span = { GridItemSpan(maxLineSpan) }) {
-                val retrying = actions.retrying != null && actions.retrying == section.source
-                RemoteStatusLine(
-                    section.status,
-                    retry = section.source?.takeIf { section.canRetry || retrying }?.let { id -> { actions.retry(id) } },
-                    retrying = retrying,
-                )
-            }
-            items(remote.unopened.size, key = { prefix + remote.unopened[it].key }, span = { GridItemSpan(maxLineSpan) }) { i ->
-                Segment(i, remote.unopened.size) {
-                    RemoteOne(checkNotNull(remote.source), remote.unopened[i], actions.opener)
-                }
+        if (expanded && frozen != null && frozen.host == line.host) {
+            frozen.targets.forEachIndexed { i, target ->
+                val now = line.targets.indexOfFirst { it.sameInstance(target) }
+                val row = line.others.getOrNull(now) ?: frozen.others[i]
+                RemoteOne(active?.takeIf { now >= 0 && line.state == ListingState.KNOWN }, row, target, actions.opener)
             }
         }
     }
 }
 
 @Composable
-private fun RemoteHeading(host: String, section: RemoteSection, actions: RemoteActions) {
-    val create = stringResource(R.string.tmux_new)
-    val label = stringResource(R.string.action_create)
-    val pattern = stringResource(R.string.tmux_others_on)
-    val measurer = rememberTextMeasurer()
-    val titleStyle = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
-    val buttonStyle = MaterialTheme.typography.labelLarge
-    val enabled = section.canCreate && actions.opener.opening == null
-    val add: () -> Unit = { section.source?.let(actions.add) }
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        // Allow for the button padding and icon, and the link's inset and chevron.
-        val available = with(LocalDensity.current) {
-            val buttonWidth = measurer.measure(label, buttonStyle, maxLines = 1).size.width + (32.dp + RowIcon + 4.dp).roundToPx()
-            constraints.maxWidth - buttonWidth - (RowPad + RowIcon + 4.dp).roundToPx()
-        }
-        val compact = available <= 0 || measurer.measure(
-            pattern.replace("%1\$s", shortenedHost(host, 2)), titleStyle, maxLines = 2, constraints = Constraints(maxWidth = available),
-        ).hasVisualOverflow
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            RemoteLink(host, section, actions, Modifier.weight(1f).semantics { heading() })
-            val button = Modifier.semantics { contentDescription = create }
-            if (compact) IconButton(onClick = add, enabled = enabled, modifier = button) {
-                Icon(MokeIcons.Add, contentDescription = null, modifier = Modifier.size(RowIcon))
-            } else MokeButton(onClick = add, enabled = enabled, tonal = true, modifier = button) {
-                Icon(MokeIcons.Add, contentDescription = null, modifier = Modifier.size(RowIcon))
-                Text(label, Modifier.padding(start = 4.dp).clearAndSetSemantics {}, style = buttonStyle, maxLines = 1)
-            }
-        }
-    }
-}
-
-@Composable
-private fun RemoteLink(host: String, section: RemoteSection, actions: RemoteActions, modifier: Modifier, count: Int? = null) {
-    val title = stringResource(R.string.tmux_others_on, host)
-    val inset = if (largeText()) 0.dp else RowPad
-    Row(
-        modifier.clickable(enabled = section.source != null && actions.opener.opening == null) { section.source?.let(actions.onList) }
-            .heightIn(min = 48.dp).padding(start = inset),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        BoxWithConstraints(Modifier.weight(1f, fill = count != null)) {
-            val style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
-            val measurer = rememberTextMeasurer()
-            val pattern = stringResource(R.string.tmux_others_on)
-            val width = constraints.maxWidth
-            val label = remember(host, pattern, style, measurer, width) {
-                fitRemoteTitle(host, pattern) { candidate ->
-                    !measurer.measure(candidate, style, maxLines = 2, constraints = Constraints(maxWidth = width)).hasVisualOverflow
-                }
-            }
-            Text(label, Modifier.clearAndSetSemantics { contentDescription = title }, style = style)
-        }
-        if (count != null) Text(count.toString(), Modifier.padding(start = 8.dp), style = MaterialTheme.typography.bodyMedium)
-        Icon(MokeIcons.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(RowIcon))
-    }
-}
-
-private fun shortenedHost(host: String, keep: Int): String {
-    if (host.codePointCount(0, host.length) <= keep + 1) return host
-    val left = host.offsetByCodePoints(0, (keep + 1) / 2)
-    val right = host.offsetByCodePoints(host.length, -(keep / 2))
-    return host.take(left) + "…" + host.substring(right)
-}
-
-/** Keep the translated sentence intact, shortening only the host, on code point boundaries. */
-internal fun fitRemoteTitle(host: String, pattern: String, fits: (String) -> Boolean): String {
-    fun title(name: String) = pattern.replace("%1\$s", name)
-    val full = title(host)
-    if (fits(full)) return full
-    var high = host.codePointCount(0, host.length)
-    if (high <= 3) return full
-    var low = 2
-    fun shorter(n: Int) = title(shortenedHost(host, n))
-    while (low + 1 < high) {
-        val mid = (low + high) / 2
-        if (fits(shorter(mid))) low = mid else high = mid
-    }
-    return shorter(low)
-}
-
-@Composable
-private fun RemoteOne(source: RemoteViewer, session: TmuxSession, opener: RemoteOpener) {
+private fun RemoteOne(source: RemoteViewer?, session: TmuxSession, target: TmuxSessionRef, opener: RemoteOpener) {
     val working = stringResource(R.string.action_working)
-    val target = source.state.snapshot?.observation?.server?.let(session::ref)
-    val opening = target != null && opener.opening == target
-    val failed = target != null && opener.failed == target
+    val opening = opener.opening == target
+    val failed = opener.failed == target
     ListRow(
         mark = { StateDot(false) },
         title = session.name,
-        subtitle = if (failed) AnnotatedString(source.state.message ?: stringResource(R.string.tmux_action_failed), SpanStyle(MaterialTheme.colorScheme.error)) else session.doing,
+        subtitle = if (failed) AnnotatedString(source?.state?.message ?: stringResource(R.string.tmux_action_failed), SpanStyle(MaterialTheme.colorScheme.error)) else session.doing.orEmpty(),
         kept = remoteDetail(session, session.clients).takeUnless { failed },
         cut = TextOverflow.MiddleEllipsis,
-        enabled = target != null && (source.state.canManage || opening),
+        enabled = source != null && (source.state.canManage || opening),
+        faded = source == null,
         modifier = Modifier.semantics { if (opening) stateDescription = working },
-        onClick = { target?.let { opener.open(source.id, it) } },
+        onClick = { source?.let { opener.open(it.id, target) } },
     ) {
         if (opening) Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
             CircularProgressIndicator(Modifier.size(20.dp).clearAndSetSemantics {}, strokeWidth = 2.dp)

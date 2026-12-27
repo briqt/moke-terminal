@@ -41,7 +41,11 @@
     <string name="tmux_current">Aktuell</string>
     <string name="tmux_opened">Geöffnet</string>
     <string name="tmux_last_opened">Zuletzt geöffnet</string>
-    <string name="tmux_others_on">Weitere entfernte Sitzungen auf %1$s</string>
+    <string name="remote_others">Weitere entfernte Sitzungen</string>
+    <string name="remote_offline">Nicht verbunden</string>
+    <string name="remote_not_installed">Nicht installiert</string>
+    <string name="remote_check_failed">Prüfung fehlgeschlagen</string>
+    <string name="session_connecting">Verbinden…</string>
     <string name="tmux_no_others">Keine weiteren entfernten Sitzungen</string>
     <string name="tmux_offline">Getrennt. Zum Anzeigen neu verbinden</string>
     <string name="tmux_empty">Keine entfernten Sitzungen</string>

@@ -39,7 +39,11 @@
     <string name="tmux_current">Saat ini</string>
     <string name="tmux_opened">Terbuka</string>
     <string name="tmux_last_opened">Terakhir dibuka</string>
-    <string name="tmux_others_on">Sesi jarak jauh lainnya di %1$s</string>
+    <string name="remote_others">Sesi jarak jauh lainnya</string>
+    <string name="remote_offline">Terputus</string>
+    <string name="remote_not_installed">Belum diinstal</string>
+    <string name="remote_check_failed">Gagal memeriksa</string>
+    <string name="session_connecting">Menghubungkan…</string>
     <string name="tmux_no_others">Tidak ada sesi jarak jauh lain</string>
     <string name="tmux_offline">Terputus. Sambungkan ulang untuk melihat</string>
     <string name="tmux_empty">Belum ada sesi jarak jauh</string>

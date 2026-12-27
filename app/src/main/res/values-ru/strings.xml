@@ -45,7 +45,11 @@
     <string name="tmux_current">Текущая</string>
     <string name="tmux_opened">Открыта</string>
     <string name="tmux_last_opened">Последняя</string>
-    <string name="tmux_others_on">Другие удалённые сессии на %1$s</string>
+    <string name="remote_others">Другие удалённые сессии</string>
+    <string name="remote_offline">Нет связи</string>
+    <string name="remote_not_installed">Не установлено</string>
+    <string name="remote_check_failed">Ошибка проверки</string>
+    <string name="session_connecting">Подключение…</string>
     <string name="tmux_no_others">Других удалённых сессий нет</string>
     <string name="tmux_offline">Нет связи. Подключитесь снова</string>
     <string name="tmux_empty">Нет удалённых сессий</string>

@@ -43,7 +43,11 @@
     <string name="tmux_current">Actual</string>
     <string name="tmux_opened">Abierta</string>
     <string name="tmux_last_opened">Última abierta</string>
-    <string name="tmux_others_on">Otras sesiones remotas en %1$s</string>
+    <string name="remote_others">Otras sesiones remotas</string>
+    <string name="remote_offline">Sin conexión</string>
+    <string name="remote_not_installed">Sin instalar</string>
+    <string name="remote_check_failed">Error al comprobar</string>
+    <string name="session_connecting">Conectando…</string>
     <string name="tmux_no_others">No hay otras sesiones remotas</string>
     <string name="tmux_offline">Sin conexión. Vuelve a conectarte para verlas</string>
     <string name="tmux_empty">Sin sesiones remotas</string>

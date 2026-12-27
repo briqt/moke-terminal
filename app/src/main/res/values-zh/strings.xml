@@ -46,7 +46,11 @@
     <string name="tmux_current">当前</string>
     <string name="tmux_opened">已打开</string>
     <string name="tmux_last_opened">上次打开</string>
-    <string name="tmux_others_on">%1$s 上的其他远端会话</string>
+    <string name="remote_others">其他远端会话</string>
+    <string name="remote_offline">未连接</string>
+    <string name="remote_not_installed">未安装</string>
+    <string name="remote_check_failed">无法检查</string>
+    <string name="session_connecting">连接中…</string>
     <string name="tmux_no_others">没有其他远端会话</string>
     <string name="tmux_offline">未连接，重新连接后可查看</string>
     <string name="tmux_empty">暂无远端会话</string>

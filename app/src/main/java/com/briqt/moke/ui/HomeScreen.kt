@@ -80,7 +80,6 @@ import com.briqt.moke.Language
 import com.briqt.moke.LocaleManager
 import com.briqt.moke.MokeApplication
 import com.briqt.moke.R
-import com.briqt.moke.core.uniffi.RemoteStatus
 import com.briqt.moke.core.uniffi.projectHosts
 import com.briqt.moke.data.GroupBy
 import com.briqt.moke.data.HostSummary
@@ -131,7 +130,7 @@ internal fun HomeScreen(
     sessionSortBy: SortBy,
     onSessionGroupBy: (GroupBy) -> Unit,
     onSessionSortBy: (SortBy) -> Unit,
-    sessionGroupOrder: List<String>,
+    sessionGroupOrder: Map<GroupBy, List<String>>,
     sessionCollapsedGroups: Set<String>,
     onReorderSessionGroups: (List<String>) -> Unit,
     onToggleSessionGroupCollapse: (String) -> Unit,
@@ -190,8 +189,8 @@ internal fun HomeScreen(
         }
     }
 
-    // 已结束会话数：驱动会话页顶栏的「清理已结束」图标（按会话 id 收集，列表增减不打乱状态槽位）。
-    val endedCount = sessions.map { s -> key(s.id) { s.alive.collectAsState().value } }.count { !it }
+    // 已结束会话数：驱动会话页顶栏的「清理已结束」图标（按连接实例收集，原位重连后立即切换）。
+    val endedCount = sessions.map { s -> key(s) { s.alive.collectAsState().value } }.count { !it }
     var confirmClearEnded by remember { mutableStateOf(false) }
 
     val ground = if (panes) MaterialTheme.extra.ground else MaterialTheme.colorScheme.background
@@ -229,7 +228,7 @@ internal fun HomeScreen(
                                 )
                             }
                         }
-                        if (sessions.size > 1) SessionListMenu(
+                        if (sessions.isNotEmpty()) SessionListMenu(
                             groupBy = sessionGroupBy,
                             onGroupBy = onSessionGroupBy,
                             sortBy = sessionSortBy,
@@ -434,7 +433,7 @@ private fun ConnectionsContent(
     beside: Screen?,
 ) {
     // Its dot says that something is open there.
-    val online = sessions.filter { key(it.id) { it.alive.collectAsState().value } }.map { it.host.id }.toSet()
+    val online = sessions.filter { key(it) { it.alive.collectAsState().value } }.map { it.host.id }.toSet()
     val marked = (beside as? Screen.Edit)?.hostId ?: beside?.sessionId?.let { id -> sessions.firstOrNull { it.id == id }?.host?.id }
     // 主机卡片上的路由徽标：选了网络显示网络名；本地就能知道的问题（引用已删除、tailnet 从没登录）用错误色。
     val availableNetworks = (networkState as? ListState.Ready)?.items ?: networks
@@ -780,7 +779,7 @@ fun ProtocolBadge(protocol: String) {
 
 /** The sessions, over the terminal of one of them. */
 @Composable
-internal fun ColumnScope.SessionSwitcher(app: AppPages, held: MutableState<Boolean>, onDismiss: () -> Unit) {
+internal fun ColumnScope.SessionSwitcher(app: AppPages, held: MutableState<Boolean>, switcher: Switcher, onDismiss: () -> Unit) {
     val vm = app.vm
     val nav = app.nav
     val context = LocalContext.current
@@ -788,25 +787,22 @@ internal fun ColumnScope.SessionSwitcher(app: AppPages, held: MutableState<Boole
     val groupBy by vm.sessionGroupBy.collectAsState()
     val sortBy by vm.sessionSortBy.collectAsState()
     val groupOrder by vm.sessionGroupOrder.collectAsState()
-    val collapsed by vm.sessionCollapsedGroups.collectAsState()
+    val collapsed = switcher.collapsed
     val confirmClose by vm.confirmCloseSession.collectAsState()
     val remoteCloseAction by vm.remoteCloseAction.collectAsState()
     val close = rememberSessionCloser(sessions, confirmClose, remoteCloseAction, { vm.closeSession(it) },
         { id, selection, onlyIfAlone -> vm.sessions.get(id)?.let { vm.tmuxEndCurrent(it, selection, onlyIfAlone) } ?: false }, { id -> vm.sessions.get(id)?.let { vm.refreshTmux(it) } })
     val here = nav.screen.sessionId
-    val remotes = rememberRemotes(sessions, here)
     SheetTitle(stringResource(R.string.nav_sessions)) {
         TextButton(onClick = { onDismiss(); nav.change { select(HomeTab.Connections, nav.room).go(Screen.Home) } }) {
             Icon(MokeIcons.Dns, contentDescription = null, Modifier.size(20.dp))
             Text(stringResource(R.string.nav_connections), Modifier.padding(start = 6.dp))
         }
     }
-    // Only a first read needs space reserved. Keep that decision for this visit.
-    val reserve = remember(here) { remotes.singleOrNull()?.section?.status == RemoteStatus.CHECKING }
-    Box(Modifier.fillMaxWidth().weight(1f, fill = reserve)) {
+    Box(Modifier.fillMaxWidth().weight(1f, fill = false)) {
         SessionsContent(
             PaddingValues(), sessions, groupBy, sortBy, { vm.setSessionSortBy(it) }, groupOrder, collapsed,
-            { vm.toggleSessionGroupCollapsed(it) }, { vm.setSessionGroupOrder(it) },
+            { switcher.collapsed = if (it in collapsed) collapsed - it else collapsed + it }, { vm.setSessionGroupOrder(it) },
             onOpen = { id -> onDismiss(); if (id != here) nav.change { show(id) } },
             onOpenFiles = { ts -> onDismiss(); nav.change { (if (ts.id == here) this else show(ts.id)).open(SidePanel.FILES, nav.room) } },
             onClose = close,
@@ -814,7 +810,7 @@ internal fun ColumnScope.SessionSwitcher(app: AppPages, held: MutableState<Boole
             onReorder = { vm.reorderSessions(it) },
             marked = here,
             remote = rememberRemoteActions(app, sessions, held, onDismiss),
-            remotes = remotes,
+            switcher = switcher,
             whole = false,
         )
     }
@@ -827,7 +823,7 @@ private fun SessionsContent(
     groupBy: GroupBy,
     sortBy: SortBy,
     onSortBy: (SortBy) -> Unit,
-    groupOrder: List<String>,
+    groupOrder: Map<GroupBy, List<String>>,
     collapsed: Set<String>,
     onToggleCollapse: (String) -> Unit,
     onReorderGroups: (List<String>) -> Unit,
@@ -838,7 +834,7 @@ private fun SessionsContent(
     onReorder: (List<String>) -> Unit,
     marked: String?,
     remote: RemoteActions,
-    remotes: List<RemoteSessions> = rememberRemotes(sessions, marked),
+    switcher: Switcher? = null,
     /** Fills the page, instead of being as high as its rows. */
     whole: Boolean = true,
 ) {
@@ -852,8 +848,6 @@ private fun SessionsContent(
         return
     }
     val context = LocalContext.current
-    // Sample activity on each composition. A session object can outlive many activity updates.
-    val rows = sessions.map { ts -> ts.listRow(key(ts.id) { ts.directory.collectAsState().value }) }
     var editingTitleId by remember { mutableStateOf<String?>(null) }
     // 长按会话后原地松手弹出的菜单（与行尾 ⋮ 同一个）：长按由重排列表判定，所以状态放在这层。
     var menuFor by remember { mutableStateOf<String?>(null) }
@@ -861,15 +855,17 @@ private fun SessionsContent(
     var pendingManual by remember { mutableStateOf(false) }
     LaunchedEffect(sortBy) { pendingManual = false }
     val effectiveSort = if (pendingManual) SortBy.MANUAL else sortBy
-    val projection = remember(rows, groupBy, effectiveSort, groupOrder) {
-        sessionProjection(rows, groupBy, effectiveSort, groupOrder)
-    }
-    RefreshRemotes(remotes, marked, remote)
-    val groups = projection.sessionGroups(sessions, groupBy)
+    val (projection, remotes) = sessionLayout(sessions, groupBy, effectiveSort, groupOrder)
+    RefreshRemotes(remotes, remote)
+    val groups = projection.groups(sessions)
     val ungroupedLabel = stringResource(R.string.ungrouped)
-    val headersById = remember(groups, projection.grouped, ungroupedLabel) {
-        groups.headerLabels(projection.grouped, ungroupedLabel) { it.id }
+    val front = sessions.firstOrNull { it.id == marked }?.host?.id.takeIf { switcher != null }
+    if (switcher != null && !switcher.initialized) {
+        switcher.frozen = remotes.find { it.host == front }
+        switcher.initialized = true
     }
+    val footers = remotes.groupBy { it.section }
+    val named = groupBy != GroupBy.HOST
     val switchedToManual = stringResource(R.string.sessions_sorted_manually)
 
     // 任何排序下手势都一致：长按后拖动 = 换位。非手动排序时换位即切到「手动」，并以当前所见顺序为准保存。
@@ -898,7 +894,13 @@ private fun SessionsContent(
         contentPadding = PaddingValues(start = RowSide, end = RowSide, top = 4.dp, bottom = 12.dp + listEnd(padding)),
         onItemHold = { menuFor = it.id },
         startAt = marked.takeIf { !whole },
-        afterGroups = { remoteRows(remotes, sessions, expanded = marked != null, remote) },
+        footers = footers.keys.filterNotNull().toSet(),
+        footer = { group -> Column { RemoteLines(footers[group].orEmpty(), named, front, switcher?.frozen, remote) } },
+        afterGroups = {
+            footers[null]?.let { end -> item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
+                Column(Modifier.padding(top = 8.dp)) { RemoteLines(end, true, front, switcher?.frozen, remote) }
+            } }
+        },
         header = if (projection.grouped) { group, dragging, handle ->
             val isCollapsed = group.key in collapsed
             GroupHeaderRow(
@@ -913,7 +915,7 @@ private fun SessionsContent(
         } else null,
     ) { ts, dragging, handle ->
         SessionCard(
-            ts, header = headersById[ts.id], onOpen = { onOpen(ts.id) }, onOpenFiles = { onOpenFiles(ts) }, onClose = { onClose(ts.id) },
+            ts, groupBy = groupBy, onOpen = { onOpen(ts.id) }, onOpenFiles = { onOpenFiles(ts) }, onClose = { onClose(ts.id) },
             onDuplicate = { onDuplicate(ts.id) }, onTitle = { editingTitleId = ts.id },
             menuOpen = menuFor == ts.id, onMenu = { menuFor = if (it) ts.id else null },
             dragHandle = handle, dragging = dragging, current = ts.id == marked,
@@ -941,8 +943,7 @@ private fun SessionsContent(
 @Composable
 private fun SessionCard(
     ts: TermSession,
-    /** What is written above its group, if anything. */
-    header: String?,
+    groupBy: GroupBy,
     onOpen: () -> Unit,
     onOpenFiles: () -> Unit,
     onClose: () -> Unit,
@@ -954,24 +955,27 @@ private fun SessionCard(
     dragging: Boolean = false,
     current: Boolean = false,
 ) {
-    val title by remember(ts) { ts.displayTitle.paced() }.collectAsState(remember(ts) { ts.displayTitle.value })
+    val display by remember(ts) { ts.displayTitle.paced() }.collectAsState(remember(ts) { ts.displayTitle.value })
     val alive by ts.alive.collectAsState()
     val connectFailed by ts.connectFailed.collectAsState()
     val disconnected by ts.disconnected.collectAsState()
     val directory by ts.directory.collectAsState()
     val status = sessionStatus(ts)
     val protocol = if (ts.host.isTelnet) "Telnet" else if (ts.usesMosh) "mosh" else null
-    val line = remember(ts, title, header, directory, status) {
-        sessionLine(ts.host.displayName, title, header, directory, status.text, protocol)
-    }
+    val undecided = ts.destination.collectAsState().value == com.briqt.moke.core.uniffi.Destination.Undecided
+    val title = if (undecided) stringResource(R.string.tmux_select_session) else display
+    val ready by ts.dataReady.collectAsState()
+    val message = if (alive && !ready) stringResource(R.string.session_connecting) else status.text
+    val line = sessionLine(ts.group.name, title, groupBy, directory.takeUnless { undecided }, message, protocol)
     val failed = SpanStyle(MaterialTheme.colorScheme.error)
     // 行尾与主机行一致用 ⋮：点按与长按打开同一份菜单（锚定行尾），破坏性的「关闭会话」放在分隔线后。
     val moreOf = stringResource(R.string.action_more_of, title)
     ListRow(
-        mark = { StateDot(alive, broken = connectFailed || disconnected) },
+        mark = { StateDot(alive && ready, broken = connectFailed || disconnected) },
         current = current,
         title = title,
-        subtitle = if (line != null && status.mark == SessionMark.FAILED) AnnotatedString(line, failed) else line,
+        modifier = Modifier.heightIn(min = RowTwoLines),
+        subtitle = line.takeIf { it.isNotBlank() }?.let { if (status.mark == SessionMark.FAILED) AnnotatedString(it, failed) else it },
         strong = true,
         faded = !alive,
         onClick = onOpen,

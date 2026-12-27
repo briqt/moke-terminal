@@ -820,12 +820,19 @@ fun TerminalScreen(
                     othersWant = othersWant,
                     onOpenPanel = openPanel,
                     remoteItem = { close ->
-                        rememberRemotes(sessions, ts.id).singleOrNull()?.let { remote ->
+                        if (!ts.host.isTelnet && (ts.group.remote || tmuxShown.value.currentBinding != null)) {
+                            val source = if (alive && dataReady) ts else {
+                                val peer = remoteViewers(sessions).firstOrNull {
+                                    it.host == ts.host.id && it.scope.targetStamp == ts.scopeKey.targetStamp &&
+                                        it.scope.networkEpoch == ts.scopeKey.networkEpoch && it.alive && it.ready && !it.state.targetChanged
+                                }
+                                sessions.firstOrNull { it.scopeKey == peer?.scope }
+                            }
                             MenuItem(
                                 text = { Text(stringResource(R.string.tmux_open)) },
                                 leadingIcon = { Icon(MokeIcons.Dashboard, contentDescription = null, modifier = Modifier.size(20.dp)) },
-                                enabled = remote.source != null,
-                                onClick = { close(); sessions.firstOrNull { it.id == remote.source?.id }?.let(onOpenRemote) },
+                                enabled = source != null,
+                                onClick = { close(); source?.let(onOpenRemote) },
                             )
                         }
                     },

@@ -145,7 +145,7 @@ class RemoteListTest {
 
     private inner class Page(activity: ComponentActivity, vm: MokeViewModel) : ShownApplication(activity, vm) {
         fun text(id: Int, vararg args: Any) = app.localized(id, *args)
-        val heading get() = text(R.string.tmux_others_on, host.label)
+        val heading get() = text(R.string.remote_others)
         fun count(n: Int) = n.toString() in row(heading)
         /** The server let it in, and it is in [name] from the start. */
         suspend fun connect(ts: TermSession, name: String?) {
@@ -262,6 +262,15 @@ class RemoteListTest {
         tap("agent")
         until { sessions == listOf(active) }
         inFront(active)
+    }
+
+    @Test(timeout = 90_000)
+    fun oneSessionCanChangeItsGrouping() = onPage {
+        open(host, null)
+        toSessions()
+        see(heading)
+        tap(text(R.string.action_more))
+        see(text(R.string.group_host))
     }
 
     // What stays as it was.
@@ -454,7 +463,7 @@ class RemoteListTest {
             toSession(without)
             switcher()
             see(text(R.string.nav_connections))
-            assertFalse(shows(heading))
+            assertTrue(shows(heading))
             assertFalse(shows(text(R.string.tmux_new)))
             tap(without.displayTitle.value)
         }
@@ -462,7 +471,7 @@ class RemoteListTest {
         switcher()
         see(text(R.string.tmux_new))
         app.settingsStore.setSessionGroupBy(GroupBy.PROJECT)
-        until { vm.sessionGroupBy.value == GroupBy.PROJECT && shows(heading) && shows("build") }
+        until { vm.sessionGroupBy.value == GroupBy.PROJECT && shows("web · $heading") && shows("build") }
         assertTrue(open(text(R.string.tmux_new)))
         meanwhile { app.kernelStores.removeHost(telnet.id) }
     }
@@ -476,14 +485,14 @@ class RemoteListTest {
         until { shows("docs") }
         ServerWithSessions.names += "logs"
         look(ts)
-        until { shows("logs") && shows("docs") }
+        assertFalse(shows("logs"))
         tap(heading)
         until { shows(text(R.string.tmux_title, "web")) }
         until { row("api") == listOf("api", text(R.string.tmux_current)) }
         assertEquals(listOf("docs"), row("docs"))
         // Back is where it was opened from, and the row in front leads to the terminal.
         tap(text(R.string.action_back))
-        until { shows(heading) && shows("logs") }
+        until { shows(heading) && !shows("logs") }
         tap(heading)
         tap("api")
         until { !shows("docs") }
@@ -549,16 +558,15 @@ class RemoteListTest {
     }
 
     @Test(timeout = 90_000)
-    fun theRowGoesWithTheLastConnectionToTheHost() = onPage {
+    fun aDisconnectedRowStillOwnsItsRemoteSession() = onPage {
         val api = open(host, "api")
         val agent = open(host, "agent")
         toSessions()
         until { count(1) }
         lose(api)
-        // What it was in goes on without it.
-        until { count(2) }
+        until { count(1) }
         lose(agent)
-        until { !shows(heading) }
+        until { shows(heading) && shows(text(R.string.remote_offline)) }
     }
 
     @Test(timeout = 90_000)
@@ -574,7 +582,7 @@ class RemoteListTest {
 
         switcher()
         see(text(R.string.nav_connections))
-        assertFalse(shows(heading))
+        see(heading)
         tap(api.displayTitle.value)
         inFront(api)
         tap(text(R.string.action_more))
@@ -607,7 +615,7 @@ class RemoteListTest {
         until { shows(text(R.string.files_title)) && shows(text(R.string.panel_forwards)) }
         assertFalse(shows("tmux"))
         // The list of sessions beside the terminal leads there as well.
-        assertTrue(shows(heading) && shows("build") && open(text(R.string.tmux_new)))
+        assertTrue(shows(heading) && !shows("build") && !shows(text(R.string.tmux_new)))
         tap(text(R.string.action_more))
         tap(text(R.string.tmux_open))
         until { shows(text(R.string.tmux_title, "web")) }
@@ -628,42 +636,25 @@ class RemoteListTest {
     }
 
     @Test(timeout = 90_000)
-    fun aCollapsedHostKeepsItsRemoteSection() = onPage {
+    fun aCollapsedHostTakesItsRemoteSectionWithIt() = onPage {
         val api = open(host, "api")
         open(host, "agent")
         toSession(api)
         switcher()
         see("build")
         tap(host.label)
-        until { !shows("agent") && shows("build") && shows(heading) }
-        assertTrue(open(text(R.string.tmux_new)))
+        until { !shows("build") && !shows(heading) }
+        assertFalse(shows(text(R.string.tmux_new)))
     }
 
     @Test(timeout = 90_000)
-    fun retryKeepsItsPlaceAndShowsProgressOverCachedRows() = onPage {
+    fun failedReadDisablesTheFrozenItems() = onPage {
         val ts = open(host, null)
         toSession(ts)
         ServerWithSessions.failReads = true
         switcher()
-        val retry = text(R.string.tmux_retry)
-        val checking = text(R.string.tmux_checking)
-        until { open(retry) && shows("build") }
-        var frames = 0
-        until { ++frames > 60 }
-        val before = top(retry)
-        val gate = CompletableDeferred<Unit>().also { ServerWithSessions.looking = it }
-        try {
-            ServerWithSessions.failReads = false
-            tap(retry)
-            until { ts.tmuxState.value.refreshing && shows(checking) }
-            assertFalse(open(retry))
-            assertTrue(shows("build"))
-            assertEquals(before, top(retry), 0f)
-            gate.complete(Unit)
-            until { !shows(checking) && !shows(retry) && open("build") }
-        } finally {
-            gate.complete(Unit)
-        }
+        until { shows(text(R.string.remote_check_failed)) && shows("build") }
+        assertFalse(open("build"))
     }
 
     @Test(timeout = 90_000)
@@ -679,10 +670,10 @@ class RemoteListTest {
         val short = top(create)
         ServerWithSessions.names += listOf("build", "logs", "docs")
         look(ts)
-        see("docs")
+        assertFalse(shows("docs"))
         frames = 0
         until { ++frames > 60 }
-        assertTrue("the short list should take less space", short > top(create))
+        assertEquals(short, top(create), 0f)
     }
 
     @Test(timeout = 90_000)
@@ -697,13 +688,14 @@ class RemoteListTest {
             ts.dataReady.value = true
             switcher()
             val create = text(R.string.tmux_new)
-            see(text(R.string.tmux_checking))
+            see(heading)
             var frames = 0
             until { ++frames > 60 }
             assertFalse(open(create))
             val before = top(create)
             gate.complete(Unit)
-            until { shows("build") && open(create) }
+            until { count(3) && open(create) }
+            assertFalse(shows("build"))
             frames = 0
             until { ++frames > 60 }
             assertEquals(before, top(create), 0f)

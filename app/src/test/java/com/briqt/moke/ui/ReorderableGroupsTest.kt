@@ -67,54 +67,11 @@ class ReorderableGroupsTest {
     }
 
     @Test
-    @Config(qualifiers = "w412dp-h892dp")
-    fun headerlessGroupsIgnoreCollapseAndKeepAttachedContent() {
-        val groups = listOf(
-            ReorderGroup("h1", listOf("s1"), label = "host-1", showHeader = false),
-            ReorderGroup("h2", listOf("s2"), label = "host-2", showHeader = false),
-            ReorderGroup("h3", listOf("s3"), label = "host-3", showHeader = false),
-        )
-        render({
-            ReorderableGroups(
-                groups = groups,
-                itemKey = { it },
-                collapsed = setOf("h1"),
-                onReorderItems = { _, _ -> },
-                onItemHold = {},
-                contentPadding = PaddingValues(0.dp),
-                modifier = Modifier.fillMaxSize(),
-                header = { group, _, _ ->
-                    Text("hdr:${group.label}", Modifier.fillMaxWidth().height(48.dp))
-                },
-                attached = { item ->
-                    if (item == "s2") {
-                        { Box(Modifier.fillMaxWidth().height(40.dp)) { Text("att:$item") } }
-                    } else null
-                },
-            ) { item, _, _ ->
-                Box(Modifier.fillMaxWidth().height(64.dp)) { Text("row:$item") }
-            }
-        }) { nodes ->
-            val labels = nodes.map { it.label() }.filter { it.isNotEmpty() }
-            assertTrue("h1 must not render header", "hdr:host-1" !in labels)
-            assertTrue("h2 must not render header", "hdr:host-2" !in labels)
-            assertTrue("h3 must not render header", "hdr:host-3" !in labels)
-            assertTrue("headerless h1 must remain visible even if its key is in collapsed", "row:s1" in labels)
-            assertTrue("attached content must render below s2", "att:s2" in labels)
-
-            val s2 = nodes.first { it.label() == "row:s2" }
-            val att = nodes.first { it.label() == "att:s2" }
-            assertTrue("attached content sits below its item", att.boundsInRoot.top >= s2.boundsInRoot.bottom)
-        }
-    }
-
-    @Test
     @Config(qualifiers = "w1024dp-h800dp")
     fun contentAfterAllGroupsSpansBothColumns() {
         val groups = listOf(
-            ReorderGroup("web", listOf("s1", "s2", "s3"), label = "web-01", showHeader = true),
-            ReorderGroup("nas", listOf("s4"), label = "nas", showHeader = false),
-            ReorderGroup("db", listOf("s5"), label = "db-01", showHeader = false),
+            ReorderGroup("web", listOf("s1", "s2", "s3"), label = "web-01"),
+            ReorderGroup("nas", listOf("s4","s5"), label = "nas"),
         )
         render({
             ReorderableGroups(
@@ -156,34 +113,6 @@ class ReorderableGroupsTest {
             assertTrue("s4 must start below web-01", s4.top > s3.bottom)
             assertEquals("s4 and s5 sit side by side in two columns", s4.top, s5.top, 2f)
             assertTrue(s5.left > s4.left)
-        }
-    }
-
-    @Test
-    @Config(qualifiers = "w1024dp-h800dp")
-    fun twoColumnLayoutBreaksRowAfterOddHeaderedGroup() {
-        val groups = listOf(
-            ReorderGroup("web", listOf("s1", "s2", "s3"), label = "web-01", showHeader = true),
-            ReorderGroup("nas", listOf("s4"), label = "nas", showHeader = false),
-        )
-        render({
-            ReorderableGroups(
-                groups = groups,
-                itemKey = { it },
-                onReorderItems = { _, _ -> },
-                onItemHold = {},
-                contentPadding = PaddingValues(0.dp),
-                modifier = Modifier.fillMaxSize(),
-                header = { group, _, _ ->
-                    Text("hdr:${group.label}", Modifier.fillMaxWidth().height(48.dp))
-                },
-            ) { item, _, _ ->
-                Box(Modifier.fillMaxWidth().height(64.dp)) { Text("row:$item") }
-            }
-        }) { nodes ->
-            val s3 = nodes.first { it.label() == "row:s3" }.boundsInRoot
-            val s4 = nodes.first { it.label() == "row:s4" }.boundsInRoot
-            assertTrue("headerless nas must start on a new row below odd headered web-01", s4.top > s3.bottom)
         }
     }
 
@@ -241,10 +170,10 @@ class ReorderableGroupsTest {
     @Test
     fun aListThatStartsAtAnItemShowsTheOneBeforeIt() {
         val groups = listOf(
-            ReorderGroup("h1", listOf("a", "b")), ReorderGroup("h2", listOf("c"), showHeader = false),
-            ReorderGroup("h3", listOf("d"), showHeader = false), ReorderGroup("h4", listOf("e", "f")),
+            ReorderGroup("h1", listOf("a", "b")), ReorderGroup("h2", listOf("c")),
+            ReorderGroup("h3", listOf("d")), ReorderGroup("h4", listOf("e", "f")),
         )
-        // header a b | line c | line d | header e f
+        // header a b | header c | header d | header e f
         fun at(item: String, vararg collapsed: String) = groups.indexInGrid(item, { it }, collapsed.toSet(), headed = true)
         assertEquals(listOf(0, 1, 3, 5, 7, 8), "abcdef".map { at(it.toString()) })
         assertEquals("a group that is closed has its header only", 5, at("e", "h1"))

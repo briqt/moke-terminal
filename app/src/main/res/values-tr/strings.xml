@@ -41,7 +41,11 @@
     <string name="tmux_current">Geçerli</string>
     <string name="tmux_opened">Açık</string>
     <string name="tmux_last_opened">Son açılan</string>
-    <string name="tmux_others_on">%1$s üzerindeki diğer uzak oturumlar</string>
+    <string name="remote_others">Diğer uzak oturumlar</string>
+    <string name="remote_offline">Bağlı değil</string>
+    <string name="remote_not_installed">Yüklü değil</string>
+    <string name="remote_check_failed">Kontrol edilemedi</string>
+    <string name="session_connecting">Bağlanıyor…</string>
     <string name="tmux_no_others">Başka uzak oturum yok</string>
     <string name="tmux_offline">Bağlantı kesildi. Görmek için yeniden bağlanın</string>
     <string name="tmux_empty">Uzak oturum yok</string>
