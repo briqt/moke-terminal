@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
@@ -38,13 +39,28 @@ fun SessionTitleDialog(
     dialogTitle: String = stringResource(R.string.session_set_title),
 ) {
     var draft by remember { mutableStateOf(SessionTitleDraft(initialPrefix, initialTitle)) }
-    val focusManager = LocalFocusManager.current
+    val parent = LocalView.current
+    val keepKeyboard = remember { parent.rootWindowInsets?.isVisible(android.view.WindowInsets.Type.ime()) == true }
+    var finishInput by remember { mutableStateOf<() -> Unit>({}) }
+    val dismiss = { finishInput(); onDismiss() }
     MokeDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = dismiss,
         title = { Text(dialogTitle) },
         text = {
             val focus = remember { FocusRequester() }
-            LaunchedEffect(Unit) { focus.requestFocus() }
+            val focusManager = LocalFocusManager.current
+            val view = LocalView.current
+            // The dialog owns a separate window. Hide its keyboard before that window goes
+            // away, unless the terminal underneath was already using it.
+            LaunchedEffect(view, focusManager) {
+                finishInput = {
+                    if (!keepKeyboard) {
+                        view.windowInsetsController?.hide(android.view.WindowInsets.Type.ime())
+                        focusManager.clearFocus()
+                    }
+                }
+                focus.requestFocus()
+            }
             Column(
                 Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -77,12 +93,15 @@ fun SessionTitleDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = { onConfirm(draft.prefix, draft.title) }, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) {
+            TextButton(onClick = {
+                finishInput()
+                onConfirm(draft.prefix, draft.title)
+            }, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) {
                 Text(stringResource(R.string.action_save))
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) {
+            TextButton(onClick = dismiss, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) {
                 Text(stringResource(R.string.action_cancel))
             }
         },

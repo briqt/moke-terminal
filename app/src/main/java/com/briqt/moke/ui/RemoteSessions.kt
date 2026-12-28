@@ -3,6 +3,7 @@ package com.briqt.moke.ui
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -258,11 +259,12 @@ internal fun RemoteLines(lines: List<HostLine>, named: Boolean, front: String?, 
     for ((index, line) in lines.withIndex()) key(line.host) {
         val source = line.source
         val active = source?.takeIf { it.ready }
+        val canOpen = active != null && actions.opener.opening == null
         val expanded = line.host == front
         val label = stringResource(R.string.remote_others)
         SegmentSlot(first = line.section == null && index == 0, last = index == lines.lastIndex) {
             Row(Modifier.fillMaxWidth().segment(), verticalAlignment = Alignment.CenterVertically) {
-                Row(Modifier.weight(1f).clickable(enabled = active != null && actions.opener.opening == null) {
+                Row(Modifier.weight(1f).clickable(enabled = canOpen) {
                     active?.let { actions.onList(it.id) }
                 }.heightIn(min = 48.dp).padding(start = if (named || largeText()) RowPad else 48.dp, end = 8.dp),
                     verticalAlignment = Alignment.CenterVertically) {
@@ -277,10 +279,12 @@ internal fun RemoteLines(lines: List<HostLine>, named: Boolean, front: String?, 
                             ListingState.OFFLINE -> R.string.remote_offline
                             ListingState.NOT_INSTALLED -> R.string.remote_not_installed
                             else -> R.string.remote_check_failed
-                        }), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    Icon(MokeIcons.KeyboardArrowRight, contentDescription = null,
+                    if (canOpen) Icon(MokeIcons.KeyboardArrowRight, contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(RowIcon))
+                    else Spacer(Modifier.size(RowIcon))
                 }
                 if (expanded) {
                     val create = stringResource(R.string.tmux_new)

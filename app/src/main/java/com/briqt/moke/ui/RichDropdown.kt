@@ -19,6 +19,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -113,6 +114,7 @@ fun EditableDropdownField(
     placeholder: String? = null,
 ) {
     var expanded by remember { mutableStateOf(false) }
+    var focused by remember { mutableStateOf(false) }
     // 建议项：输入为空列出全部候选；否则按输入模糊过滤（不区分大小写）。
     val q = value.trim()
     val suggestions = if (q.isEmpty()) options else options.filter { it.contains(q, ignoreCase = true) }
@@ -124,7 +126,9 @@ fun EditableDropdownField(
     ) {
         MokeTextField(
             value = value,
-            onValueChange = { onValueChange(it); expanded = true },
+            // An accessibility service can fill an unfocused field. Opening the menu here
+            // would request focus with the new selection before the new text is laid out.
+            onValueChange = { onValueChange(it); expanded = focused },
             singleLine = true,
             label = { Text(label) },
             placeholder = placeholder?.let { { Text(it) } },
@@ -134,6 +138,7 @@ fun EditableDropdownField(
             } else null,
             modifier = Modifier
                 .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryEditable)
+                .onFocusChanged { focused = it.isFocused }
                 .fillMaxWidth(),
         )
         if (suggestions.isNotEmpty()) {

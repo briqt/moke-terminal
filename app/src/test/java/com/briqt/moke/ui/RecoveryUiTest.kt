@@ -685,6 +685,22 @@ class RecoveryUiTest {
         }
     }
 
+    @Test fun settingTheGroupWithoutFocusDoesNotStealFocus() {
+        val saved = Host(group = "lab").summary()
+        steps({
+            HostEditScreen(initial = null, allHosts = listOf(saved), onSave = { error("Unexpected save") }, onCancel = {})
+        }) { rendered ->
+            fun group() = rendered().fields().single { field ->
+                nodes(field).any { it.text() == app.getString(R.string.field_group) }
+            }
+            assertFalse(group().config[SemanticsProperties.Focused])
+            group().type("lab")
+            val filled = group()
+            assertEquals("lab", filled.config[SemanticsProperties.EditableText].text)
+            assertFalse(filled.config[SemanticsProperties.Focused])
+        }
+    }
+
     /** A saved fingerprint outlives its network, whose ID means nothing to the user. */
     @Test fun aFingerprintOfADeletedNetworkIsNamedByItsAddress() {
         val host = Host(host = "server", username = "me", networkId = "gone-id")
