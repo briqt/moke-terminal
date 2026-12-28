@@ -72,7 +72,7 @@ optional fields use the defaults below. Global commands omit view.
 
 | Request | Result data and effect |
 | --- | --- |
-| `{"op":"info"}` | `{"abi":3,"remote":1,"config":1,"tmux":1}` |
+| `{"op":"info","tmuxClose":1}` | `{"abi":3,"remote":1,"config":1,"tmux":1,"tmuxCreate":1,"tmuxManage":1,"tmuxClose":1}` on x64. |
 | `{"op":"settings","language":"zh"}` | Read preferences. Optional language zh or en sets built-in shell names in this process. Send first on startup. |
 | `{"op":"set","patch":{"font":16}}` | Merge changed fields only, persist, return full preferences. |
 | `{"op":"shells","refresh":true}` | Discover and merge shells, return menu. False or omitted reads cache, scanning if empty. Keep the last menu visible while refreshing. |
@@ -371,9 +371,13 @@ The result precedes exit of a redundant picker. Do not steal focus after
 a switch. A stale selection requires another explicit choice. Restart
 retains the original destination and never creates a replacement session.
 
-### Management checks in isolated development profiles
+### Remote session management
 
-In an isolated debug profile, check `info.data.tmuxCreate`,
+Send `tmuxClose:1` with the info request before exposing SSH connections.
+A client without that handshake receives `remote:0`. Require both `remote`
+and `tmuxClose` in the response. This only negotiates the interface.
+Only saved direct password connections with multiplexing enabled are
+eligible. Check `info.data.tmuxCreate`,
 `info.data.tmuxManage` and `info.data.tmuxClose` independently. The choices
 list supplies `canCreate`, `defaultName` and a suggested `landing`.
 A manageable item has `canManage:true`. For the pane's rename shortcut,

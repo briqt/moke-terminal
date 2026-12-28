@@ -314,8 +314,7 @@ impl Hub {
                 } else {
                     catalog.state
                 };
-                let manage =
-                    state == ListingState::Known && crate::preferences::test_home().is_some();
+                let manage = state == ListingState::Known && self.remote_management;
                 let mut own_token = "";
                 let mut items = vec![];
                 if state == ListingState::Known {

@@ -137,9 +137,6 @@ impl Hub {
         let identity = job.args["token"].as_str();
         let operation = match job.op {
             Op::RemoteCreate | Op::RemoteRename => {
-                if crate::preferences::test_home().is_none() {
-                    return Err("unsupported");
-                }
                 let name = job.args["name"].as_str().ok_or("invalid")?;
                 let token = if job.op == Op::RemoteRename {
                     Some(identity.ok_or("invalid")?)

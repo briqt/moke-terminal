@@ -46,6 +46,7 @@ pub(super) struct Hub {
     serial: u64,
     high: u64,
     jobs: preferences::Jobs,
+    remote_management: bool,
     warned_access: bool,
     warned_read: bool,
     answers: mpsc::UnboundedReceiver<Reply>,
@@ -109,6 +110,7 @@ impl Hub {
             shared,
             draw,
             jobs,
+            remote_management: false,
             warned_access: false,
             warned_read: false,
             answers,
@@ -540,12 +542,18 @@ impl Hub {
         let mut data = json!({});
         match op {
             Op::Info => {
-                data = json!({"abi":ABI,"remote":1,"config":1,"tmux":1});
-                if crate::preferences::test_home().is_some() {
-                    data["tmuxCreate"] = 1.into();
-                    data["tmuxManage"] = 1.into();
-                    data["tmuxClose"] = 1.into();
+                if cfg!(target_arch = "x86_64") && job.args["tmuxClose"] == 1 {
+                    self.remote_management = true;
+                    data = json!({"abi":ABI,"remote":1,"config":1,"tmux":1,
+                        "tmuxCreate":1,"tmuxManage":1,"tmuxClose":1});
+                } else {
+                    data = json!({"abi":ABI,"remote":0});
                 }
+            }
+            Op::RemoteCreate | Op::RemoteRename | Op::RemoteCloseCheck
+                if !self.remote_management =>
+            {
+                return Err("unsupported");
             }
             Op::RemoteCreate
             | Op::RemoteRename
@@ -700,9 +708,6 @@ impl Hub {
                 return Ok(None);
             }
             Op::RemoteCloseCheck => {
-                if crate::preferences::test_home().is_none() {
-                    return Err("unsupported");
-                }
                 let i = self.index(view).ok_or("stale")?;
                 let v = &mut self.views[i];
                 if v.expires.is_some()
@@ -728,7 +733,7 @@ impl Hub {
                     return Ok(Some(json!({"undo":false})));
                 }
                 let old = &self.views[i];
-                let checked = crate::preferences::test_home().is_some()
+                let checked = self.remote_management
                     && old.opening.is_none()
                     && old.link.as_ref().is_some_and(|l| l.enabled && !l.pending());
                 if (checked || old.close_proof.is_some()) && job.args.get("closeToken").is_none() {
@@ -1034,6 +1039,54 @@ mod tests {
         assert_eq!(wait.due(start + Duration::from_millis(160)), Ok(false));
         assert_eq!(wait.due(start + Duration::from_secs(4)), Ok(true));
         assert_eq!(wait.due(start + Duration::from_secs(12)), Err("connect"));
+    }
+
+    #[test]
+    #[cfg(target_arch = "x86_64")]
+    fn remote_management_requires_the_disconnect_handshake() {
+        let kernel = Kernel::new();
+        kernel.handle().block_on(async {
+            let (draw, _frames) = watch::channel(None);
+            let shared = Shared::new(Wake(0));
+            let mut hub = Hub::new(shared, draw);
+            let command = |op, args| Job {
+                id: 1,
+                view: if op == Op::Info { 0 } else { 3 },
+                op,
+                args,
+                cancel: Default::default(),
+            };
+            let info = hub
+                .command(&kernel, command(Op::Info, json!({})))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(info, json!({"abi":ABI,"remote":0}));
+            for op in [Op::RemoteCreate, Op::RemoteRename, Op::RemoteCloseCheck] {
+                assert_eq!(
+                    hub.command(&kernel, command(op, json!({}))).await,
+                    Err("unsupported")
+                );
+            }
+            let info = hub
+                .command(&kernel, command(Op::Info, json!({"tmuxClose":1})))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                info,
+                json!({"abi":ABI,"remote":1,"config":1,"tmux":1,
+                "tmuxCreate":1,"tmuxManage":1,"tmuxClose":1})
+            );
+            for op in [Op::RemoteCreate, Op::RemoteRename, Op::RemoteCloseCheck] {
+                assert_eq!(
+                    hub.command(&kernel, command(op, json!({"sourceView":3})))
+                        .await,
+                    Err("stale")
+                );
+            }
+            hub.close(&kernel).await;
+        })
     }
 
     #[test]
