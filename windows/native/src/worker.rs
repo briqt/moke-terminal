@@ -554,6 +554,10 @@ impl View {
                 self.write(input).await?;
             }
             Message::Compose(s) => {
+                if self.shell.as_ref().is_some_and(|shell| shell.question != 0) {
+                    self.preedit.clear();
+                    return Ok(());
+                }
                 if !s.is_empty() && self.frame.as_ref().is_some_and(|f| f.first != 0) {
                     self.scroll(i32::MIN).await?;
                 }

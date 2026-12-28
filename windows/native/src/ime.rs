@@ -83,7 +83,9 @@ impl State {
         let _ = self.tx.send(msg);
     }
     fn update(&self) {
-        if !self.active.get() {
+        // A server may have requested hidden input. Keep composition only
+        // in the system text store until it commits, never in a preview.
+        if !self.active.get() || self.destination.is_some_and(|d| d.question != 0) {
             return;
         }
         let text = String::from_utf16_lossy(&self.text.borrow());
@@ -628,6 +630,49 @@ mod tests {
             Ok(())
         }
     }
+    #[test]
+    fn private_questions_commit_once_without_a_preview() {
+        use super::super::Destination;
+        let question = Destination {
+            view: 4,
+            attempt: 5,
+            question: 7,
+            allowed: true,
+        };
+        let ready = Destination {
+            question: 0,
+            ..question
+        };
+        for dest in [None, Some(ready), Some(question)] {
+            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+            let state = State::new(std::ptr::null_mut(), tx, dest);
+            state.depth.set(1);
+            let sample = String::from("文字");
+            state.text.replace(sample.encode_utf16().collect());
+            state.update();
+            let preview = rx.try_recv().ok();
+            if dest == Some(question) {
+                assert!(preview.is_none());
+            } else {
+                let msg = match preview {
+                    Some(Message::Bound(d, m)) if Some(d) == dest => *m,
+                    Some(m) if dest.is_none() => m,
+                    _ => panic!("wrong preview route"),
+                };
+                assert!(matches!(msg,Message::Compose(s) if s==sample));
+            }
+            state.depth.set(0);
+            state.flush();
+            let msg = match rx.try_recv().unwrap() {
+                Message::Bound(d, m) if Some(d) == dest => *m,
+                m if dest.is_none() => m,
+                _ => panic!("wrong commit route"),
+            };
+            assert!(matches!(msg,Message::Text(text) if text==sample));
+            assert!(state.text.borrow().is_empty() && rx.try_recv().is_err());
+        }
+    }
+
     #[test]
     fn nested_requests_wait_for_the_whole_notification() -> Result<()> {
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
