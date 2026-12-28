@@ -42,7 +42,7 @@ public sealed partial class MainWindow
     private void EditHost(SavedHost? original, bool delete = false)
     {
         if (hostWrite || !browsing || modal || host.Closing) return;
-        var page = new StackPanel { MaxWidth = 720, Padding = new Thickness(16, 16, 32, 24), Spacing = 14 };
+        var page = new StackPanel { Padding = new Thickness(16, 16, 32, 24), Spacing = 14 };
         var title = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         var back = new Button { Style = StyleFor("Tool"), Content = new FontIcon { Glyph = "\uE72B", FontSize = 14 } };
         Describe(back, Strings.Back);
