@@ -15,7 +15,7 @@ use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, MutexGuard};
 
 mod login;
 pub use login::{Login, Prompt};
@@ -177,7 +177,9 @@ impl Catalog {
         };
         Ok((bytes, view.lineage))
     }
-    async fn hosts(&self) -> Result<(Vec<Stored<RestoreHost>>, u64)> {
+    // A forced refresh can replace the physical version that a pending
+    // edit has already checked. Even read-only projections take the guard.
+    async fn hosts(&self, _guard: &MutexGuard<'_, u64>) -> Result<(Vec<Stored<RestoreHost>>, u64)> {
         let (bytes, lineage) = self.read(Block::Hosts).await?;
         Ok((
             rows(bytes.as_ref(), storage_id, invalid_id).map_err(|_| "read")?,
@@ -208,11 +210,16 @@ impl Catalog {
         }
     }
     pub async fn list(&self) -> Result<Value> {
-        let (hosts, _) = self.hosts().await?;
+        let guard = self.writes.lock().await;
+        let (hosts, _) = self.hosts(&guard).await?;
         Ok(json!({"hosts":hosts.iter().map(|h|card(&h.record)).collect::<Vec<_>>() }))
     }
     pub async fn resolve(&self, reference: &Value) -> Result<Host> {
-        let (hosts, lineage) = self.hosts().await?;
+        let guard = self.writes.lock().await;
+        self.resolve_locked(&guard, reference).await
+    }
+    async fn resolve_locked(&self, guard: &MutexGuard<'_, u64>, reference: &Value) -> Result<Host> {
+        let (hosts, lineage) = self.hosts(guard).await?;
         let h = selected(hosts, reference)?.record;
         if !form_host(&h.host) || !form_username(&h.username) || !(1..=65535).contains(&h.port) {
             return Err("invalid");
@@ -230,7 +237,7 @@ impl Catalog {
     pub async fn save(&self, args: &Value, cancel: &AtomicBool) -> Result<Value> {
         let mut next = self.writes.lock().await;
         let (id, base) = if args.get("id").is_some() {
-            let existing = selected(self.hosts().await?.0, args)?;
+            let existing = selected(self.hosts(&next).await?.0, args)?;
             (existing.record.id.clone(), Some(encoded(&existing)))
         } else {
             if args.get("revision").is_some() || args.get("source").is_some_and(|v| v != "saved") {
@@ -252,7 +259,7 @@ impl Catalog {
     }
     pub async fn delete(&self, reference: &Value, cancel: &AtomicBool) -> Result<()> {
         let mut next = self.writes.lock().await;
-        let row = selected(self.hosts().await?.0, reference)?;
+        let row = selected(self.hosts(&next).await?.0, reference)?;
         self.submit(
             &mut next,
             StoreEdit::HostDelete { id: row.record.id },
@@ -262,7 +269,7 @@ impl Catalog {
     }
     pub async fn touch(&self, reference: &Value) -> Result<()> {
         let mut next = self.writes.lock().await;
-        let host = self.resolve(reference).await?;
+        let host = self.resolve_locked(&next, reference).await?;
         let at = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_err(|_| "write")?
@@ -299,5 +306,30 @@ mod tests {
             selected(vec![row.clone()], &card(&row.record)),
             Err("unsupported")
         ));
+    }
+
+    #[test]
+    fn refreshing_the_host_snapshot_waits_for_the_commit() {
+        use std::task::{Context, Waker};
+        // An unbound store rejects reads synchronously. If a refresh ever gets
+        // through the held edit guard it therefore completes on the first poll.
+        let catalog = Catalog {
+            store: Storage::default(),
+            root: OperationId {
+                instance: 1,
+                serial: 1,
+            },
+            writes: Mutex::new(1),
+        };
+        let reference = json!({"source":"saved","id":"sample"});
+        let mut cx = Context::from_waker(Waker::noop());
+        let lock = catalog.writes.try_lock().unwrap();
+        let mut list = std::pin::pin!(catalog.list());
+        let mut resolve = std::pin::pin!(catalog.resolve(&reference));
+        assert!(list.as_mut().poll(&mut cx).is_pending());
+        assert!(resolve.as_mut().poll(&mut cx).is_pending());
+        drop(lock);
+        assert!(list.as_mut().poll(&mut cx).is_ready());
+        assert!(resolve.as_mut().poll(&mut cx).is_ready());
     }
 }

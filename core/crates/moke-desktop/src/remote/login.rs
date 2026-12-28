@@ -168,7 +168,7 @@ impl Login {
                     return Err("refused");
                 }
                 let mut next = self.catalog.writes.lock().await;
-                self.catalog.resolve(&self.host.card).await?;
+                self.catalog.resolve_locked(&next, &self.host.card).await?;
                 {
                     let mut s = self.state.lock().unwrap();
                     self.check(id, &s)?;
