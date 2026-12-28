@@ -94,7 +94,7 @@ public sealed partial class MainWindow : Window
             else SetFocus(false);
         };
         Terminal.LosingFocus += (_, _) => SetFocus(false);
-        Panel.SizeChanged += (_, _) => Resize();
+        Panel.SizeChanged += (_, _) => { Resize(); PositionPaste(); };
         Root.ActualThemeChanged += (_, _) => { CaptionColors(); UpdateBackdrop(); Resize(); };
         Root.SizeChanged += (_, e) => Layout(e.NewSize.Width);
         Root.Loaded += Start;
@@ -116,17 +116,26 @@ public sealed partial class MainWindow : Window
             menuAction = "";
             if (host.Closing || modal || offTerminal || menuEpoch != inputEpoch || !CanType) return;
             FocusTerminal();
-            // Commands target the view; focus can be restored later by WinUI.
             if (action.Length == 0 || bound != menuView || current?.Id != menuView) return;
-            if (action != "paste" || pasteTarget == null) host.Send(action, menuView);
+            if (action != "paste") host.Send(action, menuView);
             else
             {
+                // The flyout can close before the terminal regains keyboard focus.
                 long epoch = menuEpoch;
-                host.Send(action, menuView, pasteTarget, result =>
+                ulong view = menuView;
+                var target = pasteTarget;
+                void Submit()
                 {
-                    if (epoch == inputEpoch && result.Str("status") == "error" && result.Str("code") != "stale")
-                        ShowError(result.Str("code"));
-                });
+                    if (epoch != inputEpoch || view != bound || !active || !focus || !CanType ||
+                        modal || offTerminal || menu.IsOpen || host.Closing) return;
+                    host.Send(action, view, target, result =>
+                    {
+                        if (epoch == inputEpoch && result.Str("status") == "error" && result.Str("code") != "stale")
+                            ShowError(result.Str("code"));
+                    });
+                }
+                if (focus) Submit();
+                else DispatcherQueue.TryEnqueue(Submit);
             }
         };
         edge.Tick += (_, _) => { if (attached && !host.Closing) Native.moke_pointer(host.Handle, bound, drag); };
@@ -201,6 +210,7 @@ public sealed partial class MainWindow : Window
             return;
         }
         if (msg.Field("view") is not { ValueKind: JsonValueKind.Number } view || !view.TryGetUInt64(out ulong id)) return;
+        if (kind == "pasteConfirm") { PasteEvent(id, value); return; }
         var row = sessions.Find(r => r.Id == id);
         if (row == null) return;
         switch (kind)
@@ -387,6 +397,7 @@ public sealed partial class MainWindow : Window
         placement.Stop();
         undoDeadline.Stop();
         ClearLogin();
+        ClearPaste();
         keys?.Dispose();
         if (flush)
         {
@@ -410,6 +421,7 @@ public sealed partial class MainWindow : Window
 
     private void SetFocus(bool on)
     {
+        if (!on) ClearPaste();
         if (!attached || host.Closing || (on && (offTerminal || modal || !CanType))) return;
         var input = Native.GetFocus();
         if (on && input == 0 && Native.IsChild(hwnd, lastInput) != 0) input = lastInput;
@@ -437,7 +449,7 @@ public sealed partial class MainWindow : Window
     private void Character(UIElement sender, CharacterReceivedRoutedEventArgs e)
     {
         if (!focus || host.Closing || !CanType || !active || modal || offTerminal) return;
-        if (awaitingTextKey) { e.Handled = true; return; }
+        if (pendingPaste != null || awaitingTextKey) { e.Handled = true; return; }
         char c = e.Character;
         if (char.IsControl(c)) return;
         if (char.IsHighSurrogate(c)) { high = c; return; }

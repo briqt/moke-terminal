@@ -63,6 +63,7 @@ optional fields use the defaults below. Global commands omit view.
 | `{"op":"close","view":2}` | UI confirms first. Immediately hide the row, return `{"undo":true}`. The last visible session closes without undo and returns false. |
 | `{"op":"undo","view":2}` | Within 5000 ms restore in place. Rebind and focus on success. Error expired otherwise. |
 | `{"op":"copy","view":2}`, `paste`, `selectAll` | Clipboard or selection operation on this view. |
+| `{"op":"pasteDecision","view":2,"token":7,"accept":true}` | Answer the current paste prompt once. False cancels. |
 
 Pass optional `"requireUndo":true` on close when relying on the undo period.
 If this would now close the last session, the command returns status error
@@ -147,6 +148,43 @@ errors. Never retry an accepted command with the same ID.
 Status codes are OK (0), EMPTY (1), MORE (2), PASS (3), VERSION (-1),
 INVALID argument (-2), CLOSED (-3), BUSY (-4), caught PANIC (-5) and
 platform failure FAILED (-6). Non-null pointers must be valid and aligned.
+
+## Text paste
+
+Keyboard shortcuts, menu paste, direct right clicks and text commits containing
+a line break use the same terminal paste path. Keep sending ordinary keys
+through the key API. A server question accepts only its own answer, without
+a preview. Require a focused, visible, ready terminal for all other pastes.
+
+The host checks the clipboard sequence when opening the clipboard, reads it
+once and prepares one batch. CRLF and LF become CR. Other control characters
+except tab are removed. When the terminal requests bracketed paste the host
+sends the batch directly with one pair of delimiters. Otherwise any CR,
+including a single final return, needs an explicit decision.
+
+~~~json
+{"event":"pasteConfirm","view":2,"value":{"token":7,"attempt":0,"lines":4,"first":["one","","three"],"top":64}}
+{"event":"pasteConfirm","view":2,"value":{"token":7,"closed":true}}
+~~~
+
+Show the first event only in the original view and attempt (zero for a local
+session). Keep focus there. The top offset in logical pixels is a suggestion
+below the cursor. The preview contains up to three plain text lines, each
+limited to 160 scalars plus an ellipsis. Directional controls and Unicode
+line separators appear as replacement characters. Empty lines count. A
+trailing return terminates the last line without adding another. Never log,
+store or send the preview back.
+
+Send pasteDecision for the displayed token on Enter or Paste, with accept
+false on Escape or Cancel. Unrelated, late and duplicate replies cannot
+authorize a batch. A decision acknowledges only the answer. A menu paste
+keeps its own command ID until completion, cancellation or failure.
+The closed event retires the matching prompt and replaces any unread prompt
+for this view. Clear the preview immediately on blur or detach.
+
+Losing focus, hiding or rebinding the surface, changing connection, changing
+input modes or closing the view invalidates pending input. Ctrl+C interrupts
+a long paste. Bytes already handed to the connection cannot be recalled.
 
 ## Saved SSH hosts
 

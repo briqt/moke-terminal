@@ -7,6 +7,15 @@
 
 #[cfg(not(test))]
 mod clipboard;
+// A sequence number can be sampled without opening or waiting on the clipboard.
+#[cfg(not(test))]
+fn clipboard_sequence() -> u32 {
+    unsafe { windows::Win32::System::DataExchange::GetClipboardSequenceNumber() }
+}
+#[cfg(test)]
+fn clipboard_sequence() -> u32 {
+    1
+}
 mod control;
 mod graphics;
 mod ime;
@@ -133,11 +142,11 @@ enum Message {
         view: u64,
     },
     Size(Size, u64),
-    Focus(bool),
+    Focus(Option<Arc<AtomicBool>>),
     Key(input::Stroke),
     Text(String),
     Compose(String),
-    Pointer(Pointer),
+    Pointer(Pointer, u32),
     Command(u64, u64, Op, Arc<AtomicBool>, serde_json::Value),
     Cancel,
     Shutdown,
@@ -179,6 +188,7 @@ pub struct Host {
     view: u64,
     size: Size,
     focus: bool,
+    revoked: Arc<AtomicBool>,
     keys: input::Keys,
     ime: Option<ime::Context>,
 }
@@ -205,6 +215,7 @@ impl Host {
             view: 0,
             size: Default::default(),
             focus: false,
+            revoked: Default::default(),
             keys: Default::default(),
             ime: None,
         })
@@ -220,7 +231,7 @@ impl Host {
     }
     fn post(&self, m: Message) -> i32 {
         let m = match (&m, self.shared.events.destination(self.view)) {
-            (Message::Key(_) | Message::Text(_) | Message::Pointer(_), Some(target)) => {
+            (Message::Key(_) | Message::Text(_) | Message::Pointer(..), Some(target)) => {
                 target.bind(m)
             }
             _ => m,
@@ -231,7 +242,15 @@ impl Host {
             OK
         }
     }
+    // Revoke queued chunks synchronously, even if the worker has not yet
+    // observed the surface, focus or connection change.
+    fn renew_focus(&mut self) -> i32 {
+        self.revoked.store(true, Ordering::Release);
+        self.revoked = Default::default();
+        self.post(Message::Focus(self.focus.then(|| self.revoked.clone())))
+    }
     fn blur(&mut self) {
+        self.revoked.store(true, Ordering::Release);
         self.focus = false;
         self.keys = Default::default();
         if let Some(mut ime) = self.ime.take() {
@@ -253,6 +272,9 @@ impl Host {
         };
         if id == 0 {
             return INVALID;
+        }
+        if op == Op::Paste {
+            args["sequence"] = clipboard_sequence().into();
         }
         // Move a password into a wiping buffer before it may be queued,
         // cancelled or rejected for a stale view.
@@ -369,7 +391,7 @@ pub unsafe extern "C" fn moke_surface(
             }
             if h.focus {
                 h.blur();
-                let _ = h.post(Message::Focus(false));
+                let _ = h.post(Message::Focus(None));
             }
             if let Some(old) = h.panel.take() {
                 let _ = graphics::bind(&old, None);
@@ -442,6 +464,7 @@ pub unsafe extern "C" fn moke_resize(h: *mut Host, view: u64, size: *const Size)
                 // Even if a rapid restore coalesces away the empty frame,
                 // an old chain must not satisfy this new binding.
                 h.generation += 1;
+                h.revoked.store(true, Ordering::Release);
                 let _ = graphics::bind(panel, None);
             }
             if s == h.size && s.light != 2 {
@@ -458,6 +481,9 @@ pub unsafe extern "C" fn moke_resize(h: *mut Host, view: u64, size: *const Size)
                     .is_some_and(|(generation, _)| *generation == h.generation)
             {
                 h.shared.events.wake.signal();
+            }
+            if s.visible() && !h.size.visible() && h.focus && h.revoked.load(Ordering::Acquire) {
+                let _ = h.renew_focus();
             }
             h.size = s;
             h.layout();
@@ -484,7 +510,7 @@ pub unsafe extern "C" fn moke_focus(h: *mut Host, view: u64, window: *mut c_void
                         .notify(view, "error", serde_json::json!("ime"));
                 }
             }
-            h.post(Message::Focus(h.focus))
+            h.renew_focus()
         })
     }
 }
@@ -558,7 +584,14 @@ pub unsafe extern "C" fn moke_pointer(h: *mut Host, view: u64, event: *const Poi
                 && p.modifiers & 4 == 0
                 && h.shared.direct.load(Ordering::Acquire)
             {
-                return h.post(Message::Pointer(p));
+                return h.post(Message::Pointer(
+                    p,
+                    if p.action == 1 {
+                        clipboard_sequence()
+                    } else {
+                        0
+                    },
+                ));
             }
             if (p.button == 3 || p.button == 2) && (mouse == 0 || p.modifiers & 4 != 0) {
                 return PASS;
@@ -566,7 +599,7 @@ pub unsafe extern "C" fn moke_pointer(h: *mut Host, view: u64, event: *const Poi
             if p.action == 0 && p.button == 0 && mouse != 1003 {
                 return PASS;
             }
-            h.post(Message::Pointer(p))
+            h.post(Message::Pointer(p, 0))
         })
     }
 }
@@ -672,6 +705,7 @@ pub unsafe extern "C" fn moke_poll(
                 h.blur();
                 h.focus = true;
                 h.ime = ime::Context::new(h.window as _, h.tx.clone(), after).ok();
+                let _ = h.renew_focus();
                 h.layout();
             }
             result

@@ -158,6 +158,27 @@
                         <SwapChainPanel x:Name="Panel" />
                     </Border>
                 </ContentControl>
+                <Grid x:Name="PastePane" Visibility="Collapsed" Background="Transparent"
+                      AllowFocusOnInteraction="False">
+                    <Border x:Name="PasteCard" HorizontalAlignment="Left" VerticalAlignment="Top"
+                            Background="{ThemeResource MenuSurface}" CornerRadius="8" BorderThickness="1"
+                            BorderBrush="{ThemeResource Edge}" Margin="14,10">
+                        <ScrollViewer IsTabStop="False" AllowFocusOnInteraction="False"
+                                      HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto">
+                            <StackPanel Padding="16,14">
+                                <TextBlock x:Name="PasteTitle" FontSize="14" FontWeight="SemiBold"
+                                           Foreground="{ThemeResource Ink}" TextWrapping="Wrap"/>
+                                <TextBlock x:Name="PasteNote" Margin="0,2,0,10" Style="{StaticResource Subtle}"
+                                           TextWrapping="Wrap"/>
+                                <Border Background="{ThemeResource Selected}" CornerRadius="4" Padding="10,8">
+                                    <StackPanel x:Name="PastePreview"/>
+                                </Border>
+                                <StackPanel x:Name="PasteButtons" Orientation="Horizontal" Spacing="8"
+                                            Margin="0,12,0,0"/>
+                            </StackPanel>
+                        </ScrollViewer>
+                    </Border>
+                </Grid>
                 <Border x:Name="LoginPane" Background="{ThemeResource Paper}" CornerRadius="8,0,0,0"
                         BorderThickness="1,1,0,0" BorderBrush="{ThemeResource Edge}" Visibility="Collapsed">
                     <ScrollViewer IsTabStop="False" HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto">

@@ -33,6 +33,11 @@ running program. Escape cancels a title edit before leaving Settings.
 | Settings | Ctrl+, if the keystroke reaches the window |
 | Adjust or reset font size | Ctrl+Plus, Ctrl+Minus or Ctrl+0 |
 
+When pasted text contains a line break, including a final return, the
+terminal shows the first lines in the current pane. Press Enter to paste or
+Escape to cancel. Programs that request bracketed paste receive the text
+directly. Ctrl+C stops the rest of a long paste.
+
 Open Settings from the sidebar to change the theme, transparency, font size,
 copy and paste behavior, default shell, starting folder and close prompts.
 Changes apply immediately. Repeated font changes are saved together. The

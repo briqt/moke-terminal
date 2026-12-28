@@ -1,0 +1,111 @@
+// Copyright (C) 2026 briqt
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+using System.Text.Json;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+
+namespace MokeTerminal;
+
+public sealed partial class MainWindow
+{
+    private sealed record PastePrompt(ulong View, ulong Token, ulong Attempt, long Epoch, int Top);
+    private PastePrompt? pendingPaste;
+    private readonly HashSet<uint> pasteKeys = [];
+
+    private bool CanConfirm(PastePrompt prompt) =>
+        active && focus && !offTerminal && !modal && !host.Closing && CanType &&
+        !menu.IsOpen && !shellMenu.IsOpen && Native.IsIconic(hwnd) == 0 &&
+        prompt.Epoch == inputEpoch && prompt.View == bound &&
+        (current?.Remote is { } remote
+            ? remote.Stage == "ready" && remote.Attempt == prompt.Attempt
+            : prompt.Attempt == 0);
+
+    private void PasteEvent(ulong view, JsonElement value)
+    {
+        ulong token = value.Number("token");
+        if (token == 0) return;
+        if (value.Flag("closed"))
+        {
+            if (pendingPaste?.View == view && pendingPaste.Token == token) ClearPaste();
+            return;
+        }
+        var prompt = new PastePrompt(view, token, value.Number("attempt"), inputEpoch, value.Int("top"));
+        int lines = value.Int("lines");
+        var first = value.Field("first");
+        if (!CanConfirm(prompt) || lines < 1 || first.ValueKind != JsonValueKind.Array ||
+            first.GetArrayLength() != Math.Min(lines, 3))
+        {
+            ReplyPaste(prompt, false);
+            return;
+        }
+
+        ClearPaste();
+        pendingPaste = prompt;
+        PasteTitle.Text = Strings.PasteLines(lines);
+        PasteNote.Text = Strings.PasteWarning;
+        foreach (var line in first.EnumerateArray())
+            PastePreview.Children.Add(new TextBlock
+            {
+                Text = line.GetString() ?? "", FontFamily = new FontFamily("Consolas"),
+                FontSize = 12, MinHeight = 17, TextTrimming = TextTrimming.CharacterEllipsis
+            });
+        int more = lines - first.GetArrayLength();
+        if (more > 0) PastePreview.Children.Add(new TextBlock
+        {
+            Text = Strings.PasteMore(more), Style = StyleFor("Subtle"), MinHeight = 17
+        });
+
+        // Keep the keyboard and text services on the original terminal.
+        // Each button captures the prompt it was created for.
+        Button Choice(string label, bool accept)
+        {
+            var button = new Button
+            {
+                Content = label, AllowFocusOnInteraction = false, IsTabStop = false,
+                MinWidth = 52, Padding = new Thickness(12, 4, 12, 4)
+            };
+            if (accept) button.Style = StyleFor("AccentButtonStyle");
+            AutomationProperties.SetHelpText(button, PasteTitle.Text + " " + PasteNote.Text);
+            button.Click += (_, _) => FinishPaste(prompt, accept);
+            return button;
+        }
+        PasteButtons.Children.Add(Choice(Strings.Paste, true));
+        PasteButtons.Children.Add(Choice(Strings.Cancel, false));
+        PositionPaste();
+        PastePane.Visibility = Visibility.Visible;
+    }
+
+    private void PositionPaste()
+    {
+        if (pendingPaste is not { } prompt) return;
+        PasteCard.Width = Math.Clamp(Panel.ActualWidth - 28, 1, 560);
+        double top = Math.Clamp(prompt.Top, 10, Math.Max(10, Panel.ActualHeight - 224));
+        PasteCard.Margin = new Thickness(14, top, 14, 10);
+    }
+
+    private void FinishPaste(PastePrompt prompt, bool accept)
+    {
+        if (!ReferenceEquals(pendingPaste, prompt)) return;
+        if (ReplyPaste(prompt, accept && CanConfirm(prompt))) ClearPaste();
+    }
+
+    private bool ReplyPaste(PastePrompt prompt, bool accept) =>
+        host.Send("pasteDecision", prompt.View, new() { ["token"] = prompt.Token, ["accept"] = accept },
+            result =>
+            {
+                if (result.Str("status") == "error" && result.Str("code") != "stale")
+                    ShowError(result.Str("code"));
+            });
+
+    private void ClearPaste()
+    {
+        if (pendingPaste == null) return;
+        pendingPaste = null;
+        PastePane.Visibility = Visibility.Collapsed;
+        PastePreview.Children.Clear();
+        PasteButtons.Children.Clear();
+    }
+}

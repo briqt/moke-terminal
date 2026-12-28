@@ -348,7 +348,7 @@ impl Hub {
                         Message::Text(_)
                         | Message::Compose(_)
                         | Message::Key(_)
-                        | Message::Pointer(_)
+                        | Message::Pointer(..)
                             if v.login.is_some() || v.item.get("source").is_some() =>
                         {
                             return;
@@ -531,7 +531,7 @@ impl Hub {
                 }
                 // An exit racing the close can already have stopped the
                 // kernel. The tab still needs a definitive close result.
-                let _ = v.action(kernel, Message::Focus(false)).await;
+                let _ = v.action(kernel, Message::Focus(None)).await;
                 if v.opening.is_some() && (v.login.is_some() || v.phase == "new") {
                     if let Some((_, cancel)) = &v.opening {
                         cancel.store(true, Ordering::Release);

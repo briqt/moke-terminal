@@ -207,6 +207,15 @@ public sealed partial class MainWindow
     {
         if (host.Closing) return false;
         bool down = key.Message is 256 or 260;
+        if (pasteKeys.Contains(key.Vk))
+        {
+            if (!down || (key.Flags & (1u << 30)) != 0)
+            {
+                if (!down) pasteKeys.Remove(key.Vk);
+                return true;
+            }
+            pasteKeys.Remove(key.Vk);
+        }
         if (!down && consumed.Remove(key.Vk)) return true;
         if (modal)
         {
@@ -228,6 +237,19 @@ public sealed partial class MainWindow
             return true;
         }
         if (!focus || !active || !CanType || offTerminal || shellMenu.IsOpen || menu.IsOpen) return false;
+        if (pendingPaste is { } prompt && down && !(key.Vk == 115 && mods == 16))
+        {
+            int allowed = Native.moke_shortcut(host.Handle, key);
+            if (allowed == Native.Pass) return false;
+            if (!host.Check(allowed)) return true;
+            pasteKeys.Add(key.Vk);
+            if ((key.Flags & (1u << 30)) == 0)
+            {
+                if (key.Vk == 13 && mods == 0) FinishPaste(prompt, true);
+                else if ((key.Vk == 27 && mods == 0) || (key.Vk == 67 && mods == 8)) FinishPaste(prompt, false);
+            }
+            return true;
+        }
         if (current?.Remote != null)
         {
             // Don't send an orphaned release or auto-repeat after an input boundary.

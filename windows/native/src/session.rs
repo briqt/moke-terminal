@@ -367,22 +367,6 @@ pub struct PasteTarget {
     context: Context,
 }
 impl Shell {
-    pub async fn end_paste(&self, bracket: Arc<AtomicBool>) -> Result<()> {
-        // Test the flag inside the same queue that sends the opener. An
-        // interrupted turn may already be enqueued but not have run yet.
-        self.session
-            .turn(move |d| {
-                if bracket.load(Ordering::Acquire)
-                    && d.input(Input::Bytes(b"\x1b[201~".to_vec()), Source::User)
-                        != InputResult::Accepted
-                {
-                    return Err("input");
-                }
-                Ok(())
-            })
-            .await
-            .map_err(|_| "closed")?
-    }
     pub fn paste_target(&self) -> PasteTarget {
         PasteTarget {
             question: self.question,
@@ -397,93 +381,39 @@ impl Shell {
     }
 }
 impl PasteTarget {
-    pub async fn send(
+    pub async fn prepare(
         self,
         text: String,
         cancel: Arc<AtomicBool>,
-        bracket: Arc<AtomicBool>,
-    ) -> Result<()> {
-        use moke_vt::engine::VtExtraKey;
+        revoked: Arc<AtomicBool>,
+        opening: Option<Arc<AtomicBool>>,
+    ) -> Result<Option<moke_kernel::session::Paste>> {
+        // Login answers stay on their original question. They never become
+        // terminal paste previews, even if the clipboard includes a return.
         if self.question != 0 {
             return self
                 .session
                 .turn(move |d| {
-                    if cancel.load(Ordering::Acquire) {
+                    if cancel.load(Ordering::Acquire)
+                        || revoked.load(Ordering::Acquire)
+                        || opening.is_some_and(|flag| flag.load(Ordering::Acquire))
+                        || d.encoding_revision() != self.revision
+                    {
                         return Err("cancelled");
                     }
                     match d.typed(self.question, Input::Bytes(text.into_bytes()), Source::User) {
-                        InputResult::Accepted => Ok(()),
-                        _ => Err("stale"),
+                        InputResult::Accepted => Ok(None),
+                        _ => Err("cancelled"),
                     }
                 })
                 .await
                 .map_err(|_| "closed")?;
         }
-        let expected = self.context;
-        let revision = self.revision;
-        // Encode once so CRLF, ESC filtering and bracketed-paste boundaries
-        // are independent of transport chunk boundaries.
-        let bytes = self
-            .session
-            .turn(move |d| {
-                let t = d.terminal();
-                let _ = t.read_from(None);
-                t.encode_input(revision, VtInput::Paste { text })
-            })
+        self.session
+            .prepare_paste(text, self.revision, self.context)
             .await
-            .map_err(|_| "closed")?
-            .map_err(|_| "changed")?
-            .ok_or("input")?;
-        let text = String::from_utf8(bytes).map_err(|_| "input")?;
-        let mut rest = text.as_str();
-        if let Some(inner) = rest
-            .strip_prefix("\x1b[200~")
-            .and_then(|s| s.strip_suffix("\x1b[201~"))
-        {
-            let flag = cancel.clone();
-            self.session
-                .turn(move |d| {
-                    if flag.load(Ordering::Acquire) {
-                        return Err("cancelled");
-                    }
-                    if d.input(Input::Bytes(b"\x1b[200~".to_vec()), Source::User)
-                        != InputResult::Accepted
-                    {
-                        return Err("busy");
-                    }
-                    bracket.store(true, Ordering::Release);
-                    Ok(())
-                })
-                .await
-                .map_err(|_| "closed")??;
-            rest = inner;
-        }
-        while !rest.is_empty() {
-            if cancel.load(Ordering::Acquire) {
-                return Err("cancelled");
-            }
-            let (part, next) = rest.split_at(rest.floor_char_boundary(2048));
-            let key = VtExtraKey::Macro {
-                bytes: part.as_bytes().to_vec(),
-            };
-            let (tx, rx) = tokio::sync::oneshot::channel();
-            // A receipt is sent on dequeue. Dropping the receiver withdraws
-            // an outstanding chunk before the PTY writer can take it.
-            self.session
-                .turn(move |d| d.insert(VtInput::Extra { key, modifiers: 0 }, expected, tx))
-                .await
-                .map_err(|_| "closed")?;
-            match rx.await.map_err(|_| "closed")? {
-                InputResult::Accepted => (),
-                InputResult::Busy => return Err("busy"),
-                _ => return Err("cancelled"),
-            }
-            rest = next;
-            if !rest.is_empty() {
-                tokio::time::sleep(Duration::from_millis(4)).await;
-            }
-        }
-        Ok(())
+            .map(Some)
+            .map_err(|_| "cancelled")
     }
 }
 

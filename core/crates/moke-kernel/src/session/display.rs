@@ -163,9 +163,14 @@ impl Effects {
     }
 }
 
+pub(super) struct Insert {
+    pub(super) receipt: oneshot::Sender<InputResult>,
+    pub(super) paste: Option<super::paste::Guard>,
+}
+
 pub struct Display {
     pub(super) approval_cancelled: bool,
-    pub(super) insert: Option<oneshot::Sender<InputResult>>,
+    pub(super) insert: Option<Insert>,
     /// Decides the queued insert once, between its dequeue and a withdrawal.
     pub(super) claim: Option<Arc<AttachClaim>>,
     #[cfg(test)]
@@ -627,8 +632,11 @@ impl Display {
             self.seen.store(true, std::sync::atomic::Ordering::Release);
         }
         if context != self.context
-            && let Some(receipt) = self.insert.take()
+            && let Some(Insert { receipt, paste }) = self.insert.take()
         {
+            if paste.is_some() {
+                self.queue.withdraw_paste(self.context);
+            }
             self.claim = None;
             let _ = receipt.send(InputResult::Stale);
         }
@@ -670,6 +678,9 @@ impl Display {
         }
         Ok(())
     }
+    pub fn encoding_revision(&self) -> i64 {
+        self.update.encoding_revision
+    }
     pub fn insert(
         &mut self,
         input: VtInput,
@@ -682,7 +693,10 @@ impl Display {
         }
         let result = self.input(Input::Encode(input, 1), Source::Attachment(expected));
         if result == InputResult::Accepted {
-            self.insert = Some(receipt);
+            self.insert = Some(Insert {
+                receipt,
+                paste: None,
+            });
         } else {
             let _ = receipt.send(result);
         }

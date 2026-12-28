@@ -10,6 +10,7 @@ pub(crate) mod fake;
 mod link;
 mod local;
 mod mosh;
+mod paste;
 mod predict;
 mod ssh;
 mod status;
@@ -33,6 +34,7 @@ use moke_domain::{EffectiveTarget, RouteHost, TmuxCapability};
 use moke_ssh::{HostKeys, Pty, SshError, SshSession, runtime::SshExecutor};
 use moke_vt::{Size, Terminal, engine::Mutation};
 pub use mosh::{MoshOptions, MoshText};
+pub use paste::{Paste, PastePreview};
 pub use ssh::{SshOptions, Start};
 pub(crate) use ssh::{address, command};
 pub use status::ProgramStatus;
@@ -855,7 +857,7 @@ async fn serve(
                 initial_size = false;
             }
             if let Write::Data(_, Source::Attachment(expected)) = item {
-                let Some(receipt) = d.insert.take() else {
+                let Some(display::Insert { receipt, paste }) = d.insert.take() else {
                     continue;
                 };
                 let claim = d.claim.take();
@@ -870,7 +872,10 @@ async fn serve(
                 let accepted = {
                     let pane = d.pane.lock().unwrap();
                     let stopped = inbox.cancel.borrow();
-                    !*stopped && expected.sample == *pane && claim.as_ref().is_none_or(|c| c.claim())
+                    !*stopped
+                        && expected.sample == *pane
+                        && paste.as_ref().is_none_or(|p| p.current(d))
+                        && claim.as_ref().is_none_or(|c| c.claim())
                 };
                 if !accepted {
                     let _ = receipt.send(InputResult::Stale);
@@ -878,6 +883,9 @@ async fn serve(
                 }
                 if receipt.send(InputResult::Accepted).is_err() && claim.is_none() {
                     continue;
+                }
+                if let Some(open) = paste.and_then(|p| p.opener) {
+                    open.store(true, Ordering::Release);
                 }
             }
             if let Write::Data(bytes, source) = &item {
@@ -948,7 +956,7 @@ async fn serve(
                             d.stop_predicting();
                             d.claim.take();
                             if let Some(insert) = d.insert.take() {
-                                let _ = insert.send(InputResult::Closed);
+                                let _ = insert.receipt.send(InputResult::Closed);
                             }
                             d.ready = None;
                             d.access = None;

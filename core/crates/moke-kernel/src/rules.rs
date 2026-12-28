@@ -194,6 +194,23 @@ impl Writes {
             }
         }
     }
+    /// A withdrawn paste must free its slot even when the writer is
+    /// blocked. At most one insert owns the current context's receipt.
+    #[cfg(feature = "vt")]
+    pub(crate) fn withdraw_paste(&mut self, context: Context) {
+        use zeroize::Zeroize;
+        let capacity = self.items.len();
+        for item in std::mem::replace(&mut self.items, VecDeque::with_capacity(capacity)) {
+            match item {
+                Write::Data(mut data, Source::Attachment(expected)) if expected == context => {
+                    self.bytes -= data.len();
+                    self.data -= 1;
+                    data.zeroize();
+                }
+                item => settle(&mut self.items, item),
+            }
+        }
+    }
     /// Skip only stale attachments at the front. A preceding size must keep its place.
     pub(crate) fn discard_stale_attachments(&mut self, context: Context) {
         while let Some(Write::Data(_, Source::Attachment(expected))) = self.items.front()
