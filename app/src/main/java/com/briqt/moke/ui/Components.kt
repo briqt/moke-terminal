@@ -31,12 +31,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Badge
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorPosition
 import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
@@ -436,16 +438,22 @@ fun MokeDropdownMenu(
     offset: DpOffset = DpOffset(0.dp, 0.dp),
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    androidx.compose.material3.DropdownMenu(
+    val position = MenuDefaults.rememberDropdownMenuPopupPositionProvider(MenuAnchorPosition.Below, offset)
+    val window = rememberMenuWindow(position)
+    val scroll = rememberScrollState()
+    DropdownMenuPopup(
         expanded = expanded,
         onDismissRequest = onDismissRequest,
-        modifier = modifier.menuGround(),
-        offset = offset,
-        shape = MenuDefaults.shape,
-        containerColor = Color.Transparent,
-        shadowElevation = 0.dp,
-        content = content,
-    )
+        popupPositionProvider = window,
+    ) {
+        window.Observe()
+        Surface(shape = MenuDefaults.shape, color = Color.Transparent) {
+            Column(
+                modifier.menuGround().padding(vertical = 8.dp).width(IntrinsicSize.Max).verticalScroll(scroll),
+                content = content,
+            )
+        }
+    }
 }
 
 /** The ground of a menu, drawn by its content and not by the menu itself, so that a [MenuLine] can be cut out of it. */
