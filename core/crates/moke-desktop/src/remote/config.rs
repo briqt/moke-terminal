@@ -3,7 +3,7 @@
 
 //! A card is a reference into a read-only snapshot, not a saved record.
 use super::*;
-use crate::windows::config::{Changes, Roots, Snapshot};
+use crate::windows::config::{Approved, Changes, Roots, Snapshot};
 use moke_domain::{
     ConfiguredHost, RouteAuth, RouteEndpoint, RouteHost, SshConfigPeer, SshConfigReason,
     SshConfigSource, SshConfigUse,
@@ -24,13 +24,25 @@ pub struct ConfigLogin {
     profile: Option<PathBuf>,
     revision: String,
     changes: Arc<Changes>,
-    credentials: Arc<Changes>,
+    credentials: Arc<Approved>,
 }
 
 impl ConfigLogin {
     /// No callbacks or disk access at the commit point.
     pub fn valid(&self) -> bool {
         self.changes.valid() && self.credentials.valid()
+    }
+
+    /// Called on the SSH file worker, never on the control thread.
+    pub fn open_file(&self, path: &std::path::Path) -> std::io::Result<std::fs::File> {
+        if !self.valid() {
+            return Err(std::io::ErrorKind::PermissionDenied.into());
+        }
+        let file = self.credentials.open(path)?;
+        if !self.valid() {
+            return Err(std::io::ErrorKind::PermissionDenied.into());
+        }
+        Ok(file)
     }
 
     pub async fn recheck(&self) -> Result<()> {
@@ -53,12 +65,18 @@ impl ConfigLogin {
 
 pub(super) struct Source {
     profile: Option<PathBuf>,
-    listing: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    listing: Mutex<Listing>,
+}
+
+#[derive(Default)]
+struct Listing {
+    files: usize,
+    watcher: Option<tokio::task::JoinHandle<()>>,
 }
 
 impl Drop for Source {
     fn drop(&mut self) {
-        if let Some(task) = self.listing.get_mut().take() {
+        if let Some(task) = self.listing.get_mut().watcher.take() {
             task.abort()
         }
     }
@@ -68,7 +86,7 @@ async fn verify_paths(
     roots: Roots,
     identities: Identities,
     known_hosts: KnownHosts,
-) -> Result<Arc<Changes>> {
+) -> Result<Arc<Approved>> {
     static CAP: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
     let slot = CAP.try_acquire().map_err(|_| "busy")?;
     let job = tokio::task::spawn_blocking(move || {
@@ -114,7 +132,7 @@ impl Source {
     pub(super) fn new(profile: Option<PathBuf>) -> Self {
         Self {
             profile,
-            listing: Mutex::new(None),
+            listing: Mutex::new(Listing::default()),
         }
     }
     pub(super) async fn list(
@@ -123,8 +141,23 @@ impl Source {
         saved: Vec<Stored<RestoreHost>>,
         out: &mut Value,
     ) -> Result<()> {
-        let mut task = self.listing.lock().await;
-        let (snapshot, directory) = scan(self.profile.clone(), saved).await?;
+        let mut listing = self.listing.lock().await;
+        // An editor may replace a file in two steps. Keep the previous display
+        // while repeating the entire read once, never an authorization.
+        let mut read = scan(self.profile.clone(), saved.clone()).await;
+        let retry = match &read {
+            Err("busy" | "read") => true,
+            Ok((snapshot, _)) => {
+                snapshot.files.len() + snapshot.context.system.len() < listing.files
+            }
+            _ => false,
+        };
+        if retry {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            read = scan(self.profile.clone(), saved).await;
+        }
+        let (snapshot, directory) = read?;
+        listing.files = snapshot.files.len() + snapshot.context.system.len();
         let mut groups = Groups::new();
         let mut items = vec![];
         for (id, row) in &directory.represented {
@@ -180,12 +213,12 @@ impl Source {
             d.configured = groups;
             true
         });
-        if let Some(old) = task.take() {
+        if let Some(old) = listing.watcher.take() {
             old.abort()
         }
         let sender = catalog.changes.clone();
         let changes = snapshot.changes;
-        *task = Some(tokio::spawn(async move {
+        listing.watcher = Some(tokio::spawn(async move {
             while changes.valid() {
                 tokio::time::sleep(Duration::from_millis(100)).await;
             }

@@ -165,7 +165,7 @@ impl Roots {
         &self,
         keys: &moke_ssh::local::Identities,
         known: &moke_ssh::known_hosts::KnownHosts,
-    ) -> Result<Arc<Changes>> {
+    ) -> Result<Arc<Approved>> {
         let mut scan = Scan::default();
         let keys = keys.files.as_ref().unwrap_or(&keys.defaults);
         if keys.len() + known.files.len() > 256 {
@@ -173,29 +173,72 @@ impl Roots {
         }
         for path in keys {
             self.authorized(path, false)?;
-            scan.check_path(path)?;
+            let public = path.extension().is_some_and(|ext| ext == "pub");
+            scan.check_path(path, if public { Role::Public } else { Role::Private })?;
             let suffix = |base: &Path, tail: &str| {
                 let mut name = base.as_os_str().to_owned();
                 name.push(tail);
                 PathBuf::from(name)
             };
-            let public = path.extension().is_some_and(|ext| ext == "pub");
             if !public {
-                scan.check_path(&suffix(path, ".pub"))?
+                scan.check_path(&suffix(path, ".pub"), Role::Public)?
             }
             let base = if public {
                 path.with_extension("")
             } else {
                 path.clone()
             };
-            scan.check_path(&suffix(&base, "-cert.pub"))?;
+            scan.check_path(&suffix(&base, "-cert.pub"), Role::Certificate)?;
         }
         for path in &known.files {
             self.authorized(path, path.starts_with(&self.system))?;
-            scan.check_path(path)?;
+            scan.check_path(path, Role::Host)?;
         }
-        Ok(Arc::new(scan.changes))
+        Ok(Arc::new(Approved {
+            paths: scan.seen,
+            changes: scan.changes,
+        }))
     }
+}
+
+/// Only paths frozen for this login may be used, including public keys and
+/// adjacent certificates. Check again on the very handle returned to SSH.
+pub(crate) struct Approved {
+    paths: HashSet<PathBuf>,
+    changes: Changes,
+}
+impl Approved {
+    pub fn valid(&self) -> bool {
+        self.changes.valid()
+    }
+    pub fn open(&self, path: &Path) -> io::Result<File> {
+        let denied = || io::Error::from(io::ErrorKind::PermissionDenied);
+        if !self.valid() || !self.paths.contains(path) {
+            return Err(denied());
+        }
+        let mut scan = Scan::default();
+        let parent = path.parent().ok_or_else(denied)?;
+        if !scan.folder(parent).map_err(|_| denied())? {
+            return Err(io::ErrorKind::NotFound.into());
+        }
+        let file = read_checked(path)?;
+        if !self.valid() {
+            return Err(denied());
+        }
+        Ok(file)
+    }
+}
+
+fn read_checked(path: &Path) -> io::Result<File> {
+    let file = OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)?;
+    ordinary(&file)
+        .and_then(|_| access::check(&file))
+        .map_err(|_| io::Error::from(io::ErrorKind::PermissionDenied))?;
+    Ok(file)
 }
 
 /// A signalled handle stays signalled. The old generation can never become valid again.
@@ -242,8 +285,18 @@ impl Drop for Changes {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Role {
+    Host,
+    Private,
+    Public,
+    Certificate,
+}
+
 #[derive(Default)]
 struct Scan {
+    roles: HashMap<String, Role>,
+    ids: HashMap<(u32, u32, u32), Role>,
     folders: HashMap<PathBuf, File>,
     changes: Changes,
     seen: HashSet<PathBuf>,
@@ -259,7 +312,7 @@ fn io_error(err: io::Error) -> &'static str {
     }
 }
 
-fn ordinary(file: &File) -> Result<()> {
+fn ordinary(file: &File) -> Result<(u32, u32, u32)> {
     let mut info = BY_HANDLE_FILE_INFORMATION::default();
     // SAFETY: file owns the handle throughout this synchronous query.
     if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
@@ -272,7 +325,11 @@ fn ordinary(file: &File) -> Result<()> {
     {
         return Err("permission");
     }
-    Ok(())
+    Ok((
+        info.dwVolumeSerialNumber,
+        info.nFileIndexHigh,
+        info.nFileIndexLow,
+    ))
 }
 
 impl Scan {
@@ -310,7 +367,12 @@ impl Scan {
         Ok(true)
     }
 
-    fn check_path(&mut self, path: &Path) -> Result<()> {
+    fn check_path(&mut self, path: &Path, role: Role) -> Result<()> {
+        let name = text(path)?.replace('\\', "/").to_uppercase();
+        if self.roles.insert(name, role).is_some_and(|old| old != role) {
+            return Err("permission");
+        }
+        self.seen.insert(path.to_owned());
         let parent = path.parent().ok_or("unsupported")?;
         if !self.folder(parent)? {
             return Ok(());
@@ -322,7 +384,13 @@ impl Scan {
             .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
             .open(path)
         {
-            Ok(file) => ordinary(&file),
+            Ok(file) => {
+                let id = ordinary(&file)?;
+                if self.ids.insert(id, role).is_some_and(|old| old != role) {
+                    return Err("permission");
+                }
+                Ok(())
+            }
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
             Err(e) => Err(io_error(e)),
         }
@@ -392,17 +460,10 @@ impl Scan {
             return Ok(());
         }
         self.changes.watch(parent)?;
-        let mut f = match OpenOptions::new()
-            .read(true)
-            .share_mode(FILE_SHARE_READ)
-            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
-            .open(&path)
-        {
+        let mut f = match read_checked(&path) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
             other => other.map_err(io_error)?,
         };
-        ordinary(&f)?;
-        access::check(&f)?;
         let mut bytes = Vec::new();
         f.by_ref()
             .take((LIMIT - self.bytes + 1) as u64)
