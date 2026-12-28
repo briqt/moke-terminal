@@ -95,7 +95,8 @@ internal class ServerWithSessions {
     fun request(source: TmuxScope, action: TmuxAction, waiterOnly: Boolean, next: Continuation<TmuxOutcome>): Any? {
         val target = (action as? TmuxAction.Select)?.selection?.session
         val new = (action as? TmuxAction.Create)?.name?.also { asked += it }
-        if (new == null && (target == null || target.name in inside.values)) return Shadow.directlyOn<Any?, KernelTmuxBackend>(real, KernelTmuxBackend::class.java, "request",
+        // A takeover always opens a connection, even when another client is still attached.
+        if (new == null && (target == null || !action.takeOver && target.name in inside.values)) return Shadow.directlyOn<Any?, KernelTmuxBackend>(real, KernelTmuxBackend::class.java, "request",
             ClassParameter.from(TmuxScope::class.java, source), ClassParameter.from(TmuxAction::class.java, action),
             ClassParameter.from(Boolean::class.javaPrimitiveType, waiterOnly), ClassParameter.from(Continuation::class.java, next))
         val sessions = ApplicationProvider.getApplicationContext<MokeApplication>().sessions
@@ -237,7 +238,7 @@ class RemoteListTest {
         connect(pending, null)
         val view = active.tmuxState.value
         val current = checkNotNull(view.selectionFor(view.sessions.first { it.name == "agent" }))
-        assertEquals(active.id, vm.openTmuxSession(active, current))
+        assertEquals(active.id, meanwhile { vm.openTmuxSession(active, current) })
         assertEquals(listOf(active, pending), sessions)
         tap("agent")
         until { sessions == listOf(active) }
@@ -479,6 +480,40 @@ class RemoteListTest {
         assertEquals(listOf(replacement), sessions)
     }
 
+    @Test(timeout = 90_000)
+    fun aChangedClientMustNotBeReusedAsItsOldTarget() = onPage {
+        tap(text(R.string.nav_connections))
+        val active = open(host, "agent")
+        ServerWithSessions.inside[active.connectionId] = "api"
+        ServerWithSessions.inside["other"] = "agent"
+        tap(host.label)
+        val pending = opened(listOf(active))
+        inFront(pending)
+        connect(pending, null)
+        tap("agent")
+        until { pending !in sessions || shows(pending.tmuxState.value.message ?: text(R.string.tmux_action_failed)) }
+        assertEquals(listOf(active, pending), sessions)
+        assertEquals("api", active.tmuxState.value.currentBinding?.session?.name)
+        assertEquals(pending.id, TerminalAlerts.visibleSessionId)
+        assertTrue(pending.undecided)
+    }
+
+    @Test(timeout = 90_000)
+    fun takingOverMustNotReplaceALiveShell() = onPage {
+        tap(text(R.string.nav_connections))
+        val active = open(host, "agent")
+        ServerWithSessions.inside.remove(active.connectionId)
+        ServerWithSessions.inside["other"] = "agent"
+        val source = open(host, "api")
+        val state = source.tmuxState.value
+        val target = checkNotNull(state.selectionFor(state.sessions.single { it.name == "agent" }))
+        val id = meanwhile { vm.openTmuxSession(source, target, detachOthers = true) }
+        val opened = checkNotNull(sessions.singleOrNull { it.id == id })
+        assertEquals(TmuxIntent.Open(target.session, takeOver = true), opened.tmuxIntent)
+        assertTrue(active in sessions)
+        assertFalse(active.isClosedByUser)
+    }
+
     // What is new.
 
     @Test(timeout = 90_000)
@@ -546,14 +581,27 @@ class RemoteListTest {
         tap("agent")
         val astray = opened(listOf(ts))
         inFront(astray)
-        // The connection has a target but no verified client yet.
+        // While the terminal is still starting, it can only lead back to that same attempt.
+        toSessions()
+        tap(heading)
+        tap("agent")
+        inFront(astray)
+        assertEquals(listOf(ts, astray), sessions)
+        // Once it can accept input it might be in a shell, not in the requested session.
         connect(astray, null)
         assertEquals(TmuxPresence.Pending, astray.tmuxState.value.presence)
         toSessions()
         tap(heading)
         until { row("agent") == listOf("agent", text(R.string.tmux_opened)) }
         tap("agent")
+        see(text(R.string.tmux_action_failed))
+        assertNull(TerminalAlerts.visibleSessionId)
+        assertTrue(astray.destination.value is Destination.Remote)
+        assertEquals(listOf(ts, astray), sessions)
+        ServerWithSessions.inside[astray.connectionId] = "agent"
+        tap("agent")
         inFront(astray)
+        assertEquals("agent", astray.tmuxState.value.currentBinding?.session?.name)
         assertEquals(listOf(ts, astray), sessions)
     }
 
