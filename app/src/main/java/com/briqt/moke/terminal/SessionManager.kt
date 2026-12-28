@@ -229,11 +229,10 @@ class TermSession internal constructor(
         val tmux = tmuxState.value
         metadata.update(tmux, alive.value)
         if (!alive.value) return
-        // A manual attachment can return to the original shell. A lost
-        // observation alone says nothing about where that terminal is.
+        // The server can return a client to its shell. Pending attachment and
+        // failed observations are not proof of that transition.
         if (destination.value is Destination.Remote && tmux.currentBinding == null) {
-            if (tmuxIntent != TmuxIntent.None || tmux.presence !is TmuxPresence.Shell ||
-                tmux.snapshot?.verified != true || tmux.targetChanged) return
+            if (tmux.presence !is TmuxPresence.Shell || tmux.snapshot?.verified != true || tmux.targetChanged) return
             destination.value = Destination.Shell
             lastDirectory = null
             lastTitle = null
@@ -474,9 +473,9 @@ class SessionManager internal constructor(
         // that request into a new connection in place of a different running terminal.
         val mayOpen = old == null || old.undecided || !old.alive.value
         var staged: TermSession? = null
-        fun valid(manager: SessionManager) =
+        fun valid(manager: SessionManager, requireOld: Boolean = true) =
             manager.get(source.id) === source && !source.tmuxState.value.targetChanged &&
-            (old == null || manager.get(old.id) === old && old.destination.value == expected && !old.tmuxState.value.targetChanged) &&
+            (!requireOld || old == null || manager.get(old.id) === old && old.destination.value == expected && !old.tmuxState.value.targetChanged) &&
             (answer == null || manager.get(answer.id) === answer && answer.undecided && !answer.tmuxState.value.targetChanged)
     }
 
@@ -516,16 +515,17 @@ class SessionManager internal constructor(
                 if (answer != null && answer !== old) close(answer)
                 return@async old.id
             }
-            val id = tmux.submitChoice(source, target, name, takeOver)
-            if (id == null || !plan.valid(this@SessionManager)) return@async null
+            val id = tmux.submitChoice(source, target, name, takeOver) ?: return@async null
             val next = plan.staged
             if (next != null && next.connectionId == id) {
-                if (!plan.mayOpen) return@async null
+                if (!plan.mayOpen || !plan.valid(this@SessionManager)) return@async null
                 publish(next, old, answer)
                 plan.staged = null
                 next.id
             } else {
                 val found = sessions.value.firstOrNull { it.connectionId == id } ?: return@async null
+                // The first candidate can have moved. Reusing a different one leaves it alone.
+                if (!plan.valid(this@SessionManager, requireOld = found === old)) return@async null
                 val state = found.tmuxState.value
                 val binding = state.currentBinding ?: return@async null
                 if (!found.alive.value || state.targetChanged || state.snapshot?.verified != true ||

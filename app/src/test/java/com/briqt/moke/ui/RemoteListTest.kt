@@ -509,6 +509,59 @@ class RemoteListTest {
     }
 
     @Test(timeout = 90_000)
+    fun aDifferentConnectionMayBeConfirmedWhenTheOldOneHasMoved() = onPage {
+        tap(text(R.string.nav_connections))
+        val old = open(host, "agent")
+        tap(host.label)
+        val pending = opened(listOf(old))
+        inFront(pending)
+        connect(pending, "agent")
+        see(text(R.string.tmux_current))
+        ServerWithSessions.inside[old.connectionId] = "api"
+        tap("agent")
+        until { !pending.undecided || shows(pending.tmuxState.value.message ?: text(R.string.tmux_action_failed)) }
+        assertEquals("api", old.tmuxState.value.currentBinding?.session?.name)
+        assertEquals(listOf(old, pending), sessions)
+        assertFalse(pending.undecided)
+        assertEquals("agent", pending.tmuxState.value.currentBinding?.session?.name)
+        assertEquals(pending.id, TerminalAlerts.visibleSessionId)
+    }
+
+    @Test(timeout = 90_000)
+    fun aConfirmedReturnToTheShellFreesTheRemoteDestination() = onPage {
+        val source = open(host, "api")
+        toSession(source)
+        switcher()
+        tap("agent")
+        val shell = opened(listOf(source))
+        inFront(shell)
+        connect(shell, "agent")
+        assertTrue(shell.tmuxIntent is TmuxIntent.Open)
+        ServerWithSessions.inside.remove(shell.connectionId)
+        ServerWithSessions.failReads = true
+        try {
+            val read = vm.refreshTmux(shell)
+            until { read.isCompleted }
+            assertFalse(shell.tmuxState.value.snapshot?.verified == true)
+            assertTrue(shell.destination.value is Destination.Remote)
+        } finally {
+            ServerWithSessions.failReads = false
+        }
+        look(shell)
+        assertTrue(shell.tmuxState.value.presence is TmuxPresence.Shell)
+        toSessions()
+        tap(heading)
+        see("agent")
+        assertEquals(listOf("agent"), row("agent"))
+        assertEquals(Destination.Shell, shell.destination.value)
+        tap("agent")
+        val fresh = opened(listOf(source, shell))
+        inFront(fresh)
+        assertTrue(shell.alive.value && !shell.isClosedByUser)
+        assertEquals(listOf(source, shell, fresh), sessions)
+    }
+
+    @Test(timeout = 90_000)
     fun takingOverMustNotReplaceALiveShell() = onPage {
         tap(text(R.string.nav_connections))
         val active = open(host, "agent")
