@@ -215,6 +215,7 @@ pub(super) fn resolve(
 impl Reader<'_> {
     fn run(&mut self, last: bool) {
         let mut active = Active::Yes;
+        let mut ignored: Option<String> = None;
         // The most an included file can be: what it was included in.
         let mut limit = Active::Yes;
         let mut outer = Vec::new();
@@ -228,7 +229,10 @@ impl Reader<'_> {
         while let Some(step) = self.program.steps.get(i) {
             i += 1;
             match &step.op {
-                Op::File => (active, limit) = (Active::Yes, Active::Yes),
+                Op::File => {
+                    ignored = None;
+                    (active, limit) = (Active::Yes, Active::Yes);
+                }
                 Op::Enter => {
                     outer.push((active, limit));
                     limit = active;
@@ -260,7 +264,25 @@ impl Reader<'_> {
                         None => Active::Open(i - 1),
                     }
                 }
-                Op::Set(keyword, value) => self.set(step, active, keyword, value),
+                Op::Set(keyword, value) => {
+                    if self.program.directory
+                        && *keyword == "IgnoreUnknown"
+                        && active == Active::Yes
+                        && ignored.is_none()
+                    {
+                        ignored = Some(value.to_ascii_lowercase());
+                    }
+                    self.set(step, active, keyword, value)
+                }
+                Op::Unknown(keyword) => {
+                    if active != Active::No
+                        && !ignored
+                            .as_ref()
+                            .is_some_and(|p| any_of(p.split(','), keyword))
+                    {
+                        self.out.doubts.push(Doubt::Line("Unknown", step.at()));
+                    }
+                }
                 Op::Paths(keyword, values) => {
                     if active == Active::Yes && !self.out.taken(keyword) {
                         self.out.options.insert(keyword, values.clone());
@@ -294,7 +316,9 @@ impl Reader<'_> {
             }
             return;
         }
-        if step.file < self.users && !self.out.set.contains(&keyword) {
+        if (step.file < self.users || self.program.directory && keyword == "LocalForward")
+            && !self.out.set.contains(&keyword)
+        {
             self.out.set.push(keyword);
         }
         if self.program.directory

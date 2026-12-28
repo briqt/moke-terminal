@@ -7,7 +7,7 @@ use super::{
     SshConfigContext, SshConfigError, SshConfigFile, SshConfigProblem, SshConfigReason,
     SshConfigSkipped,
     import::directory_matches,
-    list::{Entry, Names, group_names},
+    list::{Entry, Names, Target, group_names},
     parse::Keyword,
     program::Sources,
 };
@@ -147,6 +147,16 @@ fn external(options: &BTreeMap<Keyword, Vec<String>>) -> Option<Keyword> {
     })
 }
 
+pub(super) fn equivalent_known(target: &Target) -> bool {
+    !target.needs_user
+        && target.problem.is_none()
+        && external(&target.options).is_none()
+        && target
+            .hops
+            .iter()
+            .all(|(_, hop)| external(&hop.options).is_none())
+}
+
 fn usage(entry: &Entry) -> SshConfigUse {
     use SshConfigUse::*;
     let target = &entry.target;
@@ -192,25 +202,14 @@ pub fn ssh_config_directory(
 ) -> Result<SshConfigDirectory, SshConfigError> {
     let mut sources = Sources::read(files, context)?;
     let program = sources.directory(system_directory)?;
-    let entries = Names::new(&program, context, files.len(), &sources).entries()?;
+    let mut names = Names::new(&program, context, files.len(), &sources);
+    let entries = names.entries()?;
     let uses: Vec<_> = entries.iter().map(usage).collect();
     // A single fully resolved jump can be compared with a saved route.
     // A condition or a command that might alter the route cannot.
-    let eligible: Vec<_> = uses
+    let eligible: Vec<_> = entries
         .iter()
-        .zip(&entries)
-        .map(|(usage, entry)| match usage {
-            SshConfigUse::Evaluated => true,
-            SshConfigUse::Local(SshConfigProblem {
-                reason: SshConfigReason::Setting { name },
-                ..
-            }) => {
-                name == "ProxyJump"
-                    && entry.target.problem.is_none()
-                    && entry.target.hops.len() == 1
-            }
-            _ => false,
-        })
+        .map(|e| equivalent_known(&e.target))
         .collect();
     let represented = directory_matches(&entries, saved, &eligible);
     let mut digest = Sha256::new();
@@ -241,7 +240,7 @@ pub fn ssh_config_directory(
         code_hosts: vec![],
         represented: vec![],
         missing_includes: program.cut.len() as u32,
-        skipped: sources.skipped(),
+        skipped: sources.skipped_in_directory(&names.unknown),
     };
     let used = program
         .steps
@@ -593,5 +592,91 @@ Host git
         );
         assert!(matches!(through.usage, SshConfigUse::Local(_)));
         assert_eq!(dir.code_hosts.len(), 1);
+    }
+
+    #[test]
+    fn a_refusing_jump_cannot_be_delegated_by_its_proxy_command() {
+        let files = [file(
+            "config",
+            "Host app\n ProxyJump gw\nHost gw\n RefuseConnection blocked\n ProxyCommand custom",
+        )];
+        let dir = read(&files, vec![], &[]);
+        let app = host(&dir, "app");
+        assert!(matches!(&app.usage,SshConfigUse::Blocked(SshConfigProblem{
+            jump, reason:SshConfigReason::Refused{..}
+        }) if jump=="gw"));
+    }
+
+    #[test]
+    fn the_same_unknown_condition_name_does_not_prove_equal_identities() {
+        let files = [file(
+            "config",
+            "Host a b\n HostName box\nMatch originalhost a exec first\n IdentityFile key-a\nMatch originalhost b exec second\n IdentityFile key-b",
+        )];
+        let dir = read(&files, vec![], &[]);
+        assert_eq!(host(&dir, "a").names, ["a"]);
+        assert_eq!(host(&dir, "b").names, ["b"]);
+    }
+
+    #[test]
+    fn ignore_unknown_must_already_apply_to_this_source() {
+        let dir = read(
+            &[file("config", "IgnoreUnknown Fut*\nFuture yes\nHost a")],
+            vec![],
+            &[],
+        );
+        assert_eq!(host(&dir, "a").usage, SshConfigUse::Evaluated);
+        assert!(dir.skipped.is_empty());
+        let files = [
+            file(
+                "config",
+                "Host a\nFuture yes\nIgnoreUnknown Fut*\nHost b\nFuture yes",
+            ),
+            file("unused", "IgnoreUnknown Fut*"),
+        ];
+        let dir = read(&files, vec![], &[]);
+        assert!(matches!(host(&dir, "a").usage, SshConfigUse::Blocked(_)));
+        assert!(matches!(host(&dir, "b").usage, SshConfigUse::Blocked(_)));
+        assert_eq!(dir.skipped[0].lines, [2, 5]);
+        let dir = read(
+            &[file(
+                "config",
+                "Host a\n IgnoreUnknown Fut*\nHost *\n Future yes\nHost b",
+            )],
+            vec![],
+            &[],
+        );
+        assert_eq!(host(&dir, "a").usage, SshConfigUse::Evaluated);
+        assert!(matches!(host(&dir, "b").usage, SshConfigUse::Blocked(_)));
+        assert_eq!(dir.skipped[0].lines, [4]);
+    }
+
+    #[test]
+    fn explicit_current_directory_does_not_hide_an_include() {
+        let files = [
+            file(
+                r"C:\Desk\.ssh\config",
+                "Include .\\profile\\*.cfg\nHost app",
+            ),
+            file(r"C:\Desk\.ssh\profile\.\a.cfg", "User deploy"),
+        ];
+        let dir = read(&files, vec![], &[]);
+        assert_eq!(host(&dir, "app").target.place.username, "deploy");
+        assert_eq!(dir.missing_includes, 0);
+        let files = [
+            file("config", "Include link/../known\nHost app"),
+            file(r"C:\Desk\.ssh\known", "User deploy"),
+        ];
+        assert_eq!(read(&files, vec![], &[]).missing_includes, 1);
+    }
+
+    #[test]
+    fn a_forward_the_import_can_store_is_still_unused_in_the_directory() {
+        let files = [file(
+            "config",
+            "Host app\n LocalForward 8080 localhost:8080",
+        )];
+        let dir = read(&files, vec![], &[]);
+        assert_eq!(host(&dir, "app").unused, ["LocalForward"]);
     }
 }

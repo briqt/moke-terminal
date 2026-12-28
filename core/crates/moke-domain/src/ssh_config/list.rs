@@ -163,6 +163,7 @@ pub(super) struct Names<'a> {
     sources: &'a Sources<'a>,
     /// Many hosts share a jump host.
     known: HashMap<Asked, Rc<Resolved>>,
+    pub unknown: HashSet<(usize, u32)>,
 }
 
 impl<'a> Names<'a> {
@@ -178,6 +179,15 @@ impl<'a> Names<'a> {
             users,
             sources,
             known: HashMap::new(),
+            unknown: HashSet::new(),
+        }
+    }
+
+    fn note_unknown(&mut self, resolved: &Resolved) {
+        for doubt in &resolved.doubts {
+            if let Doubt::Line("Unknown", at) = doubt {
+                self.unknown.insert((at.file, at.line));
+            }
         }
     }
 
@@ -212,9 +222,14 @@ impl<'a> Names<'a> {
             let Some(at) = resolved.declared.clone() else {
                 continue;
             };
+            self.note_unknown(&resolved);
             let target = self.target(&resolved);
             let line = lines.entry(at.clone()).or_default();
-            if let Some(same) = line.iter().find(|i| out[**i].target == target) {
+            // Equal diagnostics cannot establish that two aliases would
+            // select the same identity when evaluated by another client.
+            if (!self.program.directory || super::directory::equivalent_known(&target))
+                && let Some(same) = line.iter().find(|i| out[**i].target == target)
+            {
                 out[*same].names.push(name.clone());
                 continue;
             }
@@ -243,6 +258,7 @@ impl<'a> Names<'a> {
             user,
             hop.port,
         );
+        self.note_unknown(&found);
         let found = Rc::new(found);
         self.known.insert(key, found.clone());
         found
@@ -264,7 +280,16 @@ impl<'a> Names<'a> {
             if directory
                 && matches!(
                     reason,
-                    SshConfigReason::Refused { .. } | SshConfigReason::JumpLoop
+                    SshConfigReason::Refused { .. }
+                        | SshConfigReason::JumpLoop
+                        | SshConfigReason::Line { .. }
+                )
+                && !matches!(
+                    &target.problem,
+                    Some(SshConfigProblem {
+                        reason: SshConfigReason::Refused { .. },
+                        ..
+                    })
                 )
             {
                 target.problem = None;
@@ -352,7 +377,7 @@ impl<'a> Names<'a> {
                 "AddKeysToAgent" | "UseKeychain" => true,
                 "IdentityFile" => keys.clone().next().is_none(),
                 "RemoteCommand" => runnable,
-                "LocalForward" => ports.iter().all(Option::is_some),
+                "LocalForward" => !self.program.directory && ports.iter().all(Option::is_some),
                 "RequestTTY" => value != "no",
                 "AddressFamily" => value == "any",
                 "SessionType" => value == "default",
@@ -458,6 +483,19 @@ impl<'a> Names<'a> {
             let Some(first) = hops.first().cloned() else {
                 return Ok(route);
             };
+            if self.program.directory {
+                // Check the known hops before following the next command.
+                // Delegation cannot override a refusal on an earlier hop.
+                for hop in &hops {
+                    let node = self.resolve(hop);
+                    if let Some(
+                        reason @ (SshConfigReason::Refused { .. } | SshConfigReason::Line { .. }),
+                    ) = self.reason(&node)
+                    {
+                        return Err((hop.host.clone(), reason));
+                    }
+                }
+            }
             if route.contains(&first) {
                 return Err((String::new(), SshConfigReason::JumpLoop));
             }

@@ -25,6 +25,7 @@ pub(super) enum Op {
     Set(Keyword, String),
     Paths(Keyword, Vec<String>),
     Bad(Keyword),
+    Unknown(String),
 }
 
 /// One condition of a `Match` line.
@@ -141,6 +142,15 @@ impl<'a> Sources<'a> {
             {
                 return Vec::new();
             }
+            // Only a single-dot component is redundant without knowing
+            // what a symbolic link in the supplied path points to.
+            let path = |text: &str| {
+                text.split('/')
+                    .filter(|p| *p != ".")
+                    .collect::<Vec<_>>()
+                    .join("/")
+                    .to_ascii_lowercase()
+            };
             let pattern = if let Some(rest) = pattern.strip_prefix("~/") {
                 format!("{home}/{rest}")
             } else if pattern.starts_with('/') || pattern.as_bytes().get(1..3) == Some(b":/") {
@@ -152,9 +162,9 @@ impl<'a> Sources<'a> {
                     "{}/{pattern}",
                     system.replace('\\', "/").trim_end_matches('/')
                 )
-            }
-            .to_ascii_lowercase();
-            let names = |n: usize| self.files[n].name.replace('\\', "/").to_ascii_lowercase();
+            };
+            let pattern = path(&pattern);
+            let names = |n: usize| path(&self.files[n].name.replace('\\', "/"));
             let mut files: Vec<_> = (0..self.files.len())
                 .filter(|i| {
                     if chain.contains(i) {
@@ -223,18 +233,26 @@ impl<'a> Sources<'a> {
             let keyword = keyword.to_ascii_lowercase();
             ignored.iter().any(|p| any_of(p.split(','), &keyword))
         };
-        (0..if self.system_dir.is_some() {
-            self.files.len()
-        } else {
-            self.users
+        self.skipped_where(self.users, |_, _, keyword| !expected(keyword))
+    }
+    pub fn skipped_in_directory(&self, unknown: &HashSet<(usize, u32)>) -> Vec<SshConfigSkipped> {
+        self.skipped_where(self.files.len(), |file, line, _| {
+            unknown.contains(&(file, line))
         })
+    }
+    fn skipped_where(
+        &self,
+        count: usize,
+        unknown: impl Fn(usize, u32, &str) -> bool,
+    ) -> Vec<SshConfigSkipped> {
+        (0..count)
             .map(|file| SshConfigSkipped {
                 file: self.files[file].name.clone(),
                 lines: self.lines[file]
                     .iter()
-                    .filter(|(_, line)| match line {
+                    .filter(|(at, line)| match line {
                         Line::Bad(..) => true,
-                        Line::Unknown(keyword) => !expected(keyword),
+                        Line::Unknown(keyword) => unknown(file, *at, keyword),
                         Line::Match(args) => {
                             tests(args).iter().any(|t| t.subject == Subject::Broken)
                         }
@@ -355,7 +373,9 @@ impl<'a> Sources<'a> {
                 }
                 Line::Paths(keyword, paths) => Op::Set(keyword, paths.join(" ")),
                 Line::Bad(keyword, _) => Op::Bad(keyword),
-                Line::Unknown(_) if self.system_dir.is_some() => Op::Bad("Unknown"),
+                Line::Unknown(keyword) if self.system_dir.is_some() => {
+                    Op::Unknown(keyword.to_ascii_lowercase())
+                }
                 Line::Unknown(_) => continue,
                 Line::Include(args) => {
                     for arg in args {
