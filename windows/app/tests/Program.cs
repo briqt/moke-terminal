@@ -121,6 +121,10 @@ internal static unsafe class Program
             SavedHost.Draft(null, "", "", " ", "::1", "22", out _) != "user" ||
             SavedHost.Draft(null, "", "", "u", "u@host", "22", out _) != "address")
             throw new Exception("Host draft mismatch");
+        if (!saved.SameEndpoint(saved with { Name = "New", Revision = "r2" }) ||
+            saved.SameEndpoint(saved with { Id = "b" }) || saved.SameEndpoint(saved with { User = "v" }) ||
+            saved.SameEndpoint(saved with { Address = "other.invalid" }) || saved.SameEndpoint(saved with { Port = 2222 }))
+            throw new Exception("Connected host mismatch");
         foreach (string port in new[] { "", "0", "-1", "+1", "65536", "2.2" })
             if (SavedHost.Draft(null, "", "", "u", "::1", port, out _) != "port")
                 throw new Exception("Invalid port accepted");
@@ -130,7 +134,13 @@ internal static unsafe class Program
             {"attempt":5,"ask":9,"kind":"password","address":"example.invalid","port":22,"user":"u"}
             """);
         login.Begin(13);
-        if (login.AcceptsInput || !login.Prompt(password) || login.Dismiss(4, 9) || login.Dismiss(5, 8))
+        var trust = Parse("""
+            {"attempt":5,"ask":8,"kind":"trust","address":"example.invalid","port":22,"user":"u","algorithm":"key","fingerprint":"sample"}
+            """);
+        if (login.Prompt(password) ||
+            !login.Snapshot(Parse("""{"source":"saved","host":"a","attempt":5,"stage":"connecting"}""")) ||
+            login.AcceptsInput || !login.Prompt(trust) || !login.Question.Trust || !login.Dismiss(5, 8) ||
+            login.Prompt(trust) || !login.Prompt(password) || login.Dismiss(4, 9) || login.Dismiss(5, 8))
             throw new Exception("Question mismatch");
         var bytes = new System.Buffers.ArrayBufferWriter<byte>();
         const string sample = " \u03BB\"\\ ";
@@ -151,21 +161,29 @@ internal static unsafe class Program
             !login.Snapshot(Parse("""{"source":"saved","host":"a","attempt":6,"stage":"asking"}""")) ||
             login.AcceptsInput ||
             !login.Snapshot(Parse("""{"source":"saved","host":"a","attempt":6,"stage":"asking","question":17}""")) ||
-            !login.AcceptsInput || login.Prompt(password) || (ulong)login.PasteTarget()["question"] != 17 ||
-            !login.Snapshot(Parse("""{"source":"saved","host":"a","attempt":6,"stage":"opening"}""")) ||
+            !login.AcceptsInput || login.Prompt(password)) throw new Exception("Server question mismatch");
+        var firstPaste = login.PasteTarget();
+        if (!login.Snapshot(Parse("""{"source":"saved","host":"a","attempt":6,"stage":"asking","question":18}""")) ||
+            (ulong)firstPaste["question"] != 17 || (ulong)login.PasteTarget()["question"] != 18 ||
+            (ulong)firstPaste["attempt"] != 6 || !login.Snapshot(Parse("""{"source":"saved","host":"a","attempt":6,"stage":"opening"}""")) ||
             login.AcceptsInput)
             throw new Exception("Input carried across connection attempts");
     }
 
-    public static void Main()
+    public static void Main(string[] args)
     {
+        CheckDetail();
+        CheckRemote();
+        if (args is ["--protocol"])
+        {
+            Console.WriteLine("Session details, saved hosts and SSH input checks passed");
+            return;
+        }
         Expect(Native.moke_measure(96, 120, 30, 21, out var normal));
         Expect(Native.moke_measure(192, 120, 30, 21, out var large));
         Expect((int)large.Width, (int)normal.Width * 2);
         Expect((int)large.Height, (int)normal.Height * 2);
         Expect(Native.moke_measure(0, 120, 30, 21, out _), -2);
-        CheckDetail();
-        CheckRemote();
         Expect(sizeof(Native.Size), 28);
         Expect(sizeof(Native.Pointer), 28);
         Expect(Native.moke_measure(96, 120, 30, 0, out var automatic));

@@ -44,6 +44,7 @@ internal static partial class Strings
         return time.ToString(Zh ? "M 月 d 日" : "MMM d", System.Globalization.CultureInfo.InvariantCulture);
     }
 
+    internal static string Disconnected => Zh ? "已断开" : "Disconnected";
     internal static string Reconnect => Zh ? "重新连接" : "Reconnect";
     internal static string ClosePane => Zh ? "关闭窗格" : "Close pane";
     internal static string TrustHost => Zh ? "信任此主机？" : "Trust this host?";

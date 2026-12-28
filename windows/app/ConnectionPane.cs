@@ -17,6 +17,7 @@ public sealed partial class MainWindow
 {
     private bool CanType => attached && current?.Id == bound && current.Remote?.AcceptsInput != false;
     private long inputEpoch;
+    private bool awaitingTextKey;
     private readonly HashSet<uint> remoteKeys = [];
     private Control? paneFocus;
     private PasswordBox? password;
@@ -38,10 +39,17 @@ public sealed partial class MainWindow
             }
             if (open != null && !result.Ok() && login.Attempt == 0)
             {
-                Remove(row, false);
-                if (result.Str("status") != "cancelled") ShowError("ssh", Strings.HostError(login.Error));
+                // A failed snapshot may replace an earlier starting snapshot in the poll queue.
+                bool cancelled = result.Str("status") == "cancelled";
+                DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+                {
+                    if (host.Closing || login.Attempt != 0 || login.Command != 0) return;
+                    if (sessions.Contains(row)) Remove(row, false);
+                    if (!cancelled) ShowError("ssh", Strings.HostError(login.Error));
+                });
                 return;
             }
+            row.RefreshState();
             UpdateHeader();
             if (row.CloseAfterLogin)
             {
@@ -50,6 +58,7 @@ public sealed partial class MainWindow
             }
         }, out var id)) return false;
         row.Remote!.Begin(id);
+        row.RefreshState();
         UpdateHeader();
         return true;
     }
@@ -91,6 +100,7 @@ public sealed partial class MainWindow
         {
             ++inputEpoch;
             remoteKeys.Clear();
+            awaitingTextKey = true;
             high = default;
             if (menu.IsOpen) menu.Hide();
             if (button != 0) { CancelDrag(); Terminal.ReleasePointerCaptures(); }
@@ -132,18 +142,26 @@ public sealed partial class MainWindow
         }
         if (ConnectionBar.Children.Count > 0 && ConnectionBar.Children[0] is Grid bar && bar.Children.Count > 1)
             paneFocus = bar.Children[1] as Button;
-        if (inputChanged && active && !modal && !shellMenu.IsOpen && !sessions.Any(s => s.Editing || s.MenuOpen))
+        if (inputChanged && !modal && !shellMenu.IsOpen && !sessions.Any(s => s.Editing || s.MenuOpen))
+        {
+            Root.UpdateLayout();
             FocusTerminal();
+        }
     }
 
     private void ShowQuestion(SessionRow row, LoginQuestion question)
     {
+        long shown = inputEpoch;
+        void Reply(bool accept)
+        {
+            if (shown == inputEpoch) Answer(row, question, accept);
+        }
         LoginPane.Visibility = Visibility.Visible;
         var progress = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         foreach (var step in new[] { Strings.Connect, Strings.Fingerprint, Strings.SignIn })
         {
             bool done = step == Strings.Connect || (step == Strings.Fingerprint && !question.Trust);
-            progress.Children.Add(new FontIcon { Glyph = done ? "\uE73E" : step == Strings.SignIn && question.Trust ? "\uEA3A" : "\uEA3B", FontSize = 13 });
+            progress.Children.Add(new FontIcon { Glyph = done ? "\uE73E" : step == Strings.SignIn && question.Trust ? "\uECCA" : "\uECCB", FontSize = 13 });
             progress.Children.Add(new TextBlock { Text = step, Style = StyleFor("Subtle") });
         }
         LoginFields.Children.Add(progress);
@@ -173,15 +191,15 @@ public sealed partial class MainWindow
             {
                 if (e.Key != VirtualKey.Enter) return;
                 e.Handled = true;
-                if (!e.KeyStatus.WasKeyDown) Answer(row, question, true);
+                if (!e.KeyStatus.WasKeyDown) Reply(true);
             };
             LoginFields.Children.Add(password);
         }
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         var accept = new Button { Content = question.Trust ? Strings.Trust : Strings.SignIn, Style = StyleFor("AccentButtonStyle") };
         var cancel = new Button { Content = Strings.Cancel };
-        accept.Click += (_, _) => Answer(row, question, true);
-        cancel.Click += (_, _) => Answer(row, question, false);
+        accept.Click += (_, _) => Reply(true);
+        cancel.Click += (_, _) => Reply(false);
         actions.Children.Add(accept);
         actions.Children.Add(cancel);
         LoginFields.Children.Add(actions);
@@ -198,7 +216,8 @@ public sealed partial class MainWindow
         void Complete(JsonElement result)
         {
             if (result.Ok() || result.Str("code") == "stale" || !sessions.Contains(row) || row.Hidden ||
-                login.Attempt != question.Attempt || login.Command == 0 || login.Question != null) return;
+                current != row || offTerminal || login.Attempt != question.Attempt ||
+                login.Command == 0 || login.Question != null) return;
             ShowError("ssh", Strings.HostError(result.Str("code")));
         }
         bool sent;

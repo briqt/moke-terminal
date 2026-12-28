@@ -33,6 +33,10 @@ internal sealed record SavedHost(string Id, string Revision, string Name, string
             item.Str("address"), item.Int("port"), item.Str("user"), last);
     }
 
+    // A label edit preserves the connection. A new destination with the same ID does not.
+    internal bool SameEndpoint(SavedHost? other) => other != null && Id == other.Id &&
+        User == other.User && Address == other.Address && Port == other.Port;
+
     internal JsonObject Reference() => new() { ["source"] = "saved", ["id"] = Id, ["revision"] = Revision };
 
     // Rust validates the complete record. Catch incomplete fields before sending, especially
@@ -93,11 +97,13 @@ internal sealed class Connection(SavedHost target)
 
     internal JsonObject PasteTarget() => new() { ["attempt"] = Attempt, ["question"] = ServerQuestion };
     private ulong previous;
+    private readonly HashSet<ulong> seenQuestions = [];
 
     internal void Begin(ulong command)
     {
         Command = command;
         previous = Attempt;
+        seenQuestions.Clear();
         ServerQuestion = 0;
         Question = null;
         Cancelling = false;
@@ -116,7 +122,12 @@ internal sealed class Connection(SavedHost target)
         Command = 0;
         Question = null;
         Cancelling = false;
-        if (result.Ok()) return; // Only a ready session snapshot enables ordinary input.
+        ServerQuestion = 0;
+        if (result.Ok())
+        {
+            if (Stage == "asking") Stage = "opening";
+            return; // Only a ready session snapshot enables ordinary input.
+        }
         Stage = "disconnected";
         if (result.Str("status") == "cancelled") Error = "cancelled";
         else if (result.Str("code") is { Length: > 0 } code) Error = code;
@@ -154,12 +165,14 @@ internal sealed class Connection(SavedHost target)
     {
         var kind = value.Str("kind");
         ulong ask = value.Number("ask");
-        if (Command == 0 || Cancelling || ask == 0 || kind is not ("trust" or "password") ||
+        if (Command == 0 || Cancelling || Attempt == previous || value.Number("attempt") != Attempt ||
+            Stage is "disconnected" or "ready" || ask == 0 || kind is not ("trust" or "password") ||
             value.Str("address") != Target.Address || value.Int("port") != Target.Port ||
             value.Str("user") != Target.User ||
-            (kind == "trust" && (value.Str("algorithm").Length == 0 || value.Str("fingerprint").Length == 0)) ||
-            !SelectAttempt(value.Number("attempt"))) return false;
-        if (Question?.Ask == ask) return false;
+            (kind == "trust" && (value.Str("algorithm").Length == 0 || value.Str("fingerprint").Length == 0))) return false;
+        if (!seenQuestions.Add(ask)) return false;
+        Stage = kind == "trust" ? "trust" : "login";
+        ServerQuestion = 0;
         Question = new(Attempt, ask, kind == "trust",
             SavedHost.Endpoint(Target.User, Target.Address, Target.Port, true),
             value.Str("algorithm"), value.Str("fingerprint"));

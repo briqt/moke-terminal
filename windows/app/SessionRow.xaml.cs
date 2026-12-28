@@ -22,14 +22,14 @@ public sealed partial class SessionRow : UserControl
     internal string? Fallback;
     internal bool HasSelection, CloseAfterLogin;
     internal bool NeedsAttention => State.Str("mark") == "attention";
-    internal bool Ticking => State.Str("detail") is "running" or "done";
+    internal bool Ticking => (Remote == null || Remote.Stage == "ready") && State.Str("detail") is "running" or "done";
     internal bool Hidden { get; set; }
     internal bool Editing => Editor.Visibility == Visibility.Visible;
     internal bool MenuOpen => actions.IsOpen;
     internal event Action? Selected, Duplicate, CloseRequested, EditCancelled;
     internal event Action<string>? Renamed;
 
-    private bool hovering;
+    private bool hovering, showEndpoint;
     private long updated;
     private string fullDetail = "";
     private readonly MenuFlyout actions = new();
@@ -115,7 +115,8 @@ public sealed partial class SessionRow : UserControl
 
     private void UpdateColors()
     {
-        Label.Foreground = State.Str("phase") is "ended" or "failed" ? Ended.Stroke : Unread.Fill;
+        bool ended = Remote == null ? State.Str("phase") is "ended" or "failed" : Remote.Stage == "disconnected";
+        Label.Foreground = ended ? Ended.Stroke : Unread.Fill;
         Detail.Foreground = State.Str("mark") == "failed" ? Failed.Fill : Ended.Stroke;
     }
 
@@ -123,9 +124,27 @@ public sealed partial class SessionRow : UserControl
     {
         State = value.ValueKind == JsonValueKind.Undefined ? default : value.Clone();
         updated = Environment.TickCount64;
-        Label.Text = Caption;
+        RefreshState();
+    }
+
+    internal void ShowEndpoint(bool show)
+    {
+        if (showEndpoint == show) return;
+        showEndpoint = show;
+        RefreshState();
+    }
+
+    internal void RefreshState()
+    {
+        Label.Text = showEndpoint && Remote != null ? $"{Remote.Target.Target} · {Caption}" : Caption;
+        ToolTipService.SetToolTip(ActivateRow, showEndpoint ? Label.Text : null);
         Label.FontWeight = State.Flag("bold") ? FontWeights.SemiBold : FontWeights.Normal;
-        var mark = State.Str("mark");
+        var mark = Remote?.Stage switch
+        {
+            "disconnected" => "disconnected",
+            "connecting" => "none",
+            _ => State.Str("mark")
+        };
         Attention.Visibility = mark == "attention" ? Visibility.Visible : Visibility.Collapsed;
         Failed.Visibility = mark == "failed" ? Visibility.Visible : Visibility.Collapsed;
         Unread.Visibility = mark == "unread" ? Visibility.Visible : Visibility.Collapsed;
@@ -134,12 +153,17 @@ public sealed partial class SessionRow : UserControl
         Progress.IsActive = mark == "progress";
         UpdateColors();
         Tick();
-        AutomationProperties.SetName(ActivateRow, $"{Caption} {fullDetail}");
+        AutomationProperties.SetName(ActivateRow, $"{Label.Text} {fullDetail}");
     }
 
     internal void Tick()
     {
-        string next = Strings.Detail(State, (int)((Environment.TickCount64 - updated) / 1000));
+        string next = Remote?.Stage switch
+        {
+            null or "ready" => Strings.Detail(State, (int)((Environment.TickCount64 - updated) / 1000)),
+            "disconnected" => Strings.Disconnected,
+            var stage => Strings.LoginStage(stage)
+        };
         if (next == fullDetail) return;
         fullDetail = next;
         FitPath();

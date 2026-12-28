@@ -113,8 +113,17 @@ public sealed partial class MainWindow : Window
             if (host.Closing || modal || offTerminal || menuEpoch != inputEpoch || !CanType) return;
             FocusTerminal();
             // Commands target the view; focus can be restored later by WinUI.
-            if (action.Length > 0 && bound == menuView && current?.Id == menuView)
-                host.Send(action, menuView, action == "paste" ? pasteTarget : null);
+            if (action.Length == 0 || bound != menuView || current?.Id != menuView) return;
+            if (action != "paste" || pasteTarget == null) host.Send(action, menuView);
+            else
+            {
+                long epoch = menuEpoch;
+                host.Send(action, menuView, pasteTarget, result =>
+                {
+                    if (epoch == inputEpoch && result.Str("status") == "error" && result.Str("code") != "stale")
+                        ShowError(result.Str("code"));
+                });
+            }
         };
         edge.Tick += (_, _) => { if (attached && !host.Closing) Native.moke_pointer(host.Handle, bound, drag); };
         elapsed.Tick += (_, _) =>
@@ -409,7 +418,11 @@ public sealed partial class MainWindow : Window
         }
         if (!host.Check(status)) return;
         if (on) lastInput = input;
-        else remoteKeys.Clear();
+        else
+        {
+            remoteKeys.Clear();
+            if (current?.Remote != null) awaitingTextKey = true;
+        }
         focus = on;
         high = default;
     }
@@ -419,6 +432,7 @@ public sealed partial class MainWindow : Window
     private void Character(UIElement sender, CharacterReceivedRoutedEventArgs e)
     {
         if (!focus || host.Closing || !CanType || !active || modal || offTerminal) return;
+        if (awaitingTextKey) { e.Handled = true; return; }
         char c = e.Character;
         if (char.IsControl(c)) return;
         if (char.IsHighSurrogate(c)) { high = c; return; }

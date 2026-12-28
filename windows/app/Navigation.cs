@@ -236,7 +236,12 @@ public sealed partial class MainWindow
             if (down) remoteKeys.Add(key.Vk);
         }
         int status = Native.moke_key(host.Handle, bound, key);
-        if (status == Native.Pass) return false;
+        if (status == Native.Pass)
+        {
+            // XAML may deliver a character after its original question has gone away.
+            if (down) awaitingTextKey = false;
+            return false;
+        }
         host.Check(status);
         return true;
     }
@@ -257,7 +262,7 @@ public sealed partial class MainWindow
         (8, 9) or (12, 9) => () => Cycle(mods == 8 ? 1 : -1),
         (12, 0x48) when remoteEnabled => ShowHosts,
         (12, 0x54) => () => Open(),
-        (12, 0x57) => () => { if (current != null) RequestClose(current); },
+        (12, 0x57) when !browsing => () => { if (current != null) RequestClose(current); },
         (12, 0x42) => ToggleSidebar,
         (12, 0x4A) => () => Cycle(1, true),
         (8, 188) => () => Settings(false),

@@ -12,11 +12,13 @@ namespace MokeTerminal;
 public sealed partial class MainWindow
 {
     private Control? editorFocus;
+    private StackPanel? editPage;
 
     private void ShowList()
     {
         if (hostWrite) return;
         editorFocus = null;
+        editPage = null;
         HostEditor.Content = null;
         HostEditor.Visibility = Visibility.Collapsed;
         HostList.Visibility = Visibility.Visible;
@@ -131,9 +133,9 @@ public sealed partial class MainWindow
         {
             issue.Children.Clear();
             issue.Visibility = Visibility.Visible;
-            if (code is "missing" or "conflict" or "read")
+            if (code is "missing" or "conflict" or "read" or "write")
             {
-                if (code != "read") connect.IsEnabled = save.IsEnabled = false;
+                if (code is "missing" or "conflict") connect.IsEnabled = save.IsEnabled = false;
                 issue.Children.Add(Bar(Strings.HostError(code), false, (Strings.Refresh, Refresh)));
             }
             else issue.Children.Add(Bar(Strings.HostError(code), false));
@@ -145,7 +147,7 @@ public sealed partial class MainWindow
             if (hostWrite) return;
             ReadHosts(error =>
             {
-                if (!ReferenceEquals(HostEditor.Content, page) || hostWrite) return;
+                if (editPage != page || hostWrite) return;
                 if (error != "" && error != "unsupported") { Warning(error); return; }
                 if (original == null) { issue.Visibility = Visibility.Collapsed; return; }
                 var latest = savedHosts?.Find(h => h.Id == original.Id);
@@ -174,7 +176,7 @@ public sealed partial class MainWindow
 
         void Submit(bool andConnect)
         {
-            if (hostWrite || !browsing || modal || !ReferenceEquals(page, HostEditor.Content)) return;
+            if (hostWrite || !browsing || modal || editPage != page) return;
             System.Text.Json.Nodes.JsonObject args;
             if (delete) args = original!.Reference();
             else if (SavedHost.Draft(original, name.Text, group.Text, user.Text, address.Text, port.Text, out args) is { } invalid)
@@ -194,6 +196,18 @@ public sealed partial class MainWindow
                     return;
                 }
                 var saved = delete ? null : SavedHost.Read(result.Field("data"));
+                // Keep the last confirmed list useful even if the following read fails.
+                if (savedHosts != null)
+                {
+                    if (delete) savedHosts.RemoveAll(h => h.Id == original!.Id);
+                    else if (saved != null)
+                    {
+                        int index = savedHosts.FindIndex(h => h.Id == saved.Id);
+                        if (index < 0) savedHosts.Add(saved);
+                        else savedHosts[index] = saved;
+                    }
+                    UpdateHostTargets();
+                }
                 HostSearch.Text = "";
                 ShowList();
                 ReadHosts();
@@ -219,6 +233,7 @@ public sealed partial class MainWindow
 
         HostList.Visibility = Visibility.Collapsed;
         HostEditor.Visibility = Visibility.Visible;
+        editPage = page;
         HostEditor.Content = page;
         HostEditor.ChangeView(null, 0, null, true);
         Root.UpdateLayout();

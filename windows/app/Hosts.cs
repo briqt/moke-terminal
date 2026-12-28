@@ -83,6 +83,11 @@ public sealed partial class MainWindow
     private void ShowHosts()
     {
         if (!remoteEnabled || host.Closing || modal || !Bind(0, null)) return;
+        if (narrow && expandOnce)
+        {
+            expandOnce = false;
+            Layout(Root.ActualWidth);
+        }
         Terminal.Visibility = Preferences.Visibility = Visibility.Collapsed;
         HostPage.Visibility = Visibility.Visible;
         UpdateHeader();
@@ -102,6 +107,8 @@ public sealed partial class MainWindow
         void Complete(JsonElement result)
         {
             if (ticket != hostRead) return;
+            string previousError = listError;
+            var previous = savedHosts;
             var hosts = result.Field("data").Field("hosts");
             if (!result.Ok() || hosts.ValueKind != JsonValueKind.Array)
                 listError = result.Str("code") is { Length: > 0 } code ? code : "read";
@@ -114,9 +121,10 @@ public sealed partial class MainWindow
                     if (SavedHost.Read(item) is { } saved) savedHosts.Add(saved);
                     else listError = "unsupported";
                 }
-                HostCount.Text = savedHosts.Count == 0 ? "" : savedHosts.Count.ToString();
+                UpdateHostTargets();
             }
-            if (browsing) DrawCards();
+            if (browsing && (previousError != listError || previous == null || !previous.SequenceEqual(savedHosts!)))
+                DrawCards();
             finished?.Invoke(listError);
         }
         if (!host.Send("hosts", complete: Complete)) Complete(default);
@@ -217,7 +225,15 @@ public sealed partial class MainWindow
             column += span;
         }
         Cards.Children.Add(block);
-        UpdateCardStatus();
+    }
+
+    private void UpdateHostTargets()
+    {
+        if (savedHosts == null) return;
+        HostCount.Text = savedHosts.Count == 0 ? "" : savedHosts.Count.ToString();
+        foreach (var row in sessions)
+            if (row.Remote is { } login)
+                row.ShowEndpoint(!savedHosts.Any(login.Target.SameEndpoint));
     }
 
     private void UpdateCardStatus()
@@ -271,7 +287,7 @@ public sealed partial class MainWindow
             foreach (var row in sessions)
             {
                 if (row.Hidden || (local ? row.Remote != null || row.State.Str("shell") != id :
-                    row.Remote?.Target.Id != id)) continue;
+                    !target!.SameEndpoint(row.Remote?.Target))) continue;
                 if (row.State.Str("phase") != "ready") continue;
                 ++total;
                 urgent |= row.NeedsAttention;
