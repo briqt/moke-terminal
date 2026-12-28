@@ -240,6 +240,7 @@ public sealed partial class MainWindow
             string description = string.Join("  ", new[] { item.Name, note, activity, suffix }.Where(s => s.Length > 0));
             AutomationProperties.SetName(button, description);
             ToolTipService.SetToolTip(button, null);
+            var labels = new List<TextBlock>();
 
             TextBlock Label(string text, bool secondary)
             {
@@ -249,10 +250,11 @@ public sealed partial class MainWindow
                     TextWrapping = TextWrapping.NoWrap, TextTrimming = TextTrimming.CharacterEllipsis
                 };
                 if (secondary) label.Style = StyleFor("Subtle");
+                labels.Add(label);
                 label.IsTextTrimmedChanged += (_, _) =>
                 {
-                    if (label.IsTextTrimmed && button.Content == entry)
-                        ToolTipService.SetToolTip(button, description);
+                    if (ReferenceEquals(button.Content, entry))
+                        ToolTipService.SetToolTip(button, labels.Any(text => text.IsTextTrimmed) ? description : null);
                 };
                 return label;
             }
