@@ -37,6 +37,9 @@ public sealed partial class MainWindow
         var positions = sessions.Select((row, index) => (row, index)).Where(p => ordered.Contains(p.row)).ToArray();
         for (int i = 0; i < positions.Length; ++i) sessions[positions[i].index] = ordered[i];
         ArrangeRows();
+        // A rename can arrive without a new remote catalog. Leave the focused row in place.
+        chooser?.RefreshHeading();
+        browser?.RefreshHeading();
     }
 
     private void ArrangeRows()
@@ -76,8 +79,7 @@ public sealed partial class MainWindow
                 headings.Add(id, header);
             }
             bool fold = folded.Contains(id);
-            string label = id == "" ? Strings.Local : groupNames.GetValueOrDefault(id) is { Length: > 0 } name
-                ? name : group.First().Remote!.Target.Label;
+            string label = group.First().Remote?.Target.GroupLabel(groupNames) ?? Strings.Local;
             header.Name.Text = label;
             header.Count.Text = fold ? (group.Any(r => r.NeedsAttention) ? "▪ " : "") + group.Count() : "";
             header.Arrow.Glyph = fold ? "\uE76C" : "\uE70D";

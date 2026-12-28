@@ -28,6 +28,9 @@ internal sealed record RemoteHost(string Id, string Revision, string Name, strin
     internal string Label => Name.Length == 0 ? Address : Name;
     internal string Target => Endpoint(User, Address, Port, false);
 
+    internal string GroupLabel(IReadOnlyDictionary<string, string> names) =>
+        names.GetValueOrDefault(Id) is { Length: > 0 } name ? name : Label;
+
     internal static string Endpoint(string user, string address, int port, bool showPort)
     {
         if (address.Contains(':') && !address.StartsWith('[')) address = $"[{address}]";
@@ -92,7 +95,7 @@ internal sealed record RemoteHost(string Id, string Revision, string Name, strin
 }
 
 internal sealed record RemoteItem(string Token, string Name, string Doing, int Windows, int Elsewhere,
-    bool Here, bool Front, bool Selected, ulong Landing);
+    bool OwnClientsExcluded, bool Here, bool Front, bool Selected, ulong Landing);
 
 internal sealed record RemoteCatalog(string State, ulong Generation, bool Busy, bool Shell, bool Ended, RemoteItem[] Items)
 {
@@ -122,7 +125,8 @@ internal sealed record RemoteCatalog(string State, ulong Generation, bool Busy, 
                         break;
                     }
                     items.Add(new(token, name, item.Str("doing"), item.Int("windows"), item.Int("elsewhere"),
-                        item.Flag("here"), item.Flag("front"), item.Flag("selected") && !value.Flag("ended"), landing));
+                        item.Flag("ownClientsExcluded"), item.Flag("here"), item.Flag("front"),
+                        item.Flag("selected") && !value.Flag("ended"), landing));
                 }
             }
         }

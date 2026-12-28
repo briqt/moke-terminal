@@ -21,6 +21,7 @@ public sealed partial class MainWindow
         internal readonly ulong Attempt;
         internal readonly Grid Body = Columns(1);
         internal readonly bool InPane;
+        private readonly TextBlock heading;
         private readonly TextBlock status = new()
         {
             Style = StyleFor("Subtle"), TextWrapping = TextWrapping.Wrap, MaxLines = 2, TextTrimming = TextTrimming.CharacterEllipsis
@@ -53,12 +54,12 @@ public sealed partial class MainWindow
             }
             var title = Columns(2);
             title.ColumnDefinitions[1].Width = GridLength.Auto;
-            Cell(title, new TextBlock
+            heading = new TextBlock
             {
-                Text = InPane ? Strings.ChooseRemote : Strings.RemoteTitle(row.Remote.Target.Label),
                 FontSize = InPane ? 16 : 13, FontWeight = InPane ? FontWeights.SemiBold : FontWeights.Normal,
                 TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center
-            }, 0);
+            };
+            Cell(title, heading, 0);
             Describe(refresh, Strings.Refresh);
             refresh.Click += (_, _) => window.RefreshRemotes(this);
             Cell(title, refresh, 1);
@@ -153,6 +154,19 @@ public sealed partial class MainWindow
             Draw();
         }
 
+        internal void RefreshHeading()
+        {
+            if (catalog == null) return;
+            string label = Source.Remote!.Target.GroupLabel(window.groupNames);
+            heading.Text = InPane ? Strings.ChooseRemote : Strings.RemoteTitle(label);
+            string message = catalog.State != "known" ? Strings.RemoteStatus(catalog.State) :
+                entries.Children.Count == 0 && !string.IsNullOrWhiteSpace(filter.Text) ? Strings.NoneFound :
+                InPane || catalog.Items.Length == 0 ? Strings.RemoteCount(label, catalog.Items.Length) : "";
+            if (catalog.Ended && InPane) message = Strings.EndedRemote + " " + message;
+            status.Text = message;
+            status.Visibility = message.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        }
+
         private void Draw()
         {
             if (catalog == null) return;
@@ -160,13 +174,6 @@ public sealed partial class MainWindow
             var shown = catalog.Items.Where(i => search.Length == 0 ||
                 i.Name.Contains(search, StringComparison.CurrentCultureIgnoreCase) ||
                 i.Doing.Contains(search, StringComparison.CurrentCultureIgnoreCase)).ToArray();
-            string label = Source.Remote!.Target.Label;
-            string message = catalog.State != "known" ? Strings.RemoteStatus(catalog.State) :
-                shown.Length == 0 && search.Length > 0 ? Strings.NoneFound :
-                InPane || shown.Length == 0 ? Strings.RemoteCount(label, catalog.Items.Length) : "";
-            if (catalog.Ended && InPane) message = Strings.EndedRemote + " " + message;
-            status.Text = message;
-            status.Visibility = message.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
             var live = shown.Select(i => i.Token).ToHashSet();
             foreach (var token in buttons.Keys.Where(k => !live.Contains(k)).ToArray())
             {
@@ -213,6 +220,7 @@ public sealed partial class MainWindow
                 ++index;
             }
             list.Visibility = shown.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+            RefreshHeading();
             if (initial && InPane && preferred != null && refresh.FocusState != FocusState.Unfocused) FocusList();
         }
 
@@ -226,10 +234,7 @@ public sealed partial class MainWindow
             var details = Columns(2);
             details.ColumnSpacing = 8;
             details.ColumnDefinitions[1].Width = GridLength.Auto;
-            string suffix = string.Join(" · ", new[] {
-                item.Windows > 1 ? Strings.RemoteWindows(item.Windows) : "",
-                item.Elsewhere > 0 ? Strings.Elsewhere(item.Elsewhere) : ""
-            }.Where(s => s.Length != 0));
+            string suffix = Strings.RemoteDetails(item);
             TextBlock Sub(string value) => new()
             {
                 Text = value, Style = StyleFor("Subtle"), TextTrimming = TextTrimming.CharacterEllipsis

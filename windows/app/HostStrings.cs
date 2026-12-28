@@ -69,10 +69,16 @@ internal static partial class Strings
     internal static string AlreadyOpen => Zh ? "已打开" : "Open";
     internal static string CurrentRemote => Zh ? "当前" : "Current";
     internal static string StaleSessions => Zh ? "远端会话已变更，请重新选择。" : "Remote sessions changed. Choose again.";
-    internal static string RemoteWindows(int count) => Zh ? $"{count} 个窗口" : $"{count} windows";
-    internal static string Elsewhere(int count) => count == 1
-        ? (Zh ? "别处已连接" : "Connected elsewhere")
-        : (Zh ? $"{count} 处已连接" : $"{count} other clients");
+    internal static string RemoteDetails(RemoteItem item)
+    {
+        string windows = item.Windows <= 1 ? "" : Zh ? $"{item.Windows} 个窗口" : $"{item.Windows} windows";
+        int count = item.Elsewhere;
+        if (count <= 0) return windows;
+        string clients = item.OwnClientsExcluded
+            ? (Zh ? $"另有 {count} 个连接" : count == 1 ? "1 other client" : $"{count} other clients")
+            : (Zh ? $"已有 {count} 个连接" : count == 1 ? "1 client connected" : $"{count} clients connected");
+        return windows.Length == 0 ? clients : $"{windows} · {clients}";
+    }
     internal static string RemoteStatus(string state, bool brief = false) => state switch
     {
         "offline" => Zh ? "未连接" : "Offline",

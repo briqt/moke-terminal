@@ -334,7 +334,7 @@ stage ready. Server questions in stage asking retain their normal priority.
 Escape in the picker closes only the local pane.
 
 ```json
-{"state":"known","generation":7,"busy":false,"shell":true,"ended":false,"items":[{"token":"…","name":"build","doing":"","windows":1,"elsewhere":0,"here":false,"front":false,"selected":false,"landing":4}]}
+{"state":"known","generation":7,"busy":false,"shell":true,"ended":false,"items":[{"token":"…","name":"build","doing":"","windows":1,"elsewhere":0,"ownClientsExcluded":false,"here":false,"front":false,"selected":false,"landing":4}]}
 ```
 
 The list state is known, checking, connecting, offline, notInstalled or
@@ -344,6 +344,13 @@ session list. A token tracks an object through a rename. Always submit it
 together with the current source, attempt and generation. Generation can
 be zero before a list arrives. Never infer identity from a row number or
 name. Keep the selection on a refresh only if its token still exists.
+
+Use the section name for the group heading and both remote session lists.
+A name change affects display only. `elsewhere` counts remaining clients.
+Show a positive count as other clients only when `ownClientsExcluded` is
+true, meaning at least one live attachment of this app was subtracted.
+If false or absent, show the count as connected clients. Omit zero and
+unknown counts. `here` and `front` can include disconnected views.
 
 ```json
 {"op":"remoteRefresh","view":4,"attempt":5}

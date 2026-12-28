@@ -325,7 +325,8 @@ impl Hub {
                             }
                         };
                         items.push(json!({"token":token(key),"name":row.name,"doing":row.doing.as_deref().unwrap_or(""),
-                            "canManage":p.can_manage,"windows":row.windows,"elsewhere":place.elsewhere,"here":place.here,"front":place.front,
+                            "canManage":p.can_manage,"windows":row.windows,"elsewhere":place.elsewhere,
+                            "ownClientsExcluded":row.clients > place.elsewhere,"here":place.here,"front":place.front,
                             "selected":!place.here && p.remembered.as_ref()==Some(&row.name),"landing":target}));
                     }
                 }

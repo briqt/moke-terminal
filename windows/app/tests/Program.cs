@@ -126,7 +126,7 @@ internal static unsafe class Program
             saved.SameEndpoint(saved with { Address = "other.invalid" }) || saved.SameEndpoint(saved with { Port = 2222 }))
             throw new Exception("Connected host mismatch");
         var mux = RemoteHost.Read(Parse("""
-            {"source":"saved","id":"a","revision":"r1","address":"example.invalid","user":"u","port":22,"auth":"password","tmux":true}
+            {"source":"saved","id":"a","revision":"r1","name":"Original","address":"example.invalid","user":"u","port":22,"auth":"password","tmux":true}
             """)) ?? throw new Exception("Missing host");
         if (!mux.Tmux || saved.Tmux ||
             RemoteHost.Draft(mux, "", "", "u", "::1", "22", out _) != "unsupported" ||
@@ -146,6 +146,12 @@ internal static unsafe class Program
             pending.Reopens(mux with { Tmux = false }, confirmed: true) ||
             pending.Catalog.Items.Single().Token != "t" || pending.Catalog.Generation != 6)
             throw new Exception("Unanswered connection accepted input or lost its selection");
+        var names = new Dictionary<string, string> { ["b"] = "Other" };
+        if (pending.Target.GroupLabel(names) != mux.Label) throw new Exception("Wrong group fallback");
+        names[mux.Id] = "Renamed";
+        if (pending.Target.GroupLabel(names) != "Renamed" || pending.Target != mux ||
+            pending.Reopens(mux with { Name = "Renamed", Revision = "r2" }))
+            throw new Exception("A label edit missed the picker or changed its login");
         pending.Complete(Parse("""{"status":"ok"}"""));
         pending.BeginSelection(10);
         pending.FinishSelection(Parse("""{"status":"error","code":"stale"}"""));
@@ -211,6 +217,23 @@ internal static unsafe class Program
             """));
         if (ended.Items.Single().Selected)
             throw new Exception("A replacement session inherited the Enter shortcut");
+        var details = RemoteCatalog.Read(Parse("""
+            {"state":"known","generation":3,"items":[
+                {"token":"a","name":"a","landing":1,"elsewhere":1,"here":true,"front":true,"ownClientsExcluded":false},
+                {"token":"b","name":"b","landing":2,"elsewhere":2,"here":true},
+                {"token":"c","name":"c","landing":2,"elsewhere":1,"here":true,"ownClientsExcluded":true},
+                {"token":"d","name":"d","landing":3,"windows":2,"elsewhere":2,"here":true,"front":true,"ownClientsExcluded":true},
+                {"token":"e","name":"e","landing":4,"windows":2,"elsewhere":0,"ownClientsExcluded":true},
+                {"token":"f","name":"f","landing":0,"elsewhere":null},
+                {"token":"g","name":"g","landing":0,"windows":2,"elsewhere":2,"ownClientsExcluded":false}
+            ]}
+            """)).Items.Select(Strings.RemoteDetails);
+        string[] expected = Strings.Language == "zh"
+            ? ["已有 1 个连接", "已有 2 个连接", "另有 1 个连接", "2 个窗口 · 另有 2 个连接",
+                "2 个窗口", "", "2 个窗口 · 已有 2 个连接"]
+            : ["1 client connected", "2 clients connected", "1 other client", "2 windows · 2 other clients",
+                "2 windows", "", "2 windows · 2 clients connected"];
+        if (!details.SequenceEqual(expected)) throw new Exception("Remote client count mismatch");
         if (RemoteCatalog.Read(Parse("""{"state":"known","generation":1}""")).State != "unreadable" ||
             RemoteCatalog.Read(Parse("""{"state":"known","generation":1,"items":[]}""")).State != "known" ||
             !RemoteCatalog.Read(Parse("""{"state":"notInstalled","shell":true}""")).Shell)
