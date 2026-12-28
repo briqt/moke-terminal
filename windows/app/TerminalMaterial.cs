@@ -198,7 +198,7 @@ internal sealed class PaperSurface
         try
         {
             Marshal.ThrowExceptionForHR(Marshal.QueryInterface(
-                ((IWinRTObject)compositor).NativeObject.ThisPtr, ref iid, out interop));
+                ((IWinRTObject)compositor).NativeObject.ThisPtr, in iid, out interop));
             var create = (delegate* unmanaged[Stdcall]<nint, nint, out nint, int>)(*(void***)interop)[3];
             Marshal.ThrowExceptionForHR(create(interop, device, out graphics));
             return MarshalInspectable<CompositionGraphicsDevice>.FromAbi(graphics);

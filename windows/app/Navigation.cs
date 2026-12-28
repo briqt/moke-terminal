@@ -89,7 +89,15 @@ public sealed partial class MainWindow
         Toggle.Click += (_, _) => ToggleSidebar();
         Workspace.PaneClosed += (_, _) =>
         {
-            if (host.Closing || Workspace.IsPaneOpen || !expandOnce) return;
+            if (host.Closing || Workspace.IsPaneOpen) return;
+            // A light-dismiss started in overlay mode may finish after the
+            // pane has docked. Only a narrow window owns that dismissal.
+            if (!narrow)
+            {
+                if (!compact) Workspace.IsPaneOpen = true;
+                return;
+            }
+            if (!expandOnce) return;
             DismissSidebar();
             ReturnToPage();
         };
@@ -133,7 +141,14 @@ public sealed partial class MainWindow
         bool before = compact;
         compact = narrow ? !expandOnce : collapsed;
         bool docked = !narrow && !compact;
-        Workspace.DisplayMode = narrow ? SplitViewDisplayMode.Overlay : SplitViewDisplayMode.Inline;
+        var mode = narrow ? SplitViewDisplayMode.Overlay : SplitViewDisplayMode.Inline;
+        if (Workspace.DisplayMode != mode)
+        {
+            // Leave the old visual state before asking for the new one,
+            // including open overlay -> open inline.
+            Workspace.IsPaneOpen = false;
+            Workspace.DisplayMode = mode;
+        }
         Workspace.OpenPaneLength = Math.Min(sidebarWidth, Math.Max(0, width - 48));
         Workspace.IsPaneOpen = !compact;
         SidebarCover.Visibility = narrow ? Visibility.Visible : Visibility.Collapsed;
