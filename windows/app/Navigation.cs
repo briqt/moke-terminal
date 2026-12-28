@@ -67,6 +67,12 @@ public sealed partial class MainWindow
                 e.Handled = true;
                 if (!e.KeyStatus.WasKeyDown) ToggleSidebar();
             }
+            else if (!offTerminal && current?.Remote?.Management != null)
+            {
+                e.Handled = true;
+                shortcuts.Claim(27);
+                if (!e.KeyStatus.WasKeyDown) CancelConnection(current);
+            }
             else if (!offTerminal && chooser != null && current == chooser.Source)
             {
                 e.Handled = true;

@@ -25,10 +25,11 @@ public sealed partial class MainWindow
     // live source enabled. Actions use the exact generation of the displayed list.
     private SessionRow? GroupSource(string id)
     {
-        if (!remoteGroups.TryGetValue(id, out var group) || group.State != "known" || group.Count < 0)
-            return null;
+        if (!remoteGroups.TryGetValue(id, out var group)) return null;
         var row = sessions.Find(s => s.Id == group.View && s.GroupId == id && !s.Hidden);
-        return row?.Remote is { } login && login.HasList(group.Attempt) &&
+        if (row?.Remote is not { } login || !login.CanRefresh(group.Attempt)) return null;
+        if (group.State == "unreadable" && login.Catalog.State == "unreadable") return row;
+        return group.State == "known" && group.Count >= 0 && login.HasList(group.Attempt) &&
             login.Catalog.Generation >= group.Generation ? row : null;
     }
 
@@ -59,7 +60,7 @@ public sealed partial class MainWindow
         bool available = GroupSource(id) != null;
         string state = data?.State ?? "connecting";
         bool checking = !available && state is ("known" or "connecting" or "checking");
-        string label = available ? data!.Count.ToString() : checking ? "" : Strings.RemoteStatus(state, true);
+        string label = available && state == "known" ? data!.Count.ToString() : checking ? "" : Strings.RemoteStatus(state, true);
         if (footer.Status.Text == label && footer.Button.IsEnabled == available &&
             footer.Checking.IsActive == checking) return footer.Button;
         footer.Status.Text = label;
@@ -75,7 +76,7 @@ public sealed partial class MainWindow
     {
         var source = owner ?? GroupSource(id);
         if (host.Phase != ClosePhase.Ready || RemoteMenuOpen || settings || source?.Remote is not { } login ||
-            source.Hidden || !sessions.Contains(source) || !login.HasList(login.Attempt)) return;
+            source.Hidden || !sessions.Contains(source) || !login.CanRefresh(login.Attempt)) return;
         if (owner != null && (rename == null || !allowRename || login.Catalog.OwnToken != rename.Token ||
             login.Catalog.Managed(rename.Token)?.Name != rename.Name)) return;
         var choices = new RemoteChoices(this, source, false);
@@ -124,7 +125,7 @@ public sealed partial class MainWindow
         var row = choices.Source;
         if (row.Hidden || !sessions.Contains(row) || choices.Attempt != row.Remote?.Attempt ||
             !remoteGroups.ContainsKey(row.GroupId) || row.Remote.Stage == "disconnected" ||
-            row.Remote.Catalog.State is "offline" or "notInstalled" or "unreadable")
+            row.Remote.Catalog.State is "offline" or "notInstalled")
         {
             remoteMenu?.Hide();
             return;
@@ -145,12 +146,13 @@ public sealed partial class MainWindow
             row.Remote?.Attempt != choices.Attempt) return false;
         return choices.InPane ? chooser == choices && !offTerminal && current == row && row.Remote.Choosing :
             RemoteMenuOpen && browser == choices && remoteGroups.ContainsKey(row.GroupId) &&
-            row.Remote.HasList(choices.Attempt);
+            row.Remote.CanRefresh(choices.Attempt);
     }
 
     private void RefreshRemotes(RemoteChoices choices)
     {
-        if (!StillShowing(choices) || choices.Source.Remote!.Catalog.Busy) return;
+        if (!StillShowing(choices) || choices.Source.Remote!.Command != 0 ||
+            choices.Source.Remote.Catalog.Busy || openingRemote.ContainsKey(choices.Source.GroupId)) return;
         choices.Error("");
         host.Send("remoteRefresh", choices.Source.Id, new() { ["attempt"] = choices.Attempt }, result =>
         {
@@ -178,6 +180,7 @@ public sealed partial class MainWindow
             return;
         }
 
+        var original = current;
         ulong landing = create ? catalog.Landing : rename ? source.Id : item?.Landing ?? source.Id;
         bool fresh = landing == 0;
         var target = fresh ? InsertRow(source.Remote.Target) : sessions.Find(s => s.Id == landing && !s.Hidden);
@@ -236,7 +239,7 @@ public sealed partial class MainWindow
             }
             if (fresh && login.Attempt == 0 && (!result.Ok() || result.Field("data").Number("view") != target.Id))
             {
-                if (follow && current == target && !source.Hidden && sessions.Contains(source)) Switch(source);
+                if (follow && current == target && original is { Hidden: false } && sessions.Contains(original)) Switch(original);
                 Remove(target, false);
             }
             if (sessions.Contains(target))

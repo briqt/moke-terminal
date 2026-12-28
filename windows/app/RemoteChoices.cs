@@ -164,7 +164,7 @@ public sealed partial class MainWindow
             submit.Content = original == null ? Strings.Create : Strings.RenameTo;
             nameEditor.Visibility = Visibility.Visible;
             UpdateEditor();
-            if (Body.IsLoaded)
+            if (Body.IsLoaded && window.StillShowing(this))
             {
                 Body.UpdateLayout();
                 nameField.Focus(FocusState.Programmatic);
@@ -203,7 +203,11 @@ public sealed partial class MainWindow
         {
             if (!Editing || composing || !submit.IsEnabled || catalog == null || waiting != null) return;
             string name = nameField.Text.Trim();
-            if (name.Length == 0) { Error(Strings.ManageError("invalid")); return; }
+            if (name.Length == 0 || name.Any(c => c is ':' or '.' || char.IsControl(c)))
+            {
+                Error(Strings.ManageError("invalid"));
+                return;
+            }
             if (catalog.Items.Any(i => i.Name == name)) { Error(Strings.ManageError("exists")); return; }
             window.ChooseRemote(this, catalog, renaming, name);
         }
@@ -223,6 +227,14 @@ public sealed partial class MainWindow
                     e.Handled = true;
                     if (!e.KeyStatus.WasKeyDown) CancelName();
                 }
+                return;
+            }
+            if (e.Key == VirtualKey.F2 && window.allowRename && preferred is { } token &&
+                buttons.TryGetValue(token, out var active) && active.Item.CanManage &&
+                active.Button.FocusState != FocusState.Unfocused)
+            {
+                e.Handled = true;
+                if (!e.KeyStatus.WasKeyDown) EditName(active.Item);
                 return;
             }
             if (e.Key is (VirtualKey.Enter or VirtualKey.Space) && e.KeyStatus.WasKeyDown &&
@@ -305,7 +317,7 @@ public sealed partial class MainWindow
                 entries.Children.Remove(old.Row);
                 buttons.Remove(token);
             }
-            var initial = first && catalog.State == "known";
+            var initial = first && catalog.State == "known" && !catalog.Busy && waiting == null;
             if (initial)
             {
                 first = false;

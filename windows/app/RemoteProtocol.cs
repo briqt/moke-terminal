@@ -192,7 +192,12 @@ internal sealed class ManagementLogin(ulong command, ulong ownerAttempt, bool cr
         if (value.Number("command") != Command || number == 0 || number == OwnerAttempt || ask == 0 ||
             value.Field("ownerAttempt") is not { ValueKind: JsonValueKind.Number } owner ||
             !owner.TryGetUInt64(out ulong id) || id != OwnerAttempt || (attempt != 0 && number != attempt)) return false;
-        if (dismiss) return Dismiss(number, ask);
+        if (dismiss)
+        {
+            // A delayed delivery of a withdrawn question cannot reopen it.
+            seen.Add(ask);
+            return Dismiss(number, ask);
+        }
         if (LoginQuestion.Read(value, host) is not { } question || !seen.Add(ask)) return false;
         attempt = number;
         Question = question;
@@ -242,8 +247,9 @@ internal sealed class Connection(RemoteHost target)
     internal bool Reopens(RemoteHost host, bool confirmed = false) => Pending && host.Tmux &&
         host.SameEndpoint(Target) && (confirmed || Target.Revision == host.Revision);
     internal bool ReuseOnly => !Pending && Stage != "disconnected";
-    internal bool HasList(ulong attempt) => Target.Tmux && attempt != 0 && Attempt == attempt &&
-        Stage is ("ready" or "selecting") && Catalog.State == "known";
+    internal bool CanRefresh(ulong attempt) => Target.Tmux && attempt != 0 && Attempt == attempt &&
+        Stage is ("ready" or "selecting") && Catalog.State is ("known" or "unreadable");
+    internal bool HasList(ulong attempt) => CanRefresh(attempt) && Catalog.State == "known";
     internal ulong ServerQuestion { get; private set; }
     internal ulong PaneSample { get; private set; }
     internal bool AcceptsInput => Management == null && !Cancelling && Question == null &&

@@ -162,6 +162,14 @@ internal static unsafe class Program
             RemoteClose.Read(Parse("""{"closeToken":"t","action":"ask","unknown":true}"""), 1) is not
                 { Token: "t", Attempt: 1, Ask: true, Unknown: true })
             throw new Exception("Invalid disconnect ticket");
+        var unreadable = new Connection(mux);
+        unreadable.Begin(12);
+        if (!unreadable.Snapshot(Parse("""
+            {"host":"a","source":"saved","tmux":true,"destination":"remote","attempt":4,"stage":"ready",
+             "remoteList":{"state":"unreadable","canCreate":true,"landing":0}}
+            """)) || unreadable.HasList(4) || !unreadable.CanRefresh(4) || unreadable.CanRefresh(5) ||
+            unreadable.Catalog.CanCreate)
+            throw new Exception("A failed list must remain refreshable without authorizing any entry");
         var pending = new Connection(mux);
         pending.Begin(9);
         var choice = Parse("""

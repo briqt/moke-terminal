@@ -85,13 +85,16 @@ public sealed partial class SessionRow : UserControl
             actions.Items.Add(remoteItem);
             renameRemote = new MenuFlyoutItem { Text = Strings.RenameRemote, Visibility = Visibility.Collapsed };
             RemoteItem? shown = null;
-            actions.Opening += (_, _) => shown = own;
+            ulong attempt = 0;
+            actions.Opening += (_, _) => { shown = own; attempt = Remote!.Attempt; };
             renameRemote.Click += (_, _) =>
             {
                 var original = shown;
+                var owner = attempt;
                 DispatcherQueue.TryEnqueue(() =>
                 {
-                    if (original != null && IsLoaded && !Hidden && own?.Token == original.Token && own.Name == original.Name)
+                    if (original != null && IsLoaded && !Hidden && Remote!.Attempt == owner &&
+                        own?.Token == original.Token && own.Name == original.Name)
                         RenameRemote?.Invoke(original);
                 });
             };
