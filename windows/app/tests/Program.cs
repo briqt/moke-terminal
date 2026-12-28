@@ -166,6 +166,11 @@ internal static unsafe class Program
         regular.FinishSelection(Parse("""{"status":"ok"}"""));
         if (!regular.AcceptsInput || regular.Pending || regular.Reopens(mux))
             throw new Exception("Regular shell was treated as unanswered");
+        var ended = RemoteCatalog.Read(Parse("""
+            {"state":"known","generation":2,"ended":true,"items":[{"name":"dev","token":"replacement","landing":3,"selected":true}]}
+            """));
+        if (ended.Items.Single().Selected)
+            throw new Exception("A replacement session inherited the Enter shortcut");
         if (RemoteCatalog.Read(Parse("""{"state":"known","generation":1}""")).State != "unreadable" ||
             RemoteCatalog.Read(Parse("""{"state":"known","generation":1,"items":[]}""")).State != "known" ||
             !RemoteCatalog.Read(Parse("""{"state":"notInstalled","shell":true}""")).Shell)

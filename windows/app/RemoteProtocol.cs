@@ -122,7 +122,7 @@ internal sealed record RemoteCatalog(string State, ulong Generation, bool Busy, 
                         break;
                     }
                     items.Add(new(token, name, item.Str("doing"), item.Int("windows"), item.Int("elsewhere"),
-                        item.Flag("here"), item.Flag("front"), item.Flag("selected"), landing));
+                        item.Flag("here"), item.Flag("front"), item.Flag("selected") && !value.Flag("ended"), landing));
                 }
             }
         }
