@@ -50,7 +50,7 @@ optional fields use the defaults below. Global commands omit view.
 
 | Request | Result data and effect |
 | --- | --- |
-| `{"op":"info"}` | `{"abi":3,"remote":1}` |
+| `{"op":"info"}` | `{"abi":3,"remote":1,"config":1}` |
 | `{"op":"settings","language":"zh"}` | Read preferences. Optional language zh or en sets built-in shell names in this process. Send first on startup. |
 | `{"op":"set","patch":{"font":16}}` | Merge changed fields only, persist, return full preferences. |
 | `{"op":"shells","refresh":true}` | Discover and merge shells, return menu. False or omitted reads cache, scanning if empty. Keep the last menu visible while refreshing. |
@@ -211,3 +211,39 @@ when none is active. For a remote paste pass the attempt and question
 captured when invoking the menu, e.g.
 `{"op":"paste","view":4,"attempt":5,"question":0}`. The native host
 checks these values again on delivery and discards stale input.
+
+## Read-only SSH configuration
+
+When `info.data.config == 1`, the existing `hosts` result also carries a
+`config` array. A `configError` string reports `read`, `permission`,
+`unsupported`, `too_large` or `busy` for this source only. Saved hosts
+remain usable. Read the list again when entering the hosts page, returning
+to the foreground or receiving `{"event":"configChanged","view":0,"value":1}`.
+The value is a change number, never a snapshot or connection ticket.
+
+A configuration entry is a read-only card. Its id identifies the source
+and original case-sensitive name. Its revision also covers the selected
+route, authentication and trust options. The route field is an opaque
+identity for comparing a live session with the displayed destination.
+Keep aliases searchable, respect the supplied file order and group names,
+and keep hidden repository hosts out of the initial list. An empty group
+names the main file. The optional system flag identifies system entries.
+Saved cards may carry aliases from equivalent configuration entries.
+An optional represented count gives the number of equivalent entries.
+
+```json
+{"source":"config","id":"…","revision":"…","name":"…","group":"","address":"…","port":22,"user":"…","file":"…","line":3,"aliases":[],"mode":"native","reason":"","unused":[],"route":"…","system":false,"hidden":false}
+```
+
+Only `native` cards can open a session here. `local` requires the local
+client. `blocked` cannot be used. Show the reason without executing a
+command or substituting a direct connection. Do not pass command text,
+key material, credentials or configuration file contents to the UI.
+
+Open with the same numbered command and only the frozen reference:
+`{"op":"open","view":4,"host":{"source":"config","id":"…","revision":"…"}}`.
+A restart uses the original reference. Both re-read and check the source.
+A mismatch returns `conflict`. Offer to refresh the list, never retry under
+an updated identity. The session event carries `source:"config"` and
+`route`. No edit, delete or last-connection write applies to these cards.
+Terminal questions still belong to their original attempt and question.
