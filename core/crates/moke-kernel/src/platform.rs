@@ -632,7 +632,17 @@ impl Review for RouteReview<'_> {
 }
 
 impl Platform {
+    fn check_configured_source(&self, hop: Hop) -> Result<(), SshError> {
+        if let Some(source) = &self.port.configured_ssh
+            && !source.accepts(self.root, &self.target, self.epoch.0, hop == Hop::Jump)
+        {
+            return Err(SshError::Cancelled);
+        }
+        Ok(())
+    }
+
     async fn checked(&self, hop: Hop) -> Result<Option<Grant>, Refusal> {
+        self.check_configured_source(hop)?;
         let request = HostRequest::Route {
             jump: hop == Hop::Jump,
             approval: self.shown(),
@@ -645,6 +655,7 @@ impl Platform {
         else {
             return Err(SshError::Callback.into());
         };
+        self.check_configured_source(hop)?;
         if !current_route(
             &self.target,
             self.epoch,
@@ -716,11 +727,24 @@ impl Platform {
 }
 
 impl AsyncHooks for Platform {
+    fn configured_auth(&self, _: Hop) -> Option<moke_ssh::local::ConfiguredAuth> {
+        self.port.configured_ssh.as_ref().map(|source| source.auth)
+    }
+
     fn local_ssh(&self, hop: Hop) -> Result<Option<moke_ssh::local::LocalSsh>, SshError> {
-        match &self.port.local_ssh {
-            Some(resolve) => resolve(self.root, &self.target, hop),
-            None => Ok(None),
+        self.check_configured_source(hop)?;
+        let settings = match &self.port.local_ssh {
+            Some(resolve) => resolve(self.root, &self.target, hop)?,
+            None => None,
+        };
+        if let Some(source) = &self.port.configured_ssh {
+            let local = settings.as_ref().ok_or(SshError::Callback)?;
+            if local.known_hosts.alias != source.alias || local.identities.is_none() {
+                return Err(SshError::Callback);
+            }
+            self.check_configured_source(hop)?;
         }
+        Ok(settings)
     }
     fn before_local_auth(&self, hop: Hop) -> Hook<()> {
         let this = self.clone();
