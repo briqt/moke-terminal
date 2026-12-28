@@ -1,0 +1,227 @@
+// Copyright (C) 2026 briqt
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use super::super::{card, draft, json, route_host};
+use super::*;
+use moke_domain::{
+    EffectiveTarget, SessionTmuxPresence, TmuxBinding, TmuxSessionRef, TmuxSnapshot,
+    TmuxWireClientId, TmuxWireKind, TmuxWireObservation, TmuxWireOwner, TmuxWireServer,
+    TmuxWireSession,
+};
+use moke_kernel::{Kernel, control::Notice};
+
+fn host(enabled: bool) -> Host {
+    let saved = draft(
+        &json!({"address":"node","user":"test","tmux":enabled}),
+        "saved".into(),
+    )
+    .unwrap();
+    Host {
+        target: EffectiveTarget {
+            host: route_host(&saved.record),
+            jump: None,
+            network: None,
+        },
+        lineage: 0,
+        card: card(&saved.record),
+        config: None,
+        remembered: None,
+    }
+}
+fn object() -> TmuxSessionRef {
+    TmuxSessionRef {
+        server: TmuxWireServer {
+            pid: 40,
+            started: 10,
+            socket_path: "/tmp/server".into(),
+            boot_id: "00000000-0000-0000-0000-000000000001".into(),
+            started_ticks: 17,
+            socket_device: 3,
+            socket_inode: 4,
+        },
+        id: "$2".into(),
+        name: "same".into(),
+        created: 28,
+    }
+}
+fn observe(link: &Link, target: &TmuxSessionRef, revision: i64) {
+    let mut v = (*link.state().unwrap()).clone();
+    v.phase = TmuxPhase::Ready;
+    v.presence = SessionTmuxPresence::Shell;
+    v.snapshot = Some(TmuxSnapshot {
+        scope: link.scope.clone(),
+        generation: revision,
+        verified: true,
+        observation: TmuxWireObservation {
+            kind: TmuxWireKind::Ready,
+            server: Some(target.server.clone()),
+            sessions: vec![TmuxWireSession {
+                id: target.id.clone(),
+                created: target.created,
+                name: target.name.clone(),
+                clients: 1,
+                windows: 1,
+                doing: None,
+            }],
+            clients: vec![],
+            owner: None,
+            peer_boot_id: Some(target.server.boot_id.clone()),
+            default_socket_path: None,
+            error: None,
+            term: None,
+        },
+    });
+    *link.observed.lock().unwrap() = Some(Arc::new(v));
+}
+
+fn with_sessions<F: AsyncFnOnce(&Arc<Sessions>)>(run: F) {
+    let kernel = Kernel::new();
+    let port = &kernel.port;
+    let catalog = Catalog::open(&kernel);
+    let sessions = Sessions::new(port.clone(), catalog.clone());
+    kernel.handle().block_on(async {
+        port.tmux_start().await.unwrap();
+        let read = async {
+            loop {
+                let batch = port.next_control().await.unwrap();
+                for item in &batch.items {
+                    if let Notice::Tmux { sequence } = item {
+                        sessions.deliver(port.tmux_delivery(*sequence).await.unwrap().unwrap());
+                    }
+                }
+                assert_eq!(port.ack(batch.instance, batch.sequence).await, Ok(true));
+            }
+        };
+        let work = async {
+            run(&sessions).await;
+            assert!(sessions.finish().await);
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(8), async {
+            tokio::select! {_=read=>unreachable!(),_=work=>()}
+        })
+        .await
+        .unwrap();
+    });
+}
+
+#[test]
+fn admission_and_late_selection_do_not_change_the_target() {
+    with_sessions(async |sessions| {
+        let plain = sessions.first(host(false)).await.unwrap();
+        let options = plain.options().unwrap();
+        assert!(options.observer.is_none() && !options.suppress_login && !plain.pending());
+        let link = sessions.first(host(true)).await.unwrap();
+        let options = link.options().unwrap();
+        assert!(options.suppress_login && options.observe_default && options.startup.is_none());
+        assert!(moke_domain::tmux_valid_nonce(&options.observer.unwrap()));
+        let state = sessions
+            .port
+            .tmux_snapshot(link.scope.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(state.can_open && link.pending());
+        let mut t = object();
+        let token = projection::token(&projection::key(&t));
+        observe(&link, &t, 1);
+        assert_eq!(link.selection(1, &token).unwrap().session, t);
+        t.name = "renamed".into();
+        observe(&link, &t, 2);
+        assert_eq!(link.selection(1, &token), Err("stale"));
+        assert_eq!(link.selection(2, &token).unwrap().session, t);
+        t.created += 1;
+        observe(&link, &t, 3);
+        assert_eq!(link.selection(3, &token), Err("stale"));
+        let frozen = sessions
+            .issue(1, link.clone(), None, false, Default::default())
+            .await
+            .unwrap();
+        assert!(matches!(
+            sessions
+                .issue(2, link.clone(), None, false, Default::default())
+                .await,
+            Err("busy")
+        ));
+        sessions.cancel(&frozen).await;
+        assert!(matches!(sessions.answer(&frozen).await, Err("cancelled")));
+        sessions.directory_changed(&Directory::default()).await;
+        let latest = sessions
+            .port
+            .tmux_snapshot(link.scope.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(latest.target_changed);
+        assert!(matches!(
+            sessions.restart(host(true), &link).await,
+            Err("conflict")
+        ));
+    });
+}
+
+#[test]
+fn reconnect_requires_the_same_object_and_a_verified_binding() {
+    with_sessions(async |sessions| {
+        let target = object();
+        let link = sessions
+            .register(
+                host(true),
+                TmuxIntent::Open {
+                    target: target.clone(),
+                    take_over: false,
+                },
+                Some(HostKeys {
+                    target: "pin".into(),
+                    jump: None,
+                }),
+                None,
+                false,
+            )
+            .await
+            .unwrap();
+        sessions
+            .port
+            .tmux_snapshot(link.scope.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        observe(&link, &target, 4);
+        assert_eq!(link.ready_stage(), "opening");
+        assert_eq!(link.attachment(), Ok(false));
+        let mut v = (*link.state().unwrap()).clone();
+        let mut binding = TmuxBinding {
+            scope: link.scope.clone(),
+            owner: TmuxWireOwner {
+                nonce: "0".repeat(32),
+                pid: 8,
+                uid: 1,
+                started_ticks: 2,
+                tty: "/dev/pts/0".into(),
+            },
+            client: TmuxWireClientId {
+                pid: 9,
+                created: 7,
+                tty: "/dev/pts/0".into(),
+            },
+            session: target,
+        };
+        binding.session.created += 1;
+        v.presence = SessionTmuxPresence::Attached {
+            binding: binding.clone(),
+        };
+        *link.observed.lock().unwrap() = Some(Arc::new(v.clone()));
+        assert_eq!(link.attachment(), Err("stale"));
+        binding.session.created -= 1;
+        v.presence = SessionTmuxPresence::Attached {
+            binding: binding.clone(),
+        };
+        *link.observed.lock().unwrap() = Some(Arc::new(v));
+        assert_eq!(link.attachment(), Ok(true));
+        assert_eq!(link.ready_stage(), "ready");
+        let retry = sessions.restart(host(true), &link).await.unwrap();
+        assert_ne!(retry.scope.connection_id, link.scope.connection_id);
+        assert_eq!(retry.intent, link.intent);
+        assert_eq!(retry.server.get(), link.server.get());
+        assert_eq!(retry.ready_stage(), "opening");
+    });
+}

@@ -379,3 +379,6 @@ impl Sessions {
             .await;
     }
 }
+
+#[cfg(test)]
+mod tests;
