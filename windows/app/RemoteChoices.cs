@@ -49,8 +49,19 @@ public sealed partial class MainWindow
             {
                 var progress = LoginProgress(3, true);
                 header.Children.Add(progress);
-                Body.SizeChanged += (_, e) =>
-                    progress.Visibility = e.NewSize.Width < 388 ? Visibility.Collapsed : Visibility.Visible;
+                void FitProgress(object sender, SizeChangedEventArgs args)
+                {
+                    if (Body.ActualWidth <= 0) return;
+                    double width = progress.Spacing * (progress.Children.Count - 1);
+                    foreach (var part in progress.Children)
+                    {
+                        part.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
+                        width += part.DesiredSize.Width;
+                    }
+                    progress.Visibility = width <= Body.ActualWidth ? Visibility.Visible : Visibility.Collapsed;
+                }
+                Body.SizeChanged += FitProgress;
+                progress.SizeChanged += FitProgress;
             }
             var title = Columns(2);
             title.ColumnDefinitions[1].Width = GridLength.Auto;
