@@ -62,6 +62,30 @@ internal static partial class Strings
     internal static string HostSessions => Zh ? "此主机的远端会话…" : "Remote sessions on this host…";
     internal static string RemoteTitle(string name) => Zh ? $"{name} 上的远端会话" : $"Remote sessions on {name}";
     internal static string PlainShell => Zh ? "使用普通 shell" : "Use a regular shell";
+    internal static string NewRemote => Zh ? "新建远端会话" : "New remote session";
+    internal static string RemoteName => Zh ? "远端会话名" : "Remote session name";
+    internal static string RenameRemote => Zh ? "重命名远端会话" : "Rename remote session";
+    internal static string RenameTo => Zh ? "重命名" : "Rename";
+    internal static string Create => Zh ? "新建" : "Create";
+    internal static string Disconnect => Zh ? "断开连接" : "Disconnect";
+    internal static string ConfirmDisconnect => Zh ? "断开连接？" : "Disconnect?";
+    internal static string DisconnectNote(string host, string name, bool unknown) =>
+        unknown ? (Zh ? "无法确认远端会话状态。仅断开本机连接。" : "The remote session state is unknown. Only this connection will close.") :
+        name.Length == 0 ? (Zh ? $"将断开与「{host}」的连接。" : $"The connection to {host} will close.") :
+        Zh ? $"断开连接后，{host} 上的「{name}」仍会运行。" : $"“{name}” on {host} will keep running.";
+    internal static string RemoteChange(bool create, string name) =>
+        create ? (Zh ? $"新建远端会话「{name}」" : $"Create remote session “{name}”") :
+            Zh ? $"将远端会话重命名为「{name}」" : $"Rename remote session to “{name}”";
+    internal static string ManageError(string code) => code switch
+    {
+        "exists" => Zh ? "远端会话名已存在，请换一个名称。" : "That remote session name is in use. Choose another name.",
+        "invalid" => Zh ? "远端会话名无效。名称不能为空，不能包含冒号或句点。" :
+            "Invalid remote session name. Use a nonempty name without colons or periods.",
+        "unknown" => Zh ? "无法确认操作结果。请刷新远端会话列表。" :
+            "Could not confirm the result. Refresh the remote session list.",
+        "stale" => StaleSessions,
+        _ => HostError(code)
+    };
     internal static string EndedRemote => Zh ? "远端会话已结束。" : "The remote session has ended.";
     internal static string SearchRemote => Zh ? "搜索远端会话" : "Search remote sessions";
     internal static string NoneFound => Zh ? "没有匹配的远端会话。" : "No matching remote sessions.";

@@ -90,6 +90,10 @@ public sealed partial class MainWindow
             {
                 row.Visibility = fold ? Visibility.Collapsed : Visibility.Visible;
                 row.EnableRemoteList(footer?.IsEnabled == true);
+                var login = row.Remote;
+                row.SetManagedSession(allowRename && login is { Command: 0, Stage: "ready", Target.Tmux: true } &&
+                    login.HasList(login.Attempt) && !openingRemote.ContainsKey(id)
+                    ? login.Catalog.Managed(login.Catalog.OwnToken) : null);
                 Place(row);
             }
             if (!fold && footer != null) Place(footer);

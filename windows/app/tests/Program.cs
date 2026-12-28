@@ -133,6 +133,35 @@ internal static unsafe class Program
             RemoteHost.Draft(mux, "", "", "u", "::1", "22", out var keep, true) != null || !(bool)keep["tmux"] ||
             RemoteHost.Draft(mux, "", "", "u", "::1", "22", out var disable, false) != null || (bool)disable["tmux"])
             throw new Exception("Multiplexer setting was lost");
+        var management = RemoteCatalog.Read(Parse("""
+            {"state":"known","generation":9,"canCreate":true,"landing":0,"defaultName":"work","ownToken":"a",
+             "items":[{"token":"a","name":"one","landing":3,"canManage":true},{"token":"b","name":"two","landing":4}]}
+            """));
+        if (!management.CanCreate || management.DefaultName != "work" || management.Managed(management.OwnToken)?.Name != "one" ||
+            management.Managed("b") != null || (management with { Busy = true }).Managed("a") != null ||
+            RemoteCatalog.Read(Parse("""{"state":"known","generation":1,"canCreate":true,"items":[]}""")).CanCreate)
+            throw new Exception("Missing or stale management permission");
+        var managed = new Connection(mux);
+        managed.BeginSelection(11, new ManagementLogin(11, 0, true, "work"));
+        var question = Parse("""
+            {"command":11,"ownerAttempt":0,"attempt":55,"ask":7,"kind":"password","user":"u","address":"example.invalid","port":22}
+            """);
+        if (managed.ManageEvent(Parse("""{"command":10,"ownerAttempt":0,"attempt":55,"ask":7,"kind":"password","user":"u","address":"example.invalid","port":22}"""), false) ||
+            managed.ManageEvent(Parse("""{"command":11,"attempt":55,"ask":7,"kind":"password","user":"u","address":"example.invalid","port":22}"""), false) ||
+            managed.ManageEvent(Parse("""{"command":11,"ownerAttempt":0,"attempt":55,"ask":7,"kind":"password","user":"other","address":"example.invalid","port":22}"""), false) ||
+            !managed.ManageEvent(question, false) || managed.Question != null || managed.ActiveQuestion?.Attempt != 55 ||
+            managed.AcceptsInput || managed.ManageEvent(question, false) ||
+            managed.ManageEvent(Parse("""{"command":11,"ownerAttempt":1,"attempt":55,"ask":7}"""), true) ||
+            !managed.ManageEvent(question, true) || managed.ManageEvent(question, false))
+            throw new Exception("Management login was not isolated");
+        managed.Cancel();
+        if (managed.ManageEvent(question, false) || managed.ActiveQuestion != null)
+            throw new Exception("Cancelled management prompt returned");
+        if (RemoteClose.Read(Parse("""{"action":"ask","unknown":true}"""), 1) != null ||
+            RemoteClose.Read(Parse("""{"closeToken":"t","action":"end","unknown":false}"""), 1) != null ||
+            RemoteClose.Read(Parse("""{"closeToken":"t","action":"ask","unknown":true}"""), 1) is not
+                { Token: "t", Attempt: 1, Ask: true, Unknown: true })
+            throw new Exception("Invalid disconnect ticket");
         var pending = new Connection(mux);
         pending.Begin(9);
         var choice = Parse("""

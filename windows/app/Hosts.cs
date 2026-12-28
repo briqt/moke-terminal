@@ -72,6 +72,9 @@ public sealed partial class MainWindow
             }
             configEnabled = info.Int("config") == 1;
             tmuxEnabled = info.Int("tmux") == 1;
+            allowCreate = tmuxEnabled && info.Int("tmuxCreate") == 1;
+            allowRename = tmuxEnabled && info.Int("tmuxManage") == 1;
+            checkDisconnect = tmuxEnabled && info.Int("tmuxClose") == 1;
             remoteEnabled = true;
             HostsEntry.Visibility = Visibility.Visible;
             ReadHosts();

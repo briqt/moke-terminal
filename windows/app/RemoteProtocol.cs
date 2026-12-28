@@ -95,10 +95,17 @@ internal sealed record RemoteHost(string Id, string Revision, string Name, strin
 }
 
 internal sealed record RemoteItem(string Token, string Name, string Doing, int Windows, int Elsewhere,
-    bool OwnClientsExcluded, bool Here, bool Front, bool Selected, ulong Landing);
+    bool OwnClientsExcluded, bool Here, bool Front, bool Selected, ulong Landing, bool CanManage = false);
 
 internal sealed record RemoteCatalog(string State, ulong Generation, bool Busy, bool Shell, bool Ended, RemoteItem[] Items)
 {
+    internal bool CanCreate { get; init; }
+    internal string DefaultName { get; init; } = "";
+    internal ulong Landing { get; init; }
+    internal string OwnToken { get; init; } = "";
+    internal RemoteItem? Managed(string token) => State == "known" && !Busy
+        ? Array.Find(Items, item => item.CanManage && item.Token == token) : null;
+
     internal static readonly RemoteCatalog Checking = new("checking", 0, false, false, false, []);
 
     internal static RemoteCatalog Read(JsonElement value)
@@ -126,17 +133,32 @@ internal sealed record RemoteCatalog(string State, ulong Generation, bool Busy, 
                     }
                     items.Add(new(token, name, item.Str("doing"), item.Int("windows"), item.Int("elsewhere"),
                         item.Flag("ownClientsExcluded"), item.Flag("here"), item.Flag("front"),
-                        item.Flag("selected") && !value.Flag("ended"), landing));
+                        item.Flag("selected") && !value.Flag("ended"), landing, item.Flag("canManage")));
                 }
             }
         }
-        return new(state, generation, value.Flag("busy"), value.Flag("shell"), value.Flag("ended"), items.ToArray());
+        return new(state, generation, value.Flag("busy"), value.Flag("shell"), value.Flag("ended"), items.ToArray())
+        {
+            CanCreate = state == "known" && value.Flag("canCreate") &&
+                value.Field("landing") is { ValueKind: JsonValueKind.Number } next && next.TryGetUInt64(out _),
+            Landing = value.Number("landing"), DefaultName = value.Str("defaultName"), OwnToken = value.Str("ownToken")
+        };
     }
 }
 
 internal sealed record LoginQuestion(ulong Attempt, ulong Ask, bool Trust, string Target,
     string Algorithm, string Fingerprint)
 {
+    internal static LoginQuestion? Read(JsonElement value, RemoteHost host)
+    {
+        string kind = value.Str("kind");
+        if (value.Number("attempt") == 0 || value.Number("ask") == 0 || kind is not ("trust" or "password") ||
+            value.Str("address") != host.Address || value.Int("port") != host.Port || value.Str("user") != host.User ||
+            (kind == "trust" && (value.Str("algorithm").Length == 0 || value.Str("fingerprint").Length == 0))) return null;
+        return new(value.Number("attempt"), value.Number("ask"), kind == "trust",
+            RemoteHost.Endpoint(host.User, host.Address, host.Port, true), value.Str("algorithm"), value.Str("fingerprint"));
+    }
+
     // Write directly into a single caller-owned buffer. No password node, log or callback.
     internal void WritePassword(ArrayBufferWriter<byte> bytes, ulong view, ReadOnlySpan<char> value)
     {
@@ -150,6 +172,48 @@ internal sealed record LoginQuestion(ulong Attempt, ulong Ask, bool Trust, strin
         writer.WriteString("value", value);
         writer.WriteEndObject();
         writer.Flush();
+    }
+}
+
+// A management login authorizes one command. It never owns terminal input.
+internal sealed class ManagementLogin(ulong command, ulong ownerAttempt, bool create, string name)
+{
+    internal ulong Command { get; } = command;
+    internal ulong OwnerAttempt { get; } = ownerAttempt;
+    internal bool Create { get; } = create;
+    internal string Name { get; } = name;
+    internal LoginQuestion? Question { get; private set; }
+    private ulong attempt;
+    private readonly HashSet<ulong> seen = [];
+
+    internal bool Receive(JsonElement value, RemoteHost host, bool dismiss)
+    {
+        ulong number = value.Number("attempt"), ask = value.Number("ask");
+        if (value.Number("command") != Command || number == 0 || number == OwnerAttempt || ask == 0 ||
+            value.Field("ownerAttempt") is not { ValueKind: JsonValueKind.Number } owner ||
+            !owner.TryGetUInt64(out ulong id) || id != OwnerAttempt || (attempt != 0 && number != attempt)) return false;
+        if (dismiss) return Dismiss(number, ask);
+        if (LoginQuestion.Read(value, host) is not { } question || !seen.Add(ask)) return false;
+        attempt = number;
+        Question = question;
+        return true;
+    }
+
+    internal bool Dismiss(ulong number, ulong ask)
+    {
+        if (Question == null || number != attempt || ask != Question.Ask) return false;
+        Question = null;
+        return true;
+    }
+}
+
+internal sealed record RemoteClose(ulong Attempt, string Token, string Name, bool Ask, bool Unknown)
+{
+    internal static RemoteClose? Read(JsonElement data, ulong attempt)
+    {
+        if (attempt == 0 || data.Str("closeToken").Length == 0 || data.Str("action") is not ("close" or "ask") ||
+            data.Field("unknown").ValueKind is not (JsonValueKind.True or JsonValueKind.False)) return null;
+        return new(attempt, data.Str("closeToken"), data.Str("name"), data.Str("action") == "ask", data.Flag("unknown"));
     }
 }
 
@@ -167,7 +231,13 @@ internal sealed class Connection(RemoteHost target)
     internal bool Pending { get; private set; } = target.Tmux;
     internal RemoteCatalog Catalog { get; private set; } = RemoteCatalog.Checking;
     private JsonElement lastCatalog;
-    internal bool Choosing => Stage == "selecting" && Pending && !Cancelling && Question == null;
+    internal ManagementLogin? Management { get; private set; }
+    internal LoginQuestion? ActiveQuestion => Management?.Question ?? Question;
+    internal bool ManageEvent(JsonElement value, bool dismiss) =>
+        !Cancelling && Management is { } auth && auth.Command == Command && auth.OwnerAttempt == Attempt &&
+        auth.Receive(value, Target, dismiss);
+
+    internal bool Choosing => Management == null && Stage == "selecting" && Pending && !Cancelling && Question == null;
     // Only a native reuse result can confirm a changed card still has the same route.
     internal bool Reopens(RemoteHost host, bool confirmed = false) => Pending && host.Tmux &&
         host.SameEndpoint(Target) && (confirmed || Target.Revision == host.Revision);
@@ -176,7 +246,7 @@ internal sealed class Connection(RemoteHost target)
         Stage is ("ready" or "selecting") && Catalog.State == "known";
     internal ulong ServerQuestion { get; private set; }
     internal ulong PaneSample { get; private set; }
-    internal bool AcceptsInput => !Cancelling && Question == null &&
+    internal bool AcceptsInput => Management == null && !Cancelling && Question == null &&
         ((Stage == "ready" && !Pending) || (Stage == "asking" && ServerQuestion != 0));
 
     internal JsonObject PasteTarget() => new()
@@ -189,6 +259,7 @@ internal sealed class Connection(RemoteHost target)
 
     internal void Begin(ulong command)
     {
+        Management = null;
         choosingFrom = null;
         Command = command;
         previous = Attempt;
@@ -204,14 +275,16 @@ internal sealed class Connection(RemoteHost target)
 
     // A selection can reuse the current connection or start a new login. Keep the
     // original view intact until the first snapshot of that login actually arrives.
-    internal void BeginSelection(ulong command)
+    internal void BeginSelection(ulong command, ManagementLogin? management = null)
     {
+        Management = management;
         Command = command;
         choosingFrom = Attempt;
     }
 
     internal void FinishSelection(JsonElement result)
     {
+        Management = null;
         if (choosingFrom != Attempt) Complete(result);
         else
         {
@@ -223,6 +296,7 @@ internal sealed class Connection(RemoteHost target)
 
     internal void Cancel()
     {
+        Management = null;
         Cancelling = true;
         Question = null;
     }
@@ -255,6 +329,7 @@ internal sealed class Connection(RemoteHost target)
             Error = "";
         }
         else if (Attempt != previous) return false;
+        Management = null;
         Attempt = attempt;
         Question = null;
         return true;
@@ -294,7 +369,10 @@ internal sealed class Connection(RemoteHost target)
                 lastCatalog = list.Clone();
                 Catalog = sameItems ? Catalog with
                 {
-                    Generation = list.Number("generation"), Busy = list.Flag("busy"), Shell = list.Flag("shell")
+                    Generation = list.Number("generation"), Busy = list.Flag("busy"), Shell = list.Flag("shell"),
+                    CanCreate = list.Flag("canCreate") && list.Field("landing") is { ValueKind: JsonValueKind.Number } next &&
+                        next.TryGetUInt64(out _),
+                    DefaultName = list.Str("defaultName"), Landing = list.Number("landing"), OwnToken = list.Str("ownToken")
                 } : RemoteCatalog.Read(list);
             }
         }
@@ -317,19 +395,12 @@ internal sealed class Connection(RemoteHost target)
 
     internal bool Prompt(JsonElement value)
     {
-        var kind = value.Str("kind");
-        ulong ask = value.Number("ask");
-        if (Command == 0 || Cancelling || Attempt == previous || value.Number("attempt") != Attempt ||
-            Stage is "disconnected" or "ready" or "selecting" || ask == 0 || kind is not ("trust" or "password") ||
-            value.Str("address") != Target.Address || value.Int("port") != Target.Port ||
-            value.Str("user") != Target.User ||
-            (kind == "trust" && (value.Str("algorithm").Length == 0 || value.Str("fingerprint").Length == 0))) return false;
-        if (!seenQuestions.Add(ask)) return false;
-        Stage = kind == "trust" ? "trust" : "login";
+        if (Command == 0 || Cancelling || Management != null || Attempt == previous || value.Number("attempt") != Attempt ||
+            Stage is "disconnected" or "ready" or "selecting" || LoginQuestion.Read(value, Target) is not { } question ||
+            !seenQuestions.Add(question.Ask)) return false;
+        Stage = question.Trust ? "trust" : "login";
         ServerQuestion = 0;
-        Question = new(Attempt, ask, kind == "trust",
-            RemoteHost.Endpoint(Target.User, Target.Address, Target.Port, true),
-            value.Str("algorithm"), value.Str("fingerprint"));
+        Question = question;
         return true;
     }
 

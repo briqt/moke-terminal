@@ -116,8 +116,9 @@ public sealed partial class MainWindow
         // while their session and login question are still current.
         var row = browsing ? null : current;
         var login = row?.Remote;
+        var stage = login?.Management != null ? "managing" : login?.Stage;
         var nextPane = login == null ? default :
-            (row, login.Attempt, login.ServerQuestion, login.Stage, login.Question, login.Command != 0,
+            (row, login.Attempt, login.ServerQuestion, stage!, login.ActiveQuestion, login.Command != 0,
                 login.Cancelling, login.Error, row!.State.Str("oldFingerprint"), row.State.Str("newFingerprint"));
         if (login is { Choosing: true } && pane.Row == row && pane.Attempt == login.Attempt && chooser != null)
         {
@@ -126,11 +127,11 @@ public sealed partial class MainWindow
             return;
         }
         if (pane == nextPane) return;
-        bool sameQuestion = pane.Row == row && pane.Prompt != null && ReferenceEquals(pane.Prompt, login?.Question);
+        bool sameQuestion = pane.Row == row && pane.Prompt != null && ReferenceEquals(pane.Prompt, login?.ActiveQuestion);
         if (sameQuestion) { pane = nextPane; return; }
         bool inputChanged = pane.Row != row || pane.Attempt != login?.Attempt ||
-            pane.ServerQuestion != login?.ServerQuestion || pane.Stage != login?.Stage ||
-            pane.Prompt != login?.Question || pane.Cancelling != login?.Cancelling;
+            pane.ServerQuestion != login?.ServerQuestion || pane.Stage != stage ||
+            pane.Prompt != login?.ActiveQuestion || pane.Cancelling != login?.Cancelling;
         pane = nextPane;
         if (inputChanged)
         {
@@ -140,7 +141,12 @@ public sealed partial class MainWindow
         ClearLogin();
         Terminal.IsTabStop = Terminal.IsHitTestVisible = login == null || login.AcceptsInput;
         if (row == null || login == null) return;
-        if (login.Question is { } question) ShowQuestion(row, question);
+        if (login.ActiveQuestion is { } question) ShowQuestion(row, question);
+        else if (login.Management is { } operation)
+        {
+            ConnectionBar.Children.Add(Bar(Strings.RemoteChange(operation.Create, operation.Name), false,
+                (Strings.Cancel, () => { if (login.Management == operation) CancelConnection(row); })));
+        }
         else if (login.Choosing)
         {
             chooser = new RemoteChoices(this, row, true);
@@ -211,7 +217,9 @@ public sealed partial class MainWindow
             if (LoginFields.Children.Contains(actions)) Answer(row, question, accept);
         }
         LoginPane.Visibility = Visibility.Visible;
-        LoginFields.Children.Add(LoginProgress(question.Trust ? 1 : 2,
+        if (row.Remote?.Management is { } operation)
+            LoginFields.Children.Add(new TextBlock { Text = Strings.RemoteChange(operation.Create, operation.Name), TextWrapping = TextWrapping.Wrap });
+        else LoginFields.Children.Add(LoginProgress(question.Trust ? 1 : 2,
             row.Remote?.Pending == true && Panel.ActualWidth >= 440));
         LoginFields.Children.Add(new TextBlock
         {
@@ -258,13 +266,15 @@ public sealed partial class MainWindow
     {
         var login = row.Remote!;
         if (host.Closing || modal || offTerminal || current != row || bound != row.Id ||
-            !ReferenceEquals(question, login.Question) || login.Cancelling) return;
+            !ReferenceEquals(question, login.ActiveQuestion) || login.Cancelling || login.Command == 0) return;
+        var management = login.Management;
+        ulong command = login.Command;
         if (!accept && !question.Trust) { CancelConnection(row); return; }
         void Complete(JsonElement result)
         {
             if (result.Ok() || result.Str("code") == "stale" || !sessions.Contains(row) || row.Hidden ||
-                current != row || offTerminal || login.Attempt != question.Attempt ||
-                login.Command == 0 || login.Question != null) return;
+                current != row || offTerminal || login.Command != command || login.Cancelling ||
+                login.Management != management || login.ActiveQuestion != null) return;
             ShowError("ssh", Strings.HostError(result.Str("code")));
         }
         bool sent;
@@ -280,7 +290,11 @@ public sealed partial class MainWindow
             try { sent = host.SendPassword(row.Id, question, field.Password.AsSpan(), Complete); }
             finally { field.Password = ""; }
         }
-        if (sent) login.Dismiss(question.Attempt, question.Ask);
+        if (sent)
+        {
+            if (management != null) management.Dismiss(question.Attempt, question.Ask);
+            else login.Dismiss(question.Attempt, question.Ask);
+        }
         UpdateHeader();
     }
 }

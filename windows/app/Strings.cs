@@ -30,7 +30,7 @@ internal static partial class Strings
     internal static string Shells => Zh ? "新建菜单" : "New session menu";
     internal static string Default => Zh ? "默认" : "Default";
     internal static string SetDefault => Zh ? "设为默认" : "Set as default";
-    internal static string Rename => Zh ? "修改标题" : "Rename session";
+    internal static string Rename => Zh ? "修改标题" : "Edit title";
     internal static string Duplicate => Zh ? "复制会话" : "Duplicate session";
     internal static string CloseSession => Zh ? "关闭会话" : "Close session";
     internal static string ConfirmSession => Zh ? "关闭此会话？" : "Close this session?";

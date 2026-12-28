@@ -18,6 +18,7 @@ public sealed partial class MainWindow
     private readonly Dictionary<string, string> openingRemote = [];
     private RemoteChoices? chooser, browser;
     private Flyout? remoteMenu;
+    private bool allowCreate, allowRename, checkDisconnect;
     private bool RemoteMenuOpen => remoteMenu?.IsOpen == true;
 
     // The session event can arrive just before its group count. Keep the same
@@ -70,9 +71,13 @@ public sealed partial class MainWindow
         return footer.Button;
     }
 
-    private void BrowseRemotes(string id, FrameworkElement anchor)
+    private void BrowseRemotes(string id, FrameworkElement anchor, SessionRow? owner = null, RemoteItem? rename = null)
     {
-        if (host.Phase != ClosePhase.Ready || RemoteMenuOpen || GroupSource(id) is not { } source) return;
+        var source = owner ?? GroupSource(id);
+        if (host.Phase != ClosePhase.Ready || RemoteMenuOpen || settings || source?.Remote is not { } login ||
+            source.Hidden || !sessions.Contains(source) || !login.HasList(login.Attempt)) return;
+        if (owner != null && (rename == null || !allowRename || login.Catalog.OwnToken != rename.Token ||
+            login.Catalog.Managed(rename.Token)?.Name != rename.Name)) return;
         var choices = new RemoteChoices(this, source, false);
         var flyout = new Flyout
         {
@@ -95,8 +100,12 @@ public sealed partial class MainWindow
         flyout.Opened += (_, _) =>
         {
             if (browser != choices) return;
-            choices.FocusList();
-            RefreshRemotes(choices);
+            if (rename != null) choices.EditName(rename);
+            else
+            {
+                choices.FocusList();
+                RefreshRemotes(choices);
+            }
         };
         flyout.Closed += (_, _) =>
         {
@@ -149,31 +158,46 @@ public sealed partial class MainWindow
         });
     }
 
-    private void ChooseRemote(RemoteChoices choices, RemoteCatalog catalog, RemoteItem? item)
+    private void ChooseRemote(RemoteChoices choices, RemoteCatalog catalog, RemoteItem? item, string? name = null)
     {
         var source = choices.Source;
         if (!StillShowing(choices) || !ReferenceEquals(source.Remote!.Catalog, catalog) ||
             catalog.Busy || source.Remote.Command != 0 || openingRemote.ContainsKey(source.GroupId)) return;
-        if (item == null ? !choices.InPane || !catalog.Shell :
-            catalog.State != "known" || !catalog.Items.Contains(item)) return;
-
-        ulong landing = item?.Landing ?? source.Id;
-        bool fresh = landing == 0;
-        var target = fresh ? InsertRow(source.Remote.Target) : sessions.Find(s => s.Id == landing && !s.Hidden);
-        if (target?.Remote is not { Command: 0 } login || target.GroupId != source.GroupId)
+        bool create = name != null && item == null;
+        bool rename = name != null && item != null;
+        if (name == null)
+        {
+            if (item == null ? !choices.InPane || !catalog.Shell :
+                catalog.State != "known" || !catalog.Items.Contains(item)) return;
+        }
+        else if (!source.Remote.Target.Tmux || source.Remote.Target.Config || catalog.State != "known" ||
+            (create ? !allowCreate || !catalog.CanCreate :
+                !allowRename || catalog.Managed(item!.Token)?.Name != item.Name))
         {
             choices.Error(Strings.StaleSessions);
             return;
         }
+
+        ulong landing = create ? catalog.Landing : rename ? source.Id : item?.Landing ?? source.Id;
+        bool fresh = landing == 0;
+        var target = fresh ? InsertRow(source.Remote.Target) : sessions.Find(s => s.Id == landing && !s.Hidden);
+        if (target?.Remote is not { Command: 0 } login || target.GroupId != source.GroupId ||
+            (create && (!login.Pending || !login.Target.SameEndpoint(source.Remote.Target))))
+        {
+            if (fresh && target != null) Remove(target, false);
+            choices.Error(Strings.StaleSessions);
+            return;
+        }
         var args = new JsonObject { ["attempt"] = choices.Attempt, ["generation"] = catalog.Generation };
-        if (item != null)
+        if (name != null) args["name"] = name;
+        if (item != null) args["token"] = item.Token;
+        if (!rename && (item != null || create))
         {
             args["sourceView"] = source.Id;
-            args["token"] = item.Token;
             args["targetAttempt"] = login.Attempt;
-            args["reuseOnly"] = login.ReuseOnly;
+            if (!create) args["reuseOnly"] = login.ReuseOnly;
         }
-        bool mayLogin = !login.ReuseOnly;
+        bool mayLogin = rename || !login.ReuseOnly;
         // Bind before submitting, as for a regular open. A rejection can then
         // retire this provisional view without a later surface recreating it.
         if (fresh && !Switch(target, true))
@@ -183,27 +207,38 @@ public sealed partial class MainWindow
         }
         long origin = navigationEpoch;
         ulong before = login.Attempt;
+        string op = create ? "remoteCreate" : rename ? "remoteRename" : item == null ? "remoteShell" : "remoteSelect";
         void Complete(System.Text.Json.JsonElement result)
         {
             openingRemote.Remove(source.GroupId);
             login.FinishSelection(result);
             bool follow = navigationEpoch == origin && !offTerminal && host.Phase == ClosePhase.Ready;
+            bool cancelled = result.Str("status") == "cancelled" || result.Str("code") == "cancelled";
             if (result.Ok())
             {
                 ulong view = result.Field("data").Number("view");
-                if (follow && !target.CloseAfterLogin &&
+                if (rename)
+                {
+                    if (sessions.Contains(source) && !source.Hidden && source.Remote.HasList(choices.Attempt))
+                        host.Send("remoteRefresh", source.Id, new() { ["attempt"] = choices.Attempt });
+                }
+                else if (follow && !target.CloseAfterLogin &&
                     sessions.Find(s => s.Id == view && s.GroupId == source.GroupId && !s.Hidden) is { } actual)
                     Switch(actual);
             }
-            else if (before == login.Attempt && result.Str("status") != "cancelled")
+            else if (before == login.Attempt && !cancelled)
             {
                 string code = result.Str("code");
-                string message = code == "stale" ? Strings.StaleSessions : Strings.HostError(code);
+                string message = name != null ? Strings.ManageError(code) :
+                    code == "stale" ? Strings.StaleSessions : Strings.HostError(code);
                 if (StillShowing(choices)) choices.Error(message);
-                else if (follow) ShowError("ssh", message);
+                else if (follow || (name != null && code == "unknown")) ShowError("ssh", message);
             }
             if (fresh && login.Attempt == 0 && (!result.Ok() || result.Field("data").Number("view") != target.Id))
+            {
+                if (follow && current == target && !source.Hidden && sessions.Contains(source)) Switch(source);
                 Remove(target, false);
+            }
             if (sessions.Contains(target))
             {
                 target.RefreshState();
@@ -215,14 +250,15 @@ public sealed partial class MainWindow
             }
             UpdateHeader();
         }
-        if (!host.SendTracked(item == null ? "remoteShell" : "remoteSelect", target.Id, args, Complete, out ulong id))
+        if (!host.SendTracked(op, target.Id, args, Complete, out ulong id))
         {
             if (fresh) Remove(target, false);
             return;
         }
         openingRemote[source.GroupId] = item?.Token ?? "";
         choices.Error("");
-        login.BeginSelection(id);
+        login.BeginSelection(id, name == null ? null : new ManagementLogin(id, before, create, name));
+        target.RefreshState();
         if (!choices.InPane) remoteMenu?.Hide();
         if (!fresh && mayLogin && (current != target || offTerminal))
         {

@@ -29,6 +29,14 @@ public sealed partial class SessionRow : UserControl
     internal bool MenuOpen => actions.IsOpen;
     internal event Action? Selected, Duplicate, CloseRequested, EditCancelled;
     internal event Action? BrowseRemote;
+    internal event Action<RemoteItem>? RenameRemote;
+    private MenuFlyoutItem? renameRemote;
+    private RemoteItem? own;
+    internal void SetManagedSession(RemoteItem? item)
+    {
+        own = item;
+        if (renameRemote != null) renameRemote.Visibility = item == null ? Visibility.Collapsed : Visibility.Visible;
+    }
     private MenuFlyoutItem? remoteItem;
     internal void EnableRemoteList(bool enabled)
     {
@@ -75,6 +83,19 @@ public sealed partial class SessionRow : UserControl
                 if (IsLoaded && !Hidden) BrowseRemote?.Invoke();
             });
             actions.Items.Add(remoteItem);
+            renameRemote = new MenuFlyoutItem { Text = Strings.RenameRemote, Visibility = Visibility.Collapsed };
+            RemoteItem? shown = null;
+            actions.Opening += (_, _) => shown = own;
+            renameRemote.Click += (_, _) =>
+            {
+                var original = shown;
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (original != null && IsLoaded && !Hidden && own?.Token == original.Token && own.Name == original.Name)
+                        RenameRemote?.Invoke(original);
+                });
+            };
+            actions.Items.Add(renameRemote);
         }
         Item(Strings.CloseSession, () => CloseRequested?.Invoke());
         ActivateRow.ContextFlyout = actions;
@@ -174,7 +195,9 @@ public sealed partial class SessionRow : UserControl
 
     internal void Tick()
     {
-        string next = Remote?.Stage switch
+        string next = Remote?.Management is { } operation
+            ? operation.Question != null ? Strings.LoginStage("login") : Strings.RemoteChange(operation.Create, operation.Name)
+            : Remote?.Stage switch
         {
             null or "ready" => Strings.Detail(State, (int)((Environment.TickCount64 - updated) / 1000)),
             "disconnected" => Strings.Disconnected,

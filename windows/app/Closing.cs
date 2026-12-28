@@ -13,6 +13,7 @@ namespace MokeTerminal;
 public sealed partial class MainWindow
 {
     private SessionRow? closeTarget;
+    private RemoteClose? disconnect;
     private long inspection;
     private readonly DispatcherTimer undoDeadline = new();
     private readonly List<(SessionRow Row, long Until)> undo = [];
@@ -35,14 +36,15 @@ public sealed partial class MainWindow
     {
         if (host.Phase != ClosePhase.Ready || row?.Hidden == true) return;
         if (current == null) { host.Shutdown(); return; }
-        if (row?.Remote is { Command: not 0 } connection && connection.Stage != "ready")
+        if (row?.Remote is { Command: not 0 } connection &&
+            (connection.Stage != "ready" || connection.Management != null || connection.Cancelling))
         {
-            if (connection.Cancelling || CancelConnection(row))
-            {
-                row.CloseAfterLogin = true;
-                return;
-            }
+            if (connection.Cancelling || CancelConnection(row)) row.CloseAfterLogin = true;
+            return;
         }
+        disconnect = null;
+        var remote = checkDisconnect && row?.Remote is { Target.Tmux: true, Pending: false } candidate ? candidate : null;
+        ulong attempt = remote?.Attempt ?? 0;
         host.Phase = ClosePhase.Checking;
         closeTarget = row;
         long ticket = ++inspection;
@@ -51,7 +53,20 @@ public sealed partial class MainWindow
             if (host.Phase != ClosePhase.Checking || inspection != ticket || closeTarget != row) return;
             var data = result.Field("data");
             string message;
-            if (row != null)
+            if (remote != null && row != null)
+            {
+                if (!result.Ok() || remote.Attempt != attempt || remote.Command != 0 || remote.Pending ||
+                    RemoteClose.Read(data, attempt) is not { } proof)
+                {
+                    CancelClose();
+                    ShowError("remoteClose", Strings.StaleSessions);
+                    return;
+                }
+                disconnect = proof;
+                if (!proof.Ask) { CommitClose(); return; }
+                message = Strings.DisconnectNote(remote.Target.GroupLabel(groupNames), proof.Name, proof.Unknown);
+            }
+            else if (row != null)
             {
                 bool lastVisible = sessions.Count(s => !s.Hidden) == 1;
                 if ((!forceCheck && !lastVisible && !ask.IsOn) || data.Str("state") == "idle")
@@ -71,7 +86,9 @@ public sealed partial class MainWindow
                 if (unknown) message += (count > 0 ? "\n" : "") + Strings.Unknown;
             }
             host.Phase = ClosePhase.Confirming;
-            Question.Text = row == null ? Strings.ConfirmWindow : Strings.ConfirmSession;
+            Confirm.Content = disconnect != null ? Strings.Disconnect : Strings.Close;
+            Question.Text = disconnect != null ? Strings.ConfirmDisconnect :
+                row == null ? Strings.ConfirmWindow : Strings.ConfirmSession;
             Consequence.Text = message;
             AutomationProperties.SetHelpText(Confirm, Question.Text + " " + message);
             SetFocus(false);
@@ -79,7 +96,13 @@ public sealed partial class MainWindow
             Shield.UpdateLayout();
             Confirm.Focus(FocusState.Programmatic);
         }
-        if (row?.Remote != null)
+        if (remote != null && row != null)
+        {
+            if (!host.Send("remoteCloseCheck", row.Id, new() { ["attempt"] = attempt }, Inspected))
+                CancelClose();
+            else _ = LimitInspection();
+        }
+        else if (row?.Remote != null)
         {
             // A direct connection has no local foreground process to inspect.
             if (row.Remote.Pending || row.Remote.Stage == "disconnected") CommitClose();
@@ -104,6 +127,7 @@ public sealed partial class MainWindow
         Shield.Visibility = Visibility.Collapsed;
         host.Phase = ClosePhase.Ready;
         closeTarget = null;
+        disconnect = null;
         RestorePageFocus();
     }
 
@@ -128,7 +152,16 @@ public sealed partial class MainWindow
             return;
         }
         // A different session can exit between foreground inspection and close.
-        var args = requireUndo ? new JsonObject { ["requireUndo"] = true } : null;
+        var proof = disconnect;
+        disconnect = null;
+        if (proof != null && (row.Remote?.Attempt != proof.Attempt || row.Remote.Pending || row.Remote.Command != 0))
+        {
+            CancelClose();
+            ShowError("remoteClose", Strings.StaleSessions);
+            return;
+        }
+        var args = proof != null ? new JsonObject { ["attempt"] = proof.Attempt, ["closeToken"] = proof.Token } :
+            requireUndo ? new JsonObject { ["requireUndo"] = true } : null;
         if (!host.Send("close", row.Id, args, result =>
         {
             if (host.Phase != ClosePhase.Removing || closeTarget != row) return;
@@ -136,7 +169,12 @@ public sealed partial class MainWindow
             closeTarget = null;
             if (result.Ok()) Remove(row, result.Field("data").Flag("undo"));
             else if (requireUndo && result.Str("code") == "last") RequestClose(row, true);
-            else { ShowError(result.Str("code")); RestorePageFocus(); }
+            else
+            {
+                if (proof != null) ShowError("remoteClose", Strings.ManageError(result.Str("code")));
+                else ShowError(result.Str("code"));
+                RestorePageFocus();
+            }
         })) CancelClose();
     }
 
@@ -147,6 +185,7 @@ public sealed partial class MainWindow
         bool cancelled = closeTarget == row;
         if (cancelled)
         {
+            disconnect = null;
             Shield.Visibility = Visibility.Collapsed;
             host.Phase = ClosePhase.Ready;
             closeTarget = null;

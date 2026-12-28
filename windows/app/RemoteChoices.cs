@@ -30,9 +30,17 @@ public sealed partial class MainWindow
         private readonly TextBox filter = new() { PlaceholderText = Strings.SearchRemote, Visibility = Visibility.Collapsed };
         private readonly Button refresh = new() { Style = StyleFor("Tool"), Content = new FontIcon { Glyph = "\uE72C", FontSize = 14 } };
         private readonly Button shell = new() { Content = Strings.PlainShell, HorizontalAlignment = HorizontalAlignment.Left };
+        private readonly Button create = new() { Content = Strings.NewRemote, Visibility = Visibility.Collapsed };
+        private readonly StackPanel nameEditor = new() { Spacing = 8, Visibility = Visibility.Collapsed };
+        private readonly TextBox nameField = new() { IsSpellCheckEnabled = false, IsTextPredictionEnabled = false };
+        private readonly Button submit = new() { Style = StyleFor("AccentButtonStyle") };
+        private readonly Button cancel = new() { Content = Strings.Cancel };
         private readonly StackPanel entries = new();
+        private RemoteItem? renaming;
+        private bool composing;
+        private bool Editing => nameEditor.Visibility == Visibility.Visible;
         private readonly Border list;
-        private readonly Dictionary<string, (Button Button, RemoteItem Item, bool Progress)> buttons = [];
+        private readonly Dictionary<string, (Grid Row, Button Button, RemoteItem Item, bool Progress)> buttons = [];
         private RemoteCatalog? catalog;
         private string? waiting;
         private string? preferred;
@@ -97,22 +105,126 @@ public sealed partial class MainWindow
             }
             Cell(Body, list, 0, 1);
             Body.RowDefinitions[1].Height = new GridLength(1, GridUnitType.Star);
-            if (InPane)
+            var footer = new StackPanel { Spacing = 8 };
+            shell.Visibility = Visibility.Collapsed;
+            shell.Click += (_, _) => Submit(null);
+            create.Click += (_, _) => EditName(null);
+            var actions = new StackPanel { Spacing = 8 };
+            actions.Children.Add(create);
+            if (InPane) actions.Children.Add(shell);
+            void ArrangeActions()
             {
-                shell.Click += (_, _) => Submit(null);
-                Cell(Body, shell, 0, 2);
+                double preferredWidth = 0;
+                foreach (var button in actions.Children.OfType<Button>())
+                {
+                    if (button.Visibility != Visibility.Visible) continue;
+                    button.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
+                    preferredWidth += button.DesiredSize.Width + actions.Spacing;
+                }
+                actions.Orientation = preferredWidth <= Body.ActualWidth + actions.Spacing
+                    ? Orientation.Horizontal : Orientation.Vertical;
             }
+            Body.SizeChanged += (_, _) => ArrangeActions();
+            actions.SizeChanged += (_, _) => ArrangeActions();
+            AutomationProperties.SetName(nameField, Strings.RemoteName);
+            nameField.TextCompositionStarted += (_, _) => composing = true;
+            nameField.TextCompositionEnded += (_, _) => composing = false;
+            nameField.KeyDown += (_, e) =>
+            {
+                if (composing || e.Key != VirtualKey.Enter) return;
+                e.Handled = true;
+                if (!e.KeyStatus.WasKeyDown) SaveName();
+            };
+            submit.Click += (_, _) => SaveName();
+            cancel.Click += (_, _) => CancelName();
+            nameEditor.Children.Add(nameField);
+            nameEditor.Children.Add(new StackPanel
+            {
+                Orientation = Orientation.Horizontal, Spacing = 8, Children = { submit, cancel }
+            });
+            footer.Children.Add(nameEditor);
+            footer.Children.Add(actions);
+            Cell(Body, footer, 0, 2);
             Body.PreviewKeyDown += Navigate;
+        }
+
+        internal void EditName(RemoteItem? original)
+        {
+            if (catalog == null || waiting != null || catalog.Busy) return;
+            if (original == null ? !window.allowCreate || !catalog.CanCreate :
+                !window.allowRename || catalog.Managed(original.Token)?.Name != original.Name)
+            {
+                Error(Strings.StaleSessions);
+                return;
+            }
+            renaming = original;
+            Error("");
+            nameField.Header = original == null ? Strings.NewRemote : Strings.RenameRemote;
+            nameField.Text = original?.Name ?? catalog.DefaultName;
+            submit.Content = original == null ? Strings.Create : Strings.RenameTo;
+            nameEditor.Visibility = Visibility.Visible;
+            UpdateEditor();
+            if (Body.IsLoaded)
+            {
+                Body.UpdateLayout();
+                nameField.Focus(FocusState.Programmatic);
+                nameField.SelectAll();
+            }
+        }
+
+        private void CancelName()
+        {
+            renaming = null;
+            nameEditor.Visibility = Visibility.Collapsed;
+            Error("");
+            UpdateEditor();
+            Body.UpdateLayout();
+            FocusList();
+        }
+
+        private void UpdateEditor()
+        {
+            if (catalog == null) return;
+            bool free = waiting == null && !catalog.Busy;
+            create.Visibility = !Editing && window.allowCreate && catalog.CanCreate ? Visibility.Visible : Visibility.Collapsed;
+            create.IsEnabled = free;
+            shell.Visibility = InPane && catalog.Shell && (!Editing || catalog.Items.Length == 0)
+                ? Visibility.Visible : Visibility.Collapsed;
+            shell.IsEnabled = free;
+            filter.Visibility = !InPane && !Editing && (catalog.Items.Length > 8 || filter.Text.Length > 0)
+                ? Visibility.Visible : Visibility.Collapsed;
+            list.Visibility = !Editing && entries.Children.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            submit.IsEnabled = free && (renaming == null ? catalog.CanCreate :
+                catalog.Managed(renaming.Token)?.Name == renaming.Name);
+            if (Editing && free && !submit.IsEnabled) Error(Strings.StaleSessions);
+        }
+
+        private void SaveName()
+        {
+            if (!Editing || composing || !submit.IsEnabled || catalog == null || waiting != null) return;
+            string name = nameField.Text.Trim();
+            if (name.Length == 0) { Error(Strings.ManageError("invalid")); return; }
+            if (catalog.Items.Any(i => i.Name == name)) { Error(Strings.ManageError("exists")); return; }
+            window.ChooseRemote(this, catalog, renaming, name);
         }
 
         private void Submit(RemoteItem? item)
         {
-            if (catalog == null || waiting != null || catalog.Busy) return;
+            if (catalog == null || waiting != null || catalog.Busy || (Editing && item != null)) return;
             window.ChooseRemote(this, catalog, item);
         }
 
         private void Navigate(object sender, KeyRoutedEventArgs e)
         {
+            if (Editing)
+            {
+                if (!composing && e.Key == VirtualKey.Escape)
+                {
+                    e.Handled = true;
+                    if (!e.KeyStatus.WasKeyDown) CancelName();
+                }
+                return;
+            }
             if (e.Key is (VirtualKey.Enter or VirtualKey.Space) && e.KeyStatus.WasKeyDown &&
                 filter.FocusState == FocusState.Unfocused)
             {
@@ -122,7 +234,7 @@ public sealed partial class MainWindow
             if (e.Handled || e.Key is not (VirtualKey.Up or VirtualKey.Down or VirtualKey.Home or VirtualKey.End)) return;
             bool search = filter.FocusState != FocusState.Unfocused;
             if (search && e.Key != VirtualKey.Down) return;
-            var rows = entries.Children.OfType<Button>().ToList();
+            var rows = entries.Children.OfType<Grid>().Select(row => (Button)row.Children[0]).ToList();
             if (rows.Count == 0) return;
             int index = rows.FindIndex(b => b.FocusState != FocusState.Unfocused);
             int next = e.Key switch
@@ -137,7 +249,7 @@ public sealed partial class MainWindow
 
         internal void FocusList()
         {
-            Control target = preferred != null && buttons.TryGetValue(preferred, out var selected) ? selected.Button :
+            Control target = Editing ? nameField : preferred != null && buttons.TryGetValue(preferred, out var selected) ? selected.Button :
                 !InPane && filter.Visibility == Visibility.Visible ? filter : refresh;
             target.Focus(FocusState.Keyboard);
         }
@@ -158,11 +270,10 @@ public sealed partial class MainWindow
             }
             catalog = next;
             waiting = pending;
-            shell.Visibility = next.Shell ? Visibility.Visible : Visibility.Collapsed;
-            shell.IsEnabled = !next.Busy && pending == null;
-            if (!InPane)
-                filter.Visibility = next.Items.Length > 8 || filter.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            bool empty = first && InPane && window.allowCreate && next.CanCreate && next.Items.Length == 0 &&
+                !next.Busy && pending == null;
             Draw();
+            if (empty) EditName(null);
         }
 
         internal void RefreshHeading()
@@ -188,10 +299,10 @@ public sealed partial class MainWindow
             var live = shown.Select(i => i.Token).ToHashSet();
             foreach (var token in buttons.Keys.Where(k => !live.Contains(k)).ToArray())
             {
-                var old = buttons[token].Button;
-                if (old.FocusState != FocusState.Unfocused) refresh.Focus(FocusState.Keyboard);
+                var old = buttons[token];
+                if (old.Button.FocusState != FocusState.Unfocused) refresh.Focus(FocusState.Keyboard);
                 if (preferred == token) preferred = null;
-                entries.Children.Remove(old);
+                entries.Children.Remove(old.Row);
                 buttons.Remove(token);
             }
             var initial = first && catalog.State == "known";
@@ -205,9 +316,14 @@ public sealed partial class MainWindow
             {
                 buttons.TryGetValue(item.Token, out var old);
                 var button = old.Button;
+                var row = old.Row;
                 if (button == null)
                 {
+                    row = Columns(2);
+                    row.ColumnSpacing = 0;
+                    row.ColumnDefinitions[1].Width = GridLength.Auto;
                     button = new Button { Style = StyleFor("Quiet"), MinHeight = 44 };
+                    Cell(row, button, 0);
                     button.Click += (_, _) =>
                     {
                         if (button.IsLoaded && buttons.TryGetValue(item.Token, out var entry) && entry.Button == button)
@@ -223,19 +339,50 @@ public sealed partial class MainWindow
                 bool working = waiting == item.Token;
                 if (old.Item != item || old.Progress != working)
                 {
-                    buttons[item.Token] = (button, item, working);
+                    buttons[item.Token] = (row, button, item, working);
                     button.Content = Entry(button, item, working);
+                    if (old.Item?.CanManage != item.CanManage)
+                    {
+                        if (row.Children.Count > 1) row.Children.RemoveAt(1);
+                        button.ContextFlyout = null;
+                        if (window.allowRename && item.CanManage)
+                        {
+                            var menu = new MenuFlyout();
+                            var rename = new MenuFlyoutItem { Text = Strings.RenameRemote };
+                            RemoteItem? original = null;
+                            menu.Opening += (_, _) => original = catalog?.Managed(item.Token);
+                            rename.Click += (_, _) =>
+                            {
+                                var shownItem = original;
+                                if (shownItem != null) window.DispatcherQueue.TryEnqueue(() =>
+                                {
+                                    if (window.StillShowing(this)) EditName(shownItem);
+                                });
+                            };
+                            menu.Items.Add(rename);
+                            button.ContextFlyout = menu;
+                            var more = new Button
+                            {
+                                Content = new FontIcon { Glyph = "\uE712", FontSize = 14 },
+                                Flyout = menu, Style = StyleFor("Tool"), Margin = new Thickness(0, 0, 4, 0)
+                            };
+                            Describe(more, Strings.RenameRemote);
+                            Cell(row, more, 1);
+                        }
+                    }
                 }
-                if (index >= entries.Children.Count || !ReferenceEquals(entries.Children[index], button))
+                if (row.Children.Count > 1 && row.Children[1] is Button moreAction)
+                    moreAction.IsEnabled = !catalog.Busy && waiting == null;
+                if (index >= entries.Children.Count || !ReferenceEquals(entries.Children[index], row))
                 {
                     bool focused = button.FocusState != FocusState.Unfocused;
-                    entries.Children.Remove(button);
-                    entries.Children.Insert(index, button);
+                    entries.Children.Remove(row);
+                    entries.Children.Insert(index, row);
                     if (focused) button.Focus(FocusState.Keyboard);
                 }
                 ++index;
             }
-            list.Visibility = shown.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+            UpdateEditor();
             RefreshHeading();
             if (initial && InPane && preferred is { } remembered && buttons.TryGetValue(remembered, out var selected))
             {

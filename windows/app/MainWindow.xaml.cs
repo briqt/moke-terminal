@@ -155,7 +155,7 @@ public sealed partial class MainWindow : Window
         };
         LoginPane.KeyDown += (_, e) =>
         {
-            if (!e.Handled && e.Key == VirtualKey.Escape && current?.Remote?.Question is { } question)
+            if (!e.Handled && e.Key == VirtualKey.Escape && current?.Remote?.ActiveQuestion is { } question)
             {
                 e.Handled = true;
                 Answer(current, question, false);
@@ -235,6 +235,14 @@ public sealed partial class MainWindow : Window
         if (kind == "pasteConfirm") { PasteEvent(id, value); return; }
         switch (kind)
         {
+            case "manageAsk":
+            case "manageDismiss":
+                if (row.Remote?.ManageEvent(value, kind == "manageDismiss") == true)
+                {
+                    row.RefreshState();
+                    UpdateHeader();
+                }
+                break;
             case "ask":
                 if (row.Remote?.Prompt(value) == true) UpdateHeader();
                 break;
@@ -303,6 +311,7 @@ public sealed partial class MainWindow : Window
         row.CloseRequested += () => RequestClose(row);
         row.Renamed += title => host.Send("rename", row.Id, new() { ["title"] = title });
         row.BrowseRemote += () => BrowseRemotes(row.GroupId, row);
+        row.RenameRemote += item => BrowseRemotes(row.GroupId, row, row, item);
         return row;
     }
 
