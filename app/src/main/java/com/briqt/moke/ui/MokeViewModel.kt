@@ -1,5 +1,6 @@
 package com.briqt.moke.ui
 
+import com.briqt.moke.core.uniffi.Destination
 import com.briqt.moke.core.uniffi.Prepared
 import com.briqt.moke.core.uniffi.SshConfigFile
 import com.briqt.moke.core.uniffi.SshConfigImport
@@ -840,20 +841,29 @@ class MokeViewModel(app: Application) : AndroidViewModel(app) {
             if (missing && (ok == null || !sessions.routeMatches(source, saved))) return@withLock ""
             if (ok != null && !sessions.routeMatches(source, saved)) return@withLock openSessionLocked(ok.host, epoch)
             touchHost(source.host)
-            val picker = missing || source.undecided
-            val plain = source.tmuxIntent == TmuxIntent.None &&
-                source.destination.value == com.briqt.moke.core.uniffi.Destination.Shell
-            val intent = if (picker || plain) TmuxIntent.None else source.tmux.reconnectIntent()
-            if (sessions.get(source.id) !== source || missing && !source.tmuxState.value.restoreMissing) return@withLock ""
+            val destination = source.destination.value
+            val pending = missing || destination == Destination.Undecided
+            val intent = when {
+                pending -> TmuxIntent.None
+                source.refusedTarget != null -> TmuxIntent.Open(source.refusedTarget)
+                destination == Destination.Shell && source.tmuxIntent == TmuxIntent.None -> TmuxIntent.None
+                else -> source.tmux.reconnectIntent()
+            }
+            val picker = pending || destination is Destination.Remote && intent !is TmuxIntent.Open
             val host = ok?.host ?: source.host
             val refused = refusalOf(source.host.id, route)
+            if (sessions.get(source.id) !== source || missing && !source.tmuxState.value.restoreMissing) return@withLock ""
+            // An unreadable route has no current jump, network or epoch. Keep the old identity
+            // on the refusal so that the next attempt cannot mistake it for a direct route.
             val session = sessions.open(
                 inPlaceOf = source, undecided = picker, missing = missing,
-                networkEpoch = saved.epoch,
+                networkEpoch = if (ok != null) saved.epoch else source.scopeKey.networkEpoch,
                 host = host, suppressLogin = picker,
-                jumpHost = ok?.jump, network = ok?.network,
+                jumpHost = if (ok != null) ok.jump else source.jumpHost,
+                network = if (ok != null) ok.network else source.network,
                 refusal = refused?.connectFailureText(getApplication()),
-                tmuxIntent = intent, rememberEpoch = epoch, observeTmux = picker || source.group.remote || intent != TmuxIntent.None,
+                tmuxIntent = if (picker) TmuxIntent.None else intent,
+                rememberEpoch = epoch, observeTmux = picker || source.group.remote || intent != TmuxIntent.None,
                 sshInsteadOfMosh = useSsh || source.sshInsteadOfMosh,
             ).also {
                 it.recovery.value = refused?.networkRecovery()
@@ -898,7 +908,7 @@ class MokeViewModel(app: Application) : AndroidViewModel(app) {
 
     suspend fun duplicateSession(id: String): String? = storeMutex.withLock {
         val source = sessions.get(id) ?: return@withLock null
-        if (source.destination.value != com.briqt.moke.core.uniffi.Destination.Shell)
+        if (source.destination.value != Destination.Shell)
             return@withLock openSessionLocked(source.host, sessions.nextTmuxChoice(source.host.id))
         val saved = sessions.storedRouteOf(source.host.id)
         val route = saved.route

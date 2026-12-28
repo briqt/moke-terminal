@@ -92,6 +92,8 @@ class TermSession internal constructor(
     val network: NetworkSummary?,
     val scopeKey: TmuxScope,
     val tmuxIntent: TmuxIntent,
+    /** A refused connection never joins the hub. Keep only its destination, never a takeover. */
+    internal val refusedTarget: TmuxSessionRef? = null,
     val title: StateFlow<String>,
     private val baseTitleState: MutableStateFlow<String>,
     val customTitle: MutableStateFlow<String?>,
@@ -388,6 +390,7 @@ class SessionManager internal constructor(
             jumpHost = jumpHost, network = network,
             scopeKey = scopeKey, sshInsteadOfMosh = fallbackToSsh,
             tmuxIntent = actualIntent, title = title.asStateFlow(), baseTitleState = MutableStateFlow(base),
+            refusedTarget = if (refusal != null) (tmuxIntent as? TmuxIntent.Open)?.target else null,
             customTitle = custom, displayTitleState = display, alive = alive.asStateFlow(),
             startedAt = inPlaceOf?.startedAt ?: System.currentTimeMillis(),
             bindTmux = { tmux.bind(it, rememberEpoch) },

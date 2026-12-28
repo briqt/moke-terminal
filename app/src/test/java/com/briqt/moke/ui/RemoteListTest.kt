@@ -4,6 +4,9 @@ import androidx.activity.ComponentActivity
 import androidx.test.core.app.ApplicationProvider
 import com.briqt.moke.MokeApplication
 import com.briqt.moke.R
+import com.briqt.moke.core.uniffi.Block
+import com.briqt.moke.core.uniffi.StoreCall
+import com.briqt.moke.core.uniffi.StoreReply
 import com.briqt.moke.core.uniffi.Destination
 import com.briqt.moke.core.uniffi.Kernel
 import com.briqt.moke.core.uniffi.TmuxAction
@@ -26,6 +29,8 @@ import com.briqt.moke.data.TmuxTargetStamp
 import com.briqt.moke.data.summary
 import com.briqt.moke.localized
 import com.briqt.moke.terminal.KernelTmuxBackend
+import com.briqt.moke.terminal.KernelHost
+import com.briqt.moke.terminal.RefusedTransport
 import com.briqt.moke.terminal.TerminalAlerts
 import com.briqt.moke.terminal.TermSession
 import com.briqt.moke.terminal.TmuxIntent
@@ -408,6 +413,39 @@ class RemoteListTest {
         connect(again, "agent")
         assertFalse(again.undecided)
         assertFalse(shows(text(R.string.tmux_select_session)))
+        assertEquals(listOf(again), sessions)
+    }
+
+    @Test(timeout = 90_000)
+    fun aRefusedReconnectKeepsTheOriginalSession() = onPage {
+        val ts = open(host, "agent")
+        val target = checkNotNull(ts.tmuxState.value.currentBinding).session
+        toSession(ts)
+        lose(ts)
+        app.kernelHost.storeRequests = object : KernelHost.StoreRequests {
+            override suspend fun answer(request: StoreCall, authorize: () -> Boolean): StoreReply {
+                if (request is StoreCall.Read && request.name == Block.HOSTS) return StoreReply.Unreadable
+                return app.legacyBlobs.answer(request, authorize)
+            }
+        }
+        val refused = try {
+            tap(text(R.string.reconnect))
+            opened(listOf(ts)).also {
+                assertTrue(it.transport is RefusedTransport)
+                assertEquals(TmuxIntent.None, it.tmuxIntent)
+                assertEquals(ts.id, it.id)
+                assertEquals(ts.destination.value, it.destination.value)
+                it.controller.onSessionFinished(-1)
+                see(text(R.string.session_connect_failed))
+            }
+        } finally {
+            app.kernelHost.storeRequests = null
+        }
+        tap(text(R.string.reconnect))
+        val again = opened(listOf(refused))
+        assertEquals(ts.id, again.id)
+        assertEquals(TmuxIntent.Open(target), again.tmuxIntent)
+        connect(again, "agent")
         assertEquals(listOf(again), sessions)
     }
 
