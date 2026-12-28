@@ -20,15 +20,15 @@ public sealed partial class MainWindow
     private Flyout? remoteMenu;
     private bool RemoteMenuOpen => remoteMenu?.IsOpen == true;
 
-    // The group and session snapshots are coalesced separately. Never pair a
-    // previous count with a newer catalog or use a different view as its source.
+    // The session event can arrive just before its group count. Keep the same
+    // live source enabled. Actions use the exact generation of the displayed list.
     private SessionRow? GroupSource(string id)
     {
         if (!remoteGroups.TryGetValue(id, out var group) || group.State != "known" || group.Count < 0)
             return null;
         var row = sessions.Find(s => s.Id == group.View && s.GroupId == id && !s.Hidden);
-        return row?.Remote is { Target.Tmux: true, Catalog.State: "known" } login &&
-            login.Attempt == group.Attempt && login.Catalog.Generation == group.Generation ? row : null;
+        return row?.Remote is { } login && login.HasList(group.Attempt) &&
+            login.Catalog.Generation >= group.Generation ? row : null;
     }
 
     private Button? RemoteFooter(string id, IEnumerable<SessionRow> group)
@@ -59,6 +59,8 @@ public sealed partial class MainWindow
         string state = data?.State ?? "connecting";
         bool checking = !available && state is ("known" or "connecting" or "checking");
         string label = available ? data!.Count.ToString() : checking ? "" : Strings.RemoteStatus(state, true);
+        if (footer.Status.Text == label && footer.Button.IsEnabled == available &&
+            footer.Checking.IsActive == checking) return footer.Button;
         footer.Status.Text = label;
         footer.Checking.IsActive = checking;
         footer.Checking.Visibility = checking ? Visibility.Visible : Visibility.Collapsed;
@@ -112,13 +114,13 @@ public sealed partial class MainWindow
         if (browser is not { } choices) return;
         var row = choices.Source;
         if (row.Hidden || !sessions.Contains(row) || choices.Attempt != row.Remote?.Attempt ||
-            !remoteGroups.TryGetValue(row.GroupId, out var group) || group.View != row.Id ||
-            group.State is "offline" or "notInstalled" or "unreadable")
+            !remoteGroups.ContainsKey(row.GroupId) || row.Remote.Stage == "disconnected" ||
+            row.Remote.Catalog.State is "offline" or "notInstalled" or "unreadable")
         {
             remoteMenu?.Hide();
             return;
         }
-        if (GroupSource(row.GroupId) == row) UpdateChoices(choices);
+        UpdateChoices(choices);
     }
 
     private void UpdateChoices(RemoteChoices choices)
@@ -133,7 +135,8 @@ public sealed partial class MainWindow
         if (host.Phase != ClosePhase.Ready || !sessions.Contains(row) || row.Hidden ||
             row.Remote?.Attempt != choices.Attempt) return false;
         return choices.InPane ? chooser == choices && !offTerminal && current == row && row.Remote.Choosing :
-            RemoteMenuOpen && browser == choices && GroupSource(row.GroupId) == row;
+            RemoteMenuOpen && browser == choices && remoteGroups.ContainsKey(row.GroupId) &&
+            row.Remote.HasList(choices.Attempt);
     }
 
     private void RefreshRemotes(RemoteChoices choices)
@@ -167,14 +170,23 @@ public sealed partial class MainWindow
         {
             args["sourceView"] = source.Id;
             args["token"] = item.Token;
+            args["targetAttempt"] = login.Attempt;
+            args["reuseOnly"] = login.ReuseOnly;
         }
-        bool mayLogin = login.Pending || login.Stage == "disconnected";
+        bool mayLogin = !login.ReuseOnly;
+        // Bind before submitting, as for a regular open. A rejection can then
+        // retire this provisional view without a later surface recreating it.
+        if (fresh && !Switch(target, true))
+        {
+            Remove(target, false);
+            return;
+        }
         long origin = navigationEpoch;
         ulong before = login.Attempt;
         void Complete(System.Text.Json.JsonElement result)
         {
             openingRemote.Remove(source.GroupId);
-            if (mayLogin) login.FinishSelection(result);
+            login.FinishSelection(result);
             bool follow = navigationEpoch == origin && !offTerminal && host.Phase == ClosePhase.Ready;
             if (result.Ok())
             {
@@ -210,9 +222,9 @@ public sealed partial class MainWindow
         }
         openingRemote[source.GroupId] = item?.Token ?? "";
         choices.Error("");
-        if (mayLogin) login.BeginSelection(id);
+        login.BeginSelection(id);
         if (!choices.InPane) remoteMenu?.Hide();
-        if (mayLogin && (current != target || offTerminal))
+        if (!fresh && mayLogin && (current != target || offTerminal))
         {
             Switch(target);
             origin = navigationEpoch;

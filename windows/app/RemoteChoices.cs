@@ -139,6 +139,11 @@ public sealed partial class MainWindow
         internal void Update(RemoteCatalog next, string? pending)
         {
             if (ReferenceEquals(catalog, next) && waiting == pending) return;
+            if (catalog != null && (catalog with { Generation = next.Generation }) == next && waiting == pending)
+            {
+                catalog = next;
+                return;
+            }
             catalog = next;
             waiting = pending;
             shell.Visibility = next.Shell ? Visibility.Visible : Visibility.Collapsed;
