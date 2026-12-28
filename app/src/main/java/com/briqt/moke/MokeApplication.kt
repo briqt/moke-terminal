@@ -138,6 +138,7 @@ class MokeApplication : Application() {
         if (BuildConfig.DEBUG) installDebugStrictMode()
         mirrorHostKeyPolicy()
         cleanLegacyTempKeys()
+        appScope.launch(Dispatchers.IO) { com.briqt.moke.sync.BackupShares.start(this@MokeApplication) }
         com.briqt.moke.terminal.TerminalAlerts.cancelStale(this)
         maintainStores()
         updates.startUp()

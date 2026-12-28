@@ -4,8 +4,7 @@
     <string name="menu_sync_off">Kopia i przywracanie hostów, kluczy i innych</string>
     <string name="menu_sync_last_backup">%1$s · Ostatnia kopia %2$s</string>
     <string name="sync_last_backup">Ostatnia kopia %1$s</string>
-    <string name="sync_empty_title">Kopia i przywracanie konfiguracji</string>
-    <string name="sync_empty_hint">Hosty, klucze, sieci, odciski i preferencje są szyfrowane i zapisywane na WebDAV. Wybierasz, co przywrócić.</string>
+    <string name="sync_empty_hint">Twórz i przywracaj kopie hostów, kluczy, sieci, odcisków i preferencji.</string>
     <string name="sync_config_unreadable">Nie udało się odczytać ustawień kopii</string>
     <string name="sync_config_damaged_hint">Ustawienia WebDAV zostały uszkodzone, a oryginalny plik zachowano. Połącz się ponownie tym samym hasłem kopii. Kopie na WebDAV pozostały nietknięte.</string>
     <string name="sync_config_unreadable_hint">Nie można teraz odczytać ustawień WebDAV. Spróbuj ponownie. Jeśli problem nie ustąpi, połącz się ponownie tym samym hasłem kopii. Kopie na WebDAV pozostały nietknięte.</string>
@@ -14,7 +13,7 @@
     <string name="sync_upload">Prześlij konfigurację urządzenia</string>
     <string name="sync_uploading">Szyfrowanie i przesyłanie…</string>
     <string name="sync_uploaded">Przesłano: %1$s</string>
-    <string name="sync_backups">Kopie zapasowe</string>
+    <string name="sync_backups">Kopie w WebDAV</string>
     <string name="sync_loading">Ładowanie…</string>
     <string name="sync_no_backups">Brak kopii. Stuknij „Prześlij konfigurację urządzenia”, aby ją utworzyć.</string>
     <string name="webdav_url">URL serwera</string>
@@ -56,8 +55,8 @@
     <string name="sync_err_unconfirmed">Nie udało się potwierdzić zapisania ustawień. Zapisz je ponownie.</string>
     <string name="sync_unconfirmed_leave">Nie udało się potwierdzić ostatniego zapisu. Opuszczenie strony nie cofa już zapisanych ustawień. Jeśli zmieniono hasło kopii, zostań i zapisz ponownie — po ponownym otwarciu nie będzie widoczne.</string>
     <string name="sync_backup_loading">Pobieranie i odszyfrowywanie…</string>
-    <string name="sync_backup_password_title">Ta kopia używa innego hasła</string>
-    <string name="sync_backup_password_hint">Wpisz hasło użyte podczas tworzenia tej kopii.</string>
+    <string name="sync_backup_password_title">Wpisz hasło kopii</string>
+    <string name="sync_backup_password_hint">Jeśli nie pamiętasz hasła, ponownie wyeksportuj kopię z pierwotnego urządzenia.</string>
     <string name="sync_backup_password_wrong">Błędne hasło lub plik jest uszkodzony.</string>
     <string name="sync_backup_unlock">Odblokuj</string>
     <string name="sync_backup_newer">Ta kopia pochodzi z nowszej wersji. Najpierw zaktualizuj aplikację.</string>
@@ -84,7 +83,7 @@
     <string name="sync_mode_merge">Scal</string>
     <string name="sync_mode_replace">Zastąp</string>
     <string name="sync_mode_merge_hint">Dodaje lub aktualizuje elementy z kopii i zachowuje te istniejące tylko na urządzeniu. Wyjątkiem są preferencje — przywracane zgodnie z kopią.</string>
-    <string name="sync_mode_replace_hint">Dopasowuje wybrane kategorie dokładnie do kopii. Elementy istniejące tylko na urządzeniu zostaną usunięte.</string>
+    <string name="sync_mode_replace_hint">Zastępuje wybrane kategorie i usuwa elementy dostępne tylko na tym urządzeniu. Zmiany preferencji znajdziesz w podglądzie.</string>
     <string name="sync_auto_keys">Zaznaczono także „Klucze SSH”, ponieważ część hostów używa kluczy z tej kopii.</string>
     <string name="sync_auto_networks">Zaznaczono także „Sieci”, ponieważ część hostów używa sieci z tej kopii.</string>
     <string name="sync_preview">Zmiany</string>
@@ -150,4 +149,23 @@
     <string name="sync_result_login">Sieci wymagające logowania na urządzeniu</string>
     <string name="sync_result_login_hint">Każde urządzenie loguje się do Tailscale osobno.</string>
     <string name="sync_done">Gotowe</string>
+
+    <string name="sync_files">Pliki kopii zapasowych</string>
+    <string name="sync_file_export">Eksportuj do pliku</string>
+    <string name="sync_file_export_hint">Zapisz zaszyfrowaną kopię</string>
+    <string name="sync_file_restore">Przywróć z pliku</string>
+    <string name="sync_file_restore_hint">Wybierz, co przywrócić</string>
+    <string name="sync_file_excluded">Nie obejmuje logowań Tailscale ani pobranych czcionek.</string>
+    <string name="sync_file_reuse">Bieżące hasło</string>
+    <string name="sync_file_other">Inne hasło</string>
+    <string name="sync_file_reuse_hint">Plik zostanie zaszyfrowany hasłem kopii WebDAV.</string>
+    <string name="sync_file_password_hint">Minimum 8 znaków, najlepiej 12 lub więcej. Bez hasła nie przywrócisz kopii.</string>
+    <string name="sync_file_encrypt">Zaszyfruj i zapisz</string>
+    <string name="sync_file_loading">Odczyt i odszyfrowywanie…</string>
+    <string name="sync_file_unrecognized">To nie jest kopia Moke Terminal.</string>
+    <string name="sync_file_read_error">Nie można odczytać pliku. Sprawdź go i spróbuj ponownie.</string>
+    <string name="sync_file_save_error">Nie można zapisać kopii. Wybierz inny folder.</string>
+    <string name="sync_file_saved">Zapisano kopię</string>
+    <string name="sync_file_share_error">Nie można udostępnić kopii.</string>
+    <string name="sync_file_prefs">Preferencje nieobecne w kopii pozostaną bez zmian.</string>
 </resources>

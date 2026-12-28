@@ -9,8 +9,11 @@ import java.time.ZoneId
 enum class RestoreCategory { HOSTS, KEYS, NETWORKS, FINGERPRINTS, SETTINGS }
 enum class RestoreMode { MERGE, REPLACE }
 
+sealed interface BackupSource
+class BackupDocument(val uri: android.net.Uri) : BackupSource
+
 /** 一个远端备份：文件信息 + 从文件名解析出的元数据。 */
-data class RemoteBackup(val file: RemoteFile, val parsed: BackupName.Parsed?) {
+data class RemoteBackup(val file: RemoteFile, val parsed: BackupName.Parsed?) : BackupSource {
     val name: String get() = file.name
 
     /** 列表排序：文件名里的时间优先，解析不了的用服务器修改时间。 */
@@ -23,6 +26,8 @@ sealed interface SyncError {
     data object LocalUnreadable : SyncError
     data object NotConfigured : SyncError
     data object Unavailable : SyncError
+    data object ReadFile : SyncError
+    data object TooLarge : SyncError
     data object Storage : SyncError
     /** The settings were handed over to be stored, and nothing came back. */
     data object Unconfirmed : SyncError

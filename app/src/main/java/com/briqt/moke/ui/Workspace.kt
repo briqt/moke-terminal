@@ -26,7 +26,7 @@ sealed interface Screen {
     data object SyncSetup : Screen
     /** [visit] identifies one opening of the detail page; a restore result is shown only to the same visit. */
     data class SyncBackup(
-        val backup: com.briqt.moke.sync.RemoteBackup,
+        val backup: com.briqt.moke.sync.BackupSource,
         val visit: String = java.util.UUID.randomUUID().toString(),
     ) : Screen
 

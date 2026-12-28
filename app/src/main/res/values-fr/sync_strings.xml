@@ -4,8 +4,7 @@
     <string name="menu_sync_off">Sauvegardez et restaurez hôtes, clés et plus</string>
     <string name="menu_sync_last_backup">%1$s · Dernière sauvegarde %2$s</string>
     <string name="sync_last_backup">Dernière sauvegarde %1$s</string>
-    <string name="sync_empty_title">Sauvegardez et restaurez votre configuration</string>
-    <string name="sync_empty_hint">Hôtes, clés, réseaux, empreintes et préférences sont chiffrés et sauvegardés sur WebDAV. Vous choisissez quoi restaurer.</string>
+    <string name="sync_empty_hint">Sauvegardez et restaurez vos hôtes, clés, réseaux, empreintes et préférences.</string>
     <string name="sync_config_unreadable">Impossible de lire les paramètres de sauvegarde</string>
     <string name="sync_config_damaged_hint">Les paramètres WebDAV sont endommagés ; le fichier d’origine a été conservé. Reconnectez-vous avec le même mot de passe de sauvegarde. Les sauvegardes WebDAV restent intactes.</string>
     <string name="sync_config_unreadable_hint">Impossible de lire les paramètres WebDAV pour l’instant. Réessayez. Si l’échec persiste, reconnectez-vous avec le même mot de passe de sauvegarde. Les sauvegardes WebDAV restent intactes.</string>
@@ -14,7 +13,7 @@
     <string name="sync_upload">Téléverser la configuration</string>
     <string name="sync_uploading">Chiffrement et téléversement…</string>
     <string name="sync_uploaded">Téléversée : %1$s</string>
-    <string name="sync_backups">Sauvegardes</string>
+    <string name="sync_backups">Sauvegardes sur WebDAV</string>
     <string name="sync_loading">Chargement…</string>
     <string name="sync_no_backups">Aucune sauvegarde. Appuyez sur « Téléverser la configuration » pour en créer une.</string>
     <string name="webdav_url">URL du serveur</string>
@@ -56,8 +55,8 @@
     <string name="sync_err_unconfirmed">Impossible de confirmer l’enregistrement des paramètres. Enregistrez à nouveau.</string>
     <string name="sync_unconfirmed_leave">Impossible de confirmer le dernier enregistrement. Quitter n’annule pas les paramètres déjà écrits. Si vous avez changé le mot de passe de sauvegarde, restez et enregistrez à nouveau. Il ne sera plus affiché à la réouverture.</string>
     <string name="sync_backup_loading">Téléchargement et déchiffrement…</string>
-    <string name="sync_backup_password_title">Cette sauvegarde utilise un autre mot de passe</string>
-    <string name="sync_backup_password_hint">Saisissez le mot de passe utilisé pour créer cette sauvegarde.</string>
+    <string name="sync_backup_password_title">Mot de passe de la sauvegarde</string>
+    <string name="sync_backup_password_hint">En cas d’oubli, exportez à nouveau depuis l’appareil d’origine.</string>
     <string name="sync_backup_password_wrong">Mot de passe incorrect ou fichier endommagé.</string>
     <string name="sync_backup_unlock">Déverrouiller</string>
     <string name="sync_backup_newer">Cette sauvegarde provient d’une version plus récente. Mettez d’abord l’app à jour.</string>
@@ -82,7 +81,7 @@
     <string name="sync_mode_merge">Fusionner</string>
     <string name="sync_mode_replace">Remplacer</string>
     <string name="sync_mode_merge_hint">Ajoute ou met à jour le contenu de la sauvegarde et conserve les éléments propres à cet appareil. Exception : les préférences sont restaurées telles quelles.</string>
-    <string name="sync_mode_replace_hint">Rend les éléments sélectionnés identiques à la sauvegarde. Ceux propres à cet appareil sont retirés.</string>
+    <string name="sync_mode_replace_hint">Remplace les catégories choisies et retire les éléments propres à cet appareil. L’aperçu précise les préférences restaurées.</string>
     <string name="sync_auto_keys">« Clés SSH » a aussi été sélectionné, car certains hôtes utilisent des clés de cette sauvegarde.</string>
     <string name="sync_auto_networks">« Réseaux » a aussi été sélectionné, car certains hôtes utilisent des réseaux de cette sauvegarde.</string>
     <string name="sync_preview">Modifications</string>
@@ -145,4 +144,23 @@
     <string name="sync_result_login">Réseaux nécessitant une connexion sur cet appareil</string>
     <string name="sync_result_login_hint">Chaque appareil se connecte séparément à Tailscale.</string>
     <string name="sync_done">Terminé</string>
+
+    <string name="sync_files">Fichiers de sauvegarde</string>
+    <string name="sync_file_export">Exporter vers un fichier</string>
+    <string name="sync_file_export_hint">Enregistrer une sauvegarde chiffrée</string>
+    <string name="sync_file_restore">Restaurer depuis un fichier</string>
+    <string name="sync_file_restore_hint">Choisir les éléments à restaurer</string>
+    <string name="sync_file_excluded">Les connexions Tailscale et les polices téléchargées sont exclues.</string>
+    <string name="sync_file_reuse">Mot de passe actuel</string>
+    <string name="sync_file_other">Autre mot de passe</string>
+    <string name="sync_file_reuse_hint">Ce fichier sera chiffré avec le mot de passe des sauvegardes WebDAV.</string>
+    <string name="sync_file_password_hint">8 caractères minimum, 12 ou plus de préférence. Sans ce mot de passe, la restauration est impossible.</string>
+    <string name="sync_file_encrypt">Chiffrer et enregistrer</string>
+    <string name="sync_file_loading">Lecture et déchiffrement…</string>
+    <string name="sync_file_unrecognized">Ce fichier n’est pas une sauvegarde Moke Terminal.</string>
+    <string name="sync_file_read_error">Lecture impossible. Vérifiez le fichier et réessayez.</string>
+    <string name="sync_file_save_error">Enregistrement impossible. Essayez un autre dossier.</string>
+    <string name="sync_file_saved">Sauvegarde enregistrée</string>
+    <string name="sync_file_share_error">Impossible de partager cette sauvegarde.</string>
+    <string name="sync_file_prefs">Les préférences absentes de la sauvegarde restent inchangées.</string>
 </resources>

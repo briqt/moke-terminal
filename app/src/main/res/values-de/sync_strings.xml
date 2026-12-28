@@ -4,8 +4,7 @@
     <string name="menu_sync_off">Hosts, Schlüssel und mehr sichern und wiederherstellen</string>
     <string name="menu_sync_last_backup">%1$s · Letztes Backup %2$s</string>
     <string name="sync_last_backup">Letztes Backup %1$s</string>
-    <string name="sync_empty_title">Konfiguration sichern und wiederherstellen</string>
-    <string name="sync_empty_hint">Hosts, Schlüssel, Netzwerke, Fingerabdrücke und Voreinstellungen werden verschlüsselt auf WebDAV gesichert. Die Auswahl beim Wiederherstellen ist frei.</string>
+    <string name="sync_empty_hint">Hosts, Schlüssel, Netzwerke, Fingerabdrücke und Einstellungen sichern und wiederherstellen.</string>
     <string name="sync_config_unreadable">Backup-Einstellungen nicht lesbar</string>
     <string name="sync_config_damaged_hint">Die WebDAV-Einstellungen waren beschädigt; die Originaldatei wurde behalten. Mit demselben Backup-Passwort neu verbinden. Backups auf WebDAV bleiben unberührt.</string>
     <string name="sync_config_unreadable_hint">WebDAV-Einstellungen können derzeit nicht gelesen werden. Erneut versuchen. Schlägt es weiter fehl, mit demselben Backup-Passwort neu verbinden. Backups auf WebDAV bleiben unberührt.</string>
@@ -14,7 +13,7 @@
     <string name="sync_upload">Konfiguration hochladen</string>
     <string name="sync_uploading">Verschlüsseln und hochladen…</string>
     <string name="sync_uploaded">Hochgeladen: %1$s</string>
-    <string name="sync_backups">Backups</string>
+    <string name="sync_backups">Backups auf WebDAV</string>
     <string name="sync_loading">Wird geladen…</string>
     <string name="sync_no_backups">Keine Backups. Auf „Konfiguration hochladen“ tippen, um eines zu erstellen.</string>
     <string name="webdav_url">Server-URL</string>
@@ -56,8 +55,8 @@
     <string name="sync_err_unconfirmed">Speichern der Einstellungen konnte nicht bestätigt werden. Erneut speichern.</string>
     <string name="sync_unconfirmed_leave">Das letzte Speichern konnte nicht bestätigt werden. Verlassen macht bereits geschriebene Einstellungen nicht rückgängig. Wurde das Backup-Passwort geändert, bleiben und erneut speichern. Es wird beim erneuten Öffnen nicht angezeigt.</string>
     <string name="sync_backup_loading">Herunterladen und entschlüsseln…</string>
-    <string name="sync_backup_password_title">Dieses Backup nutzt ein anderes Passwort</string>
-    <string name="sync_backup_password_hint">Passwort eingeben, mit dem dieses Backup erstellt wurde.</string>
+    <string name="sync_backup_password_title">Backup-Passwort eingeben</string>
+    <string name="sync_backup_password_hint">Bei vergessenem Passwort erneut vom ursprünglichen Gerät exportieren.</string>
     <string name="sync_backup_password_wrong">Falsches Passwort oder Datei beschädigt.</string>
     <string name="sync_backup_unlock">Entsperren</string>
     <string name="sync_backup_newer">Dieses Backup stammt aus einer neueren Version. Zuerst die App aktualisieren.</string>
@@ -80,7 +79,7 @@
     <string name="sync_mode_merge">Zusammenführen</string>
     <string name="sync_mode_replace">Ersetzen</string>
     <string name="sync_mode_merge_hint">Fügt Inhalte aus dem Backup hinzu oder aktualisiert sie und behält Einträge, die nur auf diesem Gerät existieren. Ausnahme: Voreinstellungen werden wie im Backup übernommen.</string>
-    <string name="sync_mode_replace_hint">Gleicht gewählte Inhalte exakt an das Backup an. Einträge, die nur auf diesem Gerät existieren, werden entfernt.</string>
+    <string name="sync_mode_replace_hint">Ersetzt die gewählten Kategorien und entfernt Einträge, die nur auf diesem Gerät vorliegen. Die Vorschau zeigt, welche Einstellungen übernommen werden.</string>
     <string name="sync_auto_keys">„SSH-Schlüssel“ wurde ebenfalls gewählt, da einige Hosts Schlüssel aus diesem Backup nutzen.</string>
     <string name="sync_auto_networks">„Netzwerke“ wurde ebenfalls gewählt, da einige Hosts Netzwerke aus diesem Backup nutzen.</string>
     <string name="sync_preview">Änderungen</string>
@@ -140,4 +139,23 @@
     <string name="sync_result_login">Netzwerke, die auf diesem Gerät angemeldet werden müssen</string>
     <string name="sync_result_login_hint">Jedes Gerät meldet sich separat bei Tailscale an.</string>
     <string name="sync_done">Fertig</string>
+
+    <string name="sync_files">Backup-Dateien</string>
+    <string name="sync_file_export">In Datei exportieren</string>
+    <string name="sync_file_export_hint">Verschlüsseltes Backup speichern</string>
+    <string name="sync_file_restore">Aus Datei wiederherstellen</string>
+    <string name="sync_file_restore_hint">Inhalte zur Wiederherstellung auswählen</string>
+    <string name="sync_file_excluded">Tailscale-Anmeldungen und heruntergeladene Schriften sind nicht enthalten.</string>
+    <string name="sync_file_reuse">Bisheriges Passwort</string>
+    <string name="sync_file_other">Anderes Passwort</string>
+    <string name="sync_file_reuse_hint">Die Datei wird mit dem Passwort für WebDAV-Backups verschlüsselt.</string>
+    <string name="sync_file_password_hint">Mindestens 8 Zeichen, besser 12 oder mehr. Ohne Passwort ist keine Wiederherstellung möglich.</string>
+    <string name="sync_file_encrypt">Verschlüsseln und speichern</string>
+    <string name="sync_file_loading">Lesen und entschlüsseln…</string>
+    <string name="sync_file_unrecognized">Diese Datei ist kein Backup von Moke Terminal.</string>
+    <string name="sync_file_read_error">Datei nicht lesbar. Bitte prüfen und erneut versuchen.</string>
+    <string name="sync_file_save_error">Backup konnte nicht gespeichert werden. Wähle einen anderen Ordner.</string>
+    <string name="sync_file_saved">Backup gespeichert</string>
+    <string name="sync_file_share_error">Dieses Backup kann nicht geteilt werden.</string>
+    <string name="sync_file_prefs">Einstellungen, die im Backup fehlen, bleiben unverändert.</string>
 </resources>

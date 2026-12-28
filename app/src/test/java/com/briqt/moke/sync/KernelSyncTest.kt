@@ -73,6 +73,74 @@ class KernelSyncTest {
         assertEquals(StepOutcome.NotStarted, results[RestoreCategory.HOSTS])
     }
 
+    @Test fun aRenamedFileRestoresOfflineAndExportLeavesTheServerPasswordAlone(): Unit = runBlocking {
+        withTimeout(30_000) {
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            val host = app.kernelHost
+            val original = host.syncRequests
+            val sync = KernelSync(app)
+            val stores = app.kernelStores
+            fun bind(): Pair<HostStore, SyncConfigStore> {
+                val dir = tmp.newFolder()
+                val files = (Block.entries - Block.TRUST).associateWith { block ->
+                    PreferenceDataStoreFactory.create(scope = scope) { dir.resolve("$block.preferences_pb") }
+                }
+                host.storeRequests = LegacyBlobs(files, app.knownHosts, { it }, { it })
+                return HostStore(files.getValue(Block.HOSTS)) { it } to SyncConfigStore(files.getValue(Block.SYNC)) { it }
+            }
+            var davRequests = 0
+            host.syncRequests = SyncRequests { call, waiter ->
+                if (call !is SyncCall.Dav) return@SyncRequests checkNotNull(original).answer(call, waiter)
+                davRequests++
+                check(call.op == DavOp.Ensure)
+                SyncReply.Done
+            }
+            try {
+                val (_, config) = bind()
+                val item = Host(id = "saved", host = "example.invalid", password = "stored-secret")
+                check(stores.putHost(item, false) is EditResult.Saved)
+                val local = (sync.export("temporary") as SyncOutcome.Ok).value
+                assertNull(config.settings.first())
+                assertTrue(BackupName.isBackup(local.name))
+                assertFalse(local.bytes.decodeToString().contains(item.password))
+                val renamed = tmp.newFile("renamed").apply { writeBytes(local.bytes) }
+                check(sync.testAndSave(WebDavConfig("https://example.invalid", "", ""), "saved-password") is SyncOutcome.Ok)
+                val saved = config.settings.first()
+                val current = (sync.export(null) as SyncOutcome.Ok).value
+                val separate = (sync.export("different") as SyncOutcome.Ok).value
+                assertEquals(saved, config.settings.first())
+                val opened = (sync.open(current.bytes, null) as OpenOutcome.Ready).file
+                sync.close(opened)
+                sync.awaitRelease(opened)
+                assertEquals(OpenOutcome.WrongPassword, sync.open(separate.bytes, null))
+                val other = (sync.open(separate.bytes, "different") as OpenOutcome.Ready).file
+                sync.close(other)
+                sync.awaitRelease(other)
+                finishKernelHost(host)
+                val (target, settings) = bind()
+                val blob = renamed.readBytes()
+                assertEquals(OpenOutcome.NotBackup, sync.open(byteArrayOf(1), null))
+                assertEquals(OpenOutcome.PasswordRequired, sync.open(blob, null))
+                assertEquals(OpenOutcome.WrongPassword, sync.open(blob, "incorrect"))
+                val file = (sync.open(blob, "temporary") as OpenOutcome.Ready).file
+                assertEquals(BackupName.PLATFORM_ANDROID, file.meta?.platform)
+                val plan = (sync.plan(file, setOf(RestoreCategory.HOSTS), RestoreMode.MERGE) as SyncOutcome.Ok).value
+                assertTrue(target.hosts.first().isEmpty())
+                assertEquals(RestoreOverall.ALL_SUCCEEDED, sync.apply(plan).overall)
+                assertEquals(item.password, target.hosts.first().single().password)
+                assertNull(settings.settings.first())
+                assertEquals(1, davRequests)
+                sync.close(file)
+                sync.awaitRelease(file)
+            } finally {
+                finishKernelHost(host)
+                host.storeRequests = null
+                host.syncRequests = original
+                scope.coroutineContext.job.cancelAndJoin()
+            }
+        }
+    }
+
     @Test fun encryptedBackupRestoresIntoAnotherBinding(): Unit = runBlocking {
         withTimeout(30_000) {
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)

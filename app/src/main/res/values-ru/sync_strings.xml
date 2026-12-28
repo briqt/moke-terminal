@@ -4,8 +4,7 @@
     <string name="menu_sync_off">Резервирование и восстановление хостов и ключей</string>
     <string name="menu_sync_last_backup">%1$s · Последняя копия %2$s</string>
     <string name="sync_last_backup">Последняя копия %1$s</string>
-    <string name="sync_empty_title">Резервирование и восстановление</string>
-    <string name="sync_empty_hint">Хосты, ключи, сети, отпечатки и настройки шифруются и сохраняются в WebDAV. Что восстанавливать — выбираете вы.</string>
+    <string name="sync_empty_hint">Сохраняйте и восстанавливайте хосты, ключи, сети, отпечатки и настройки.</string>
     <string name="sync_config_unreadable">Не удалось прочитать настройки копий</string>
     <string name="sync_config_damaged_hint">Настройки WebDAV повреждены, исходный файл сохранён. Подключитесь снова с прежним паролем копий. Копии на WebDAV не затронуты.</string>
     <string name="sync_config_unreadable_hint">Сейчас не удаётся прочитать настройки WebDAV. Повторите попытку. Если ошибка сохраняется, подключитесь снова с прежним паролем копий. Копии на WebDAV не затронуты.</string>
@@ -14,7 +13,7 @@
     <string name="sync_upload">Загрузить настройки устройства</string>
     <string name="sync_uploading">Шифрование и загрузка…</string>
     <string name="sync_uploaded">Загружено: %1$s</string>
-    <string name="sync_backups">Копии</string>
+    <string name="sync_backups">Копии в WebDAV</string>
     <string name="sync_loading">Загрузка…</string>
     <string name="sync_no_backups">Нет копий. Нажмите «Загрузить настройки устройства», чтобы создать первую.</string>
     <string name="webdav_url">URL сервера</string>
@@ -56,8 +55,8 @@
     <string name="sync_err_unconfirmed">Не удалось подтвердить сохранение настроек. Сохраните снова.</string>
     <string name="sync_unconfirmed_leave">Не удалось подтвердить последнее сохранение. Выход не отменит уже записанные настройки. Если вы меняли пароль копии, останьтесь и сохраните снова: при повторном открытии он не отобразится.</string>
     <string name="sync_backup_loading">Скачивание и расшифровка…</string>
-    <string name="sync_backup_password_title">У этой копии другой пароль</string>
-    <string name="sync_backup_password_hint">Введите пароль, использованный при создании этой копии.</string>
+    <string name="sync_backup_password_title">Введите пароль резервной копии</string>
+    <string name="sync_backup_password_hint">Если вы забыли пароль, повторите экспорт на исходном устройстве.</string>
     <string name="sync_backup_password_wrong">Неверный пароль или файл повреждён.</string>
     <string name="sync_backup_unlock">Открыть</string>
     <string name="sync_backup_newer">Эта копия создана в более новой версии. Сначала обновите приложение.</string>
@@ -84,7 +83,7 @@
     <string name="sync_mode_merge">Объединить</string>
     <string name="sync_mode_replace">Заменить</string>
     <string name="sync_mode_merge_hint">Добавляет или обновляет данные из копии, сохраняя элементы только с этого устройства. Исключение — настройки: они восстанавливаются полностью из копии.</string>
-    <string name="sync_mode_replace_hint">Приводит выбранные категории в точное соответствие с копией. Элементы только с этого устройства удаляются.</string>
+    <string name="sync_mode_replace_hint">Заменяет выбранные категории и удаляет записи только с этого устройства. Изменения настроек показаны в предварительном просмотре.</string>
     <string name="sync_auto_keys">Также выбраны «Ключи SSH», так как некоторые хосты используют ключи из этой копии.</string>
     <string name="sync_auto_networks">Также выбраны «Сети», так как некоторые хосты используют сети из этой копии.</string>
     <string name="sync_preview">Изменения</string>
@@ -150,4 +149,23 @@
     <string name="sync_result_login">Сети, требующие входа на устройстве</string>
     <string name="sync_result_login_hint">В Tailscale нужно входить отдельно на каждом устройстве.</string>
     <string name="sync_done">Готово</string>
+
+    <string name="sync_files">Файлы резервных копий</string>
+    <string name="sync_file_export">Экспорт в файл</string>
+    <string name="sync_file_export_hint">Сохранить зашифрованную копию</string>
+    <string name="sync_file_restore">Восстановить из файла</string>
+    <string name="sync_file_restore_hint">Выбрать данные для восстановления</string>
+    <string name="sync_file_excluded">Сеансы входа в Tailscale и загруженные шрифты не сохраняются.</string>
+    <string name="sync_file_reuse">Текущий пароль</string>
+    <string name="sync_file_other">Другой пароль</string>
+    <string name="sync_file_reuse_hint">Для шифрования файла используется пароль резервных копий WebDAV.</string>
+    <string name="sync_file_password_hint">Минимум 8 символов, желательно 12 или больше. Без пароля восстановить копию невозможно.</string>
+    <string name="sync_file_encrypt">Зашифровать и сохранить</string>
+    <string name="sync_file_loading">Чтение и расшифровка…</string>
+    <string name="sync_file_unrecognized">Этот файл не является резервной копией Moke Terminal.</string>
+    <string name="sync_file_read_error">Не удалось прочитать файл. Проверьте его и повторите попытку.</string>
+    <string name="sync_file_save_error">Не удалось сохранить копию. Выберите другую папку.</string>
+    <string name="sync_file_saved">Копия сохранена</string>
+    <string name="sync_file_share_error">Не удалось поделиться копией.</string>
+    <string name="sync_file_prefs">Настройки, отсутствующие в копии, не изменятся.</string>
 </resources>
