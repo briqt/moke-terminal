@@ -20,13 +20,19 @@ use std::sync::{
 };
 use tokio::sync::{Mutex, MutexGuard, watch};
 
+mod config;
 mod login;
+pub use config::ConfigLogin;
 pub use login::{Login, Prompt};
 
 pub type Result<T> = std::result::Result<T, &'static str>;
 
 #[derive(Clone, Default, PartialEq)]
-pub struct Directory(std::collections::HashMap<String, (String, moke_domain::RouteHost)>);
+pub struct Directory {
+    saved: Groups,
+    configured: Groups,
+}
+type Groups = std::collections::HashMap<String, (String, moke_domain::RouteHost)>;
 
 impl Directory {
     fn remember(&mut self, h: &RestoreHost) {
@@ -35,10 +41,15 @@ impl Directory {
         } else {
             &h.label
         };
-        self.0.insert(h.id.clone(), (label.clone(), route_host(h)));
+        self.saved
+            .insert(h.id.clone(), (label.clone(), route_host(h)));
     }
     pub fn group(&self, host: &moke_domain::RouteHost) -> (Option<&str>, bool) {
-        match self.0.get(&host.id) {
+        match self
+            .saved
+            .get(&host.id)
+            .or_else(|| self.configured.get(&host.id))
+        {
             Some((label, live)) => (Some(label), live != host),
             None => (None, true),
         }
@@ -47,6 +58,8 @@ impl Directory {
 
 pub struct Catalog {
     directory: watch::Sender<Directory>,
+    config: Option<config::Source>,
+    changes: watch::Sender<u64>,
     store: Storage,
     root: OperationId,
     // Keep the last read, original record check and submit together. The
@@ -62,6 +75,7 @@ pub struct Host {
     pub card: Value,
     pub target: EffectiveTarget,
     pub lineage: u64,
+    pub config: Option<Arc<ConfigLogin>>,
 }
 
 fn invalid_id() -> std::result::Result<String, Error> {
@@ -184,6 +198,16 @@ impl HostWrite {
 
 impl Catalog {
     pub fn open(kernel: &Kernel) -> Arc<Self> {
+        Self::start(kernel, None)
+    }
+    /// An isolated profile is a complete replacement for the user and system roots.
+    pub fn open_with_profile(kernel: &Kernel, test_home: Option<std::path::PathBuf>) -> Arc<Self> {
+        Self::start(kernel, Some(config::Source::new(test_home)))
+    }
+    pub fn config_changes(&self) -> watch::Receiver<u64> {
+        self.changes.subscribe()
+    }
+    fn start(kernel: &Kernel, config: Option<config::Source>) -> Arc<Self> {
         let root = OperationId {
             instance: kernel.port.instance(),
             serial: 1 << 62,
@@ -195,6 +219,8 @@ impl Catalog {
             writes: Mutex::new(root.serial),
             conflict: Default::default(),
             directory: watch::channel(Directory::default()).0,
+            changes: watch::channel(0).0,
+            config,
         })
     }
     pub fn directory(&self) -> watch::Receiver<Directory> {
@@ -232,10 +258,10 @@ impl Catalog {
             directory.remember(&row.record)
         }
         self.directory.send_if_modified(|known| {
-            if *known == directory {
+            if known.saved == directory.saved {
                 return false;
             }
-            *known = directory;
+            known.saved = directory.saved;
             true
         });
         Ok((records, lineage))
@@ -271,9 +297,18 @@ impl Catalog {
         }
     }
     pub async fn list(&self) -> Result<Value> {
-        let guard = self.writes.lock().await;
-        let (hosts, _) = self.hosts(&guard).await?;
-        Ok(json!({"hosts":hosts.iter().map(|h|card(&h.record)).collect::<Vec<_>>() }))
+        let hosts = {
+            let guard = self.writes.lock().await;
+            self.hosts(&guard).await?.0
+        };
+        let mut out = json!({"hosts":hosts.iter().map(|h|card(&h.record)).collect::<Vec<_>>() });
+        if let Some(source) = &self.config {
+            out["config"] = json!([]);
+            if let Err(code) = source.list(self, hosts, &mut out).await {
+                out["configError"] = code.into();
+            }
+        }
+        Ok(out)
     }
     /// Project a single authorized source against the current saved hosts.
     /// Its file names are metadata only. They are never opened by the catalog.
@@ -296,6 +331,14 @@ impl Catalog {
     }
 
     pub async fn resolve(&self, reference: &Value) -> Result<Host> {
+        if reference["source"] == "config" {
+            let source = self.config.as_ref().ok_or("unsupported")?;
+            let (saved, lineage) = {
+                let guard = self.writes.lock().await;
+                self.hosts(&guard).await?
+            };
+            return source.resolve(saved, lineage, reference).await;
+        }
         let guard = self.writes.lock().await;
         self.resolve_locked(&guard, reference).await
     }
@@ -307,6 +350,7 @@ impl Catalog {
         }
         Ok(Host {
             card: card(&h),
+            config: None,
             target: EffectiveTarget {
                 host: route_host(&h),
                 jump: None,
@@ -351,11 +395,14 @@ impl Catalog {
         )
         .await?;
         self.directory.send_modify(|d| {
-            d.0.remove(&row.record.id);
+            d.saved.remove(&row.record.id);
         });
         Ok(())
     }
     pub async fn touch(&self, reference: &Value) -> Result<()> {
+        if reference["source"] != "saved" {
+            return Err("unsupported");
+        }
         let mut next = self.writes.lock().await;
         let host = self.resolve_locked(&next, reference).await?;
         let at = std::time::SystemTime::now()
@@ -419,6 +466,8 @@ mod tests {
             writes: Mutex::new(1),
             conflict: Default::default(),
             directory: watch::channel(Directory::default()).0,
+            changes: watch::channel(0).0,
+            config: None,
         };
         let reference = json!({"source":"saved","id":"sample"});
         let mut cx = Context::from_waker(Waker::noop());

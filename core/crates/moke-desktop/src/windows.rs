@@ -3,6 +3,7 @@
 
 //! Blocking Windows operations. Run on a worker, never the window thread.
 mod batch;
+pub(crate) mod config;
 mod discover;
 mod registry;
 mod version;

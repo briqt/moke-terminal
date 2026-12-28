@@ -1,0 +1,448 @@
+// Copyright (C) 2026 briqt
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! A card is a reference into a read-only snapshot, not a saved record.
+use super::*;
+use crate::windows::config::{Changes, Roots, Snapshot};
+use moke_domain::{
+    ConfiguredHost, RouteAuth, RouteEndpoint, RouteHost, SshConfigPeer, SshConfigReason,
+    SshConfigSource, SshConfigUse,
+};
+use moke_ssh::{Agent, known_hosts::KnownHosts, local::Identities};
+use std::{path::PathBuf, time::Duration};
+
+/// A fresh instance for each open or restart. Never send options to the UI.
+pub struct ConfigLogin {
+    pub peer: SshConfigPeer,
+    pub identities: Identities,
+    pub known_hosts: KnownHosts,
+    pub strict: &'static str,
+    pub remember: bool,
+    pub public_key: bool,
+    pub keyboard_interactive: bool,
+    pub password: bool,
+    profile: Option<PathBuf>,
+    revision: String,
+    changes: Arc<Changes>,
+    credentials: Arc<Changes>,
+}
+
+impl ConfigLogin {
+    /// No callbacks or disk access at the commit point.
+    pub fn valid(&self) -> bool {
+        self.changes.valid() && self.credentials.valid()
+    }
+
+    pub async fn recheck(&self) -> Result<()> {
+        if !self.valid() {
+            return Err("conflict");
+        }
+        let (snapshot, directory) = scan(self.profile.clone(), vec![]).await?;
+        verify_paths(
+            snapshot.roots,
+            self.identities.clone(),
+            self.known_hosts.clone(),
+        )
+        .await?;
+        if !self.valid() || directory.revision != self.revision {
+            return Err("conflict");
+        }
+        Ok(())
+    }
+}
+
+pub(super) struct Source {
+    profile: Option<PathBuf>,
+    listing: Mutex<Option<tokio::task::JoinHandle<()>>>,
+}
+
+impl Drop for Source {
+    fn drop(&mut self) {
+        if let Some(task) = self.listing.get_mut().take() {
+            task.abort()
+        }
+    }
+}
+
+async fn verify_paths(
+    roots: Roots,
+    identities: Identities,
+    known_hosts: KnownHosts,
+) -> Result<Arc<Changes>> {
+    static CAP: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
+    let slot = CAP.try_acquire().map_err(|_| "busy")?;
+    let job = tokio::task::spawn_blocking(move || {
+        let _slot = slot;
+        roots.check_credentials(&identities, &known_hosts)
+    });
+    tokio::time::timeout(Duration::from_secs(5), job)
+        .await
+        .map_err(|_| "busy")?
+        .map_err(|_| "read")?
+}
+
+async fn scan(
+    profile: Option<PathBuf>,
+    mut saved: Vec<Stored<RestoreHost>>,
+) -> Result<(Snapshot, SshConfigDirectory)> {
+    static CAP: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
+    let slot = CAP.try_acquire().map_err(|_| "busy")?;
+    let job = tokio::task::spawn_blocking(move || {
+        let _slot = slot;
+        let snapshot = Snapshot::read(profile)?;
+        // A record this client cannot use cannot stand in for a configuration card.
+        saved.retain(|h| supported(&h.record));
+        let directory = ssh_config_directory(
+            &snapshot.files,
+            &snapshot.context,
+            snapshot.roots.system.to_str().ok_or("unsupported")?,
+            &saved,
+        )
+        .map_err(|_| "too_large")?;
+        if !snapshot.changes.valid() {
+            return Err("busy");
+        }
+        Ok((snapshot, directory))
+    });
+    tokio::time::timeout(Duration::from_secs(5), job)
+        .await
+        .map_err(|_| "busy")?
+        .map_err(|_| "read")?
+}
+
+impl Source {
+    pub(super) fn new(profile: Option<PathBuf>) -> Self {
+        Self {
+            profile,
+            listing: Mutex::new(None),
+        }
+    }
+    pub(super) async fn list(
+        &self,
+        catalog: &Catalog,
+        saved: Vec<Stored<RestoreHost>>,
+        out: &mut Value,
+    ) -> Result<()> {
+        let mut task = self.listing.lock().await;
+        let (snapshot, directory) = scan(self.profile.clone(), saved).await?;
+        let mut groups = Groups::new();
+        let mut items = vec![];
+        for (id, row) in &directory.represented {
+            if let Some(host) = out["hosts"]
+                .as_array_mut()
+                .and_then(|v| v.iter_mut().find(|h| h["id"] == *id))
+            {
+                host["aliases"] = json!(row.names);
+            }
+        }
+        out["represented"] = directory.represented.len().into();
+        for (group, rows) in &directory.groups {
+            for row in rows {
+                items.push(describe(
+                    &snapshot,
+                    &directory.revision,
+                    row,
+                    group,
+                    false,
+                    &mut groups,
+                )?)
+            }
+        }
+        for row in &directory.code_hosts {
+            items.push(describe(
+                &snapshot,
+                &directory.revision,
+                row,
+                &SshConfigSource::Main,
+                true,
+                &mut groups,
+            )?)
+        }
+        if out["hosts"].as_array().is_some_and(|saved| {
+            saved
+                .iter()
+                .any(|v| v["id"].as_str().is_some_and(|id| groups.contains_key(id)))
+        }) {
+            return Err("conflict");
+        }
+        out["config"] = Value::Array(items);
+        out["missingIncludes"] = directory.missing_includes.into();
+        out["skipped"] = directory
+            .skipped
+            .iter()
+            .map(|item| item.lines.len())
+            .sum::<usize>()
+            .into();
+        catalog.directory.send_if_modified(|d| {
+            if d.configured == groups {
+                return false;
+            }
+            d.configured = groups;
+            true
+        });
+        if let Some(old) = task.take() {
+            old.abort()
+        }
+        let sender = catalog.changes.clone();
+        let changes = snapshot.changes;
+        *task = Some(tokio::spawn(async move {
+            while changes.valid() {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            sender.send_modify(|n| *n = n.wrapping_add(1));
+        }));
+        Ok(())
+    }
+
+    pub(super) async fn resolve(
+        &self,
+        saved: Vec<Stored<RestoreHost>>,
+        lineage: u64,
+        reference: &Value,
+    ) -> Result<Host> {
+        let id = reference["id"].as_str().ok_or("invalid")?;
+        if saved.iter().any(|h| h.record.id == id) {
+            return Err("conflict");
+        }
+        let (snapshot, directory) = scan(self.profile.clone(), saved).await?;
+        let revision = directory.revision;
+        let rows = directory
+            .groups
+            .into_iter()
+            .flat_map(|(_, rows)| rows)
+            .chain(directory.code_hosts);
+        let mut matched = rows.filter(|row| identity(row) == id);
+        let row = matched.next().ok_or("conflict")?;
+        if matched.next().is_some() {
+            return Err("conflict");
+        }
+        let card = describe(
+            &snapshot,
+            &revision,
+            &row,
+            &SshConfigSource::Main,
+            false,
+            &mut Groups::new(),
+        )?;
+        if reference["revision"] != card["revision"] {
+            return Err("conflict");
+        }
+        if card["mode"] != "native" {
+            return Err("unsupported");
+        }
+        let options = Settings::new(&snapshot.roots, &row.target)?;
+        let credentials = verify_paths(
+            snapshot.roots,
+            options.identities.clone(),
+            options.hosts.clone(),
+        )
+        .await?;
+        let target = EffectiveTarget {
+            host: route(id, &row.target),
+            jump: None,
+            network: None,
+        };
+        if !snapshot.changes.valid() || !credentials.valid() {
+            return Err("conflict");
+        }
+        Ok(Host {
+            card,
+            target,
+            lineage,
+            config: Some(Arc::new(ConfigLogin {
+                profile: self.profile.clone(),
+                revision,
+                changes: snapshot.changes,
+                credentials,
+                peer: row.target,
+                identities: options.identities,
+                known_hosts: options.hosts,
+                strict: options.strict,
+                remember: options.remember,
+                // Non-default authentication orders and filters are delegated by the directory.
+                public_key: true,
+                password: true,
+                keyboard_interactive: true,
+            })),
+        })
+    }
+}
+
+fn hash(value: Value) -> String {
+    format!("{:x}", Sha256::digest(value.to_string()))
+}
+fn identity(row: &ConfiguredHost) -> String {
+    let token = hash(json!([
+        row.file.replace('\\', "/").to_ascii_lowercase(),
+        row.names[0]
+    ]));
+    format!("config-{token}")
+}
+
+fn route(id: &str, peer: &SshConfigPeer) -> RouteHost {
+    let place = &peer.place;
+    RouteHost {
+        id: id.into(),
+        endpoint: RouteEndpoint {
+            address: place.address.clone(),
+            port: place.port,
+            username: place.username.clone(),
+        },
+        telnet: false,
+        use_mosh: false,
+        auth: RouteAuth::Password,
+        jump_id: String::new(),
+        network_id: String::new(),
+    }
+}
+
+fn describe(
+    snapshot: &Snapshot,
+    revision: &str,
+    row: &ConfiguredHost,
+    group: &SshConfigSource,
+    hidden: bool,
+    groups: &mut Groups,
+) -> Result<Value> {
+    let id = identity(row);
+    let host = route(&id, &row.target);
+    let name = &row.names[0];
+    if groups.insert(id.clone(), (name.clone(), host)).is_some() {
+        return Err("conflict");
+    }
+    let p = &row.target.place;
+    let peer = |node: &SshConfigPeer| {
+        json!([
+            node.place.address,
+            node.place.port,
+            node.place.username,
+            node.options
+        ])
+    };
+    let hops = row.via.iter().map(|(_, p)| peer(p)).collect::<Vec<_>>();
+    let route = hash(json!([peer(&row.target), hops]));
+    let revision = hash(json!([revision, id, route]));
+    let reason = |p: &moke_domain::SshConfigProblem| match &p.reason {
+        SshConfigReason::Setting { name } | SshConfigReason::Line { name, .. } => name.clone(),
+        SshConfigReason::JumpChain { .. } => "ProxyJump".into(),
+        SshConfigReason::JumpLoop => "JumpLoop".into(),
+        SshConfigReason::Refused { .. } => "RefuseConnection".into(),
+    };
+    let (mode, why) = match &row.usage {
+        SshConfigUse::Blocked(p) => ("blocked", reason(p)),
+        SshConfigUse::Local(p) => ("local", reason(p)),
+        SshConfigUse::Evaluated => match Settings::new(&snapshot.roots, &row.target) {
+            Ok(_) if row.via.is_empty() => ("native", String::new()),
+            Ok(_) => ("local", "ProxyJump".into()),
+            Err(key) => ("local", key.to_owned()),
+        },
+    };
+    let label = if let SshConfigSource::Included(label) = group {
+        label.as_str()
+    } else {
+        ""
+    };
+    Ok(
+        json!({"source":"config","id":id,"revision":revision,"name":name,"group":label,
+        "address":p.address,"port":p.port,"user":p.username,
+        "file":snapshot.roots.display(&row.file),"line":row.line,"aliases":row.names[1..],
+        "mode":mode,"reason":why,"unused":row.unused,"route":route,
+        "system":matches!(group,SshConfigSource::System),"hidden":hidden}),
+    )
+}
+
+struct Settings {
+    identities: Identities,
+    hosts: KnownHosts,
+    strict: &'static str,
+    remember: bool,
+}
+impl Settings {
+    fn new(roots: &Roots, peer: &SshConfigPeer) -> Result<Self> {
+        let options = &peer.options;
+        let option = |key| {
+            options
+                .get(key)
+                .and_then(|values| values.first())
+                .map(String::as_str)
+        };
+        let file = |name: &str, system: bool, key| {
+            let name = name.replace('\\', "/");
+            let path = match name.strip_prefix("~/") {
+                Some(rest) => roots.home.join(rest),
+                None => PathBuf::from(name),
+            };
+            roots.authorized(&path, system).map_err(|_| key)?;
+            Ok(path)
+        };
+        let mut identities = Identities::standard(&roots.home.join(".ssh"));
+        identities.agent = match option("IdentityAgent") {
+            None if roots.isolated => Agent::Disabled,
+            Some("none") => Agent::Disabled,
+            None | Some("SSH_AUTH_SOCK") if !roots.isolated => Agent::System,
+            _ => return Err("IdentityAgent"),
+        };
+        identities.identities_only =
+            option("IdentitiesOnly").is_some_and(|v| v.eq_ignore_ascii_case("yes"));
+        if let Some(keys) = options.get("IdentityFile") {
+            identities.files = Some(
+                keys.iter()
+                    .filter(|v| v.as_str() != "none")
+                    .map(|v| file(v, false, "IdentityFile"))
+                    .collect::<Result<Vec<_>>>()?,
+            );
+        }
+        let strict = match option("StrictHostKeyChecking")
+            .unwrap_or("ask")
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "ask" => "ask",
+            "yes" => "yes",
+            "no" => "no",
+            "accept-new" => "accept-new",
+            _ => return Err("StrictHostKeyChecking"),
+        };
+        let mut hosts = KnownHosts {
+            alias: option("HostKeyAlias").map(str::to_owned),
+            files: vec![],
+        };
+        let mut remember = true;
+        for (key, system, dir, base) in [
+            (
+                "UserKnownHostsFile",
+                false,
+                roots.home.join(".ssh"),
+                "known_hosts",
+            ),
+            (
+                "GlobalKnownHostsFile",
+                true,
+                roots.system.clone(),
+                "ssh_known_hosts",
+            ),
+        ] {
+            if let Some(paths) = options.get(key) {
+                for path in paths {
+                    if matches!(path.as_str(), "/dev/null" | "NUL" | "nul" | "none") {
+                        if !system {
+                            remember = false;
+                        }
+                    } else {
+                        hosts.files.push(file(path, system, key)?);
+                    }
+                }
+            } else {
+                hosts.files.push(dir.join(base));
+                hosts.files.push(dir.join(format!("{base}2")));
+            }
+        }
+        Ok(Self {
+            identities,
+            hosts,
+            strict,
+            remember,
+        })
+    }
+}

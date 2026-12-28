@@ -1,0 +1,469 @@
+// Copyright (C) 2026 briqt
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Collect only the configuration files named by the two roots. All file
+//! work runs outside the window thread and the storage executor.
+mod access;
+use super::{folder, profile, token, wide};
+use crate::remote::Result;
+use moke_domain::{SshConfigContext, SshConfigFile, ssh_config_component, ssh_config_includes};
+use std::{
+    collections::{HashMap, HashSet},
+    fs::{self, File, OpenOptions},
+    io::{self, Read},
+    os::windows::{
+        fs::{MetadataExt, OpenOptionsExt},
+        io::AsRawHandle,
+    },
+    path::{Component, Path, PathBuf, Prefix},
+    sync::Arc,
+};
+use windows_sys::Win32::{
+    Foundation::{INVALID_HANDLE_VALUE, WAIT_TIMEOUT},
+    Security::Authentication::Identity::{GetUserNameExW, NameSamCompatible},
+    Storage::FileSystem::*,
+    System::{
+        SystemInformation::{ComputerNameNetBIOS, GetComputerNameExW},
+        Threading::WaitForSingleObject,
+    },
+    UI::Shell::FOLDERID_ProgramData,
+};
+
+// Match the parser budget. Also bound directory expansion, including empty files.
+const LIMIT: usize = 1 << 20;
+const DEPTH: usize = 16;
+
+fn account() -> Result<String> {
+    let mut name = [0u16; 512];
+    let mut host = [0u16; 256];
+    let mut n = name.len() as u32;
+    let mut h = host.len() as u32;
+    // SAFETY: both buffers have exactly the lengths supplied in code units.
+    unsafe {
+        if !GetUserNameExW(NameSamCompatible, name.as_mut_ptr(), &mut n)
+            || GetComputerNameExW(ComputerNameNetBIOS, host.as_mut_ptr(), &mut h) == 0
+        {
+            return Err("read");
+        }
+    }
+    let name = String::from_utf16(&name[..n as usize]).map_err(|_| "read")?;
+    let host = String::from_utf16(&host[..h as usize]).map_err(|_| "read")?;
+    match name.split_once('\\') {
+        Some((domain, user)) if domain.eq_ignore_ascii_case(&host) => Ok(user.into()),
+        _ if !name.is_empty() => Ok(name),
+        _ => Err("read"),
+    }
+}
+
+fn text(path: &Path) -> Result<&str> {
+    path.to_str().ok_or("unsupported")
+}
+
+#[derive(Clone)]
+pub(crate) struct Roots {
+    pub home: PathBuf,
+    pub system: PathBuf,
+    pub isolated: bool,
+}
+
+impl Roots {
+    fn new(target: Option<PathBuf>) -> Result<(Self, String)> {
+        let (home, system, user, isolated) = match target {
+            Some(root) => (
+                root.clone(),
+                root.join("ProgramData/ssh"),
+                "test".to_owned(),
+                true,
+            ),
+            None => (
+                profile().map_err(|_| "read")?,
+                folder(&FOLDERID_ProgramData)
+                    .map_err(|_| "read")?
+                    .join("ssh"),
+                account()?,
+                false,
+            ),
+        };
+        for path in [&home, &system] {
+            let Some(Component::Prefix(prefix)) = path.components().next() else {
+                return Err("unsupported");
+            };
+            let Prefix::Disk(drive) = prefix.kind() else {
+                return Err("unsupported");
+            };
+            let mut name = [0u16; 1024];
+            // Query the local drive mapping before touching any directory.
+            let tag = wide(format!("{}:", char::from(drive)).as_ref());
+            // SAFETY: both buffers are live and the drive name is terminated.
+            let n = unsafe { QueryDosDeviceW(tag.as_ptr(), name.as_mut_ptr(), name.len() as u32) };
+            if n == 0
+                || !String::from_utf16_lossy(&name[..n as usize])
+                    .starts_with(r"\Device\HarddiskVolume")
+            {
+                return Err("unsupported");
+            }
+        }
+        Ok((
+            Self {
+                home,
+                system,
+                isolated,
+            },
+            user,
+        ))
+    }
+    pub fn display(&self, path: &str) -> String {
+        let p = Path::new(path);
+        match p.strip_prefix(&self.home) {
+            Ok(rest) => format!("~/{}", rest.to_string_lossy().replace('\\', "/")),
+            Err(_) => path.replace('\\', "/"),
+        }
+    }
+    /// Absolute local files inside the approved trees only. Do not let
+    /// relative paths depend on the application's working directory.
+    pub fn authorized(&self, path: &Path, system: bool) -> Result<()> {
+        let root = if system { &self.system } else { &self.home };
+        if !matches!(path.components().next(),Some(Component::Prefix(p)) if matches!(p.kind(),Prefix::Disk(_)))
+            || !path.is_absolute()
+            || !path.starts_with(root)
+            || path.components().count() > 64
+        {
+            return Err("unsupported");
+        }
+        for part in path.components() {
+            match part {
+                Component::Normal(s) => {
+                    let name = s.to_str().ok_or("unsupported")?;
+                    let stem = name
+                        .split('.')
+                        .next()
+                        .unwrap_or_default()
+                        .to_ascii_uppercase();
+                    if name.contains(':')
+                        || name.ends_with([' ', '.'])
+                        || matches!(
+                            stem.as_str(),
+                            "NUL" | "CON" | "AUX" | "PRN" | "CONIN$" | "CONOUT$"
+                        )
+                        || (stem.len() == 4
+                            && (stem.starts_with("COM") || stem.starts_with("LPT"))
+                            && stem.as_bytes()[3].is_ascii_digit())
+                    {
+                        return Err("unsupported");
+                    }
+                }
+                Component::ParentDir => return Err("unsupported"),
+                _ => (),
+            }
+        }
+        Ok(())
+    }
+
+    /// Check the actual paths on the blocking worker only when a card is
+    /// opened. No key or host record is read to list a card.
+    pub fn check_credentials(
+        &self,
+        keys: &moke_ssh::local::Identities,
+        known: &moke_ssh::known_hosts::KnownHosts,
+    ) -> Result<Arc<Changes>> {
+        let mut scan = Scan::default();
+        let keys = keys.files.as_ref().unwrap_or(&keys.defaults);
+        if keys.len() + known.files.len() > 256 {
+            return Err("too_large");
+        }
+        for path in keys {
+            self.authorized(path, false)?;
+            scan.check_path(path)?;
+            let suffix = |base: &Path, tail: &str| {
+                let mut name = base.as_os_str().to_owned();
+                name.push(tail);
+                PathBuf::from(name)
+            };
+            let public = path.extension().is_some_and(|ext| ext == "pub");
+            if !public {
+                scan.check_path(&suffix(path, ".pub"))?
+            }
+            let base = if public {
+                path.with_extension("")
+            } else {
+                path.clone()
+            };
+            scan.check_path(&suffix(&base, "-cert.pub"))?;
+        }
+        for path in &known.files {
+            self.authorized(path, path.starts_with(&self.system))?;
+            scan.check_path(path)?;
+        }
+        Ok(Arc::new(scan.changes))
+    }
+}
+
+/// A signalled handle stays signalled. The old generation can never become valid again.
+#[derive(Default)]
+pub(crate) struct Changes(HashMap<PathBuf, isize>);
+impl Changes {
+    fn watch(&mut self, path: &Path) -> Result<()> {
+        if self.0.contains_key(path) {
+            return Ok(());
+        }
+        if self.0.len() >= 64 {
+            return Err("too_large");
+        }
+        let flags = FILE_NOTIFY_CHANGE_DIR_NAME
+            | FILE_NOTIFY_CHANGE_FILE_NAME
+            | FILE_NOTIFY_CHANGE_LAST_WRITE
+            | FILE_NOTIFY_CHANGE_SIZE
+            | FILE_NOTIFY_CHANGE_SECURITY;
+        // SAFETY: a terminated local directory name. The returned notification
+        // is owned here until the last snapshot is dropped.
+        let handle =
+            unsafe { FindFirstChangeNotificationW(wide(path.as_os_str()).as_ptr(), 0, flags) };
+        if handle == INVALID_HANDLE_VALUE {
+            return Err("read");
+        }
+        self.0.insert(path.to_owned(), handle as isize);
+        Ok(())
+    }
+    pub fn valid(&self) -> bool {
+        // SAFETY: notification handles live as long as self. A zero timeout never waits for disk.
+        self.0
+            .values()
+            .all(|h| unsafe { WaitForSingleObject(*h as _, 0) == WAIT_TIMEOUT })
+    }
+}
+impl Drop for Changes {
+    fn drop(&mut self) {
+        for h in self.0.values() {
+            // SAFETY: only FindFirstChangeNotificationW creates these handles.
+            unsafe {
+                FindCloseChangeNotification(*h as _);
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+struct Scan {
+    folders: HashMap<PathBuf, File>,
+    changes: Changes,
+    seen: HashSet<PathBuf>,
+    bytes: usize,
+    visited: usize,
+}
+
+fn io_error(err: io::Error) -> &'static str {
+    if err.kind() == io::ErrorKind::PermissionDenied {
+        "permission"
+    } else {
+        "read"
+    }
+}
+
+fn ordinary(file: &File) -> Result<()> {
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: file owns the handle throughout this synchronous query.
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
+        return Err("read");
+    }
+    if info.nNumberOfLinks != 1
+        || info.dwFileAttributes
+            & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DEVICE)
+            != 0
+    {
+        return Err("permission");
+    }
+    Ok(())
+}
+
+impl Scan {
+    /// Pin each ancestor until enumeration and reading finish. Opening a
+    /// reparse point itself avoids following a redirect before authorization.
+    fn folder(&mut self, path: &Path) -> Result<bool> {
+        if self.folders.contains_key(path) {
+            return Ok(true);
+        }
+        if let Some(parent) = path.parent()
+            && !self.folder(parent)?
+        {
+            return Ok(false);
+        }
+        let mut options = OpenOptions::new();
+        options
+            .read(true)
+            .access_mode(FILE_READ_ATTRIBUTES)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT);
+        let f = match options.open(path) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                if let Some(parent) = path.parent() {
+                    self.changes.watch(parent)?
+                }
+                return Ok(false);
+            }
+            other => other.map_err(io_error)?,
+        };
+        let info = f.metadata().map_err(io_error)?;
+        if !info.is_dir() || info.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err("permission");
+        }
+        self.folders.insert(path.to_owned(), f);
+        Ok(true)
+    }
+
+    fn check_path(&mut self, path: &Path) -> Result<()> {
+        let parent = path.parent().ok_or("unsupported")?;
+        if !self.folder(parent)? {
+            return Ok(());
+        }
+        self.changes.watch(parent)?;
+        match OpenOptions::new()
+            .read(true)
+            .access_mode(FILE_READ_ATTRIBUTES)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(path)
+        {
+            Ok(file) => ordinary(&file),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(io_error(e)),
+        }
+    }
+    fn expand(&mut self, pattern: &Path) -> Result<Vec<PathBuf>> {
+        let Some((index, _)) = pattern
+            .components()
+            .enumerate()
+            .find(|(_, p)| p.as_os_str().to_string_lossy().contains(['*', '?']))
+        else {
+            return Ok(vec![pattern.to_owned()]);
+        };
+        let dir: PathBuf = pattern.components().take(index).collect();
+        if !self.folder(&dir)? {
+            return Ok(vec![]);
+        }
+        self.changes.watch(&dir)?;
+        let name = pattern.components().nth(index).ok_or("unsupported")?;
+        let name = name.as_os_str().to_str().ok_or("unsupported")?;
+        let suffix: PathBuf = pattern.components().skip(index + 1).collect();
+        let mut result = vec![];
+        for item in fs::read_dir(&dir).map_err(io_error)? {
+            self.visited += 1;
+            if self.visited > 32768 {
+                return Err("too_large");
+            }
+            let item = item.map_err(io_error)?;
+            let Some(candidate) = item.file_name().to_str().map(str::to_owned) else {
+                return Err("unsupported");
+            };
+            if !ssh_config_component(name, &candidate) {
+                continue;
+            }
+            let ty = item.file_type().map_err(io_error)?;
+            if ty.is_symlink() {
+                return Err("permission");
+            }
+            if suffix.as_os_str().is_empty() {
+                if ty.is_file() {
+                    result.push(item.path())
+                }
+            } else if ty.is_dir() {
+                result.extend(self.expand(&item.path().join(&suffix))?)
+            }
+        }
+        result.sort_by_cached_key(|p| p.as_os_str().to_ascii_lowercase());
+        Ok(result)
+    }
+
+    fn file(
+        &mut self,
+        roots: &Roots,
+        path: PathBuf,
+        system: bool,
+        depth: usize,
+        files: &mut Vec<SshConfigFile>,
+    ) -> Result<()> {
+        roots.authorized(&path, system)?;
+        if depth > DEPTH || !self.seen.insert(path.clone()) {
+            return Ok(());
+        }
+        if self.seen.len() > 512 {
+            return Err("too_large");
+        }
+        let parent = path.parent().ok_or("unsupported")?;
+        if !self.folder(parent)? {
+            return Ok(());
+        }
+        self.changes.watch(parent)?;
+        let mut f = match OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(&path)
+        {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+            other => other.map_err(io_error)?,
+        };
+        ordinary(&f)?;
+        access::check(&f)?;
+        let mut bytes = Vec::new();
+        f.by_ref()
+            .take((LIMIT - self.bytes + 1) as u64)
+            .read_to_end(&mut bytes)
+            .map_err(io_error)?;
+        self.bytes += bytes.len();
+        if self.bytes > LIMIT {
+            return Err("too_large");
+        }
+        let patterns = ssh_config_includes(
+            &bytes,
+            text(&roots.home)?,
+            system.then_some(text(&roots.system)?),
+        );
+        files.push(SshConfigFile {
+            name: text(&path)?.to_owned(),
+            content: bytes,
+        });
+        for pattern in patterns {
+            roots.authorized(Path::new(&pattern), system)?;
+            for candidate in self.expand(Path::new(&pattern))? {
+                self.file(roots, candidate, system, depth + 1, files)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+pub(crate) struct Snapshot {
+    pub roots: Roots,
+    pub files: Vec<SshConfigFile>,
+    pub context: SshConfigContext,
+    pub changes: Arc<Changes>,
+}
+impl Snapshot {
+    pub fn read(target: Option<PathBuf>) -> Result<Self> {
+        let (roots, username) = Roots::new(target)?;
+        let mut scan = Scan::default();
+        let mut context = SshConfigContext {
+            home: text(&roots.home)?.to_owned(),
+            local_user: username.clone(),
+            username,
+            system: vec![],
+        };
+        let mut files = vec![];
+        scan.file(&roots, roots.home.join(".ssh/config"), false, 1, &mut files)?;
+        scan.file(
+            &roots,
+            roots.system.join("ssh_config"),
+            true,
+            1,
+            &mut context.system,
+        )?;
+        if !scan.changes.valid() {
+            return Err("busy");
+        }
+        Ok(Self {
+            roots,
+            files,
+            context,
+            changes: Arc::new(scan.changes),
+        })
+    }
+}
