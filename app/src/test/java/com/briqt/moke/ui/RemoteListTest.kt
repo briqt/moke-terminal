@@ -449,6 +449,36 @@ class RemoteListTest {
         assertEquals(listOf(again), sessions)
     }
 
+    @Test(timeout = 90_000)
+    fun aPendingCloseCannotDisconnectTheReplacement() = onPage {
+        val ts = open(host, "agent")
+        toSession(ts)
+        lose(ts)
+        tap(text(R.string.reconnect))
+        val attaching = opened(listOf(ts))
+        inFront(attaching)
+        ServerWithSessions.names = listOf("api")
+        val read = CompletableDeferred<Unit>().also { ServerWithSessions.looking = it }
+        try {
+            meanwhile { app.sessions.tmux.fact(TmuxInput.Ready(attaching.scopeKey.core(), TmuxReady("a".repeat(32), true, null))) }
+            attaching.dataReady.value = true
+            toSessions()
+            tap(text(R.string.action_more_of, attaching.displayTitle.value))
+            tap(text(R.string.close_session))
+            see(text(R.string.tmux_close_unknown))
+        } finally {
+            read.complete(Unit)
+        }
+        val replacement = opened(listOf(attaching))
+        assertEquals(ts.id, replacement.id)
+        assertTrue(replacement.undecided)
+        see(text(R.string.tmux_select_session))
+        until { !shows(text(R.string.tmux_close_unknown)) }
+        // A delayed confirmation can also reach the model after the dialog is gone.
+        vm.closeSession(attaching)
+        assertEquals(listOf(replacement), sessions)
+    }
+
     // What is new.
 
     @Test(timeout = 90_000)

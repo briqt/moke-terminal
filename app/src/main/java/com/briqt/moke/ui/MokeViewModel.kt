@@ -930,13 +930,13 @@ class MokeViewModel(app: Application) : AndroidViewModel(app) {
      */
     private fun routeOf(hostId: String): Route = resolveRouteSummaries(hostId, hostsState.value, networksState.value, keysState.value)
 
-    fun closeSession(id: String) {
-        sessions.close(id)
+    fun closeSession(session: TermSession) {
+        sessions.close(session)
     }
 
     /** 一次清掉列表里所有已结束的会话（保留活着的）。 */
     fun closeEndedSessions() {
-        sessions.sessions.value.filterNot { it.alive.value }.forEach { closeSession(it.id) }
+        sessions.sessions.value.filterNot { it.alive.value }.forEach(::closeSession)
     }
 
     // ---------- 文件（SFTP） ----------

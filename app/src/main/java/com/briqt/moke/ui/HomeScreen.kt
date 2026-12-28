@@ -143,7 +143,7 @@ internal fun HomeScreen(
     onReorderHosts: (List<HostSummary>) -> Unit,
     onOpenSession: (String) -> Unit,
     onOpenSessionFiles: (TermSession) -> Unit = {},
-    onCloseSession: (String) -> Unit,
+    onCloseSession: (TermSession) -> Unit,
     onCloseEndedSessions: () -> Unit,
     onDuplicateSession: (String) -> Unit,
     onReorderSessions: (List<String>) -> Unit,
@@ -168,8 +168,8 @@ internal fun HomeScreen(
     hostsState: ListState<HostSummary> = if (credentialsUnreadable) ListState.Unreadable else ListState.Ready(hosts),
     networkState: ListState<NetworkSummary> = ListState.Ready(networks),
     onRetryReads: () -> Unit = {},
-    onEndTmux: suspend (String, TmuxSelection, Boolean) -> Boolean = { _, _, _ -> false },
-    onTmuxRefresh: (String) -> Unit = {},
+    onEndTmux: suspend (TermSession, TmuxSelection, Boolean) -> Boolean = { _, _, _ -> false },
+    onTmuxRefresh: (TermSession) -> Unit = {},
 ) {
     val closeRequest = rememberSessionCloser(sessions, confirmClose, remoteCloseAction, onCloseSession, onEndTmux, onTmuxRefresh)
     // 删除主机无法恢复：一律二次确认（危险操作不走"撤销"），连带删掉的东西见 [removedWithHost]。
@@ -328,51 +328,51 @@ internal fun HomeScreen(
 /** Closes a session, after asking about what would go on without it or, if the user wants that, always. */
 @Composable
 private fun rememberSessionCloser(
-    sessions: List<TermSession>, confirmClose: Boolean, remoteCloseAction: RemoteCloseAction, onClose: (String) -> Unit,
-    onEndTmux: suspend (String, TmuxSelection, Boolean) -> Boolean, onTmuxRefresh: (String) -> Unit,
-): (String) -> Unit {
+    sessions: List<TermSession>, confirmClose: Boolean, remoteCloseAction: RemoteCloseAction, onClose: (TermSession) -> Unit,
+    onEndTmux: suspend (TermSession, TmuxSelection, Boolean) -> Boolean, onTmuxRefresh: (TermSession) -> Unit,
+): (TermSession) -> Unit {
     // Capture the actual current client/session at the request, not a later title or selection.
     val resources = LocalResources.current
-    var pending by remember { mutableStateOf<Pair<String, SessionCloseTarget>?>(null) }
+    var pending by remember { mutableStateOf<Pair<TermSession, SessionCloseTarget>?>(null) }
     LaunchedEffect(pending, sessions) {
-        val activeId = pending?.first ?: return@LaunchedEffect
-        if (sessions.none { it.id == activeId }) pending = null
+        val active = pending?.first ?: return@LaunchedEffect
+        if (active !in sessions) pending = null
     }
     fun observes(session: TermSession) =
         observesCurrentTmux(session.usesMosh, session.host.persistence == SessionPersistence.TMUX, session.tmuxIntent)
-    pending?.let { (id, target) ->
-        sessions.firstOrNull { it.id == id }?.let { session ->
+    pending?.let { request ->
+        val (session, target) = request
+        if (session in sessions) key(session) {
             TmuxVisibility(session, unknown = target.unknown)
             val state by session.tmuxState.collectAsState()
+            val dismiss = { if (pending === request) pending = null }
             SessionCloseDialog(
                 target = target,
                 state = sessionClosePresentationState(state, target, observes(session)),
-                onDisconnect = { pending = null; onClose(id) },
-                onEnd = { selection, onlyIfAlone -> onEndTmux(id, selection, onlyIfAlone) },
-                onDismiss = { pending = null },
-                onRefresh = { onTmuxRefresh(id) },
+                onDisconnect = { dismiss(); onClose(session) },
+                onEnd = { selection, onlyIfAlone -> onEndTmux(session, selection, onlyIfAlone) },
+                onDismiss = dismiss,
+                onRefresh = { onTmuxRefresh(session) },
             )
         }
     }
-    return { id ->
+    return { session ->
         val active = pending
-        if (active == null || sessions.none { it.id == active.first }) {
-            sessions.firstOrNull { it.id == id }?.let { session ->
-                val state = session.tmuxState.value
-                val observe = observes(session)
-                when (val action = if (session.undecided) SessionCloseAction.CLOSE else sessionCloseAction(state, confirmClose, remoteCloseAction, observe, session.alive.value)) {
-                    SessionCloseAction.CLOSE -> onClose(id)
-                    SessionCloseAction.ASK, SessionCloseAction.END_REMOTE -> {
-                        val viaJump = session.jumpHost?.let { resources.getString(R.string.tmux_via_jump, it.displayName) }.orEmpty()
-                        val label = tmuxTargetLabel(session.protocol, session.host.username, session.host.host, session.host.port, viaJump)
-                        pending = id to freezeSessionCloseTarget(
-                            state,
-                            session.displayTitle.value,
-                            label,
-                            observe,
-                            autoEnd = action == SessionCloseAction.END_REMOTE,
-                        )
-                    }
+        if (session in sessions && (active == null || active.first !in sessions)) {
+            val state = session.tmuxState.value
+            val observe = observes(session)
+            when (val action = if (session.undecided) SessionCloseAction.CLOSE else sessionCloseAction(state, confirmClose, remoteCloseAction, observe, session.alive.value)) {
+                SessionCloseAction.CLOSE -> onClose(session)
+                SessionCloseAction.ASK, SessionCloseAction.END_REMOTE -> {
+                    val viaJump = session.jumpHost?.let { resources.getString(R.string.tmux_via_jump, it.displayName) }.orEmpty()
+                    val label = tmuxTargetLabel(session.protocol, session.host.username, session.host.host, session.host.port, viaJump)
+                    pending = session to freezeSessionCloseTarget(
+                        state,
+                        session.displayTitle.value,
+                        label,
+                        observe,
+                        autoEnd = action == SessionCloseAction.END_REMOTE,
+                    )
                 }
             }
         }
@@ -790,8 +790,8 @@ internal fun ColumnScope.SessionSwitcher(app: AppPages, held: MutableState<Boole
     val collapsed = switcher.collapsed
     val confirmClose by vm.confirmCloseSession.collectAsState()
     val remoteCloseAction by vm.remoteCloseAction.collectAsState()
-    val close = rememberSessionCloser(sessions, confirmClose, remoteCloseAction, { vm.closeSession(it) },
-        { id, selection, onlyIfAlone -> vm.sessions.get(id)?.let { vm.tmuxEndCurrent(it, selection, onlyIfAlone) } ?: false }, { id -> vm.sessions.get(id)?.let { vm.refreshTmux(it) } })
+    val close = rememberSessionCloser(sessions, confirmClose, remoteCloseAction, vm::closeSession,
+        vm::tmuxEndCurrent, { vm.refreshTmux(it) })
     val here = nav.screen.sessionId
     SheetTitle(stringResource(R.string.nav_sessions)) {
         TextButton(onClick = { onDismiss(); nav.change { select(HomeTab.Connections, nav.room).go(Screen.Home) } }) {
@@ -829,7 +829,7 @@ private fun SessionsContent(
     onReorderGroups: (List<String>) -> Unit,
     onOpen: (String) -> Unit,
     onOpenFiles: (TermSession) -> Unit,
-    onClose: (String) -> Unit,
+    onClose: (TermSession) -> Unit,
     onDuplicate: (String) -> Unit,
     onReorder: (List<String>) -> Unit,
     marked: String?,
@@ -892,7 +892,7 @@ private fun SessionsContent(
         },
         modifier = (if (whole) Modifier.fillMaxSize() else Modifier.fillMaxWidth()).padding(top = padding.calculateTopPadding()),
         contentPadding = PaddingValues(start = RowSide, end = RowSide, top = 4.dp, bottom = 12.dp + listEnd(padding)),
-        onItemHold = { menuFor = it.id },
+        onItemHold = { menuFor = it.connectionId },
         startAt = marked.takeIf { !whole },
         footers = bySection.keys.filterNotNull().toSet(),
         footer = { group -> Column { RemoteLines(bySection[group].orEmpty(), named, front, switcher?.frozen, remote) } },
@@ -915,9 +915,9 @@ private fun SessionsContent(
         } else null,
     ) { ts, dragging, handle ->
         SessionCard(
-            ts, groupBy = groupBy, onOpen = { onOpen(ts.id) }, onOpenFiles = { onOpenFiles(ts) }, onClose = { onClose(ts.id) },
+            ts, groupBy = groupBy, onOpen = { onOpen(ts.id) }, onOpenFiles = { onOpenFiles(ts) }, onClose = { onClose(ts) },
             onDuplicate = { onDuplicate(ts.id) }, onTitle = { editingTitleId = ts.id },
-            menuOpen = menuFor == ts.id, onMenu = { menuFor = if (it) ts.id else null },
+            menuOpen = menuFor == ts.connectionId, onMenu = { menuFor = if (it) ts.connectionId else null },
             dragHandle = handle, dragging = dragging, current = ts.id == marked,
         )
     }

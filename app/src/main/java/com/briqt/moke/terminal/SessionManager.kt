@@ -652,6 +652,11 @@ class SessionManager internal constructor(
         dispose(session, notifyBackend = true)
     }
 
+    /** A delayed user confirmation must not follow a row across a reconnect. */
+    fun close(session: TermSession) {
+        if (get(session.id) === session) dispose(session, notifyBackend = true)
+    }
+
     internal fun dispose(session: TermSession, notifyBackend: Boolean = false) {
         if (!session.markUserClosed()) return
         val id = session.id

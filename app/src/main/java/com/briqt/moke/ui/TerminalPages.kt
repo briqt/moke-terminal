@@ -62,7 +62,7 @@ internal fun TerminalPage(app: AppPages, page: Screen.Terminal, ts: TermSession,
     // 连接失败 → 改配置：失败的会话只有一行报错，关掉它，编辑的是主机的**最新**配置（ts.host 是打开那一刻的快照）。
     val edit = { host: com.briqt.moke.data.HostSummary ->
         if (nav.screen === page) app.change(context) {
-            vm.closeSession(ts.id)
+            vm.closeSession(ts)
             nav.change { retain(vm.sessions.sessions.value.map { it.id }, nav.room) }
             app.editHost(host)
         }
@@ -125,7 +125,7 @@ internal fun TerminalPage(app: AppPages, page: Screen.Terminal, ts: TermSession,
         onKeyboardAway = { app.keyboardAway = if (it) page.visit else null },
         onBack = onBack,
         onReconnect = { reconnectWith(false) },
-        onClose = { vm.closeSession(ts.id) },
+        onClose = { vm.closeSession(ts) },
         onEditHost = { edit(ts.host) },
         onEditHostKeepingSession = editKeepingSession,
         hostEligibleForTmuxHint = hostEligibleForTmuxHint,
