@@ -696,7 +696,11 @@ impl Hub {
                     if op == Op::Copy {
                         return Ok(Some(data));
                     }
-                    return Err("missing");
+                    return Err(if matches!(op, Op::Paste | Op::PasteDecision) {
+                        "stale"
+                    } else {
+                        "missing"
+                    });
                 };
                 self.views[i]
                     .action(kernel, Message::Command(view, id, op, job.cancel, job.args))

@@ -843,7 +843,17 @@ async fn serve(
         let next = (writable && !defer)
             .then(|| d.queue.take(d.context).or_else(|| d.report_focus()))
             .flatten();
-        if let Some(item) = next {
+        if let Some(mut item) = next {
+            if let Write::Data(bytes, Source::PasteEnd { sample, request }) = item {
+                if d.stage != Stage::Ready
+                    || d.terminal.paste_request() != Some(request)
+                    || sample != *d.pane.lock().unwrap()
+                    || *inbox.cancel.borrow()
+                {
+                    continue;
+                }
+                item = Write::Data(bytes, Source::User);
+            }
             if let Write::Resize { forced, .. } = item {
                 let now = d.now();
                 d.terminal().told(now < told + ANSWERS);
@@ -885,6 +895,9 @@ async fn serve(
                     continue;
                 }
                 if let Some(open) = paste.and_then(|p| p.opener) {
+                    if let Some(request) = d.terminal.paste_request() {
+                        d.queue.reserve_paste_end(expected.sample, request);
+                    }
                     open.store(true, Ordering::Release);
                 }
             }

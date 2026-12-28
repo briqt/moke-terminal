@@ -96,7 +96,8 @@ public sealed partial class MainWindow
         host.Send("pasteDecision", prompt.View, new() { ["token"] = prompt.Token, ["accept"] = accept },
             result =>
             {
-                if (result.Str("status") == "error" && result.Str("code") != "stale")
+                if (accept && CanConfirm(prompt) && pendingPaste == null &&
+                    result.Str("status") == "error" && result.Str("code") is not ("stale" or "missing"))
                     ShowError(result.Str("code"));
             });
 

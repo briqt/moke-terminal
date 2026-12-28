@@ -33,6 +33,7 @@ pub(super) struct Transfer {
 impl View {
     pub(super) fn can_paste(&self) -> bool {
         self.focus
+            && self.shell.is_some()
             && !self.revoked.load(Ordering::Acquire)
             && self.window != 0
             && self.size.visible()
@@ -97,15 +98,17 @@ impl View {
         id: u64,
         cancel: Arc<AtomicBool>,
     ) -> Result<()> {
+        // An unbound direct click or keystroke has no caller to notify.
+        // The menu command still needs one final result.
+        if !matches!(action, Action::Copy) && !self.can_paste() {
+            return if id == 0 { Ok(()) } else { Err("stale") };
+        }
         if self.transfer.is_some() || self.shift_enter.is_some() {
             return Err("busy");
         }
         let selection = if matches!(action, Action::Copy) {
             Some(self.anchor.zip(self.end).ok_or("changed")?)
         } else {
-            if !self.can_paste() {
-                return Err("stale");
-            }
             None
         };
         let shell = self.shell.as_ref().ok_or("closed")?;
@@ -214,14 +217,22 @@ impl View {
                 json!({"token":t.token,"closed":true}),
             );
         }
-        if t.selection.is_none() && result.is_err() {
-            self.early.clear();
+        if t.selection.is_none() && result != Err("closed") {
+            match t.original.end_paste(t.cancel, t.bracket).await {
+                InputResult::Accepted => (),
+                InputResult::Closed | InputResult::NotReady | InputResult::Stale => {
+                    if result != Err("cancelled") {
+                        result = Err("closed");
+                    }
+                }
+                InputResult::Busy => result = Err("busy"),
+                InputResult::TooLarge => result = Err("too_large"),
+            }
         }
         if t.selection.is_none()
-            && result != Err("closed")
-            && t.original.end_paste(t.cancel, t.bracket, t.revision).await != InputResult::Accepted
+            && (result.is_err() || self.shell.as_ref().is_some_and(Shell::answer_submitted))
         {
-            result = Err("input");
+            self.early.clear();
         }
         if result.is_ok()
             && !t.keep_selection
@@ -237,6 +248,7 @@ impl View {
             self.shared.events.finish(t.id, result)
         } else if let Err(code) = result
             && !matches!(code, "closed" | "cancelled")
+            && (t.selection.is_some() || self.can_paste() && self.input() == t.destination)
         {
             self.error(code)
         }

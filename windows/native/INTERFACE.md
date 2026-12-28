@@ -207,8 +207,10 @@ for this view. Clear the preview immediately on blur or detach.
 
 Losing focus, hiding or rebinding the surface, changing connection, switching
 the observed remote pane, changing input modes or closing the view invalidates
-pending input. Ctrl+C interrupts a long paste. Bytes already handed to the
-connection cannot be recalled.
+pending input. Ctrl+C interrupts a long paste. If the opener reached the
+writer, the matching pane still receives one closing delimiter while the
+same bracketed-paste request is active. Bytes already handed to the connection
+cannot be recalled.
 
 ## Saved SSH hosts
 
@@ -274,7 +276,9 @@ when none is active. For a remote paste pass the attempt, question and
 `{"op":"paste","view":4,"attempt":5,"question":0,"paneSample":3}`.
 An absent sample means zero. The native host checks these values against the
 delivered session and the active input target. Only the current question may
-accept an answer. A pending picker cannot authorize input for a later shell
+accept an answer. Pasted answers use the first line only, ignore control
+characters and submit on a line ending. Submission discards keys buffered
+during the read. A pending picker cannot authorize input for a later shell
 on the same connection.
 
 ## Read-only SSH configuration

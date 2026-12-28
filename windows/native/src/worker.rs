@@ -306,7 +306,13 @@ impl View {
             allowed: self.expires.is_none()
                 && self.window != 0
                 && self.size.visible()
-                && (self.stage == "ready" || (self.stage == "asking" && !login.invalidated())),
+                && (self.stage == "ready"
+                    || (self.stage == "asking"
+                        && !login.invalidated()
+                        && self
+                            .shell
+                            .as_ref()
+                            .is_some_and(|s| s.question != 0 && !s.answer_submitted()))),
         })
     }
     fn cancelled(&self) -> bool {

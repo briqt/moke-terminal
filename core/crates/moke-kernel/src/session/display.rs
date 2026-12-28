@@ -519,7 +519,7 @@ impl Display {
                     p.pasted(bytes, end, now, screen);
                 });
             }
-            Source::Focus => {}
+            Source::Focus | Source::PasteEnd { .. } => {}
             Source::Submit
             | Source::Login
             | Source::Reply

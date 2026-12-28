@@ -30,7 +30,6 @@ impl Session {
         &self,
         cancelled: Arc<AtomicBool>,
         opened: Arc<AtomicBool>,
-        revision: i64,
     ) -> InputResult {
         cancelled.store(true, Ordering::Release);
         self.turn(move |d| {
@@ -43,15 +42,10 @@ impl Session {
                 d.queue.withdraw_paste(d.context);
                 let _ = queued.receipt.send(InputResult::Stale);
             }
-            if opened.swap(false, Ordering::AcqRel)
-                && d.encoding_revision() == revision
-                && d.stage == Stage::Ready
-                && d.context.sample == *d.pane.lock().unwrap()
-            {
-                d.input(Input::Bytes(CLOSE.into()), Source::User)
-            } else {
-                InputResult::Accepted
+            if opened.swap(false, Ordering::AcqRel) {
+                d.queue.finish_paste();
             }
+            InputResult::Accepted
         })
         .await
         .unwrap_or(InputResult::Closed)
@@ -170,7 +164,7 @@ impl Paste {
                         let _ = tx.send(InputResult::Stale);
                         return;
                     }
-                    if d.insert.is_some() {
+                    if d.insert.is_some() || (first && d.queue.paste_open()) {
                         let _ = tx.send(InputResult::Busy);
                         return;
                     }

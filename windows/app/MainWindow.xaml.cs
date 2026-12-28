@@ -133,7 +133,8 @@ public sealed partial class MainWindow : Window
                         expandOnce || RemoteMenuOpen || modal || offTerminal || menu.IsOpen || host.Closing) return;
                     host.Send(action, view, target, result =>
                     {
-                        if (epoch == inputEpoch && result.Str("status") == "error" && result.Str("code") != "stale")
+                        if (epoch == inputEpoch && view == bound && focus && CanType && !offTerminal &&
+                            result.Str("status") == "error" && result.Str("code") is not ("stale" or "missing"))
                             ShowError(result.Str("code"));
                     });
                 }
@@ -224,9 +225,9 @@ public sealed partial class MainWindow : Window
             return;
         }
         if (msg.Field("view") is not { ValueKind: JsonValueKind.Number } view || !view.TryGetUInt64(out ulong id)) return;
-        if (kind == "pasteConfirm") { PasteEvent(id, value); return; }
         var row = sessions.Find(r => r.Id == id);
         if (row == null) return;
+        if (kind == "pasteConfirm") { PasteEvent(id, value); return; }
         switch (kind)
         {
             case "ask":

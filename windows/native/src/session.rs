@@ -23,6 +23,7 @@ pub struct Shell {
     pub session: Session,
     id: String,
     pub question: u64,
+    answered: Arc<AtomicU64>,
     pub diagnostic: Arc<std::sync::OnceLock<i32>>,
 
     pub directory_token: Option<String>,
@@ -184,6 +185,7 @@ impl Shell {
             session,
             id,
             question: 0,
+            answered: Default::default(),
             diagnostic,
             published: 0,
 
@@ -362,17 +364,24 @@ pub fn ready(snapshot: &Snapshot) -> bool {
     snapshot.stage == Stage::Ready
 }
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 pub struct PasteTarget {
     question: u64,
+    answered: Arc<AtomicU64>,
     session: Session,
     revision: i64,
     context: Context,
 }
 impl Shell {
+    // A transfer can finish before its next snapshot. Don't replay
+    // deferred keys or accept another input for a submitted question.
+    pub fn answer_submitted(&self) -> bool {
+        self.question != 0 && self.answered.load(Ordering::Acquire) == self.question
+    }
     pub fn paste_target(&self) -> PasteTarget {
         PasteTarget {
             question: self.question,
+            answered: self.answered.clone(),
             session: self.session.clone(),
             revision: self.encoding_revision,
             context: self.context,
@@ -400,10 +409,13 @@ impl PasteTarget {
                     {
                         return Err("cancelled");
                     }
-                    match d.typed(self.question, Input::Bytes(text.into_bytes()), Source::User) {
-                        InputResult::Accepted => Ok(None),
-                        _ => Err("cancelled"),
+                    let submitted = d
+                        .paste_answer(self.question, text)
+                        .map_err(|_| "cancelled")?;
+                    if submitted {
+                        self.answered.store(self.question, Ordering::Release);
                     }
+                    Ok(None)
                 })
                 .await
                 .map_err(|_| "closed")?;

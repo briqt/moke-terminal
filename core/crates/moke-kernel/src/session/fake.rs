@@ -3285,7 +3285,7 @@ async fn paste_checks_mode_visibility_and_withdrawal_at_dequeue() {
                     .unwrap()
                     .unwrap(),
                 6 => {
-                    session.end_paste(cancel, Default::default(), rev).await;
+                    session.end_paste(cancel, Default::default()).await;
                     assert!(
                         session
                             .turn(|d| d.insert.is_none() && d.queue.pending() == 0)
@@ -3364,7 +3364,7 @@ async fn paste_can_stop_after_the_first_chunk_without_splitting_utf8() {
         );
         for _ in 0..2 {
             assert_eq!(
-                session.end_paste(stop.clone(), open.clone(), rev).await,
+                session.end_paste(stop.clone(), open.clone()).await,
                 InputResult::Accepted
             );
         }
@@ -3432,6 +3432,124 @@ async fn paste_follows_the_observed_pane_only_after_rebinding() {
             release(&port, 1, &fake, &session, 1).await,
             [Write::Data(b"two\r".into(), Source::Attachment(current))]
         );
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn paste_closes_only_the_original_bracket_even_if_input_is_full() {
+    bounded(async {
+        use std::sync::atomic::AtomicBool;
+        let port = port();
+        for case in 1..=5 {
+            let (fake, session) = held(&port, case).await;
+            fake.output(b"$ \x1b[?2004h");
+            fake.consumed(1).await;
+            let visible = Context {
+                visible: true,
+                epoch: 1,
+                ..Default::default()
+            };
+            let rev = session
+                .turn(move |d| {
+                    d.context(visible, 1).unwrap();
+                    d.encoding_revision()
+                })
+                .await
+                .unwrap();
+            let paste = session
+                .prepare_paste("x".repeat(4096), rev, visible)
+                .await
+                .unwrap();
+            let stop = Arc::new(AtomicBool::new(false));
+            let open = Arc::new(AtomicBool::new(false));
+            // Block the first chunk in the link, after its dequeue.
+            let blocked = Arc::downgrade(&fake);
+            fake.taking
+                .set(Box::new(move |n| {
+                    if n == 2048 {
+                        blocked.upgrade().unwrap().hold(true);
+                    }
+                }))
+                .ok()
+                .unwrap();
+            fake.hold(false);
+            let sending = tokio::spawn(paste.send(stop.clone(), Default::default(), open.clone()));
+            fake.wait_writes(2).await;
+            assert!(open.load(Ordering::Acquire));
+            match case {
+                1 => {
+                    fake.output(b"\x1b[?1h");
+                    fake.consumed(2).await;
+                    assert_ne!(session.turn(|d| d.encoding_revision()).await.unwrap(), rev);
+                }
+                2 => {
+                    session
+                        .turn(|d| {
+                            assert_eq!(
+                                d.input(Input::Bytes(vec![1; INPUT - 6]), Source::User),
+                                InputResult::Accepted
+                            );
+                            assert_eq!(
+                                d.input(Input::Bytes(vec![2; 6]), Source::User),
+                                InputResult::Busy
+                            );
+                        })
+                        .await
+                        .unwrap();
+                }
+                _ => (),
+            }
+            stop.store(true, Ordering::Release);
+            assert_eq!(sending.await.unwrap(), InputResult::Stale);
+            for _ in 0..2 {
+                assert_eq!(
+                    session.end_paste(stop.clone(), open.clone()).await,
+                    InputResult::Accepted
+                );
+            }
+            match case {
+                3 => {
+                    fake.output(b"\x1b[?2004l");
+                    fake.consumed(2).await;
+                }
+                4 => {
+                    fake.output(b"\x1b[?2004l\x1b[?2004h");
+                    fake.consumed(2).await;
+                }
+                5 => session.publish_pane(1),
+                _ => (),
+            }
+            // An ordered reply witnesses the drain without consuming user capacity.
+            session
+                .turn(|d| {
+                    assert_eq!(
+                        d.input(Input::Bytes(vec![42]), Source::Reply),
+                        InputResult::Accepted
+                    )
+                })
+                .await
+                .unwrap();
+            let writes = release(
+                &port,
+                case,
+                &fake,
+                &session,
+                match case {
+                    1 => 3,
+                    2 => 4,
+                    _ => 2,
+                },
+            )
+            .await;
+            assert_eq!(
+                writes
+                    .iter()
+                    .filter(|w| matches!(w, Write::Data(b, _) if b == b"\x1b[201~"))
+                    .count(),
+                usize::from(case <= 2)
+            );
+        }
     })
     .await;
 }

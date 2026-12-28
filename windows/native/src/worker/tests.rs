@@ -343,3 +343,47 @@ fn paste_requires_the_original_decision_and_never_rereads_the_clipboard() {
         .unwrap();
     })
 }
+
+#[test]
+fn inactive_direct_pastes_and_cancelled_cleanup_do_not_raise_errors() {
+    let kernel = Kernel::new();
+    kernel.handle().block_on(async {
+        tokio::time::timeout(Duration::from_secs(15), async {
+            let mut view = command_view(&kernel).await;
+            view.write(Input::Bytes(b"echo ^READY\r".to_vec()))
+                .await
+                .unwrap();
+            wait_for_line(&mut view, "READY").await;
+            let click = Pointer {
+                action: 1,
+                button: 3,
+                x: 1,
+                y: 1,
+                delta: 0,
+                modifiers: 0,
+                clicks: 1,
+            };
+            for (phase, focus) in [("starting", true), ("ended", true), ("ready", false)] {
+                view.phase = phase;
+                view.focus = focus;
+                view.pointer(click, 1).await.unwrap();
+                assert!(!view.pasting());
+            }
+            view.focus = true;
+            view.action(&kernel, Message::Text("echo ^UNSENT\n".into()))
+                .await
+                .unwrap();
+            prompt(&mut view).await;
+            view.shell.as_ref().unwrap().session.stop();
+            view.finish_transfer(Err("cancelled")).await;
+            assert!(
+                !crate::tests::drain(&view.shared.events)
+                    .iter()
+                    .any(|e| e["event"] == "error")
+            );
+            view.close(&kernel).await;
+        })
+        .await
+        .unwrap();
+    });
+}
