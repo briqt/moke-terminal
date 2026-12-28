@@ -44,12 +44,17 @@ public sealed partial class MainWindow
         Root.KeyDown += (_, e) =>
         {
             // Let text services, editors and flyouts handle Escape before the page.
-            if (e.Handled || e.Key != Windows.System.VirtualKey.Escape || !settings || current == null ||
+            if (e.Handled || e.Key != Windows.System.VirtualKey.Escape || current == null || RemoteMenuOpen ||
                 host.Closing || modal || shellMenu.IsOpen || menu.IsOpen ||
                 e.OriginalSource is TextBox or NumberBox || size.FocusState != FocusState.Unfocused ||
                 shellChoice.IsDropDownOpen || themes.IsDropDownOpen || folders.IsDropDownOpen ||
                 sessions.Any(row => row.Editing || row.MenuOpen)) return;
-            e.Handled = Switch(current);
+            if (settings) e.Handled = Switch(current);
+            else if (chooser != null && current == chooser.Source)
+            {
+                e.Handled = true;
+                if (!e.KeyStatus.WasKeyDown) RequestClose(current);
+            }
         };
         Describe(Add, Strings.New(""));
         Describe(Drop, Strings.Shells);
@@ -214,6 +219,7 @@ public sealed partial class MainWindow
             if (down) CancelClose();
             return true;
         }
+        if (RemoteMenuOpen) return false;
         if (!focus) RestoreFocus();
         uint mods = key.Modifiers & 28;
         if (down && !shellMenu.IsOpen && !menu.IsOpen && Shortcut(key.Vk, mods) is { } action)
@@ -250,7 +256,7 @@ public sealed partial class MainWindow
     {
         (0, 117) => () =>
         {
-            if (focus) Toggle.Focus(FocusState.Keyboard);
+            if (focus || (chooser != null && Toggle.FocusState == FocusState.Unfocused)) Toggle.Focus(FocusState.Keyboard);
             else if (offTerminal && current != null) Switch(current);
             else FocusTerminal();
         },

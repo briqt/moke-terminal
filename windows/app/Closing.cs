@@ -82,7 +82,7 @@ public sealed partial class MainWindow
         if (row?.Remote != null)
         {
             // A direct connection has no local foreground process to inspect.
-            if (row.Remote.Stage == "disconnected") CommitClose();
+            if (row.Remote.Pending || row.Remote.Stage == "disconnected") CommitClose();
             else Inspected(default);
         }
         else if (!host.Send("foreground", row?.Id ?? 0, complete: Inspected))

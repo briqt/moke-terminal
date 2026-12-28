@@ -18,11 +18,15 @@ public sealed partial class MainWindow
     {
         if (value.ValueKind != JsonValueKind.Array) return;
         groupNames.Clear();
+        remoteGroups.Clear();
         var ordered = new List<SessionRow>();
         foreach (var section in value.EnumerateArray())
         {
             var id = section.Str("host");
             groupNames[id] = section.Str("name");
+            if (tmuxEnabled && section.Field("remote") is { ValueKind: JsonValueKind.Object } remote)
+                remoteGroups[id] = new(remote.Number("view"), remote.Number("attempt"),
+                    remote.Number("generation"), remote.Str("state"), remote.Int("count", -1));
             if (section.Field("views") is not { ValueKind: JsonValueKind.Array } views) continue;
             foreach (var view in views.EnumerateArray())
                 if (view.ValueKind == JsonValueKind.Number && view.TryGetUInt64(out ulong number) &&
@@ -79,17 +83,22 @@ public sealed partial class MainWindow
             header.Arrow.Glyph = fold ? "\uE76C" : "\uE70D";
             AutomationProperties.SetName(header.Button, label + " " + header.Count.Text);
             Place(header.Button);
+            var footer = RemoteFooter(id, group);
             foreach (var row in group)
             {
                 row.Visibility = fold ? Visibility.Collapsed : Visibility.Visible;
+                row.EnableRemoteList(footer?.IsEnabled == true);
                 Place(row);
             }
+            if (!fold && footer != null) Place(footer);
         }
         while (Rows.Children.Count > index) Rows.Children.RemoveAt(index);
         foreach (var id in headings.Keys.Where(id => !sessions.Any(r => r.GroupId == id)).ToArray())
         {
             headings.Remove(id);
+            remoteFooters.Remove(id);
             folded.Remove(id);
         }
+        SyncRemoteFlyout();
     }
 }

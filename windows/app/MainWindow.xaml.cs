@@ -38,6 +38,7 @@ public sealed partial class MainWindow : Window
     private Native.Pointer drag;
     private readonly List<SessionRow> sessions = [];
     private SessionRow? current;
+    private long navigationEpoch;
     private readonly DispatcherTimer elapsed = new() { Interval = TimeSpan.FromSeconds(1) };
     private bool settings => Preferences.Visibility == Visibility.Visible;
     private bool modal => host.Phase == ClosePhase.Confirming;
@@ -143,6 +144,12 @@ public sealed partial class MainWindow : Window
                 Answer(current, question, false);
             }
         };
+        ChoosePane.SizeChanged += (_, e) =>
+        {
+            bool narrowPane = e.NewSize.Width < 520 || e.NewSize.Height < 340;
+            ChoosePane.Padding = narrowPane ? new Thickness(12) : new Thickness(28, 32, 28, 16);
+            ChooseBody.Width = Math.Min(480, Math.Max(1, e.NewSize.Width - (narrowPane ? 26 : 58)));
+        };
         SetupHostPage();
         SetupControls();
         SetupPreferences();
@@ -234,11 +241,30 @@ public sealed partial class MainWindow : Window
             ShowError("busy");
             return;
         }
+        if (target is { Tmux: true } && sessions.Find(r => !r.Hidden && r.Remote?.Reopens(target) == true) is { } pending)
+        {
+            if (Switch(pending) && pending.Remote is { Stage: "disconnected", Command: 0 })
+                StartConnection(pending);
+            return;
+        }
         var args = new JsonObject();
         if (current != null) args["after"] = current.Id;
         if (shell != null) args["shell"] = shell;
         if (duplicate != null) args["duplicate"] = duplicate.Id;
         if (target != null) args["host"] = target.Reference();
+        var row = InsertRow(target);
+        if (!Switch(row, true) || !(target == null
+            ? host.Send("open", row.Id, args, result => LaunchResult(row, result, duplicate != null))
+            : StartConnection(row, args)))
+        {
+            Remove(row, false);
+            return;
+        }
+        FocusTerminal();
+    }
+
+    private SessionRow InsertRow(RemoteHost? target)
+    {
         var row = new SessionRow(++next, target);
         int index = current == null ? 0 : sessions.IndexOf(current) + 1;
         sessions.Insert(index, row);
@@ -248,14 +274,8 @@ public sealed partial class MainWindow : Window
         row.Duplicate += () => Open(duplicate: row);
         row.CloseRequested += () => RequestClose(row);
         row.Renamed += title => host.Send("rename", row.Id, new() { ["title"] = title });
-        if (!Switch(row, true) || !(target == null
-            ? host.Send("open", row.Id, args, result => LaunchResult(row, result, duplicate != null))
-            : StartConnection(row, args)))
-        {
-            Remove(row, false);
-            return;
-        }
-        FocusTerminal();
+        row.BrowseRemote += () => BrowseRemotes(row.GroupId, row);
+        return row;
     }
 
     private bool Switch(SessionRow row, bool opening = false)
@@ -299,6 +319,7 @@ public sealed partial class MainWindow : Window
         if (!attached || offTerminal || modal || host.Closing) return;
         if (!CanType)
         {
+            if (chooser != null) { chooser.FocusList(); return; }
             paneFocus?.Focus(FocusState.Programmatic);
             return;
         }
@@ -318,6 +339,7 @@ public sealed partial class MainWindow : Window
         if (bound == 0 && id == 0) return true;
         if (!host.Check(Native.moke_surface(host.Handle, id == 0 ? bound : id, target == null ? 0 : hwnd,
                 target == null ? 0 : ((IWinRTObject)target).NativeObject.ThisPtr))) return false;
+        if (id != bound) ++navigationEpoch;
         bound = id;
         ++inputEpoch;
         focus = false;

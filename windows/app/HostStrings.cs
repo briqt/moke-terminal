@@ -55,6 +55,37 @@ internal static partial class Strings
     internal static string Address => Zh ? "主机地址" : "Host address";
     internal static string Port => Zh ? "端口" : "Port";
     internal static string PasswordOnConnect => Zh ? "SSH 连接时输入密码。" : "Enter your password when connecting over SSH.";
+    internal static string Multiplexer => Zh ? "终端复用" : "Terminal multiplexer";
+    internal static string NoMux => Zh ? "不使用" : "None";
+    internal static string ChooseRemote => Zh ? "选择远端会话" : "Choose a remote session";
+    internal static string OtherSessions => Zh ? "其他远端会话" : "Other remote sessions";
+    internal static string HostSessions => Zh ? "此主机的远端会话…" : "Remote sessions on this host…";
+    internal static string RemoteTitle(string name) => Zh ? $"{name} 上的远端会话" : $"Remote sessions on {name}";
+    internal static string PlainShell => Zh ? "使用普通 shell" : "Use a regular shell";
+    internal static string EndedRemote => Zh ? "远端会话已结束。" : "The remote session has ended.";
+    internal static string SearchRemote => Zh ? "搜索远端会话" : "Search remote sessions";
+    internal static string NoneFound => Zh ? "没有匹配的远端会话。" : "No matching remote sessions.";
+    internal static string LastOpened => Zh ? "上次打开" : "Last opened";
+    internal static string AlreadyOpen => Zh ? "已打开" : "Open";
+    internal static string CurrentRemote => Zh ? "当前" : "Current";
+    internal static string StaleSessions => Zh ? "远端会话已变更，请重新选择。" : "Remote sessions changed. Choose again.";
+    internal static string RemoteWindows(int count) => Zh ? $"{count} 个窗口" : $"{count} windows";
+    internal static string Elsewhere(int count) => count == 1
+        ? (Zh ? "别处已连接" : "Connected elsewhere")
+        : (Zh ? $"{count} 处已连接" : $"{count} other clients");
+    internal static string RemoteStatus(string state, bool brief = false) => state switch
+    {
+        "offline" => Zh ? "未连接" : "Offline",
+        "notInstalled" => brief ? (Zh ? "未安装" : "Not installed")
+            : (Zh ? "远端未安装 tmux。" : "tmux is not installed on the host."),
+        "connecting" or "checking" => Zh ? "正在检查…" : "Checking…",
+        _ => brief ? (Zh ? "无法检查" : "Unavailable")
+            : (Zh ? "无法检查远端会话。" : "Could not check remote sessions.")
+    };
+    internal static string RemoteCount(string name, int count) => count == 0
+        ? (Zh ? $"{name} 上暂无远端会话。" : $"No remote sessions on {name}.")
+        : Zh ? $"{name} 上有 {count} 个远端会话。"
+             : count == 1 ? $"1 remote session on {name}." : $"{count} remote sessions on {name}.";
     internal static string Latest => Zh ? "当前保存的主机" : "Currently saved host";
     internal static string LoadSaved => Zh ? "使用已保存的内容" : "Use saved details";
     internal static string KeepDraft => Zh ? "保留我的修改" : "Keep my changes";
@@ -89,6 +120,7 @@ internal static partial class Strings
         "trust" => Zh ? "等待确认指纹" : "Waiting for host key confirmation",
         "login" => Zh ? "等待登录" : "Waiting for sign-in",
         "asking" => Zh ? "等待回答" : "Waiting for an answer",
+        "selecting" => "SSH",
         "opening" => Zh ? "正在打开终端…" : "Opening terminal…",
         _ => Zh ? "正在连接…" : "Connecting…"
     };

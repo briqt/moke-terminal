@@ -14,7 +14,7 @@ public sealed partial class MainWindow
 {
     private bool browsing => HostPage.Visibility == Visibility.Visible;
     private bool editingHost => HostEditor.Visibility == Visibility.Visible;
-    private bool remoteEnabled, hostWrite;
+    private bool remoteEnabled, tmuxEnabled, hostWrite;
     private long hostRead;
     private int cardColumns;
     private List<RemoteHost>? savedHosts;
@@ -71,6 +71,7 @@ public sealed partial class MainWindow
                 return;
             }
             configEnabled = info.Int("config") == 1;
+            tmuxEnabled = info.Int("tmux") == 1;
             remoteEnabled = true;
             HostsEntry.Visibility = Visibility.Visible;
             ReadHosts();

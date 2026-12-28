@@ -165,6 +165,11 @@
                                     HorizontalAlignment="Left"/>
                     </ScrollViewer>
                 </Border>
+                <Border x:Name="ChoosePane" Background="{ThemeResource Paper}" CornerRadius="8,0,0,0"
+                        BorderThickness="1,1,0,0" BorderBrush="{ThemeResource Edge}" Visibility="Collapsed"
+                        Padding="24,28,24,16">
+                    <Grid x:Name="ChooseBody" MaxWidth="480" HorizontalAlignment="Left" VerticalAlignment="Top"/>
+                </Border>
             </Grid>
             <Grid x:Name="Splitter" Grid.Row="1" Grid.ColumnSpan="2" HorizontalAlignment="Left" Width="8" Background="Transparent"/>
             <Grid x:Name="Shield" Grid.RowSpan="2" Grid.ColumnSpan="2" Visibility="Collapsed" Background="#50000000"
