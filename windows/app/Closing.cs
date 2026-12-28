@@ -36,15 +36,17 @@ public sealed partial class MainWindow
     {
         if (host.Phase != ClosePhase.Ready || row?.Hidden == true) return;
         if (current == null) { host.Shutdown(); return; }
-        if (row?.Remote is { Command: not 0 } connection &&
-            (connection.Stage != "ready" || connection.Management != null || connection.Cancelling))
+        if (row?.Remote is { Command: not 0 } connection)
         {
-            if (connection.Cancelling || CancelConnection(row)) row.CloseAfterLogin = true;
+            // Its result may already be queued. Close that row when it settles.
+            row.CloseAfterLogin = true;
+            if (!connection.Cancelling) CancelConnection(row);
             return;
         }
         disconnect = null;
         var remote = checkDisconnect && row?.Remote is { Target.Tmux: true, Pending: false } candidate ? candidate : null;
         ulong attempt = remote?.Attempt ?? 0;
+        bool confirmClose = forceCheck || ask.IsOn || sessions.Count(s => !s.Hidden) == 1;
         host.Phase = ClosePhase.Checking;
         closeTarget = row;
         long ticket = ++inspection;
@@ -63,7 +65,11 @@ public sealed partial class MainWindow
                     return;
                 }
                 disconnect = proof;
-                if (!proof.Ask) { CommitClose(); return; }
+                if (!proof.Ask)
+                {
+                    CommitClose(requireUndo: !confirmClose && remote.Stage != "disconnected");
+                    return;
+                }
                 message = Strings.DisconnectNote(remote.Target.GroupLabel(groupNames), proof.Name, proof.Unknown);
             }
             else if (row != null)
@@ -98,7 +104,10 @@ public sealed partial class MainWindow
         }
         if (remote != null && row != null)
         {
-            if (!host.Send("remoteCloseCheck", row.Id, new() { ["attempt"] = attempt }, Inspected))
+            if (!host.Send("remoteCloseCheck", row.Id, new()
+            {
+                ["attempt"] = attempt, ["confirmClose"] = confirmClose
+            }, Inspected))
                 CancelClose();
             else _ = LimitInspection();
         }
@@ -160,8 +169,7 @@ public sealed partial class MainWindow
             ShowError("remoteClose", Strings.StaleSessions);
             return;
         }
-        var args = proof != null ? new JsonObject { ["attempt"] = proof.Attempt, ["closeToken"] = proof.Token } :
-            requireUndo ? new JsonObject { ["requireUndo"] = true } : null;
+        var args = proof?.Arguments(requireUndo) ?? (requireUndo ? new JsonObject { ["requireUndo"] = true } : null);
         if (!host.Send("close", row.Id, args, result =>
         {
             if (host.Phase != ClosePhase.Removing || closeTarget != row) return;

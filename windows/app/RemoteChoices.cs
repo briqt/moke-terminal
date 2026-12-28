@@ -38,7 +38,7 @@ public sealed partial class MainWindow
         private readonly StackPanel entries = new();
         private RemoteItem? renaming;
         private bool composing;
-        private bool Editing => nameEditor.Visibility == Visibility.Visible;
+        internal bool Editing => nameEditor.Visibility == Visibility.Visible;
         private readonly Border list;
         private readonly Dictionary<string, (Grid Row, Button Button, RemoteItem Item, bool Progress)> buttons = [];
         private RemoteCatalog? catalog;
@@ -150,7 +150,11 @@ public sealed partial class MainWindow
 
         internal void EditName(RemoteItem? original)
         {
-            if (catalog == null || waiting != null || catalog.Busy) return;
+            if (catalog == null || waiting != null || catalog.Busy)
+            {
+                Error(Strings.Error("busy"));
+                return;
+            }
             if (original == null ? !window.allowCreate || !catalog.CanCreate :
                 !window.allowRename || catalog.Managed(original.Token)?.Name != original.Name)
             {
@@ -172,7 +176,7 @@ public sealed partial class MainWindow
             }
         }
 
-        private void CancelName()
+        internal void CancelName()
         {
             renaming = null;
             nameEditor.Visibility = Visibility.Collapsed;
@@ -263,7 +267,7 @@ public sealed partial class MainWindow
         {
             Control target = Editing ? nameField : preferred != null && buttons.TryGetValue(preferred, out var selected) ? selected.Button :
                 !InPane && filter.Visibility == Visibility.Visible ? filter : refresh;
-            target.Focus(FocusState.Keyboard);
+            if (target.Focus(FocusState.Keyboard) && Editing) nameField.SelectAll();
         }
 
         internal void Error(string message)
@@ -362,7 +366,11 @@ public sealed partial class MainWindow
                             var menu = new MenuFlyout();
                             var rename = new MenuFlyoutItem { Text = Strings.RenameRemote };
                             RemoteItem? original = null;
-                            menu.Opening += (_, _) => original = catalog?.Managed(item.Token);
+                            menu.Opening += (_, _) =>
+                            {
+                                original = catalog?.Managed(item.Token);
+                                rename.IsEnabled = original != null && waiting == null && !Editing;
+                            };
                             rename.Click += (_, _) =>
                             {
                                 var shownItem = original;

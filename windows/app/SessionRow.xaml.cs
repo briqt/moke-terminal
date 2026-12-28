@@ -198,7 +198,8 @@ public sealed partial class SessionRow : UserControl
 
     internal void Tick()
     {
-        string next = Remote?.Management is { } operation
+        string next = Remote?.Cancelling == true ? Strings.Cancelling :
+            Remote?.Management is { } operation
             ? operation.Question != null ? Strings.LoginStage("login") : Strings.RemoteChange(operation.Create, operation.Name)
             : Remote?.Stage switch
         {

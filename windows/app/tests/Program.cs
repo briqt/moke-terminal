@@ -162,6 +162,11 @@ internal static unsafe class Program
             RemoteClose.Read(Parse("""{"closeToken":"t","action":"ask","unknown":true}"""), 1) is not
                 { Token: "t", Attempt: 1, Ask: true, Unknown: true })
             throw new Exception("Invalid disconnect ticket");
+        var ticket = new RemoteClose(5, "token", "", false, false);
+        var reversible = ticket.Arguments(true);
+        if ((ulong)reversible["attempt"] != 5 || (string)reversible["closeToken"] != "token" ||
+            !(bool)reversible["requireUndo"] || ticket.Arguments(false).ContainsKey("requireUndo"))
+            throw new Exception("Disconnect lost its target or undo requirement");
         var unreadable = new Connection(mux);
         unreadable.Begin(12);
         if (!unreadable.Snapshot(Parse("""
@@ -212,6 +217,13 @@ internal static unsafe class Program
         regular.FinishSelection(Parse("""{"status":"ok"}"""));
         if (!regular.AcceptsInput || regular.Pending || regular.Reopens(mux))
             throw new Exception("Regular shell was treated as unanswered");
+        regular.BeginSelection(36, new ManagementLogin(36, regular.Attempt, false, "new"));
+        regular.Cancel();
+        if (!regular.Cancelling || regular.AcceptsInput || regular.Stage != "ready")
+            throw new Exception("Cancellation changed the live connection");
+        regular.FinishSelection(Parse("""{"status":"cancelled"}"""));
+        if (regular.Cancelling || !regular.AcceptsInput || regular.Attempt != 4)
+            throw new Exception("Cancellation left the terminal locked");
         var beforeSwitch = regular.PasteTarget();
         if (!regular.Snapshot(Parse("""{"host":"a","source":"saved","tmux":true,"attempt":4,"stage":"ready","destination":"remote","paneSample":3}""")) ||
             (ulong)beforeSwitch["paneSample"] != 0 || (ulong)regular.PasteTarget()["paneSample"] != 3 ||

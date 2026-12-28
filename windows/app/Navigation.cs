@@ -76,7 +76,10 @@ public sealed partial class MainWindow
             else if (!offTerminal && chooser != null && current == chooser.Source)
             {
                 e.Handled = true;
-                if (!e.KeyStatus.WasKeyDown) RequestClose(current);
+                shortcuts.Claim(27);
+                if (e.KeyStatus.WasKeyDown) return;
+                if (chooser.Editing) chooser.CancelName();
+                else RequestClose(current);
             }
         };
         Describe(Add, Strings.New(""));

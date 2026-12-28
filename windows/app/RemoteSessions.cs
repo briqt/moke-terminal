@@ -89,6 +89,7 @@ public sealed partial class MainWindow
         remoteMenu = flyout;
         SetFocus(false);
         UpdateChoices(choices);
+        if (rename != null) choices.EditName(rename);
         void Fit()
         {
             choices.Body.Width = Math.Min(332, Math.Max(1, Root.ActualWidth - 44));
@@ -101,12 +102,8 @@ public sealed partial class MainWindow
         flyout.Opened += (_, _) =>
         {
             if (browser != choices) return;
-            if (rename != null) choices.EditName(rename);
-            else
-            {
-                choices.FocusList();
-                RefreshRemotes(choices);
-            }
+            choices.FocusList();
+            if (rename == null) RefreshRemotes(choices);
         };
         flyout.Closed += (_, _) =>
         {
@@ -231,7 +228,7 @@ public sealed partial class MainWindow
                 string message = name != null ? Strings.ManageError(code) :
                     code == "stale" ? Strings.StaleSessions : Strings.HostError(code);
                 if (StillShowing(choices)) choices.Error(message);
-                else if (follow || (name != null && code == "unknown")) ShowError("ssh", message);
+                else if (follow || name != null) ShowError("ssh", message);
             }
             if (fresh && login.Attempt == 0 && (!result.Ok() || result.Field("data").Number("view") != target.Id))
             {

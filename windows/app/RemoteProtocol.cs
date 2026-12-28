@@ -214,6 +214,13 @@ internal sealed class ManagementLogin(ulong command, ulong ownerAttempt, bool cr
 
 internal sealed record RemoteClose(ulong Attempt, string Token, string Name, bool Ask, bool Unknown)
 {
+    internal JsonObject Arguments(bool requireUndo)
+    {
+        var args = new JsonObject { ["attempt"] = Attempt, ["closeToken"] = Token };
+        if (requireUndo) args["requireUndo"] = true;
+        return args;
+    }
+
     internal static RemoteClose? Read(JsonElement data, ulong attempt)
     {
         if (attempt == 0 || data.Str("closeToken").Length == 0 || data.Str("action") is not ("close" or "ask") ||

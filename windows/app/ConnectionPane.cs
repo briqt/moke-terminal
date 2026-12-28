@@ -82,6 +82,7 @@ public sealed partial class MainWindow
         if (row.Remote is not { Command: not 0, Cancelling: false } login ||
             !host.Cancel(login.Command)) return false;
         login.Cancel();
+        row.RefreshState();
         UpdateHeader();
         return true;
     }
@@ -141,7 +142,8 @@ public sealed partial class MainWindow
         ClearLogin();
         Terminal.IsTabStop = Terminal.IsHitTestVisible = login == null || login.AcceptsInput;
         if (row == null || login == null) return;
-        if (login.ActiveQuestion is { } question) ShowQuestion(row, question);
+        if (login.Cancelling) ConnectionBar.Children.Add(Bar(Strings.Cancelling, false));
+        else if (login.ActiveQuestion is { } question) ShowQuestion(row, question);
         else if (login.Management is { } operation)
         {
             ConnectionBar.Children.Add(Bar(Strings.RemoteChange(operation.Create, operation.Name), false,
@@ -176,15 +178,11 @@ public sealed partial class MainWindow
             }
             else ConnectionBar.Children.Add(Bar(message, false));
         }
-        else if (login.Stage != "ready")
+        else if (login.Stage != "ready" && login.Command != 0)
         {
-            if (login.Cancelling) ConnectionBar.Children.Add(Bar(Strings.Cancelling, false));
-            else if (login.Command != 0)
-            {
-                ulong command = login.Command;
-                ConnectionBar.Children.Add(Bar(Strings.LoginStage(login.Stage), false,
-                    (Strings.Cancel, () => { if (command == login.Command) CancelConnection(row); })));
-            }
+            ulong command = login.Command;
+            ConnectionBar.Children.Add(Bar(Strings.LoginStage(login.Stage), false,
+                (Strings.Cancel, () => { if (command == login.Command) CancelConnection(row); })));
         }
         if (ConnectionBar.Children.Count > 0 && ConnectionBar.Children[0] is Grid bar && bar.Children.Count > 1)
             paneFocus = bar.Children[1] as Button;
