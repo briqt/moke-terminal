@@ -16,6 +16,7 @@ public sealed partial class MainWindow
     private readonly Dictionary<string, RemoteGroup> remoteGroups = [];
     private readonly Dictionary<string, Footer> remoteFooters = [];
     private readonly Dictionary<string, string> openingRemote = [];
+    private readonly HashSet<(ulong View, ulong Attempt)> readingRemote = [];
     private RemoteChoices? chooser, browser;
     private Flyout? remoteMenu;
     private bool allowCreate, allowRename, checkDisconnect;
@@ -150,11 +151,17 @@ public sealed partial class MainWindow
     {
         if (!StillShowing(choices) || choices.Source.Remote!.Command != 0 ||
             choices.Source.Remote.Catalog.Busy || openingRemote.ContainsKey(choices.Source.GroupId)) return;
+        // A manual refresh can coincide with opening the same list. Join that
+        // read without blocking the user's selection or management command.
+        var key = (choices.Source.Id, choices.Attempt);
+        if (!readingRemote.Add(key)) return;
         choices.Error("");
-        host.Send("remoteRefresh", choices.Source.Id, new() { ["attempt"] = choices.Attempt }, result =>
+        if (!host.Send("remoteRefresh", choices.Source.Id, new() { ["attempt"] = choices.Attempt }, result =>
         {
-            if (!result.Ok() && StillShowing(choices)) choices.Error(Strings.HostError(result.Str("code")));
-        });
+            readingRemote.Remove(key);
+            if (!result.Ok() && StillShowing(choices) && !choices.Editing)
+                choices.Error(Strings.ManageError(result.Str("code")));
+        })) readingRemote.Remove(key);
     }
 
     private void ChooseRemote(RemoteChoices choices, RemoteCatalog catalog, RemoteItem? item, string? name = null)
