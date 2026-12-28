@@ -499,7 +499,7 @@ pub(crate) struct Snapshot {
     pub changes: Arc<Changes>,
 }
 impl Snapshot {
-    pub fn read(target: Option<PathBuf>) -> Result<Self> {
+    pub fn read(target: Option<PathBuf>, observe: impl FnOnce(Arc<Changes>)) -> Result<Self> {
         let (roots, username) = Roots::new(target)?;
         let mut scan = Scan::default();
         let mut context = SshConfigContext {
@@ -509,22 +509,104 @@ impl Snapshot {
             system: vec![],
         };
         let mut files = vec![];
-        scan.file(&roots, roots.home.join(".ssh/config"), false, 1, &mut files)?;
-        scan.file(
-            &roots,
-            roots.system.join("ssh_config"),
-            true,
-            1,
-            &mut context.system,
-        )?;
-        if !scan.changes.valid() {
+        let result = scan
+            .file(&roots, roots.home.join(".ssh/config"), false, 1, &mut files)
+            .and_then(|()| {
+                scan.file(
+                    &roots,
+                    roots.system.join("ssh_config"),
+                    true,
+                    1,
+                    &mut context.system,
+                )
+            });
+        let changes = Arc::new(scan.changes);
+        if !changes.0.is_empty() {
+            // Keep watching a denied, but otherwise identifiable, source. A
+            // replacement or a permission change may make the next read work.
+            observe(changes.clone());
+        }
+        result?;
+        if !changes.valid() {
             return Err("busy");
         }
         Ok(Self {
             roots,
             files,
             context,
-            changes: Arc::new(scan.changes),
+            changes,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use moke_ssh::{known_hosts::KnownHosts, local::Identities};
+
+    #[test]
+    fn only_files_in_the_selected_tree_can_supply_a_login() {
+        let roots = Roots {
+            home: r"C:\Test".into(),
+            system: r"C:\Test\ProgramData\ssh".into(),
+            isolated: true,
+        };
+        for name in [
+            r"\\other\config",
+            r"D:\Test\config",
+            r"C:\Test\..\other",
+            r"C:\Test\key:stream",
+            r"C:\Test\CON.txt",
+            r"C:\Test2\key",
+        ] {
+            assert_eq!(roots.authorized(Path::new(name), false), Err("unsupported"));
+        }
+    }
+
+    #[test]
+    fn credentials_have_one_purpose_and_only_checked_handles_supply_their_bytes() {
+        struct Temp(PathBuf);
+        impl Drop for Temp {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let dir = std::env::temp_dir().join(super::super::storage::new_id().unwrap());
+        fs::create_dir(&dir).unwrap();
+        let temp = Temp(dir);
+        // The storage helper creates a fresh directory with a private inherited ACL.
+        let store = super::super::storage::Storage::open_profile(&temp.0).unwrap();
+        let (roots, _) = Roots::new(Some(temp.0.join(".moke"))).unwrap();
+        let key = roots.home.join("identity");
+        let recorded = roots.home.join("recorded");
+        fs::write(&key, b"synthetic").unwrap();
+        fs::write(&recorded, b"record").unwrap();
+        let ids = Identities {
+            files: Some(vec![key.clone()]),
+            ..Default::default()
+        };
+        let mut known = KnownHosts {
+            files: vec![roots.home.join("IDENTITY.pub")],
+            alias: None,
+        };
+        assert!(matches!(
+            roots.check_credentials(&ids, &known),
+            Err("permission")
+        ));
+        known.files = vec![recorded.clone()];
+        let permit = roots.check_credentials(&ids, &known).unwrap();
+        let mut bytes = Vec::new();
+        permit
+            .open(&recorded)
+            .unwrap()
+            .read_to_end(&mut bytes)
+            .unwrap();
+        assert_eq!(bytes, b"record");
+        assert_eq!(
+            permit.open(&roots.home.join("other")).unwrap_err().kind(),
+            io::ErrorKind::PermissionDenied
+        );
+        drop(permit);
+        drop(store);
     }
 }

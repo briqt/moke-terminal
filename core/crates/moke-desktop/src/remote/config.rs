@@ -49,7 +49,7 @@ impl ConfigLogin {
         if !self.valid() {
             return Err("conflict");
         }
-        let (snapshot, directory) = scan(self.profile.clone(), vec![]).await?;
+        let (snapshot, directory) = scan(self.profile.clone(), vec![], None).await?;
         verify_paths(
             snapshot.roots,
             self.identities.clone(),
@@ -102,12 +102,17 @@ async fn verify_paths(
 async fn scan(
     profile: Option<PathBuf>,
     mut saved: Vec<Stored<RestoreHost>>,
+    observe: Option<tokio::sync::oneshot::Sender<Arc<Changes>>>,
 ) -> Result<(Snapshot, SshConfigDirectory)> {
     static CAP: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
     let slot = CAP.try_acquire().map_err(|_| "busy")?;
     let job = tokio::task::spawn_blocking(move || {
         let _slot = slot;
-        let snapshot = Snapshot::read(profile)?;
+        let snapshot = Snapshot::read(profile, |changes| {
+            if let Some(tx) = observe {
+                let _ = tx.send(changes);
+            }
+        })?;
         // A record this client cannot use cannot stand in for a configuration card.
         saved.retain(|h| supported(&h.record));
         let directory = ssh_config_directory(
@@ -144,7 +149,8 @@ impl Source {
         let mut listing = self.listing.lock().await;
         // An editor may replace a file in two steps. Keep the previous display
         // while repeating the entire read once, never an authorization.
-        let mut read = scan(self.profile.clone(), saved.clone()).await;
+        let (tx, mut observed) = tokio::sync::oneshot::channel();
+        let mut read = scan(self.profile.clone(), saved.clone(), Some(tx)).await;
         let retry = match &read {
             Err("busy" | "read") => true,
             Ok((snapshot, _)) => {
@@ -154,8 +160,23 @@ impl Source {
         };
         if retry {
             tokio::time::sleep(Duration::from_secs(1)).await;
-            read = scan(self.profile.clone(), saved).await;
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            observed = rx;
+            read = scan(self.profile.clone(), saved, Some(tx)).await;
         }
+        if let Some(old) = listing.watcher.take() {
+            old.abort()
+        }
+        let sender = catalog.changes.clone();
+        let changes = observed.try_recv().ok();
+        listing.watcher = Some(tokio::spawn(async move {
+            let Some(changes) = changes else { return };
+            while changes.valid() {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            sender.send_modify(|n| *n = n.wrapping_add(1));
+        }));
         let (snapshot, directory) = read?;
         listing.files = snapshot.files.len() + snapshot.context.system.len();
         let mut groups = Groups::new();
@@ -213,18 +234,6 @@ impl Source {
             d.configured = groups;
             true
         });
-        if let Some(old) = listing.watcher.take() {
-            old.abort()
-        }
-        let sender = catalog.changes.clone();
-        let changes = snapshot.changes;
-        listing.watcher = Some(tokio::spawn(async move {
-            while changes.valid() {
-                tokio::time::sleep(Duration::from_millis(100)).await;
-            }
-            tokio::time::sleep(Duration::from_millis(300)).await;
-            sender.send_modify(|n| *n = n.wrapping_add(1));
-        }));
         Ok(())
     }
 
@@ -238,26 +247,24 @@ impl Source {
         if saved.iter().any(|h| h.record.id == id) {
             return Err("conflict");
         }
-        let (snapshot, directory) = scan(self.profile.clone(), saved).await?;
+        let (snapshot, directory) = scan(self.profile.clone(), saved, None).await?;
         let revision = directory.revision;
         let rows = directory
             .groups
-            .into_iter()
-            .flat_map(|(_, rows)| rows)
-            .chain(directory.code_hosts);
-        let mut matched = rows.filter(|row| identity(row) == id);
-        let row = matched.next().ok_or("conflict")?;
+            .iter()
+            .flat_map(|(group, rows)| rows.iter().map(move |row| (row, group, false)))
+            .chain(
+                directory
+                    .code_hosts
+                    .iter()
+                    .map(|row| (row, &SshConfigSource::Main, true)),
+            );
+        let mut matched = rows.filter(|(row, _, _)| identity(row) == id);
+        let (row, group, hidden) = matched.next().ok_or("conflict")?;
         if matched.next().is_some() {
             return Err("conflict");
         }
-        let card = describe(
-            &snapshot,
-            &revision,
-            &row,
-            &SshConfigSource::Main,
-            false,
-            &mut Groups::new(),
-        )?;
+        let card = describe(&snapshot, &revision, row, group, hidden, &mut Groups::new())?;
         if reference["revision"] != card["revision"] {
             return Err("conflict");
         }
@@ -288,7 +295,7 @@ impl Source {
                 revision,
                 changes: snapshot.changes,
                 credentials,
-                peer: row.target,
+                peer: row.target.clone(),
                 identities: options.identities,
                 known_hosts: options.hosts,
                 strict: options.strict,
@@ -477,5 +484,60 @@ impl Settings {
             strict,
             remember,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_card_names_the_source_but_carries_no_login_options() {
+        let home = PathBuf::from(r"C:\Isolated");
+        let roots = Roots {
+            home: home.clone(),
+            system: home.join("ProgramData/ssh"),
+            isolated: true,
+        };
+        let files=vec![SshConfigFile{name:r"C:\Isolated\.ssh\config".into(), content:
+            b"Host build alias\n HostName box\n IdentityFile ~/.ssh/private-one\n IdentityFile ~/.ssh/private-two\n StrictHostKeyChecking yes\nHost other\n ProxyCommand arbitrary\n".to_vec()}];
+        let snapshot = Snapshot {
+            roots,
+            files,
+            context: SshConfigContext {
+                home: r"C:\Isolated".into(),
+                username: "test".into(),
+                ..Default::default()
+            },
+            changes: Default::default(),
+        };
+        let dir = ssh_config_directory(
+            &snapshot.files,
+            &snapshot.context,
+            r"C:\Isolated\ProgramData\ssh",
+            &[],
+        )
+        .unwrap();
+        let (group, rows) = &dir.groups[0];
+        let mut groups = Groups::new();
+        let describe = |i: usize, groups: &mut Groups| {
+            describe(&snapshot, &dir.revision, &rows[i], group, false, groups).unwrap()
+        };
+        let card = describe(0, &mut groups);
+        assert_eq!(card["mode"], "native");
+        assert_eq!(card["aliases"], json!(["alias"]));
+        assert_eq!(card["file"], "~/.ssh/config");
+        assert!(!card.to_string().contains("private-one"));
+        let local = describe(1, &mut groups);
+        assert_eq!(local["mode"], "local");
+        assert!(!local.to_string().contains("arbitrary"));
+        let settings = Settings::new(&snapshot.roots, &rows[0].target).unwrap();
+        assert_eq!(settings.strict, "yes");
+        assert!(matches!(settings.identities.agent, Agent::Disabled));
+        assert_eq!(
+            settings.identities.files.unwrap(),
+            [home.join(".ssh/private-one"), home.join(".ssh/private-two")]
+        );
+        assert!(settings.hosts.files.iter().all(|p| p.starts_with(&home)));
     }
 }
