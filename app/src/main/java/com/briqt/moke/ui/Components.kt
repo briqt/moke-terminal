@@ -1,5 +1,6 @@
 package com.briqt.moke.ui
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -48,11 +49,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -83,6 +87,7 @@ import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.util.lerp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
@@ -461,6 +466,31 @@ internal fun MenuChoice(chosen: Boolean, onClick: () -> Unit, idle: ImageVector?
     )
 }
 
+/** Only the fill follows the animation. Labels and selection semantics change immediately. */
+@Composable
+internal fun Modifier.choiceGround(selected: Boolean, picked: Color, idle: Color = Color.Transparent): Modifier {
+    // With animations off, even the first frame with the new label must have its final fill.
+    if (rememberCoroutineScope().coroutineContext[MotionDurationScale]?.scaleFactor == 0f) {
+        return background(if (selected) picked else idle)
+    }
+    val progress by animateFloatAsState(
+        targetValue = if (selected) 1f else 0f,
+        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "Choice fill",
+    )
+    return drawBehind {
+        val fraction = progress
+        // Raised choices use two opacities of the same tint. On a dark page the field is
+        // translucent white, so mixing its RGB with the opaque selection would flash bright.
+        if (picked.alpha < 1f) {
+            drawRect(picked.copy(alpha = lerp(idle.alpha, picked.alpha, fraction)))
+        } else {
+            if (idle.alpha > 0f && fraction < 1f) drawRect(idle)
+            if (fraction > 0f) drawRect(picked, alpha = fraction)
+        }
+    }
+}
+
 /** 表单内 2～4 项单选：每段一块底，选中的浮起一档，不描边、不打勾。 */
 @Composable
 fun MokeSegmentedChoices(
@@ -478,10 +508,14 @@ fun MokeSegmentedChoices(
             val chosen = selectedIndex == index
             val start = if (index == 0) 10.dp else 4.dp
             val end = if (index == options.lastIndex) 10.dp else 4.dp
+            // Replacing the options (e.g. tap vs swipe actions) starts with the new selection.
+            val ground = key(options, index) {
+                Modifier.choiceGround(chosen, MaterialTheme.pickedGround, MaterialTheme.fieldGround)
+            }
             Box(
                 Modifier.weight(1f).fillMaxHeight()
                     .clip(RoundedCornerShape(start, end, end, start))
-                    .background(if (chosen) MaterialTheme.pickedGround else MaterialTheme.fieldGround)
+                    .then(ground)
                     .selectable(chosen, enabled, androidx.compose.ui.semantics.Role.RadioButton) { onSelect(index) }
                     .heightIn(min = 40.dp).padding(horizontal = 6.dp, vertical = 4.dp),
                 contentAlignment = Alignment.Center,
