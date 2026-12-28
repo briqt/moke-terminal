@@ -254,7 +254,16 @@ impl Hub {
         let now = Instant::now();
         let mut answered = vec![];
         for v in &mut self.views {
-            if v.cancelled() {
+            if v.cancelled() && v.created_opening {
+                // Creation has already succeeded. Cancelling the separate
+                // terminal login keeps that exact object for a later restart.
+                v.phase = "failed";
+                v.stage = "disconnected";
+                v.reason = "cancelled";
+                v.status.changed = true;
+                v.finish_open(Err("cancelled"));
+                v.close(kernel).await;
+            } else if v.cancelled() {
                 let (id, _) = v.opening.take().unwrap();
                 v.close(kernel).await;
                 if !v.restore_previous() {
@@ -719,9 +728,10 @@ impl Hub {
                     return Ok(Some(json!({"undo":false})));
                 }
                 let old = &self.views[i];
-                // A normal close only disconnects locally. Once a close
-                // check has frozen a target it must be answered explicitly.
-                if old.close_proof.is_some() && job.args.get("closeToken").is_none() {
+                let checked = crate::preferences::test_home().is_some()
+                    && old.opening.is_none()
+                    && old.link.as_ref().is_some_and(|l| l.enabled && !l.pending());
+                if (checked || old.close_proof.is_some()) && job.args.get("closeToken").is_none() {
                     return Err("stale");
                 }
                 if let Some(value) = job.args.get("closeToken") {

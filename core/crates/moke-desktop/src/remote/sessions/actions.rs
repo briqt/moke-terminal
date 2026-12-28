@@ -29,6 +29,12 @@ impl Request {
     pub fn cancelled(&self) -> bool {
         self.cancel.load(Ordering::Acquire)
     }
+    pub fn refreshing(&self) -> bool {
+        matches!(self.operation, Operation::Refresh)
+    }
+    pub fn creating(&self) -> bool {
+        matches!(self.operation, Operation::Create(_))
+    }
     pub fn writing(&self) -> bool {
         self.writing.lock().unwrap().is_some()
     }
@@ -70,7 +76,9 @@ impl Sessions {
                 return Err("closed");
             }
             if data.requests.values().any(|old| {
-                old.source.scope == scope
+                // A read has no authority over the next user action. The kernel
+                // queues it and validates the frozen selection before acting.
+                (old.source.scope == scope && (!old.refreshing() || request.refreshing()))
                     || (old.source.host.target.host.id == request.source.host.target.host.id
                         && old.operation.conflicts(&request.operation))
             }) {
@@ -98,7 +106,21 @@ impl Sessions {
     pub async fn answer(&self, request: &Request) -> Result<Answer> {
         let result = self.port.tmux_result(request.id).await.ok().flatten();
         let _ = self.port.tmux_retire(request.id, false).await;
-        self.data.lock().unwrap().requests.remove(&request.id);
+        let problem = request.source.state().and_then(|s| s.problem);
+        {
+            let mut data = self.data.lock().unwrap();
+            data.requests.remove(&request.id);
+            // Both a creation receipt and an unsuccessful write invalidate
+            // the previous snapshot. Only schedule a read after the waiter
+            // and the independent writer have both left the ledger.
+            if request.writing() && !data.writes.contains_key(&request.id) && !data.closing {
+                request
+                    .source
+                    .refresh_after_write
+                    .store(true, Ordering::Release);
+                self.changed.send_modify(|v| *v = v.wrapping_add(1));
+            }
+        }
         let staged = request.staged.lock().unwrap().take();
         let valid = !request.cancelled()
             && self.get(&request.source.scope).is_some()
@@ -143,7 +165,7 @@ impl Sessions {
                 }
                 Ok(Answer::Reuse(link))
             }
-            _ => Err(match request.source.state().and_then(|s| s.problem) {
+            _ => Err(match problem {
                 Some(TmuxProblem::NameExists) => "exists",
                 Some(TmuxProblem::ResultUnknown) => "unknown",
                 Some(TmuxProblem::ActionFailed) => "write",

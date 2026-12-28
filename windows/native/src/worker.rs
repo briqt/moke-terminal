@@ -135,6 +135,7 @@ struct View {
     mouse: u32,
     removed: bool,
     opening: Option<(u64, Arc<AtomicBool>)>,
+    created_opening: bool,
     previous: Option<Box<Previous>>,
     transfer: Option<transfer::Transfer>,
     revoked: Arc<AtomicBool>,
@@ -212,6 +213,7 @@ impl View {
             mouse: 0,
             removed: false,
             opening: None,
+            created_opening: false,
             previous: None,
             transfer: None,
             revoked: Default::default(),
@@ -336,6 +338,7 @@ impl View {
     }
     fn finish_open(&mut self, result: Result<()>) {
         if let Some((id, _)) = self.opening.take() {
+            self.created_opening = false;
             self.previous = None;
             if self.link.as_ref().is_some_and(|l| l.enabled) {
                 self.shared

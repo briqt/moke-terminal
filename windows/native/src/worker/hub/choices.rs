@@ -101,7 +101,11 @@ impl Hub {
             return Err("stale");
         }
         if self.choices.values().any(|c| {
-            c.source == source || c.landing == view || c.source == view || c.landing == source
+            (!c.request.refreshing() || job.op == Op::RemoteRefresh)
+                && (c.source == source
+                    || c.landing == view
+                    || c.source == view
+                    || c.landing == source)
         }) {
             return Err("busy");
         }
@@ -357,6 +361,7 @@ impl Hub {
                     {
                         v.answered = Some((choice.source, choice.request.source().clone()));
                     }
+                    v.created_opening = choice.request.creating();
                     v.opening = Some((id, choice.flag));
                     self.begin_ssh(kernel, i, link.host.clone(), link).await;
                     return;

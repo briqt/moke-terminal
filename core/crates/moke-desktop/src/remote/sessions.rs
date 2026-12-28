@@ -422,7 +422,7 @@ impl Sessions {
                 }
                 TmuxResource::Finished { root } => {
                     if let Some((request, _)) = data.writes.remove(&root)
-                        && request.cancelled()
+                        && !data.requests.contains_key(&root)
                         && !data.closing
                     {
                         request
