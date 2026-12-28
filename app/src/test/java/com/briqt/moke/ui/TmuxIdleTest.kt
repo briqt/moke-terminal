@@ -14,9 +14,6 @@ import com.briqt.moke.core.uniffi.NoHandle
 import com.briqt.moke.core.uniffi.Stage
 import com.briqt.moke.core.uniffi.TerminalHandle
 import com.briqt.moke.core.uniffi.TerminalProjection
-import com.briqt.moke.core.uniffi.TmuxAnswer
-import com.briqt.moke.core.uniffi.TmuxClaim
-import com.briqt.moke.core.uniffi.TmuxEffect
 import com.briqt.moke.core.uniffi.TmuxInput
 import com.briqt.moke.core.uniffi.TmuxReady
 import com.briqt.moke.core.uniffi.TmuxTask
@@ -40,6 +37,7 @@ import com.briqt.moke.terminal.core
 import com.briqt.moke.terminal.selectionFor
 import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.coroutines.Continuation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -61,6 +59,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
+import org.robolectric.annotation.RealObject
 
 /** Notes which observations the page offers as the start of a pane's output. */
 @Implements(TerminalController::class, isInAndroidSdk = false)
@@ -74,13 +73,10 @@ internal class NotedDirectories {
 @Implements(KernelTmuxBackend::class, isInAndroidSdk = false)
 internal class SaidByServer {
     companion object { @Volatile var says: (String) -> String = { attachedFrame(it) } }
+    @RealObject private lateinit var real: KernelTmuxBackend
     @Implementation
-    suspend fun execute(kernel: Kernel, task: TmuxTask) {
-        val claimed = kernel.tmuxClaim(task.id, null) as? TmuxClaim.Claimed
-        val look = task.effect as? TmuxEffect.Observe
-        val answer = if (claimed != null && look != null) TmuxAnswer.Output(says(look.plan.requestId)) else TmuxAnswer.Failed
-        kernel.tmuxAnswer(task.id, claimed?.execution, answer)
-    }
+    fun execute(kernel: Kernel?, task: TmuxTask?, next: Continuation<Unit>): Any? =
+        observeSession(real, kernel, task, next) { says(it.plan.requestId) }
 }
 
 /**

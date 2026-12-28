@@ -61,6 +61,24 @@ import org.robolectric.annotation.RealObject
 import org.robolectric.shadow.api.Shadow
 import org.robolectric.util.ReflectionHelpers.ClassParameter
 
+/** Let the real backend handle route checks and reuse. Only reads of the server are simulated.
+ * A resumed call comes back through the shadow with just its continuation. */
+internal fun observeSession(
+    real: KernelTmuxBackend, kernel: Kernel?, task: TmuxTask?, next: Continuation<Unit>,
+    gate: CompletableDeferred<Unit>? = null, response: (TmuxEffect.Observe) -> String?,
+): Any? {
+    val look = task?.effect as? TmuxEffect.Observe
+    if (kernel == null || look == null) return Shadow.directlyOn<Any?, KernelTmuxBackend>(real, KernelTmuxBackend::class.java, "execute",
+        ClassParameter.from(Kernel::class.java, kernel), ClassParameter.from(TmuxTask::class.java, task), ClassParameter.from(Continuation::class.java, next))
+    val answering: suspend () -> Unit = {
+        gate?.await()
+        val claimed = kernel.tmuxClaim(task.id, null) as? TmuxClaim.Claimed
+        val output = claimed?.let { response(look) }
+        kernel.tmuxAnswer(task.id, claimed?.execution, if (output == null) TmuxAnswer.Failed else TmuxAnswer.Output(output))
+    }
+    return answering.startCoroutineUninterceptedOrReturn(next)
+}
+
 /**
  * A server with some sessions. Which of them a connection is in is up to the test. The kernel opens a connection only to
  * a server that another one has proven to be at, which none is here, so that this is made up as well. All else is real.
@@ -110,19 +128,11 @@ internal class ServerWithSessions {
         return telling.startCoroutineUninterceptedOrReturn(next)
     }
 
-    /** As it is compiled: when the real one goes on after a pause, it comes in here again without its arguments. */
     @Implementation
-    fun execute(kernel: Kernel?, task: TmuxTask?, next: Continuation<Unit>): Any? {
-        val look = task?.effect as? TmuxEffect.Observe
-        if (kernel == null || look == null) return Shadow.directlyOn<Any?, KernelTmuxBackend>(real, KernelTmuxBackend::class.java, "execute",
-            ClassParameter.from(Kernel::class.java, kernel), ClassParameter.from(TmuxTask::class.java, task), ClassParameter.from(Continuation::class.java, next))
-        val answering: suspend () -> Unit = {
-            looking?.await()
-            val claimed = kernel.tmuxClaim(task.id, null) as? TmuxClaim.Claimed
-            kernel.tmuxAnswer(task.id, claimed?.execution, if (claimed == null || failReads) TmuxAnswer.Failed else TmuxAnswer.Output(answer(look.plan.requestId, look.step.scope.connectionId)))
+    fun execute(kernel: Kernel?, task: TmuxTask?, next: Continuation<Unit>): Any? =
+        observeSession(real, kernel, task, next, looking) { look ->
+            if (failReads) null else answer(look.plan.requestId, look.step.scope.connectionId)
         }
-        return answering.startCoroutineUninterceptedOrReturn(next)
-    }
 }
 
 /** The ways to what goes on at a host, and what each of them does. The terminals themselves never start. */
