@@ -18,6 +18,7 @@ impl Hub {
     pub(super) fn request(&mut self, kernel: &Kernel, mut job: Job) -> Result<Option<Value>> {
         let catalog = kernel.catalog.clone();
         match job.op {
+            Op::SaveHost if job.args["tmux"] == true => return Err("unsupported"),
             Op::Hosts | Op::SaveHost | Op::DeleteHost => {
                 let shared = self.shared.clone();
                 tokio::spawn(async move {
@@ -85,8 +86,13 @@ impl Hub {
         if *id != start.id || flag.load(Ordering::Acquire) {
             return;
         }
-        let host = match start.result {
-            Ok(host) => host,
+        let resolved = match start.result {
+            Ok(host) if host.card["tmux"] == true => Err("unsupported"),
+            Ok(host) => kernel.sessions.first(host.clone()).await.map(|l| (host, l)),
+            Err(e) => Err(e),
+        };
+        let (host, link) = match resolved {
+            Ok(pair) => pair,
             Err(code) => {
                 if v.restore_previous() {
                     v.phase = "failed";
@@ -116,6 +122,7 @@ impl Hub {
             v.item["name"] = v.item["address"].clone()
         }
         v.login = Some(login.clone());
+        v.link = Some(link.clone());
         v.stage = "connecting";
         v.phase = "starting";
         v.reason = "";
@@ -141,13 +148,14 @@ impl Hub {
         };
         self.publish();
         let v = &mut self.views[i];
-        match Shell::connect(kernel, login, size).await {
+        match Shell::connect(kernel, login, &link, size).await {
             Ok(mut shell) => {
                 let _ = shell.visibility(v.shows_terminal()).await;
                 v.updates = Some(Box::pin(session::next(Some(&shell))));
                 v.shell = Some(shell);
             }
             Err(e) => {
+                kernel.sessions.rejected(&link).await;
                 v.phase = "failed";
                 v.stage = "disconnected";
                 v.reason = if e == "conflict" { e } else { "connect" };

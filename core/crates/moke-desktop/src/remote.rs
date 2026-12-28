@@ -22,6 +22,7 @@ use tokio::sync::{Mutex, MutexGuard, watch};
 
 mod config;
 mod login;
+pub mod sessions;
 pub use config::ConfigLogin;
 pub use login::{Login, Prompt};
 
@@ -30,6 +31,7 @@ pub type Result<T> = std::result::Result<T, &'static str>;
 #[derive(Clone, Default, PartialEq)]
 pub struct Directory {
     saved: Groups,
+    revisions: std::collections::HashMap<String, Value>,
     configured: Groups,
 }
 type Groups = std::collections::HashMap<String, (String, moke_domain::RouteHost)>;
@@ -41,6 +43,8 @@ impl Directory {
         } else {
             &h.label
         };
+        self.revisions
+            .insert(h.id.clone(), card(h)["revision"].take());
         self.saved
             .insert(h.id.clone(), (label.clone(), route_host(h)));
     }
@@ -76,6 +80,7 @@ pub struct Host {
     pub target: EffectiveTarget,
     pub lineage: u64,
     pub config: Option<Arc<ConfigLogin>>,
+    pub remembered: Option<String>,
 }
 
 fn invalid_id() -> std::result::Result<String, Error> {
@@ -90,7 +95,6 @@ fn supported(h: &RestoreHost) -> bool {
     h.host_protocol == RestoreHostProtocol::Ssh
         && h.auth_type == RestoreAuthType::Password
         && !h.use_mosh
-        && h.persistence == RestoreSessionPersistence::None
         && [
             &h.network_id,
             &h.jump_host_id,
@@ -112,6 +116,7 @@ fn card(h: &RestoreHost) -> Value {
     // Neither secrets nor a digest derived from them belong in a card.
     let mut fields = json!({"source":"saved","id":h.id,"name":h.label,"group":h.group,
         "user":h.username,"address":h.host,"port":h.port,
+        "tmux":h.persistence == RestoreSessionPersistence::Tmux,
         "auth":if supported(h) {"password"}else{"unsupported"}});
     fields["revision"] = format!("{:x}", Sha256::digest(fields.to_string())).into();
     fields["last"] = h.last_connected_at.into();
@@ -169,14 +174,20 @@ fn draft(args: &Value, id: String) -> Result<Stored<RestoreHost>> {
                 | "user"
                 | "group"
                 | "auth"
+                | "tmux"
         )
     }) || args.get("auth").is_some_and(|v| v != "password")
     {
         return Err("unsupported");
     }
+    let tmux = args
+        .get("tmux")
+        .map_or(Some(false), Value::as_bool)
+        .ok_or("invalid")?;
     Stored::decode(
         json!({"id":id,"label":text("name"),"group":text("group"),"host":text("address"),
-        "username":text("user"),"port":port}),
+        "username":text("user"),"port":port,
+        "persistence":if tmux { "TMUX" } else { "NONE" }}),
         storage_id,
         invalid_id,
     )
@@ -258,10 +269,11 @@ impl Catalog {
             directory.remember(&row.record)
         }
         self.directory.send_if_modified(|known| {
-            if known.saved == directory.saved {
+            if known.saved == directory.saved && known.revisions == directory.revisions {
                 return false;
             }
             known.saved = directory.saved;
+            known.revisions = directory.revisions;
             true
         });
         Ok((records, lineage))
@@ -351,6 +363,11 @@ impl Catalog {
         Ok(Host {
             card: card(&h),
             config: None,
+            remembered: (h.persistence == RestoreSessionPersistence::Tmux
+                && !h.tmux_session_name.is_empty()
+                && h.tmux_target_stamp
+                    == moke_domain::tmux_target_stamp(&route_host(&h), None, None))
+            .then(|| h.tmux_session_name.clone()),
             target: EffectiveTarget {
                 host: route_host(&h),
                 jump: None,
@@ -363,6 +380,11 @@ impl Catalog {
         let mut next = self.writes.lock().await;
         let (id, base) = if args.get("id").is_some() {
             let existing = selected(self.hosts(&next).await?.0, args)?;
+            if existing.record.persistence == RestoreSessionPersistence::Tmux
+                && args.get("tmux").is_none()
+            {
+                return Err("unsupported");
+            }
             (existing.record.id.clone(), Some(encoded(&existing)))
         } else {
             if args.get("revision").is_some() || args.get("source").is_some_and(|v| v != "saved") {
@@ -396,6 +418,7 @@ impl Catalog {
         .await?;
         self.directory.send_modify(|d| {
             d.saved.remove(&row.record.id);
+            d.revisions.remove(&row.record.id);
         });
         Ok(())
     }
@@ -424,6 +447,22 @@ impl Catalog {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn persistence_is_part_of_the_card_revision_but_memory_is_private() {
+        let mut fields = json!({"name":"box","user":"user","address":"node"});
+        let plain = draft(&fields, "id".into()).unwrap();
+        fields["tmux"] = true.into();
+        let mut enabled = draft(&fields, "id".into()).unwrap();
+        let host = card(&enabled.record);
+        assert_eq!(host["tmux"], true);
+        assert!(matches!(selected(vec![plain], &host), Err("conflict")));
+        enabled.record.tmux_session_name = "private".into();
+        enabled.record.tmux_target_stamp = "target".into();
+        assert_eq!(card(&enabled.record), host);
+        fields["tmux"] = "yes".into();
+        assert!(matches!(draft(&fields, "id".into()), Err("invalid")));
+    }
+
     #[test]
     fn a_card_cannot_be_reused_after_an_edit() {
         let fields = json!({"name":"a","user":"person","address":"first"});

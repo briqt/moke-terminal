@@ -102,6 +102,9 @@ impl Hub {
             v.close(kernel).await;
         }
         self.views.clear();
+        if !kernel.sessions.finish().await {
+            self.shared.events.notify(0, "error", json!("closed"));
+        }
         let _ = tokio::time::timeout(Duration::from_secs(2), kernel.catalog.finish()).await;
     }
     fn index(&self, id: u64) -> Option<usize> {
@@ -117,6 +120,10 @@ impl Hub {
         self.views.len() - 1
     }
     pub async fn run(&mut self, kernel: &Kernel, mut rx: mpsc::UnboundedReceiver<Message>) {
+        if kernel.port.tmux_start().await.is_err() {
+            return;
+        }
+        let mut remote = kernel.sessions.changes();
         let mut changes = kernel.catalog.config_changes();
         let mut directory = kernel.catalog.directory();
         self.directory = directory.borrow_and_update().clone();
@@ -134,7 +141,11 @@ impl Hub {
                     let generation=*changes.borrow_and_update();
                     self.shared.events.notify(0,"configChanged",json!(generation));
                 }
-                Ok(())=directory.changed()=>self.directory=directory.borrow_and_update().clone(),
+                Ok(())=remote.changed()=>{},
+                Ok(())=directory.changed()=>{
+                    self.directory=directory.borrow_and_update().clone();
+                    kernel.sessions.directory_changed(&self.directory).await;
+                },
                 Some(start)=self.started.recv()=>self.start_ssh(kernel,start).await,
                 Some(answer)=self.answers.recv()=>self.answer(kernel,answer).await,
                 message=rx.recv()=>{
@@ -247,6 +258,17 @@ impl Hub {
         }
         self.views.retain(|v| !v.removed);
         if changed {
+            let ids = self
+                .views
+                .iter()
+                .flat_map(|v| {
+                    v.link
+                        .iter()
+                        .chain(v.previous.iter().filter_map(|p| p.link.as_ref()))
+                })
+                .map(|l| l.scope.connection_id.clone())
+                .collect();
+            kernel.sessions.order(ids).await;
             self.publish();
         }
     }

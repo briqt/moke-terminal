@@ -265,6 +265,7 @@ impl Source {
             return Err("conflict");
         }
         Ok(Host {
+            remembered: None,
             card,
             target,
             lineage,

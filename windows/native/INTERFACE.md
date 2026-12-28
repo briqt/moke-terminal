@@ -247,3 +247,43 @@ A mismatch returns `conflict`. Offer to refresh the list, never retry under
 an updated identity. The session event carries `source:"config"` and
 `route`. No edit, delete or last-connection write applies to these cards.
 Terminal questions still belong to their original attempt and question.
+
+## Remote sessions
+
+When `info.data.tmux == 1`, saved direct SSH hosts support a boolean
+`tmux` in their cards and in `saveHost`. New hosts default to false. Return
+the setting on edit. Configuration sources remain read-only. An open
+that finds a pending pane returns its existing `data.view`.
+
+An enabled session adds `tmux:true`, `destination` (pending, shell or
+remote), `remoteName` and `remoteList`. After login a pending pane reaches
+phase ready, stage selecting. Keep its terminal input disabled until
+stage ready. Server questions in stage asking retain their normal priority.
+Escape in the picker closes only the local pane.
+
+```json
+{"state":"known","generation":7,"busy":false,"shell":true,"ended":false,"items":[{"token":"…","name":"build","doing":"","windows":1,"elsewhere":0,"here":false,"front":false,"selected":false,"landing":4}]}
+```
+
+The list state is known, checking, connecting, offline, notInstalled or
+unreadable. Only known has a count. A section's optional `remote` contains
+the source view, attempt, generation, state and count. Use the matching
+session list. A token tracks an object through a rename. Always submit it
+together with the current source, attempt and generation. Generation can
+be zero before a list arrives. Never infer identity from a row number or
+name. Keep the selection on a refresh only if its token still exists.
+
+```json
+{"op":"remoteRefresh","view":4,"attempt":5}
+{"op":"remoteShell","view":4,"attempt":5,"generation":7}
+{"op":"remoteSelect","view":4,"sourceView":4,"attempt":5,"generation":7,"token":"…"}
+```
+
+Allow shell only when shell is true and busy is false. For selection, use
+the suggested landing view or allocate a new increasing view if landing
+is zero. The attempt and generation refer to sourceView. An open may
+require a new login in the landing pane. Use the returned data.view to
+locate the confirmed session. A reused session keeps its existing login.
+The result precedes exit of a redundant picker. Do not steal focus after
+a switch. A stale selection requires another explicit choice. Restart
+retains the original destination and never creates a replacement session.

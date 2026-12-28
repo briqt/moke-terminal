@@ -84,6 +84,7 @@ impl Mark {
 // always use the current surface, size, focus and undo deadline.
 struct Previous {
     login: Option<Arc<moke_desktop::remote::Login>>,
+    link: Option<Arc<moke_desktop::remote::sessions::Link>>,
     stage: &'static str,
     frame: Option<Arc<Frame>>,
     phase: &'static str,
@@ -110,6 +111,7 @@ struct View {
     dirty: bool,
     shell: Option<Shell>,
     login: Option<Arc<moke_desktop::remote::Login>>,
+    link: Option<Arc<moke_desktop::remote::sessions::Link>>,
     stage: &'static str,
     updates: Option<std::pin::Pin<Box<dyn Future<Output = Result<Snapshot>>>>>,
     expires: Option<tokio::time::Instant>,
@@ -164,6 +166,7 @@ impl View {
             dirty: false,
             shell: None,
             login: None,
+            link: None,
             stage: "",
             updates: None,
             expires: None,
@@ -208,6 +211,7 @@ impl View {
     fn save_previous(&mut self) {
         self.previous = Some(Box::new(Previous {
             login: self.login.clone(),
+            link: self.link.clone(),
             stage: self.stage,
             frame: self.frame.clone(),
             phase: self.phase,
@@ -227,6 +231,7 @@ impl View {
             return false;
         };
         self.login = old.login;
+        self.link = old.link;
         self.stage = old.stage;
         self.frame = old.frame;
         self.phase = old.phase;
