@@ -29,6 +29,7 @@ internal sealed class Host
     private ulong detachView;
     private int writes;
     internal nint Handle => handle;
+    internal bool Destroyed { get; private set; }
     internal ClosePhase Phase { get; set; }
     internal bool Closing => Phase >= ClosePhase.Preparing;
     internal Func<bool, ulong>? PrepareShutdown { get; set; }
@@ -278,6 +279,7 @@ internal sealed class Host
         }
         finally
         {
+            Destroyed = released;
             Unregister(released);
             Stopped?.Invoke();
         }

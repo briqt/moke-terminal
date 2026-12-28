@@ -62,8 +62,9 @@ pub fn refresh_period() -> Duration {
 }
 
 pub async fn render(shared: Arc<Shared>, mut frames: tokio::sync::watch::Receiver<Option<Scene>>) {
-    let mut gpu: Option<Device> = None;
+    // Drop the opaque device before the screen thread's COM apartment.
     let mut canvas = material::Renderer::default();
+    let mut gpu: Option<Device> = None;
     let mut warned = false;
     'frame: while frames.changed().await.is_ok() {
         let Some(mut next) = frames.borrow_and_update().clone() else {

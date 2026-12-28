@@ -39,7 +39,7 @@ internal static unsafe partial class WindowBounds
             RemoveWindowSubclass(window, Callback, id);
             callback.Free();
         }
-        else if (message is 0x15 or 0x1a or 0x31a or 0x2e0)
+        else if (message is 0x15 or 0x1a or 0x7e or 0x31a or 0x2e0)
         {
             try { ((Action)callback.Target!)(); }
             catch (Exception e) { Native.OutputDebugString($"Window change {e.HResult}"); }

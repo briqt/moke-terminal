@@ -531,6 +531,9 @@ unsafe fn resize(
     unsafe {
         enter(h, |h| {
             timing::mark("resize");
+            if h.shared.events.closing.load(Ordering::Acquire) {
+                return CLOSED;
+            }
             let Some(&s) = size.as_ref() else {
                 return INVALID;
             };
@@ -562,6 +565,9 @@ unsafe fn resize(
                 None
             };
             let changed = previous.as_ref().map(|(_, d)| d.as_ref()) != drawing.as_deref();
+            if !s.visible() && h.size.visible() {
+                h.revoked.store(true, Ordering::Release);
+            }
             if changed {
                 if drawing.is_some()
                     && previous.is_none()
@@ -579,7 +585,6 @@ unsafe fn resize(
                 // Even if a rapid restore coalesces away the empty frame,
                 // an old chain must not satisfy this new binding.
                 h.generation += 1;
-                h.revoked.store(true, Ordering::Release);
                 let _ = graphics::bind(panel, None);
             }
             if !changed && s == h.size && s.light != 2 {
@@ -602,7 +607,12 @@ unsafe fn resize(
             }
             h.size = s;
             h.layout();
-            h.post(Message::Size(s, h.generation))
+            let status = h.post(Message::Size(s, h.generation));
+            if status != OK && changed {
+                // No scene can adopt a generation that was never posted.
+                h.shared.set_drawing(None);
+            }
+            status
         })
     }
 }

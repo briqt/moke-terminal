@@ -158,7 +158,7 @@
                         <Border Background="Transparent" CornerRadius="8,0,0,0"
                                 BorderThickness="1,1,0,0" BorderBrush="{ThemeResource Edge}">
                             <Grid>
-                                <Border x:Name="TerminalPaper" Background="{ThemeResource Paper}"/>
+                                <Border x:Name="TerminalPaper" Background="{ThemeResource Paper}" CornerRadius="8,0,0,0"/>
                                 <SwapChainPanel x:Name="Panel"/>
                                 <Border x:Name="TerminalPlane" IsHitTestVisible="False"/>
                             </Grid>

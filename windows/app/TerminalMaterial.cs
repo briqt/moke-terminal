@@ -25,11 +25,11 @@ public sealed partial class MainWindow
     };
     private readonly DispatcherTimer opacityDelay = new() { Interval = TimeSpan.FromMilliseconds(250) };
     private readonly Border previewPlane = new() { IsHitTestVisible = false };
-    private readonly Dictionary<ulong, CompositionDrawingSurface> retiring = [];
+    private readonly Dictionary<ulong, PaperSurface> retiring = [];
     private CompositionGraphicsDevice? paperDevice;
     private PaperSurface? paperSurface;
     private ulong nextSurface;
-    private bool materialAvailable, materialFailed;
+    private bool materialAvailable, materialFailed, watchingPower;
     private FrameworkElement? opacityRow;
 
     private void SetUpMaterial(JsonElement data)
@@ -65,7 +65,12 @@ public sealed partial class MainWindow
         };
         UpdateMaterialControls();
         system.AdvancedEffectsEnabledChanged += EffectsChanged;
-        PowerManager.EnergySaverStatusChanged += PowerChanged;
+        try
+        {
+            PowerManager.EnergySaverStatusChanged += PowerChanged;
+            watchingPower = true;
+        }
+        catch (Exception ex) { Native.OutputDebugString($"Power events unavailable {ex.HResult}"); }
     }
 
     private void SaveOpacity()
@@ -88,6 +93,7 @@ public sealed partial class MainWindow
     private void RefreshEffects() => DispatcherQueue.TryEnqueue(() =>
     {
         if (host.Closing) return;
+        materialFailed = false;
         UpdateBackdrop();
         Resize(true);
     });
@@ -96,15 +102,52 @@ public sealed partial class MainWindow
     {
         if (!materialAvailable) return;
         system.AdvancedEffectsEnabledChanged -= EffectsChanged;
-        PowerManager.EnergySaverStatusChanged -= PowerChanged;
+        if (watchingPower)
+        {
+            try { PowerManager.EnergySaverStatusChanged -= PowerChanged; }
+            catch (Exception ex) { Native.OutputDebugString($"Power events unavailable {ex.HResult}"); }
+        }
         if (flush) SaveOpacity();
         else opacityDelay.Stop();
         RetirePaper();
+        ForgetDevice();
+    }
+
+    private void FinishMaterial()
+    {
+        // The native host has joined its drawing thread. Releases queued
+        // during shutdown no longer travel through the ordinary event loop.
+        foreach (var token in retiring.Keys.ToArray()) ReleasePaper(token);
+    }
+
+    private void DeviceChanged(CompositionGraphicsDevice sender, object args) =>
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (host.Closing || !ReferenceEquals(sender, paperDevice)) return;
+            materialFailed = true;
+            Resize(true);
+        });
+
+    private void ForgetDevice()
+    {
+        if (paperDevice is not { } device) return;
+        paperDevice = null;
+        device.RenderingDeviceReplaced -= DeviceChanged;
+        if (!retiring.Values.Any(s => ReferenceEquals(device, s.Device))) device.Dispose();
+    }
+
+    private void ReleasePaper(ulong token)
+    {
+        if (!retiring.Remove(token, out var released)) return;
+        released.Surface.Dispose();
+        if (!ReferenceEquals(paperDevice, released.Device) &&
+            !retiring.Values.Any(s => ReferenceEquals(released.Device, s.Device)))
+            released.Device.Dispose();
     }
 
     private bool UseMaterial(Native.Size target) =>
         materialAvailable && terminalTransparent.IsOn && transparent.IsOn && !materialFailed &&
-        target.Width > 0 && target.Height > 0 && target.Light != 2 && active &&
+        target.Width > 0 && target.Height > 0 && target.Light != 2 && (active || paperSurface != null) &&
         mica != null && system.AdvancedEffectsEnabled && Native.GetSystemMetrics(0x1000) == 0 &&
         PowerManager.EnergySaverStatus != EnergySaverStatus.On;
 
@@ -116,7 +159,7 @@ public sealed partial class MainWindow
         paperSurface = null;
         TerminalPaper.Visibility = Visibility.Visible;
         old.Detach();
-        if (old.Submitted) retiring.Add(old.Token, old.Surface);
+        if (old.Submitted) retiring.Add(old.Token, old);
         else old.Surface.Dispose();
     }
 
@@ -124,7 +167,10 @@ public sealed partial class MainWindow
     {
         if (kind == "surfaceReleased")
         {
-            if (retiring.Remove(token, out var released)) released.Dispose();
+            // A retired view can release its idle surface before the window
+            // receives the close result that would normally detach it.
+            if (paperSurface?.Token == token) RetirePaper();
+            ReleasePaper(token);
             return;
         }
         if (paperSurface is not { } currentPaper || currentPaper.Token != token) return;
@@ -139,7 +185,6 @@ public sealed partial class MainWindow
             catch (Exception ex) { Native.OutputDebugString($"Material attachment failed {ex.HResult}"); }
         }
         materialFailed = true;
-        paperDevice = null;
         Resize(true);
     }
 
@@ -151,7 +196,11 @@ public sealed partial class MainWindow
             {
                 var plane = bound == Native.Preview ? previewPlane : TerminalPlane;
                 var compositor = ElementCompositionPreview.GetElementVisual(plane).Compositor;
-                paperDevice ??= PaperSurface.CreateDevice(compositor);
+                if (paperDevice == null)
+                {
+                    paperDevice = PaperSurface.CreateDevice(compositor);
+                    paperDevice.RenderingDeviceReplaced += DeviceChanged;
+                }
                 if (paperSurface == null || !paperSurface.Fits(target))
                 {
                     RetirePaper();
@@ -160,9 +209,11 @@ public sealed partial class MainWindow
                 paperSurface.Fit(target);
                 var result = Native.moke_material_resize(host.Handle, bound, target,
                     ((IWinRTObject)paperSurface.Surface).NativeObject.ThisPtr,
-                    (uint)Math.Round(terminalOpacity.Value), paperSurface.Token);
-                if (result == 0) paperSurface.Submitted = true;
-                if (result is 0 or Native.Busy) return result;
+                    active ? (uint)Math.Round(terminalOpacity.Value) : 100u, paperSurface.Token);
+                // A closing host need not deliver another event. Keep its
+                // references until native destruction confirms the thread exit.
+                if (result is 0 or Native.Closed) paperSurface.Submitted = true;
+                if (result is 0 or Native.Closed or Native.Busy) return result;
                 materialFailed = true;
             }
         }
@@ -172,7 +223,7 @@ public sealed partial class MainWindow
             materialFailed = true;
         }
         RetirePaper();
-        if (materialFailed) paperDevice = null;
+        if (materialFailed || !terminalTransparent.IsOn || !transparent.IsOn) ForgetDevice();
         return Native.moke_resize(host.Handle, bound, target);
     }
 }
@@ -185,6 +236,7 @@ internal sealed class PaperSurface
     private readonly InsetClip clip;
     private readonly int width, height;
     internal CompositionDrawingSurface Surface { get; }
+    internal CompositionGraphicsDevice Device { get; }
     internal ulong Token { get; }
     internal bool Submitted;
     private bool shown;
@@ -215,6 +267,7 @@ internal sealed class PaperSurface
         FrameworkElement target, ulong token, Native.Size size)
     {
         plane = target;
+        Device = device;
         Token = token;
         // Keep the same allocation during a sequence of window resizes. Never
         // resize a drawing surface while a frame could still be in flight.

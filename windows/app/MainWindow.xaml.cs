@@ -93,7 +93,12 @@ public sealed partial class MainWindow : Window
                 if (browsing) ConfigurationChanged();
             }
             else SetFocus(false);
-            if (materialAvailable) Resize(true);
+            if (paperSurface != null || (active && materialAvailable && terminalTransparent.IsOn &&
+                transparent.IsOn && !accessibility.HighContrast))
+            {
+                if (active) materialFailed = false;
+                Resize(true);
+            }
         };
         Terminal.LosingFocus += (_, _) => SetFocus(false);
         Panel.SizeChanged += (_, _) => { Resize(); PositionPaste(); };
@@ -448,7 +453,11 @@ public sealed partial class MainWindow : Window
 
     private void Finish()
     {
-        try { mica?.Dispose(); }
+        try
+        {
+            if (host.Destroyed) FinishMaterial();
+            mica?.Dispose();
+        }
         finally { Close(); }
     }
 

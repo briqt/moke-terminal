@@ -163,6 +163,15 @@ impl Renderer {
         self.failed.replace(token) != Some(token)
     }
     pub(super) fn present(&mut self, scene: &Scene, target: &Drawing) -> Result<()> {
+        #[cfg(debug_assertions)]
+        if scene.device == u64::MAX
+            || self
+                .last
+                .as_ref()
+                .is_some_and(|old| old.device != scene.device)
+        {
+            return Err(DXGI_ERROR_DEVICE_REMOVED.into());
+        }
         if self.failed == Some(target.token) {
             return Err(DXGI_ERROR_DEVICE_REMOVED.into());
         }
@@ -228,7 +237,21 @@ impl Renderer {
             };
             // BeginDraw owns the entire updated rectangle. Clear replaces the
             // previous pixels instead of layering another translucent coat.
+            if let Some(r) = update {
+                ctx.PushAxisAlignedClip(
+                    &rect(
+                        0.,
+                        r.top as f32,
+                        size.width as f32,
+                        (r.bottom - r.top) as f32,
+                    ),
+                    D2D1_ANTIALIAS_MODE_ALIASED,
+                );
+            }
             ctx.Clear(Some(&color(scene.paper(), target.opacity as f32 / 100.)));
+            if update.is_some() {
+                ctx.PopAxisAlignedClip();
+            }
             let (top, end) = update.map_or((margin, bottom), |r| (r.top, r.bottom));
             if top >= end {
                 return Ok(());
@@ -264,4 +287,23 @@ fn only_plain_paper_can_show_the_material() {
     assert!(solid(paper, paper, true, false, false));
     assert!(solid(paper, paper, false, true, false));
     assert!(solid(paper, paper, false, false, true));
+}
+
+#[test]
+fn release_follows_the_last_in_flight_drawing_reference() {
+    let shared = Shared::new(Wake(0));
+    let binding = Arc::new(Lease {
+        owner: Arc::downgrade(&shared),
+        token: 31,
+    });
+    let renderer = binding.clone();
+    drop(binding);
+    assert!(crate::tests::drain(&shared.events).is_empty());
+    drop(renderer);
+    assert_eq!(
+        crate::tests::drain(&shared.events),
+        [serde_json::json!({
+            "event":"surfaceReleased", "view":0, "value":31
+        })]
+    );
 }
