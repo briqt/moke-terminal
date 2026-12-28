@@ -4,7 +4,6 @@
 using Microsoft.UI.Composition;
 using Microsoft.UI.Composition.SystemBackdrops;
 using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Media;
 using WinRT;
 
 namespace MokeTerminal;
@@ -17,6 +16,12 @@ public sealed partial class MainWindow
     private void UpdateBackdrop()
     {
         if (host.Closing) return;
+        if (transparencyNote != null)
+        {
+            transparencyNote.Visibility = system.AdvancedEffectsEnabled ? Visibility.Collapsed : Visibility.Visible;
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetHelpText(transparent,
+                system.AdvancedEffectsEnabled ? "" : Strings.NoTransparency);
+        }
         Chrome.Visibility = Visibility.Visible;
         if (!transparent.IsOn || accessibility.HighContrast || !MicaController.IsSupported())
         {
@@ -26,11 +31,9 @@ public sealed partial class MainWindow
             return;
         }
 
-        // Use the same frame color when composition falls back to a solid fill.
         try
         {
             bool light = Frame.ActualTheme == ElementTheme.Light;
-            var baseColor = ((SolidColorBrush)Chrome.Background).Color;
             backdropConfig ??= new SystemBackdropConfiguration { IsInputActive = active };
             backdropConfig.Theme = light ? SystemBackdropTheme.Light : SystemBackdropTheme.Dark;
             if (mica == null)
@@ -44,10 +47,8 @@ public sealed partial class MainWindow
                     return;
                 }
             }
-            mica.FallbackColor = mica.TintColor = baseColor;
-            mica.TintOpacity = light ? 0.84f : 0.93f;
-            mica.LuminosityOpacity = 1;
-            Chrome.Visibility = Visibility.Collapsed;
+            // Let the system choose its tint and respond to power and focus changes.
+            Chrome.Visibility = system.AdvancedEffectsEnabled ? Visibility.Collapsed : Visibility.Visible;
         }
         catch (Exception ex)
         {

@@ -4,18 +4,14 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     Title="Moke Terminal">
     <ContentControl x:Name="Frame" IsTabStop="False"
-                    FontFamily="{StaticResource ContentControlThemeFontFamily}"
                     HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
         <Grid x:Name="Root" TabFocusNavigation="Cycle">
-            <Grid.Resources>
-                <ResourceDictionary Source="ControlPalette.xaml"/>
-            </Grid.Resources>
             <Grid.RowDefinitions>
                 <RowDefinition x:Name="TitleHeight" Height="32"/>
                 <RowDefinition Height="*"/>
             </Grid.RowDefinitions>
 
-            <Border x:Name="Chrome" Grid.RowSpan="2" Background="{ThemeResource ChromeSolid}" />
+            <Border x:Name="Chrome" Grid.RowSpan="2" Background="{ThemeResource SolidBackgroundFillColorBaseBrush}" />
             <Grid x:Name="TitleRow" Background="Transparent">
                 <Grid x:Name="Heading" Margin="262,0,0,0" ColumnSpacing="8"
                       VerticalAlignment="Center" IsHitTestVisible="False">
@@ -70,7 +66,7 @@
                             <RowDefinition Height="Auto"/>
                         </Grid.RowDefinitions>
                         <Border x:Name="SidebarCover" Grid.RowSpan="5" Margin="0,-6,0,-8"
-                                Visibility="Collapsed" Background="{ThemeResource ChromeSolid}"/>
+                                Visibility="Collapsed" Background="{ThemeResource SolidBackgroundFillColorBaseBrush}"/>
                         <Grid x:Name="HostsEntry" Margin="4,0,4,6" MinHeight="32" Visibility="Collapsed">
                             <Border x:Name="HostsSelected" Background="{ThemeResource Selected}" CornerRadius="4" Visibility="Collapsed">
                                 <Border Style="{StaticResource SelectionIndicator}"/>
@@ -140,7 +136,26 @@
                         </ScrollViewer>
                         <ScrollViewer x:Name="HostEditor" Background="Transparent" HorizontalContentAlignment="Stretch" HorizontalScrollMode="Disabled" IsTabStop="False" Visibility="Collapsed"/>
                     </Grid>
-                    <Grid x:Name="Preferences" Visibility="Collapsed"/>
+                    <Grid x:Name="Preferences" Visibility="Collapsed">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                        </Grid.RowDefinitions>
+                        <StackPanel x:Name="navigation" Grid.RowSpan="2" Spacing="4"
+                                    Margin="4,12,4,0" Width="212"/>
+                        <Border x:Name="OptionsLayer" Grid.Row="1" Grid.Column="1"
+                                Background="{ThemeResource LayerFillColorDefaultBrush}"
+                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                BorderThickness="1,1,0,0" CornerRadius="8,0,0,0">
+                            <ScrollViewer x:Name="options" IsTabStop="False" Padding="32"
+                                          HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled"
+                                          HorizontalContentAlignment="Stretch" VerticalContentAlignment="Top"/>
+                        </Border>
+                    </Grid>
                     <StackPanel Grid.Row="1">
                         <StackPanel x:Name="PaneUndo"/>
                         <StackPanel x:Name="ConnectionBar"/>

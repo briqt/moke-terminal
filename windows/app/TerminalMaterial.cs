@@ -34,6 +34,7 @@ public sealed partial class MainWindow
 
     private void SetUpMaterial(JsonElement data)
     {
+        system.AdvancedEffectsEnabledChanged += EffectsChanged;
         if (!data.Flag("drawingSurface")) return;
         materialAvailable = true;
         var group = Group(appearance, Strings.Terminal);
@@ -64,7 +65,6 @@ public sealed partial class MainWindow
             Resize(true);
         };
         UpdateMaterialControls();
-        system.AdvancedEffectsEnabledChanged += EffectsChanged;
         try
         {
             PowerManager.EnergySaverStatusChanged += PowerChanged;
@@ -100,8 +100,8 @@ public sealed partial class MainWindow
 
     private void StopMaterial(bool flush)
     {
-        if (!materialAvailable) return;
         system.AdvancedEffectsEnabledChanged -= EffectsChanged;
+        if (!materialAvailable) return;
         if (watchingPower)
         {
             try { PowerManager.EnergySaverStatusChanged -= PowerChanged; }

@@ -15,7 +15,6 @@
                     <SolidColorBrush x:Key="MenuSurface" Color="{ThemeResource SystemColorWindowColor}"/>
                     <SolidColorBrush x:Key="Seal" Color="{ThemeResource SystemColorWindowTextColor}"/>
                     <SolidColorBrush x:Key="ErrorInk" Color="{ThemeResource SystemColorWindowTextColor}"/>
-                    <SolidColorBrush x:Key="ChromeSolid" Color="{ThemeResource SystemColorWindowColor}"/>
                     <SolidColorBrush x:Key="Paper" Color="{ThemeResource SystemColorWindowColor}"/>
                     <SolidColorBrush x:Key="Selected" Color="{ThemeResource SystemColorWindowColor}"/>
                     <SolidColorBrush x:Key="Edge" Color="{ThemeResource SystemColorWindowTextColor}"/>
@@ -28,7 +27,6 @@
                     <SolidColorBrush x:Key="MenuSurface" Color="#FEFEFE"/>
                     <SolidColorBrush x:Key="Seal" Color="#BC3D17"/>
                     <SolidColorBrush x:Key="ErrorInk" Color="#A6244A"/>
-                    <SolidColorBrush x:Key="ChromeSolid" Color="#F2F2F2"/>
                     <SolidColorBrush x:Key="Paper" Color="#FCFCFC"/>
                     <SolidColorBrush x:Key="Selected" Color="#10000000"/>
                     <SolidColorBrush x:Key="Edge" Color="#24000000"/>
@@ -41,7 +39,6 @@
                     <SolidColorBrush x:Key="MenuSurface" Color="#232323"/>
                     <SolidColorBrush x:Key="Seal" Color="#D9532C"/>
                     <SolidColorBrush x:Key="ErrorInk" Color="#EB7697"/>
-                    <SolidColorBrush x:Key="ChromeSolid" Color="#171717"/>
                     <SolidColorBrush x:Key="Paper" Color="#000000"/>
                     <SolidColorBrush x:Key="Selected" Color="#19FFFFFF"/>
                     <SolidColorBrush x:Key="Edge" Color="#24FFFFFF"/>
@@ -49,7 +46,6 @@
                     <SolidColorBrush x:Key="Muted" Color="#ACADB0"/>
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
-            <FontFamily x:Key="ContentControlThemeFontFamily">Segoe UI Variable, Microsoft YaHei UI</FontFamily>
             <Style TargetType="Grid" x:Key="BarStyle">
                 <Setter Property="MinHeight" Value="48"/>
                 <Setter Property="Background" Value="{ThemeResource MenuSurface}"/>
@@ -92,6 +88,17 @@
                 <Setter Property="Background" Value="{ThemeResource Card}"/>
                 <Setter Property="BorderBrush" Value="{ThemeResource Edge}"/>
                 <Setter Property="BorderThickness" Value="1"/>
+            </Style>
+            <Style TargetType="Grid" x:Key="PreferenceRowStyle">
+                <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}"/>
+                <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}"/>
+                <Setter Property="BorderThickness" Value="1"/>
+                <Setter Property="CornerRadius" Value="{ThemeResource OverlayCornerRadius}"/>
+                <Setter Property="Padding" Value="16,6"/>
+                <Setter Property="MinHeight" Value="56"/>
+            </Style>
+            <Style TargetType="TextBlock" x:Key="PreferenceNote" BasedOn="{StaticResource CaptionTextBlockStyle}">
+                <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}"/>
             </Style>
             <Style TargetType="Grid" x:Key="SettingStyle">
                 <Setter Property="BorderBrush" Value="{ThemeResource Edge}"/>

@@ -23,12 +23,12 @@ public sealed partial class MainWindow
         Minimum = 6, Maximum = 36, SmallChange = 0.5, LargeChange = 1,
         SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline, Width = 132
     };
-    private readonly StackPanel appearance = new(), input = new(), navigation = new() { Spacing = 4 };
+    private readonly StackPanel appearance = new(), input = new();
     private readonly Button appearanceButton = new(), inputButton = new();
     private readonly Border appearanceHighlight = new(), inputHighlight = new();
     private readonly SwapChainPanel preview = new();
-    private readonly ScrollViewer options = new() { IsTabStop = false };
     private readonly UISettings system = new();
+    private TextBlock? transparencyNote;
     private readonly DispatcherTimer placement = new() { Interval = TimeSpan.FromMilliseconds(300) };
     private static readonly string[] themeIds = ["system", "light", "dark"];
     private bool loading = true;
@@ -41,39 +41,33 @@ public sealed partial class MainWindow
     private bool maximized, dirtyBounds;
 
     private static ComboBox Picker() => new() { MinWidth = 168, MaxWidth = 236 };
-    private static ToggleSwitch SwitchControl() => new() { MinWidth = 0 };
+    private static ToggleSwitch SwitchControl() =>
+        new() { MinWidth = 0, OnContent = Strings.On, OffContent = Strings.Off };
 
     private void SetupPreferences()
     {
-        var body = new Grid();
-        body.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        body.ColumnDefinitions.Add(new ColumnDefinition());
-        body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        body.RowDefinitions.Add(new RowDefinition());
-        Preferences.Children.Add(body);
-        body.Children.Add(navigation);
-        body.Children.Add(options);
-        Grid.SetRow(options, 1);
-        Grid.SetColumn(options, 1);
         Preferences.SizeChanged += (_, e) =>
         {
             bool small = e.NewSize.Width < 780;
             navigation.Orientation = small ? Orientation.Horizontal : Orientation.Vertical;
             navigation.Width = small ? double.NaN : 212;
-            navigation.Margin = new Thickness(4, 12, 4, 0);
+            navigation.Margin = small ? new Thickness(12, 8, 12, 8) : new Thickness(4, 12, 4, 0);
             Grid.SetColumnSpan(navigation, small ? 2 : 1);
             Grid.SetRowSpan(navigation, small ? 1 : 2);
-            Grid.SetColumn(options, small ? 0 : 1);
-            Grid.SetColumnSpan(options, small ? 2 : 1);
-            options.Padding = small ? new Thickness(16, 12, 16, 16) : new Thickness(16, 12, 40, 16);
+            Grid.SetColumn(OptionsLayer, small ? 0 : 1);
+            Grid.SetColumnSpan(OptionsLayer, small ? 2 : 1);
+            options.Padding = new Thickness(small ? 16 : 32);
         };
         void Page(Button button, Border selection, StackPanel page, string title, FrameworkElement icon)
         {
-            button.Style = StyleFor("Quiet");
+            button.Style = StyleFor("SubtleButtonStyle");
             button.MinHeight = 36;
-            var item = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 14, Margin = new Thickness(16, 4, 16, 4) };
+            button.HorizontalAlignment = HorizontalAlignment.Stretch;
+            button.HorizontalContentAlignment = HorizontalAlignment.Left;
+            var item = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
+            icon.VerticalAlignment = VerticalAlignment.Center;
             item.Children.Add(icon);
-            item.Children.Add(new TextBlock { Text = title });
+            item.Children.Add(new TextBlock { Text = title, VerticalAlignment = VerticalAlignment.Center });
             button.Content = item;
             button.Click += (_, _) => Settings(page == input);
             var row = new Grid();
@@ -82,30 +76,24 @@ public sealed partial class MainWindow
             row.Children.Add(selection);
             row.Children.Add(button);
             navigation.Children.Add(row);
-            page.MaxWidth = 720;
-            page.HorizontalAlignment = HorizontalAlignment.Left;
-            page.Children.Add(new TextBlock
-            {
-                Text = title, FontSize = 20, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                Margin = new Thickness(0, 0, 0, 12)
-            });
+            page.Children.Add(new TextBlock { Text = title, Style = StyleFor("TitleTextBlockStyle") });
         }
         Page(appearanceButton, appearanceHighlight, appearance, Strings.Appearance, new FontIcon { Glyph = "\uE790", FontSize = 16 });
         Page(inputButton, inputHighlight, input, Strings.Input, new ContentControl { Style = StyleFor("ConsoleIcon"), Width = 16, Height = 16 });
-        options.SizeChanged += (_, e) =>
-        {
-            appearance.Width = input.Width = Math.Max(1, e.NewSize.Width - options.Padding.Left - options.Padding.Right);
-            if (Root.XamlRoot != null) MeasurePreview(Root.XamlRoot.RasterizationScale);
-        };
         AutomationProperties.SetName(preview, Strings.Preview);
-        preview.SizeChanged += (_, _) => Resize();
+        preview.SizeChanged += (_, e) =>
+        {
+            if (e.NewSize.Width != e.PreviousSize.Width && Root.XamlRoot != null)
+                MeasurePreview(Root.XamlRoot.RasterizationScale);
+            Resize();
+        };
         var sample = new Grid();
         sample.Children.Add(preview);
         sample.Children.Add(previewPlane);
-        appearance.Children.Add(new Border { Child = sample, CornerRadius = new CornerRadius(6) });
+        appearance.Children.Add(new Border { Child = sample, CornerRadius = new CornerRadius(8), Margin = new Thickness(0, 16, 0, 0) });
         var ui = Group(appearance, Strings.Interface);
         Setting(ui, themes, Strings.Theme, new ContentControl { Style = StyleFor("ThemeIcon"), Width = 16, Height = 16 });
-        Setting(ui, transparent, Strings.Transparency, "\uE81E", system.AdvancedEffectsEnabled ? "" : Strings.NoTransparency);
+        Setting(ui, transparent, Strings.Transparency, "\uE81E", Strings.NoTransparency);
         Setting(Group(appearance, Strings.Typography), size, Strings.FontSize, "\uE8E9");
         var scroll = Group(input, Strings.Scrolling);
         Setting(scroll, rightClick, Strings.RightClick, "\uE77F");
@@ -171,8 +159,7 @@ public sealed partial class MainWindow
         const uint cols = 37;
         uint dpi = (uint)Math.Round(96 * scale);
         if (!host.Check(Native.moke_measure(dpi, cols, 3, (uint)font, out var pixels))) return;
-        appearance.MaxWidth = Math.Max(720, Math.Ceiling(pixels.Width / scale));
-        double available = Math.Min(appearance.Width, appearance.MaxWidth) * scale;
+        double available = Math.Round(preview.ActualWidth * scale);
         if (available < pixels.Width && available > 0)
         {
             // Let the terminal wrap at large font sizes in narrow windows.
@@ -189,11 +176,11 @@ public sealed partial class MainWindow
     {
         page.Children.Add(new TextBlock
         {
-            Text = title, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-            Margin = new Thickness(2, page.Children.Count > 1 ? 18 : 0, 0, 8)
+            Text = title, Style = StyleFor("BodyStrongTextBlockStyle"),
+            Margin = new Thickness(0, page.Children.Count > 1 ? 24 : 16, 0, 8)
         });
-        var group = new StackPanel();
-        page.Children.Add(new Border { Style = StyleFor("GroupStyle"), Child = group });
+        var group = new StackPanel { Spacing = 4 };
+        page.Children.Add(group);
         return group;
     }
 
@@ -204,41 +191,32 @@ public sealed partial class MainWindow
     {
         AutomationProperties.SetName(control, title);
         AutomationProperties.SetHelpText(control, hint);
-        var row = new Grid
-        {
-            Style = StyleFor("SettingStyle"), ColumnSpacing = 16,
-            BorderThickness = new Thickness(0, group.Children.Count == 0 ? 0 : 1, 0, 0)
-        };
+        var card = new Grid { Style = StyleFor("PreferenceRowStyle") };
+        // Center the whole layout, including a wrapped field, inside the
+        // minimum hit height. An empty Auto row cannot absorb surplus height.
+        var row = new Grid { ColumnSpacing = 16, VerticalAlignment = VerticalAlignment.Center };
+        card.Children.Add(row);
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new ColumnDefinition());
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        icon.VerticalAlignment = VerticalAlignment.Center;
         row.Children.Add(icon);
-        var info = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        var caption = new TextBlock { Text = title, TextWrapping = TextWrapping.Wrap };
+        var info = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 2 };
+        var caption = new TextBlock { Text = title, Style = StyleFor("BodyTextBlockStyle") };
         info.Children.Add(caption);
         TextBlock? note = null;
         if (hint.Length > 0)
         {
-            note = new TextBlock { Text = hint, TextWrapping = TextWrapping.Wrap, Style = StyleFor("Subtle") };
+            note = new TextBlock { Text = hint, Style = StyleFor("PreferenceNote") };
             info.Children.Add(note);
+            if (control == transparent) transparencyNote = note;
         }
         Grid.SetColumn(info, 1);
-        FrameworkElement field = control;
-        if (control is ToggleSwitch toggle)
-        {
-            var text = new TextBlock { Text = Strings.Off, VerticalAlignment = VerticalAlignment.Center };
-            toggle.OffContent = toggle.OnContent = null;
-            toggle.Toggled += (_, _) => text.Text = toggle.IsOn ? Strings.On : Strings.Off;
-            var pair = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
-            pair.Children.Add(text);
-            pair.Children.Add(toggle);
-            field = pair;
-        }
-        field.VerticalAlignment = VerticalAlignment.Center;
-        field.HorizontalAlignment = HorizontalAlignment.Left;
-        Grid.SetColumn(field, 2);
-        row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        control.VerticalAlignment = VerticalAlignment.Center;
+        control.HorizontalAlignment = HorizontalAlignment.Right;
+        Grid.SetColumn(control, 2);
         static double NaturalWidth(TextBlock text)
         {
             var probe = new TextBlock { Text = text.Text, FontFamily = text.FontFamily, FontSize = text.FontSize };
@@ -247,31 +225,32 @@ public sealed partial class MainWindow
         }
         // Keep short titles beside their controls. When even the label or a
         // two-line hint no longer fits, place the field below the full label.
-        double measuredScale = 0, textWidth = 0;
+        double measuredScale = 0, titleWidth = 0, noteWidth = 0;
         void Fit(object sender, SizeChangedEventArgs args)
         {
-            if (row.ActualWidth <= 0 || field.ActualWidth <= 0) return;
+            if (row.ActualWidth <= 0 || control.ActualWidth <= 0) return;
             if (measuredScale != system.TextScaleFactor)
             {
                 measuredScale = system.TextScaleFactor;
-                textWidth = Math.Max(NaturalWidth(caption), note == null ? 0 : NaturalWidth(note) / 2);
+                titleWidth = NaturalWidth(caption);
+                noteWidth = note == null ? 0 : NaturalWidth(note) / 2;
             }
-            double available = row.ActualWidth - row.Padding.Left - row.Padding.Right -
-                icon.ActualWidth - 2 * row.ColumnSpacing - field.ActualWidth;
-            bool below = available < textWidth;
-            if (below == (Grid.GetRow(field) == 1)) return;
-            Grid.SetRow(field, below ? 1 : 0);
-            Grid.SetColumn(field, below ? 1 : 2);
-            Grid.SetColumnSpan(field, below ? 2 : 1);
+            double available = row.ActualWidth - icon.ActualWidth - 2 * row.ColumnSpacing - control.ActualWidth;
+            bool below = available < titleWidth || (note?.Visibility == Visibility.Visible && available < noteWidth);
+            if (below == (Grid.GetRow(control) == 1)) return;
+            control.HorizontalAlignment = below ? HorizontalAlignment.Left : HorizontalAlignment.Right;
+            Grid.SetRow(control, below ? 1 : 0);
+            Grid.SetColumn(control, below ? 1 : 2);
+            Grid.SetColumnSpan(control, below ? 2 : 1);
             Grid.SetColumnSpan(info, below ? 2 : 1);
-            row.RowSpacing = below ? 6 : 0;
+            row.RowSpacing = below ? 8 : 0;
         }
         row.SizeChanged += Fit;
-        field.SizeChanged += Fit;
+        control.SizeChanged += Fit;
         row.Children.Add(info);
-        row.Children.Add(field);
-        group.Children.Add(row);
-        return row;
+        row.Children.Add(control);
+        group.Children.Add(card);
+        return card;
     }
 
     private Storyboard? entrance;
