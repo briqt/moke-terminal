@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The panel stays in the UI apartment. Only the DXGI chain crosses threads.
+#[cfg(debug_assertions)]
+mod fault;
 pub(super) mod material;
 use super::*;
 use moke_vt::{Frame, Point, Width};
@@ -115,12 +117,13 @@ pub async fn render(shared: Arc<Shared>, mut frames: tokio::sync::watch::Receive
             canvas.reset();
             let result = (|| -> Result<()> {
                 #[cfg(debug_assertions)]
-                if next.device == u64::MAX
-                    || gpu
-                        .as_ref()
+                if fault::injected(
+                    gpu.as_ref()
                         .and_then(|d| d.last.as_ref())
-                        .is_some_and(|s| s.device != next.device)
-                {
+                        .map(|s| (s.view, s.device)),
+                    next.view,
+                    next.device,
+                ) {
                     return Err(DXGI_ERROR_DEVICE_REMOVED.into());
                 }
                 let new = gpu.as_ref().is_none_or(|d| d.generation != next.generation);

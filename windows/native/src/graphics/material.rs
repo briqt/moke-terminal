@@ -164,12 +164,11 @@ impl Renderer {
     }
     pub(super) fn present(&mut self, scene: &Scene, target: &Drawing) -> Result<()> {
         #[cfg(debug_assertions)]
-        if scene.device == u64::MAX
-            || self
-                .last
-                .as_ref()
-                .is_some_and(|old| old.device != scene.device)
-        {
+        if fault::injected(
+            self.last.as_ref().map(|old| (old.view, old.device)),
+            scene.view,
+            scene.device,
+        ) {
             return Err(DXGI_ERROR_DEVICE_REMOVED.into());
         }
         if self.failed == Some(target.token) {
