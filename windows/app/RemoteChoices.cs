@@ -219,13 +219,12 @@ public sealed partial class MainWindow
             var text = new StackPanel();
             text.Children.Add(new TextBlock { Text = item.Name, TextTrimming = TextTrimming.CharacterEllipsis });
             var details = Columns(2);
-            details.ColumnSpacing = 0;
+            details.ColumnSpacing = 8;
             details.ColumnDefinitions[1].Width = GridLength.Auto;
             string suffix = string.Join(" · ", new[] {
                 item.Windows > 1 ? Strings.RemoteWindows(item.Windows) : "",
                 item.Elsewhere > 0 ? Strings.Elsewhere(item.Elsewhere) : ""
             }.Where(s => s.Length != 0));
-            if (item.Doing.Length > 0 && suffix.Length > 0) suffix = " · " + suffix;
             TextBlock Sub(string value) => new()
             {
                 Text = value, Style = StyleFor("Subtle"), TextTrimming = TextTrimming.CharacterEllipsis
@@ -244,7 +243,7 @@ public sealed partial class MainWindow
             if (InPane && item.Selected && !item.Front && !item.Here)
                 end.Children.Add(new Border { Style = StyleFor("GroupStyle"), Padding = new Thickness(4, 0, 4, 0), Child = Sub("Enter") });
             Cell(line, end, 1);
-            AutomationProperties.SetName(button, $"{item.Name}  {item.Doing}{suffix}  {note}".TrimEnd());
+            AutomationProperties.SetName(button, $"{item.Name}  {item.Doing}  {suffix}  {note}".TrimEnd());
             return line;
         }
     }
