@@ -202,7 +202,12 @@ public sealed partial class MainWindow
                         if (button.IsLoaded && buttons.TryGetValue(item.Token, out var entry) && entry.Button == button)
                             Submit(entry.Item);
                     };
-                    button.GotFocus += (_, _) => preferred = item.Token;
+                    button.GotFocus += (_, _) =>
+                    {
+                        preferred = item.Token;
+                        UpdateEnterHint(button);
+                    };
+                    button.LostFocus += (_, _) => UpdateEnterHint(button);
                 }
                 bool working = waiting == item.Token;
                 if (old.Item != item || old.Progress != working)
@@ -221,7 +226,26 @@ public sealed partial class MainWindow
             }
             list.Visibility = shown.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
             RefreshHeading();
-            if (initial && InPane && preferred != null && refresh.FocusState != FocusState.Unfocused) FocusList();
+            if (initial && InPane && preferred is { } remembered && buttons.TryGetValue(remembered, out var selected))
+            {
+                // The first catalog can arrive after focus has moved to Refresh.
+                // Wait for the new button to join the visual tree before focusing it.
+                var target = selected.Button;
+                void FocusRemembered(object sender, RoutedEventArgs args)
+                {
+                    target.Loaded -= FocusRemembered;
+                    if (window.chooser == this && preferred == remembered && refresh.FocusState != FocusState.Unfocused)
+                        target.Focus(FocusState.Keyboard);
+                }
+                if (!target.IsLoaded) target.Loaded += FocusRemembered;
+                else if (refresh.FocusState != FocusState.Unfocused) FocusList();
+            }
+        }
+
+        private static void UpdateEnterHint(Button button)
+        {
+            if (button.Tag is Border key)
+                key.Visibility = button.FocusState == FocusState.Unfocused ? Visibility.Collapsed : Visibility.Visible;
         }
 
         private Grid Entry(Button button, RemoteItem item, bool progress)
@@ -240,6 +264,7 @@ public sealed partial class MainWindow
             string description = string.Join("  ", new[] { item.Name, note, activity, suffix }.Where(s => s.Length > 0));
             AutomationProperties.SetName(button, description);
             ToolTipService.SetToolTip(button, null);
+            button.Tag = null;
             var labels = new List<TextBlock>();
 
             TextBlock Label(string text, bool secondary)
@@ -289,7 +314,10 @@ public sealed partial class MainWindow
                 {
                     var key = Label("Enter", true);
                     key.FontSize = button.FontSize;
-                    end.Children.Add(new Border { Style = StyleFor("GroupStyle"), Padding = new Thickness(4, 0, 4, 0), Child = key });
+                    var hint = new Border { Style = StyleFor("GroupStyle"), Padding = new Thickness(4, 0, 4, 0), Child = key };
+                    button.Tag = hint;
+                    UpdateEnterHint(button);
+                    end.Children.Add(hint);
                 }
             }
             var name = Label(item.Name, false);
