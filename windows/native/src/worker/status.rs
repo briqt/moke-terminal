@@ -303,6 +303,9 @@ impl View {
             }
             value["host"] = login.host.target.host.id.clone().into();
             value["attempt"] = login.attempt.into();
+            if let Some(from) = self.rollback_from {
+                value["rollbackFrom"] = from.into();
+            }
             value["address"] = e.address.clone().into();
             value["port"] = e.port.into();
             value["user"] = e.username.clone().into();

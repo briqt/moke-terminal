@@ -72,6 +72,9 @@ impl Hub {
             .filter_map(|c| c.management.as_ref())
             .find(|a| a.attempt == attempt)
     }
+    pub(super) fn provisional(&self, id: u64) -> bool {
+        self.choices.values().any(|c| c.is_new && c.landing == id)
+    }
     pub(super) async fn choose(&mut self, kernel: &Kernel, job: Job) -> Result<Option<Value>> {
         let view = job.view;
         let source = if matches!(job.op, Op::RemoteSelect | Op::RemoteCreate) {
@@ -114,6 +117,14 @@ impl Hub {
             v.status.changed = true;
             return Ok(Some(json!({"view":view})));
         }
+        if self.views.iter().any(|other| {
+            other
+                .answered
+                .as_ref()
+                .is_some_and(|(id, l)| *id == source && Arc::ptr_eq(l, &link))
+        }) {
+            return Err("busy");
+        }
         let mut fresh = false;
         let mut can_replace = false;
         let mut original = None;
@@ -149,7 +160,16 @@ impl Hub {
             }
             .ok_or("stale")?;
             fresh = suggested == 0;
+            let reuse_only = job
+                .args
+                .get("reuseOnly")
+                .map_or(Some(false), Value::as_bool)
+                .ok_or("invalid")?;
+            let attempt = job.args.get("targetAttempt");
             if fresh {
+                if reuse_only || attempt.is_some_and(|n| n != 0) {
+                    return Err("stale");
+                }
                 if view <= self.high {
                     return Err("already_open");
                 }
@@ -161,7 +181,9 @@ impl Hub {
                 }
                 let to = &self.views[self.index(view).ok_or("stale")?];
                 let prior = to.link.as_ref().ok_or("stale")?;
-                if to.opening.is_some()
+                if attempt.is_some_and(|n| to.login.as_ref().is_none_or(|l| n != l.attempt))
+                    || reuse_only && (to.phase != "ready" || prior.pending())
+                    || to.opening.is_some()
                     || to.expires.is_some()
                     || prior.changed()
                     || prior.host.target != link.host.target
@@ -169,7 +191,8 @@ impl Hub {
                 {
                     return Err("stale");
                 }
-                can_replace = prior.pending() || matches!(to.phase, "ended" | "failed");
+                can_replace =
+                    !reuse_only && (prior.pending() || matches!(to.phase, "ended" | "failed"));
                 original = Some(prior.clone());
             }
         } else {
@@ -282,7 +305,7 @@ impl Hub {
             }
         }
     }
-    fn drop_provisional(&mut self, id: u64) {
+    pub(super) fn drop_provisional(&mut self, id: u64) {
         if let Some(i) = self.index(id)
             && self.views[i].phase == "new"
         {
@@ -323,6 +346,12 @@ impl Hub {
                         }
                         v.close(kernel).await;
                     }
+                    if choice.source != choice.landing
+                        && choice.target.is_some()
+                        && choice.request.source().pending()
+                    {
+                        v.answered = Some((choice.source, choice.request.source().clone()));
+                    }
                     v.opening = Some((id, choice.flag));
                     self.begin_ssh(kernel, i, link.host.clone(), link).await;
                     return;
@@ -345,17 +374,27 @@ impl Hub {
             && actual != choice.source
             && choice.target.is_some()
             && choice.request.source().pending()
-            && choice.source_live(self)
-            && let Some(i) = self.index(choice.source)
         {
-            let old = &mut self.views[i];
-            old.close(kernel).await;
-            old.removed = true;
-            self.shared.retired.lock().unwrap().push(choice.source);
-            self.shared
-                .events
-                .notify(choice.source, "exit", Value::Null);
+            self.retire_picker(kernel, choice.source, choice.request.source())
+                .await;
         }
+    }
+    pub(super) async fn retire_picker(&mut self, kernel: &Kernel, view: u64, link: &Arc<Link>) {
+        let Some(i) = self.index(view) else { return };
+        let old = &mut self.views[i];
+        if old.removed
+            || old.expires.is_some()
+            || old.opening.is_some()
+            || old.stage != "selecting"
+            || !link.pending()
+            || old.link.as_ref().is_none_or(|l| !Arc::ptr_eq(l, link))
+        {
+            return;
+        }
+        old.close(kernel).await;
+        old.removed = true;
+        self.shared.retired.lock().unwrap().push(view);
+        self.shared.events.notify(view, "exit", Value::Null);
     }
     fn may_replace(&self, c: &Pending) -> bool {
         if c.is_new {

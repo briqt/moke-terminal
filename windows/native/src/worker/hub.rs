@@ -215,6 +215,7 @@ impl Hub {
     }
     async fn settle(&mut self, kernel: &Kernel, mut changed: bool) {
         let now = Instant::now();
+        let mut answered = vec![];
         for v in &mut self.views {
             if v.cancelled() {
                 let (id, _) = v.opening.take().unwrap();
@@ -259,6 +260,11 @@ impl Hub {
                             kernel.sessions.track(link).await;
                             v.status.changed = true;
                             v.finish_open(Ok(()));
+                            if let Some(picker) = v.answered.take()
+                                && v.stage == "ready"
+                            {
+                                answered.push(picker)
+                            }
                         }
                         Err(e) => {
                             v.phase = "failed";
@@ -292,6 +298,18 @@ impl Hub {
                     && let Err(code) = v.refresh().await
                 {
                     v.error(code);
+                }
+            }
+        }
+        for (source, link) in answered {
+            self.retire_picker(kernel, source, &link).await;
+            if let Some(i) = self.index(source)
+                && self.views[i].removed
+            {
+                self.shared.events.forget(source);
+                if self.active == source {
+                    self.active = 0;
+                    self.draw.send_replace(None);
                 }
             }
         }
@@ -336,6 +354,12 @@ impl Hub {
                     self.draw.send_replace(None);
                     return;
                 }
+                if view <= self.high && self.index(view).is_none() && !self.provisional(view) {
+                    self.active = 0;
+                    self.draw.send_replace(None);
+                    self.shared.retired.lock().unwrap().push(view);
+                    return;
+                }
                 let i = self.ensure(view);
                 let v = &mut self.views[i];
                 if let Err(e) = v
@@ -374,6 +398,8 @@ impl Hub {
                 self.shared.events.finish(id, result);
             }
             Message::Command(view, id, op, cancel, args) => {
+                let provisional =
+                    view > self.high && matches!(op, Op::RemoteSelect | Op::RemoteCreate);
                 let result = if cancel.load(Ordering::Acquire) {
                     if op == Op::Open && view > self.high {
                         self.high = view;
@@ -397,6 +423,10 @@ impl Hub {
                     )
                     .await
                 };
+                if provisional && result.is_err() {
+                    self.high = self.high.max(view);
+                    self.drop_provisional(view);
+                }
                 match result {
                     Ok(None) => (),
                     other => self.shared.events.complete(id, other),
@@ -901,6 +931,47 @@ impl Hub {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_rejected_remote_open_cannot_recreate_a_blank_pane() {
+        let kernel = Kernel::new();
+        kernel.handle().block_on(async {
+            let shared = Shared::new(Wake(0));
+            let (draw, _frames) = watch::channel(None);
+            let mut hub = Hub::new(shared.clone(), draw);
+            for view in [2, 3] {
+                if view == 2 {
+                    hub.ensure(view);
+                }
+                let cancel = shared.events.accept(view).unwrap();
+                hub.message(
+                    &kernel,
+                    Message::Command(
+                        view,
+                        view,
+                        Op::RemoteSelect,
+                        cancel,
+                        json!({"sourceView":1,"attempt":4,"generation":2,"token":"stale"}),
+                    ),
+                )
+                .await;
+                hub.settle(&kernel, true).await;
+                hub.message(
+                    &kernel,
+                    Message::Surface {
+                        view,
+                        window: 1,
+                        generation: 1,
+                    },
+                )
+                .await;
+                assert!(hub.index(view).is_none());
+                assert_eq!(hub.active, 0);
+            }
+            hub.close(&kernel).await;
+        })
+    }
+
     #[test]
     #[cfg(debug_assertions)]
     #[ignore = "requires an isolated MOKE_TEST_HOME"]

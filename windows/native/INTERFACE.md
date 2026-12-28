@@ -298,14 +298,18 @@ name. Keep the selection on a refresh only if its token still exists.
 ```json
 {"op":"remoteRefresh","view":4,"attempt":5}
 {"op":"remoteShell","view":4,"attempt":5,"generation":7}
-{"op":"remoteSelect","view":4,"sourceView":4,"attempt":5,"generation":7,"token":"…"}
+{"op":"remoteSelect","view":4,"sourceView":4,"attempt":5,"generation":7,"token":"…","targetAttempt":5,"reuseOnly":false}
 ```
 
 Allow shell only when shell is true and busy is false. For selection, use
 the suggested landing view or allocate a new increasing view if landing
 is zero. The attempt and generation refer to sourceView. An open may
 require a new login in the landing pane. Use the returned data.view to
-locate the confirmed session. A reused session keeps its existing login.
+locate the confirmed session. Pass targetAttempt for the landing pane (zero for a new one). When
+reuseOnly is true a disconnect invalidates the choice and cannot start
+a new login. A reused session keeps its existing login. A cancelled
+replacement can restore its disconnected predecessor. Its session event
+then names the cancelled attempt in rollbackFrom.
 The result precedes exit of a redundant picker. Do not steal focus after
 a switch. A stale selection requires another explicit choice. Restart
 retains the original destination and never creates a replacement session.

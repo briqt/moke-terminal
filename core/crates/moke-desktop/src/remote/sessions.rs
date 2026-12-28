@@ -249,6 +249,14 @@ impl Sessions {
                 .await;
         }
     }
+    // A pane can be cancelled before the next layout pass. Give its link
+    // an owner immediately so the same pass also retires that registration.
+    pub fn adopt(&self, link: &Link) {
+        let mut data = self.data.lock().unwrap();
+        if !data.order.contains(&link.scope.connection_id) {
+            data.order.push(link.scope.connection_id.clone());
+        }
+    }
     pub async fn order(&self, ids: Vec<String>) {
         let removed = {
             let mut data = self.data.lock().unwrap();

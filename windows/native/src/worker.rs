@@ -117,6 +117,8 @@ struct View {
     expires: Option<tokio::time::Instant>,
     phase: &'static str,
     reason: &'static str,
+    rollback_from: Option<u64>,
+    answered: Option<(u64, Arc<moke_desktop::remote::sessions::Link>)>,
     close_proof: Option<moke_desktop::remote::sessions::CloseProof>,
     remote_list: Value,
     remote_name: String,
@@ -177,6 +179,8 @@ impl View {
             phase: "new",
             reason: "",
             item: Value::Null,
+            rollback_from: None,
+            answered: None,
             close_proof: None,
             remote_list: Value::Null,
             remote_name: String::new(),
@@ -238,6 +242,12 @@ impl View {
         let Some(old) = self.previous.take() else {
             return false;
         };
+        self.rollback_from = self
+            .login
+            .as_ref()
+            .zip(old.login.as_ref())
+            .filter(|(now, before)| now.attempt != before.attempt)
+            .map(|(now, _)| now.attempt);
         self.login = old.login;
         self.link = old.link;
         self.stage = old.stage;
@@ -286,6 +296,7 @@ impl View {
         }
     }
     async fn close(&mut self, kernel: &Kernel) {
+        self.answered = None;
         let reason = if self.shared.events.closing.load(Ordering::Acquire) {
             "closed"
         } else {

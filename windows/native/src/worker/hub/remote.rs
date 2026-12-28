@@ -169,6 +169,8 @@ impl Hub {
         if v.item["name"] == "" {
             v.item["name"] = v.item["address"].clone()
         }
+        v.rollback_from = None;
+        kernel.sessions.adopt(&link);
         v.login = Some(login.clone());
         v.link = Some(link.clone());
         v.stage = "connecting";
