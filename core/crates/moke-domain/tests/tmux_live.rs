@@ -233,6 +233,38 @@ fn every_command_does_its_work_and_no_other_starts_a_server() {
     );
     let other = place.operate(create("other", Some(&place.socket)));
     assert_eq!(other.server.as_ref(), Some(&target.server));
+    let other_target = TmuxSessionRef {
+        server: target.server.clone(),
+        id: other.created.as_ref().unwrap().id.clone(),
+        created: other.created.as_ref().unwrap().created,
+        name: "other".into(),
+    };
+    assert_eq!(
+        place.operate(rename(&other_target, &target.name)).code,
+        TmuxWireCode::Exists
+    );
+    // A second diagnostic must not be mistaken for an exact collision.
+    let error = place.run(&format!(
+        r#"mkdir "$TMPDIR/wrapper"
+export REAL=$(command -v tmux)
+cat > "$TMPDIR/wrapper/tmux" <<'END'
+#!/bin/sh
+for word do
+    if [ "$word" = if-shell ]; then
+        printf 'duplicate session: other\n\n' >&2
+        exit 1
+    fi
+done
+exec "$REAL" "$@"
+END
+chmod 700 "$TMPDIR/wrapper/tmux"
+PATH="$TMPDIR/wrapper:$PATH" {}"#,
+        rename(&target, "other").unwrap()
+    ));
+    assert_eq!(
+        tmux_parse_operation(&error).unwrap().code,
+        TmuxWireCode::Failed
+    );
     let seen = place.read(None, Some(&target.server));
     assert_eq!((seen.kind, seen.sessions.len()), (TmuxWireKind::Ready, 2));
     assert_eq!(seen.server.as_ref(), Some(&target.server));

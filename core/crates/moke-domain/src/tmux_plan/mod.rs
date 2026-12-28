@@ -189,7 +189,12 @@ pub fn create(value: &str, path: Option<&str>) -> Option<String> {
 }
 
 /// `action` sets `moke_action` to the tmux command.
-fn mutate(t: &TmuxSessionRef, action: &str, only_if_alone: bool) -> Option<String> {
+fn mutate(
+    t: &TmuxSessionRef,
+    action: &str,
+    only_if_alone: bool,
+    rename: Option<&str>,
+) -> Option<String> {
     let frozen = frozen(t)?;
     let id = quote(&t.id);
     let cond = if only_if_alone {
@@ -200,6 +205,21 @@ fn mutate(t: &TmuxSessionRef, action: &str, only_if_alone: bool) -> Option<Strin
     let guard = quote(&cond);
     let stale = quote(STALE);
     let missing = quote(&format!("can't find session: {}", t.id));
+    // Preserve trailing newlines until the complete diagnostic is compared
+    // with the literal name. Extra output is an ordinary failure.
+    let (capture, check) = if let Some(name) = rename {
+        let expected = quote(&format!("duplicate session: {name}\n."));
+        (
+            r#"; rc=$?; printf .; exit "$rc""#,
+            format!(
+                r#"if [ "$moke_rc" -ne 0 ] && [ "$moke_out" = {expected} ]; then moke_result EXISTS; exit 0; fi
+moke_out=$(printf '%s' "${{moke_out%.}}")
+"#
+            ),
+        )
+    } else {
+        ("", String::new())
+    };
     Some(shell(
         &format!(
             r#"{CORE}
@@ -207,9 +227,9 @@ fn mutate(t: &TmuxSessionRef, action: &str, only_if_alone: bool) -> Option<Strin
 moke_verify
 case "$?" in 0) :;; 2) moke_result STALE; exit 0;; *) moke_result UNKNOWN; exit 0;; esac
 {action}
-moke_out=$(tmux $moke_no_start -u -S "$moke_socket" if-shell -F -t {id} {guard} "$moke_action" {stale} 2>&1)
+moke_out=$(tmux $moke_no_start -u -S "$moke_socket" if-shell -F -t {id} {guard} "$moke_action" {stale} 2>&1{capture})
 moke_rc=$?
-if [ "$moke_out" = '__MOKE_TMUX_V1__|STALE' ] || [ "$moke_out" = {missing} ]; then moke_result STALE
+{check}if [ "$moke_out" = '__MOKE_TMUX_V1__|STALE' ] || [ "$moke_out" = {missing} ]; then moke_result STALE
 elif [ "$moke_rc" -eq 0 ]; then moke_result OK
 else moke_result FAILED; fi"#
         ),
@@ -222,11 +242,11 @@ pub fn rename(t: &TmuxSessionRef, value: &str) -> Option<String> {
     let action = naming("moke_action", value, |name| {
         format!("rename-session -t {id} -- {name}")
     })?;
-    mutate(t, &action, false)
+    mutate(t, &action, false, Some(value))
 }
 pub fn detach(t: &TmuxSessionRef) -> Option<String> {
     let command = format!("detach-client -s {}", quote(&t.id));
-    mutate(t, &format!("moke_action={}", quote(&command)), false)
+    mutate(t, &format!("moke_action={}", quote(&command)), false, None)
 }
 pub fn kill(t: &TmuxSessionRef, only_if_alone: bool) -> Option<String> {
     let command = format!("kill-session -t {}", quote(&t.id));
@@ -234,6 +254,7 @@ pub fn kill(t: &TmuxSessionRef, only_if_alone: bool) -> Option<String> {
         t,
         &format!("moke_action={}", quote(&command)),
         only_if_alone,
+        None,
     )
 }
 
