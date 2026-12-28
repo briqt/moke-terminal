@@ -50,7 +50,7 @@ optional fields use the defaults below. Global commands omit view.
 
 | Request | Result data and effect |
 | --- | --- |
-| `{"op":"info"}` | `{"abi":3}` |
+| `{"op":"info"}` | `{"abi":3,"remote":1}` |
 | `{"op":"settings","language":"zh"}` | Read preferences. Optional language zh or en sets built-in shell names in this process. Send first on startup. |
 | `{"op":"set","patch":{"font":16}}` | Merge changed fields only, persist, return full preferences. |
 | `{"op":"shells","refresh":true}` | Discover and merge shells, return menu. False or omitted reads cache, scanning if empty. Keep the last menu visible while refreshing. |
@@ -148,10 +148,52 @@ Status codes are OK (0), EMPTY (1), MORE (2), PASS (3), VERSION (-1),
 INVALID argument (-2), CLOSED (-3), BUSY (-4), caught PANIC (-5) and
 platform failure FAILED (-6). Non-null pointers must be valid and aligned.
 
-## Prompts (format only)
+## Saved SSH hosts
 
-A prompt is `{"event":"ask","ask":7,"view":1,"kind":"password"}`.
-The UI responds with a numbered command such as
-`{"op":"answer","ask":7,"value":"…"}`. Closing the view invalidates
-outstanding questions. Use this exchange for credentials and host trust.
-Never log secrets. Erase native secret buffers immediately after use.
+Check `info.data.remote == 1` before showing SSH controls. Hosts are saved
+separately from window preferences. The host list returns public fields only.
+Each entry carries an opaque revision string. Preserve it when editing,
+deleting or connecting, including the connection after a save. Refer to
+hosts by source, id and revision, never by their display names.
+
+| Request | Result data and effect |
+| --- | --- |
+| `{"op":"hosts"}` | `{"hosts":[{"source":"saved","id":"…","revision":"…","name":"…","group":"","user":"…","address":"…","port":22,"auth":"password","last":0}]}` |
+| `{"op":"saveHost","name":"…","group":"","address":"…","port":22,"user":"…"}` | Create a direct SSH host. Returns the saved entry. For an edit include source, id and revision at the top level. |
+| `{"op":"deleteHost","source":"saved","id":"…","revision":"…"}` | Delete after confirmation. Does not retarget any open sessions. |
+| `{"op":"open","view":4,"after":2,"host":{"source":"saved","id":"…","revision":"…"}}` | Open a saved host. Do not include shell, directory, clean or duplicate. Completes when the session is ready. |
+| `{"op":"restart","view":4}` | Reconnect in place using the original host reference. Keep the old screen on failure or cancellation. |
+| `{"op":"answer","view":4,"attempt":5,"ask":8,"accept":true}` | Trust the displayed fingerprint. False rejects it. |
+| `{"op":"answer","view":4,"attempt":5,"ask":9,"value":"…"}` | Supply a password for this connection only. Never store this command or log its contents. |
+
+An error code of `conflict` means the record changed. Keep the draft and
+offer to refresh. `missing`, `unsupported` and `read` indicate a missing
+host, unsupported settings or unavailable records. Never try a different
+target. Invalid input returns `invalid`. A write failure returns `write`.
+On successful save or deletion reload the host list. Passwords never go
+in host entries.
+
+The session event for a remote view also contains `source:"saved"`, `host`
+(the host id), `attempt` (a new number for each connection), `address`,
+`port`, `user` and `stage`. Stages are `connecting`, `trust`, `login`,
+`asking`, `opening`, `ready` and `disconnected`. An ended or failed
+connection keeps its view. Offer reconnect and close. Failures include
+`changed` (different host key), `refused` (trust rejected), `auth`
+(login failed), `write`, `read`, `conflict`, `missing`, `unsupported` and
+`connect`. Do not retry automatically. Local session events are unchanged.
+
+```json
+{"event":"sections","view":0,"value":[{"host":"","name":"","views":[2]},{"host":"…","name":"…","views":[4]}]}
+{"event":"ask","view":4,"value":{"attempt":5,"ask":8,"kind":"trust","address":"…","port":22,"user":"…","algorithm":"…","fingerprint":"…"}}
+{"event":"dismiss","view":4,"value":{"attempt":5,"ask":8}}
+{"event":"ask","view":4,"value":{"attempt":5,"ask":9,"kind":"password","address":"…","port":22,"user":"…"}}
+```
+
+Sections replace the sidebar grouping and order. The empty host denotes
+the local group. Keep groups with just one view. Questions belong to a
+single view, attempt and ask number. Show them in that pane only, even
+when switching sessions. Clear a password field on submission or dismissal.
+A late answer returns `stale`. Cancel the pending open or restart to abort
+a login. Never forward pending keystrokes into a new connection. Before
+ready the terminal accepts only the current server question in stage
+`asking`. Those questions are answered directly in the terminal.
