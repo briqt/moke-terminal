@@ -16,6 +16,33 @@ status is unknown, the last session always asks for confirmation. Enter
 confirms and Escape cancels. The setting for close prompts applies to
 individual sessions that still have an undo option.
 
+## SSH and remote sessions
+
+Saved hosts use direct SSH with password authentication. Open **Hosts**,
+choose **Add host**, then **Save and connect**. Verify the fingerprint when
+prompted. Enter your password each time you connect.
+
+**SSH configuration** lists read-only entries from your user and system SSH
+files. Supported direct connections can use configured keys. For entries
+marked **Local ssh required**, such as those using a jump host, run `ssh`
+in a local shell. Select an **Unavailable** entry to see why it cannot connect.
+
+To use tmux, edit a saved host and set **Terminal multiplexer** to **tmux**.
+After login, select an existing session or choose **Use a regular shell**
+when offered. Use **Other remote sessions** under that host in the sidebar
+to open another session or switch to its existing pane. If the list or the
+destination changes during selection, refresh and choose again.
+
+After a disconnect, **Reconnect** retries the original destination in the
+same pane. If an SSH entry points elsewhere, review it in **Hosts**. A new
+tmux session with the same name requires a new choice. Closing the pane
+disconnects this client without ending the tmux session.
+
+## Navigation and input
+
+In narrow windows, Ctrl+Shift+B opens the sidebar over the terminal.
+Press Escape to dismiss it.
+
 Press F6 to leave the terminal and Tab through the window controls, including
 undo and retry actions. Once focus enters the terminal, Tab goes to the
 running program. Escape cancels a title edit before leaving Settings.
@@ -33,10 +60,17 @@ running program. Escape cancels a title edit before leaving Settings.
 | Settings | Ctrl+, if the keystroke reaches the window |
 | Adjust or reset font size | Ctrl+Plus, Ctrl+Minus or Ctrl+0 |
 
-When pasted text contains a line break, including a final return, the
-terminal shows the first lines in the current pane. Press Enter to paste or
-Escape to cancel. Programs that request bracketed paste receive the text
-directly. Ctrl+C stops the rest of a long paste.
+In **Settings → Terminal and input**, **Open menu** is the default right-click
+action with or without **Copy on selection**. **Copy or paste** copies selected
+text or pastes if nothing is selected, and becomes **Paste** when selections
+are copied automatically. Programs that capture the mouse receive regular
+right-clicks. Shift+right-click opens the terminal menu.
+
+At a server login prompt, pasting supplies only the first line without a
+preview. Programs that request bracketed paste receive text directly.
+Otherwise, pasted text with any line break, even a final return, opens a
+preview in the current pane. Press Enter to paste or Escape to cancel.
+Ctrl+C stops the rest of a long paste.
 
 Open Settings from the sidebar to change the theme, transparency, font size,
 copy and paste behavior, default shell, starting folder and close prompts.
