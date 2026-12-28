@@ -72,7 +72,7 @@ optional fields use the defaults below. Global commands omit view.
 
 | Request | Result data and effect |
 | --- | --- |
-| `{"op":"info"}` | `{"abi":3,"remote":1,"config":1}` |
+| `{"op":"info"}` | `{"abi":3,"remote":1,"config":1,"tmux":1}` |
 | `{"op":"settings","language":"zh"}` | Read preferences. Optional language zh or en sets built-in shell names in this process. Send first on startup. |
 | `{"op":"set","patch":{"font":16}}` | Merge changed fields only, persist, return full preferences. |
 | `{"op":"shells","refresh":true}` | Discover and merge shells, return menu. False or omitted reads cache, scanning if empty. Keep the last menu visible while refreshing. |
@@ -85,6 +85,7 @@ optional fields use the defaults below. Global commands omit view.
 | `{"op":"close","view":2}` | UI confirms first. Immediately hide the row, return `{"undo":true}`. The last visible session closes without undo and returns false. |
 | `{"op":"undo","view":2}` | Within 5000 ms restore in place. Rebind and focus on success. Error expired otherwise. |
 | `{"op":"copy","view":2}`, `paste`, `selectAll` | Clipboard or selection operation on this view. |
+| `{"op":"pasteDecision","view":2,"token":7,"accept":true}` | Answer the current paste prompt once. False cancels. |
 
 Pass optional `"requireUndo":true` on close when relying on the undo period.
 If this would now close the last session, the command returns status error
@@ -170,6 +171,47 @@ Status codes are OK (0), EMPTY (1), MORE (2), PASS (3), VERSION (-1),
 INVALID argument (-2), CLOSED (-3), BUSY (-4), caught PANIC (-5) and
 platform failure FAILED (-6). Non-null pointers must be valid and aligned.
 
+## Text paste
+
+Keyboard shortcuts, menu paste, direct right clicks and text commits containing
+a line break use the same terminal paste path. Keep sending ordinary keys
+through the key API. A server question accepts only its own answer, without
+a preview. Require a focused, visible, ready terminal for all other pastes.
+
+The host checks the clipboard sequence when opening the clipboard, reads it
+once and prepares one batch. CRLF and LF become CR. Other control characters
+except tab are removed. When the terminal requests bracketed paste the host
+sends the batch directly with one pair of delimiters. Otherwise any CR,
+including a single final return, needs an explicit decision.
+
+~~~json
+{"event":"pasteConfirm","view":2,"value":{"token":7,"attempt":0,"paneSample":0,"lines":4,"first":["one","","three"],"top":64}}
+{"event":"pasteConfirm","view":2,"value":{"token":7,"closed":true}}
+~~~
+
+Show the first event only in the original view, attempt and pane sample
+(both numbers are zero for a local session). Keep focus there. The top
+offset in logical pixels suggests a position below the cursor. The preview
+contains up to three plain text lines, each
+limited to 160 scalars plus an ellipsis. Directional controls and Unicode
+line separators appear as replacement characters. Empty lines count. A
+trailing return terminates the last line without adding another. Never log,
+store or send the preview back.
+
+Send pasteDecision for the displayed token on Enter or Paste, with accept
+false on Escape or Cancel. Unrelated, late and duplicate replies cannot
+authorize a batch. A decision acknowledges only the answer. A menu paste
+keeps its own command ID until completion, cancellation or failure.
+The closed event retires the matching prompt and replaces any unread prompt
+for this view. Clear the preview immediately on blur or detach.
+
+Losing focus, hiding or rebinding the surface, changing connection, switching
+the observed remote pane, changing input modes or closing the view invalidates
+pending input. Ctrl+C interrupts a long paste. If the opener reached the
+writer, the matching pane still receives one closing delimiter while the
+same bracketed-paste request is active. Bytes already handed to the connection
+cannot be recalled.
+
 ## Saved SSH hosts
 
 Check `info.data.remote == 1` before showing SSH controls. Hosts are saved
@@ -229,10 +271,15 @@ a login. Never forward pending keystrokes into a new connection. Before
 ready the terminal accepts only the current server question in stage
 `asking`. Those questions are answered directly in the terminal.
 The `question` field identifies the current server question or is zero
-when none is active. For a remote paste pass the attempt and question
-captured when invoking the menu, e.g.
-`{"op":"paste","view":4,"attempt":5,"question":0}`. The native host
-checks these values again on delivery and discards stale input.
+when none is active. For a remote paste pass the attempt, question and
+`paneSample` captured when invoking the menu, e.g.
+`{"op":"paste","view":4,"attempt":5,"question":0,"paneSample":3}`.
+An absent sample means zero. The native host checks these values against the
+delivered session and the active input target. Only the current question may
+accept an answer. Pasted answers use the first line only, ignore control
+characters and submit on a line ending. Submission discards keys buffered
+during the read. A pending picker cannot authorize input for a later shell
+on the same connection.
 
 ## Read-only SSH configuration
 
@@ -278,8 +325,11 @@ the setting on edit. Configuration sources remain read-only. An open
 that finds a pending pane returns its existing `data.view`.
 
 An enabled session adds `tmux:true`, `destination` (pending, shell or
-remote), `remoteName` and `remoteList`. After login a pending pane reaches
-phase ready, stage selecting. Keep its terminal input disabled until
+remote), `remoteName`, `paneSample` and `remoteList`. The sample identifies
+the observed pane binding within an attempt. It changes even on a switch
+away and back. Use the list generation separately for list actions.
+After login a pending pane reaches phase ready, stage selecting.
+Keep its terminal input disabled until
 stage ready. Server questions in stage asking retain their normal priority.
 Escape in the picker closes only the local pane.
 

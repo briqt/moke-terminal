@@ -32,6 +32,7 @@ pub async fn exchange(
     window: usize,
     text: Option<String>,
     cancel: Arc<AtomicBool>,
+    sequence: u32,
 ) -> Result<String> {
     if window == 0 {
         return Err("clipboard");
@@ -43,7 +44,7 @@ pub async fn exchange(
     let start = std::thread::Builder::new()
         .name("clipboard".into())
         .spawn(move || {
-            let result = access(window, text, &cancel);
+            let result = access(window, text, &cancel, sequence);
             ACTIVE.store(false, Ordering::Release);
             let _ = tx.send(result);
         });
@@ -54,7 +55,12 @@ pub async fn exchange(
     rx.await.map_err(|_| "clipboard")?
 }
 
-fn access(window: usize, text: Option<String>, cancel: &AtomicBool) -> Result<String> {
+fn access(
+    window: usize,
+    text: Option<String>,
+    cancel: &AtomicBool,
+    sequence: u32,
+) -> Result<String> {
     unsafe {
         let hwnd = HWND(window as _);
         for wait in [0, 10, 20, 40, 80, 120] {
@@ -63,13 +69,13 @@ fn access(window: usize, text: Option<String>, cancel: &AtomicBool) -> Result<St
                 return Err("cancelled");
             }
             if OpenClipboard(Some(hwnd)).is_ok() {
-                return exchange_open(text, cancel);
+                return exchange_open(text, cancel, sequence);
             }
         }
         Err("busy")
     }
 }
-fn exchange_open(text: Option<String>, cancel: &AtomicBool) -> Result<String> {
+fn exchange_open(text: Option<String>, cancel: &AtomicBool, sequence: u32) -> Result<String> {
     unsafe {
         let _open = Open;
         if let Some(text) = text {
@@ -89,6 +95,10 @@ fn exchange_open(text: Option<String>, cancel: &AtomicBool) -> Result<String> {
             let _ = GlobalFree(Some(mem));
             Err("clipboard")
         } else {
+            // The owner may have changed while the open was waiting.
+            if sequence == 0 || sequence != crate::clipboard_sequence() {
+                return Err("cancelled");
+            }
             if IsClipboardFormatAvailable(UNICODE).is_err() {
                 return Err("no_text");
             }

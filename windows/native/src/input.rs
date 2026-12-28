@@ -34,6 +34,7 @@ pub struct Stroke {
     raw: Key,
     symbol: Option<char>,
     pub letter: Option<char>,
+    pub paste: Option<u32>,
 }
 impl std::ops::Deref for Stroke {
     type Target = Key;
@@ -56,7 +57,12 @@ impl Stroke {
         } else {
             symbol
         };
+        use moke_domain::keyboard::{TerminalShortcut, windows_shortcut};
+        let paste = windows_shortcut(letter, k.ctrl(), k.shift(), k.alt(), false)
+            == Some(TerminalShortcut::Paste)
+            || (k.shift() && !k.ctrl() && !k.alt() && k.vk == 45);
         Self {
+            paste: paste.then(crate::clipboard_sequence),
             raw: k,
             symbol,
             letter,

@@ -636,6 +636,7 @@ mod tests {
         let question = Destination {
             view: 4,
             attempt: 5,
+            sample: 0,
             question: 7,
             allowed: true,
         };

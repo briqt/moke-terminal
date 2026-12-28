@@ -2,34 +2,117 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use super::*;
-use std::{pin::Pin, time::Duration};
+use moke_kernel::rules::InputResult;
+use std::sync::atomic::AtomicU64;
+use std::{cell::RefCell, pin::Pin, rc::Rc, time::Duration};
+use tokio::sync::oneshot;
+
+// View IDs can outlive a connection. Never reuse a decision on another view.
+static NEXT_TOKEN: AtomicU64 = AtomicU64::new(1);
+
+pub(super) enum Action {
+    Copy,
+    Paste(u32),
+    Text(String),
+}
 
 pub(super) struct Transfer {
     id: u64,
+    token: u64,
+    reply: Rc<RefCell<Option<oneshot::Sender<()>>>>,
+    pub(super) revision: i64,
+    destination: Option<Destination>,
     pub(super) keep_selection: bool,
     pub(super) cancel: Arc<AtomicBool>,
     selection: Option<(Mark, Mark)>,
     bracket: Arc<AtomicBool>,
+    original: moke_kernel::session::Session,
     pub(super) task: Pin<Box<dyn Future<Output = Result<()>>>>,
 }
 
 impl View {
+    pub(super) fn can_paste(&self) -> bool {
+        self.focus
+            && self.shell.is_some()
+            && !self.revoked.load(Ordering::Acquire)
+            && self.window != 0
+            && self.size.visible()
+            && self.expires.is_none()
+            && !self.cancelled()
+            && !self.shared.events.closing.load(Ordering::Acquire)
+            && match self.input() {
+                Some(d) => {
+                    d.allowed
+                        && ((self.stage == "ready" && d.question == 0)
+                            || (self.stage == "asking" && d.question != 0))
+                }
+                None => self.phase == "ready" && self.item.get("source").is_none(),
+            }
+    }
+
+    pub(super) fn waiting_for_paste(&self) -> bool {
+        self.transfer
+            .as_ref()
+            .is_some_and(|t| t.reply.borrow().is_some())
+    }
+
+    // Only an explicit reply to this prompt can release the prepared text.
+    // Queued key events, including an earlier Enter, are never replies.
+    pub(super) async fn decide_paste(&mut self, token: u64, accept: bool) -> Result<()> {
+        let t = self
+            .transfer
+            .as_ref()
+            .filter(|t| t.token == token)
+            .ok_or("stale")?;
+        if !self.waiting_for_paste() {
+            return Err("stale");
+        }
+        self.early.clear();
+        if !accept {
+            self.finish_transfer(Err("cancelled")).await;
+            return Ok(());
+        }
+        if !self.can_paste()
+            || t.cancel.load(Ordering::Acquire)
+            || t.destination != self.input()
+            || self
+                .shell
+                .as_ref()
+                .is_none_or(|s| s.encoding_revision != t.revision)
+        {
+            self.finish_transfer(Err("cancelled")).await;
+            return Err("stale");
+        }
+        let reply = t.reply.take().ok_or("stale")?;
+        self.shared.events.notify(
+            self.id,
+            "pasteConfirm",
+            json!({"token":token,"closed":true}),
+        );
+        reply.send(()).map_err(|_| "stale")
+    }
+
     pub(super) async fn start_transfer(
         &mut self,
-        copy: bool,
+        action: Action,
         id: u64,
         cancel: Arc<AtomicBool>,
     ) -> Result<()> {
-        if self.transfer.is_some() {
+        // An unbound direct click or keystroke has no caller to notify.
+        // The menu command still needs one final result.
+        if !matches!(action, Action::Copy) && !self.can_paste() {
+            return if id == 0 { Ok(()) } else { Err("stale") };
+        }
+        if self.transfer.is_some() || self.shift_enter.is_some() {
             return Err("busy");
         }
-        let selection = if copy {
+        let selection = if matches!(action, Action::Copy) {
             Some(self.anchor.zip(self.end).ok_or("changed")?)
         } else {
             None
         };
         let shell = self.shell.as_ref().ok_or("closed")?;
-        let text = if copy {
+        let text = if selection.is_some() {
             Some(shell.selected(self.held.ok_or("changed")?).await?)
         } else {
             None
@@ -38,23 +121,85 @@ impl View {
         let bracket = Arc::new(AtomicBool::new(false));
         let open = bracket.clone();
         let work = shell.paste_target();
+        let opening = self.opening.as_ref().map(|(_, flag)| flag.clone());
         let flag = cancel.clone();
+        let revoked = self.revoked.clone();
+        let revision = shell.encoding_revision;
+        let destination = self.input();
+        let attempt = destination.map_or(0, |d| d.attempt);
+        let sample = destination.map_or(0, |d| d.sample);
+        let view = self.id;
+        let shared = self.shared.clone();
+        let token = NEXT_TOKEN.fetch_add(1, Ordering::Relaxed);
+        let size = self.size;
+        let reply = Rc::new(RefCell::new(None));
+        let prompt = reply.clone();
         let task = Box::pin(async move {
-            let value =
-                tokio::time::timeout(Duration::from_secs(2), exchange(window, text, flag.clone()))
+            let value = match action {
+                Action::Text(value) => value,
+                _ => {
+                    let sequence = match action {
+                        Action::Paste(n) => n,
+                        _ => 0,
+                    };
+                    tokio::time::timeout(
+                        Duration::from_secs(2),
+                        exchange(window, text, flag.clone(), sequence),
+                    )
                     .await
-                    .map_err(|_| "clipboard")??;
-            if !copy && !value.is_empty() {
-                work.send(value, flag, open).await?;
+                    .map_err(|_| "clipboard")??
+                }
+            };
+            if selection.is_some() {
+                return Ok(());
             }
-            Ok(())
+            if value.is_empty() || revoked.load(Ordering::Acquire) || flag.load(Ordering::Acquire) {
+                return Err("cancelled");
+            }
+            let Some(paste) = work
+                .prepare(value, flag.clone(), revoked.clone(), opening)
+                .await?
+            else {
+                return Ok(());
+            };
+            if let Some(preview) = paste.preview() {
+                if revoked.load(Ordering::Acquire) || flag.load(Ordering::Acquire) {
+                    return Err("cancelled");
+                }
+                let (tx, rx) = oneshot::channel();
+                prompt.replace(Some(tx));
+                let row = shared.cursor.load(Ordering::Acquire) >> 16;
+                let bottom = size.px(10) + (row + 1) * u32::from(size.grid().cell_height);
+                let top = bottom.saturating_mul(96) / size.dpi.max(1);
+                shared.events.notify(
+                    view,
+                    "pasteConfirm",
+                    json!({
+                        "token":token, "attempt":attempt, "paneSample":sample,
+                        "lines":preview.lines, "first":preview.first, "top":top
+                    }),
+                );
+                rx.await.map_err(|_| "cancelled")?;
+            }
+            match paste.send(flag, revoked, open).await {
+                InputResult::Accepted => Ok(()),
+                InputResult::Busy => Err("busy"),
+                InputResult::TooLarge => Err("too_large"),
+                InputResult::Closed => Err("closed"),
+                InputResult::NotReady | InputResult::Stale => Err("cancelled"),
+            }
         });
         self.transfer = Some(Transfer {
             keep_selection: false,
             id,
+            token,
+            reply,
+            revision,
+            destination,
             cancel,
             selection,
             bracket,
+            original: shell.session.clone(),
             task,
         });
         Ok(())
@@ -65,12 +210,29 @@ impl View {
         };
         t.cancel.store(true, Ordering::Release);
         drop(t.task);
+        if t.reply.take().is_some() {
+            self.shared.events.notify(
+                self.id,
+                "pasteConfirm",
+                json!({"token":t.token,"closed":true}),
+            );
+        }
+        if t.selection.is_none() && result != Err("closed") {
+            match t.original.end_paste(t.cancel, t.bracket).await {
+                InputResult::Accepted => (),
+                InputResult::Closed | InputResult::NotReady | InputResult::Stale => {
+                    if result != Err("cancelled") {
+                        result = Err("closed");
+                    }
+                }
+                InputResult::Busy => result = Err("busy"),
+                InputResult::TooLarge => result = Err("too_large"),
+            }
+        }
         if t.selection.is_none()
-            && result != Err("closed")
-            && let Some(s) = &self.shell
-            && let Err(code) = s.end_paste(t.bracket).await
+            && (result.is_err() || self.shell.as_ref().is_some_and(Shell::answer_submitted))
         {
-            result = Err(code);
+            self.early.clear();
         }
         if result.is_ok()
             && !t.keep_selection
@@ -86,6 +248,7 @@ impl View {
             self.shared.events.finish(t.id, result)
         } else if let Err(code) = result
             && !matches!(code, "closed" | "cancelled")
+            && (t.selection.is_some() || self.can_paste() && self.input() == t.destination)
         {
             self.error(code)
         }

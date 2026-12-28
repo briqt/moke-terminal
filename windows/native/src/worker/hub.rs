@@ -282,6 +282,7 @@ impl Hub {
                 v.close(kernel).await;
                 v.removed = true;
             }
+            v.sync_pane().await;
             if let Some(link) = v.link.as_ref().filter(|l| l.enabled) {
                 link.visibility(
                     &kernel.port,
@@ -499,7 +500,7 @@ impl Hub {
                         Message::Text(_)
                         | Message::Compose(_)
                         | Message::Key(_)
-                        | Message::Pointer(_)
+                        | Message::Pointer(..)
                             if v.login.is_some() || v.item.get("source").is_some() =>
                         {
                             return;
@@ -558,11 +559,7 @@ impl Hub {
                 let i = self.index(view).unwrap();
                 let v = &mut self.views[i];
                 let stamp = v.input().ok_or("stale")?;
-                if self.active != view
-                    || job.args["attempt"] != stamp.attempt
-                    || job.args["question"] != stamp.question
-                    || !stamp.allowed
-                {
+                if self.active != view || !stamp.permits_paste(&job.args) {
                     return Err("stale");
                 }
                 v.action(kernel, Message::Command(view, id, op, job.cancel, job.args))
@@ -737,7 +734,7 @@ impl Hub {
                 }
                 // An exit racing the close can already have stopped the
                 // kernel. The tab still needs a definitive close result.
-                let _ = v.action(kernel, Message::Focus(false)).await;
+                let _ = v.action(kernel, Message::Focus(None)).await;
                 if v.opening.is_some() && (v.login.is_some() || v.phase == "new") {
                     if let Some((_, cancel)) = &v.opening {
                         cancel.store(true, Ordering::Release);
@@ -787,7 +784,11 @@ impl Hub {
                     if op == Op::Copy {
                         return Ok(Some(data));
                     }
-                    return Err("missing");
+                    return Err(if matches!(op, Op::Paste | Op::PasteDecision) {
+                        "stale"
+                    } else {
+                        "missing"
+                    });
                 };
                 self.views[i]
                     .action(kernel, Message::Command(view, id, op, job.cancel, job.args))

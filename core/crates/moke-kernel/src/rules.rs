@@ -75,6 +75,12 @@ pub enum Source {
     Focus,
     Scroll(u64, i64),
     Attachment(Context),
+    /// Only the matching pane and bracketed-paste request may receive this.
+    #[cfg(feature = "vt")]
+    PasteEnd {
+        sample: u64,
+        request: u64,
+    },
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Write {
@@ -92,6 +98,8 @@ pub enum Write {
 #[derive(Default)]
 pub struct Writes {
     items: VecDeque<Write>,
+    #[cfg(feature = "vt")]
+    paste_end: Option<Write>,
     // Admission limits count data only.
     data: usize,
     bytes: usize,
@@ -107,7 +115,8 @@ impl Writes {
     /// Only a lone ordinary size can wait. Any following bytes need it written first.
     #[cfg(feature = "vt")]
     pub(crate) fn can_defer_resize(&self) -> bool {
-        self.data == 0
+        // A reserved close is charged but has not entered the queue yet.
+        self.data == usize::from(self.paste_end.is_some())
             && matches!(
                 self.items.front(),
                 Some(Write::Resize { forced: false, .. })
@@ -189,6 +198,42 @@ impl Writes {
                     self.batches -= 1;
                     self.scroll -= data.len();
                     self.data -= 1;
+                }
+                item => settle(&mut self.items, item),
+            }
+        }
+    }
+    // The first chunk has just left the queue. Keep one of its slots
+    // and six of its bytes charged until the matching close is dequeued.
+    #[cfg(feature = "vt")]
+    pub(crate) fn reserve_paste_end(&mut self, sample: u64, request: u64) {
+        let bytes = b"\x1b[201~".to_vec();
+        self.data += 1;
+        self.bytes += bytes.len();
+        self.paste_end = Some(Write::Data(bytes, Source::PasteEnd { sample, request }));
+    }
+    #[cfg(feature = "vt")]
+    pub(crate) fn paste_open(&self) -> bool {
+        self.paste_end.is_some()
+    }
+    #[cfg(feature = "vt")]
+    pub(crate) fn finish_paste(&mut self) {
+        if let Some(end) = self.paste_end.take() {
+            self.items.push_back(end);
+        }
+    }
+    /// A withdrawn paste must free its slot even when the writer is
+    /// blocked. At most one insert owns the current context's receipt.
+    #[cfg(feature = "vt")]
+    pub(crate) fn withdraw_paste(&mut self, context: Context) {
+        use zeroize::Zeroize;
+        let capacity = self.items.len();
+        for item in std::mem::replace(&mut self.items, VecDeque::with_capacity(capacity)) {
+            match item {
+                Write::Data(mut data, Source::Attachment(expected)) if expected == context => {
+                    self.bytes -= data.len();
+                    self.data -= 1;
+                    data.zeroize();
                 }
                 item => settle(&mut self.items, item),
             }

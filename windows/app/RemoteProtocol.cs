@@ -171,10 +171,14 @@ internal sealed class Connection(RemoteHost target)
     internal bool HasList(ulong attempt) => Target.Tmux && attempt != 0 && Attempt == attempt &&
         Stage is ("ready" or "selecting") && Catalog.State == "known";
     internal ulong ServerQuestion { get; private set; }
+    internal ulong PaneSample { get; private set; }
     internal bool AcceptsInput => !Cancelling && Question == null &&
         ((Stage == "ready" && !Pending) || (Stage == "asking" && ServerQuestion != 0));
 
-    internal JsonObject PasteTarget() => new() { ["attempt"] = Attempt, ["question"] = ServerQuestion };
+    internal JsonObject PasteTarget() => new()
+    {
+        ["attempt"] = Attempt, ["question"] = ServerQuestion, ["paneSample"] = PaneSample
+    };
     private ulong previous;
     private ulong? choosingFrom;
     private readonly HashSet<ulong> seenQuestions = [];
@@ -301,6 +305,7 @@ internal sealed class Connection(RemoteHost target)
             Question = null;
         }
         else if (stage is "ready" or "asking" or "opening" or "selecting") Question = null;
+        PaneSample = value.Number("paneSample");
         ServerQuestion = stage == "asking" ? value.Number("question") : 0;
         Stage = stage;
         return true;

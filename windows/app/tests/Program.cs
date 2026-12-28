@@ -169,6 +169,11 @@ internal static unsafe class Program
         regular.FinishSelection(Parse("""{"status":"ok"}"""));
         if (!regular.AcceptsInput || regular.Pending || regular.Reopens(mux))
             throw new Exception("Regular shell was treated as unanswered");
+        var beforeSwitch = regular.PasteTarget();
+        if (!regular.Snapshot(Parse("""{"host":"a","source":"saved","tmux":true,"attempt":4,"stage":"ready","destination":"remote","paneSample":3}""")) ||
+            (ulong)beforeSwitch["paneSample"] != 0 || (ulong)regular.PasteTarget()["paneSample"] != 3 ||
+            (ulong)regular.PasteTarget()["attempt"] != 4 || !regular.AcceptsInput)
+            throw new Exception("Paste target did not follow the observed pane");
         if (!regular.ReuseOnly) throw new Exception("A live shell could be replaced");
         regular.BeginSelection(22);
         if (!regular.Snapshot(Parse("""{"host":"a","source":"saved","tmux":true,"attempt":7,"stage":"login","destination":"remote"}""")) ||

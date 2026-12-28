@@ -176,6 +176,12 @@ internal sealed class Host
                 }
                 using var doc = JsonDocument.Parse(buffer.AsMemory(0, (int)length));
                 var message = doc.RootElement;
+                if (message.Str("event") == "pasteConfirm")
+                {
+                    try { if (!Closing) Received?.Invoke(message); }
+                    finally { buffer.AsSpan(0, (int)length).Clear(); }
+                    continue;
+                }
                 if (message.Str("event") == "stopped")
                 {
                     Shutdown(flush: false);

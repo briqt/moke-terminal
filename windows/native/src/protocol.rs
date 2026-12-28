@@ -37,6 +37,7 @@ pub enum Op {
     Close,
     Copy,
     Paste,
+    PasteDecision,
     #[cfg(debug_assertions)]
     ResetDevice,
     #[cfg(debug_assertions)]
@@ -106,6 +107,11 @@ impl Op {
             "close" => Self::Close,
             "copy" => Self::Copy,
             "paste" => Self::Paste,
+            "pasteDecision"
+                if v["token"].as_u64().is_some_and(|n| n > 0) && v["accept"].is_boolean() =>
+            {
+                Self::PasteDecision
+            }
             #[cfg(debug_assertions)]
             "debug.reset" => Self::ResetDevice,
             #[cfg(debug_assertions)]
@@ -207,7 +213,13 @@ impl Events {
     pub fn notify(&self, view: u64, event: &'static str, body: Value) {
         let key = matches!(
             event,
-            "session" | "title" | "directory" | "selection" | "sections" | "configChanged"
+            "session"
+                | "title"
+                | "directory"
+                | "selection"
+                | "sections"
+                | "configChanged"
+                | "pasteConfirm"
         )
         .then_some((view, event));
         let destination = (event == "session"
@@ -215,6 +227,7 @@ impl Events {
         .then(|| super::Destination {
             view,
             attempt: body["attempt"].as_u64().unwrap_or_default(),
+            sample: body["paneSample"].as_u64().unwrap_or_default(),
             question: body["question"].as_u64().unwrap_or_default(),
             allowed: matches!(body["stage"].as_str(), Some("ready" | "asking")),
         });

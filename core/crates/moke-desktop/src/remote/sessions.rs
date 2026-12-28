@@ -50,6 +50,10 @@ impl Link {
             && !self.plain.load(Ordering::Acquire)
             && (self.intent == TmuxIntent::None || self.missing.load(Ordering::Acquire))
     }
+    /// Monotonic on a change of pane or binding, even on a return to the same pane.
+    pub fn pane_sample(&self) -> u64 {
+        *self.pane.lock().unwrap()
+    }
     pub fn state(&self) -> Option<Arc<TmuxView>> {
         self.observed.lock().unwrap().clone()
     }
@@ -369,7 +373,9 @@ impl Sessions {
         let mut changed = false;
         let mut data = self.data.lock().unwrap();
         for (state, sample) in delivery.views.iter().zip(delivery.samples) {
-            if let Some(link) = data.links.get(&state.scope.connection_id) {
+            if let Some(link) = data.links.get(&state.scope.connection_id)
+                && state.scope == link.scope
+            {
                 *link.pane.lock().unwrap() = sample;
             }
         }

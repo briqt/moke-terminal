@@ -50,6 +50,28 @@ impl Display {
         self.input(input, source)
     }
 
+    /// A clipboard answer can submit this question once. Editing keys
+    /// have meaning only when typed. Return whether this question ended.
+    pub fn paste_answer(&mut self, question: u64, text: String) -> Result<bool, InputResult> {
+        let text = Zeroizing::new(text);
+        if question == 0 || self.question() != question {
+            return Err(InputResult::Stale);
+        }
+        let end = text.find(['\r', '\n']);
+        let mut answer: String = text[..end.unwrap_or(text.len())]
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(LINE)
+            .collect();
+        if end.is_some() {
+            answer.push('\r');
+        }
+        match self.typed(question, Input::Bytes(answer.into_bytes()), Source::User) {
+            InputResult::Accepted => Ok(self.question() != question),
+            other => Err(other),
+        }
+    }
+
     /// Shows a question and takes what is typed as its answer.
     pub(super) fn ask(&mut self, question: Asked) -> moke_vt::Result<()> {
         let mut text = String::new();
@@ -217,6 +239,35 @@ mod tests {
             .unwrap()
             .trim()
             .into()
+    }
+
+    #[tokio::test]
+    async fn paste_answers_one_question_without_interpreting_edit_keys() {
+        let port = port();
+        let (session, mut answers) = asked_by(
+            &port,
+            true,
+            vec![
+                (Hop::Target, question("", "First: ", false)),
+                (Hop::Target, question("", "Second: ", false)),
+            ],
+            None,
+        )
+        .await;
+        let first = until(&session, Stage::Asking).await;
+        let paste =
+            |id, value: &'static str| session.turn(move |d| d.paste_answer(id, value.into()));
+        assert_eq!(paste(first, "\x1ba\x08b\x7f\x03").await.unwrap(), Ok(false));
+        assert_eq!(paste(first, "c\r\nextra\n").await.unwrap(), Ok(true));
+        assert_eq!(hears(&mut answers).await.unwrap().as_str(), "abc");
+        let second = until(&session, Stage::Asking).await;
+        assert_eq!(
+            paste(first, "late\n").await.unwrap(),
+            Err(InputResult::Stale)
+        );
+        assert_eq!(paste(second, "x\x03y\n").await.unwrap(), Ok(true));
+        assert_eq!(hears(&mut answers).await.unwrap().as_str(), "xy");
+        session.stop();
     }
 
     #[tokio::test]

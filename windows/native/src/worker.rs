@@ -23,6 +23,7 @@ use crate::clipboard::exchange;
 use serde_json::Value;
 #[cfg(test)]
 use tests::exchange;
+use transfer::Action;
 
 pub fn run(shared: Arc<Shared>, rx: mpsc::UnboundedReceiver<Message>) {
     let kernel = Kernel::new();
@@ -136,6 +137,7 @@ struct View {
     opening: Option<(u64, Arc<AtomicBool>)>,
     previous: Option<Box<Previous>>,
     transfer: Option<transfer::Transfer>,
+    revoked: Arc<AtomicBool>,
     early: Vec<Message>,
     shift_enter: Option<input::Stroke>,
     frame: Option<Arc<Frame>>,
@@ -158,7 +160,21 @@ struct View {
     consumed: std::collections::HashSet<u32>,
 }
 
+fn begins_paste(message: &Message) -> bool {
+    matches!(message, Message::Key(k) if !k.up() && k.paste.is_some())
+        || matches!(message, Message::Text(s) if s.chars().any(char::is_control))
+}
+
 impl View {
+    // A foreground probe can hold keyboard input behind Shift+Enter. A
+    // deferred paste and any following Enter belong to the old binding.
+    fn discard_deferred_paste(&mut self) {
+        if self.shift_enter.is_some()
+            && let Some(i) = self.early.iter().position(begins_paste)
+        {
+            self.early.truncate(i);
+        }
+    }
     fn new(shared: Arc<Shared>, draw: watch::Sender<Option<Scene>>) -> Self {
         Self {
             shared,
@@ -198,6 +214,7 @@ impl View {
             opening: None,
             previous: None,
             transfer: None,
+            revoked: Default::default(),
             early: Vec::new(),
             shift_enter: None,
             frame: None,
@@ -269,15 +286,45 @@ impl View {
         self.paint();
         true
     }
+    fn pane_sample(&self) -> u64 {
+        self.shell.as_ref().map_or(0, Shell::pane_sample)
+    }
+    async fn sync_pane(&mut self) {
+        let Some(link) = self.link.as_ref().filter(|l| l.enabled) else {
+            return;
+        };
+        let sample = link.pane_sample();
+        if self.shell.is_none() || self.pane_sample() == sample {
+            return;
+        }
+        if self.pasting() {
+            self.finish_transfer(Err("cancelled")).await;
+        }
+        self.early.clear();
+        self.preedit.clear();
+        self.consumed.clear();
+        if let Some(shell) = &mut self.shell
+            && shell.bind_pane(sample).await.is_ok()
+        {
+            self.status.changed = true;
+        }
+    }
     fn input(&self) -> Option<Destination> {
         self.login.as_ref().map(|login| Destination {
             view: self.id,
             attempt: login.attempt,
+            sample: self.pane_sample(),
             question: self.shell.as_ref().map_or(0, |s| s.question),
             allowed: self.expires.is_none()
                 && self.window != 0
                 && self.size.visible()
-                && (self.stage == "ready" || (self.stage == "asking" && !login.invalidated())),
+                && (self.stage == "ready"
+                    || (self.stage == "asking"
+                        && !login.invalidated()
+                        && self
+                            .shell
+                            .as_ref()
+                            .is_some_and(|s| s.question != 0 && !s.answer_submitted()))),
         })
     }
     fn cancelled(&self) -> bool {
@@ -323,6 +370,24 @@ impl View {
         timing::mark("snapshot");
         let _ = self.sync_visibility().await;
         self.observe(&snapshot);
+        if self
+            .shell
+            .as_ref()
+            .is_some_and(|s| s.encoding_revision != snapshot.update.encoding_revision)
+        {
+            self.discard_deferred_paste();
+        }
+        if self.pasting()
+            && (!matches!(
+                snapshot.stage,
+                moke_kernel::rules::Stage::Ready | moke_kernel::rules::Stage::Asking
+            ) || self
+                .transfer
+                .as_ref()
+                .is_some_and(|t| t.revision != snapshot.update.encoding_revision))
+        {
+            self.finish_transfer(Err("cancelled")).await;
+        }
         if self.login.is_some() {
             use moke_kernel::rules::Stage::*;
             let stage = match snapshot.stage {
@@ -481,6 +546,28 @@ impl View {
         // must remain responsive even while waiting for clipboard data.
         let interrupt = matches!(&msg, Message::Key(k)
             if !k.up() && k.ctrl() && !k.alt() && !k.shift() && k.letter == Some('C'));
+        let paste = begins_paste(&msg);
+        if self.waiting_for_paste() {
+            if let Message::Key(k) = &msg
+                && k.up()
+            {
+                self.consumed.remove(&k.vk);
+            }
+            if interrupt {
+                self.finish_transfer(Err("cancelled")).await;
+                return Ok(());
+            }
+            if matches!(
+                msg,
+                Message::Key(_) | Message::Text(_) | Message::Compose(_) | Message::Pointer(..)
+            ) {
+                return Ok(());
+            }
+        }
+        // Never capture a clipboard item on behalf of a future connection.
+        if paste && !self.can_paste() {
+            return Ok(());
+        }
         if (self.opening.is_some() && self.login.is_none()
             || self.shift_enter.is_some()
             || self.pasting() && !interrupt)
@@ -493,7 +580,7 @@ impl View {
             return Ok(());
         }
         match msg {
-            Message::Command(_, id, op, cancel, _) => {
+            Message::Command(_, id, op, cancel, args) => {
                 let result = if cancel.load(Ordering::Acquire) {
                     Err("cancelled")
                 } else {
@@ -503,8 +590,20 @@ impl View {
                             other => other,
                         },
                         Op::Copy if self.end.is_none() => Ok(()),
+                        Op::PasteDecision => {
+                            self.decide_paste(
+                                args["token"].as_u64().unwrap(),
+                                args["accept"] == true,
+                            )
+                            .await
+                        }
                         Op::Copy | Op::Paste => {
-                            match self.start_transfer(op == Op::Copy, id, cancel).await {
+                            let action = if op == Op::Copy {
+                                Action::Copy
+                            } else {
+                                Action::Paste(args["sequence"].as_u64().unwrap_or_default() as u32)
+                            };
+                            match self.start_transfer(action, id, cancel).await {
                                 Ok(()) => return Ok(()),
                                 Err(code) => Err(code),
                             }
@@ -533,6 +632,9 @@ impl View {
                 };
             }
             Message::Size(s, generation) => {
+                if self.pasting() && (generation != self.generation || !s.visible()) {
+                    self.finish_transfer(Err("cancelled")).await;
+                }
                 self.generation = generation;
                 if self.size.dpi != s.dpi {
                     self.period = graphics::refresh_period();
@@ -598,7 +700,7 @@ impl View {
                         .notify(self.id, "selection", json!(self.end.is_some()));
                 }
             }
-            Message::Pointer(p) => match self.pointer(p).await {
+            Message::Pointer(p, sequence) => match self.pointer(p, sequence).await {
                 Err("changed") => {
                     self.select(false);
                     self.paint();
@@ -607,12 +709,12 @@ impl View {
             },
             Message::Key(k) => self.key(k).await?,
             Message::Text(text) if !text.is_empty() => {
-                let input = if text.contains(['\r', '\n']) {
-                    Input::Encode(VtInput::Paste { text }, 1)
+                if paste {
+                    self.start_transfer(Action::Text(text), 0, Default::default())
+                        .await?;
                 } else {
-                    Input::Bytes(text.into_bytes())
-                };
-                self.write(input).await?;
+                    self.write(Input::Bytes(text.into_bytes())).await?;
+                }
             }
             Message::Compose(s) => {
                 if self.shell.as_ref().is_some_and(|shell| shell.question != 0) {
@@ -625,13 +727,15 @@ impl View {
                 self.preedit = s;
                 self.paint();
             }
-            Message::Focus(on) => {
-                self.focus = on;
-                if !on {
-                    if self.pasting() {
-                        self.finish_transfer(Err("cancelled")).await;
-                        self.early.clear();
-                    }
+            Message::Focus(binding) => {
+                if self.pasting() {
+                    self.finish_transfer(Err("cancelled")).await;
+                }
+                self.discard_deferred_paste();
+                self.focus = binding.is_some();
+                if let Some(revoked) = binding {
+                    self.revoked = revoked;
+                } else {
                     self.consumed.clear();
                 }
                 self.sync_visibility().await?;
@@ -785,13 +889,17 @@ impl View {
             if self.end.is_none() {
                 return Ok(());
             }
-            return self.start_transfer(true, 0, Default::default()).await;
+            return self
+                .start_transfer(Action::Copy, 0, Default::default())
+                .await;
         }
         if !k.up()
-            && (shortcut == Some(Paste) || (k.shift() && !k.ctrl() && !k.alt() && k.vk == 45))
+            && let Some(sequence) = k.paste
         {
             self.consumed.insert(k.vk);
-            return self.start_transfer(false, 0, Default::default()).await;
+            return self
+                .start_transfer(Action::Paste(sequence), 0, Default::default())
+                .await;
         }
         if !k.up() && k.shift() && !k.ctrl() && !k.alt() && matches!(k.vk, 33 | 34) {
             self.consumed.insert(k.vk);
@@ -816,7 +924,7 @@ impl View {
         }
         Ok(())
     }
-    async fn pointer(&mut self, p: Pointer) -> Result<()> {
+    async fn pointer(&mut self, p: Pointer, sequence: u32) -> Result<()> {
         let Some(f) = self.frame.as_ref() else {
             return Ok(());
         };
@@ -881,7 +989,11 @@ impl View {
         if !mouse && p.button == 3 && p.action == 1 {
             return self
                 .start_transfer(
-                    self.end.is_some() && !self.shared.auto_copy.load(Ordering::Acquire),
+                    if self.end.is_some() && !self.shared.auto_copy.load(Ordering::Acquire) {
+                        Action::Copy
+                    } else {
+                        Action::Paste(sequence)
+                    },
                     0,
                     Default::default(),
                 )
@@ -1009,7 +1121,8 @@ impl View {
     }
     async fn auto_copy(&mut self) -> Result<()> {
         if self.end.is_some() && self.shared.auto_copy.load(Ordering::Acquire) {
-            self.start_transfer(true, 0, Default::default()).await?;
+            self.start_transfer(Action::Copy, 0, Default::default())
+                .await?;
             if let Some(t) = &mut self.transfer {
                 t.keep_selection = true;
             }

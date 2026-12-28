@@ -293,6 +293,7 @@ impl View {
             value["source"] = login.host.card["source"].clone();
             if self.link.as_ref().is_some_and(|l| l.enabled) {
                 value["tmux"] = true.into();
+                value["paneSample"] = self.pane_sample().into();
                 value["destination"] = self.destination.into();
                 value["remoteName"] = self.remote_name.clone().into();
                 value["remoteList"] = self.remote_list.clone();

@@ -14,6 +14,12 @@ internal static partial class Strings
     internal static string Output => Zh ? "终端内容" : "Terminal output";
     internal static string Copy => Zh ? "复制" : "Copy";
     internal static string Paste => Zh ? "粘贴" : "Paste";
+    internal static string PasteLines(int count) => Zh ? $"粘贴 {count} 行文本？" :
+        count == 1 ? "Paste 1 line of text?" : $"Paste {count} lines of text?";
+    internal static string PasteWarning => Zh ? "当前程序会逐行执行粘贴的内容。" :
+        "The current program will run the pasted text line by line.";
+    internal static string PasteMore(int count) => Zh ? $"… 另有 {count} 行" :
+        count == 1 ? "… 1 more line" : $"… {count} more lines";
     internal static string SelectAll => Zh ? "全选" : "Select all";
     internal static string Sessions => Zh ? "会话" : "Sessions";
     internal static string Collapse => Zh ? "收起侧栏" : "Collapse sidebar";

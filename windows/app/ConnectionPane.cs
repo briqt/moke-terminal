@@ -99,6 +99,17 @@ public sealed partial class MainWindow
         ConnectionBar.Children.Clear();
     }
 
+    private void ResetTerminalInput()
+    {
+        ++inputEpoch;
+        remoteKeys.Clear();
+        awaitingTextKey = true;
+        high = default;
+        if (menu.IsOpen) menu.Hide();
+        if (button != 0) { CancelDrag(); Terminal.ReleasePointerCaptures(); }
+        ClearPaste();
+    }
+
     private void UpdateConnection()
     {
         var row = offTerminal ? null : current;
@@ -121,12 +132,7 @@ public sealed partial class MainWindow
         pane = nextPane;
         if (inputChanged)
         {
-            ++inputEpoch;
-            remoteKeys.Clear();
-            awaitingTextKey = true;
-            high = default;
-            if (menu.IsOpen) menu.Hide();
-            if (button != 0) { CancelDrag(); Terminal.ReleasePointerCaptures(); }
+            ResetTerminalInput();
             SetFocus(false);
         }
         ClearLogin();
