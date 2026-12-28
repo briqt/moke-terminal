@@ -278,7 +278,10 @@ impl View {
         let mut value = json!({"title":title,"userTitle":self.custom,"shell":self.item["id"].as_str().unwrap_or(""),"name":name,"icon":self.item["icon"].as_str().unwrap_or(""),"clean":self.item["clean"]==true,"phase":self.phase,"reason":self.reason,"detailCode":self.detail_code,"mark":row.mark,"bold":row.bold,"detail":row.detail,"directory":directory,"program":program,"message":message,"percent":s.percent,"exitCode":null});
         if let Some(login) = &self.login {
             let e = &login.host.target.host.endpoint;
-            value["source"] = "saved".into();
+            value["source"] = login.host.card["source"].clone();
+            if login.host.config.is_some() {
+                value["route"] = login.host.card["route"].clone();
+            }
             value["host"] = login.host.target.host.id.clone().into();
             value["attempt"] = login.attempt.into();
             value["address"] = e.address.clone().into();

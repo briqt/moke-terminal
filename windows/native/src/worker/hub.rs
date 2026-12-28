@@ -117,6 +117,7 @@ impl Hub {
         self.views.len() - 1
     }
     pub async fn run(&mut self, kernel: &Kernel, mut rx: mpsc::UnboundedReceiver<Message>) {
+        let mut changes = kernel.catalog.config_changes();
         let mut directory = kernel.catalog.directory();
         self.directory = directory.borrow_and_update().clone();
         while !self.shared.events.closing.load(Ordering::Acquire) {
@@ -129,6 +130,11 @@ impl Hub {
             let mut changed = true;
             tokio::select! {
                 (batch,results)=probe::next(&mut self.queries)=>self.probed(batch,results),
+                Ok(())=changes.changed()=>{
+                    let generation=*changes.borrow_and_update();
+                    self.shared.events.notify(0,"configChanged",json!(generation));
+                    self.withdraw_changed(kernel).await;
+                }
                 Ok(())=directory.changed()=>self.directory=directory.borrow_and_update().clone(),
                 Some(start)=self.started.recv()=>self.start_ssh(kernel,start).await,
                 Some(answer)=self.answers.recv()=>self.answer(kernel,answer).await,
@@ -347,7 +353,7 @@ impl Hub {
         let Job { id, view, op, .. } = job;
         let mut data = json!({});
         match op {
-            Op::Info => data = json!({"abi":ABI,"remote":1}),
+            Op::Info => data = json!({"abi":ABI,"remote":1,"config":1}),
             Op::Hosts | Op::DeleteHost | Op::SaveHost => {
                 return self.request(kernel, job);
             }

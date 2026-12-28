@@ -685,7 +685,7 @@ fn only_delivered_sessions_authorize_input_for_the_current_question() {
     let pending = json!({"source":"saved","stage":"login","attempt":9,"question":0});
     events.notify(2, "session", pending);
     events.notify(2, "ask", json!({"attempt":9,"ask":8,"kind":"password"}));
-    let question = |id| json!({"source":"saved","stage":"asking","attempt":9,"question":id});
+    let question = |id| json!({"source":"config","stage":"asking","attempt":9,"question":id});
     events.notify(2, "session", question(1));
     assert!(events.destination(2).is_none());
     let shown = drain(&events);

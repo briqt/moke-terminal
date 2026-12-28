@@ -114,7 +114,7 @@ impl Shell {
         let diagnostic = Arc::new(std::sync::OnceLock::new());
         let (membership, connector) = launch.link_diagnosed(diagnostic.clone());
         Self::start(
-            kernel,
+            port,
             op,
             seed(view, size),
             membership,
@@ -143,9 +143,10 @@ impl Shell {
             server: None,
         }
         .link(kernel.ssh.clone());
+        let port = login.port()?;
         kernel.register(login);
         let result = Self::start(
-            kernel,
+            &port,
             op,
             spec,
             membership,
@@ -160,7 +161,7 @@ impl Shell {
         result
     }
     async fn start(
-        kernel: &Kernel,
+        port: &moke_kernel::port::Port,
         op: OperationId,
         spec: Seed,
         membership: moke_kernel::session::Membership,
@@ -168,7 +169,6 @@ impl Shell {
         diagnostic: Arc<std::sync::OnceLock<i32>>,
         directory_token: Option<String>,
     ) -> Result<Self> {
-        let port = &kernel.port;
         let size = spec.size;
         if port
             .open_session(op, spec, membership, connector)

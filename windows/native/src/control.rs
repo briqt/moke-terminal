@@ -64,7 +64,7 @@ impl Desktop {
             .port
             .clone()
             .with_interactive_credential_timeout(Duration::from_secs(100));
-        let catalog = Catalog::open(&kernel);
+        let catalog = Catalog::open_with_profile(&kernel, crate::preferences::test_home());
         let (tick, progress) = watch::channel(0);
         let routes = Arc::new(Mutex::new(Routes::default()));
         let reader = kernel.handle().spawn(drain(
@@ -184,8 +184,8 @@ async fn respond(
                 .unwrap_or(StoreReply::Io);
             HostAnswer::Storage { reply }
         }
-        Ok(Some((request, _))) => match login {
-            Some(login) => login.reply(id, request).await,
+        Ok(Some((request, deadline))) => match login {
+            Some(login) => login.reply(id, request, deadline).await,
             None => HostAnswer::Failed,
         },
         _ => HostAnswer::Failed,

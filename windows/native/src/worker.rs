@@ -249,7 +249,9 @@ impl View {
             view: self.id,
             attempt: login.attempt,
             question: self.shell.as_ref().map_or(0, |s| s.question),
-            allowed: self.expires.is_none() && matches!(self.stage, "ready" | "asking"),
+            allowed: self.expires.is_none()
+                && !login.invalidated()
+                && matches!(self.stage, "ready" | "asking"),
         })
     }
     fn cancelled(&self) -> bool {
@@ -341,7 +343,9 @@ impl View {
             self.phase = "ready";
             self.status.changed = true;
             self.changed_io();
-            if let Some(login) = &self.login {
+            if let Some(login) = &self.login
+                && login.host.config.is_none()
+            {
                 let catalog = kernel.catalog.clone();
                 let card = login.host.card.clone();
                 tokio::spawn(async move {

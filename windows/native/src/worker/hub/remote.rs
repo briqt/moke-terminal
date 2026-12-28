@@ -104,6 +104,7 @@ impl Hub {
         let shared = self.shared.clone();
         let view = v.id;
         let login = Login::new(
+            kernel.port.clone(),
             host,
             self.serial,
             kernel.catalog.clone(),
@@ -149,9 +150,30 @@ impl Hub {
             Err(e) => {
                 v.phase = "failed";
                 v.stage = "disconnected";
-                v.reason = "connect";
+                v.reason = if e == "conflict" { e } else { "connect" };
                 v.finish_open(Err(e))
             }
+        }
+    }
+
+    pub(super) async fn withdraw_changed(&mut self, kernel: &Kernel) {
+        for v in &mut self.views {
+            if v.phase != "starting"
+                || v.opening.is_none()
+                || !v.login.as_ref().is_some_and(|l| l.invalidated())
+            {
+                continue;
+            }
+            if let Some(old) = &v.previous {
+                v.frame = old.frame.clone();
+                v.paint()
+            }
+            v.phase = "failed";
+            v.reason = "conflict";
+            v.stage = "disconnected";
+            v.status.changed = true;
+            v.finish_open(Err("conflict"));
+            v.close(kernel).await;
         }
     }
 
@@ -172,11 +194,18 @@ impl Hub {
                     let name = label
                         .or_else(|| v.item["name"].as_str())
                         .unwrap_or_default();
-                    let key = moke_domain::tmux_target_stamp(
-                        &target.host,
-                        target.jump.as_ref(),
-                        target.network.as_ref(),
-                    );
+                    let key = if login.host.config.is_some() {
+                        login.host.card["route"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .to_owned()
+                    } else {
+                        moke_domain::tmux_target_stamp(
+                            &target.host,
+                            target.jump.as_ref(),
+                            target.network.as_ref(),
+                        )
+                    };
                     (target.host.id.clone(), name.to_owned(), key, changed)
                 }
                 None => Default::default(),

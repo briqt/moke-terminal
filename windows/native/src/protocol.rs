@@ -174,16 +174,17 @@ impl Events {
     pub fn notify(&self, view: u64, event: &'static str, body: Value) {
         let key = matches!(
             event,
-            "session" | "title" | "directory" | "selection" | "sections"
+            "session" | "title" | "directory" | "selection" | "sections" | "configChanged"
         )
         .then_some((view, event));
-        let destination =
-            (event == "session" && body["source"] == "saved").then(|| super::Destination {
-                view,
-                attempt: body["attempt"].as_u64().unwrap_or_default(),
-                question: body["question"].as_u64().unwrap_or_default(),
-                allowed: matches!(body["stage"].as_str(), Some("ready" | "asking")),
-            });
+        let destination = (event == "session"
+            && matches!(body["source"].as_str(), Some("saved" | "config")))
+        .then(|| super::Destination {
+            view,
+            attempt: body["attempt"].as_u64().unwrap_or_default(),
+            question: body["question"].as_u64().unwrap_or_default(),
+            allowed: matches!(body["stage"].as_str(), Some("ready" | "asking")),
+        });
         let bytes = match event {
             "exit" | "error" => json!({"event":event,"view":view,"code":body}),
             _ => json!({"event":event,"view":view,"value":body}),
