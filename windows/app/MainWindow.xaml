@@ -106,7 +106,7 @@
                         </Grid>
                     </Grid>
                 </SplitView.Pane>
-                <Grid>
+                <Grid x:Name="PageContent">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="*"/>
                         <RowDefinition Height="Auto"/>

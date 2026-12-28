@@ -197,10 +197,10 @@ public sealed partial class MainWindow
         return group;
     }
 
-    private static Grid Setting(StackPanel group, Control control, string title, string glyph, string hint = "")
+    private Grid Setting(StackPanel group, Control control, string title, string glyph, string hint = "")
         => Setting(group, control, title, new FontIcon { Glyph = glyph, FontSize = 16 }, hint);
 
-    private static Grid Setting(StackPanel group, Control control, string title, FrameworkElement icon, string hint = "")
+    private Grid Setting(StackPanel group, Control control, string title, FrameworkElement icon, string hint = "")
     {
         AutomationProperties.SetName(control, title);
         AutomationProperties.SetHelpText(control, hint);
@@ -214,11 +214,14 @@ public sealed partial class MainWindow
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         row.Children.Add(icon);
         var info = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        info.Children.Add(new TextBlock { Text = title, TextWrapping = TextWrapping.Wrap });
-        if (hint.Length > 0) info.Children.Add(new TextBlock
+        var caption = new TextBlock { Text = title, TextWrapping = TextWrapping.Wrap };
+        info.Children.Add(caption);
+        TextBlock? note = null;
+        if (hint.Length > 0)
         {
-            Text = hint, TextWrapping = TextWrapping.Wrap, Style = StyleFor("Subtle")
-        });
+            note = new TextBlock { Text = hint, TextWrapping = TextWrapping.Wrap, Style = StyleFor("Subtle") };
+            info.Children.Add(note);
+        }
         Grid.SetColumn(info, 1);
         FrameworkElement field = control;
         if (control is ToggleSwitch toggle)
@@ -232,7 +235,39 @@ public sealed partial class MainWindow
             field = pair;
         }
         field.VerticalAlignment = VerticalAlignment.Center;
+        field.HorizontalAlignment = HorizontalAlignment.Left;
         Grid.SetColumn(field, 2);
+        row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        static double NaturalWidth(TextBlock text)
+        {
+            var probe = new TextBlock { Text = text.Text, FontFamily = text.FontFamily, FontSize = text.FontSize };
+            probe.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
+            return probe.DesiredSize.Width;
+        }
+        // Keep short titles beside their controls. When even the label or a
+        // two-line hint no longer fits, place the field below the full label.
+        double measuredScale = 0, textWidth = 0;
+        void Fit(object sender, SizeChangedEventArgs args)
+        {
+            if (row.ActualWidth <= 0 || field.ActualWidth <= 0) return;
+            if (measuredScale != system.TextScaleFactor)
+            {
+                measuredScale = system.TextScaleFactor;
+                textWidth = Math.Max(NaturalWidth(caption), note == null ? 0 : NaturalWidth(note) / 2);
+            }
+            double available = row.ActualWidth - row.Padding.Left - row.Padding.Right -
+                icon.ActualWidth - 2 * row.ColumnSpacing - field.ActualWidth;
+            bool below = available < textWidth;
+            if (below == (Grid.GetRow(field) == 1)) return;
+            Grid.SetRow(field, below ? 1 : 0);
+            Grid.SetColumn(field, below ? 1 : 2);
+            Grid.SetColumnSpan(field, below ? 2 : 1);
+            Grid.SetColumnSpan(info, below ? 2 : 1);
+            row.RowSpacing = below ? 6 : 0;
+        }
+        row.SizeChanged += Fit;
+        field.SizeChanged += Fit;
         row.Children.Add(info);
         row.Children.Add(field);
         group.Children.Add(row);

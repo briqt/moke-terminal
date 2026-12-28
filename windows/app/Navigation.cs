@@ -26,7 +26,8 @@ internal sealed partial class SidebarGrip : Grid
 public sealed partial class MainWindow
 {
     private int sidebarWidth = 248, sidebarLimit;
-    private bool collapsed, compact, narrow, expandOnce, dragging;
+    private bool collapsed, compact, narrow, expandOnce, dragging, measuringTools;
+    private WeakReference<Control>? pageFocus;
     private readonly Flyout shellMenu = new() { Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft };
     private readonly StackPanel choices = new() { MinWidth = 260, Spacing = 2 };
     private JsonElement catalog;
@@ -70,17 +71,28 @@ public sealed partial class MainWindow
         shellMenu.Closed += (_, _) =>
         {
             if (launchChoice is { } id) Open(id);
+            else if (expandOnce) FocusSidebar();
             else FocusTerminal();
             launchChoice = null;
+        };
+        // Pointer activation can focus the title button before its Click.
+        // Remember the last control on the page, not the button itself.
+        PageContent.GotFocus += (_, e) =>
+        {
+            if (!expandOnce && e.OriginalSource is Control control)
+                pageFocus = new(control);
+        };
+        PageContent.GettingFocus += (_, e) =>
+        {
+            if (expandOnce && !modal) e.TrySetNewFocusedElement(SidebarStart);
         };
         Toggle.Click += (_, _) => ToggleSidebar();
         Workspace.PaneClosed += (_, _) =>
         {
             if (host.Closing || Workspace.IsPaneOpen || !expandOnce) return;
             DismissSidebar();
-            RestorePageFocus();
+            ReturnToPage();
         };
-        Tools.SizeChanged += (_, _) => UpdateCaptionHits();
         SettingsButton.Click += (_, _) => Settings(false);
         Splitter.Children.Add(new SidebarGrip());
         Splitter.PointerPressed += (_, e) =>
@@ -115,7 +127,9 @@ public sealed partial class MainWindow
         host.Check(Native.moke_measure((uint)Math.Round(96 * scale), 80, 1, (uint)font, out var grid));
         sidebarLimit = WindowLayout.SidebarLimit(width, scale, grid.Width);
         narrow = sidebarLimit < sidebarWidth;
-        if (!narrow) expandOnce = false;
+        bool widened = expandOnce && !narrow;
+        if (widened) expandOnce = false;
+        Sidebar.TabFocusNavigation = expandOnce ? KeyboardNavigationMode.Cycle : KeyboardNavigationMode.Local;
         bool before = compact;
         compact = narrow ? !expandOnce : collapsed;
         bool docked = !narrow && !compact;
@@ -129,20 +143,31 @@ public sealed partial class MainWindow
         Tools.Width = docked ? sidebarWidth : 116;
         Heading.Margin = new Thickness(left + Tools.Width + 14, 0, right, 0);
         SessionTitle.MaxWidth = Math.Max(32, (width - left - Tools.Width - right - 46) * 0.65);
-        UpdateCaptionHits();
+        // A changed system inset may move the tools without changing their size.
+        // Sample the final arranged positions, once per layout pass.
+        if (!measuringTools)
+        {
+            measuringTools = true;
+            Tools.LayoutUpdated += UpdateCaptionHits;
+            Tools.InvalidateArrange();
+        }
         if (before != compact) UpdateUndo();
         UpdateBadge();
         MeasurePreview(scale);
         Resize();
+        if (widened) ReturnToPage();
     }
 
-    private void UpdateCaptionHits()
+    private void UpdateCaptionHits(object? sender, object args)
     {
-        if (Root.XamlRoot == null || host.Closing || Toggle.ActualHeight <= 0 || Drop.ActualWidth <= 0) return;
+        if (Root.XamlRoot == null || Toggle.ActualHeight <= 0 || Drop.ActualWidth <= 0) return;
+        Tools.LayoutUpdated -= UpdateCaptionHits;
+        measuringTools = false;
+        if (host.Closing) return;
         double scale = Root.XamlRoot.RasterizationScale;
         RectInt32 Hit(Button button)
         {
-            var origin = button.TransformToVisual(Root).TransformPoint(new Point(0, 0));
+            var origin = button.TransformToVisual(null).TransformPoint(new Point(0, 0));
             var r = WindowLayout.Hit(origin.X, origin.Y, button.ActualWidth, button.ActualHeight, scale);
             return new RectInt32(r.X, r.Y, r.Width, r.Height);
         }
@@ -157,6 +182,17 @@ public sealed partial class MainWindow
         var label = compact ? Strings.Expand : Strings.Collapse;
         AutomationProperties.SetName(Toggle, label);
         ToolTipService.SetToolTip(Toggle, compact && count > 0 ? Strings.Attention(count) : label);
+    }
+
+    private Button SidebarStart => HostsEntry.Visibility == Visibility.Visible ? HostsButton : SettingsButton;
+    private void FocusSidebar() => SidebarStart.Focus(FocusState.Programmatic);
+
+    private void ReturnToPage()
+    {
+        if (host.Closing || modal || RemoteMenuOpen || shellMenu.IsOpen || sessions.Any(s => s.Editing || s.MenuOpen)) return;
+        if (pageFocus != null && pageFocus.TryGetTarget(out var target) &&
+            target.IsLoaded && target.IsEnabled && target.Focus(FocusState.Programmatic)) return;
+        RestorePageFocus();
     }
 
     private void DismissSidebar()
@@ -174,13 +210,13 @@ public sealed partial class MainWindow
             if (expandOnce)
             {
                 DismissSidebar();
-                RestorePageFocus();
+                ReturnToPage();
                 return;
             }
             SetFocus(false);
             expandOnce = true;
             Layout(Root.ActualWidth);
-            Toggle.Focus(FocusState.Programmatic);
+            FocusSidebar();
             return;
         }
         collapsed = !compact;
@@ -299,7 +335,8 @@ public sealed partial class MainWindow
     {
         (0, 117) => () =>
         {
-            if (focus || (chooser != null && Toggle.FocusState == FocusState.Unfocused)) Toggle.Focus(FocusState.Keyboard);
+            if (expandOnce) ToggleSidebar();
+            else if (focus || (chooser != null && Toggle.FocusState == FocusState.Unfocused)) Toggle.Focus(FocusState.Keyboard);
             else if (offTerminal && current != null) Switch(current);
             else FocusTerminal();
         },
