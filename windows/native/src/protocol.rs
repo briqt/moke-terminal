@@ -206,12 +206,21 @@ impl Events {
         self.complete(id, result.map(|_| None));
     }
     pub fn complete(&self, id: u64, result: Result<Option<Value>, &str>) {
-        self.complete_for(None, id, result)
+        self.complete_for(None, id, result, false)
     }
     pub fn complete_open(&self, view: u64, id: u64, result: Result<Option<Value>, &str>) {
-        self.complete_for(Some(view), id, result)
+        self.complete_for(Some(view), id, result, false)
     }
-    fn complete_for(&self, view: Option<u64>, id: u64, result: Result<Option<Value>, &str>) {
+    pub fn reject_management(&self, id: u64, code: &str) {
+        self.complete_for(None, id, Err(code), true)
+    }
+    fn complete_for(
+        &self,
+        view: Option<u64>,
+        id: u64,
+        result: Result<Option<Value>, &str>,
+        not_applied: bool,
+    ) {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if s.pending.remove(&id).is_none() {
             return;
@@ -223,6 +232,9 @@ impl Events {
             Ok(Some(data)) => json!({"id":id,"status":"ok","data":data}),
             Ok(None) => json!({"id":id,"status":"ok"}),
             Err(code @ ("cancelled" | "closed")) => json!({"id":id,"status":code}),
+            Err(code) if not_applied => {
+                json!({"id":id,"status":"error","code":code,"notApplied":true})
+            }
             Err(code) => json!({"id":id,"status":"error","code":code}),
         };
         s.queue.push_back(Item {

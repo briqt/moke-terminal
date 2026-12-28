@@ -86,11 +86,13 @@ impl Sessions {
             }
             data.requests.insert(id, request.clone());
         }
-        if self.port.tmux_submit(id, scope, action).await != Ok(Admission::Accepted) {
-            self.data.lock().unwrap().requests.remove(&id);
-            return Err("busy");
+        match self.port.tmux_submit(id, scope, action).await {
+            Ok(Admission::Accepted) => Ok(request),
+            status => {
+                self.data.lock().unwrap().requests.remove(&id);
+                Err(if status.is_err() { "closed" } else { "busy" })
+            }
         }
-        Ok(request)
     }
     pub async fn cancel(&self, request: &Request) {
         request.cancel.store(true, Ordering::Release);
@@ -113,11 +115,11 @@ impl Sessions {
             // Both a creation receipt and an unsuccessful write invalidate
             // the previous snapshot. Only schedule a read after the waiter
             // and the independent writer have both left the ledger.
-            if request.writing() && !data.writes.contains_key(&request.id) && !data.closing {
-                request
-                    .source
-                    .refresh_after_write
-                    .store(true, Ordering::Release);
+            if request.writing()
+                && !data.writes.contains_key(&request.id)
+                && !data.closing
+                && request.source.refresh_invalidated()
+            {
                 self.changed.send_modify(|v| *v = v.wrapping_add(1));
             }
         }

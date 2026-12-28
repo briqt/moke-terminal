@@ -409,7 +409,11 @@ after an unknown outcome.
 A new terminal attempt is delivered before its opening command completes,
 even if login fails before a password prompt. After a confirmed creation,
 cancelling the separate login retains the disconnected destination for
-restart. Completion triggers a read of the source, never a repeat write.
+restart. If a write invalidates the source list, request a fresh read without
+repeating the write. An error with `notApplied:true` indicates that the
+management request was rejected before admission. Only restore the draft
+after rechecking the same endpoint and object. Never submit it automatically.
+An error code alone does not establish whether a write was applied.
 
 A close check freezes the connection and any verified client. Pass the
 current `confirmClose` preference for a plain shell (default true). Keep

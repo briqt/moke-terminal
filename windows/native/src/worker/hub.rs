@@ -511,6 +511,11 @@ impl Hub {
                 }
                 match result {
                     Ok(None) => (),
+                    // An admitted write finishes asynchronously, even if
+                    // it fails with the very same error code.
+                    Err(code) if matches!(op, Op::RemoteCreate | Op::RemoteRename) => {
+                        self.shared.events.reject_management(id, code);
+                    }
                     other => self.shared.events.complete(id, other),
                 }
             }
@@ -1084,6 +1089,17 @@ mod tests {
                     Err("stale")
                 );
             }
+            let cancel = hub.shared.events.accept(2).unwrap();
+            hub.message(
+                &kernel,
+                Message::Command(3, 2, Op::RemoteRename, cancel, json!({})),
+            )
+            .await;
+            hub.shared.events.accept(3).unwrap();
+            hub.shared.events.complete(3, Err("stale"));
+            let results = crate::tests::drain(&hub.shared.events);
+            assert_eq!(results[0]["notApplied"], true);
+            assert!(results[1].get("notApplied").is_none());
             hub.close(&kernel).await;
         })
     }

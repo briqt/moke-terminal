@@ -45,6 +45,13 @@ pub struct Link {
 }
 
 impl Link {
+    fn refresh_invalidated(&self) -> bool {
+        // A confirmed rename updates the verified snapshot in place.
+        if self.state().is_some_and(|v| v.verified().is_some()) {
+            return false;
+        }
+        !self.refresh_after_write.swap(true, Ordering::AcqRel)
+    }
     pub fn take_refresh(&self) -> bool {
         self.refresh_after_write.swap(false, Ordering::AcqRel)
     }
@@ -425,11 +432,7 @@ impl Sessions {
                         && !data.requests.contains_key(&root)
                         && !data.closing
                     {
-                        request
-                            .source()
-                            .refresh_after_write
-                            .store(true, Ordering::Release);
-                        changed = true;
+                        changed |= request.source().refresh_invalidated();
                     }
                 }
                 TmuxResource::Handoff { .. } => (),
