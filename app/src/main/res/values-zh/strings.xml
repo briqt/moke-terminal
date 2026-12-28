@@ -40,9 +40,11 @@
         <item quantity="other">%1$d 个窗口</item>
     </plurals>
     <plurals name="tmux_clients">
-        <item quantity="other">另有 %1$d 处已连接</item>
+        <item quantity="other">已有 %1$d 个连接</item>
     </plurals>
-    <string name="tmux_elsewhere">别处已连接</string>
+    <plurals name="tmux_other_clients">
+        <item quantity="other">另有 %1$d 个连接</item>
+    </plurals>
     <string name="tmux_current">当前</string>
     <string name="tmux_opened">已打开</string>
     <string name="tmux_last_opened">上次打开</string>

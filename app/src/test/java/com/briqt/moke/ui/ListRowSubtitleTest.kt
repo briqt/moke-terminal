@@ -2,30 +2,39 @@ package com.briqt.moke.ui
 
 import android.app.Application
 import android.os.Looper
+import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.BroadcastFrameClock
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Recomposer
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.node.RootForTest
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.core.view.allViews
+import androidx.core.view.drawToBitmap
+import com.briqt.moke.terminal.TmuxPhase
+import com.briqt.moke.terminal.TmuxSession
+import com.briqt.moke.terminal.TmuxUiState
+import com.briqt.moke.ui.theme.LocalRaised
 import com.briqt.moke.ui.theme.MokeTheme
 import java.time.Duration
 import kotlinx.coroutines.CoroutineScope
@@ -41,9 +50,11 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36], application = Application::class, qualifiers = "w411dp-h914dp")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [36], application = Application::class, qualifiers = "en-w411dp-h914dp")
 class ListRowSubtitleTest {
 
     // Horizontal chrome around ListRow's text Column when trailing is empty:
@@ -121,7 +132,106 @@ class ListRowSubtitleTest {
         }
     }
 
-    @Test fun normalWidthMatchesOriginalAndNarrowWidthEllipsizesKept() {
+    @Test fun aSelectionSurroundedByTransparentRowsHasFourOuterCorners() {
+        lateinit var view: View
+        render(content = {
+            view = LocalView.current
+            CompositionLocalProvider(LocalRaised provides true) {
+                Segment(0, 2) {
+                    ListRow(mark = {}, title = "work", subtitle = "main", current = true, onClick = {})
+                }
+            }
+        }) { nodes ->
+            val row = nodes.single { SemanticsProperties.Selected in it.config }.boundsInRoot
+            val image = view.drawToBitmap()
+            // At 2 dp from each edge the small inner corner is filled and the outer corner is clear.
+            val inset = (2 * view.resources.displayMetrics.density).toInt()
+            val x = row.left.toInt() + inset
+            val top = row.top.toInt() + inset
+            val bottom = row.bottom.toInt() - inset - 1
+            assertTrue(image.getPixel(x, top) != image.getPixel(x, row.center.y.toInt()))
+            assertEquals(image.getPixel(x, top), image.getPixel(x, bottom))
+        }
+    }
+
+    @Test fun thePickerRoundsTheViewportAboveItsFixedActions() {
+        lateinit var view: View
+        render(content = {
+            view = LocalView.current
+            Box(Modifier.width(320.dp).height(280.dp)) {
+                TmuxSessionList(
+                    state = TmuxUiState(phase = TmuxPhase.READY, sessions = List(20) {
+                        TmuxSession("$it", "work-$it", 1, 0, 1, "/work")
+                    }),
+                    title = "Choose", targetLabel = "Target", defaultName = "New",
+                    held = remember { mutableStateOf(false) },
+                    onOpen = { false }, onOpened = {}, onNew = { false }, onPlainShell = {},
+                )
+            }
+        }) { nodes ->
+            val list = nodes.single { SemanticsProperties.VerticalScrollAxisRange in it.config }
+            assertTrue(list.config[SemanticsProperties.VerticalScrollAxisRange].maxValue() > 0)
+            val bounds = list.boundsInRoot
+            val image = view.drawToBitmap()
+            val x = bounds.left.toInt() + 1
+            val y = bounds.bottom.toInt() - 2
+            assertTrue(image.getPixel(bounds.center.x.toInt(), y) != image.getPixel(x, y))
+            assertEquals(image.getPixel(0, y), image.getPixel(x, y))
+            // The space between two rows belongs to the same fill, even near the scroll boundary.
+            val rows = nodes.filter { SemanticsActions.OnClick in it.config && bounds.contains(it.boundsInRoot.center) }
+            val gap = (rows[0].boundsInRoot.bottom + rows[1].boundsInRoot.top) / 2
+            assertEquals(image.getPixel(bounds.center.x.toInt(), y), image.getPixel(x, gap.toInt()))
+        }
+    }
+
+    @Test fun lastOpenedSharesTheNameBaselineAndLeavesTheSecondLineFree() {
+        val row = TmuxSession("1", "project-with-a-long-name", 2, 1, 1, "/work")
+        for (scale in listOf(1f, 1.8f)) {
+            render(fontScale = scale, content = {
+                Box(Modifier.width(320.dp)) {
+                    TmuxSessionList(
+                        state = TmuxUiState(phase = TmuxPhase.READY, sessions = listOf(row)),
+                        title = "Choose", targetLabel = "Target", defaultName = "New",
+                        held = remember { mutableStateOf(false) },
+                        onOpen = { false }, onOpened = {}, onNew = { false }, onPlainShell = {},
+                        place = { RemotePlace(elsewhere = it.clients) },
+                        lastOpened = LastOpenedRemote(row.name, "target", "target"),
+                    )
+                }
+            }) { nodes ->
+                val texts = textNodes(nodes).toMap()
+                val name = texts.getValue(row.name)
+                val label = texts.getValue("Last opened")
+                fun baseline(node: SemanticsNode) = node.boundsInRoot.top + layoutOf(node).firstBaseline
+                assertEquals("name and status at $scale", baseline(name), baseline(label), 1f)
+                assertTrue(name.boundsInRoot.width > 0 && name.boundsInRoot.right <= label.boundsInRoot.left)
+                val counts = texts.entries.single { "2 windows" in it.key }.value
+                assertTrue(counts.boundsInRoot.top >= name.boundsInRoot.bottom)
+                val result = layoutOf(counts)
+                for (line in 0 until result.lineCount) {
+                    assertFalse(result.isLineEllipsized(line))
+                    assertTrue(result.getLineRight(line) <= counts.boundsInRoot.width + 1)
+                }
+                assertTrue(result.size.height <= counts.boundsInRoot.height + 1)
+            }
+        }
+    }
+
+    @Test fun countsOnlySayOtherAfterSubtractingAnAttachedClient() {
+        val row = TmuxSession("1", "build", 1, 2, 1)
+        var details = emptyList<String?>()
+        render(content = {
+            details = listOf(
+                remoteDetail(row.copy(clients = 1), 1), remoteDetail(row, 2),
+                remoteDetail(row, 1), remoteDetail(row, 0),
+                remoteDetail(row.copy(windows = 2, clients = 3), 2),
+            )
+        }) {
+            assertEquals(listOf("1 client", "2 clients", "1 other client", null, "2 windows · 2 other clients"), details)
+        }
+    }
+
+    @Test fun countsStayInlineWhenTheyFitAndWrapWithoutALeadingSeparatorWhenNarrow() {
         var fullSubW = 0
         var fullSufW = 0
         render(content = {
@@ -140,19 +250,19 @@ class ListRowSubtitleTest {
             assertFalse(layoutOf(kept).isLineEllipsized(0))
         }
 
-        val longKept = "Подключена в другом месте"
+        val longKept = "3 окна · ещё 2 клиента"
         var fullLongSufW = 0
         render(fontScale = 1.3f, content = {
             val measurer = rememberTextMeasurer()
             val style = MaterialTheme.typography.bodyMedium
-            fullLongSufW = measurer.measure(" · $longKept", style, maxLines = 1, softWrap = false).size.width
+            fullLongSufW = measurer.measure(longKept, style, maxLines = 1, softWrap = false).size.width
             RowWithColumnPx((fullLongSufW - 6).coerceAtLeast(4), subtitle = "/home/dev", kept = longKept)
         }) { nodes ->
-            val keptNode = textNodes(nodes).single { it.first == " · $longKept" }.second
+            val keptNode = textNodes(nodes).single { it.first == longKept }.second
             val keptLayout = layoutOf(keptNode)
-            assertFalse("kept must not soft-wrap onto a clipped second line", keptLayout.layoutInput.softWrap)
-            assertEquals("narrow kept must ellipsize instead of clipping", TextOverflow.Ellipsis, keptLayout.layoutInput.overflow)
-            assertTrue("narrow kept must stay within the constrained row width", keptNode.boundsInRoot.width < fullLongSufW.toFloat())
+            assertTrue(keptLayout.lineCount > 1)
+            assertFalse(keptLayout.hasVisualOverflow)
+            assertTrue(keptNode.boundsInRoot.height >= keptLayout.size.height)
         }
     }
 }

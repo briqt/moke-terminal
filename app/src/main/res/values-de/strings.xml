@@ -34,10 +34,13 @@
         <item quantity="other">%1$d Fenster</item>
     </plurals>
     <plurals name="tmux_clients">
-        <item quantity="one">An %1$d anderen Ort verbunden</item>
-        <item quantity="other">An %1$d anderen Orten verbunden</item>
+        <item quantity="one">%1$d Client</item>
+        <item quantity="other">%1$d Clients</item>
     </plurals>
-    <string name="tmux_elsewhere">Anderswo verbunden</string>
+    <plurals name="tmux_other_clients">
+        <item quantity="one">%1$d weiterer Client</item>
+        <item quantity="other">%1$d weitere Clients</item>
+    </plurals>
     <string name="tmux_current">Aktuell</string>
     <string name="tmux_opened">Geöffnet</string>
     <string name="tmux_last_opened">Zuletzt geöffnet</string>

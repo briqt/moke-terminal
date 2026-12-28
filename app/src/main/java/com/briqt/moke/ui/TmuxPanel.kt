@@ -1,15 +1,12 @@
 package com.briqt.moke.ui
 
 import androidx.compose.material3.LocalContentColor
-import com.briqt.moke.ui.theme.MokeShapes
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
-import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -61,6 +58,7 @@ import com.briqt.moke.terminal.TmuxUiState
 import com.briqt.moke.terminal.selectionFor
 import kotlinx.coroutines.launch
 import com.briqt.moke.ui.theme.MokeIcons
+import com.briqt.moke.ui.theme.extra
 
 private fun TmuxUiState.listStatus() = remoteListStatus(
     CorePhase.valueOf(phase.name), sessions.isEmpty().takeIf { snapshot != null || phase == TmuxPhase.READY },
@@ -109,7 +107,7 @@ internal fun TmuxSessionList(
     /** Its row is there either way, so that what is above it does not move under the finger. */
     plainShellEnabled: Boolean = true,
     management: TmuxManagement? = null,
-    place: (TmuxSession) -> RemotePlace = { RemotePlace() },
+    place: (TmuxSession) -> RemotePlace = { RemotePlace(elsewhere = it.clients) },
     lastOpened: LastOpenedRemote? = null,
 ) {
     var creating by remember { mutableStateOf(false) }
@@ -151,10 +149,14 @@ internal fun TmuxSessionList(
                 }
     }
     val status = state.listStatus()
-    val list: @Composable ColumnScope.() -> Unit = {
+    val list: @Composable () -> Unit = {
+            // A single fill ends at the visible edge even when only a sliver of the next row fits.
+            val ground = if (onPlainShell != null && status == RemoteStatus.LIST) {
+                Modifier.background(MaterialTheme.extra.row)
+            } else Modifier
             LazyColumn(
-                modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
-                contentPadding = PaddingValues(bottom = 8.dp),
+                modifier = Modifier.fillMaxWidth().sessionListViewport(top = 6.dp, bottom = 4.dp).then(ground),
+                verticalArrangement = Arrangement.spacedBy(SegmentGap),
             ) {
                 if (openFailed || state.message != null) {
                     item("message") {
@@ -187,7 +189,7 @@ internal fun TmuxSessionList(
                     } else {
                         state.sessions.map { PickerRemoteRow(it, place(it), lastOpened = false) }
                     }
-                    segments(ordered, key = { it.session.key }) { item ->
+                    items(ordered, key = { it.session.key }) { item ->
                         val row = item.session
                         val rowKey = row.key
                         val selected = state.selectionFor(row)
@@ -234,7 +236,7 @@ internal fun TmuxSessionList(
     val targetDescription = stringResource(R.string.tmux_target, targetLabel)
     Column(Modifier.fillMaxWidth()) {
         SheetTitle(title, targetLabel, targetDescription, onBack?.let { back -> { if (!opening && !state.busy) back() } }) { refreshAction() }
-        Column(Modifier.fillMaxWidth().weight(1f, fill = onPlainShell != null).padding(horizontal = RowSide)) { list() }
+        Box(Modifier.fillMaxWidth().weight(1f, fill = onPlainShell != null)) { list() }
         PanelFoot { foot() }
     }
     if (creating) {
@@ -327,12 +329,13 @@ private fun TmuxStatusText(
     }
 }
 
-/** How many windows it has and where else it is open, which goes without saying for one window that is nowhere else. */
+/** Only a count reduced by the active clients of this app describes other clients. */
 @Composable
-internal fun remoteDetail(session: TmuxSession, elsewhere: Int = 0): String? = listOfNotNull(
+internal fun remoteDetail(session: TmuxSession, clients: Int = session.clients): String? = listOfNotNull(
     if (session.windows > 1) pluralStringResource(R.plurals.tmux_windows, session.windows, session.windows) else null,
-    if (elsewhere == 1) stringResource(R.string.tmux_elsewhere)
-    else if (elsewhere > 1) pluralStringResource(R.plurals.tmux_clients, elsewhere, elsewhere) else null,
+    if (clients > 0) pluralStringResource(
+        if (clients < session.clients) R.plurals.tmux_other_clients else R.plurals.tmux_clients, clients, clients,
+    ) else null,
 ).takeIf { it.isNotEmpty() }?.joinToString(" · ")
 
 @Composable
@@ -356,7 +359,7 @@ private fun TmuxSessionRow(
     var menuTarget by remember { mutableStateOf<TmuxRowTarget?>(null) }
     val workingDescription = stringResource(R.string.action_working)
     val here = current || place.here
-    val trailingLabel = when {
+    val status = when {
         current -> R.string.tmux_current
         place.here -> R.string.tmux_opened
         lastOpened -> R.string.tmux_last_opened
@@ -365,6 +368,7 @@ private fun TmuxSessionRow(
     ListRow(
         mark = { StateDot(here) },
         title = session.name,
+        titleStatus = status?.let { stringResource(it) },
         subtitle = session.doing,
         kept = remoteDetail(session, place.elsewhere),
         strong = true,
@@ -375,11 +379,6 @@ private fun TmuxSessionRow(
         onClick = onOpen,
         modifier = Modifier.semantics { if (loading) stateDescription = workingDescription },
     ) {
-        if (trailingLabel != null) Text(
-            stringResource(trailingLabel),
-            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
-            modifier = Modifier.padding(start = 6.dp, end = if (showManagement || loading) 12.dp else 22.dp),
-        )
         // 打开中：在本行末尾转圈（占「更多」按钮的位置，行高不变）。
         if (loading) Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
             CircularProgressIndicator(modifier = Modifier.size(20.dp).clearAndSetSemantics {}, strokeWidth = 2.dp)
@@ -432,7 +431,7 @@ private fun TmuxSessionRow(
                     )
                 }
             }
-        }
+        } else Spacer(Modifier.size(8.dp))
     }
 }
 
@@ -453,7 +452,7 @@ internal fun TmuxNameDialog(
     var failed by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val target = remember { EditorTarget() }
-    androidx.compose.runtime.LaunchedEffect(Unit) { target.reveal() }
+    LaunchedEffect(Unit) { target.reveal() }
     val validName = FormValidation.tmuxName(draft.value.text)
     val allowed = when {
         originalName != null -> state.canManage

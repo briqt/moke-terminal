@@ -317,7 +317,7 @@ private fun RemoteOne(source: RemoteViewer?, session: TmuxSession, target: TmuxS
         mark = { StateDot(false) },
         title = session.name,
         subtitle = if (failed) AnnotatedString(source?.state?.message ?: stringResource(R.string.tmux_action_failed), SpanStyle(MaterialTheme.colorScheme.error)) else session.doing.orEmpty(),
-        kept = remoteDetail(session, session.clients).takeUnless { failed },
+        kept = remoteDetail(session).takeUnless { failed },
         cut = TextOverflow.MiddleEllipsis,
         enabled = source != null && (source.state.canManage || opening),
         faded = source == null,
@@ -326,6 +326,6 @@ private fun RemoteOne(source: RemoteViewer?, session: TmuxSession, target: TmuxS
     ) {
         if (opening) Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
             CircularProgressIndicator(Modifier.size(20.dp).clearAndSetSemantics {}, strokeWidth = 2.dp)
-        }
+        } else Spacer(Modifier.size(8.dp))
     }
 }

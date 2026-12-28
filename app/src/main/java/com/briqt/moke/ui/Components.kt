@@ -8,6 +8,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -82,6 +83,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
@@ -200,6 +202,10 @@ internal fun SectionHeader(
 internal val LocalSegment = androidx.compose.runtime.compositionLocalOf<androidx.compose.ui.graphics.Shape?> { null }
 internal val SegmentGap = 2.dp
 
+/** The clearance from fixed controls and the visible corners stay put as sessions scroll past. */
+internal fun Modifier.sessionListViewport(top: Dp, bottom: Dp): Modifier =
+    padding(start = RowSide, end = RowSide, top = top, bottom = bottom).clip(MokeShapes.card)
+
 internal fun segmentShape(first: Boolean, last: Boolean): RoundedCornerShape {
     val top = if (first) MokeShapes.card.topStart else MokeShapes.xs.topStart
     val bottom = if (last) MokeShapes.card.topStart else MokeShapes.xs.topStart
@@ -234,8 +240,9 @@ internal fun <T : Any> androidx.compose.foundation.lazy.LazyListScope.segments(i
 /** The ground of a row and its place in the group. */
 @Composable
 internal fun Modifier.segment(current: Boolean = false): Modifier {
-    val shape = LocalSegment.current
-    val ground = shape != null && !current && !LocalRaised.current
+    // In a sheet the neighbouring rows are transparent, so each visible fill stands alone.
+    val shape = if (LocalRaised.current) null else LocalSegment.current
+    val ground = shape != null && !current
     return clip(shape ?: MokeShapes.card).then(if (ground) Modifier.background(MaterialTheme.extra.row) else Modifier).current(current)
 }
 
@@ -754,6 +761,8 @@ fun ListRow(
     onClickLabel: String? = null,
     /** Where the title is cut. */
     cut: TextOverflow = TextOverflow.Ellipsis,
+    /** Shares the title's baseline without taking space from the second line. */
+    titleStatus: String? = null,
     trailing: @Composable RowScope.() -> Unit = {},
 ) {
     val longClick: (() -> Unit)? = if (dragHandle != null) ({}) else onLongClick
@@ -777,32 +786,43 @@ fun ListRow(
         Column(
             modifier = Modifier.weight(1f).padding(start = RowIconTextGap, end = 4.dp),
         ) {
-            Text(
-                title,
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = if (strong) FontWeight.Medium else FontWeight.Normal,
-                color = if (faded) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
-                maxLines = maxLines,
-                overflow = cut,
-            )
-            if (subtitle != null || kept != null) Row {
+            val muted = MaterialTheme.colorScheme.onSurfaceVariant
+            val heading: @Composable (Modifier) -> Unit = { textModifier ->
+                Text(
+                    title, textModifier,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = if (strong) FontWeight.Medium else FontWeight.Normal,
+                    color = if (faded) muted else MaterialTheme.colorScheme.onSurface,
+                    maxLines = maxLines, overflow = cut,
+                )
+            }
+            if (titleStatus == null) heading(Modifier) else BoxWithConstraints {
+                val limit = maxWidth / 2
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    heading(Modifier.weight(1f).alignByBaseline())
+                    Text(titleStatus, Modifier.widthIn(max = limit).alignByBaseline(),
+                        style = MaterialTheme.typography.bodyMedium, color = muted)
+                }
+            }
+            val style = MaterialTheme.typography.bodyMedium
+            val description: @Composable (Modifier) -> Unit = { textModifier ->
                 if (subtitle != null) Text(
                     subtitle as? androidx.compose.ui.text.AnnotatedString ?: androidx.compose.ui.text.AnnotatedString(subtitle.toString()),
-                    Modifier.weight(1f, fill = false).alignByBaseline(),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = maxLines,
-                    overflow = TextOverflow.Ellipsis,
+                    textModifier, style = style, color = muted, maxLines = maxLines, overflow = TextOverflow.Ellipsis,
                 )
-                if (kept != null) Text(
-                    if (subtitle == null) kept else " · $kept",
-                    Modifier.alignByBaseline(),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
-                )
+            }
+            if (kept == null) description(Modifier)
+            else if (subtitle.isNullOrEmpty()) Text(kept, style = style, color = muted)
+            else BoxWithConstraints {
+                // If even the ellipsis would not fit, give the counts their own line without a leading separator.
+                val minimum = rememberTextMeasurer().measure("… · $kept", style, softWrap = false).size.width
+                if (minimum <= constraints.maxWidth) Row {
+                    description(Modifier.weight(1f, fill = false).alignByBaseline())
+                    Text(" · $kept", Modifier.alignByBaseline(), style = style, color = muted, softWrap = false)
+                } else Column {
+                    description(Modifier)
+                    Text(kept, style = style, color = muted)
+                }
             }
         }
         trailing()
