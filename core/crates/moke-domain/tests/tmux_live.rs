@@ -246,7 +246,8 @@ fn every_command_does_its_work_and_no_other_starts_a_server() {
     // A second diagnostic must not be mistaken for an exact collision.
     let error = place.run(&format!(
         r#"mkdir "$TMPDIR/wrapper"
-export REAL=$(command -v tmux)
+REAL=$(command -v tmux) || exit 1
+export REAL
 cat > "$TMPDIR/wrapper/tmux" <<'END'
 #!/bin/sh
 for word do
