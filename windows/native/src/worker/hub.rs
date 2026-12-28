@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use super::*;
+mod choices;
 mod remote;
 use crate::preferences::{self, Answer, Job, Reply};
 use std::{task::Poll, time::Duration};
@@ -21,6 +22,9 @@ pub(super) struct Hub {
     items: std::collections::HashMap<String, Value>,
     starts: mpsc::UnboundedSender<remote::Start>,
     started: mpsc::UnboundedReceiver<remote::Start>,
+    choices: std::collections::HashMap<u64, choices::Pending>,
+    finishes: mpsc::UnboundedSender<choices::Finished>,
+    finished: mpsc::UnboundedReceiver<choices::Finished>,
     sections: Vec<Value>,
     group_order: Vec<String>,
     directory: moke_desktop::remote::Directory,
@@ -70,6 +74,7 @@ impl Hub {
     pub fn new(shared: Arc<Shared>, draw: watch::Sender<Option<Scene>>) -> Self {
         let (jobs, answers) = preferences::start();
         let (starts, started) = mpsc::unbounded_channel();
+        let (finishes, finished) = mpsc::unbounded_channel();
         Self {
             shared,
             draw,
@@ -84,6 +89,9 @@ impl Hub {
             items: Default::default(),
             starts,
             started,
+            choices: Default::default(),
+            finishes,
+            finished,
             sections: vec![],
             group_order: vec![],
             directory: Default::default(),
@@ -93,6 +101,7 @@ impl Hub {
         }
     }
     pub async fn close(&mut self, kernel: &Kernel) {
+        self.cancel_choices(kernel, true).await;
         for v in &self.views {
             if let Some(s) = &v.shell {
                 s.session.stop();
@@ -146,6 +155,7 @@ impl Hub {
                     self.directory=directory.borrow_and_update().clone();
                     kernel.sessions.directory_changed(&self.directory).await;
                 },
+                Some(result)=self.finished.recv()=>self.chosen(kernel,result).await,
                 Some(start)=self.started.recv()=>self.start_ssh(kernel,start).await,
                 Some(answer)=self.answers.recv()=>self.answer(kernel,answer).await,
                 message=rx.recv()=>{
@@ -217,7 +227,8 @@ impl Hub {
                 self.shared.events.finish(id, Err("cancelled"));
             } else if v.phase == "starting"
                 && v.opening.is_some()
-                && v.login.as_ref().is_some_and(|l| l.invalidated())
+                && (v.login.as_ref().is_some_and(|l| l.invalidated())
+                    || v.link.as_ref().is_some_and(|l| l.enabled && l.changed()))
             {
                 if let Some(old) = &v.previous {
                     v.frame = old.frame.clone();
@@ -232,6 +243,34 @@ impl Hub {
             } else if v.expires.is_some_and(|end| now >= end) {
                 v.close(kernel).await;
                 v.removed = true;
+            }
+            if let Some(link) = v.link.as_ref().filter(|l| l.enabled) {
+                link.visibility(
+                    &kernel.port,
+                    (v.on_show || v.phase == "attaching") && v.expires.is_none() && !v.removed,
+                    v.stage == "selecting",
+                )
+                .await;
+                if v.phase == "attaching" && !v.removed && v.expires.is_none() {
+                    match link.attachment() {
+                        Ok(true) => {
+                            v.phase = "ready";
+                            v.stage = link.ready_stage();
+                            kernel.sessions.track(link).await;
+                            v.status.changed = true;
+                            v.finish_open(Ok(()));
+                        }
+                        Err(e) => {
+                            v.phase = "failed";
+                            v.reason = e;
+                            v.stage = "disconnected";
+                            v.status.changed = true;
+                            v.finish_open(Err(e));
+                            v.close(kernel).await;
+                        }
+                        Ok(false) => (),
+                    }
+                }
             }
             if v.removed {
                 self.shared.events.forget(v.id);
@@ -256,6 +295,7 @@ impl Hub {
                 }
             }
         }
+        self.cancel_choices(kernel, false).await;
         self.views.retain(|v| !v.removed);
         if changed {
             let ids = self
@@ -388,7 +428,10 @@ impl Hub {
         let Job { id, view, op, .. } = job;
         let mut data = json!({});
         match op {
-            Op::Info => data = json!({"abi":ABI,"remote":1,"config":1}),
+            Op::Info => data = json!({"abi":ABI,"remote":1,"config":1,"tmux":1}),
+            Op::RemoteRefresh | Op::RemoteShell | Op::RemoteSelect => {
+                return self.choose(kernel, job).await;
+            }
             Op::Hosts | Op::DeleteHost | Op::SaveHost => {
                 return self.request(kernel, job);
             }
@@ -399,6 +442,13 @@ impl Hub {
                     .is_some_and(|i| self.views[i].login.is_some()) =>
             {
                 return self.request(kernel, job);
+            }
+            Op::Copy | Op::SelectAll
+                if self
+                    .index(view)
+                    .is_some_and(|i| self.views[i].stage == "selecting") =>
+            {
+                return Err("stale");
             }
             Op::Paste
                 if self

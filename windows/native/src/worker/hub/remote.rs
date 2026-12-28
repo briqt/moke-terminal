@@ -2,10 +2,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use super::*;
-use moke_desktop::remote::{Host, Login};
+use moke_desktop::remote::{
+    Host, Login,
+    sessions::{
+        Link,
+        projection::{state_name, token},
+    },
+};
 use moke_domain::{
-    Destination as Choice, ListedSession, SessionGrouping, SessionListRow, SessionSort,
-    session_list,
+    Destination as Choice, Landing, ListedSession, ListingState, SessionGrouping, SessionListRow,
+    SessionSort, landing, remote_places, session_list, tmux_catalog,
 };
 
 pub(super) struct Start {
@@ -18,7 +24,6 @@ impl Hub {
     pub(super) fn request(&mut self, kernel: &Kernel, mut job: Job) -> Result<Option<Value>> {
         let catalog = kernel.catalog.clone();
         match job.op {
-            Op::SaveHost if job.args["tmux"] == true => return Err("unsupported"),
             Op::Hosts | Op::SaveHost | Op::DeleteHost => {
                 let shared = self.shared.clone();
                 tokio::spawn(async move {
@@ -81,14 +86,46 @@ impl Hub {
         let Some(i) = self.index(start.view) else {
             return;
         };
-        let v = &mut self.views[i];
+        let v = &self.views[i];
         let Some((id, flag)) = &v.opening else { return };
         if *id != start.id || flag.load(Ordering::Acquire) {
             return;
         }
+        if v.previous.is_none()
+            && let Ok(host) = &start.result
+            && host.card["tmux"] == true
+            && let Some(existing) = self.views.iter().find(|other| {
+                other.id != start.view
+                    && !other.removed
+                    && other.expires.is_none()
+                    && other.link.as_ref().is_some_and(|l| {
+                        l.pending()
+                            && !l.changed()
+                            && l.host.target == host.target
+                            && l.host.card["revision"] == host.card["revision"]
+                    })
+            })
+        {
+            let actual = existing.id;
+            self.views[i].opening = None;
+            self.views[i].removed = true;
+            self.shared.retired.lock().unwrap().push(start.view);
+            self.shared
+                .events
+                .complete(start.id, Ok(Some(json!({"view":actual}))));
+            self.shared.events.notify(start.view, "exit", Value::Null);
+            return;
+        }
+        let v = &mut self.views[i];
         let resolved = match start.result {
-            Ok(host) if host.card["tmux"] == true => Err("unsupported"),
-            Ok(host) => kernel.sessions.first(host.clone()).await.map(|l| (host, l)),
+            Ok(host) => {
+                let link = if let Some(old) = v.previous.as_ref().and_then(|p| p.link.as_ref()) {
+                    kernel.sessions.restart(host.clone(), old).await
+                } else {
+                    kernel.sessions.first(host.clone()).await
+                };
+                link.map(|l| (host, l))
+            }
             Err(e) => Err(e),
         };
         let (host, link) = match resolved {
@@ -106,6 +143,17 @@ impl Hub {
                 return;
             }
         };
+        self.begin_ssh(kernel, i, host, link).await;
+    }
+    pub(super) async fn begin_ssh(
+        &mut self,
+        kernel: &Kernel,
+        i: usize,
+        host: Host,
+        link: Arc<Link>,
+    ) {
+        let v = &mut self.views[i];
+        let flag = v.opening.as_ref().unwrap().1.clone();
         self.serial += 1;
         let shared = self.shared.clone();
         let view = v.id;
@@ -166,6 +214,7 @@ impl Hub {
 
     pub(super) fn publish_groups(&mut self) {
         let mut views = vec![];
+        let mut projections = vec![];
         let mut all = vec![];
         let mut titles =
             std::collections::HashMap::<String, moke_domain::desktop_session::Titles>::new();
@@ -197,7 +246,18 @@ impl Hub {
                 }
                 None => Default::default(),
             };
-            v.publish(titles.entry(host.clone()).or_default());
+            let projection = v.link.as_ref().filter(|l| l.enabled).map(|link| {
+                link.project(!matches!(v.phase, "ended" | "failed"), v.phase == "ready")
+            });
+            let destination = projection
+                .as_ref()
+                .map_or(Choice::Shell, |p| p.destination.clone());
+            let catalog = projection.as_ref().map(|p| tmux_catalog(&p.connection));
+            let changed = changed
+                || projection
+                    .as_ref()
+                    .is_some_and(|p| p.connection.target_changed);
+            projections.push(projection);
             views.push(v.id);
             all.push(ListedSession {
                 host,
@@ -208,13 +268,13 @@ impl Hub {
                     path: None,
                     directory_key: None,
                     directory_label: None,
-                    started_at: 0,
+                    started_at: v.id as i64,
                     last_activity_at: 0,
                 },
                 epoch: 0,
                 changed,
-                destination: Choice::Shell,
-                catalog: None,
+                destination,
+                catalog,
             });
         }
         let groups = session_list(
@@ -224,8 +284,64 @@ impl Hub {
             &[],
             &self.group_order,
         );
+        let front = views
+            .iter()
+            .position(|id| *id == self.active)
+            .map(|n| n as u32);
+        let front_id = front
+            .and_then(|i| projections[i as usize].as_ref())
+            .map(|p| p.connection.scope.connection_id.as_str());
+        let peers = projections
+            .iter()
+            .flatten()
+            .map(|p| p.connection.clone())
+            .collect::<Vec<_>>();
+        for (n, id) in views.iter().enumerate() {
+            let i = self.index(*id).unwrap();
+            let v = &mut self.views[i];
+            if let Some(p) = &projections[n] {
+                let catalog = all[n].catalog.as_ref().unwrap();
+                let state = if all[n].changed {
+                    ListingState::Offline
+                } else {
+                    catalog.state
+                };
+                let mut items = vec![];
+                if state == ListingState::Known {
+                    let places = remote_places(&peers, &p.connection.scope.connection_id, front_id);
+                    for ((row, place), key) in p.rows.iter().zip(places).zip(&catalog.keys) {
+                        let target = match landing(&all, n as u32, Some(key), front) {
+                            Landing::New => 0,
+                            Landing::Row { index } | Landing::Undecided { index } => {
+                                views[index as usize]
+                            }
+                        };
+                        items.push(json!({"token":token(key),"name":row.name,"doing":row.doing.as_deref().unwrap_or(""),
+                            "windows":row.windows,"elsewhere":place.elsewhere,"here":place.here,"front":place.front,
+                            "selected":!place.here && p.remembered.as_ref()==Some(&row.name),"landing":target}));
+                    }
+                }
+                v.remote_name.clone_from(&p.name);
+                v.destination = match &p.destination {
+                    Choice::Undecided => "pending",
+                    Choice::Shell => "shell",
+                    Choice::Remote { .. } => "remote",
+                };
+                v.remote_list = json!({"state":state_name(state),"generation":p.generation,"busy":p.busy,"shell":p.shell && !all[n].changed,"ended":p.ended,"items":items});
+            }
+            v.publish(titles.entry(all[n].host.clone()).or_default());
+        }
         self.group_order = groups.list.sections.iter().map(|g| g.key.clone()).collect();
-        let sections:Vec<_>=groups.list.sections.into_iter().map(|g|json!({"host":g.key,"name":g.label,"views":g.rows.into_iter().map(|i|views[i as usize]).collect::<Vec<_>>() })).collect();
+        let mut sections:Vec<_>=groups.list.sections.into_iter().map(|g|json!({"host":g.key,"name":g.label,"views":g.rows.into_iter().map(|i|views[i as usize]).collect::<Vec<_>>() })).collect();
+        for line in groups.remotes {
+            if let Some(section) = line.section {
+                let index = line.source.unwrap_or(line.anchor) as usize;
+                let v = &self.views[self.index(views[index]).unwrap()];
+                sections[section as usize]["remote"] = json!({"view":v.id,
+                    "attempt":v.login.as_ref().map(|l|l.attempt),"generation":v.remote_list["generation"],
+                    "state":state_name(line.state),"count":if line.state==ListingState::Known{Some(line.others.len())}else{None}});
+            }
+        }
         if self.sections != sections {
             self.sections = sections.clone();
             self.shared

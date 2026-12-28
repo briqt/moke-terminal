@@ -117,6 +117,9 @@ struct View {
     expires: Option<tokio::time::Instant>,
     phase: &'static str,
     reason: &'static str,
+    remote_list: Value,
+    remote_name: String,
+    destination: &'static str,
     item: Value,
     directory: String,
     home: String,
@@ -173,6 +176,9 @@ impl View {
             phase: "new",
             reason: "",
             item: Value::Null,
+            remote_list: Value::Null,
+            remote_name: String::new(),
+            destination: "",
             directory: String::new(),
             home: String::new(),
             custom: String::new(),
@@ -268,7 +274,13 @@ impl View {
     fn finish_open(&mut self, result: Result<()>) {
         if let Some((id, _)) = self.opening.take() {
             self.previous = None;
-            self.shared.events.finish(id, result)
+            if self.link.as_ref().is_some_and(|l| l.enabled) {
+                self.shared
+                    .events
+                    .complete(id, result.map(|()| Some(json!({"view":self.id}))));
+            } else {
+                self.shared.events.finish(id, result)
+            }
         }
     }
     async fn close(&mut self, kernel: &Kernel) {
@@ -303,7 +315,7 @@ impl View {
                 Authenticating => "login",
                 Asking => "asking",
                 Opening => "opening",
-                Ready => "ready",
+                Ready => self.link.as_ref().map_or("ready", |l| l.ready_stage()),
                 _ => "disconnected",
             };
             if stage != self.stage || self.shell.as_ref().unwrap().question != snapshot.question {
@@ -345,8 +357,21 @@ impl View {
         if self.cancelled() {
             return;
         }
-        if session::ready(&snapshot) && self.opening.is_some() {
-            self.phase = "ready";
+        if session::ready(&snapshot) && self.opening.is_some() && self.phase != "attaching" {
+            if let Some(link) = &self.link
+                && link.enabled
+            {
+                link.remember_server(&self.shell.as_ref().unwrap().session)
+                    .await;
+                self.early.clear();
+                self.stage = link.ready_stage();
+                if self.stage == "opening" {
+                    self.phase = "attaching";
+                }
+            }
+            if self.phase != "attaching" {
+                self.phase = "ready";
+            }
             let _ = self.sync_visibility().await;
             self.status.changed = true;
             self.changed_io();
@@ -359,7 +384,9 @@ impl View {
                     let _ = catalog.touch(&card).await;
                 });
             }
-            self.finish_open(Ok(()));
+            if self.phase == "ready" {
+                self.finish_open(Ok(()));
+            }
             for msg in std::mem::take(&mut self.early) {
                 if let Err(code) = self.action(kernel, msg).await {
                     self.error(code);
@@ -480,7 +507,13 @@ impl View {
                         _ => Err("invalid"),
                     }
                 };
-                self.shared.events.finish(id, result);
+                if self.link.as_ref().is_some_and(|l| l.enabled) {
+                    self.shared
+                        .events
+                        .complete(id, result.map(|()| Some(json!({"view":self.id}))));
+                } else {
+                    self.shared.events.finish(id, result)
+                };
             }
             Message::Size(s, generation) => {
                 self.generation = generation;

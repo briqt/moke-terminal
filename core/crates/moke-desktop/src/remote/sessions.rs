@@ -3,7 +3,10 @@
 
 //! One connection instance per SSH attempt, including ordinary shells. The
 //! kernel owns observation and the proof that a selectable object is current.
+mod actions;
+pub mod projection;
 use super::{Catalog, Directory, Host, Result};
+pub use actions::{Answer, Request};
 use moke_domain::{TmuxIntent, TmuxScope, tmux_machine::*, tmux_plan, tmux_target_stamp};
 use moke_kernel::{
     control::OperationId,
@@ -16,7 +19,7 @@ use std::{
     collections::HashMap,
     sync::{
         Arc, Mutex, OnceLock,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
 use tokio::sync::watch;
@@ -27,15 +30,21 @@ pub struct Link {
     pub intent: TmuxIntent,
     pub enabled: bool,
     plain: AtomicBool,
+    missing: AtomicBool,
+    confirmed: AtomicBool,
     server: OnceLock<HostKeys>,
     observed: Mutex<Option<Arc<TmuxView>>>,
     pane: Mutex<u64>,
     visible: Mutex<Option<(bool, bool)>>,
+    read_at: AtomicU64,
 }
 
 impl Link {
     pub fn pending(&self) -> bool {
-        self.enabled && !self.plain.load(Ordering::Acquire) && self.intent == TmuxIntent::None
+        self.enabled
+            && !self.confirmed.load(Ordering::Acquire)
+            && !self.plain.load(Ordering::Acquire)
+            && (self.intent == TmuxIntent::None || self.missing.load(Ordering::Acquire))
     }
     pub fn state(&self) -> Option<Arc<TmuxView>> {
         self.observed.lock().unwrap().clone()
@@ -92,6 +101,7 @@ impl Link {
 struct Ledger {
     links: HashMap<String, Arc<Link>>,
     order: Vec<String>,
+    requests: HashMap<OperationId, Arc<Request>>,
     workers: HashMap<OperationId, Arc<AtomicBool>>,
 }
 
@@ -173,10 +183,13 @@ impl Sessions {
             intent,
             enabled,
             plain: AtomicBool::new(plain),
+            missing: Default::default(),
+            confirmed: Default::default(),
             server: Default::default(),
             observed: Default::default(),
             pane: Default::default(),
             visible: Default::default(),
+            read_at: Default::default(),
         });
         if let Some(server) = server {
             let _ = link.server.set(server);
@@ -307,7 +320,11 @@ impl Sessions {
                 && state.scope == link.scope
             {
                 changed |= link.enabled;
-                *link.observed.lock().unwrap() = Some(Arc::new(state));
+                let mut latest = link.observed.lock().unwrap();
+                if state.snapshot.as_ref() != latest.as_ref().and_then(|v| v.snapshot.as_ref()) {
+                    link.read_at.store(delivery.sequence, Ordering::Release);
+                }
+                *latest = Some(Arc::new(state));
             }
         }
         for event in delivery.resources {
@@ -359,12 +376,6 @@ impl Sessions {
                 stamp,
                 epoch: 0,
             })
-            .await;
-    }
-    async fn execute(&self, task: TmuxTask, _cancel: Arc<AtomicBool>) {
-        let _ = self
-            .port
-            .tmux_answer(task.id, None, TmuxAnswer::Failed)
             .await;
     }
 }
