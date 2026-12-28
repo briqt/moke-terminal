@@ -16,7 +16,7 @@ internal static unsafe class Program
 
     private static int Send(nint host, ulong id, string operation)
     {
-        var data = Encoding.UTF8.GetBytes(operation == "info" ? "{\"op\":\"info\"}" : $"{{\"op\":\"{operation}\",\"view\":1}}");
+        var data = Encoding.UTF8.GetBytes(operation == "info" ? "{\"op\":\"info\",\"tmuxClose\":1}" : $"{{\"op\":\"{operation}\",\"view\":1}}");
         fixed (byte* p = data) return Native.moke_command(host, id, p, (nuint)data.Length);
     }
 
@@ -79,7 +79,8 @@ internal static unsafe class Program
             var value = e.GetProperty("status").GetString()!;
             if (panic ? (value != "error" || e.GetProperty("code").GetString() != "panic")
                       : value is not ("closed" or "cancelled" or "ok")) throw new Exception(value);
-            if (info && id == 1 && (value != "ok" || e.GetProperty("data").GetProperty("abi").GetUInt32() != Native.Abi))
+            if (info && id == 1 && (value != "ok" || e.Field("data").Int("abi") != Native.Abi ||
+                e.Field("data").Int("remote") != 1 || e.Field("data").Int("tmuxClose") != 1))
                 throw new Exception("Host info mismatch");
             statuses[value] = statuses.GetValueOrDefault(value) + 1;
         }

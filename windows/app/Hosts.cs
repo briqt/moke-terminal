@@ -65,7 +65,7 @@ public sealed partial class MainWindow
         void Check(JsonElement result)
         {
             var info = result.Field("data");
-            if (!result.Ok() || info.Int("abi") != Native.Abi || info.Int("remote") != 1)
+            if (!result.Ok() || info.Int("abi") != Native.Abi || info.Int("remote") != 1 || info.Int("tmuxClose") != 1)
             {
                 ShowError("remote", Strings.Incompatible);
                 return;
@@ -74,12 +74,12 @@ public sealed partial class MainWindow
             tmuxEnabled = info.Int("tmux") == 1;
             allowCreate = tmuxEnabled && info.Int("tmuxCreate") == 1;
             allowRename = tmuxEnabled && info.Int("tmuxManage") == 1;
-            checkDisconnect = tmuxEnabled && info.Int("tmuxClose") == 1;
+            checkDisconnect = tmuxEnabled;
             remoteEnabled = true;
             HostsEntry.Visibility = Visibility.Visible;
             ReadHosts();
         }
-        if (!host.Send("info", complete: Check)) Check(default);
+        if (!host.Send("info", args: new() { ["tmuxClose"] = 1 }, complete: Check)) Check(default);
     }
 
     private void FocusHosts()

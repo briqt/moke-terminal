@@ -4,6 +4,8 @@ The unpackaged x64 release ships with Windows App Runtime 2.7.2. Keep the full
 publish directory, including the language folders and XAML resources. It loads
 the native host next to the executable. The host owns local console sessions,
 composition surfaces and text services. Use a matching [ABI 3 host](native/INTERFACE.md).
+Extract each update into a new folder so the app and native host match.
+Mixing versions can leave SSH unavailable.
 
 ## Local sessions
 
@@ -27,16 +29,23 @@ files. Supported direct connections can use configured keys. For entries
 marked **Local ssh required**, such as those using a jump host, run `ssh`
 in a local shell. Select an **Unavailable** entry to see why it cannot connect.
 
-To use tmux, edit a saved host and set **Terminal multiplexer** to **tmux**.
-After login, select an existing session or choose **Use a regular shell**
-when offered. Use **Other remote sessions** under that host in the sidebar
-to open another session or switch to its existing pane. If the list or the
-destination changes during selection, refresh and choose again.
+On a saved direct SSH host, set **Terminal multiplexer** to **tmux**.
+After login, choose a remote session or **Use a regular shell** when offered. Open
+**Other remote sessions** under the host in the sidebar to switch sessions.
 
-After a disconnect, **Reconnect** retries the original destination in the
-same pane. If an SSH entry points elsewhere, review it in **Hosts**. A new
-tmux session with the same name requires a new choice. Closing the pane
-disconnects this client without ending the tmux session.
+When available, choose **New remote session** in either list. An empty list
+opens the name field with a suggested name. Press Enter or choose **Create**
+to confirm. Creation and terminal login can each ask for a password. If you
+cancel the second login, use **Reconnect** in the same pane.
+
+Choose **Rename remote session** from the session menu when available.
+**Edit title** changes only the title shown in the app. If a change has an
+uncertain result, refresh the list before trying again.
+
+**Disconnect** closes this connection and leaves the remote session running.
+**Reconnect** retries the original destination in the same pane. A different
+session with the same name requires a new choice. If an SSH entry points
+elsewhere, review it in **Hosts**.
 
 ## Navigation and input
 
