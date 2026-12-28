@@ -87,17 +87,20 @@ public sealed partial class MainWindow
             if (expandOnce && !modal) e.TrySetNewFocusedElement(SidebarStart);
         };
         Toggle.Click += (_, _) => ToggleSidebar();
+        Workspace.RegisterPropertyChangedCallback(SplitView.IsPaneOpenProperty, (_, _) =>
+        {
+            if (Workspace.IsPaneOpen || narrow || compact || host.Closing) return;
+            // A pending light-dismiss can clear IsPaneOpen after a change of
+            // display mode, without a corresponding PaneClosed in inline mode.
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (!host.Closing && !narrow && !compact && !Workspace.IsPaneOpen)
+                    Workspace.IsPaneOpen = true;
+            });
+        });
         Workspace.PaneClosed += (_, _) =>
         {
-            if (host.Closing || Workspace.IsPaneOpen) return;
-            // A light-dismiss started in overlay mode may finish after the
-            // pane has docked. Only a narrow window owns that dismissal.
-            if (!narrow)
-            {
-                if (!compact) Workspace.IsPaneOpen = true;
-                return;
-            }
-            if (!expandOnce) return;
+            if (host.Closing || Workspace.IsPaneOpen || !expandOnce) return;
             DismissSidebar();
             ReturnToPage();
         };
