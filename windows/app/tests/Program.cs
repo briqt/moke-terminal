@@ -141,6 +141,9 @@ internal static unsafe class Program
             """);
         if (!pending.Snapshot(choice) || pending.AcceptsInput || !pending.Choosing ||
             !pending.Reopens(mux) || pending.Reopens(mux with { Revision = "r2" }) ||
+            !pending.Reopens(mux with { Revision = "r2", Group = "New" }, confirmed: true) ||
+            pending.Reopens(mux with { User = "other" }, confirmed: true) ||
+            pending.Reopens(mux with { Tmux = false }, confirmed: true) ||
             pending.Catalog.Items.Single().Token != "t" || pending.Catalog.Generation != 6)
             throw new Exception("Unanswered connection accepted input or lost its selection");
         pending.Complete(Parse("""{"status":"ok"}"""));

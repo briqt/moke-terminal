@@ -34,9 +34,13 @@ public sealed partial class MainWindow
             if (open != null && login.Target.Tmux && result.Ok() &&
                 result.Field("data").Number("view") is var actual && actual != 0 && actual != row.Id)
             {
+                var prior = sessions.Find(s => s.Id == actual);
                 if (origin == navigationEpoch && !offTerminal && current == row &&
-                    sessions.Find(s => s.Id == actual && s.Remote?.Reopens(login.Target) == true) is { } prior)
-                    Switch(prior);
+                    prior?.Remote?.Reopens(login.Target, confirmed: true) == true)
+                {
+                    if (Switch(prior) && prior.Remote is { Stage: "disconnected", Command: 0 })
+                        StartConnection(prior);
+                }
                 Remove(row, false);
                 return;
             }

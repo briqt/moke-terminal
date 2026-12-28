@@ -164,8 +164,9 @@ internal sealed class Connection(RemoteHost target)
     internal RemoteCatalog Catalog { get; private set; } = RemoteCatalog.Checking;
     private JsonElement lastCatalog;
     internal bool Choosing => Stage == "selecting" && Pending && !Cancelling && Question == null;
-    internal bool Reopens(RemoteHost host) => Pending && host.Tmux &&
-        host.SameEndpoint(Target) && Target.Revision == host.Revision;
+    // Only a native reuse result can confirm a changed card still has the same route.
+    internal bool Reopens(RemoteHost host, bool confirmed = false) => Pending && host.Tmux &&
+        host.SameEndpoint(Target) && (confirmed || Target.Revision == host.Revision);
     internal bool ReuseOnly => !Pending && Stage != "disconnected";
     internal bool HasList(ulong attempt) => Target.Tmux && attempt != 0 && Attempt == attempt &&
         Stage is ("ready" or "selecting") && Catalog.State == "known";
