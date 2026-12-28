@@ -101,7 +101,7 @@ public sealed partial class MainWindow
         appearance.Children.Add(new Border { Child = preview, CornerRadius = new CornerRadius(6) });
         var ui = Group(appearance, Strings.Interface);
         Setting(ui, themes, Strings.Theme, new ContentControl { Style = StyleFor("ThemeIcon"), Width = 16, Height = 16 });
-        Setting(ui, transparent, Strings.Transparency, "\uE739", system.AdvancedEffectsEnabled ? "" : Strings.NoTransparency);
+        Setting(ui, transparent, Strings.Transparency, "\uE81E", system.AdvancedEffectsEnabled ? "" : Strings.NoTransparency);
         Setting(Group(appearance, Strings.Typography), size, Strings.FontSize, "\uE8E9");
         var scroll = Group(input, Strings.Scrolling);
         Setting(scroll, rightClick, Strings.RightClick, "\uE77F", Strings.RightClickHint);

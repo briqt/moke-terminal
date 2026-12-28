@@ -4,6 +4,7 @@
 //! ConPTY. A console host sits between the program and the two pipes.
 mod directory;
 mod environment;
+mod lifetime;
 use super::{Control, Program, Size};
 pub use environment::user_environment;
 use std::{
@@ -479,6 +480,9 @@ pub fn spawn_raw(
     let (input, keyboard) = pipe(false)?;
     let (discard, cancel) = watch::channel(false);
     let output = Output::start(output, cancel);
+    // A restricted parent job or a denied process query can prevent
+    // crash cleanup. The console still supports its normal close path.
+    let started = (host.flags != 0).then(lifetime::Starting::new);
     let mut handle: HPCON = 0;
     // SAFETY: both handles are open; the host duplicates them.
     check(unsafe {
@@ -491,6 +495,9 @@ pub fn spawn_raw(
         )
     })?;
     let console = Console { host, handle };
+    if let Some(Ok(started)) = started {
+        let _ = started.attach();
+    }
     // Only the console may hold its ends, or the pipes would never end.
     drop((screen, keyboard));
 
@@ -585,7 +592,7 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
-    fn system(name: &str) -> std::path::PathBuf {
+    pub(super) fn system(name: &str) -> std::path::PathBuf {
         Path::new(&std::env::var_os("SystemRoot").unwrap())
             .join("System32")
             .join(name)
@@ -597,7 +604,7 @@ mod tests {
         }
         String::from_utf8_lossy(&all).into_owned()
     }
-    const SIZE: Size = Size { cols: 80, rows: 25 };
+    pub(super) const SIZE: Size = Size { cols: 80, rows: 25 };
 
     #[test]
     fn arguments_survive_the_command_line() {
