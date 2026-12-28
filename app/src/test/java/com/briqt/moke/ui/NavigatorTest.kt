@@ -1,6 +1,8 @@
 package com.briqt.moke.ui
 
 import com.briqt.moke.data.NetworkKind
+import com.briqt.moke.sync.RemoteBackup
+import com.briqt.moke.sync.RemoteFile
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
@@ -14,6 +16,110 @@ class NavigatorTest {
     private val asked = mutableListOf<String>()
     private val answers = mutableMapOf<String, (Boolean) -> Unit>()
     private fun draft(name: String) = nav.guard { asked += name; answers[name] = it }
+
+    @Test
+    fun choosingAnotherLanguageUsesTheEditorsLeaveDecision() {
+        val wide = WorkspaceRoom.of(1280, 800, 552f)
+        nav.resize(wide)
+        nav.change { select(HomeTab.Settings, wide).go(Screen.SyncSetup) }
+        draft("setup")
+        var writes = 0
+        fun pick(tag: String) = nav.selectLanguage("", tag) { writes++; it(tag) }
+        pick("")
+        assertTrue(asked.isEmpty())
+        pick("en")
+        assertEquals(listOf("setup"), asked)
+        answers.getValue("setup")(false)
+        assertEquals(0, writes)
+        assertEquals(Screen.SyncSetup, nav.screen)
+        pick("en")
+        nav.go(Screen.Sync)
+        answers.getValue("setup")(true)
+        assertEquals(1, writes)
+    }
+
+    @Test
+    fun aLateLanguageChangeCannotRecreateOverAnotherDraft() {
+        val wide = WorkspaceRoom.of(1280, 800, 552f)
+        nav.resize(wide)
+        nav.change { select(HomeTab.Settings, wide).go(Screen.SyncSetup) }
+        var busy = false
+        val leave = nav.guard(blocksReload = { busy }) { it(true) }
+        val original = nav.visit
+        nav.selectLanguage("", "en") { it("en") }
+        assertTrue(nav.canReloadLanguage)
+        busy = true
+        assertFalse(nav.consumeLanguageChange(original))
+        busy = false
+        assertTrue(nav.consumeLanguageChange(original))
+        assertEquals(Screen.SyncSetup, nav.screen)
+        assertFalse(nav.consumeLanguageChange(original))
+        leave()
+
+        nav.go(Screen.SyncBackup(RemoteBackup(RemoteFile("backup", 1, null), null)))
+        nav.languageRestored()
+        assertFalse(nav.consumeLanguageChange(nav.visit))
+        nav.go(Screen.NetworkEdit(NetworkKind.PROXY, null, Screen.Networks))
+        val done = draft("network")
+        assertFalse(nav.canReloadLanguage)
+        assertFalse(nav.consumeLanguageChange(nav.visit))
+        done()
+        nav.go(Screen.Networks)
+        assertFalse(nav.consumeLanguageChange(original))
+        assertTrue(nav.consumeLanguageChange(nav.visit))
+    }
+
+    @Test
+    fun anExplicitChoiceAppliesOnTheRestoreResultPage() {
+        val wide = WorkspaceRoom.of(1280, 800, 552f)
+        val backup = Screen.SyncBackup(RemoteBackup(RemoteFile("backup", 1, null), null))
+        nav.resize(wide)
+        nav.change { select(HomeTab.Settings, wide).go(backup) }
+        nav.languageRestored()
+        assertFalse(nav.canReloadLanguage)
+        nav.go(Screen.NetworkEdit(NetworkKind.TAILSCALE, "key", backup))
+        val leave = draft("login")
+        nav.selectLanguage("zh", "en") { it("en") }
+        nav.go(backup)
+        answers.getValue("login")(true)
+        leave()
+        nav.languageRestored()
+        assertTrue(nav.consumeLanguageChange(nav.visit))
+
+        val password = nav.guard { it(true) }
+        nav.selectLanguage("en", "zh") { it("zh") }
+        assertFalse(nav.consumeLanguageChange(nav.visit))
+        password()
+        assertTrue(nav.consumeLanguageChange(nav.visit))
+    }
+
+    @Test
+    fun reselectingTheVisibleLanguageCancelsPendingChangesWithoutDiscardingInput() {
+        val wide = WorkspaceRoom.of(1280, 800, 552f)
+        nav.resize(wide)
+        nav.change { select(HomeTab.Settings, wide).go(Screen.SyncSetup) }
+        lateinit var first: (String) -> Unit
+        nav.selectLanguage("zh", "en") { first = it }
+        val end = draft("new input")
+        lateinit var last: (String) -> Unit
+        nav.selectLanguage("zh", "zh", stored = "en") { last = it }
+        assertTrue(asked.isEmpty())
+        nav.languageRestored()
+        end()
+        assertFalse(nav.canReloadLanguage)
+        last("zh")
+        first("en")
+        assertFalse(nav.canReloadLanguage)
+
+        nav.languageRestored()
+        val other = draft("another input")
+        nav.selectLanguage("zh", "en", stored = "en") { it("en") }
+        assertEquals(listOf("another input"), asked)
+        answers.getValue("another input")(false)
+        nav.selectLanguage("zh", "zh", stored = "en") { it("zh") }
+        other()
+        assertFalse(nav.canReloadLanguage)
+    }
 
     @Test
     fun everyDraftIsAskedForFromTheTopDown() {

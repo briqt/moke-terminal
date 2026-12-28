@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.selection.selectableGroup
 
-import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -78,6 +77,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.PaddingValues
 import com.briqt.moke.Language
 import com.briqt.moke.LocaleManager
+import com.briqt.moke.MainActivity
 import com.briqt.moke.MokeApplication
 import com.briqt.moke.R
 import com.briqt.moke.core.uniffi.projectHosts
@@ -1042,6 +1042,7 @@ private fun SettingsMenuContent(
     entry: Screen,
 ) {
     val context = LocalContext.current
+    val nav = LocalNavigator.current
     var langDialog by remember { mutableStateOf(false) }
     // 设置行副标题：没有网络时说用途；有需要登录的 tailnet 时点名并带小圆点；否则给数量。
     val entries = (networkState as? ListState.Ready)?.items ?: networks
@@ -1061,7 +1062,7 @@ private fun SettingsMenuContent(
         availableKeys.isEmpty() -> stringResource(R.string.menu_keys_empty)
         else -> pluralStringResource(R.plurals.menu_keys_summary, availableKeys.size, availableKeys.size)
     }
-    val langTag = LocaleManager.currentTag(context)
+    val langTag = (context as? MainActivity)?.languageTag ?: LocaleManager.currentTag(context)
     val langLabel = stringResource(Language.of(langTag)?.label ?: R.string.lang_system)
     CenteredScrollColumn(contentPadding = padding) {
         if (startedOver) {
@@ -1114,10 +1115,10 @@ private fun SettingsMenuContent(
             onDismiss = { langDialog = false },
             onPick = { tag ->
                 langDialog = false
-                if (tag != langTag && (context.applicationContext as? MokeApplication)?.changes?.open != false) {
-                    LocaleManager.select(context, tag) {
-                        (context as? Activity)?.takeUnless { it.isFinishing || it.isDestroyed }?.recreate()
-                    }
+                val app = context.applicationContext
+                nav?.selectLanguage(langTag, tag, LocaleManager.currentTag(app)) { done ->
+                    if ((app as? MokeApplication)?.changes?.open != false) LocaleManager.select(app, tag, done)
+                    else done(LocaleManager.currentTag(app))
                 }
             },
         )

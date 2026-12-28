@@ -83,6 +83,8 @@ internal fun EditorScaffold(
     var left by remember { mutableStateOf(false) }
     fun leave(to: ((Boolean) -> Unit)?) {
         if (left || saved()) { to?.invoke(true); return }
+        // A second Back must not replace the action waiting for a save to stop.
+        if (stopping || confirmLeave) { to?.invoke(false); return }
         elsewhere = to
         fun answer(givenUp: Boolean) { elsewhere = null; to?.invoke(givenUp) }
         fun ask() {
@@ -91,7 +93,7 @@ internal fun EditorScaffold(
         }
         when {
             !submitting -> ask()
-            onStop == null || stopping -> answer(false)
+            onStop == null -> answer(false)
             else -> {
                 stopping = true
                 scope.launch {
@@ -101,7 +103,9 @@ internal fun EditorScaffold(
         }
     }
     BackHandler { leave(null) }
-    LeaveGuard { leave(it) }
+    LeaveGuard(blocksReload = {
+        !left && !saved() && (submitting || stopping || confirmLeave || unconfirmed != null || dirty())
+    }) { leave(it) }
     Scaffold(
         topBar = {
             BoxWithConstraints {

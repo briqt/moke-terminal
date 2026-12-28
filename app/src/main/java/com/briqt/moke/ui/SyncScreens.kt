@@ -557,6 +557,10 @@ fun BackupScreen(
     var deleteError by remember { mutableStateOf<SyncOutcome.Failed?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
 
+    // A language change must not restart an operation or discard the active controls.
+    LeaveGuard(blocksReload = {
+        busy != null || deleting || confirmDelete || (run == null && detail is Detail.Loading)
+    }) { it(true) }
     androidx.compose.runtime.DisposableEffect(Unit) {
         onDispose { (detail as? Detail.Ready)?.let { onRelease(it.bundle) } }
     }
@@ -691,6 +695,7 @@ private suspend fun decryptToDetail(
 private fun PasswordPrompt(wrong: Boolean, onUnlock: (String) -> Unit) {
     var value by remember { mutableStateOf("") }
     var shown by remember { mutableStateOf(false) }
+    LeaveGuard(blocksReload = { value.isNotEmpty() }) { it(true) }
     Text(stringResource(R.string.sync_backup_password_title), fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = RowPad))
     FormTextField(value, { value = it }, stringResource(R.string.sync_password),
         error = if (wrong) stringResource(R.string.sync_backup_password_wrong) else null, submitted = wrong,
@@ -721,6 +726,9 @@ private fun RestoreForm(
     var confirm by remember { mutableStateOf(false) }
     var retry by remember { mutableIntStateOf(0) }
     var response by remember(bundle, categories, mode, retry) { mutableStateOf<SyncOutcome<BackupPreview>?>(null) }
+    LeaveGuard(blocksReload = {
+        confirm || response == null || mode != RestoreMode.MERGE || categories.size != RestoreCategory.entries.size
+    }) { it(true) }
     LaunchedEffect(bundle, categories, mode, retry) { response = onPlan(bundle, categories, mode) }
     val plan = when (val result = response) {
         null -> {

@@ -198,7 +198,13 @@ fun FileViewerScreen(
     }
 
     BackHandler(onBack = ::requestBack)
-    LeaveGuard { answer ->
+    LeaveGuard(blocksReload = {
+        // The editor may have input that its renderer has not reported yet.
+        current() !== state || !state.active || content == null || state.docMode != DocViewMode.SOURCE ||
+            state.unsaved || state.saving || state.pendingSave != null || state.recovery != null ||
+            state.loading || state.refreshing || state.sharingExternal || pendingDiscardTarget != null ||
+            searchOpen || menuOpen || rendererGone
+    }) { answer ->
         val now = current()
         when {
             // Its outcome is still to be told.
