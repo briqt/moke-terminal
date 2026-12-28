@@ -167,6 +167,9 @@ impl Hub {
                 .map_or(Some(false), Value::as_bool)
                 .ok_or("invalid")?;
             let attempt = job.args.get("targetAttempt");
+            if job.op == Op::RemoteCreate && attempt.and_then(Value::as_u64).is_none() {
+                return Err("stale");
+            }
             if fresh {
                 if reuse_only || attempt.is_some_and(|n| n != 0) {
                     return Err("stale");
@@ -184,6 +187,7 @@ impl Hub {
                 let prior = to.link.as_ref().ok_or("stale")?;
                 if attempt.is_some_and(|n| to.login.as_ref().is_none_or(|l| n != l.attempt))
                     || reuse_only && (to.phase != "ready" || prior.pending())
+                    || job.op == Op::RemoteCreate && !prior.pending()
                     || to.opening.is_some()
                     || to.expires.is_some()
                     || prior.changed()

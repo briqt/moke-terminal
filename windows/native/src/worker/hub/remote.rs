@@ -314,6 +314,9 @@ impl Hub {
                 } else {
                     catalog.state
                 };
+                let manage =
+                    state == ListingState::Known && crate::preferences::test_home().is_some();
+                let mut own_token = "";
                 let mut items = vec![];
                 if state == ListingState::Known {
                     let places = remote_places(&peers, &p.connection.scope.connection_id, front_id);
@@ -324,8 +327,12 @@ impl Hub {
                                 views[index as usize]
                             }
                         };
-                        items.push(json!({"token":token(key),"name":row.name,"doing":row.doing.as_deref().unwrap_or(""),
-                            "canManage":p.can_manage,"windows":row.windows,"elsewhere":place.elsewhere,
+                        let token = token(key);
+                        if manage && p.can_manage && p.own_token.as_ref() == Some(&token) {
+                            own_token = p.own_token.as_deref().unwrap_or_default();
+                        }
+                        items.push(json!({"token":token,"name":row.name,"doing":row.doing.as_deref().unwrap_or(""),
+                            "canManage":manage && p.can_manage,"windows":row.windows,"elsewhere":place.elsewhere,
                             "ownClientsExcluded":row.clients > place.elsewhere,"here":place.here,"front":place.front,
                             "selected":!place.here && p.remembered.as_ref()==Some(&row.name),"landing":target}));
                     }
@@ -340,7 +347,17 @@ impl Hub {
                     Landing::Undecided { index } => views[index as usize],
                     _ => 0,
                 };
-                v.remote_list = json!({"canCreate":p.can_create && !all[n].changed,"defaultName":p.default_name,"landing":creation,"state":state_name(state),"generation":p.generation,"busy":p.busy,"shell":p.shell && !all[n].changed,"ended":p.ended,"items":items});
+                let can_create = manage && p.can_create;
+                let default_name = if can_create {
+                    p.default_name(&all[n].row.display_name)
+                } else {
+                    String::new()
+                };
+                v.remote_list = json!({
+                    "canCreate":can_create, "defaultName":default_name, "landing":creation,
+                    "ownToken":own_token, "state":state_name(state), "generation":p.generation,
+                    "busy":p.busy, "shell":p.shell && !all[n].changed, "ended":p.ended, "items":items
+                });
             }
             v.publish(titles.entry(all[n].host.clone()).or_default());
         }

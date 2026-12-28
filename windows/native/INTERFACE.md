@@ -376,12 +376,18 @@ retains the original destination and never creates a replacement session.
 In an isolated debug profile, check `info.data.tmuxCreate`,
 `info.data.tmuxManage` and `info.data.tmuxClose` independently. The choices
 list supplies `canCreate`, `defaultName` and a suggested `landing`.
-A manageable item has `canManage:true`. Creation and renaming require a
+A manageable item has `canManage:true`. For the pane's rename shortcut,
+match the list's nonempty `ownToken` to such an item. Only the current
+verified attachment supplies this token. Do not use the landing pane or
+the displayed name to infer a binding. For creation pass `targetAttempt`
+for the suggested pending pane, or zero for a new pane. A verified empty
+list can allow creation. Present the suggested name for explicit submission.
+Creation and renaming require a
 user action and a current generation. A confirmed creation supplies its
 own object identity. No later step looks it up by name.
 
 ```json
-{"op":"remoteCreate","view":4,"sourceView":4,"attempt":5,"generation":7,"name":"work"}
+{"op":"remoteCreate","view":4,"sourceView":4,"attempt":5,"generation":7,"targetAttempt":5,"name":"work"}
 {"op":"remoteRename","view":4,"attempt":5,"generation":7,"token":"…","name":"work"}
 {"op":"remoteCloseCheck","view":4,"attempt":5}
 {"op":"close","view":4,"attempt":5,"closeToken":"…"}

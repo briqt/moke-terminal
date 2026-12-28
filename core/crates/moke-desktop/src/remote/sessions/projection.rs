@@ -61,8 +61,14 @@ pub struct Projection {
     pub rows: Vec<TmuxWireSession>,
     pub can_create: bool,
     pub can_manage: bool,
-    pub default_name: String,
+    pub own_token: Option<String>,
     pub remembered: Option<String>,
+}
+
+impl Projection {
+    pub fn default_name(&self, label: &str) -> String {
+        super::manage::suggest(label, &self.rows)
+    }
 }
 
 impl Link {
@@ -243,21 +249,18 @@ impl Link {
             }),
         };
         Projection {
-            connection,
             destination,
             name,
             generation: v.map_or(0, generation),
             can_create: ready && v.is_some_and(|v| v.can_create && v.can_open),
             can_manage: ready && v.is_some_and(|v| v.can_manage && v.can_open && !v.target_changed),
-            default_name: if v.is_some_and(|v| v.can_create) {
-                let name = self.host.card["name"]
-                    .as_str()
-                    .filter(|n| !n.is_empty())
-                    .unwrap_or(&self.host.target.host.endpoint.address);
-                super::manage::suggest(name, rows.as_deref().unwrap_or_default())
-            } else {
-                String::new()
-            },
+            // Occupancy includes previous bindings and opening intents. A
+            // shortcut on this pane must identify its current live client.
+            own_token: current
+                .as_ref()
+                .filter(|_| alive && ready && !pending && !shell && connection.verified)
+                .map(|session| token(&key(session))),
+            connection,
             rows: rows.unwrap_or_default(),
             busy: v.is_some_and(|v| v.busy),
             shell: pending && ready && v.is_some_and(allows_shell),
