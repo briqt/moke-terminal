@@ -299,6 +299,7 @@ fn a_recreated_name_is_selectable_but_never_preselected_after_a_missing_restore(
             .await
             .unwrap()
             .unwrap();
+        let previous = projection::token(&projection::key(&old));
         let mut replacement = old;
         replacement.created += 1;
         observe(&link, &replacement, 5);
@@ -314,12 +315,16 @@ fn a_recreated_name_is_selectable_but_never_preselected_after_a_missing_restore(
         let p = link.project(true, true);
         assert!(p.ended && link.pending());
         assert!(p.remembered.is_none());
-        assert!(!p.can_manage && p.own_token.is_none());
+        assert!(p.can_manage && !p.can_create && p.own_token.is_none());
         let token = projection::token(&projection::key(&replacement));
         assert_eq!(link.selection(5, &token).unwrap().session, replacement);
         assert!(matches!(
-            link.management(5, "other", Some(&token)),
+            link.management(5, "other", Some(&previous)),
             Err("stale")
+        ));
+        assert!(matches!(
+            link.management(5, "other", Some(&token)),
+            Ok(Operation::Rename(selection, _)) if selection.session == replacement
         ));
         let retry = sessions.restart(saved, &link).await.unwrap();
         assert!(retry.pending() && retry.project(true, true).remembered.is_none());
