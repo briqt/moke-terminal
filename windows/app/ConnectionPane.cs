@@ -112,7 +112,8 @@ public sealed partial class MainWindow
         if (login.Question is { } question) ShowQuestion(row, question);
         else if (login.Stage == "disconnected")
         {
-            string message = Strings.HostError(login.Error);
+            bool staleConfig = login.Target.Config && login.Error is "conflict" or "missing";
+            string message = staleConfig ? Strings.ConfigChanged : Strings.HostError(login.Error);
             if (login.Error == "changed")
             {
                 if (pane.OldKey.Length != 0) message += $"\n{Strings.PreviousKey}  {pane.OldKey}";
@@ -126,7 +127,8 @@ public sealed partial class MainWindow
                         login.Command == 0 && login.Stage == "disconnected") StartConnection(row);
                 }
                 ConnectionBar.Children.Add(Bar(message, false,
-                    (Strings.Reconnect, Restart), (Strings.ClosePane, () => RequestClose(row))));
+                    staleConfig ? (Strings.Hosts, ShowHosts) : (Strings.Reconnect, Restart),
+                    (Strings.ClosePane, () => RequestClose(row))));
             }
             else ConnectionBar.Children.Add(Bar(message, false));
         }

@@ -111,24 +111,40 @@ internal static unsafe class Program
             using var doc = JsonDocument.Parse(json);
             return doc.RootElement.Clone();
         }
-        var saved = SavedHost.Read(Parse("""
+        var saved = RemoteHost.Read(Parse("""
             {"source":"saved","id":"a","revision":"r1","name":"","group":"","address":"example.invalid","user":"u","port":22,"auth":"password","last":0}
             """)) ?? throw new Exception("Missing saved host");
-        if (SavedHost.Read(Parse("""{"source":"config","id":"a"}""")) != null ||
-            SavedHost.Draft(saved, "", "", "u", "example.invalid", "65535", out var edit) != null ||
+        if (RemoteHost.Read(Parse("""{"source":"config","id":"a"}""")) != null ||
+            RemoteHost.Draft(saved, "", "", "u", "example.invalid", "65535", out var edit) != null ||
             (string)edit["revision"] != "r1" || (int)edit["port"] != 65535 || edit.Count != 8 ||
-            SavedHost.Draft(null, "", "", "u", "::1", "22", out var create) != null || create.Count != 5 ||
-            SavedHost.Draft(null, "", "", " ", "::1", "22", out _) != "user" ||
-            SavedHost.Draft(null, "", "", "u", "u@host", "22", out _) != "address")
+            RemoteHost.Draft(null, "", "", "u", "::1", "22", out var create) != null || create.Count != 5 ||
+            RemoteHost.Draft(null, "", "", " ", "::1", "22", out _) != "user" ||
+            RemoteHost.Draft(null, "", "", "u", "u@host", "22", out _) != "address")
             throw new Exception("Host draft mismatch");
         if (!saved.SameEndpoint(saved with { Name = "New", Revision = "r2" }) ||
             saved.SameEndpoint(saved with { Id = "b" }) || saved.SameEndpoint(saved with { User = "v" }) ||
             saved.SameEndpoint(saved with { Address = "other.invalid" }) || saved.SameEndpoint(saved with { Port = 2222 }))
             throw new Exception("Connected host mismatch");
         foreach (string port in new[] { "", "0", "-1", "+1", "65536", "2.2" })
-            if (SavedHost.Draft(null, "", "", "u", "::1", port, out _) != "port")
+            if (RemoteHost.Draft(null, "", "", "u", "::1", port, out _) != "port")
                 throw new Exception("Invalid port accepted");
 
+        var file = RemoteHost.Read(Parse("""
+            {"source":"config","id":"a","revision":"r1","name":"entry","user":"u","address":"example.invalid","port":22,
+             "file":"config","line":2,"mode":"native","route":"frozen","aliases":["other"],"unused":["ForwardAgent"]}
+            """)) ?? throw new Exception("Missing configured host");
+        if (!file.CanConnect || !file.Config || file.Aliases != "other" || file.Unused != "ForwardAgent" ||
+            file.SameEndpoint(saved) || file.SameEndpoint(file with { Route = "changed" }) ||
+            (file with { Mode = "local" }).CanConnect || (file with { Mode = "blocked" }).CanConnect ||
+            (string)file.Reference()["source"] != "config" || file.Reference().Count != 3 ||
+            RemoteHost.Draft(file, "", "", "u", "example.invalid", "22", out _) != "unsupported")
+            throw new Exception("Configuration changed identity or permitted a write");
+        var remote = new Connection(file);
+        remote.Begin(1);
+        if (remote.Snapshot(Parse("""{"source":"saved","host":"a","attempt":2,"stage":"ready"}""")) ||
+            remote.Snapshot(Parse("""{"source":"config","host":"a","attempt":2,"stage":"ready","route":"changed"}""")) ||
+            !remote.Snapshot(Parse("""{"source":"config","host":"a","attempt":2,"stage":"ready","route":"frozen"}""")))
+            throw new Exception("Configuration session identity mismatch");
         var login = new Connection(saved);
         var password = Parse("""
             {"attempt":5,"ask":9,"kind":"password","address":"example.invalid","port":22,"user":"u"}

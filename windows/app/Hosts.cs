@@ -17,8 +17,12 @@ public sealed partial class MainWindow
     private bool remoteEnabled, hostWrite;
     private long hostRead;
     private int cardColumns;
-    private List<SavedHost>? savedHosts;
-    private string listError = "";
+    private List<RemoteHost>? savedHosts;
+    private List<RemoteHost> configuration = [];
+    private bool configEnabled, pendingRefresh, showHidden, showPairs;
+    private string listError = "", configError = "";
+    private int represented;
+    private bool? expandedConfiguration;
     private readonly List<Action> cardUpdates = [];
 
     private void SetupHostPage()
@@ -66,6 +70,7 @@ public sealed partial class MainWindow
                 ShowError("remote", Strings.Incompatible);
                 return;
             }
+            configEnabled = info.Int("config") == 1;
             remoteEnabled = true;
             HostsEntry.Visibility = Visibility.Visible;
             ReadHosts();
@@ -82,6 +87,7 @@ public sealed partial class MainWindow
 
     private void ShowHosts()
     {
+        bool entering = !browsing;
         if (!remoteEnabled || host.Closing || modal || !Bind(0, null)) return;
         if (narrow && expandOnce)
         {
@@ -98,18 +104,30 @@ public sealed partial class MainWindow
             ReadHosts();
             RefreshShells();
         }
+        if (entering) EnterPage(editingHost ? HostEditor : HostList);
         FocusHosts();
+    }
+
+    private void ConfigurationChanged()
+    {
+        if (!configEnabled || host.Closing) return;
+        if (hostWrite || editingHost) { pendingRefresh = true; return; }
+        ReadHosts();
     }
 
     private void ReadHosts(Action<string>? finished = null)
     {
+        pendingRefresh = false;
         long ticket = ++hostRead;
         void Complete(JsonElement result)
         {
             if (ticket != hostRead) return;
-            string previousError = listError;
+            string previousError = listError, previousConfigError = configError;
             var previous = savedHosts;
-            var hosts = result.Field("data").Field("hosts");
+            var previousConfig = configuration;
+            int oldCount = represented;
+            var data = result.Field("data");
+            var hosts = data.Field("hosts");
             if (!result.Ok() || hosts.ValueKind != JsonValueKind.Array)
                 listError = result.Str("code") is { Length: > 0 } code ? code : "read";
             else
@@ -118,13 +136,25 @@ public sealed partial class MainWindow
                 savedHosts = [];
                 foreach (var item in hosts.EnumerateArray())
                 {
-                    if (SavedHost.Read(item) is { } saved) savedHosts.Add(saved);
+                    if (RemoteHost.Read(item) is { Config: false } saved) savedHosts.Add(saved);
                     else listError = "unsupported";
+                }
+                configuration = [];
+                configError = data.Str("configError");
+                represented = data.Int("represented");
+                if (configEnabled && data.Field("config") is { ValueKind: JsonValueKind.Array } cards)
+                {
+                    foreach (var item in cards.EnumerateArray())
+                    {
+                        if (RemoteHost.Read(item) is { Config: true } entry) configuration.Add(entry);
+                        else if (configError.Length == 0) configError = "unsupported";
+                    }
                 }
                 UpdateHostTargets();
             }
-            if (browsing && (previousError != listError || previous == null || !previous.SequenceEqual(savedHosts!)))
-                DrawCards();
+            if (browsing && (previousError != listError || previousConfigError != configError ||
+                previous == null || !previous.SequenceEqual(savedHosts!) || !previousConfig.SequenceEqual(configuration)
+                || oldCount != represented)) DrawCards();
             finished?.Invoke(listError);
         }
         if (!host.Send("hosts", complete: Complete)) Complete(default);
@@ -184,11 +214,43 @@ public sealed partial class MainWindow
             Cards.Children.Add(local);
         }
         if (savedHosts == null) return;
-        var groups = savedHosts.Where(h => Matches(h.Label) || Matches(h.Target) || Matches(h.Group))
-            .GroupBy(h => h.Group).ToList();
-        if (groups.Count == 0)
+        bool MatchHost(RemoteHost h) => Matches(h.Label) || Matches(h.Target) || Matches(h.Group) || Matches(h.Aliases);
+        var saved = savedHosts.Where(MatchHost).ToList();
+        if (saved.Count > 0)
         {
-            if (listError.Length != 0 || (search != "" && n > 0)) return;
+            HeadingFor(Strings.MyHosts);
+            DrawGroups(saved);
+        }
+        var visible = configuration.Where(h => !h.Hidden || showHidden).Where(MatchHost).ToList();
+        if (configError.Length > 0 || visible.Count > 0 || (search == "" && represented > 0))
+        {
+            HeadingFor(Strings.Configuration);
+            if (configError.Length > 0)
+                Cards.Children.Add(Bar(Strings.ConfigurationError(configError), false, (Strings.Refresh, () => ReadHosts())));
+            int hidden = configuration.Count(h => h.Hidden);
+            void Toggle(string label, Action update)
+            {
+                var button = new HyperlinkButton { Content = label, Padding = new Thickness(0, 4, 0, 4) };
+                button.Click += (_, _) => { update(); DrawCards(); };
+                Cards.Children.Add(button);
+            }
+            if (hidden > 0 && search == "")
+                Toggle(Strings.HiddenHosts(hidden, showHidden), () => { showHidden = !showHidden; UpdateHostTargets(); });
+            if (represented > 0 && search == "")
+            {
+                Toggle(Strings.Represented(represented), () => showPairs = !showPairs);
+                if (showPairs)
+                    foreach (var h in savedHosts.Where(h => h.Aliases != ""))
+                        Cards.Children.Add(new TextBlock { Text = $"{h.Aliases}  →  {h.Label}", Style = StyleFor("Subtle"),
+                            TextWrapping = TextWrapping.Wrap });
+            }
+            bool expanded = expandedConfiguration ?? visible.Count <= 30;
+            if (search == "" && (visible.Count > 30 || !expanded))
+                Toggle(Strings.ShowConfig(visible.Count, expanded), () => expandedConfiguration = !expanded);
+            if (expanded || search != "") DrawGroups(visible);
+        }
+        else if (saved.Count == 0 && listError == "" && (search == "" || n == 0))
+        {
             var empty = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, Spacing = 12, Margin = new Thickness(0, 48, 0, 0) };
             empty.Children.Add(new TextBlock { Text = search == "" ? Strings.NoHosts : Strings.NoMatch,
                 HorizontalAlignment = HorizontalAlignment.Center });
@@ -199,9 +261,12 @@ public sealed partial class MainWindow
                 empty.Children.Add(add);
             }
             Cards.Children.Add(empty);
-            return;
         }
-        HeadingFor(Strings.MyHosts);
+    }
+
+    private void DrawGroups(List<RemoteHost> entries)
+    {
+        var groups = entries.GroupBy(h => h.SystemGroup ? Strings.SystemConfiguration : h.Group).ToList();
         var block = Columns(cardColumns);
         int line = 0, column = 0;
         foreach (var group in groups)
@@ -216,7 +281,8 @@ public sealed partial class MainWindow
             int i = 0;
             foreach (var target in group)
             {
-                Cell(cells, HostCard(target.Id, target.Label, target.Target, "", target),
+                string hint = target.Mode switch { "local" => Strings.NativeClient, "blocked" => Strings.Unavailable, _ => "" };
+                Cell(cells, HostCard(target.Id, target.Label, target.Target, hint, target),
                     i % span, offset + i / span);
                 ++i;
             }
@@ -230,10 +296,11 @@ public sealed partial class MainWindow
     private void UpdateHostTargets()
     {
         if (savedHosts == null) return;
-        HostCount.Text = savedHosts.Count == 0 ? "" : savedHosts.Count.ToString();
+        int count = savedHosts.Count + configuration.Count(h => showHidden || !h.Hidden);
+        HostCount.Text = count == 0 ? "" : count.ToString();
         foreach (var row in sessions)
             if (row.Remote is { } login)
-                row.ShowEndpoint(!savedHosts.Any(login.Target.SameEndpoint));
+                row.ShowEndpoint(!(login.Target.Config ? configuration : savedHosts).Any(login.Target.SameEndpoint));
     }
 
     private void UpdateCardStatus()
@@ -241,7 +308,20 @@ public sealed partial class MainWindow
         foreach (var update in cardUpdates) update();
     }
 
-    private Border HostCard(string id, string name, string address, string detail, SavedHost? target)
+    private static void ShowDetails(RemoteHost target, Button sender)
+    {
+        var details = new StackPanel { MaxWidth = 340, Spacing = 6 };
+        void Add(string text) => details.Children.Add(new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap });
+        Add(target.Label);
+        Add(target.Target);
+        Add($"{target.File}  ·  {target.Line}");
+        if (target.Aliases != "") Add(target.Aliases);
+        if (!target.CanConnect) Add(Strings.ConfigReason(target.Mode, target.Reason));
+        if (target.Unused != "") Add($"{Strings.Omitted}  {target.Unused}");
+        new Flyout { Content = details }.ShowAt(sender);
+    }
+
+    private Border HostCard(string id, string name, string address, string detail, RemoteHost? target)
     {
         bool local = target == null;
         var frame = new Border { Style = StyleFor("GroupStyle"), BorderThickness = new Thickness(0), Height = 64 };
@@ -277,6 +357,7 @@ public sealed partial class MainWindow
         open.Click += (_, _) =>
         {
             if (!browsing || editingHost || !frame.IsLoaded) return;
+            if (target is { CanConnect: false }) { ShowDetails(target, open); return; }
             if (local) Open(id);
             else Open(target: target);
         };
@@ -311,7 +392,9 @@ public sealed partial class MainWindow
             };
             actions.Items.Add(item);
         }
-        if (target != null)
+        if (target is { Config: true })
+            ActionItem(Strings.Details, () => ShowDetails(target, open));
+        else if (target != null)
         {
             ActionItem(Strings.EditHost, () => EditHost(target));
             ActionItem(Strings.Delete, () => EditHost(target, true));

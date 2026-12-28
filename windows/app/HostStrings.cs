@@ -8,6 +8,35 @@ internal static partial class Strings
     internal static string Local => Zh ? "本机" : "Local";
     internal static string Hosts => Zh ? "主机" : "Hosts";
     internal static string MyHosts => Zh ? "我的主机" : "My hosts";
+    internal static string Configuration => Zh ? "SSH 配置" : "SSH configuration";
+    internal static string SystemConfiguration => Zh ? "系统配置" : "System configuration";
+    internal static string NativeClient => Zh ? "需本机 ssh" : "Local ssh required";
+    internal static string Unavailable => Zh ? "不可连接" : "Unavailable";
+    internal static string Details => Zh ? "详情" : "Details";
+    internal static string Omitted => Zh ? "未采用的设置" : "Unused settings";
+    internal static string HiddenHosts(int count, bool show) => show
+        ? (Zh ? "隐藏代码托管主机" : "Hide code hosts")
+        : (Zh ? $"已隐藏 {count} 台代码托管主机" : count == 1 ? "1 code host hidden" : $"{count} code hosts hidden");
+    internal static string Represented(int count) => Zh ? $"{count} 台与已保存的主机相同" :
+        count == 1 ? "1 matches a saved host" : $"{count} match saved hosts";
+    internal static string ConfigurationError(string reason) => reason switch
+    {
+        "permission" => Zh ? "无法确认 SSH 配置的文件权限。请检查文件及引用。" : "Could not verify permissions. Check the SSH configuration and included files.",
+        "too_large" => Zh ? "SSH 配置过大，无法读取。" : "The SSH configuration is too large to read.",
+        "unsupported" => Zh ? "部分 SSH 配置无法识别。" : "Some SSH settings are unsupported.",
+        "busy" => Zh ? "SSH 配置正在更新，请稍后重试。" : "The SSH configuration is changing. Try again shortly.",
+        _ => Zh ? "无法读取 SSH 配置。" : "Could not read the SSH configuration."
+    };
+    internal static string ShowConfig(int count, bool expanded) => expanded
+        ? (Zh ? "收起" : "Collapse") : Zh ? $"显示 {count} 台主机" : $"Show {count} hosts";
+    internal static string ConfigReason(string mode, string reason)
+    {
+        string message = mode == "local" ? (Zh ? "此配置需要在本机终端使用 ssh 连接。" : "Use ssh in a local terminal for this configuration.")
+            : (Zh ? "无法使用此配置连接。" : "Cannot connect using this configuration.");
+        return reason == "" ? message : $"{reason}  ·  {message}";
+    }
+    internal static string ConfigChanged => Zh ? "SSH 配置已变更。请在主机页确认后重新连接。" :
+        "SSH settings changed. Check the host details before reconnecting.";
     internal static string SearchHosts => Zh ? "搜索主机" : "Search hosts";
     internal static string NoHosts => Zh ? "暂无主机" : "No hosts yet";
     internal static string NoMatch => Zh ? "未找到匹配的主机" : "No matching hosts";
@@ -70,10 +99,13 @@ internal static partial class Strings
         "user" => Zh ? "请填写用户名。" : "Enter a username.",
         "address" => Zh ? "请填写有效的主机地址。" : "Enter a valid host address.",
         "port" => Zh ? "端口须为 1 到 65535 之间的整数。" : "Enter a port from 1 to 65535.",
+        "permission" or "too_large" => ConfigurationError(code),
+        "revoked" => Zh ? "主机指纹已撤销，连接已中止。" : "The host key was revoked. Connection stopped.",
+        "unverified" => Zh ? "无法验证主机指纹，连接已中止。" : "Could not verify the host key. Connection stopped.",
         "changed" => Zh ? "主机指纹已变更，连接已中止。请核实服务器身份。" :
             "The host key changed. Connection stopped. Verify the server’s identity.",
         "refused" => Zh ? "未信任此主机，连接已中止。" : "Host key rejected. Connection stopped.",
-        "auth" => Zh ? "登录失败。请检查用户名和密码。" : "Sign-in failed. Check your username and password.",
+        "auth" => Zh ? "登录失败。请检查用户名和凭据。" : "Sign-in failed. Check your username and credentials.",
         "write" => Zh ? "无法保存更改。" : "Could not save changes.",
         "read" => Zh ? "无法读取主机数据。" : "Could not read host data.",
         "conflict" => Zh ? "主机信息已变更。请刷新主机列表。" : "Host details changed. Refresh the host list.",

@@ -9,9 +9,21 @@ using System.Text.Json.Nodes;
 
 namespace MokeTerminal;
 
-internal sealed record SavedHost(string Id, string Revision, string Name, string Group,
+internal sealed record RemoteHost(string Id, string Revision, string Name, string Group,
     string Address, int Port, string User, long Last)
 {
+    internal string Source { get; init; } = "saved";
+    internal string Route { get; init; } = "";
+    internal string Mode { get; init; } = "native";
+    internal string Reason { get; init; } = "";
+    internal string Aliases { get; init; } = "";
+    internal string Unused { get; init; } = "";
+    internal string File { get; init; } = "";
+    internal int Line { get; init; }
+    internal bool SystemGroup { get; init; }
+    internal bool Hidden { get; init; }
+    internal bool Config => Source == "config";
+    internal bool CanConnect => Mode == "native";
     internal string Label => Name.Length == 0 ? Address : Name;
     internal string Target => Endpoint(User, Address, Port, false);
 
@@ -21,30 +33,45 @@ internal sealed record SavedHost(string Id, string Revision, string Name, string
         return $"{user}@{address}" + (showPort || port != 22 ? $":{port}" : "");
     }
 
-    internal static SavedHost? Read(JsonElement item)
+    internal static RemoteHost? Read(JsonElement item)
     {
-        if (item.Str("source") != "saved" || item.Str("auth") != "password" ||
-            item.Str("id").Length == 0 || item.Str("revision").Length == 0 ||
-            item.Int("port") is < 1 or > 65535 || item.Str("user").Length == 0 ||
-            item.Str("address").Length == 0) return null;
+        string source = item.Str("source");
+        bool config = source == "config";
+        string mode = config ? item.Str("mode") : "native";
+        if ((!config && (source != "saved" || item.Str("auth") != "password")) ||
+            mode is not ("native" or "local" or "blocked") ||
+            item.Str("id").Length == 0 || item.Str("revision").Length == 0) return null;
+        if (config && (item.Str("name").Length == 0 || item.Str("file").Length == 0 ||
+            item.Int("line") < 1 || item.Str("route").Length == 0)) return null;
+        if (mode == "native" && (item.Int("port") is < 1 or > 65535 ||
+            item.Str("user").Length == 0 || item.Str("address").Length == 0)) return null;
+        static string Names(JsonElement list) => list.ValueKind == JsonValueKind.Array
+            ? string.Join(", ", list.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.String).Select(e => e.GetString()))
+            : "";
         long last = item.Field("last") is { ValueKind: JsonValueKind.Number } time &&
             time.TryGetInt64(out long value) ? value : 0;
         return new(item.Str("id"), item.Str("revision"), item.Str("name"), item.Str("group"),
-            item.Str("address"), item.Int("port"), item.Str("user"), last);
+            item.Str("address"), item.Int("port"), item.Str("user"), last)
+        {
+            Source = source, Mode = mode, Reason = item.Str("reason"), Route = item.Str("route"),
+            File = item.Str("file"), Line = item.Int("line"), Aliases = Names(item.Field("aliases")),
+            Unused = Names(item.Field("unused")), SystemGroup = item.Flag("system"), Hidden = item.Flag("hidden")
+        };
     }
 
     // A label edit preserves the connection. A new destination with the same ID does not.
-    internal bool SameEndpoint(SavedHost? other) => other != null && Id == other.Id &&
+    internal bool SameEndpoint(RemoteHost? other) => other != null && Source == other.Source && Id == other.Id && Route == other.Route &&
         User == other.User && Address == other.Address && Port == other.Port;
 
-    internal JsonObject Reference() => new() { ["source"] = "saved", ["id"] = Id, ["revision"] = Revision };
+    internal JsonObject Reference() => new() { ["source"] = Source, ["id"] = Id, ["revision"] = Revision };
 
     // Rust validates the complete record. Catch incomplete fields before sending, especially
     // ports that cannot be represented as a JSON integer.
-    internal static string? Draft(SavedHost? original, string name, string group, string user,
+    internal static string? Draft(RemoteHost? original, string name, string group, string user,
         string address, string port, out JsonObject args)
     {
         args = original?.Reference() ?? new();
+        if (original?.Config == true) return "unsupported";
         user = user.Trim();
         address = address.Trim();
         if (user.Length == 0 || user.Any(char.IsControl)) return "user";
@@ -82,9 +109,9 @@ internal sealed record LoginQuestion(ulong Attempt, ulong Ask, bool Trust, strin
 
 // One instance per remote view. Command identifies a cancellable open or restart.
 // Attempt and ask come from the server-side flow and never double as command IDs.
-internal sealed class Connection(SavedHost target)
+internal sealed class Connection(RemoteHost target)
 {
-    internal SavedHost Target { get; } = target;
+    internal RemoteHost Target { get; } = target;
     internal ulong Command { get; private set; }
     internal ulong Attempt { get; private set; }
     internal LoginQuestion? Question { get; private set; }
@@ -146,7 +173,8 @@ internal sealed class Connection(SavedHost target)
 
     internal bool Snapshot(JsonElement value)
     {
-        if (value.Str("source") != "saved" || value.Str("host") != Target.Id ||
+        if (value.Str("source") != Target.Source || value.Str("host") != Target.Id ||
+            (Target.Config && value.Str("route") != Target.Route) ||
             !SelectAttempt(value.Number("attempt"))) return false;
         var stage = value.Str("stage");
         if (value.Str("phase") is "failed" or "ended") stage = "disconnected";
@@ -174,7 +202,7 @@ internal sealed class Connection(SavedHost target)
         Stage = kind == "trust" ? "trust" : "login";
         ServerQuestion = 0;
         Question = new(Attempt, ask, kind == "trust",
-            SavedHost.Endpoint(Target.User, Target.Address, Target.Port, true),
+            RemoteHost.Endpoint(Target.User, Target.Address, Target.Port, true),
             value.Str("algorithm"), value.Str("fingerprint"));
         return true;
     }

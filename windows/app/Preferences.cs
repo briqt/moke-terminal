@@ -8,6 +8,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Animation;
 using Windows.Graphics;
 using Windows.UI.ViewManagement;
 
@@ -214,9 +215,25 @@ public sealed partial class MainWindow
         group.Children.Add(row);
     }
 
+    private Storyboard? entrance;
+
+    // Page entry only. The terminal, credential prompts and list refreshes
+    // have their own timing and must remain immediately available.
+    private void EnterPage(UIElement page)
+    {
+        entrance?.Stop();
+        entrance = null;
+        if (!system.AnimationsEnabled) return;
+        var fade = new FadeInThemeAnimation();
+        Storyboard.SetTarget(fade, page);
+        entrance = new Storyboard { Children = { fade } };
+        entrance.Begin();
+    }
+
     private void Settings(bool terminalPage)
     {
         if (host.Closing || modal) return;
+        bool entering = !settings;
         SetFocus(false);
         HostPage.Visibility = Visibility.Collapsed;
         Terminal.Visibility = Visibility.Collapsed;
@@ -228,6 +245,7 @@ public sealed partial class MainWindow
         UpdateHeader();
         Root.UpdateLayout();
         Bind(terminalPage ? 0 : Native.Preview, terminalPage ? null : preview);
+        if (entering) EnterPage(navigation);
         (terminalPage ? inputButton : appearanceButton).Focus(FocusState.Programmatic);
     }
 

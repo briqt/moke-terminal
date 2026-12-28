@@ -86,7 +86,11 @@ public sealed partial class MainWindow : Window
             active = e.WindowActivationState != WindowActivationState.Deactivated;
             if (host.Closing) return;
             if (backdropConfig != null) backdropConfig.IsInputActive = active;
-            if (active) DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.High, RestoreFocus);
+            if (active)
+            {
+                DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.High, RestoreFocus);
+                if (browsing) ConfigurationChanged();
+            }
             else SetFocus(false);
         };
         Terminal.LosingFocus += (_, _) => SetFocus(false);
@@ -186,6 +190,7 @@ public sealed partial class MainWindow : Window
             return;
         }
         var value = msg.Field("value");
+        if (kind == "configChanged") { ConfigurationChanged(); return; }
         if (kind == "sections") { Sections(value); return; }
         if (kind == "storage") { ShowError(value.GetString() ?? "read"); return; }
         if (kind == "error") { ShowError(msg.Str("code")); return; }
@@ -220,9 +225,9 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void Open(string? shell = null, SessionRow? duplicate = null, SavedHost? target = null)
+    private void Open(string? shell = null, SessionRow? duplicate = null, RemoteHost? target = null)
     {
-        if (host.Phase != ClosePhase.Ready || keys == null) return;
+        if (host.Phase != ClosePhase.Ready || keys == null || target?.CanConnect == false) return;
         if (duplicate != null && (duplicate.Remote != null || duplicate.Hidden || !sessions.Contains(duplicate) ||
             duplicate.State.Str("shell").Length == 0))
         {

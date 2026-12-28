@@ -34,7 +34,7 @@ public sealed partial class SessionRow : UserControl
     private string fullDetail = "";
     private readonly MenuFlyout actions = new();
 
-    internal SessionRow(ulong id, SavedHost? target)
+    internal SessionRow(ulong id, RemoteHost? target)
     {
         InitializeComponent();
         Id = id;

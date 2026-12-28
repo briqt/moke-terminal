@@ -25,6 +25,8 @@ public sealed partial class MainWindow
         HostList.Visibility = Visibility.Visible;
         if (!browsing) return;
         DrawCards();
+        if (pendingRefresh) ConfigurationChanged();
+        EnterPage(HostList);
         FocusHosts();
     }
 
@@ -40,9 +42,9 @@ public sealed partial class MainWindow
         return field;
     }
 
-    private void EditHost(SavedHost? original, bool delete = false)
+    private void EditHost(RemoteHost? original, bool delete = false)
     {
-        if (hostWrite || !browsing || modal || host.Closing) return;
+        if (original?.Config == true || hostWrite || !browsing || modal || host.Closing) return;
         var page = new StackPanel { MaxWidth = 720, Padding = new Thickness(16, 16, 32, 24), Spacing = 14 };
         var title = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         var back = new Button { Style = StyleFor("Tool"), Content = new FontIcon { Glyph = "\uE72B", FontSize = 14 } };
@@ -180,7 +182,7 @@ public sealed partial class MainWindow
             if (hostWrite || !browsing || modal || editPage != page) return;
             System.Text.Json.Nodes.JsonObject args;
             if (delete) args = original!.Reference();
-            else if (SavedHost.Draft(original, name.Text, group.Text, user.Text, address.Text, port.Text, out args) is { } invalid)
+            else if (RemoteHost.Draft(original, name.Text, group.Text, user.Text, address.Text, port.Text, out args) is { } invalid)
             {
                 Warning(invalid);
                 (invalid == "user" ? user : invalid == "address" ? address : port).Focus(FocusState.Programmatic);
@@ -196,7 +198,7 @@ public sealed partial class MainWindow
                     Warning(result.Str("code"));
                     return;
                 }
-                var saved = delete ? null : SavedHost.Read(result.Field("data"));
+                var saved = delete ? null : RemoteHost.Read(result.Field("data"));
                 // Keep the last confirmed list useful even if the following read fails.
                 if (savedHosts != null)
                 {
@@ -239,6 +241,7 @@ public sealed partial class MainWindow
         HostEditor.Content = new Grid { Children = { page } };
         HostEditor.ChangeView(null, 0, null, true);
         Root.UpdateLayout();
+        EnterPage(HostEditor);
         FocusHosts();
     }
 }
