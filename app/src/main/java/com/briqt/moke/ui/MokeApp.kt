@@ -367,10 +367,11 @@ internal fun behindFiles(page: Screen): Screen = generateSequence(page, ::opened
 @Composable
 private fun AppNotices(vm: MokeViewModel, screen: Screen) {
     val context = LocalContext.current
-    val restoredLanguagePending by vm.restoredLanguagePending.collectAsState()
-    // Apply a restored language once the backup page is left, whichever way it was left.
-    LaunchedEffect(screen is Screen.SyncBackup, restoredLanguagePending) {
-        if (restoredLanguagePending && screen !is Screen.SyncBackup && vm.consumeRestoredLanguage()) (context as? android.app.Activity)?.recreate()
+    val nav = vm.navigator
+    val visit = nav.visit
+    if (nav.canReloadLanguage) LaunchedEffect(visit) {
+        val activity = context as? android.app.Activity ?: return@LaunchedEffect
+        if (!activity.isFinishing && !activity.isDestroyed && nav.consumeLanguageChange(visit)) activity.recreate()
     }
     val networkNotice by vm.networkNotice.collectAsState()
     LaunchedEffect(networkNotice) {

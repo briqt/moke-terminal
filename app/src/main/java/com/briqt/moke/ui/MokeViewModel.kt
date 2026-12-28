@@ -684,7 +684,7 @@ class MokeViewModel(app: Application) : AndroidViewModel(app) {
                 // Never leave the page on "restoring": an interrupted run is reported as failed.
                 _restoreRun.value = RestoreRun(visit, result
                     ?: com.briqt.moke.sync.ApplyResult(plan.categories.associateWith { com.briqt.moke.sync.StepOutcome.Failed }, emptyList(), false))
-                if (result?.languageChanged == true) _restoredLanguagePending.value = true
+                if (result?.languageChanged == true) navigator.languageChanged()
                 _backupOp.value = null
             }
         }
@@ -704,12 +704,6 @@ class MokeViewModel(app: Application) : AndroidViewModel(app) {
         }
         return try { deletion.await() } catch (e: CancellationException) { left = true; throw e }
     }
-
-    /** A restored language waits until the backup page is left, so the result stays readable. */
-    private val _restoredLanguagePending = MutableStateFlow(false)
-    val restoredLanguagePending: StateFlow<Boolean> = _restoredLanguagePending.asStateFlow()
-
-    fun consumeRestoredLanguage(): Boolean = _restoredLanguagePending.getAndUpdate { false }
 
     fun clearRestore(visit: String) = _restoreRun.update { if (it?.visit == visit && it.result != null) null else it }
 

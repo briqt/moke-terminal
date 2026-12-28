@@ -1,6 +1,8 @@
 package com.briqt.moke.ui
 
 import com.briqt.moke.data.NetworkKind
+import com.briqt.moke.sync.RemoteBackup
+import com.briqt.moke.sync.RemoteFile
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
@@ -14,6 +16,58 @@ class NavigatorTest {
     private val asked = mutableListOf<String>()
     private val answers = mutableMapOf<String, (Boolean) -> Unit>()
     private fun draft(name: String) = nav.guard { asked += name; answers[name] = it }
+
+    @Test
+    fun choosingAnotherLanguageUsesTheEditorsLeaveDecision() {
+        val wide = WorkspaceRoom.of(1280, 800, 552f)
+        nav.resize(wide)
+        nav.change { select(HomeTab.Settings, wide).go(Screen.SyncSetup) }
+        draft("setup")
+        var writes = 0
+        fun pick(tag: String) = nav.selectLanguage("", tag) { writes++ }
+        pick("")
+        assertTrue(asked.isEmpty())
+        pick("en")
+        assertEquals(listOf("setup"), asked)
+        answers.getValue("setup")(false)
+        assertEquals(0, writes)
+        assertEquals(Screen.SyncSetup, nav.screen)
+        pick("en")
+        nav.go(Screen.Sync)
+        answers.getValue("setup")(true)
+        assertEquals(1, writes)
+    }
+
+    @Test
+    fun aLateLanguageChangeCannotRecreateOverAnotherDraft() {
+        val wide = WorkspaceRoom.of(1280, 800, 552f)
+        nav.resize(wide)
+        nav.change { select(HomeTab.Settings, wide).go(Screen.SyncSetup) }
+        var busy = false
+        val leave = nav.guard(blocksReload = { busy }) { it(true) }
+        val original = nav.visit
+        nav.selectLanguage("", "en") { nav.languageChanged() }
+        assertTrue(nav.canReloadLanguage)
+        busy = true
+        assertFalse(nav.consumeLanguageChange(original))
+        busy = false
+        assertTrue(nav.consumeLanguageChange(original))
+        assertEquals(Screen.SyncSetup, nav.screen)
+        assertFalse(nav.consumeLanguageChange(original))
+        leave()
+
+        nav.go(Screen.SyncBackup(RemoteBackup(RemoteFile("backup", 1, null), null)))
+        nav.languageChanged()
+        assertFalse(nav.consumeLanguageChange(nav.visit))
+        nav.go(Screen.NetworkEdit(NetworkKind.PROXY, null, Screen.Networks))
+        val done = draft("network")
+        assertFalse(nav.canReloadLanguage)
+        assertFalse(nav.consumeLanguageChange(nav.visit))
+        done()
+        nav.go(Screen.Networks)
+        assertFalse(nav.consumeLanguageChange(original))
+        assertTrue(nav.consumeLanguageChange(nav.visit))
+    }
 
     @Test
     fun everyDraftIsAskedForFromTheTopDown() {

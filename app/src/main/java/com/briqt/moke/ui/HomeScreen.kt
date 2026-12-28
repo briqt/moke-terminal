@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.selection.selectableGroup
 
-import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -1042,6 +1041,7 @@ private fun SettingsMenuContent(
     entry: Screen,
 ) {
     val context = LocalContext.current
+    val nav = LocalNavigator.current
     var langDialog by remember { mutableStateOf(false) }
     // 设置行副标题：没有网络时说用途；有需要登录的 tailnet 时点名并带小圆点；否则给数量。
     val entries = (networkState as? ListState.Ready)?.items ?: networks
@@ -1114,9 +1114,10 @@ private fun SettingsMenuContent(
             onDismiss = { langDialog = false },
             onPick = { tag ->
                 langDialog = false
-                if (tag != langTag && (context.applicationContext as? MokeApplication)?.changes?.open != false) {
-                    LocaleManager.select(context, tag) {
-                        (context as? Activity)?.takeUnless { it.isFinishing || it.isDestroyed }?.recreate()
+                nav?.selectLanguage(langTag, tag) {
+                    val app = context.applicationContext
+                    if ((app as? MokeApplication)?.changes?.open != false) {
+                        LocaleManager.select(app, tag, nav::languageChanged)
                     }
                 }
             },

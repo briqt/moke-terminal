@@ -101,7 +101,9 @@ internal fun EditorScaffold(
         }
     }
     BackHandler { leave(null) }
-    LeaveGuard { leave(it) }
+    LeaveGuard(blocksReload = {
+        !left && !saved() && (submitting || stopping || confirmLeave || unconfirmed != null || dirty())
+    }) { leave(it) }
     Scaffold(
         topBar = {
             BoxWithConstraints {
