@@ -1,5 +1,6 @@
 package com.briqt.moke.ui
 
+import android.widget.Toast
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.progressSemantics
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
@@ -36,16 +38,23 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.SubcomposeLayout
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -60,6 +69,8 @@ import com.briqt.moke.terminal.TmuxPresence
 import com.briqt.moke.terminal.TmuxSelection
 import com.briqt.moke.terminal.TmuxSession
 import com.briqt.moke.terminal.TmuxUiState
+import com.briqt.moke.terminal.ref
+import com.briqt.moke.terminal.sameInstance
 import com.briqt.moke.terminal.selectionFor
 import kotlinx.coroutines.launch
 import com.briqt.moke.ui.theme.MokeIcons
@@ -91,6 +102,13 @@ internal data class TmuxManagement(
 
 private enum class TmuxConfirmAction { TAKE_OVER, DETACH, END }
 private data class TmuxConfirmation(val action: TmuxConfirmAction, val target: TmuxRowTarget)
+private data class OpenFailure(val selection: TmuxSelection, val message: String)
+
+private fun TmuxUiState.rowFor(selection: TmuxSelection): TmuxSession? {
+    if (targetChanged || snapshot?.scope != selection.scope || !snapshot.verified) return null
+    val server = snapshot.observation.server ?: return null
+    return sessions.firstOrNull { it.ref(server).sameInstance(selection.session) }
+}
 
 /** The list in either sheet: rows, safety gates and the create-and-open editor are the same.
  * [state]'s refreshing flag is projected by the caller to this sheet's explicit request only.
@@ -121,7 +139,10 @@ internal fun TmuxSessionList(
     // Replace an existing icon on the selected row so that the other rows stay in place.
     var openingKey by remember { mutableStateOf<String?>(null) }
     val opening = openingKey != null
-    var openFailed by remember { mutableStateOf(false) }
+    var failure by remember { mutableStateOf<OpenFailure?>(null) }
+    val latest by rememberUpdatedState(state)
+    val genericFailure by rememberUpdatedState(stringResource(R.string.tmux_action_failed))
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     SideEffect { held.value = opening || state.busy }
     DisposableEffect(held) { onDispose { held.value = false } }
@@ -154,96 +175,104 @@ internal fun TmuxSessionList(
                 }
     }
     val status = state.listStatus()
-    val list: @Composable () -> Unit = {
-            // A single fill ends at the visible edge even when only a sliver of the next row fits.
-            val ground = if (onPlainShell != null && status == RemoteStatus.LIST) {
-                Modifier.background(MaterialTheme.extra.row)
-            } else Modifier
-            LazyColumn(
-                modifier = Modifier.fillMaxWidth().sessionListViewport(top = 6.dp, bottom = 4.dp).then(ground),
-                verticalArrangement = Arrangement.spacedBy(SegmentGap),
-            ) {
-                if (openFailed || state.message != null) {
-                    item("message") {
-                        InfoNote(state.message ?: stringResource(R.string.tmux_action_failed), error = true,
-                            modifier = Modifier.padding(horizontal = NotePad, vertical = 8.dp))
-                    }
-                }
-                if (status != RemoteStatus.LIST) {
-                    item("status") {
-                        val retry = onRefresh?.takeIf { status == RemoteStatus.FAILED && canRefreshTmuxObservation(state) }
-                        RemoteStatusLine(
-                            status, retry, retryEnabled = !state.busy && !opening && !state.refreshing,
-                            showLabel = tmuxPanelFallback(state, status) != null,
-                        )
-                    }
-                }
-                if (status == RemoteStatus.LIST || status == RemoteStatus.EMPTY) {
-                    if (state.presence is TmuxPresence.Unknown && state.lastBinding != null && state.message == null) item("unknown") {
-                        TmuxStatusText(stringResource(R.string.tmux_current_unknown))
-                    }
-                    val ordered = if (lastOpened != null) {
-                        orderPickerRemoteSessions(
-                            sessions = state.sessions,
-                            savedName = lastOpened.sessionName,
-                            savedTargetStamp = lastOpened.targetStamp,
-                            currentTargetStamp = lastOpened.currentTargetStamp,
-                            targetChanged = state.targetChanged,
-                            place = place,
-                        )
-                    } else {
-                        state.sessions.map { PickerRemoteRow(it, place(it), lastOpened = false) }
-                    }
-                    items(ordered, key = { it.session.key }) { item ->
-                        val row = item.session
-                        val rowKey = row.key
-                        val selected = state.selectionFor(row)
-                        val attached = isCurrentTmuxRow(state, row)
-                        val current = attached && (onPlainShell != null || item.place.front)
-                        val enabled = !opening && state.canManage && selected != null
-                        TmuxSessionRow(
-                            session = row,
-                            place = item.place,
-                            lastOpened = item.lastOpened,
-                            current = current,
-                            attached = attached,
-                            // For the moment that something is under way the rows look as they did.
-                            enabled = enabled || opening || state.busy,
-                            loading = openingKey == rowKey,
-                            showManagement = management != null,
-                            managementEnabled = enabled,
-                            onOpen = {
-                                if (enabled && selected != null) {
-                                    openingKey = rowKey
-                                    openFailed = false
-                                    scope.launch {
-                                        try {
-                                            completeTmuxUiAction({ onOpen(selected) }, onOpened, { openFailed = true })
-                                        } finally { openingKey = null }
-                                    }
-                                }
-                            },
-                            // Freeze both the identity and the impact shown in each confirmation.
-                            target = selected?.let { TmuxRowTarget(it, row.clients, targetLabel) },
-                            onRename = { renameTarget = it },
-                            onConfirm = { action, target -> confirmation = TmuxConfirmation(action, target) },
-                        )
-                    }
+    fun showFailure(selected: TmuxSelection) {
+        val live = latest
+        if (live.targetChanged || live.snapshot?.let { it.scope != selected.scope } == true) return
+        val message = live.message ?: genericFailure
+        if (live.rowFor(selected) != null && live.listStatus() == RemoteStatus.LIST) {
+            failure = OpenFailure(selected, message)
+        } else {
+            // The original object is gone. Do not attach its error to a replacement or move the list.
+            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+        }
+    }
+    val failedRow = failure?.takeIf { status == RemoteStatus.LIST }?.let { state.rowFor(it.selection) }
+    if (failure != null && failedRow == null) SideEffect { failure = null }
+    val targetDescription = stringResource(R.string.tmux_target, targetLabel)
+    SessionListLayout(
+        picker = onPlainShell != null, hasRows = status == RemoteStatus.LIST,
+        heading = {
+            SheetTitle(title, targetLabel, targetDescription, onBack?.let { back -> { if (!opening && !state.busy) back() } }) { refreshAction() }
+        },
+        actions = {
+            PanelFoot {
+                val canCreate = canCreateTmuxFromEndNotice(state) && !opening
+                if (onPlainShell == null) {
+                    PanelAction(MokeIcons.Add, stringResource(R.string.tmux_new), enabled = canCreate) { creating = true }
+                } else {
+                    PickerActions(
+                        onPlainShell, plainShellEnabled && !opening && !state.busy,
+                        onCreate = { creating = true }, canCreate = canCreate,
+                    )
                 }
             }
-    }
-    val targetDescription = stringResource(R.string.tmux_target, targetLabel)
-    Column(Modifier.fillMaxWidth().padding(top = if (onPlainShell != null) 12.dp else 0.dp)) {
-        SheetTitle(title, targetLabel, targetDescription, onBack?.let { back -> { if (!opening && !state.busy) back() } }) { refreshAction() }
-        Box(Modifier.fillMaxWidth().weight(1f, fill = onPlainShell != null)) { list() }
-        PanelFoot {
-            val canCreate = canCreateTmuxFromEndNotice(state) && !opening
-            if (onPlainShell == null) {
-                PanelAction(MokeIcons.Add, stringResource(R.string.tmux_new), enabled = canCreate) { creating = true }
+        },
+    ) {
+        if (state.message != null && (failedRow == null || state.message != failure?.message)) {
+            item("message") {
+                InfoNote(state.message, error = true,
+                    modifier = Modifier.padding(horizontal = NotePad, vertical = 8.dp))
+            }
+        }
+        if (status != RemoteStatus.LIST) {
+            item("status") {
+                val retry = onRefresh?.takeIf { status == RemoteStatus.FAILED && canRefreshTmuxObservation(state) }
+                RemoteStatusLine(
+                    status, retry, retryEnabled = !state.busy && !opening && !state.refreshing,
+                    showLabel = tmuxPanelFallback(state, status) != null,
+                )
+            }
+        }
+        if (status == RemoteStatus.LIST || status == RemoteStatus.EMPTY) {
+            if (state.presence is TmuxPresence.Unknown && state.lastBinding != null && state.message == null) item("unknown") {
+                TmuxStatusText(stringResource(R.string.tmux_current_unknown))
+            }
+            val ordered = if (lastOpened != null) {
+                orderPickerRemoteSessions(
+                    sessions = state.sessions,
+                    savedName = lastOpened.sessionName,
+                    savedTargetStamp = lastOpened.targetStamp,
+                    currentTargetStamp = lastOpened.currentTargetStamp,
+                    targetChanged = state.targetChanged,
+                    place = place,
+                )
             } else {
-                PickerActions(
-                    onPlainShell, plainShellEnabled && !opening && !state.busy,
-                    onCreate = { creating = true }, canCreate = canCreate,
+                state.sessions.map { PickerRemoteRow(it, place(it), lastOpened = false) }
+            }
+            items(ordered, key = { it.session.key }) { item ->
+                val row = item.session
+                val rowKey = row.key
+                val selected = state.selectionFor(row)
+                val attached = isCurrentTmuxRow(state, row)
+                val current = attached && (onPlainShell != null || item.place.front)
+                val enabled = !opening && state.canManage && selected != null
+                TmuxSessionRow(
+                    session = row,
+                    place = item.place,
+                    lastOpened = item.lastOpened,
+                    current = current,
+                    attached = attached,
+                    // For the moment that something is under way the rows look as they did.
+                    enabled = enabled || opening || state.busy,
+                    loading = openingKey == rowKey,
+                    error = if (row == failedRow) failure?.message else null,
+                    showManagement = management != null,
+                    managementEnabled = enabled,
+                    onOpen = {
+                        if (enabled) {
+                            openingKey = rowKey
+                            failure = null
+                            scope.launch {
+                                try {
+                                    completeTmuxUiAction({ onOpen(selected) }, onOpened) { showFailure(selected) }
+                                } finally { openingKey = null }
+                            }
+                        }
+                    },
+                    // Freeze both the identity and the impact shown in each confirmation.
+                    target = selected?.let { TmuxRowTarget(it, row.clients, targetLabel) },
+                    onRename = { renameTarget = it },
+                    onConfirm = { action, target -> confirmation = TmuxConfirmation(action, target) },
                 )
             }
         }
@@ -300,6 +329,50 @@ internal fun TmuxSessionList(
             },
             onSuccess = { confirmation = null; if (action == TmuxConfirmAction.TAKE_OVER) onOpened() },
         )
+    }
+}
+
+/** Keep a usable list even if the two controls together are taller than the window. */
+@Composable
+private fun SessionListLayout(
+    picker: Boolean,
+    hasRows: Boolean,
+    heading: @Composable () -> Unit,
+    actions: @Composable () -> Unit,
+    rows: LazyListScope.() -> Unit,
+) {
+    val titleHeight = MaterialTheme.typography.bodyLarge.lineHeight
+    val detailHeight = MaterialTheme.typography.bodyMedium.lineHeight
+    val ground = if (picker && hasRows) Modifier.background(MaterialTheme.extra.row) else Modifier
+    SubcomposeLayout(Modifier.fillMaxWidth()) { constraints ->
+        // Measure the real controls at their natural height, including wrapped text and system insets.
+        val natural = Constraints.fixedWidth(constraints.maxWidth)
+        val head = subcompose("heading", heading).single().measure(natural)
+        val foot = subcompose("actions", actions).single().measure(natural)
+        val top = if (picker) 12.dp.roundToPx() else 0
+        val row = maxOf(RowTwoLines.roundToPx(), titleHeight.roundToPx() + detailHeight.roundToPx() + 8.dp.roundToPx())
+        val needed = row + 6.dp.roundToPx() + 4.dp.roundToPx()
+        val fixFoot = foot.height + needed <= constraints.maxHeight
+        val fixHead = top + head.height + foot.height + needed <= constraints.maxHeight
+        val above = if (fixHead) top + head.height else 0
+        val below = if (fixFoot) foot.height else 0
+        val list = subcompose("list") {
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().sessionListViewport(top = 6.dp, bottom = 4.dp).then(ground),
+                verticalArrangement = Arrangement.spacedBy(SegmentGap),
+            ) {
+                if (!fixHead) item("heading") { heading() }
+                // Keep the actions before changing content so a new row cannot take a button's place.
+                if (!fixFoot) item("actions") { actions() }
+                rows()
+            }
+        }.single().measure(natural.copy(maxHeight = constraints.maxHeight - above - below))
+        val height = if (picker) constraints.maxHeight else maxOf(constraints.minHeight, above + list.height + below)
+        layout(constraints.maxWidth, height) {
+            if (fixHead) head.placeRelative(0, top)
+            list.placeRelative(0, above)
+            if (fixFoot) foot.placeRelative(0, height - below)
+        }
     }
 }
 
@@ -401,6 +474,7 @@ private fun TmuxSessionRow(
     attached: Boolean,
     enabled: Boolean,
     loading: Boolean,
+    error: String?,
     showManagement: Boolean,
     managementEnabled: Boolean,
     onOpen: () -> Unit,
@@ -422,7 +496,7 @@ private fun TmuxSessionRow(
         mark = { if (loading && !showManagement) RemoteOpeningIndicator() else StateDot(here) },
         title = session.name,
         titleStatus = status?.let { stringResource(it) },
-        subtitle = session.doing.orEmpty(),
+        subtitle = if (error == null) session.doing.orEmpty() else AnnotatedString(error, SpanStyle(MaterialTheme.colorScheme.error)),
         kept = remoteDetail(session, place.elsewhere),
         strong = true,
         current = current,
@@ -430,7 +504,10 @@ private fun TmuxSessionRow(
         cut = TextOverflow.MiddleEllipsis,
         onClickLabel = stringResource(if (current) R.string.tmux_return else R.string.tmux_attach),
         onClick = onOpen,
-        modifier = Modifier.semantics { if (loading) stateDescription = workingDescription },
+        modifier = Modifier.semantics {
+            if (loading) stateDescription = workingDescription
+            if (error != null) liveRegion = LiveRegionMode.Polite
+        },
     ) {
         if (!showManagement) Spacer(Modifier.size(8.dp))
         else if (loading) Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {

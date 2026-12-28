@@ -26,6 +26,7 @@ import androidx.compose.ui.node.RootForTest
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -36,6 +37,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.core.view.allViews
 import androidx.core.view.drawToBitmap
+import com.briqt.moke.R
 import com.briqt.moke.core.uniffi.Destination
 import com.briqt.moke.core.uniffi.ListingState
 import com.briqt.moke.terminal.*
@@ -71,6 +73,7 @@ class ListRowSubtitleTest {
     private fun render(
         fontScale: Float = 1f,
         before: ((List<SemanticsNode>) -> Unit)? = null,
+        afterScroll: ((List<SemanticsNode>) -> Unit)? = null,
         content: @Composable () -> Unit,
         check: (List<SemanticsNode>) -> Unit,
     ) {
@@ -108,6 +111,7 @@ class ListRowSubtitleTest {
                 return collect(root.semanticsOwner.unmergedRootSemanticsNode)
             }
             before?.invoke(nodes())
+            afterScroll?.invoke(nodes())
             check(nodes())
         } finally {
             recomposer.cancel()
@@ -199,6 +203,104 @@ class ListRowSubtitleTest {
 
     private fun buttonFor(node: SemanticsNode): SemanticsNode =
         generateSequence(node) { it.parent }.first { SemanticsActions.OnClick in it.config }
+
+    private fun scrollList(nodes: List<SemanticsNode>) =
+        nodes.single { SemanticsProperties.VerticalScrollAxisRange in it.config }
+
+    @Test @Config(qualifiers = "zh-rCN-w411dp-h914dp-mdpi")
+    fun largeTextLeavesRoomForSessionsAndActions() = checkShortPicker(200)
+
+    @Test @Config(qualifiers = "en-w411dp-h914dp-mdpi")
+    fun longActionsLeaveRoomForSessions() = checkShortPicker(240)
+
+    private fun checkShortPicker(height: Int) {
+        val rows = List(30) { TmuxSession("$it", "work-$it", 1, 0, 1, "/work") }
+        var shell = ""
+        var create = ""
+        var refresh = ""
+        render(fontScale = 1.8f, before = { nodes ->
+            val list = scrollList(nodes)
+            assertTrue("Collapsed viewport: ${list.boundsInRoot}", list.boundsInRoot.height >= 48)
+            val action = nodes.single { it.layoutInfo.isPlaced &&
+                it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(refresh) == true }
+            assertTrue(action.boundsInRoot.height >= 48)
+            assertTrue(list.config[SemanticsActions.ScrollToIndex].action!!.invoke(rows.lastIndex))
+        }, afterScroll = { nodes ->
+            assertTrue(textNodes(nodes).any { (text, node) -> text.startsWith("work-") && node.boundsInRoot.height > 0 })
+            // If both actions must scroll, they follow the heading and precede the changing list.
+            assertTrue(scrollList(nodes).config[SemanticsActions.ScrollToIndex].action!!.invoke(1))
+        }, content = {
+            shell = stringResource(R.string.tmux_plain_shell)
+            create = stringResource(R.string.tmux_new)
+            refresh = stringResource(R.string.tmux_refresh)
+            Box(Modifier.wrapContentSize(Alignment.TopStart).width(320.dp).height(height.dp)) {
+                TmuxSessionList(
+                    TmuxUiState(TmuxPhase.READY, rows), stringResource(R.string.tmux_select_session), "Target", "New",
+                    remember { mutableStateOf(false) }, onOpen = { false }, onOpened = {}, onNew = { false },
+                    onPlainShell = {}, onRefresh = {},
+                )
+            }
+        }) { nodes ->
+            val texts = textNodes(nodes.filter { it.layoutInfo.isPlaced }).toMap()
+            for (label in listOf(shell, create)) assertTrue(buttonFor(texts.getValue(label)).boundsInRoot.height >= 48)
+        }
+    }
+
+    @Test fun failedOpenAtEndIsVisibleOnTheSameRowAndCanBeRetried() {
+        val rows = List(31) { TmuxSession("$it", "work-$it", 2, 1, 1, "/work") }
+        val server = TmuxServerId(101, 1234, "/socket", "boot", 456, 7, 8)
+        val snapshot = TmuxSnapshot(TmuxScope("target", "source"), 1,
+            TmuxObservation(TmuxProbeKind.READY, server = server, sessions = rows), verified = true)
+        var selected: TmuxSessionRef? = null
+        render(before = { nodes ->
+            assertTrue(scrollList(nodes).config[SemanticsActions.ScrollToIndex].action!!.invoke(rows.lastIndex))
+        }, afterScroll = { nodes ->
+            val row = buttonFor(textNodes(nodes).toMap().getValue(rows.last().name))
+            assertTrue(row.config[SemanticsActions.OnClick].action!!.invoke())
+        }, content = {
+            Box(Modifier.wrapContentSize(Alignment.TopStart).width(411.dp).height(480.dp)) {
+                TmuxSessionList(
+                    TmuxUiState(TmuxPhase.READY, rows, snapshot = snapshot, canManage = true), "Choose", "Target", "New",
+                    remember { mutableStateOf(false) }, onOpen = { selected = it.session; false },
+                    onOpened = {}, onNew = { false }, onPlainShell = {},
+                )
+            }
+        }) { nodes ->
+            assertEquals(rows.last().ref(server), selected)
+            val visible = textNodes(nodes).filter { !it.second.boundsInRoot.isEmpty }.toMap()
+            val last = buttonFor(visible.getValue(rows.last().name))
+            assertTrue("No failure at the last row", "The tmux action failed." in visible)
+            assertEquals(last.id, buttonFor(visible.getValue("The tmux action failed.")).id)
+            assertEquals(last.id, buttonFor(visible.getValue("2 windows · 1 client")).id)
+            assertFalse(SemanticsProperties.Disabled in last.config)
+            selected = null
+            assertTrue(last.config[SemanticsActions.OnClick].action!!.invoke())
+            assertEquals(rows.last().ref(server), selected)
+        }
+    }
+
+    @Test fun aFailureDoesNotFollowTheSameRowOnAReplacementServer() {
+        val row = TmuxSession("1", "work", 1, 0, 1, "/work")
+        val server = mutableStateOf(TmuxServerId(101, 1234, "/socket", "boot", 456, 7, 8))
+        render(before = { nodes ->
+            val button = buttonFor(textNodes(nodes).toMap().getValue(row.name))
+            assertTrue(button.config[SemanticsActions.OnClick].action!!.invoke())
+        }, afterScroll = { nodes ->
+            assertTrue("The tmux action failed." in textNodes(nodes).toMap())
+            server.value = server.value.copy(pid = 102)
+        }, content = {
+            val snapshot = TmuxSnapshot(TmuxScope("target", "source"), 1,
+                TmuxObservation(TmuxProbeKind.READY, server = server.value, sessions = listOf(row)), verified = true)
+            TmuxSessionList(
+                TmuxUiState(TmuxPhase.READY, listOf(row), snapshot = snapshot, canManage = true), "Choose", "Target", "New",
+                remember { mutableStateOf(false) }, onOpen = { false }, onOpened = {}, onNew = { false },
+            )
+        }) { nodes ->
+            val texts = textNodes(nodes).toMap()
+            assertTrue("/work" in texts)
+            assertFalse("The tmux action failed." in texts)
+        }
+    }
 
     private fun assertTextFits(node: SemanticsNode) {
         val result = layoutOf(node)
