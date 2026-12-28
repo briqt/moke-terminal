@@ -146,9 +146,15 @@ public sealed partial class MainWindow
             // The direct action always pastes when selection already copies.
             int selected = rightClick.SelectedIndex;
             relabeling = true;
-            rightClick.Items[1] = autoCopy.IsOn ? Strings.Paste : Strings.CopyOrPaste;
-            rightClick.SelectedIndex = selected;
-            relabeling = false;
+            try
+            {
+                // Replacing a selected item in place can leave the collapsed
+                // selector blank even though SelectedIndex is still correct.
+                if (selected == 1) rightClick.SelectedIndex = -1;
+                rightClick.Items[1] = autoCopy.IsOn ? Strings.Paste : Strings.CopyOrPaste;
+                if (selected == 1) rightClick.SelectedIndex = selected;
+            }
+            finally { relabeling = false; }
             Save("copyOnSelect", autoCopy.IsOn);
         };
         rightClick.SelectionChanged += (_, _) =>
