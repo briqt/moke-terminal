@@ -226,35 +226,79 @@ public sealed partial class MainWindow
 
         private Grid Entry(Button button, RemoteItem item, bool progress)
         {
-            var line = Columns(2);
-            line.Margin = new Thickness(10, 2, 10, 2);
-            line.ColumnDefinitions[1].Width = GridLength.Auto;
-            var text = new StackPanel();
-            text.Children.Add(new TextBlock { Text = item.Name, TextTrimming = TextTrimming.CharacterEllipsis });
-            var details = Columns(2);
-            details.ColumnSpacing = 8;
-            details.ColumnDefinitions[1].Width = GridLength.Auto;
-            string suffix = Strings.RemoteDetails(item);
-            TextBlock Sub(string value) => new()
-            {
-                Text = value, Style = StyleFor("Subtle"), TextTrimming = TextTrimming.CharacterEllipsis
-            };
-            Cell(details, Sub(item.Doing), 0);
-            var trailing = Sub(suffix);
-            trailing.MaxWidth = 178;
-            Cell(details, trailing, 1);
-            text.Children.Add(details);
-            Cell(line, text, 0);
+            // Each text line owns its trailing information. A centered column
+            // spanning both lines would give the status a third baseline.
+            var entry = Columns(1);
+            entry.RowSpacing = 0;
+            entry.Margin = new Thickness(10, 2, 10, 2);
+            entry.VerticalAlignment = VerticalAlignment.Center;
+            bool preferred = InPane && item.Selected && !item.Front && !item.Here;
             string note = item.Front ? Strings.CurrentRemote : item.Here ? Strings.AlreadyOpen :
-                InPane && item.Selected ? Strings.LastOpened : "";
-            var end = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-            if (progress) end.Children.Add(new ProgressRing { Width = 14, Height = 14, MinWidth = 0, MinHeight = 0, IsActive = true });
-            if (note.Length > 0) end.Children.Add(Sub(note));
-            if (InPane && item.Selected && !item.Front && !item.Here)
-                end.Children.Add(new Border { Style = StyleFor("GroupStyle"), Padding = new Thickness(4, 0, 4, 0), Child = Sub("Enter") });
-            Cell(line, end, 1);
-            AutomationProperties.SetName(button, $"{item.Name}  {item.Doing}  {suffix}  {note}".TrimEnd());
-            return line;
+                preferred ? Strings.LastOpened : "";
+            string suffix = Strings.RemoteDetails(item);
+            string activity = string.IsNullOrWhiteSpace(item.Doing) ? "" : item.Doing;
+            string description = string.Join("  ", new[] { item.Name, note, activity, suffix }.Where(s => s.Length > 0));
+            AutomationProperties.SetName(button, description);
+            ToolTipService.SetToolTip(button, null);
+
+            TextBlock Label(string text, bool secondary)
+            {
+                var label = new TextBlock
+                {
+                    Text = text, VerticalAlignment = VerticalAlignment.Center,
+                    TextWrapping = TextWrapping.NoWrap, TextTrimming = TextTrimming.CharacterEllipsis
+                };
+                if (secondary) label.Style = StyleFor("Subtle");
+                label.IsTextTrimmedChanged += (_, _) =>
+                {
+                    if (label.IsTextTrimmed && button.Content == entry)
+                        ToolTipService.SetToolTip(button, description);
+                };
+                return label;
+            }
+
+            void AddLine(int row, TextBlock leading, FrameworkElement? trailing)
+            {
+                if (trailing == null)
+                {
+                    Cell(entry, leading, 0, row);
+                    return;
+                }
+                var line = Columns(2);
+                line.ColumnDefinitions[1].Width = GridLength.Auto;
+                Cell(line, leading, 0);
+                Cell(line, trailing, 1);
+                Cell(entry, line, 0, row);
+            }
+
+            StackPanel? end = null;
+            if (progress || note.Length > 0)
+            {
+                end = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
+                if (progress)
+                    end.Children.Add(new ProgressRing { Width = 14, Height = 14, MinWidth = 0, MinHeight = 0, IsActive = true });
+                if (note.Length > 0)
+                {
+                    var state = Label(note, true);
+                    state.FontSize = button.FontSize;
+                    end.Children.Add(state);
+                }
+                if (preferred)
+                {
+                    var key = Label("Enter", true);
+                    key.FontSize = button.FontSize;
+                    end.Children.Add(new Border { Style = StyleFor("GroupStyle"), Padding = new Thickness(4, 0, 4, 0), Child = key });
+                }
+            }
+            var name = Label(item.Name, false);
+            name.FontSize = button.FontSize;
+            AddLine(0, name, end);
+            if (activity.Length == 0)
+            {
+                if (suffix.Length > 0) AddLine(1, Label(suffix, true), null);
+            }
+            else AddLine(1, Label(activity, true), suffix.Length > 0 ? Label(suffix, true) : null);
+            return entry;
         }
     }
 }
