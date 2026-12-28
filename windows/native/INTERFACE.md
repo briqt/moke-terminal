@@ -166,6 +166,12 @@ hosts by source, id and revision, never by their display names.
 | `{"op":"answer","view":4,"attempt":5,"ask":8,"accept":true}` | Trust the displayed fingerprint. False rejects it. |
 | `{"op":"answer","view":4,"attempt":5,"ask":9,"value":"…"}` | Supply a password for this connection only. Never store this command or log its contents. |
 
+The last connection time (`last`) is in Unix milliseconds. Zero means
+there is no recorded connection time. On failure before the first session
+or ask event remove the provisional row and display the error. Once the
+session exists keep its row on failure. Closing during startup cancels
+login. A foreground query on a connecting view returns unknown.
+
 An error code of `conflict` means the record changed. Keep the draft and
 offer to refresh. `missing`, `unsupported` and `read` indicate a missing
 host, unsupported settings or unavailable records. Never try a different
@@ -175,12 +181,14 @@ in host entries.
 
 The session event for a remote view also contains `source:"saved"`, `host`
 (the host id), `attempt` (a new number for each connection), `address`,
-`port`, `user` and `stage`. Stages are `connecting`, `trust`, `login`,
+`port`, `user`, `stage` and `question`. Stages are `connecting`, `trust`, `login`,
 `asking`, `opening`, `ready` and `disconnected`. An ended or failed
 connection keeps its view. Offer reconnect and close. Failures include
 `changed` (different host key), `refused` (trust rejected), `auth`
 (login failed), `write`, `read`, `conflict`, `missing`, `unsupported` and
-`connect`. Do not retry automatically. Local session events are unchanged.
+`connect`. A changed key stops login. Show `oldFingerprint` and
+`newFingerprint` when present. Do not retry automatically. Local session
+events are unchanged.
 
 ```json
 {"event":"sections","view":0,"value":[{"host":"","name":"","views":[2]},{"host":"…","name":"…","views":[4]}]}
@@ -191,9 +199,15 @@ connection keeps its view. Offer reconnect and close. Failures include
 
 Sections replace the sidebar grouping and order. The empty host denotes
 the local group. Keep groups with just one view. Questions belong to a
-single view, attempt and ask number. Show them in that pane only, even
+single view, attempt and ask number. A session event for that attempt
+precedes each initial ask. Show them in that pane only, even
 when switching sessions. Clear a password field on submission or dismissal.
 A late answer returns `stale`. Cancel the pending open or restart to abort
 a login. Never forward pending keystrokes into a new connection. Before
 ready the terminal accepts only the current server question in stage
 `asking`. Those questions are answered directly in the terminal.
+The `question` field identifies the current server question or is zero
+when none is active. For a remote paste pass the attempt and question
+captured when invoking the menu, e.g.
+`{"op":"paste","view":4,"attempt":5,"question":0}`. The native host
+checks these values again on delivery and discards stale input.
