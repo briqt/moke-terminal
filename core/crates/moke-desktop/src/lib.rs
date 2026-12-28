@@ -12,3 +12,6 @@ pub use shell::ShellOptions;
 pub mod windows;
 #[cfg(windows)]
 pub use moke_domain::local_shell;
+
+#[cfg(windows)]
+pub mod remote;
