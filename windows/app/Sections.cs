@@ -59,7 +59,7 @@ public sealed partial class MainWindow
                     new TextBlock { Style = StyleFor("Subtle"), TextTrimming = TextTrimming.CharacterEllipsis },
                     new TextBlock { Style = StyleFor("Subtle") }, new FontIcon { FontSize = 10 });
                 line.Children.Add(new ContentControl { Style = StyleFor(id == "" ? "ConsoleIcon" : "HostIcon"), Width = 16, Height = 16 });
-                foreach (var item in new UIElement[] { header.Name, header.Count, header.Arrow })
+                foreach (var item in new FrameworkElement[] { header.Name, header.Count, header.Arrow })
                 {
                     Grid.SetColumn(item, line.Children.Count);
                     line.Children.Add(item);

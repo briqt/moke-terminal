@@ -122,7 +122,7 @@ public sealed partial class MainWindow
         if (!host.Send("hosts", complete: Complete)) Complete(default);
     }
 
-    private static void Cell(Grid grid, UIElement child, int column, int row = 0, int span = 1)
+    private static void Cell(Grid grid, FrameworkElement child, int column, int row = 0, int span = 1)
     {
         while (grid.RowDefinitions.Count <= row)
             grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });

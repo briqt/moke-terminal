@@ -88,10 +88,11 @@ public sealed partial class MainWindow
                 Margin = new Thickness(0, 0, 0, 8)
             };
             var at = Separator("@");
+            var colon = Separator(":");
             Cell(endpoint, user, 0);
             Cell(endpoint, at, 1);
             Cell(endpoint, address, 2);
-            Cell(endpoint, Separator(":"), 3);
+            Cell(endpoint, colon, 3);
             Cell(endpoint, port, 4);
             fields.Children.Add(endpoint);
             fields.Children.Add(new TextBlock { Text = Strings.PasswordOnConnect, Style = StyleFor("Subtle"), TextWrapping = TextWrapping.Wrap });
@@ -105,7 +106,10 @@ public sealed partial class MainWindow
                 at.Visibility = small ? Visibility.Collapsed : Visibility.Visible;
                 Grid.SetColumn(address, small ? 0 : 2);
                 Grid.SetColumnSpan(address, small ? 3 : 1);
-                for (int i = 2; i < endpoint.Children.Count; ++i) Grid.SetRow(endpoint.Children[i], small ? 1 : 0);
+                int row = small ? 1 : 0;
+                Grid.SetRow(address, row);
+                Grid.SetRow(colon, row);
+                Grid.SetRow(port, row);
             };
         }
         var issue = new StackPanel { Spacing = 8, Visibility = Visibility.Collapsed };
