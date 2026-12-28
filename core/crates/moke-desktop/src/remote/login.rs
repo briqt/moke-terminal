@@ -137,7 +137,7 @@ impl Login {
         if let Some(config) = &self.host.config {
             config.recheck().await?;
         } else if self.host.card["tmux"] == true {
-            self.catalog.resolve(&self.host.card).await?;
+            self.catalog.reconnect(&self.host).await?;
         }
         if self.live() { Ok(()) } else { Err("conflict") }
     }
@@ -295,7 +295,7 @@ impl Login {
         if write {
             let mut next = self.catalog.writes.lock().await;
             if config.is_none() {
-                self.catalog.resolve_locked(&next, &self.host.card).await?;
+                self.catalog.reconnect_locked(&next, &self.host).await?;
             }
             {
                 let mut s = self.state.lock().unwrap();
@@ -345,7 +345,7 @@ impl Login {
                     self.recheck().await?;
                     self.host.clone()
                 } else {
-                    self.catalog.resolve(&self.host.card).await?
+                    self.catalog.reconnect(&self.host).await?
                 };
                 Ok(HostAnswer::Route {
                     target: host.target,
@@ -363,11 +363,11 @@ impl Login {
                     .await
             }
             HostRequest::Authenticate { jump: false } if self.host.config.is_none() => {
-                self.catalog.resolve(&self.host.card).await?;
+                self.catalog.reconnect(&self.host).await?;
                 let Prompt::Password(mut password) = self.question(id, None).await? else {
                     return Err("invalid");
                 };
-                self.catalog.resolve(&self.host.card).await?;
+                self.catalog.reconnect(&self.host).await?;
                 self.check(id, &self.state.lock().unwrap())?;
                 Ok(HostAnswer::Password {
                     value: std::mem::take(&mut *password),

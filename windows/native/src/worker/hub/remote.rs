@@ -72,8 +72,17 @@ impl Hub {
                 v.opening = Some((id, job.cancel));
                 v.early.clear();
                 let tx = self.starts.clone();
+                let previous = v
+                    .previous
+                    .as_ref()
+                    .and_then(|p| p.link.as_ref())
+                    .map(|l| l.host.clone());
                 tokio::spawn(async move {
-                    let result = catalog.resolve(&reference).await;
+                    let result = if let Some(host) = previous {
+                        catalog.reconnect(&host).await
+                    } else {
+                        catalog.resolve(&reference).await
+                    };
                     let _ = tx.send(Start { view, id, result });
                 });
             }
@@ -99,10 +108,7 @@ impl Hub {
                     && !other.removed
                     && other.expires.is_none()
                     && other.link.as_ref().is_some_and(|l| {
-                        l.pending()
-                            && !l.changed()
-                            && l.host.target == host.target
-                            && l.host.card["revision"] == host.card["revision"]
+                        l.pending() && !l.changed() && l.host.target == host.target
                     })
             })
         {

@@ -31,7 +31,7 @@ pub type Result<T> = std::result::Result<T, &'static str>;
 #[derive(Clone, Default, PartialEq)]
 pub struct Directory {
     saved: Groups,
-    revisions: std::collections::HashMap<String, Value>,
+    persistent: std::collections::HashSet<String>,
     configured: Groups,
 }
 type Groups = std::collections::HashMap<String, (String, moke_domain::RouteHost)>;
@@ -43,8 +43,11 @@ impl Directory {
         } else {
             &h.label
         };
-        self.revisions
-            .insert(h.id.clone(), card(h)["revision"].take());
+        if supported(h) && h.persistence == RestoreSessionPersistence::Tmux {
+            self.persistent.insert(h.id.clone());
+        } else {
+            self.persistent.remove(&h.id);
+        }
         self.saved
             .insert(h.id.clone(), (label.clone(), route_host(h)));
     }
@@ -269,11 +272,11 @@ impl Catalog {
             directory.remember(&row.record)
         }
         self.directory.send_if_modified(|known| {
-            if known.saved == directory.saved && known.revisions == directory.revisions {
+            if known.saved == directory.saved && known.persistent == directory.persistent {
                 return false;
             }
             known.saved = directory.saved;
-            known.revisions = directory.revisions;
+            known.persistent = directory.persistent;
             true
         });
         Ok((records, lineage))
@@ -354,9 +357,40 @@ impl Catalog {
         let guard = self.writes.lock().await;
         self.resolve_locked(&guard, reference).await
     }
+    /// An existing connection remains bound to the actual route. A new
+    /// open or an edit must still match the entire card revision.
+    pub async fn reconnect(&self, previous: &Host) -> Result<Host> {
+        if previous.card["tmux"] != true || previous.config.is_some() {
+            return self.resolve(&previous.card).await;
+        }
+        let guard = self.writes.lock().await;
+        self.reconnect_locked(&guard, previous).await
+    }
+    async fn reconnect_locked(&self, guard: &MutexGuard<'_, u64>, previous: &Host) -> Result<Host> {
+        if previous.card["tmux"] != true || previous.config.is_some() {
+            return self.resolve_locked(guard, &previous.card).await;
+        }
+        let (hosts, lineage) = self.hosts(guard).await?;
+        let mut rows = hosts
+            .into_iter()
+            .filter(|r| r.record.id == previous.target.host.id);
+        let row = rows.next().ok_or("missing")?.record;
+        if rows.next().is_some()
+            || !supported(&row)
+            || row.persistence != RestoreSessionPersistence::Tmux
+            || route_host(&row) != previous.target.host
+            || previous.target.jump.is_some()
+            || previous.target.network.is_some()
+        {
+            return Err("conflict");
+        }
+        Self::saved(row, lineage)
+    }
     async fn resolve_locked(&self, guard: &MutexGuard<'_, u64>, reference: &Value) -> Result<Host> {
         let (hosts, lineage) = self.hosts(guard).await?;
-        let h = selected(hosts, reference)?.record;
+        Self::saved(selected(hosts, reference)?.record, lineage)
+    }
+    fn saved(h: RestoreHost, lineage: u64) -> Result<Host> {
         if !form_host(&h.host) || !form_username(&h.username) || !(1..=65535).contains(&h.port) {
             return Err("invalid");
         }
@@ -418,7 +452,7 @@ impl Catalog {
         .await?;
         self.directory.send_modify(|d| {
             d.saved.remove(&row.record.id);
-            d.revisions.remove(&row.record.id);
+            d.persistent.remove(&row.record.id);
         });
         Ok(())
     }

@@ -187,7 +187,7 @@ impl Hub {
                     || to.expires.is_some()
                     || prior.changed()
                     || prior.host.target != link.host.target
-                    || prior.host.card["revision"] != link.host.card["revision"]
+                    || !prior.enabled
                 {
                     return Err("stale");
                 }

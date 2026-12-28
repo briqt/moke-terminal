@@ -151,7 +151,8 @@ impl Sessions {
             return self.first(host).await;
         }
         if old.changed()
-            || host.card["revision"] != old.host.card["revision"]
+            || host.card["tmux"] != true
+            || host.config.is_some()
             || host.target != old.host.target
         {
             return Err("conflict");
@@ -227,7 +228,7 @@ impl Sessions {
                 break;
             }
             let guard = self.catalog.writes.lock().await;
-            let host = match self.catalog.resolve_locked(&guard, &source.host.card).await {
+            let host = match self.catalog.reconnect_locked(&guard, &source.host).await {
                 Ok(h) if h.target == source.host.target && h.card["tmux"] == true => h,
                 _ => break,
             };

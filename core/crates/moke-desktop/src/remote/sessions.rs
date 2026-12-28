@@ -285,9 +285,8 @@ impl Sessions {
             .links
             .values()
             .filter(|l| {
-                l.enabled
-                    && directory.revisions.get(&l.host.target.host.id)
-                        != Some(&l.host.card["revision"])
+                let host = &l.host.target.host;
+                l.enabled && (!directory.persistent.contains(&host.id) || directory.group(host).1)
             })
             .cloned()
             .collect::<Vec<_>>();
@@ -376,7 +375,7 @@ impl Sessions {
     }
     async fn check_route(&self, scope: TmuxScope) {
         let Some(link) = self.get(&scope) else { return };
-        let stamp = match self.catalog.resolve(&link.host.card).await {
+        let stamp = match self.catalog.reconnect(&link.host).await {
             Ok(_) => Some(scope.target_stamp.clone()),
             Err("missing" | "conflict" | "unsupported") => None,
             Err(_) => return,

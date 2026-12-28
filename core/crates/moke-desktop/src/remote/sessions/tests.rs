@@ -315,3 +315,31 @@ fn a_recreated_name_is_selectable_but_never_preselected_after_a_missing_restore(
         assert!(retry.pending() && retry.project(true, true).remembered.is_none());
     })
 }
+
+#[test]
+fn display_edits_leave_the_route_live_but_disabling_persistence_revokes_it() {
+    with_sessions(async |sessions| {
+        let link = sessions.first(host(true)).await.unwrap();
+        let mut edited=draft(&json!({"address":"node","user":"test","tmux":true,"name":"renamed","group":"new group"}),"saved".into()).unwrap();
+        let mut directory = Directory::default();
+        directory.remember(&edited.record);
+        sessions.directory_changed(&directory).await;
+        let current = sessions
+            .port
+            .tmux_snapshot(link.scope.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(current.can_open && !current.target_changed);
+        edited.record.persistence = super::super::RestoreSessionPersistence::None;
+        directory.remember(&edited.record);
+        sessions.directory_changed(&directory).await;
+        let current = sessions
+            .port
+            .tmux_snapshot(link.scope.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(!current.can_open && current.target_changed);
+    })
+}

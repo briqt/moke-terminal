@@ -117,7 +117,7 @@ impl Sessions {
         for _ in 0..3 {
             let Ok(host) = self
                 .catalog
-                .resolve_locked(&guard, &r.source().host.card)
+                .reconnect_locked(&guard, &r.source().host)
                 .await
             else {
                 return false;
