@@ -104,7 +104,29 @@ pub struct Pointer {
     clicks: u32,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Destination {
+    view: u64,
+    attempt: u64,
+    question: u64,
+    allowed: bool,
+}
+impl Destination {
+    fn bind(self, message: Message) -> Message {
+        Message::Bound(self, Box::new(message))
+    }
+}
+
 enum Message {
+    Bound(Destination, Box<Message>),
+    Answer {
+        view: u64,
+        id: u64,
+        attempt: u64,
+        ask: u64,
+        prompt: moke_desktop::remote::Prompt,
+        cancel: Arc<AtomicBool>,
+    },
     Surface {
         generation: u64,
         window: usize,
@@ -197,6 +219,12 @@ impl Host {
         view == self.view
     }
     fn post(&self, m: Message) -> i32 {
+        let m = match (&m, self.shared.events.destination(self.view)) {
+            (Message::Key(_) | Message::Text(_) | Message::Pointer(_), Some(target)) => {
+                target.bind(m)
+            }
+            _ => m,
+        };
         if self.shared.events.closing.load(Ordering::Acquire) || self.tx.send(m).is_err() {
             CLOSED
         } else {
@@ -220,21 +248,40 @@ impl Host {
         }
     }
     fn command(&mut self, id: u64, data: &[u8]) -> i32 {
-        let Some((op, view, args)) = Op::parse(data) else {
+        let Some((op, view, mut args)) = Op::parse(data) else {
             return INVALID;
         };
         if id == 0 {
             return INVALID;
         }
+        // Move a password into a wiping buffer before it may be queued,
+        // cancelled or rejected for a stale view.
+        let prompt = if op == Op::Answer {
+            use moke_desktop::remote::Prompt;
+            Some(match (args["accept"].as_bool(), args["value"].take()) {
+                (Some(accept), serde_json::Value::Null) => Prompt::Trust(accept),
+                (None, serde_json::Value::String(value)) => Prompt::Password(value.into()),
+                _ => return INVALID,
+            })
+        } else {
+            None
+        };
         let flag = match self.shared.events.accept(id) {
             Ok(f) => f,
             Err(e) => return e,
         };
-        if self
-            .tx
-            .send(Message::Command(view, id, op, flag, args))
-            .is_err()
-        {
+        let message = match prompt {
+            Some(prompt) => Message::Answer {
+                view,
+                id,
+                attempt: args["attempt"].as_u64().unwrap(),
+                ask: args["ask"].as_u64().unwrap(),
+                prompt,
+                cancel: flag,
+            },
+            None => Message::Command(view, id, op, flag, args),
+        };
+        if self.tx.send(message).is_err() {
             self.shared.events.finish(id, Err("closed"));
         }
         OK
@@ -428,7 +475,8 @@ pub unsafe extern "C" fn moke_focus(h: *mut Host, view: u64, window: *mut c_void
             h.blur();
             if !window.is_null() {
                 h.focus = true;
-                h.ime = ime::Context::new(window, h.tx.clone()).ok();
+                h.ime =
+                    ime::Context::new(window, h.tx.clone(), h.shared.events.destination(view)).ok();
                 h.layout();
                 if h.ime.is_none() {
                     h.shared
@@ -617,7 +665,16 @@ pub unsafe extern "C" fn moke_poll(
             } else {
                 slice::from_raw_parts_mut(buffer, capacity)
             };
-            h.shared.events.poll(dst, &mut *bytes)
+            let before = h.shared.events.destination(h.view);
+            let result = h.shared.events.poll(dst, &mut *bytes);
+            let after = h.shared.events.destination(h.view);
+            if h.focus && before != after {
+                h.blur();
+                h.focus = true;
+                h.ime = ime::Context::new(h.window as _, h.tx.clone(), after).ok();
+                h.layout();
+            }
+            result
         })
     }
 }

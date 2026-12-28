@@ -678,3 +678,37 @@ fn interactive_launcher_and_inner_bash_script_are_distinct() {
         tokio::time::timeout(std::time::Duration::from_secs(16),run).await.unwrap();
     });
 }
+
+#[test]
+fn only_delivered_sessions_authorize_input_for_the_current_question() {
+    let events = Events::new(Wake(0));
+    let pending = json!({"source":"saved","stage":"login","attempt":9,"question":0});
+    events.notify(2, "session", pending);
+    events.notify(2, "ask", json!({"attempt":9,"ask":8,"kind":"password"}));
+    let question = |id| json!({"source":"saved","stage":"asking","attempt":9,"question":id});
+    events.notify(2, "session", question(1));
+    assert!(events.destination(2).is_none());
+    let shown = drain(&events);
+    assert_eq!(shown[0]["event"], "session");
+    assert_eq!(shown[1]["event"], "ask");
+    let first = events.destination(2).unwrap();
+    assert_eq!(first.question, 1);
+    events.notify(2, "session", question(2));
+    assert!(events.destination(2) == Some(first));
+    drain(&events);
+    assert!(events.destination(2) != Some(first));
+    events.notify(2, "session", question(3));
+    events.forget(2);
+    drain(&events);
+    assert!(events.destination(2).is_none());
+}
+
+#[test]
+fn remote_commands_do_not_fall_back_to_a_default_shell() {
+    for conflict in ["duplicate", "clean", "shell", "directory"] {
+        let mut request = json!({"op":"open","view":2,"host":{"source":"saved"}});
+        request[conflict] = true.into();
+        assert!(Op::parse(&serde_json::to_vec(&request).unwrap()).is_none());
+    }
+    assert!(Op::parse(br#"{"op":"open","view":2,"host":null}"#).is_none());
+}

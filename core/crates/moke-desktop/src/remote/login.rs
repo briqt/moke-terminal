@@ -57,8 +57,14 @@ impl Login {
             notify: Box::new(notify),
         })
     }
-    pub fn failure(&self) -> Option<&'static str> {
-        self.state.lock().unwrap().failure
+    pub fn failure(&self, error: Option<&moke_ssh::SshError>) -> &'static str {
+        use moke_ssh::SshError::*;
+        self.state.lock().unwrap().failure.unwrap_or(match error {
+            Some(AuthFailed | AuthInput) => "auth",
+            Some(HostKeyChanged | OtherHostKey) => "changed",
+            Some(HostKeyRejected) => "refused",
+            _ => "connect",
+        })
     }
     pub fn change(&self) -> Option<(String, String)> {
         self.state.lock().unwrap().change.clone()

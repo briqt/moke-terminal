@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use super::*;
+mod remote;
 use crate::preferences::{self, Answer, Job, Reply};
 use std::{task::Poll, time::Duration};
 use tokio::time::Instant;
@@ -18,6 +19,10 @@ pub(super) struct Hub {
     warned_read: bool,
     answers: mpsc::UnboundedReceiver<Reply>,
     items: std::collections::HashMap<String, Value>,
+    starts: mpsc::UnboundedSender<remote::Start>,
+    started: mpsc::UnboundedReceiver<remote::Start>,
+    sections: Vec<Value>,
+    group_order: Vec<String>,
     cursor: usize,
     writes: usize,
     queries: Vec<probe::Batch>,
@@ -63,6 +68,7 @@ async fn next(views: &mut [View], cursor: usize) -> Ready {
 impl Hub {
     pub fn new(shared: Arc<Shared>, draw: watch::Sender<Option<Scene>>) -> Self {
         let (jobs, answers) = preferences::start();
+        let (starts, started) = mpsc::unbounded_channel();
         Self {
             shared,
             draw,
@@ -75,6 +81,10 @@ impl Hub {
             serial: 0,
             high: 0,
             items: Default::default(),
+            starts,
+            started,
+            sections: vec![],
+            group_order: vec![],
             cursor: 0,
             writes: 0,
             queries: vec![],
@@ -90,6 +100,7 @@ impl Hub {
             v.close(kernel).await;
         }
         self.views.clear();
+        let _ = tokio::time::timeout(Duration::from_secs(2), kernel.catalog.finish()).await;
     }
     fn index(&self, id: u64) -> Option<usize> {
         self.views.iter().position(|v| v.id == id)
@@ -114,6 +125,7 @@ impl Hub {
             let mut changed = true;
             tokio::select! {
                 (batch,results)=probe::next(&mut self.queries)=>self.probed(batch,results),
+                Some(start)=self.started.recv()=>self.start_ssh(kernel,start).await,
                 Some(answer)=self.answers.recv()=>self.answer(kernel,answer).await,
                 message=rx.recv()=>{
                     let Some(message)=message else{break};
@@ -186,6 +198,9 @@ impl Hub {
                 v.close(kernel).await;
                 v.removed = true;
             }
+            if v.removed {
+                self.shared.events.forget(v.id);
+            }
             if v.removed && self.active == v.id {
                 self.active = 0;
                 self.draw.send_replace(None);
@@ -251,6 +266,26 @@ impl Hub {
                     v.error(e)
                 }
             }
+            Message::Answer {
+                view,
+                id,
+                attempt,
+                ask,
+                prompt,
+                cancel,
+            } => {
+                let result = if cancel.load(Ordering::Acquire) {
+                    Err("cancelled")
+                } else {
+                    self.index(view)
+                        .map(|i| &self.views[i])
+                        .filter(|v| v.expires.is_none() && v.phase == "starting")
+                        .and_then(|v| v.login.as_ref())
+                        .ok_or("stale")
+                        .and_then(|login| login.answer(attempt, ask, prompt))
+                };
+                self.shared.events.finish(id, result);
+            }
             Message::Command(view, id, op, cancel, args) => {
                 let result = if cancel.load(Ordering::Acquire) {
                     if op == Op::Open && view > self.high {
@@ -283,6 +318,19 @@ impl Hub {
             other => {
                 if let Some(i) = self.index(self.active) {
                     let v = &mut self.views[i];
+                    let other = match other {
+                        Message::Bound(d, m) if d.allowed && Some(d) == v.input() => *m,
+                        Message::Bound(..) => return,
+                        Message::Text(_)
+                        | Message::Compose(_)
+                        | Message::Key(_)
+                        | Message::Pointer(_)
+                            if v.login.is_some() || v.item.get("source").is_some() =>
+                        {
+                            return;
+                        }
+                        x => x,
+                    };
                     if let Err(e) = v.action(kernel, other).await {
                         v.error(e)
                     }
@@ -294,7 +342,37 @@ impl Hub {
         let Job { id, view, op, .. } = job;
         let mut data = json!({});
         match op {
-            Op::Info => data = json!({"abi":ABI}),
+            Op::Info => data = json!({"abi":ABI,"remote":1}),
+            Op::Hosts | Op::DeleteHost | Op::SaveHost => {
+                return self.request(kernel, job);
+            }
+            Op::Open if job.args.get("host").is_some() => return self.request(kernel, job),
+            Op::Restart
+                if self
+                    .index(view)
+                    .is_some_and(|i| self.views[i].login.is_some()) =>
+            {
+                return self.request(kernel, job);
+            }
+            Op::Paste
+                if self
+                    .index(view)
+                    .is_some_and(|i| self.views[i].login.is_some()) =>
+            {
+                let i = self.index(view).unwrap();
+                let v = &mut self.views[i];
+                let stamp = v.input().ok_or("stale")?;
+                if self.active != view
+                    || job.args["attempt"] != stamp.attempt
+                    || job.args["question"] != stamp.question
+                    || !stamp.allowed
+                {
+                    return Err("stale");
+                }
+                v.action(kernel, Message::Command(view, id, op, job.cancel, job.args))
+                    .await?;
+                return Ok(None);
+            }
             Op::Shells | Op::Set | Op::Settings => {
                 self.jobs.send(job).map_err(|_| "closed")?;
                 if op == Op::Set {
@@ -315,13 +393,17 @@ impl Hub {
                         .and_then(|v| self.index(v))
                         .map(|i| &self.views[i])
                     {
-                        if duplicate.is_some() {
+                        if source.login.is_some() {
+                            if duplicate.is_some() {
+                                return Err("unsupported");
+                            }
+                        } else if duplicate.is_some() {
                             if source.item["id"].as_str().is_none() {
                                 return Err("busy");
                             }
                             job.args["shell"] = source.item["id"].clone();
                         }
-                        if job.args["directory"].is_null() {
+                        if source.login.is_none() && job.args["directory"].is_null() {
                             let field = if duplicate.is_some() {
                                 "directory"
                             } else {
@@ -426,6 +508,20 @@ impl Hub {
                 // An exit racing the close can already have stopped the
                 // kernel. The tab still needs a definitive close result.
                 let _ = v.action(kernel, Message::Focus(false)).await;
+                if v.opening.is_some() && (v.login.is_some() || v.phase == "new") {
+                    if let Some((_, cancel)) = &v.opening {
+                        cancel.store(true, Ordering::Release);
+                    }
+                    v.close(kernel).await;
+                    if v.login.is_none() {
+                        v.removed = true;
+                        self.shared.retired.lock().unwrap().push(v.id);
+                        return Ok(Some(json!({"undo":false})));
+                    }
+                    v.phase = "failed";
+                    v.reason = "connect";
+                    v.stage = "disconnected";
+                }
                 if undo {
                     v.expires = Some(Instant::now() + Duration::from_secs(5))
                 } else {
@@ -656,12 +752,7 @@ impl Hub {
         }
     }
     fn publish(&mut self) {
-        let mut titles = moke_domain::desktop_session::Titles::default();
-        for v in &mut self.views {
-            if v.phase != "new" && v.expires.is_none() {
-                v.publish(&mut titles)
-            }
-        }
+        self.publish_groups();
     }
 }
 

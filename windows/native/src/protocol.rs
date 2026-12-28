@@ -18,6 +18,10 @@ pub enum Op {
     Settings,
     Set,
     Shells,
+    Hosts,
+    SaveHost,
+    DeleteHost,
+    Answer,
     Foreground,
     Undo,
     Rename,
@@ -46,12 +50,25 @@ impl Op {
             "settings" if view == 0 => Self::Settings,
             "set" if view == 0 && v["patch"].is_object() => Self::Set,
             "shells" if view == 0 => Self::Shells,
+            "hosts" if view == 0 => Self::Hosts,
+            "saveHost" if view == 0 => Self::SaveHost,
+            "deleteHost" if view == 0 => Self::DeleteHost,
+            "answer" if view > 0 && v["ask"].is_u64() && v["attempt"].is_u64() => Self::Answer,
             "foreground" => Self::Foreground,
             _ if view == 0 => return None,
             "restart" => Self::Restart,
             "rename" if v["title"].is_string() => Self::Rename,
             "undo" => Self::Undo,
             "selectAll" => Self::SelectAll,
+            "open"
+                if v.get("host").is_some()
+                    && (!v["host"].is_object()
+                        || ["shell", "directory", "clean", "duplicate"]
+                            .iter()
+                            .any(|k| v.get(*k).is_some())) =>
+            {
+                return None;
+            }
             "open" => Self::Open,
             "close" => Self::Close,
             "copy" => Self::Copy,
@@ -82,12 +99,14 @@ impl Wake {
 }
 
 struct Item {
+    destination: Option<super::Destination>,
     state: Option<(u64, &'static str)>,
     bytes: Vec<u8>,
 }
 
 #[derive(Default)]
 struct Ledger {
+    delivered: BTreeMap<u64, super::Destination>,
     high: u64,
     pending: BTreeMap<u64, Arc<AtomicBool>>,
     queue: VecDeque<Item>,
@@ -146,14 +165,25 @@ impl Events {
         };
         s.queue.push_back(Item {
             state: None,
+            destination: None,
             bytes: body.to_string().into_bytes(),
         });
         drop(s);
         self.wake.signal();
     }
     pub fn notify(&self, view: u64, event: &'static str, body: Value) {
-        let key = matches!(event, "session" | "title" | "directory" | "selection")
-            .then_some((view, event));
+        let key = matches!(
+            event,
+            "session" | "title" | "directory" | "selection" | "sections"
+        )
+        .then_some((view, event));
+        let destination =
+            (event == "session" && body["source"] == "saved").then(|| super::Destination {
+                view,
+                attempt: body["attempt"].as_u64().unwrap_or_default(),
+                question: body["question"].as_u64().unwrap_or_default(),
+                allowed: matches!(body["stage"].as_str(), Some("ready" | "asking")),
+            });
         let bytes = match event {
             "exit" | "error" => json!({"event":event,"view":view,"code":body}),
             _ => json!({"event":event,"view":view,"value":body}),
@@ -164,10 +194,26 @@ impl Events {
         if s.stopped {
             return;
         }
+        if event == "ask" {
+            // Keep the last session snapshot preceding this question.
+            for item in s.queue.iter_mut().rev() {
+                if item.state == Some((view, "session")) {
+                    item.state = None;
+                    break;
+                }
+            }
+        }
         if key.is_some() {
             s.queue.retain(|item| item.state != key)
         }
-        s.queue.push_back(Item { state: key, bytes });
+        if event == "exit" {
+            s.delivered.remove(&view);
+        }
+        s.queue.push_back(Item {
+            state: key,
+            bytes,
+            destination,
+        });
         drop(s);
         self.wake.signal();
     }
@@ -188,6 +234,7 @@ impl Events {
         s.stopped = true;
         s.queue.push_back(Item {
             state: None,
+            destination: None,
             bytes: br#"{"event":"stopped"}"#.to_vec(),
         });
         // Do not touch the event after the consumer can observe stopped.
@@ -196,6 +243,23 @@ impl Events {
     pub fn drained(&self) -> bool {
         let s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         s.stopped && s.queue.is_empty()
+    }
+    pub(super) fn forget(&self, view: u64) {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.delivered.remove(&view);
+        for item in &mut state.queue {
+            if item.destination.is_some_and(|d| d.view == view) {
+                item.destination = None
+            }
+        }
+    }
+    pub(super) fn destination(&self, view: u64) -> Option<super::Destination> {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .delivered
+            .get(&view)
+            .copied()
     }
     pub fn poll(&self, buffer: &mut [u8], bytes: &mut usize) -> i32 {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -211,7 +275,9 @@ impl Events {
             crate::timing::mark("session.ui");
         }
         buffer[..*bytes].copy_from_slice(&item.bytes);
-        s.queue.pop_front();
+        if let Some(d) = s.queue.pop_front().and_then(|i| i.destination) {
+            s.delivered.insert(d.view, d);
+        }
         OK
     }
 }

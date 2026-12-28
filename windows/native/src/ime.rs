@@ -22,6 +22,7 @@ use windows::{
 struct State {
     window: HWND,
     tx: Sender,
+    destination: Option<super::Destination>,
     sink: RefCell<Option<ITextStoreACPSink>>,
     text: RefCell<Vec<u16>>,
     selection: Cell<(i32, i32)>,
@@ -37,10 +38,11 @@ struct State {
 }
 
 impl State {
-    fn new(window: *mut c_void, tx: Sender) -> Rc<Self> {
+    fn new(window: *mut c_void, tx: Sender, destination: Option<super::Destination>) -> Rc<Self> {
         Rc::new(State {
             window: HWND(window),
             tx,
+            destination,
             sink: Default::default(),
             text: Default::default(),
             selection: Default::default(),
@@ -72,12 +74,20 @@ impl State {
         }
         Ok((a as usize, b as usize))
     }
+    fn send(&self, msg: Message) {
+        let msg = if let Some(dest) = self.destination {
+            dest.bind(msg)
+        } else {
+            msg
+        };
+        let _ = self.tx.send(msg);
+    }
     fn update(&self) {
         if !self.active.get() {
             return;
         }
         let text = String::from_utf16_lossy(&self.text.borrow());
-        let _ = self.tx.send(Message::Compose(text));
+        self.send(Message::Compose(text));
     }
     fn grant(&self, sink: &ITextStoreACPSink, mode: u32) -> Result<()> {
         self.lock.set(mode);
@@ -121,7 +131,7 @@ impl State {
             return;
         }
         self.selection.set((0, 0));
-        let _ = self.tx.send(Message::Text(String::from_utf16_lossy(&text)));
+        self.send(Message::Text(String::from_utf16_lossy(&text)));
         if let Some(sink) = self.sink() {
             let change = TS_TEXTCHANGE {
                 acpStart: 0,
@@ -158,8 +168,12 @@ struct Binding {
     previous: Option<ITfDocumentMgr>,
 }
 impl Context {
-    pub fn new(window: *mut c_void, tx: Sender) -> Result<Self> {
-        let state = State::new(window, tx);
+    pub fn new(
+        window: *mut c_void,
+        tx: Sender,
+        destination: Option<super::Destination>,
+    ) -> Result<Self> {
+        let state = State::new(window, tx, destination);
         unsafe {
             let manager: ITfThreadMgr =
                 CoCreateInstance(&CLSID_TF_ThreadMgr, None, CLSCTX_INPROC_SERVER)?;
@@ -229,7 +243,7 @@ impl Context {
         if !self.state.active.replace(false) {
             return;
         }
-        let _ = self.state.tx.send(Message::Compose(String::new()));
+        self.state.send(Message::Compose(String::new()));
         self.state.retiring.replace(self.binding.take());
         self.state.flush();
     }
@@ -283,7 +297,7 @@ impl ITfContextOwnerCompositionSink_Impl for Store_Impl {
     fn OnEndComposition(&self, _: Ref<ITfCompositionView>) -> Result<()> {
         self.0.depth.set(self.0.depth.get().saturating_sub(1));
         if self.0.depth.get() == 0 && self.0.active.get() {
-            let _ = self.0.tx.send(Message::Compose(String::new()));
+            self.0.send(Message::Compose(String::new()));
             self.0.flush();
         }
         Ok(())
@@ -617,7 +631,7 @@ mod tests {
     #[test]
     fn nested_requests_wait_for_the_whole_notification() -> Result<()> {
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        let state = State::new(std::ptr::null_mut(), tx);
+        let state = State::new(std::ptr::null_mut(), tx, None);
         let store: ITextStoreACP = Store(state.clone()).into();
         let trace = Rc::new(RefCell::new(String::new()));
         state

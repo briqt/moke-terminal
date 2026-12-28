@@ -98,7 +98,7 @@ impl View {
             .unwrap_or(&self.directory)
     }
     pub(super) fn changed_io(&mut self) {
-        if self.item["kind"] != "wsl" && self.status.due.is_none() {
+        if self.login.is_none() && self.item["kind"] != "wsl" && self.status.due.is_none() {
             self.status.due = Some(Instant::now() + std::time::Duration::from_millis(180));
         }
     }
@@ -257,6 +257,7 @@ impl View {
         let row = desktop_session::decorate(Activity {
             report: report.map(signal),
             ended,
+            disconnected: ended && self.login.is_some(),
             seen: self.on_show,
             foreground,
             alternate: s.alternate,
@@ -275,6 +276,21 @@ impl View {
         };
         let seconds = s.since.map(|t| t.elapsed().as_secs()).unwrap_or_default();
         let mut value = json!({"title":title,"userTitle":self.custom,"shell":self.item["id"].as_str().unwrap_or(""),"name":name,"icon":self.item["icon"].as_str().unwrap_or(""),"clean":self.item["clean"]==true,"phase":self.phase,"reason":self.reason,"detailCode":self.detail_code,"mark":row.mark,"bold":row.bold,"detail":row.detail,"directory":directory,"program":program,"message":message,"percent":s.percent,"exitCode":null});
+        if let Some(login) = &self.login {
+            let e = &login.host.target.host.endpoint;
+            value["source"] = "saved".into();
+            value["host"] = login.host.target.host.id.clone().into();
+            value["attempt"] = login.attempt.into();
+            value["address"] = e.address.clone().into();
+            value["port"] = e.port.into();
+            value["user"] = e.username.clone().into();
+            value["stage"] = self.stage.into();
+            value["question"] = self.shell.as_ref().map_or(0, |s| s.question).into();
+            if let Some((old, new)) = login.change() {
+                value["oldFingerprint"] = old.into();
+                value["newFingerprint"] = new.into();
+            }
+        }
         if value != self.last {
             // The UI advances elapsed time locally. A clock tick alone
             // must not rebuild the header or invalidate sidebar layout.

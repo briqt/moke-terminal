@@ -83,6 +83,8 @@ impl Mark {
 // A retry is speculative until Ready. Keep the old terminal state but
 // always use the current surface, size, focus and undo deadline.
 struct Previous {
+    login: Option<Arc<moke_desktop::remote::Login>>,
+    stage: &'static str,
     frame: Option<Arc<Frame>>,
     phase: &'static str,
     reason: &'static str,
@@ -107,6 +109,8 @@ struct View {
     period: std::time::Duration,
     dirty: bool,
     shell: Option<Shell>,
+    login: Option<Arc<moke_desktop::remote::Login>>,
+    stage: &'static str,
     updates: Option<std::pin::Pin<Box<dyn Future<Output = Result<Snapshot>>>>>,
     expires: Option<tokio::time::Instant>,
     phase: &'static str,
@@ -159,6 +163,8 @@ impl View {
             period: graphics::refresh_period(),
             dirty: false,
             shell: None,
+            login: None,
+            stage: "",
             updates: None,
             expires: None,
             phase: "new",
@@ -201,6 +207,8 @@ impl View {
     }
     fn save_previous(&mut self) {
         self.previous = Some(Box::new(Previous {
+            login: self.login.clone(),
+            stage: self.stage,
             frame: self.frame.clone(),
             phase: self.phase,
             reason: self.reason,
@@ -218,6 +226,8 @@ impl View {
         let Some(old) = self.previous.take() else {
             return false;
         };
+        self.login = old.login;
+        self.stage = old.stage;
         self.frame = old.frame;
         self.phase = old.phase;
         self.reason = old.reason;
@@ -233,6 +243,14 @@ impl View {
         self.last = Value::Null;
         self.paint();
         true
+    }
+    fn input(&self) -> Option<Destination> {
+        self.login.as_ref().map(|login| Destination {
+            view: self.id,
+            attempt: login.attempt,
+            question: self.shell.as_ref().map_or(0, |s| s.question),
+            allowed: self.expires.is_none() && matches!(self.stage, "ready" | "asking"),
+        })
     }
     fn cancelled(&self) -> bool {
         self.opening
@@ -269,11 +287,32 @@ impl View {
         timing::mark("snapshot");
         let _ = self.sync_visibility().await;
         self.observe(&snapshot);
+        if self.login.is_some() {
+            use moke_kernel::rules::Stage::*;
+            let stage = match snapshot.stage {
+                Connecting | Unmeasured => "connecting",
+                Trust => "trust",
+                Authenticating => "login",
+                Asking => "asking",
+                Opening => "opening",
+                Ready => "ready",
+                _ => "disconnected",
+            };
+            if stage != self.stage || self.shell.as_ref().unwrap().question != snapshot.question {
+                self.early.clear();
+                self.preedit.clear();
+                self.consumed.clear();
+                self.finish_transfer(Err("cancelled")).await;
+                self.stage = stage;
+                self.status.changed = true;
+            }
+        }
         let shell = self.shell.as_mut().unwrap();
+        shell.question = snapshot.question;
         shell.through = snapshot.through;
         shell.encoding_revision = snapshot.update.encoding_revision;
         shell.history_generation = snapshot.update.history_generation;
-        if session::ready(&snapshot) && shell.control.is_none() {
+        if self.login.is_none() && session::ready(&snapshot) && shell.control.is_none() {
             shell.control = shell
                 .session
                 .extension()
@@ -302,6 +341,13 @@ impl View {
             self.phase = "ready";
             self.status.changed = true;
             self.changed_io();
+            if let Some(login) = &self.login {
+                let catalog = kernel.catalog.clone();
+                let card = login.host.card.clone();
+                tokio::spawn(async move {
+                    let _ = catalog.touch(&card).await;
+                });
+            }
             self.finish_open(Ok(()));
             for msg in std::mem::take(&mut self.early) {
                 if let Err(code) = self.action(kernel, msg).await {
@@ -323,6 +369,22 @@ impl View {
         }
         if snapshot.stage.terminal() {
             self.status.changed = true;
+            if let Some(login) = &self.login {
+                if let Some(old) = self.previous.as_ref() {
+                    self.frame = old.frame.clone();
+                    self.paint();
+                }
+                let failed = self.opening.is_some();
+                self.phase = if failed { "failed" } else { "ended" };
+                self.reason = if failed {
+                    login.failure(snapshot.failure.as_ref())
+                } else {
+                    ""
+                };
+                self.finish_open(Err(self.reason));
+                self.close(kernel).await;
+                return;
+            }
             let crash = matches!(
                 snapshot.exit,
                 Some(0xc0000005 | 0xc000001d | 0xc0000094 | 0xc00000fd | 0xc0000409)
@@ -364,7 +426,9 @@ impl View {
         // must remain responsive even while waiting for clipboard data.
         let interrupt = matches!(&msg, Message::Key(k)
             if !k.up() && k.ctrl() && !k.alt() && !k.shift() && k.letter == Some('C'));
-        if (self.opening.is_some() || self.shift_enter.is_some() || self.pasting() && !interrupt)
+        if (self.opening.is_some() && self.login.is_none()
+            || self.shift_enter.is_some()
+            || self.pasting() && !interrupt)
             && matches!(msg, Message::Key(_) | Message::Text(_))
         {
             if self.early.len() >= 256 {
@@ -508,7 +572,11 @@ impl View {
                 self.sync_visibility().await?;
                 self.paint();
             }
-            Message::Shutdown | Message::Cancel | Message::Text(_) => {}
+            Message::Answer { .. }
+            | Message::Bound(..)
+            | Message::Shutdown
+            | Message::Cancel
+            | Message::Text(_) => {}
         }
         Ok(())
     }
@@ -536,6 +604,10 @@ impl View {
         }
     }
     async fn refresh(&mut self) -> Result<()> {
+        if self.login.is_some() && self.previous.is_some() && self.stage != "asking" {
+            self.paint();
+            return Ok(());
+        }
         let Some(shell) = &mut self.shell else {
             return Ok(());
         };
@@ -630,7 +702,14 @@ impl View {
             self.consumed.clear();
             self.select(false);
         }
-        if !k.up() && k.vk == 13 && k.shift() && !k.ctrl() && !k.alt() && self.shell.is_some() {
+        if self.login.is_none()
+            && !k.up()
+            && k.vk == 13
+            && k.shift()
+            && !k.ctrl()
+            && !k.alt()
+            && self.shell.is_some()
+        {
             self.shift_enter = Some(k);
             self.status.invalidate();
             self.start_probe();

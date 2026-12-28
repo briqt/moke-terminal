@@ -181,7 +181,7 @@ pub fn start() -> (Jobs, mpsc::UnboundedReceiver<Reply>) {
         .expect("preferences");
     (jobs, answers)
 }
-fn test_home() -> Option<PathBuf> {
+pub(crate) fn test_home() -> Option<PathBuf> {
     #[cfg(debug_assertions)]
     {
         std::env::var_os("MOKE_TEST_HOME").map(PathBuf::from)

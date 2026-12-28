@@ -21,6 +21,7 @@ pub type Result<T> = std::result::Result<T, &'static str>;
 
 pub struct Shell {
     pub session: Session,
+    pub question: u64,
     pub diagnostic: Arc<std::sync::OnceLock<i32>>,
 
     pub directory_token: Option<String>,
@@ -112,8 +113,65 @@ impl Shell {
         let directory_token = launch.directory_token.take();
         let diagnostic = Arc::new(std::sync::OnceLock::new());
         let (membership, connector) = launch.link_diagnosed(diagnostic.clone());
+        Self::start(
+            kernel,
+            op,
+            seed(view, size),
+            membership,
+            connector,
+            diagnostic,
+            directory_token,
+        )
+        .await
+    }
+    pub async fn connect(
+        kernel: &Kernel,
+        login: Arc<moke_desktop::remote::Login>,
+        size: Size,
+    ) -> Result<Self> {
+        let op = OperationId {
+            instance: kernel.port.instance(),
+            serial: login.attempt,
+        };
+        let mut spec = seed(op.serial, size);
+        spec.target = login.host.target.clone();
+        let (membership, connector) = moke_kernel::session::SshOptions {
+            startup: None,
+            observer: None,
+            observe_default: false,
+            suppress_login: false,
+            server: None,
+        }
+        .link(kernel.ssh.clone());
+        kernel.register(login);
+        let result = Self::start(
+            kernel,
+            op,
+            spec,
+            membership,
+            connector,
+            Default::default(),
+            None,
+        )
+        .await;
+        if result.is_err() {
+            kernel.unregister(op.serial)
+        }
+        result
+    }
+    async fn start(
+        kernel: &Kernel,
+        op: OperationId,
+        spec: Seed,
+        membership: moke_kernel::session::Membership,
+        connector: moke_kernel::session::Connector,
+        diagnostic: Arc<std::sync::OnceLock<i32>>,
+        directory_token: Option<String>,
+    ) -> Result<Self> {
+        let port = &kernel.port;
+        let size = spec.size;
         if port
-            .open_session(op, seed(view, size), membership, connector)
+            .open_session(op, spec, membership, connector)
             .await
             .map_err(|_| "closed")?
             != Admission::Accepted
@@ -127,6 +185,7 @@ impl Shell {
             .ok_or("start")?;
         Ok(Self {
             session,
+            question: 0,
             diagnostic,
             published: 0,
 
@@ -141,6 +200,7 @@ impl Shell {
         })
     }
     pub async fn close(self, kernel: &Kernel) {
+        kernel.unregister(self.op.serial);
         self.session.stop();
         let port = &kernel.port;
         let _ = tokio::time::timeout(Duration::from_secs(3), async {
@@ -186,6 +246,7 @@ impl Shell {
             .map_err(|_| "context")
     }
     pub async fn write(&self, input: Input, follow: bool) -> Result<()> {
+        let question = self.question;
         self.session
             .turn(move |d| {
                 if matches!(&input, Input::Encode(VtInput::Mouse { .. }, _))
@@ -200,7 +261,7 @@ impl Shell {
                 if follow {
                     let _ = d.terminal().read_from(None);
                 }
-                match d.input(input, Source::User) {
+                match d.typed(question, input, Source::User) {
                     InputResult::Accepted => Ok(()),
                     InputResult::Busy => Err("busy"),
                     InputResult::TooLarge => Err("too_large"),
@@ -293,6 +354,7 @@ pub fn ready(snapshot: &Snapshot) -> bool {
 
 use std::sync::atomic::{AtomicBool, Ordering};
 pub struct PasteTarget {
+    question: u64,
     session: Session,
     revision: i64,
     context: Context,
@@ -316,6 +378,7 @@ impl Shell {
     }
     pub fn paste_target(&self) -> PasteTarget {
         PasteTarget {
+            question: self.question,
             session: self.session.clone(),
             revision: self.encoding_revision,
             context: Context {
@@ -334,6 +397,21 @@ impl PasteTarget {
         bracket: Arc<AtomicBool>,
     ) -> Result<()> {
         use moke_vt::engine::VtExtraKey;
+        if self.question != 0 {
+            return self
+                .session
+                .turn(move |d| {
+                    if cancel.load(Ordering::Acquire) {
+                        return Err("cancelled");
+                    }
+                    match d.typed(self.question, Input::Bytes(text.into_bytes()), Source::User) {
+                        InputResult::Accepted => Ok(()),
+                        _ => Err("stale"),
+                    }
+                })
+                .await
+                .map_err(|_| "closed")?;
+        }
         let expected = self.context;
         let revision = self.revision;
         // Encode once so CRLF, ESC filtering and bracketed-paste boundaries
