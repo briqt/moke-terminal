@@ -51,6 +51,7 @@ struct Hooks {
     records: KnownHosts,
     jump: KnownHosts,
     files: Vec<PathBuf>,
+    defaults: bool,
     agent: Agent,
     answer: Option<&'static str>,
     changed: bool,
@@ -67,6 +68,7 @@ impl Hooks {
             records: KnownHosts::default(),
             jump: KnownHosts::default(),
             files: vec![],
+            defaults: false,
             agent: Agent::Disabled,
             answer: Some("pw-test"),
             changed: false,
@@ -110,7 +112,8 @@ impl AsyncHooks for Hooks {
                 Hop::Jump => self.jump.clone(),
             },
             identities: Some(Identities {
-                files: Some(self.files.clone()),
+                files: (!self.defaults).then(|| self.files.clone()),
+                defaults: self.files.clone(),
                 agent: self.agent.clone(),
                 ..Default::default()
             }),
@@ -187,9 +190,16 @@ impl AsyncHooks for Hooks {
 }
 
 #[derive(Clone, Default)]
-struct Server(Arc<AtomicUsize>);
+struct Server(Arc<AtomicUsize>, bool);
 impl server::Handler for Server {
     type Error = russh::Error;
+    async fn auth_password(&mut self, _: &str, value: &str) -> Result<server::Auth, Self::Error> {
+        if self.1 && value == "pw-test" {
+            Ok(server::Auth::Accept)
+        } else {
+            Ok(server::Auth::reject())
+        }
+    }
     async fn auth_publickey(
         &mut self,
         _: &str,
@@ -381,6 +391,46 @@ fn configured_files_use_only_the_handles_approved_for_the_attempt() {
             if denied.is_some() {
                 assert!(!hooks.events.lock().unwrap().steps.contains(&"ask"));
             }
+        }
+    })
+}
+
+#[test]
+#[cfg(unix)]
+fn a_shared_default_is_not_read_and_does_not_block_the_next_method() {
+    use std::{fs::File, io::Seek, os::unix::fs::PermissionsExt};
+    run(async {
+        let dir = TestDir::new();
+        let bad = dir.write("first", ENCRYPTED);
+        std::fs::set_permissions(&bad, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let good = dir.write(
+            "second",
+            include_str!("../../tests/fixtures/keys/corpus/ossh-ed25519-plain"),
+        );
+        for next_key in [true, false] {
+            let mut hooks = Hooks::new();
+            hooks.defaults = true;
+            hooks.files.push(bad.clone());
+            if next_key {
+                hooks.files.push(good.clone());
+            }
+            let mut original = File::open(&bad).unwrap();
+            let approved = original.try_clone().unwrap();
+            hooks.open_file = Some(Arc::new(move |path| {
+                match path.file_name().unwrap().to_str().unwrap() {
+                    "first" => approved.try_clone(),
+                    "second" | "first-cert.pub" | "second-cert.pub" => File::open(path),
+                    _ => panic!("must not use the shared key's companion"),
+                }
+            }));
+            let hooks = Arc::new(hooks);
+            let server = Server(Default::default(), true);
+            let result = login(&hooks.connect(), Hop::Target, server.clone(), None).await;
+            assert_eq!(original.stream_position().unwrap(), 0);
+            assert!(result.is_ok());
+            assert_eq!(server.0.load(Ordering::Relaxed), usize::from(next_key));
+            let events = hooks.events.lock().unwrap();
+            assert_eq!(events.steps.contains(&"ask"), !next_key);
         }
     })
 }

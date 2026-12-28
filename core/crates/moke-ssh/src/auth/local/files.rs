@@ -34,11 +34,12 @@ fn classify(error: io::Error) -> Problem {
     }
 }
 
+/// None skips an approved but shared private key without reading any bytes.
 fn read(
     path: &Path,
     private: bool,
     open: Option<&OpenFile>,
-) -> Result<Zeroizing<Vec<u8>>, Problem> {
+) -> Result<Option<Zeroizing<Vec<u8>>>, Problem> {
     let mut file = if let Some(open) = open {
         open(path)
     } else {
@@ -55,18 +56,30 @@ fn read(
     #[cfg(unix)]
     if private {
         use std::os::unix::fs::PermissionsExt;
-        if meta.permissions().mode() & 0o077 != 0 {
+        let mode = meta.permissions().mode();
+        if open.is_some() && mode & 0o044 != 0 && mode & 0o022 == 0 {
+            return Ok(None);
+        }
+        if mode & 0o077 != 0 {
             return Err(Problem::Permission);
         }
     }
     #[cfg(windows)]
-    if private && !windows::private(&file) {
-        return Err(Problem::Permission);
+    if private && !windows::private(&file).map_err(|_| Problem::Permission)? {
+        return if open.is_some() {
+            Ok(None)
+        } else {
+            Err(Problem::Permission)
+        };
     }
     // Allocate once so that growth cannot leave copies of key bytes behind.
     let mut bytes = Zeroizing::new(vec![0; meta.len() as usize]);
     file.read_exact(&mut bytes).map_err(classify)?;
-    Ok(bytes)
+    Ok(Some(bytes))
+}
+
+fn read_public(path: &Path, open: Option<&OpenFile>) -> Result<Zeroizing<Vec<u8>>, Problem> {
+    read(path, false, open)?.ok_or(Problem::Permission)
 }
 
 fn text(bytes: &[u8]) -> Result<&str, Problem> {
@@ -76,11 +89,11 @@ fn text(bytes: &[u8]) -> Result<&str, Problem> {
 }
 
 fn public(path: &Path, open: Option<&OpenFile>) -> Result<PublicKey, Problem> {
-    PublicKey::from_openssh(text(&read(path, false, open)?)?).map_err(|_| Problem::Invalid)
+    PublicKey::from_openssh(text(&read_public(path, open)?)?).map_err(|_| Problem::Invalid)
 }
 
 pub(super) fn certificate(path: &Path, open: Option<&OpenFile>) -> Result<Certificate, Problem> {
-    let cert = Certificate::from_openssh(text(&read(path, false, open)?)?)
+    let cert = Certificate::from_openssh(text(&read_public(path, open)?)?)
         .map_err(|_| Problem::Invalid)?;
     if cert.cert_type() != CertType::User {
         return Err(Problem::Invalid);
@@ -119,22 +132,23 @@ fn companion_key(path: &Path, open: Option<&OpenFile>) -> Result<Option<PublicKe
     }
 }
 
-pub(super) fn load(path: &Path, open: Option<&OpenFile>) -> Result<FileKey, Problem> {
+pub(super) fn load(path: &Path, open: Option<&OpenFile>) -> Result<Option<FileKey>, Problem> {
     if path.extension().is_some_and(|ext| ext == "pub") {
-        return Ok(FileKey {
+        return Ok(Some(FileKey {
             public: Some(public(path, open)?),
             material: Material::Public(Problem::NoAgentKey),
-        });
+        }));
     }
     let bytes = match read(path, true, open) {
-        Ok(bytes) => bytes,
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => return Ok(None),
         Err(e) if open.is_some() && e != Problem::Missing => return Err(e),
         Err(e) => {
             if let Some(key) = companion_key(path, open)? {
-                return Ok(FileKey {
+                return Ok(Some(FileKey {
                     public: Some(key),
                     material: Material::Public(e),
-                });
+                }));
             }
             return Err(e);
         }
@@ -167,4 +181,5 @@ pub(super) fn load(path: &Path, open: Option<&OpenFile>) -> Result<FileKey, Prob
         }
         Err(e) => Err(e),
     }
+    .map(Some)
 }

@@ -216,7 +216,14 @@ impl Authentication {
                         .read(move || files::load(&path, open.as_deref()))
                         .await?;
                     let file = match loaded {
-                        Ok(file) => file,
+                        Ok(Some(file)) => file,
+                        Ok(None) => {
+                            report(LocalEvent::File {
+                                index: n,
+                                problem: Problem::Permission,
+                            });
+                            continue;
+                        }
                         Err(problem) => {
                             if problem != Problem::Missing || ids.files.is_some() {
                                 report(LocalEvent::File { index: n, problem });
@@ -427,7 +434,14 @@ mod tests {
             include_str!("../../tests/fixtures/keys/corpus/ossh-ed25519-plain"),
         );
         std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(matches!(files::load(&key, None), Err(Problem::Permission)));
         let open = move |_: &std::path::Path| std::fs::File::open(&key);
+        assert!(matches!(
+            files::load(&dir.0.join("logical"), Some(&open)),
+            Ok(None)
+        ));
+        std::fs::set_permissions(dir.0.join("key"), std::fs::Permissions::from_mode(0o666))
+            .unwrap();
         assert!(matches!(
             files::load(&dir.0.join("logical"), Some(&open)),
             Err(Problem::Permission)
