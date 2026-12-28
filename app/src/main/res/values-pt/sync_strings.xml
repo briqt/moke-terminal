@@ -4,8 +4,7 @@
     <string name="menu_sync_off">Faça backup e restaure hosts, chaves e mais</string>
     <string name="menu_sync_last_backup">%1$s · Último backup %2$s</string>
     <string name="sync_last_backup">Último backup %1$s</string>
-    <string name="sync_empty_title">Faça backup e restaure sua configuração</string>
-    <string name="sync_empty_hint">Hosts, chaves, redes, impressões digitais e preferências são criptografados e salvos no WebDAV. Você escolhe o que restaurar.</string>
+    <string name="sync_empty_hint">Faça backup e restaure hosts, chaves, redes, impressões digitais e preferências.</string>
     <string name="sync_config_unreadable">Não foi possível ler os ajustes de backup</string>
     <string name="sync_config_damaged_hint">Os ajustes do WebDAV estavam corrompidos e o arquivo original foi mantido. Conecte novamente com a mesma senha de backup. Os backups no WebDAV não são afetados.</string>
     <string name="sync_config_unreadable_hint">Não é possível ler os ajustes do WebDAV agora. Tente novamente. Se continuar falhando, conecte novamente com a mesma senha de backup. Os backups no WebDAV não são afetados.</string>
@@ -14,7 +13,7 @@
     <string name="sync_upload">Enviar configuração deste dispositivo</string>
     <string name="sync_uploading">Criptografando e enviando…</string>
     <string name="sync_uploaded">Enviado: %1$s</string>
-    <string name="sync_backups">Backups</string>
+    <string name="sync_backups">Backups no WebDAV</string>
     <string name="sync_loading">Carregando…</string>
     <string name="sync_no_backups">Nenhum backup. Toque em “Enviar configuração deste dispositivo” para criar um.</string>
     <string name="webdav_url">URL do servidor</string>
@@ -56,8 +55,8 @@
     <string name="sync_err_unconfirmed">Não foi possível confirmar se os ajustes foram salvos. Salve novamente.</string>
     <string name="sync_unconfirmed_leave">Não foi possível confirmar o último salvamento. Sair não desfaz ajustes já gravados. Se você alterou a senha do backup, fique e salve novamente. Ela não é exibida ao reabrir esta página.</string>
     <string name="sync_backup_loading">Baixando e descriptografando…</string>
-    <string name="sync_backup_password_title">Este backup usa outra senha</string>
-    <string name="sync_backup_password_hint">Digite a senha usada para criar este backup.</string>
+    <string name="sync_backup_password_title">Digite a senha do backup</string>
+    <string name="sync_backup_password_hint">Se esquecer a senha, exporte novamente no dispositivo de origem.</string>
     <string name="sync_backup_password_wrong">Senha incorreta ou arquivo corrompido.</string>
     <string name="sync_backup_unlock">Desbloquear</string>
     <string name="sync_backup_newer">Este backup foi criado por uma versão mais recente. Atualize o app primeiro.</string>
@@ -82,7 +81,7 @@
     <string name="sync_mode_merge">Mesclar</string>
     <string name="sync_mode_replace">Substituir</string>
     <string name="sync_mode_merge_hint">Adiciona ou atualiza o que está no backup e mantém itens que existem apenas neste dispositivo. Preferências são exceção: são restauradas como no backup.</string>
-    <string name="sync_mode_replace_hint">Deixa os itens selecionados iguais ao backup. Itens que existem apenas neste dispositivo são removidos.</string>
+    <string name="sync_mode_replace_hint">Substitui as categorias selecionadas e remove itens exclusivos deste dispositivo. Confira as preferências na prévia.</string>
     <string name="sync_auto_keys">“Chaves SSH” também foi selecionado, pois alguns hosts usam chaves deste backup.</string>
     <string name="sync_auto_networks">“Redes” também foi selecionado, pois alguns hosts usam redes deste backup.</string>
     <string name="sync_preview">Alterações</string>
@@ -145,4 +144,23 @@
     <string name="sync_result_login">Redes que precisam de login neste dispositivo</string>
     <string name="sync_result_login_hint">Cada dispositivo faz login no Tailscale separadamente.</string>
     <string name="sync_done">Concluído</string>
+
+    <string name="sync_files">Arquivos de backup</string>
+    <string name="sync_file_export">Exportar para arquivo</string>
+    <string name="sync_file_export_hint">Salvar um backup criptografado</string>
+    <string name="sync_file_restore">Restaurar de um arquivo</string>
+    <string name="sync_file_restore_hint">Escolher o que restaurar</string>
+    <string name="sync_file_excluded">Não inclui logins do Tailscale nem fontes baixadas.</string>
+    <string name="sync_file_reuse">Senha atual</string>
+    <string name="sync_file_other">Outra senha</string>
+    <string name="sync_file_reuse_hint">O arquivo será criptografado com a senha de backup do WebDAV.</string>
+    <string name="sync_file_password_hint">Use pelo menos 8 caracteres, de preferência 12 ou mais. Sem a senha não será possível restaurar o backup.</string>
+    <string name="sync_file_encrypt">Criptografar e salvar</string>
+    <string name="sync_file_loading">Lendo e descriptografando…</string>
+    <string name="sync_file_unrecognized">Este arquivo não é um backup do Moke Terminal.</string>
+    <string name="sync_file_read_error">Não foi possível ler o arquivo. Verifique e tente novamente.</string>
+    <string name="sync_file_save_error">Não foi possível salvar o backup. Tente outra pasta.</string>
+    <string name="sync_file_saved">Backup salvo</string>
+    <string name="sync_file_share_error">Não foi possível compartilhar o backup.</string>
+    <string name="sync_file_prefs">As preferências ausentes do backup não serão alteradas.</string>
 </resources>

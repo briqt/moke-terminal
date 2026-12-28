@@ -1,6 +1,14 @@
 package com.briqt.moke.ui
 
+import android.app.Activity
 import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.runtime.CompositionLocalProvider
+import com.briqt.moke.sync.EncryptedBackup
+import com.briqt.moke.sync.SyncOutcome
 import android.os.Looper
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.initializer
@@ -14,6 +22,7 @@ import com.briqt.moke.data.summary
 import com.briqt.moke.localized
 import com.briqt.moke.terminal.TermSession
 import com.briqt.moke.terminal.TerminalAlerts
+import java.io.ByteArrayOutputStream
 import java.time.Duration
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -30,6 +39,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowActivity
 import org.robolectric.shadows.ShadowChoreographer
 
 /** Which session the user is taken to look at once the application is in front again. */
@@ -121,5 +131,71 @@ class ComingBackTest {
         see(app.localized(R.string.empty_sessions_title))
         assertEquals(HomeTab.Sessions, vm.navigator.workspace.tab)
         assertNull(TerminalAlerts.visibleSessionId)
+    }
+
+    @Test(timeout = 90_000)
+    fun aBackupPickerOutlivesTheActivityButNotThePage(): Unit = runBlocking {
+        ShadowChoreographer.setPaused(true)
+        ShadowChoreographer.setFrameDelay(Duration.ofMillis(16))
+        val vm = MokeViewModel(app)
+        val nav = vm.navigator
+        nav.go(Screen.Sync)
+        var activity = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        val bytes = byteArrayOf(11, 12, 13)
+        fun show(): ShownApplication {
+            activity.get().setContent {
+                CompositionLocalProvider(LocalNavigator provides nav) {
+                    if (nav.screen == Screen.Sync) FileBackups(true, true, true, vm.pendingBackupPick,
+                        onExport = { SyncOutcome.Ok(EncryptedBackup("backup.mokesync", bytes)) }, onOpen = {})
+                }
+            }
+            return ShownApplication(activity.get(), vm)
+        }
+        suspend fun ShownApplication.pick(): Int {
+            tap(app.localized(R.string.sync_file_export))
+            tap(app.localized(R.string.sync_file_encrypt))
+            var request: ShadowActivity.IntentForResult? = null
+            until("the system picker") {
+                request = request ?: shadowOf(activity.get()).nextStartedActivityForResult
+                request != null
+            }
+            assertEquals(Intent.ACTION_CREATE_DOCUMENT, request!!.intent.action)
+            return request.requestCode
+        }
+        try {
+            val code = show().pick()
+            val state = Bundle()
+            activity.pause().saveInstanceState(state).stop().destroy()
+            activity = Robolectric.buildActivity(ComponentActivity::class.java).setup(state)
+            val rebuilt = activity.get()
+            val next = show()
+            next.see(app.localized(R.string.sync_file_restore))
+            assertNull(shadowOf(rebuilt).nextStartedActivityForResult)
+            val uri = Uri.parse("content://test/backup")
+            val out = ByteArrayOutputStream()
+            shadowOf(app.contentResolver).registerOutputStreamSupplier(uri) { out }
+            assertTrue(rebuilt.activityResultRegistry.dispatchResult(code, Activity.RESULT_OK, Intent().setData(uri)))
+            next.until("save result") {
+                next.shows(app.localized(R.string.sync_file_saved)) || next.shows(app.localized(R.string.sync_file_save_error))
+            }
+            org.junit.Assert.assertArrayEquals(bytes, out.toByteArray())
+            assertNull(vm.pendingBackupPick.value)
+
+            val abandoned = next.pick()
+            nav.go(Screen.Home)
+            next.until("picker release") { vm.pendingBackupPick.value == null }
+            nav.go(Screen.Sync)
+            val later = next.pick()
+            val current = checkNotNull(vm.pendingBackupPick.value)
+            assertTrue(abandoned != later)
+            rebuilt.activityResultRegistry.dispatchResult(abandoned, Activity.RESULT_OK, Intent().setData(uri))
+            assertTrue(current === vm.pendingBackupPick.value)
+            assertTrue(rebuilt.activityResultRegistry.dispatchResult(later, Activity.RESULT_CANCELED, null))
+            next.until("picker cancellation") { vm.pendingBackupPick.value == null }
+            org.junit.Assert.assertArrayEquals(bytes, out.toByteArray())
+        } finally {
+            activity.pause().stop().destroy()
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(32))
+        }
     }
 }

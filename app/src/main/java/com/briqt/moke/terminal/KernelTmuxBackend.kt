@@ -248,7 +248,7 @@ internal class KernelTmuxBackend(
                                 }
                             } else if (effect is TmuxEffect.OpenSession) {
                                 val plan = opening ?: return@withLock false
-                                if (sessions.openings[key.scope()] !== plan || !plan.valid(sessions)) return@withLock false
+                                if (sessions.openings[key.scope()] !== plan || !plan.mayOpen || !plan.valid(sessions)) return@withLock false
                                 val destination = sessions.open(
                                     inPlaceOf = plan.old, staged = true,
                                     networkEpoch = saved.target.epoch,

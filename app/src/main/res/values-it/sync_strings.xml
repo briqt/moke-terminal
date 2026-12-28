@@ -4,8 +4,7 @@
     <string name="menu_sync_off">Esegui backup e ripristino di host, chiavi e altro</string>
     <string name="menu_sync_last_backup">%1$s · Ultimo backup %2$s</string>
     <string name="sync_last_backup">Ultimo backup %1$s</string>
-    <string name="sync_empty_title">Backup e ripristino della configurazione</string>
-    <string name="sync_empty_hint">Host, chiavi, reti, impronte e preferenze vengono cifrati e salvati su WebDAV. Scegli tu cosa ripristinare.</string>
+    <string name="sync_empty_hint">Salva e ripristina host, chiavi, reti, impronte e preferenze.</string>
     <string name="sync_config_unreadable">Impossibile leggere le impostazioni di backup</string>
     <string name="sync_config_damaged_hint">Le impostazioni WebDAV erano danneggiate; il file originale è stato conservato. Connettiti di nuovo con la stessa password di backup. I backup su WebDAV non sono interessati.</string>
     <string name="sync_config_unreadable_hint">Impossibile leggere le impostazioni WebDAV ora. Riprova. Se continua a fallire, connettiti di nuovo con la stessa password di backup. I backup su WebDAV non sono interessati.</string>
@@ -14,7 +13,7 @@
     <string name="sync_upload">Carica configurazione</string>
     <string name="sync_uploading">Cifratura e caricamento…</string>
     <string name="sync_uploaded">Caricato: %1$s</string>
-    <string name="sync_backups">Backup</string>
+    <string name="sync_backups">Backup su WebDAV</string>
     <string name="sync_loading">Caricamento…</string>
     <string name="sync_no_backups">Nessun backup. Tocca «Carica configurazione» per crearne uno.</string>
     <string name="webdav_url">URL server</string>
@@ -56,8 +55,8 @@
     <string name="sync_err_unconfirmed">Impossibile confermare il salvataggio delle impostazioni. Salvale di nuovo.</string>
     <string name="sync_unconfirmed_leave">Impossibile confermare l’ultimo salvataggio. Uscire non annulla le impostazioni già scritte. Se hai cambiato la password di backup, resta e salva di nuovo. Non verrà mostrata alla riapertura.</string>
     <string name="sync_backup_loading">Download e decifratura…</string>
-    <string name="sync_backup_password_title">Questo backup usa un’altra password</string>
-    <string name="sync_backup_password_hint">Inserisci la password usata per creare questo backup.</string>
+    <string name="sync_backup_password_title">Inserisci la password del backup</string>
+    <string name="sync_backup_password_hint">Se non la ricordi, esporta di nuovo dal dispositivo originale.</string>
     <string name="sync_backup_password_wrong">Password errata o file danneggiato.</string>
     <string name="sync_backup_unlock">Sblocca</string>
     <string name="sync_backup_newer">Questo backup proviene da una versione più recente. Aggiorna prima l’app.</string>
@@ -82,7 +81,7 @@
     <string name="sync_mode_merge">Unisci</string>
     <string name="sync_mode_replace">Sostituisci</string>
     <string name="sync_mode_merge_hint">Aggiunge o aggiorna i contenuti del backup e mantiene gli elementi presenti solo su questo dispositivo. Eccezione: le preferenze vengono ripristinate come nel backup.</string>
-    <string name="sync_mode_replace_hint">Rende gli elementi selezionati uguali al backup. Quelli presenti solo su questo dispositivo vengono rimossi.</string>
+    <string name="sync_mode_replace_hint">Sostituisce le categorie selezionate e rimuove le voci presenti solo su questo dispositivo. Verifica le preferenze nell’anteprima.</string>
     <string name="sync_auto_keys">È stato selezionato anche «Chiavi SSH», perché alcuni host usano chiavi di questo backup.</string>
     <string name="sync_auto_networks">È stato selezionato anche «Reti», perché alcuni host usano reti di questo backup.</string>
     <string name="sync_preview">Modifiche</string>
@@ -145,4 +144,23 @@
     <string name="sync_result_login">Reti che richiedono l’accesso su questo dispositivo</string>
     <string name="sync_result_login_hint">Ogni dispositivo accede a Tailscale separatamente.</string>
     <string name="sync_done">Fine</string>
+
+    <string name="sync_files">File di backup</string>
+    <string name="sync_file_export">Esporta su file</string>
+    <string name="sync_file_export_hint">Salva un backup cifrato</string>
+    <string name="sync_file_restore">Ripristina da file</string>
+    <string name="sync_file_restore_hint">Scegli cosa ripristinare</string>
+    <string name="sync_file_excluded">Non include gli accessi a Tailscale né i font scaricati.</string>
+    <string name="sync_file_reuse">Password attuale</string>
+    <string name="sync_file_other">Altra password</string>
+    <string name="sync_file_reuse_hint">Il file verrà cifrato con la password dei backup WebDAV.</string>
+    <string name="sync_file_password_hint">Usa almeno 8 caratteri, meglio 12 o più. Senza password non potrai ripristinare il backup.</string>
+    <string name="sync_file_encrypt">Cifra e salva</string>
+    <string name="sync_file_loading">Lettura e decifratura…</string>
+    <string name="sync_file_unrecognized">Questo file non è un backup di Moke Terminal.</string>
+    <string name="sync_file_read_error">Impossibile leggere il file. Controllalo e riprova.</string>
+    <string name="sync_file_save_error">Impossibile salvare il backup. Prova un’altra cartella.</string>
+    <string name="sync_file_saved">Backup salvato</string>
+    <string name="sync_file_share_error">Impossibile condividere il backup.</string>
+    <string name="sync_file_prefs">Le preferenze non presenti nel backup restano invariate.</string>
 </resources>

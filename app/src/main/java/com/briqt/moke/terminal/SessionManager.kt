@@ -92,6 +92,8 @@ class TermSession internal constructor(
     val network: NetworkSummary?,
     val scopeKey: TmuxScope,
     val tmuxIntent: TmuxIntent,
+    /** A refused connection never joins the hub. Keep only its destination, never a takeover. */
+    internal val refusedTarget: TmuxSessionRef? = null,
     val title: StateFlow<String>,
     private val baseTitleState: MutableStateFlow<String>,
     val customTitle: MutableStateFlow<String?>,
@@ -227,11 +229,10 @@ class TermSession internal constructor(
         val tmux = tmuxState.value
         metadata.update(tmux, alive.value)
         if (!alive.value) return
-        // A manual attachment can return to the original shell. A lost
-        // observation alone says nothing about where that terminal is.
+        // The server can return a client to its shell. Pending attachment and
+        // failed observations are not proof of that transition.
         if (destination.value is Destination.Remote && tmux.currentBinding == null) {
-            if (tmuxIntent != TmuxIntent.None || tmux.presence !is TmuxPresence.Shell ||
-                tmux.snapshot?.verified != true || tmux.targetChanged) return
+            if (tmux.presence !is TmuxPresence.Shell || tmux.snapshot?.verified != true || tmux.targetChanged) return
             destination.value = Destination.Shell
             lastDirectory = null
             lastTitle = null
@@ -388,6 +389,7 @@ class SessionManager internal constructor(
             jumpHost = jumpHost, network = network,
             scopeKey = scopeKey, sshInsteadOfMosh = fallbackToSsh,
             tmuxIntent = actualIntent, title = title.asStateFlow(), baseTitleState = MutableStateFlow(base),
+            refusedTarget = if (refusal != null) (tmuxIntent as? TmuxIntent.Open)?.target else null,
             customTitle = custom, displayTitleState = display, alive = alive.asStateFlow(),
             startedAt = inPlaceOf?.startedAt ?: System.currentTimeMillis(),
             bindTmux = { tmux.bind(it, rememberEpoch) },
@@ -467,10 +469,13 @@ class SessionManager internal constructor(
 
     internal class Handoff(val source: TermSession, val old: TermSession?, val answer: TermSession?) {
         val expected = old?.destination?.value
+        // A live row is only a candidate for reuse. A failed observation must not turn
+        // that request into a new connection in place of a different running terminal.
+        val mayOpen = old == null || old.undecided || !old.alive.value
         var staged: TermSession? = null
-        fun valid(manager: SessionManager) =
+        fun valid(manager: SessionManager, requireOld: Boolean = true) =
             manager.get(source.id) === source && !source.tmuxState.value.targetChanged &&
-            (old == null || manager.get(old.id) === old && old.destination.value == expected && !old.tmuxState.value.targetChanged) &&
+            (!requireOld || old == null || manager.get(old.id) === old && old.destination.value == expected && !old.tmuxState.value.targetChanged) &&
             (answer == null || manager.get(answer.id) === answer && answer.undecided && !answer.tmuxState.value.targetChanged)
     }
 
@@ -492,7 +497,9 @@ class SessionManager internal constructor(
         val landing = landing(rows.map { it.listing(null) }, from.toUInt(), key,
             rows.indexOfFirst { it.id == front }.takeIf { it >= 0 }?.toUInt())
         val old = when (landing) {
-            is Landing.Row -> rows[landing.index.toInt()]
+            // Taking over detaches the other clients on the server. A local terminal
+            // can have gone elsewhere or returned to its own shell in the meantime.
+            is Landing.Row -> rows[landing.index.toInt()].takeUnless { takeOver && it.alive.value }
             is Landing.Undecided -> rows[landing.index.toInt()]
             Landing.New -> null
         }
@@ -501,25 +508,32 @@ class SessionManager internal constructor(
         val plan = Handoff(source, old, answer)
         openings[source.scopeKey] = plan
         try {
-            if (landing is Landing.Row && old != null && old.alive.value && !takeOver) {
-                if (answer != null && answer !== old) close(answer.id)
+            // Before input is accepted the same pending attempt can be shown again.
+            // Once ready, even the first observation may have preceded attachment.
+            if (old != null && old.alive.value && !old.dataReady.value && !old.transport.usable &&
+                !takeOver && target != null && (old.tmuxIntent as? TmuxIntent.Open)?.target?.sameInstance(target.session) == true) {
+                if (answer != null && answer !== old) close(answer)
                 return@async old.id
             }
-            val id = tmux.submitChoice(source, target, name, takeOver)
-            if (id == null || !plan.valid(this@SessionManager)) return@async null
+            val id = tmux.submitChoice(source, target, name, takeOver) ?: return@async null
             val next = plan.staged
             if (next != null && next.connectionId == id) {
+                if (!plan.mayOpen || !plan.valid(this@SessionManager)) return@async null
                 publish(next, old, answer)
                 plan.staged = null
                 next.id
             } else {
                 val found = sessions.value.firstOrNull { it.connectionId == id } ?: return@async null
+                // The first candidate can have moved. Reusing a different one leaves it alone.
+                if (!plan.valid(this@SessionManager, requireOld = found === old)) return@async null
+                val state = found.tmuxState.value
+                val binding = state.currentBinding ?: return@async null
+                if (!found.alive.value || state.targetChanged || state.snapshot?.verified != true ||
+                    target == null || !binding.session.sameInstance(target.session)) return@async null
                 if (found.undecided) {
-                    val binding = found.tmuxState.value.currentBinding ?: return@async null
-                    if (target == null || !binding.session.sameInstance(target.session)) return@async null
                     if (!settle(found, binding.session, plan)) return@async null
                 }
-                if (answer != null && answer !== found) close(answer.id)
+                if (answer != null && answer !== found) close(answer)
                 found.id
             }
         } finally {
@@ -647,6 +661,11 @@ class SessionManager internal constructor(
     fun close(id: String) {
         val session = get(id) ?: return
         dispose(session, notifyBackend = true)
+    }
+
+    /** A delayed user confirmation must not follow a row across a reconnect. */
+    fun close(session: TermSession) {
+        if (get(session.id) === session) dispose(session, notifyBackend = true)
     }
 
     internal fun dispose(session: TermSession, notifyBackend: Boolean = false) {

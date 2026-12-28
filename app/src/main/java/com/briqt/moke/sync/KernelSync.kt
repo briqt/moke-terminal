@@ -5,6 +5,8 @@ import com.briqt.moke.core.uniffi.*
 import com.briqt.moke.data.NetworkEntry
 import com.briqt.moke.data.NetworkKind
 import com.briqt.moke.data.NetworkSummary
+import java.time.OffsetDateTime
+import java.time.ZoneId
 import java.util.concurrent.ConcurrentHashMap
 import com.briqt.moke.data.summary
 import com.briqt.moke.data.kernel.records
@@ -17,11 +19,22 @@ import org.json.JSONObject
 class BackupFile internal constructor(
     internal val root: OperationId, internal val id: ULong,
     val hosts: Int, val keys: Int, val networks: Int, val fingerprints: Int, val settings: Int,
+    val meta: BackupName.Parsed? = null,
 )
+
+private fun JSONObject.meta(): BackupName.Parsed? = runCatching {
+    val meta = getJSONObject("meta")
+    val date = OffsetDateTime.parse(meta.getString("createdAt")).atZoneSameInstant(ZoneId.systemDefault())
+    BackupName.Parsed(date.toLocalDateTime(), meta.getString("device"), meta.getString("platform"), meta.getString("version"))
+}.getOrNull()
+
+class EncryptedBackup(val name: String, val bytes: ByteArray)
 
 sealed interface OpenOutcome {
     class Ready(val file: BackupFile) : OpenOutcome
     class Failed(val error: SyncError) : OpenOutcome
+    data object NotBackup : OpenOutcome
+    data object PasswordRequired : OpenOutcome
     data object WrongPassword : OpenOutcome
     data object NewerFormat : OpenOutcome
     data object Corrupt : OpenOutcome
@@ -54,6 +67,7 @@ class BackupPreview internal constructor(
     val networks = obj.optJSONObject("networks")?.let(::BackupDiff)
     val fingerprints = obj.optJSONObject("fingerprints")?.let(::FingerprintCounts)
     val settings = obj.getBoolean("settings")
+    val keepMissingPrefs = obj.optBoolean("keepMissingPrefs")
     val keysRequired = obj.getBoolean("keysRequired")
     val networksRequired = obj.getBoolean("networksRequired")
     val danglingKeyRefs = obj.getInt("danglingKeys")
@@ -86,6 +100,7 @@ private fun StoreResult.error(): SyncError {
     if (status == StoreStatus.MISSING) return SyncError.NotConfigured
     if (status == StoreStatus.UNREADABLE) return SyncError.LocalUnreadable
     val info = value?.json()
+    if (info?.optString("error") == "TOO_LARGE") return SyncError.TooLarge
     val failure = WebDavFailure.entries.firstOrNull { it.name == info?.optString("error") }
     return if (failure == null) SyncError.Storage else SyncError.WebDav(failure, info?.optInt("status") ?: 0)
 }
@@ -108,12 +123,12 @@ class KernelSync internal constructor(
         command: BackupCommand, root: OperationId? = null,
         /** For a command on one version of a file, when the name may belong to another now. */
         replaced: ((ByteArray?) -> T)? = null,
-        read: (ByteArray?) -> T,
+        read: (StoreResult) -> T,
     ): SyncOutcome<T> = try {
         withContext(Dispatchers.Default) {
             val result = stores.backup(command, root ?: host.storeBinding().second)
             when (result.status) {
-                StoreStatus.SAVED, StoreStatus.UNCHANGED -> SyncOutcome.Ok(read(result.value))
+                StoreStatus.SAVED, StoreStatus.UNCHANGED -> SyncOutcome.Ok(read(result))
                 StoreStatus.CONFLICT if replaced != null -> SyncOutcome.Ok(replaced(result.value))
                 else -> SyncOutcome.Failed(result.error())
             }
@@ -162,17 +177,28 @@ class KernelSync internal constructor(
 
     suspend fun clearSettings() = request(BackupCommand.Clear) {} is SyncOutcome.Ok
 
-    suspend fun list(): SyncOutcome<List<RemoteBackup>> = request(BackupCommand.List) { bytes ->
-        val files = JSONArray(checkNotNull(bytes).decodeToString())
+    suspend fun list(): SyncOutcome<List<RemoteBackup>> = request(BackupCommand.List) { result ->
+        val files = JSONArray(checkNotNull(result.value).decodeToString())
         List(files.length()) { files.getJSONObject(it).backup() }.sortedWith(compareByDescending<RemoteBackup> { it.sortKey }.thenByDescending { it.name })
     }
 
-    suspend fun upload(): SyncOutcome<String> = request(BackupCommand.Upload) { checkNotNull(it).json().getString("name") }
+    suspend fun upload(): SyncOutcome<String> = request(BackupCommand.Upload) { checkNotNull(it.value).json().getString("name") }
+
+    /** A null password asks the kernel to use the saved password, without returning it. */
+    suspend fun export(password: String?): SyncOutcome<EncryptedBackup> {
+        val secret = password?.encodeToByteArray()
+        return try {
+            withContext(Dispatchers.IO) { BackupShares.clear(app) }
+            request(BackupCommand.Export(secret)) { EncryptedBackup(checkNotNull(it.backupName), checkNotNull(it.value)) }
+        } finally {
+            secret?.fill(0)
+        }
+    }
 
     /** Reads what [file] holds now. Without proof that it is the version that was listed, the tag is dropped, and a deletion goes by name. */
     suspend fun download(file: RemoteFile): SyncOutcome<Downloaded> =
         request(BackupCommand.Download(file.name, file.etag),
-            replaced = { Downloaded(file.copy(etag = null), checkNotNull(it)) }) { Downloaded(file, checkNotNull(it)) }
+            replaced = { Downloaded(file.copy(etag = null), checkNotNull(it)) }) { Downloaded(file, checkNotNull(it.value)) }
 
     /**
      * Null once [file] is gone. Otherwise nothing was deleted, and the result is what has its name now: another version,
@@ -192,10 +218,17 @@ class KernelSync internal constructor(
         var admitted: ULong? = null
         try {
             return withContext(Dispatchers.Default) {
-                val result = stores.backup(BackupCommand.Open(blob, password?.encodeToByteArray()), root) { admitted = it }
+                val secret = password?.encodeToByteArray()
+                val result = try {
+                    stores.backup(BackupCommand.Open(blob, secret), root) { admitted = it }
+                } finally {
+                    secret?.fill(0)
+                }
                 val data = result.value?.json()
                 if (result.status != StoreStatus.SAVED || data == null) {
                     return@withContext when (data?.optString("error")) {
+                        "NOT_BACKUP" -> OpenOutcome.NotBackup
+                        "PASSWORD_REQUIRED" -> OpenOutcome.PasswordRequired
                         "WRONG_PASSWORD" -> OpenOutcome.WrongPassword
                         "NEWER_FORMAT" -> OpenOutcome.NewerFormat
                         "CORRUPT" -> OpenOutcome.Corrupt
@@ -205,7 +238,7 @@ class KernelSync internal constructor(
                 val id = data.getLong("file").toULong()
                 check(id == admitted)
                 OpenOutcome.Ready(BackupFile(root, id, data.getInt("hosts"), data.getInt("keys"),
-                    data.getInt("networks"), data.getInt("fingerprints"), data.getInt("settings")))
+                    data.getInt("networks"), data.getInt("fingerprints"), data.getInt("settings"), data.meta()))
             }
         } catch (e: Exception) {
             // Cancellation may win delivery after the kernel has installed the file.
@@ -247,7 +280,7 @@ class KernelSync internal constructor(
             RestoreCategory.NETWORKS in categories, RestoreCategory.KEYS in categories,
             RestoreCategory.FINGERPRINTS in categories, NetworkManager.defaultDeviceName())
         val cmd = BackupCommand.Preview(file.id, options, RestoreCategory.SETTINGS in categories)
-        return request(cmd, file.root) { BackupPreview(file, categories, checkNotNull(it).json()) }
+        return request(cmd, file.root) { BackupPreview(file, categories, checkNotNull(it.value).json()) }
     }
 
     suspend fun apply(plan: BackupPreview): ApplyResult = withContext(Dispatchers.Default) {

@@ -5,12 +5,18 @@ import androidx.test.core.app.ApplicationProvider
 import com.briqt.moke.R
 import com.briqt.moke.localized
 import java.io.IOException
+import java.net.ProxySelector
+import java.net.SocketAddress
+import java.net.URI
 import kotlinx.coroutines.runBlocking
+import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -28,18 +34,27 @@ class UpdateFallbackTest {
         json: String = "",
         web: Response.Builder.() -> Unit = { throw IOException("Unexpected fallback") },
     ): UpdateStatus {
-        val urls = mutableListOf<String>()
-        val client = OkHttpClient.Builder().addInterceptor { chain ->
+        val calls = mutableListOf<Interceptor.Chain>()
+        val old = object : ProxySelector() {
+            override fun select(uri: URI) = error("Stale proxy")
+            override fun connectFailed(uri: URI, sa: SocketAddress, ioe: IOException) = error("Stale proxy")
+        }
+        val client = OkHttpClient.Builder().proxySelector(old).addInterceptor { chain ->
             val request = chain.request()
-            urls += request.url.toString()
+            calls += chain
             Response.Builder().request(request).protocol(Protocol.HTTP_2).message("").body("".toResponseBody())
-                .apply { if (urls.size == 1) code(api).body(json.toResponseBody()) else web() }.build()
+                .apply { if (calls.size == 1) code(api).body(json.toResponseBody()) else web() }.build()
         }.build()
         val result = runBlocking { UpdateChecker.check("1.0.0", app, previews, client) }
         val apiUrl = "https://api.github.com/repos/briqt/moke-terminal/releases"
         val expected = mutableListOf(if (previews) "$apiUrl?per_page=20" else "$apiUrl/latest")
         if (api == 403 || api == 429) expected += if (previews) "$releases.atom" else "$releases/latest"
-        assertEquals(expected, urls)
+        assertEquals(expected, calls.map { it.request().url.toString() })
+        calls.forEachIndexed { i, chain ->
+            assertEquals(expected[i] != "$releases/latest", chain.followRedirects)
+            assertFalse(chain.followSslRedirects)
+            assertSame(ProxySelector.getDefault(), chain.proxySelector)
+        }
         return result
     }
 
@@ -52,7 +67,9 @@ class UpdateFallbackTest {
 
     @Test fun stableUsesTheRedirectAfterForbidden() {
         val url = "$releases/tag/v1.2.0"
-        assertEquals(UpdateStatus.Available("v1.2.0", url), check(403, false) { code(302).header("Location", url) })
+        for (location in listOf(url, URI(url).path, "tag/v1.2.0")) {
+            assertEquals(UpdateStatus.Available("v1.2.0", url), check(403, false) { code(302).header("Location", location) })
+        }
     }
 
     @Test fun rateLimitedListPicksTheNewestReleaseIgnoringBareTags() {
@@ -83,6 +100,7 @@ class UpdateFallbackTest {
         val invalid = listOf(
             "$releases/latest", "$releases/tag/nightly", "$releases/tag/v1.2.0/files",
             "$releases/tag/v1.2.0-rc.1", "https://example.invalid/releases/tag/v1.2.0",
+            "//example.invalid/releases/tag/v1.2.0", "tag/v1.2.0?other", "../other/tag/v1.2.0",
         )
         for (url in invalid) {
             val result = check(403, false) { code(302).header("Location", url) }

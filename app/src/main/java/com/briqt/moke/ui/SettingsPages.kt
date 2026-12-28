@@ -162,7 +162,9 @@ internal fun SettingsPage(app: AppPages, page: Screen, onBack: () -> Unit) {
             val backupOp by vm.backupOp.collectAsState()
             SyncScreen(
                 state = syncSettings,
-                deleting = backupOp == MokeViewModel.BackupOp.DELETE,
+                busy = backupOp != null,
+                pending = vm.pendingBackupPick,
+                onExport = vm.sync::export,
                 onList = vm.sync::list,
                 onUpload = vm.sync::upload,
                 onRetryConfig = vm.sync::retryConfig,

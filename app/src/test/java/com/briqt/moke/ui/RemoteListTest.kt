@@ -4,6 +4,9 @@ import androidx.activity.ComponentActivity
 import androidx.test.core.app.ApplicationProvider
 import com.briqt.moke.MokeApplication
 import com.briqt.moke.R
+import com.briqt.moke.core.uniffi.Block
+import com.briqt.moke.core.uniffi.StoreCall
+import com.briqt.moke.core.uniffi.StoreReply
 import com.briqt.moke.core.uniffi.Destination
 import com.briqt.moke.core.uniffi.Kernel
 import com.briqt.moke.core.uniffi.TmuxAction
@@ -26,6 +29,8 @@ import com.briqt.moke.data.TmuxTargetStamp
 import com.briqt.moke.data.summary
 import com.briqt.moke.localized
 import com.briqt.moke.terminal.KernelTmuxBackend
+import com.briqt.moke.terminal.KernelHost
+import com.briqt.moke.terminal.RefusedTransport
 import com.briqt.moke.terminal.TerminalAlerts
 import com.briqt.moke.terminal.TermSession
 import com.briqt.moke.terminal.TmuxIntent
@@ -55,6 +60,24 @@ import org.robolectric.annotation.Implements
 import org.robolectric.annotation.RealObject
 import org.robolectric.shadow.api.Shadow
 import org.robolectric.util.ReflectionHelpers.ClassParameter
+
+/** Let the real backend handle route checks and reuse. Only reads of the server are simulated.
+ * A resumed call comes back through the shadow with just its continuation. */
+internal fun observeSession(
+    real: KernelTmuxBackend, kernel: Kernel?, task: TmuxTask?, next: Continuation<Unit>,
+    gate: CompletableDeferred<Unit>? = null, response: (TmuxEffect.Observe) -> String?,
+): Any? {
+    val look = task?.effect as? TmuxEffect.Observe
+    if (kernel == null || look == null) return Shadow.directlyOn<Any?, KernelTmuxBackend>(real, KernelTmuxBackend::class.java, "execute",
+        ClassParameter.from(Kernel::class.java, kernel), ClassParameter.from(TmuxTask::class.java, task), ClassParameter.from(Continuation::class.java, next))
+    val answering: suspend () -> Unit = {
+        gate?.await()
+        val claimed = kernel.tmuxClaim(task.id, null) as? TmuxClaim.Claimed
+        val output = claimed?.let { response(look) }
+        kernel.tmuxAnswer(task.id, claimed?.execution, if (output == null) TmuxAnswer.Failed else TmuxAnswer.Output(output))
+    }
+    return answering.startCoroutineUninterceptedOrReturn(next)
+}
 
 /**
  * A server with some sessions. Which of them a connection is in is up to the test. The kernel opens a connection only to
@@ -90,7 +113,8 @@ internal class ServerWithSessions {
     fun request(source: TmuxScope, action: TmuxAction, waiterOnly: Boolean, next: Continuation<TmuxOutcome>): Any? {
         val target = (action as? TmuxAction.Select)?.selection?.session
         val new = (action as? TmuxAction.Create)?.name?.also { asked += it }
-        if (new == null && (target == null || target.name in inside.values)) return Shadow.directlyOn<Any?, KernelTmuxBackend>(real, KernelTmuxBackend::class.java, "request",
+        // A takeover always opens a connection, even when another client is still attached.
+        if (new == null && (target == null || !action.takeOver && target.name in inside.values)) return Shadow.directlyOn<Any?, KernelTmuxBackend>(real, KernelTmuxBackend::class.java, "request",
             ClassParameter.from(TmuxScope::class.java, source), ClassParameter.from(TmuxAction::class.java, action),
             ClassParameter.from(Boolean::class.javaPrimitiveType, waiterOnly), ClassParameter.from(Continuation::class.java, next))
         val sessions = ApplicationProvider.getApplicationContext<MokeApplication>().sessions
@@ -104,19 +128,11 @@ internal class ServerWithSessions {
         return telling.startCoroutineUninterceptedOrReturn(next)
     }
 
-    /** As it is compiled: when the real one goes on after a pause, it comes in here again without its arguments. */
     @Implementation
-    fun execute(kernel: Kernel?, task: TmuxTask?, next: Continuation<Unit>): Any? {
-        val look = task?.effect as? TmuxEffect.Observe
-        if (kernel == null || look == null) return Shadow.directlyOn<Any?, KernelTmuxBackend>(real, KernelTmuxBackend::class.java, "execute",
-            ClassParameter.from(Kernel::class.java, kernel), ClassParameter.from(TmuxTask::class.java, task), ClassParameter.from(Continuation::class.java, next))
-        val answering: suspend () -> Unit = {
-            looking?.await()
-            val claimed = kernel.tmuxClaim(task.id, null) as? TmuxClaim.Claimed
-            kernel.tmuxAnswer(task.id, claimed?.execution, if (claimed == null || failReads) TmuxAnswer.Failed else TmuxAnswer.Output(answer(look.plan.requestId, look.step.scope.connectionId)))
+    fun execute(kernel: Kernel?, task: TmuxTask?, next: Continuation<Unit>): Any? =
+        observeSession(real, kernel, task, next, looking) { look ->
+            if (failReads) null else answer(look.plan.requestId, look.step.scope.connectionId)
         }
-        return answering.startCoroutineUninterceptedOrReturn(next)
-    }
 }
 
 /** The ways to what goes on at a host, and what each of them does. The terminals themselves never start. */
@@ -232,7 +248,7 @@ class RemoteListTest {
         connect(pending, null)
         val view = active.tmuxState.value
         val current = checkNotNull(view.selectionFor(view.sessions.first { it.name == "agent" }))
-        assertEquals(active.id, vm.openTmuxSession(active, current))
+        assertEquals(active.id, meanwhile { vm.openTmuxSession(active, current) })
         assertEquals(listOf(active, pending), sessions)
         tap("agent")
         until { sessions == listOf(active) }
@@ -411,6 +427,156 @@ class RemoteListTest {
         assertEquals(listOf(again), sessions)
     }
 
+    @Test(timeout = 90_000)
+    fun aRefusedReconnectKeepsTheOriginalSession() = onPage {
+        val ts = open(host, "agent")
+        val target = checkNotNull(ts.tmuxState.value.currentBinding).session
+        toSession(ts)
+        lose(ts)
+        app.kernelHost.storeRequests = object : KernelHost.StoreRequests {
+            override suspend fun answer(request: StoreCall, authorize: () -> Boolean): StoreReply {
+                if (request is StoreCall.Read && request.name == Block.HOSTS) return StoreReply.Unreadable
+                return app.legacyBlobs.answer(request, authorize)
+            }
+        }
+        val refused = try {
+            tap(text(R.string.reconnect))
+            opened(listOf(ts)).also {
+                assertTrue(it.transport is RefusedTransport)
+                assertEquals(TmuxIntent.None, it.tmuxIntent)
+                assertEquals(ts.id, it.id)
+                assertEquals(ts.destination.value, it.destination.value)
+                it.controller.onSessionFinished(-1)
+                see(text(R.string.session_connect_failed))
+            }
+        } finally {
+            app.kernelHost.storeRequests = null
+        }
+        tap(text(R.string.reconnect))
+        val again = opened(listOf(refused))
+        assertEquals(ts.id, again.id)
+        assertEquals(TmuxIntent.Open(target), again.tmuxIntent)
+        connect(again, "agent")
+        assertEquals(listOf(again), sessions)
+    }
+
+    @Test(timeout = 90_000)
+    fun aPendingCloseCannotDisconnectTheReplacement() = onPage {
+        val ts = open(host, "agent")
+        toSession(ts)
+        lose(ts)
+        tap(text(R.string.reconnect))
+        val attaching = opened(listOf(ts))
+        inFront(attaching)
+        ServerWithSessions.names = listOf("api")
+        val read = CompletableDeferred<Unit>().also { ServerWithSessions.looking = it }
+        try {
+            meanwhile { app.sessions.tmux.fact(TmuxInput.Ready(attaching.scopeKey.core(), TmuxReady("a".repeat(32), true, null))) }
+            attaching.dataReady.value = true
+            toSessions()
+            tap(text(R.string.action_more_of, attaching.displayTitle.value))
+            tap(text(R.string.close_session))
+            see(text(R.string.tmux_close_unknown))
+        } finally {
+            read.complete(Unit)
+        }
+        val replacement = opened(listOf(attaching))
+        assertEquals(ts.id, replacement.id)
+        assertTrue(replacement.undecided)
+        see(text(R.string.tmux_select_session))
+        until { !shows(text(R.string.tmux_close_unknown)) }
+        // A delayed confirmation can also reach the model after the dialog is gone.
+        vm.closeSession(attaching)
+        assertEquals(listOf(replacement), sessions)
+    }
+
+    @Test(timeout = 90_000)
+    fun aChangedClientMustNotBeReusedAsItsOldTarget() = onPage {
+        tap(text(R.string.nav_connections))
+        val active = open(host, "agent")
+        ServerWithSessions.inside[active.connectionId] = "api"
+        ServerWithSessions.inside["other"] = "agent"
+        tap(host.label)
+        val pending = opened(listOf(active))
+        inFront(pending)
+        connect(pending, null)
+        tap("agent")
+        until { pending !in sessions || shows(pending.tmuxState.value.message ?: text(R.string.tmux_action_failed)) }
+        assertEquals(listOf(active, pending), sessions)
+        assertEquals("api", active.tmuxState.value.currentBinding?.session?.name)
+        assertEquals(pending.id, TerminalAlerts.visibleSessionId)
+        assertTrue(pending.undecided)
+    }
+
+    @Test(timeout = 90_000)
+    fun aDifferentConnectionMayBeConfirmedWhenTheOldOneHasMoved() = onPage {
+        tap(text(R.string.nav_connections))
+        val old = open(host, "agent")
+        tap(host.label)
+        val pending = opened(listOf(old))
+        inFront(pending)
+        connect(pending, "agent")
+        see(text(R.string.tmux_current))
+        ServerWithSessions.inside[old.connectionId] = "api"
+        tap("agent")
+        until { !pending.undecided || shows(pending.tmuxState.value.message ?: text(R.string.tmux_action_failed)) }
+        assertEquals("api", old.tmuxState.value.currentBinding?.session?.name)
+        assertEquals(listOf(old, pending), sessions)
+        assertFalse(pending.undecided)
+        assertEquals("agent", pending.tmuxState.value.currentBinding?.session?.name)
+        assertEquals(pending.id, TerminalAlerts.visibleSessionId)
+    }
+
+    @Test(timeout = 90_000)
+    fun aConfirmedReturnToTheShellFreesTheRemoteDestination() = onPage {
+        val source = open(host, "api")
+        toSession(source)
+        switcher()
+        tap("agent")
+        val shell = opened(listOf(source))
+        inFront(shell)
+        connect(shell, "agent")
+        assertTrue(shell.tmuxIntent is TmuxIntent.Open)
+        ServerWithSessions.inside.remove(shell.connectionId)
+        ServerWithSessions.failReads = true
+        try {
+            val read = vm.refreshTmux(shell)
+            until { read.isCompleted }
+            assertFalse(shell.tmuxState.value.snapshot?.verified == true)
+            assertTrue(shell.destination.value is Destination.Remote)
+        } finally {
+            ServerWithSessions.failReads = false
+        }
+        look(shell)
+        assertTrue(shell.tmuxState.value.presence is TmuxPresence.Shell)
+        toSessions()
+        tap(heading)
+        see("agent")
+        assertEquals(listOf("agent"), row("agent"))
+        assertEquals(Destination.Shell, shell.destination.value)
+        tap("agent")
+        val fresh = opened(listOf(source, shell))
+        inFront(fresh)
+        assertTrue(shell.alive.value && !shell.isClosedByUser)
+        assertEquals(listOf(source, shell, fresh), sessions)
+    }
+
+    @Test(timeout = 90_000)
+    fun takingOverMustNotReplaceALiveShell() = onPage {
+        tap(text(R.string.nav_connections))
+        val active = open(host, "agent")
+        ServerWithSessions.inside.remove(active.connectionId)
+        ServerWithSessions.inside["other"] = "agent"
+        val source = open(host, "api")
+        val state = source.tmuxState.value
+        val target = checkNotNull(state.selectionFor(state.sessions.single { it.name == "agent" }))
+        val id = meanwhile { vm.openTmuxSession(source, target, detachOthers = true) }
+        val opened = checkNotNull(sessions.singleOrNull { it.id == id })
+        assertEquals(TmuxIntent.Open(target.session, takeOver = true), opened.tmuxIntent)
+        assertTrue(active in sessions)
+        assertFalse(active.isClosedByUser)
+    }
+
     // What is new.
 
     @Test(timeout = 90_000)
@@ -478,14 +644,27 @@ class RemoteListTest {
         tap("agent")
         val astray = opened(listOf(ts))
         inFront(astray)
-        // The connection has a target but no verified client yet.
+        // While the terminal is still starting, it can only lead back to that same attempt.
+        toSessions()
+        tap(heading)
+        tap("agent")
+        inFront(astray)
+        assertEquals(listOf(ts, astray), sessions)
+        // Once it can accept input it might be in a shell, not in the requested session.
         connect(astray, null)
         assertEquals(TmuxPresence.Pending, astray.tmuxState.value.presence)
         toSessions()
         tap(heading)
         until { row("agent") == listOf("agent", text(R.string.tmux_opened)) }
         tap("agent")
+        see(text(R.string.tmux_action_failed))
+        assertNull(TerminalAlerts.visibleSessionId)
+        assertTrue(astray.destination.value is Destination.Remote)
+        assertEquals(listOf(ts, astray), sessions)
+        ServerWithSessions.inside[astray.connectionId] = "agent"
+        tap("agent")
         inFront(astray)
+        assertEquals("agent", astray.tmuxState.value.currentBinding?.session?.name)
         assertEquals(listOf(ts, astray), sessions)
     }
 

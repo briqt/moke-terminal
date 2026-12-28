@@ -522,8 +522,14 @@ async fn only_an_explicit_collision_advances_the_suffix() {
             );
             let cfg = config(entry.to_string().as_bytes()).unwrap();
             let (r, ()) = tokio::join!(
-                f.flow
-                    .create(cfg, bytes(json!({})), [2020, 1, 1, 1, 1, 1], "d", "v", "p"),
+                f.flow.create(
+                    Some(cfg),
+                    bytes(json!({})),
+                    [2020, 1, 1, 1, 1, 1],
+                    "d",
+                    "v",
+                    "p"
+                ),
                 async {
                     for i in 1..=attempts {
                         let (
@@ -595,7 +601,7 @@ async fn settings_that_did_not_open_are_read_again_or_entered_anew() {
                 };
                 let opened = f.flow.backup(open, &mut f.session, Serial::default());
                 let opened = json_value(&opened.await.unwrap().value.unwrap()).unwrap();
-                assert_eq!(opened["error"], "CORRUPT");
+                assert_eq!(opened["error"], "NOT_BACKUP");
                 disk.lock().unwrap().sync_locked = false;
             }
             let (command, reply) = if recovers {
@@ -1147,8 +1153,14 @@ async fn a_lost_create_receipt_is_a_network_failure_without_a_second_request() {
         let mut f = Fixture::new([], json!({}));
         let cfg = config(br#"{"url":"https://example.invalid"}"#).unwrap();
         let (result, ()) = tokio::join!(
-            f.flow
-                .create(cfg, bytes(json!({})), [2020, 1, 1, 1, 1, 1], "d", "v", "p"),
+            f.flow.create(
+                Some(cfg),
+                bytes(json!({})),
+                [2020, 1, 1, 1, 1, 1],
+                "d",
+                "v",
+                "p"
+            ),
             async {
                 let (call, tx) = f.calls.recv().await.unwrap();
                 assert!(matches!(
@@ -2485,3 +2497,146 @@ async fn control_edits(case: ControlEdit) {
 }
 
 mod login;
+
+#[tokio::test(start_paused = true)]
+async fn a_file_needs_a_password_even_when_settings_are_missing_or_damaged() {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let mut f = Fixture::new([], json!({}));
+        let data = crypto::encrypt(
+            b"{}",
+            "temporary",
+            crypto::KdfParams {
+                memory_kib: 64,
+                iterations: 1,
+                parallelism: 1,
+            },
+        )
+        .unwrap();
+        for secret in [None, Some(b"short".to_vec().into())] {
+            let result = f
+                .flow
+                .backup(
+                    BackupCommand::Export { password: secret },
+                    &mut f.session,
+                    Serial::default(),
+                )
+                .await;
+            assert!(matches!(
+                result,
+                Err(StoreStatus::Missing | StoreStatus::Invalid)
+            ));
+        }
+        f.flow.backend.disk.lock().unwrap().sync_locked = true;
+        for (password, expected) in [
+            (None, "PASSWORD_REQUIRED"),
+            (Some("other"), "WRONG_PASSWORD"),
+            (Some("temporary"), ""),
+        ] {
+            let open = BackupCommand::Open {
+                bytes: data.clone().into(),
+                password: password.map(|s| s.as_bytes().to_vec().into()),
+            };
+            let reply = f
+                .flow
+                .backup(open, &mut f.session, Serial::default())
+                .await
+                .unwrap();
+            let info = json_value(&reply.value.unwrap()).unwrap();
+            if expected.is_empty() {
+                assert_eq!(info["file"], 2);
+            } else {
+                assert_eq!(info["error"], expected);
+            }
+        }
+        assert!(f.flow.backend.disk.lock().unwrap().writes.is_empty());
+        f.finish().await;
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test(start_paused = true)]
+async fn foreign_settings_keep_absent_keys_without_changing_the_preview_condition() {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let local = json!({"size":{"t":"i","v":10},"layout":{"t":"s","v":"custom"}});
+        let incoming = json!({"size":{"t":"i","v":13}});
+        for source in ["", "unknown", "android", "windows"] {
+            let mut f = Fixture::new([], json!({"meta":{"platform":source},"settings":incoming}));
+            let mut cmd = preview();
+            let BackupCommand::Preview { settings, .. } = &mut cmd else {
+                unreachable!()
+            };
+            *settings = true;
+            let (result, ()) = tokio::join!(
+                f.flow.backup(cmd, &mut f.session, Serial::default()),
+                async {
+                    let (SyncCall::PrefsExport, tx) = f.calls.recv().await.unwrap() else {
+                        panic!()
+                    };
+                    assert!(
+                        tx.send(SyncReply::Exported {
+                            values: bytes(local.clone()),
+                            language: String::new()
+                        })
+                        .is_ok()
+                    );
+                    if matches!(source, "android" | "windows") {
+                        let (SyncCall::DeviceInfo, tx) = f.calls.recv().await.unwrap() else {
+                            panic!()
+                        };
+                        assert!(
+                            tx.send(SyncReply::Device {
+                                version: String::new(),
+                                device: String::new(),
+                                platform: "android".into(),
+                                created_at: String::new()
+                            })
+                            .is_ok()
+                        );
+                    }
+                }
+            );
+            let info = json_value(&result.unwrap().value.unwrap()).unwrap();
+            assert_eq!(info["keepMissingPrefs"], source == "windows");
+            let (_, plan) = f.session.preview.as_ref().unwrap();
+            let (_, file) = f.session.file.as_ref().unwrap();
+            let mut language_changed = false;
+            let (result, ()) = tokio::join!(
+                f.flow.restore_prefs(plan, file, &mut language_changed),
+                async {
+                    let (
+                        SyncCall::PrefsImport {
+                            expected, values, ..
+                        },
+                        tx,
+                    ) = f.calls.recv().await.unwrap()
+                    else {
+                        panic!()
+                    };
+                    assert_eq!(json_value(&expected).unwrap(), local);
+                    let values = json_value(&values).unwrap();
+                    assert_eq!(values["size"], incoming["size"]);
+                    assert_eq!(
+                        values.get("layout"),
+                        if source == "windows" {
+                            local.get("layout")
+                        } else {
+                            None
+                        }
+                    );
+                    assert!(
+                        tx.send(SyncReply::Imported {
+                            preferences: StoreStatus::Conflict,
+                            language: StoreStatus::Unchanged
+                        })
+                        .is_ok()
+                    );
+                }
+            );
+            assert_eq!(result.err(), Some(StoreStatus::Conflict));
+            f.finish().await;
+        }
+    })
+    .await
+    .unwrap()
+}

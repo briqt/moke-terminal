@@ -17,6 +17,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
@@ -83,6 +84,7 @@ import java.io.IOException
 import java.time.Duration
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -234,14 +236,64 @@ class RecoveryUiTest {
         }
     }
 
+    @Test fun fileBackupsAreAvailableWithoutReadableServerSettingsAndRequireMatchingPasswords() {
+        for (state in listOf(MokeViewModel.SyncSettingsState.Ready(null), MokeViewModel.SyncSettingsState.Unreadable(false))) {
+            steps({
+                SyncScreen(state, false, pending = remember { MutableStateFlow(null) }, onList = { error("No server") }, onUpload = { error("No upload") },
+                    onExport = { error("No export before confirmation") }, onRetryConfig = {}, onSetup = {}, onOpen = {}, onBack = {})
+            }) { rendered ->
+                assertTrue(rendered().any { it.text() == app.getString(R.string.sync_file_restore) })
+                rendered().tap(R.string.sync_file_export)
+                rendered().tap(R.string.sync_file_encrypt)
+                assertTrue(rendered().any { it.text() == app.getString(R.string.sync_password_short) })
+                rendered().fields().first().type("temporary")
+                rendered().tap(R.string.sync_file_encrypt)
+                assertTrue(rendered().any { it.text() == app.getString(R.string.sync_password_mismatch) })
+                rendered().tap(R.string.action_cancel)
+                rendered().tap(R.string.sync_file_export)
+                assertTrue(rendered().fields().all { it.config[SemanticsProperties.EditableText].text.isEmpty() })
+            }
+        }
+    }
+
+    @Test fun anUnresponsiveBackupListYieldsToAFileExportAndThenRestarts() {
+        val settings = SyncSettings(WebDavConfig("https://example.invalid", "", ""), "backup-password")
+        val released = CompletableDeferred<Unit>()
+        var lists = 0
+        var exports = 0
+        steps({
+            SyncScreen(MokeViewModel.SyncSettingsState.Ready(settings), false, pending = remember { MutableStateFlow(null) }, onList = {
+                if (++lists == 1) try {
+                    kotlinx.coroutines.withTimeout(10_000) { kotlinx.coroutines.awaitCancellation() }
+                } finally {
+                    released.complete(Unit)
+                }
+                SyncOutcome.Ok(emptyList())
+            }, onExport = { secret ->
+                assertEquals(null, secret)
+                assertTrue(released.isCompleted)
+                exports++
+                SyncOutcome.Failed(SyncError.Storage)
+            }, onUpload = { error("No upload") }, onRetryConfig = {}, onSetup = {}, onOpen = {}, onBack = {})
+        }) { rendered ->
+            assertTrue(rendered().any { it.text() == app.getString(R.string.sync_loading) })
+            rendered().tap(R.string.sync_file_export)
+            rendered().tap(R.string.sync_file_encrypt)
+            assertTrue(rendered().any { it.text() == app.getString(R.string.sync_no_backups) })
+            assertEquals(1, exports)
+            assertEquals(2, lists)
+        }
+    }
+
     /** A deletion goes on after its page was left. What it did shows once it has ended, without a refresh by hand. */
     @Test fun theListOfBackupsWaitsForADeletionThatIsUnderWay() {
         val settings = SyncSettings(WebDavConfig("https://example.invalid", "u", "p"), "backup-password")
         var deleting by mutableStateOf(true)
         var lists = 0
         steps({
-            SyncScreen(MokeViewModel.SyncSettingsState.Ready(settings), deleting, onList = { lists++; SyncOutcome.Ok(emptyList()) },
-                onUpload = { error("Unexpected upload") }, onRetryConfig = {}, onSetup = {}, onOpen = {}, onBack = {})
+            SyncScreen(MokeViewModel.SyncSettingsState.Ready(settings), deleting, pending = remember { MutableStateFlow(null) }, onList = { lists++; SyncOutcome.Ok(emptyList()) },
+                onUpload = { error("Unexpected upload") }, onExport = { error("Unexpected export") },
+                onRetryConfig = {}, onSetup = {}, onOpen = {}, onBack = {})
         }) { rendered ->
             assertTrue(rendered().any { it.text() == app.getString(R.string.sync_loading) })
             assertEquals(0, lists)
@@ -682,6 +734,22 @@ class RecoveryUiTest {
             assertTrue(rendered().inView(R.string.action_retry) > .99f)
             keyboard(0)
             assertSearching()
+        }
+    }
+
+    @Test fun settingTheGroupWithoutFocusDoesNotStealFocus() {
+        val saved = Host(group = "lab").summary()
+        steps({
+            HostEditScreen(initial = null, allHosts = listOf(saved), onSave = { error("Unexpected save") }, onCancel = {})
+        }) { rendered ->
+            fun group() = rendered().fields().single { field ->
+                nodes(field).any { it.text() == app.getString(R.string.field_group) }
+            }
+            assertFalse(group().config[SemanticsProperties.Focused])
+            group().type("lab")
+            val filled = group()
+            assertEquals("lab", filled.config[SemanticsProperties.EditableText].text)
+            assertFalse(filled.config[SemanticsProperties.Focused])
         }
     }
 

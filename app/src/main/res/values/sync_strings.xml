@@ -3,8 +3,7 @@
     <string name="menu_sync_off">Back up and restore hosts, keys, and more</string>
     <string name="menu_sync_last_backup">%1$s · Last backup %2$s</string>
     <string name="sync_last_backup">Last backup %1$s</string>
-    <string name="sync_empty_title">Back up and restore your configuration</string>
-    <string name="sync_empty_hint">Hosts, keys, networks, fingerprints and preferences are encrypted and backed up to WebDAV. You choose what to restore.</string>
+    <string name="sync_empty_hint">Back up and restore hosts, keys, networks, fingerprints and preferences.</string>
     <string name="sync_config_unreadable">Couldn\'t read the backup settings</string>
     <string name="sync_config_damaged_hint">The WebDAV settings were damaged, and the original file has been kept. Connect again with the same backup password. Backups on WebDAV are not affected.</string>
     <string name="sync_config_unreadable_hint">The WebDAV settings can\'t be read right now. Try again. If it keeps failing, connect again with the same backup password. Backups on WebDAV are not affected.</string>
@@ -13,7 +12,7 @@
     <string name="sync_upload">Upload this device\'s setup</string>
     <string name="sync_uploading">Encrypting and uploading…</string>
     <string name="sync_uploaded">Uploaded: %1$s</string>
-    <string name="sync_backups">Backups</string>
+    <string name="sync_backups">Backups on WebDAV</string>
     <string name="sync_loading">Loading…</string>
     <string name="sync_no_backups">No backups. Tap “Upload this device\'s setup” to create one.</string>
 
@@ -58,8 +57,8 @@
     <string name="sync_unconfirmed_leave">Couldn\'t confirm the last save. Leaving doesn\'t undo settings already written. If you changed the backup password, stay and save again. It isn\'t shown when this page is reopened.</string>
 
     <string name="sync_backup_loading">Downloading and decrypting…</string>
-    <string name="sync_backup_password_title">This backup uses a different password</string>
-    <string name="sync_backup_password_hint">Enter the password used to create this backup.</string>
+    <string name="sync_backup_password_title">Enter the backup password</string>
+    <string name="sync_backup_password_hint">If you forget the password, export again from the original device.</string>
     <string name="sync_backup_password_wrong">Wrong password, or the file is damaged.</string>
     <string name="sync_backup_unlock">Unlock</string>
     <string name="sync_backup_newer">This backup was made by a newer version. Update the app first.</string>
@@ -82,7 +81,7 @@
     <string name="sync_mode_merge">Merge</string>
     <string name="sync_mode_replace">Replace</string>
     <string name="sync_mode_merge_hint">Adds or updates what is in the backup and keeps items that exist only on this device. Preferences are the exception: they are restored as in the backup.</string>
-    <string name="sync_mode_replace_hint">Makes the selected items match the backup exactly. Items that exist only on this device are removed.</string>
+    <string name="sync_mode_replace_hint">Replace the selected categories. Items only on this device will be removed. See the preview for preferences.</string>
     <string name="sync_auto_keys">“SSH keys” was selected too, because some hosts use keys from this backup.</string>
     <string name="sync_auto_networks">“Networks” was selected too, because some hosts use networks from this backup.</string>
     <string name="sync_preview">Changes</string>
@@ -143,4 +142,23 @@
     <string name="sync_result_login">Networks that need to log in on this device</string>
     <string name="sync_result_login_hint">Each device logs in to Tailscale separately.</string>
     <string name="sync_done">Done</string>
+
+    <string name="sync_files">Backup files</string>
+    <string name="sync_file_export">Export to file</string>
+    <string name="sync_file_export_hint">Save an encrypted backup</string>
+    <string name="sync_file_restore">Restore from file</string>
+    <string name="sync_file_restore_hint">Choose what to restore</string>
+    <string name="sync_file_excluded">Tailscale sign-ins and downloaded fonts are excluded.</string>
+    <string name="sync_file_reuse">Current password</string>
+    <string name="sync_file_other">New password</string>
+    <string name="sync_file_reuse_hint">This file will use your WebDAV backup password.</string>
+    <string name="sync_file_password_hint">Use at least 8 characters, preferably 12 or more. Without the password you cannot restore this file.</string>
+    <string name="sync_file_encrypt">Encrypt and save</string>
+    <string name="sync_file_loading">Reading and decrypting…</string>
+    <string name="sync_file_unrecognized">This is not a Moke Terminal backup.</string>
+    <string name="sync_file_read_error">Cannot read this file. Check that it is available and try again.</string>
+    <string name="sync_file_save_error">Cannot save the backup. Try another folder.</string>
+    <string name="sync_file_saved">Backup saved</string>
+    <string name="sync_file_share_error">Cannot share this backup.</string>
+    <string name="sync_file_prefs">Preferences missing from this backup will stay unchanged.</string>
 </resources>

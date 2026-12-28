@@ -3,6 +3,7 @@ package com.briqt.moke.ui
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -78,11 +79,13 @@ internal data class RemoteViewer(
     val intent: TmuxIntent,
     val telnet: Boolean,
     val ready: Boolean,
+    val destination: Destination,
 ) {
     fun connection() = RemoteConnection(
         scope.core(), host, telnet, alive, ready, readAt,
         TmuxPhase.valueOf(state.phase.name), state.targetChanged, state.presence is TmuxPresence.Ended,
-        (state.currentBinding ?: state.lastBinding?.takeUnless { alive })?.session?.core(), intent.core(), state.snapshot?.verified == true,
+        (state.currentBinding ?: state.lastBinding?.takeIf { !alive && destination is Destination.Remote })?.session?.core(),
+        (if (destination is Destination.Remote) intent else TmuxIntent.None).core(), state.snapshot?.verified == true,
         state.lastBinding != null,
         state.snapshot?.observation?.server?.core(),
         state.snapshot?.let { state.sessions.map { RemoteRow(it.id, it.name, it.created, it.clients) } },
@@ -105,7 +108,6 @@ internal fun sessionLayout(sessions: List<TermSession>, grouping: GroupBy, sort:
     remoteViewers(sessions).let { viewers ->
         val rows = sessions.mapIndexed { i, ts -> key(ts) {
             val directory by ts.directory.collectAsState()
-            val where by ts.destination.collectAsState()
             val viewer = viewers[i]
             val cached = ts.previousCatalog?.takeIf { viewer.alive && viewer.state.snapshot == null &&
                 viewer.state.phase in listOf(com.briqt.moke.terminal.TmuxPhase.IDLE, com.briqt.moke.terminal.TmuxPhase.CHECKING) }
@@ -115,7 +117,7 @@ internal fun sessionLayout(sessions: List<TermSession>, grouping: GroupBy, sort:
             // A login script can already have attached this terminal while the
             // user still has a choice. Count the client without deciding for them.
             val occupied = viewer.state.currentBinding?.session?.let { Destination.Remote(it.listKey()) }
-            ts.listing(directory ?: ts.lastDirectory, occupied ?: where).copy(catalog = catalog)
+            ts.listing(directory ?: ts.lastDirectory, occupied ?: viewer.destination).copy(catalog = catalog)
         } }
         val hosts = sessions.sortedBy { it.group.order }.map { it.host.id }.distinct()
         val ordered = (order[GroupBy.HOST].orEmpty().filter { it in hosts } + hosts).distinct()
@@ -161,16 +163,16 @@ internal fun remoteViewers(sessions: List<TermSession>): List<RemoteViewer> = se
     key(ts) {
         val alive by ts.alive.collectAsState()
         val state by ts.tmuxShown.collectAsState()
-        ts.viewer(alive, state, ts.dataReady.collectAsState().value)
+        ts.viewer(alive, state, ts.dataReady.collectAsState().value, ts.destination.collectAsState().value)
     }
 }
 
 /** The same at this moment. */
-internal fun List<TermSession>.viewers() = map { it.viewer(it.alive.value, it.tmuxShown.value, it.dataReady.value) }
+internal fun List<TermSession>.viewers() = map { it.viewer(it.alive.value, it.tmuxShown.value, it.dataReady.value, it.destination.value) }
 
-private fun TermSession.viewer(alive: Boolean, state: TmuxUiState, ready: Boolean) =
+private fun TermSession.viewer(alive: Boolean, state: TmuxUiState, ready: Boolean, destination: Destination) =
     RemoteViewer(id, host.id, scopeKey, alive, state, tmux.readAt, tmuxIntent,
-        host.isTelnet, ready)
+        host.isTelnet, ready, destination)
 
 internal class RemoteActions(
     val onList: (String) -> Unit,
@@ -258,11 +260,12 @@ internal fun RemoteLines(lines: List<HostLine>, named: Boolean, front: String?, 
     for ((index, line) in lines.withIndex()) key(line.host) {
         val source = line.source
         val active = source?.takeIf { it.ready }
+        val canOpen = active != null && actions.opener.opening == null
         val expanded = line.host == front
         val label = stringResource(R.string.remote_others)
         SegmentSlot(first = line.section == null && index == 0, last = index == lines.lastIndex) {
             Row(Modifier.fillMaxWidth().segment(), verticalAlignment = Alignment.CenterVertically) {
-                Row(Modifier.weight(1f).clickable(enabled = active != null && actions.opener.opening == null) {
+                Row(Modifier.weight(1f).clickable(enabled = canOpen) {
                     active?.let { actions.onList(it.id) }
                 }.heightIn(min = 48.dp).padding(start = if (named || largeText()) RowPad else 48.dp, end = 8.dp),
                     verticalAlignment = Alignment.CenterVertically) {
@@ -277,10 +280,12 @@ internal fun RemoteLines(lines: List<HostLine>, named: Boolean, front: String?, 
                             ListingState.OFFLINE -> R.string.remote_offline
                             ListingState.NOT_INSTALLED -> R.string.remote_not_installed
                             else -> R.string.remote_check_failed
-                        }), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    Icon(MokeIcons.KeyboardArrowRight, contentDescription = null,
+                    if (canOpen) Icon(MokeIcons.KeyboardArrowRight, contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(RowIcon))
+                    else Spacer(Modifier.size(RowIcon))
                 }
                 if (expanded) {
                     val create = stringResource(R.string.tmux_new)

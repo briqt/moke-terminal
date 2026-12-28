@@ -63,6 +63,9 @@ pub enum BackupCommand {
     Close {
         file: u64,
     },
+    Export {
+        password: Option<StoreBytes>,
+    },
 }
 #[derive(Clone)]
 pub enum DavOp {
@@ -155,6 +158,7 @@ struct Preview {
     options: RestoreOptions,
     changes: RestoreChanges,
     settings: bool,
+    keep_missing_prefs: bool,
     prefs: Value,
     language: String,
 }
@@ -278,15 +282,22 @@ impl<B: Blobs> Flow<B> {
                 if bytes.as_ref().len() > LIMIT {
                     return Ok(failure("TOO_LARGE", 0));
                 }
+                if let Err(error) = crypto::inspect(bytes.as_ref()) {
+                    return Ok(failure(&error.to_string(), 0));
+                }
                 let password = match password {
                     Some(p) => p,
                     None => match self.settings().await {
                         Ok(mut cfg) => text(&mut cfg, "syncPassword").into_bytes().into(),
-                        // The file then asks for its password.
-                        Err(StoreStatus::Missing | StoreStatus::Unreadable) => Vec::new().into(),
+                        Err(StoreStatus::Missing | StoreStatus::Unreadable | StoreStatus::Io) => {
+                            return Ok(failure("PASSWORD_REQUIRED", 0));
+                        }
                         Err(e) => return Err(e),
                     },
                 };
+                if password.as_ref().is_empty() {
+                    return Ok(failure("PASSWORD_REQUIRED", 0));
+                }
                 let default_control = self.port.default_control.get().cloned().unwrap_or_default();
                 let file = self
                     .port
@@ -348,6 +359,17 @@ impl<B: Blobs> Flow<B> {
                 session.preview = None;
                 let view = self.read_backup(ALL, false).await?;
                 let (prefs, language) = self.preferences().await?;
+                let source = bundle.meta["platform"].as_str().unwrap_or_default();
+                let keep_missing_prefs = if settings && known_platform(source) {
+                    let SyncReply::Device { platform, .. } =
+                        self.sync_call(SyncCall::DeviceInfo).await?
+                    else {
+                        return Err(StoreStatus::Io);
+                    };
+                    known_platform(&platform) && !source.eq_ignore_ascii_case(&platform)
+                } else {
+                    false
+                };
                 let local = self.snapshot(&view)?;
                 let changes = restore_plan(&bundle.snapshot, &local, &options);
                 let plan = Zeroizing::new(self::Preview {
@@ -355,6 +377,7 @@ impl<B: Blobs> Flow<B> {
                     options,
                     changes,
                     settings,
+                    keep_missing_prefs,
                     prefs,
                     language,
                 });
@@ -397,6 +420,26 @@ impl<B: Blobs> Flow<B> {
                     .await
             }
             Upload => self.upload().await,
+            Export { password } => {
+                let password = match password {
+                    Some(secret) => {
+                        let value = std::str::from_utf8(secret.as_ref())
+                            .map_err(|_| StoreStatus::Invalid)?;
+                        if value.chars().count() < 8 {
+                            return Err(StoreStatus::Invalid);
+                        }
+                        secret
+                    }
+                    None => {
+                        let saved = text(&mut self.settings().await?, "syncPassword");
+                        if saved.is_empty() {
+                            return Err(StoreStatus::Missing);
+                        }
+                        saved.into_bytes().into()
+                    }
+                };
+                self.pack(password, None).await
+            }
             List => {
                 let cfg = self.settings().await?;
                 dav_result(self.list_backups(&cfg).await?)
@@ -507,7 +550,13 @@ impl<B: Blobs> Flow<B> {
         }
     }
     async fn upload(&self) -> Result<StoreResult> {
-        let cfg = self.settings().await?;
+        let mut cfg = self.settings().await?;
+        let password = text(&mut cfg, "syncPassword").into_bytes().into();
+        self.pack(password, Some(cfg)).await
+    }
+
+    /// Only an upload has a destination and records its completion in the settings.
+    async fn pack(&self, password: StoreBytes, dav: Option<Object>) -> Result<StoreResult> {
         // Keep the snapshot guarded across both host calls, even when no
         // complete backup can be assembled.
         let mut bundle = Opened::protect(Bundle {
@@ -530,36 +579,53 @@ impl<B: Blobs> Flow<B> {
         };
         let stamp = local_stamp(&created_at).ok_or(StoreStatus::Invalid)?;
         bundle.meta = json!({"app":"moke-terminal","version":version,"platform":platform,"device":device,"createdAt":created_at});
-        let password = Zeroizing::new(cfg["syncPassword"].as_str().unwrap_or_default().to_owned());
         let blob = self
             .port
             .handle
             .spawn_blocking(move || {
+                let password =
+                    std::str::from_utf8(password.as_ref()).map_err(|_| StoreStatus::Invalid)?;
+                if password.is_empty() {
+                    return Err(StoreStatus::Invalid);
+                }
                 let plain = Zeroizing::new(bundle.encode().to_string());
-                crypto::encrypt(plain.as_bytes(), &password, Default::default())
+                crypto::encrypt(plain.as_bytes(), password, Default::default())
+                    .map_err(|_| StoreStatus::Io)
             })
             .await
-            .map_err(|_| StoreStatus::Io)?
-            .map_err(|_| StoreStatus::Io)?;
+            .map_err(|_| StoreStatus::Io)??;
+        if *self.cancel.borrow() {
+            return Err(StoreStatus::Cancelled);
+        }
         if blob.len() > LIMIT {
             return Ok(failure("TOO_LARGE", 0));
         }
-        self.create(cfg, blob.into(), stamp, &device, &version, &platform)
+        self.create(dav, blob.into(), stamp, &device, &version, &platform)
             .await
     }
+
     async fn create(
         &self,
-        cfg: Object,
+        dav: Option<Object>,
         blob: StoreBytes,
         [y, m, d, h, min, s]: [i32; 6],
         device: &str,
         version: &str,
         platform: &str,
     ) -> Result<StoreResult> {
-        for suffix in 1..=9 {
-            let name = build_backup_name(
+        let name = |suffix| {
+            build_backup_name(
                 y, m as u8, d as u8, h as u8, min as u8, s as u8, device, version, platform, suffix,
-            );
+            )
+        };
+        let Some(cfg) = dav else {
+            return Ok(StoreResult {
+                backup_name: Some(name(1)),
+                ..value(blob)
+            });
+        };
+        for suffix in 1..=9 {
+            let name = name(suffix);
             let create = || DavOp::Create {
                 name: name.clone(),
                 bytes: blob.clone(),
@@ -646,10 +712,16 @@ fn empty_view() -> StoreView {
     }
 }
 
+fn known_platform(platform: &str) -> bool {
+    ["android", "windows", "linux", "macos", "ios", "harmonyos"]
+        .iter()
+        .any(|name| platform.eq_ignore_ascii_case(name))
+}
+
 impl Preview {
     fn summary(&self, id: u64, file: &RestoreSnapshot) -> Value {
         let c = &self.changes;
-        let mut out = json!({"preview":id,"settings":self.settings,
+        let mut out = json!({"preview":id,"settings":self.settings,"keepMissingPrefs":self.keep_missing_prefs,
             "keysRequired":restore_keys_required(file,&self.local),"networksRequired":restore_networks_required(file,&self.local),
             "danglingKeys":c.dangling_keys,"danglingNetworks":c.dangling_networks,"selectable":c.selectable});
         if let Some(p) = &c.hosts {
@@ -1252,13 +1324,22 @@ impl<B: Blobs> Flow<B> {
         file: &Bundle,
         changed: &mut bool,
     ) -> Result<Outcome> {
+        // Overlay only the preferences a different platform actually supplied.
+        // Keep the original preview as the compare-and-set condition.
+        let mut values = file.settings.clone();
+        if p.keep_missing_prefs {
+            let map = values.as_object_mut().ok_or(StoreStatus::Invalid)?;
+            for (k, v) in p.prefs.as_object().ok_or(StoreStatus::Invalid)? {
+                map.entry(k.clone()).or_insert_with(|| v.clone());
+            }
+        }
         let SyncReply::Imported {
             preferences,
             language,
         } = self
             .sync_call(SyncCall::PrefsImport {
                 expected: bytes(p.prefs.clone()),
-                values: bytes(file.settings.clone()),
+                values: bytes(values),
                 expected_language: p.language.clone(),
                 language: file.language.clone(),
             })

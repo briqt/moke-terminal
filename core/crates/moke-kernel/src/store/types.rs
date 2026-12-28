@@ -290,6 +290,7 @@ pub struct StoreResult {
     pub value: Option<StoreBytes>,
     pub epoch: Option<u64>,
     pub imported: Option<SshConfigImported>,
+    pub backup_name: Option<String>,
 }
 impl From<StoreStatus> for StoreResult {
     fn from(status: StoreStatus) -> Self {
@@ -301,6 +302,7 @@ impl From<StoreStatus> for StoreResult {
             value: None,
             epoch: None,
             imported: None,
+            backup_name: None,
         }
     }
 }

@@ -4,19 +4,15 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -41,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -50,7 +47,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.briqt.moke.R
 import com.briqt.moke.data.NetworkSummary
@@ -58,7 +54,11 @@ import com.briqt.moke.core.uniffi.RestoreOverall
 import com.briqt.moke.sync.ApplyResult
 import com.briqt.moke.sync.StepOutcome
 import com.briqt.moke.sync.StepReason
+import com.briqt.moke.sync.BackupDocument
 import com.briqt.moke.sync.BackupName
+import com.briqt.moke.sync.BackupSource
+import com.briqt.moke.sync.EncryptedBackup
+import com.briqt.moke.sync.readBackup
 import com.briqt.moke.sync.OpenOutcome
 import com.briqt.moke.sync.RemoteBackup
 import com.briqt.moke.sync.RemoteFile
@@ -78,6 +78,9 @@ import com.briqt.moke.ui.theme.MokeShapes
 import com.briqt.moke.ui.theme.fitting
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.time.Instant
@@ -98,6 +101,8 @@ internal fun deletionNotice(result: SyncOutcome<RemoteBackup?>): Int? = when (re
 /** 备份与恢复失败 → 文案。 */
 @Composable
 fun syncErrorText(error: SyncError): String = when (error) {
+    SyncError.ReadFile -> stringResource(R.string.sync_file_read_error)
+    SyncError.TooLarge -> stringResource(R.string.sync_err_too_large)
     SyncError.LocalUnreadable -> stringResource(R.string.sync_err_local_unreadable)
     SyncError.NotConfigured -> stringResource(R.string.sync_err_not_configured)
     SyncError.Unavailable -> stringResource(R.string.sync_err_unavailable)
@@ -181,15 +186,25 @@ private fun SyncTopBar(
 }
 
 @Composable
-private fun platformLabel(platform: String): String = if (platform == BackupName.PLATFORM_ANDROID) "Android" else platform
+private fun platformLabel(platform: String): String = when (platform.lowercase()) {
+    BackupName.PLATFORM_ANDROID -> "Android"
+    "windows" -> "Windows"
+    "linux" -> "Linux"
+    "macos" -> "macOS"
+    "ios" -> "iOS"
+    else -> platform
+}
 
 /** 「2026年11月15日 14:30 · Android · v0.2.2」（随应用语言）。名字解析不了时为 null：标题已经是文件名。 */
 @Composable
-fun backupSubtitle(b: RemoteBackup): String? {
+fun backupSubtitle(b: RemoteBackup): String? = backupSubtitle(b.parsed)
+
+@Composable
+private fun backupSubtitle(p: BackupName.Parsed?): String? {
     val locale = LocalConfiguration.current.locales[0]
-    val p = b.parsed ?: return null
+    if (p == null) return null
     val time = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT).withLocale(locale).format(p.time)
-    return listOf(time, platformLabel(p.platform), "v" + p.version).joinToString(" · ")
+    return listOfNotNull(time, platformLabel(p.platform).ifBlank { null }, p.version.takeIf { it.isNotBlank() }?.let { "v$it" }).joinToString(" · ")
 }
 
 private sealed interface Listing {
@@ -198,16 +213,18 @@ private sealed interface Listing {
     data class Failed(val error: SyncError) : Listing
 }
 
-/** 设置 → 配置备份：WebDAV 服务一行、上传按钮、远端备份列表（单击进详情）。 */
+/** A saved server and its backups stay together. File operations need no server. */
 @Composable
-fun SyncScreen(
+internal fun SyncScreen(
     state: MokeViewModel.SyncSettingsState,
-    deleting: Boolean,
+    busy: Boolean,
     onList: suspend () -> SyncOutcome<List<RemoteBackup>>,
     onUpload: suspend () -> SyncOutcome<String>,
     onRetryConfig: () -> Unit,
     onSetup: () -> Unit,
-    onOpen: (RemoteBackup) -> Unit,
+    onOpen: (BackupSource) -> Unit,
+    pending: MutableStateFlow<BackupPick?>,
+    onExport: suspend (String?) -> SyncOutcome<EncryptedBackup>,
     onBack: (() -> Unit)?,
 ) {
     val scope = rememberCoroutineScope()
@@ -218,11 +235,15 @@ fun SyncScreen(
     var uploadNote by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
     var uploadError by remember { mutableStateOf<SyncError?>(null) }
 
-    // The list is only asked for once a deletion has ended that goes on from a page that was left.
-    LaunchedEffect(settings?.webDav, reload, deleting) {
+    var listJob by remember { mutableStateOf<Job?>(null) }
+    var usingFile by remember { mutableStateOf(false) }
+
+    // A remote listing is disposable. An explicit upload, delete or restore must finish.
+    LaunchedEffect(settings?.webDav, reload, busy) {
         if (settings == null) return@LaunchedEffect
         listing = Listing.Loading
-        if (deleting) return@LaunchedEffect
+        if (busy || usingFile) return@LaunchedEffect
+        listJob = coroutineContext.job
         listing = when (val r = onList()) {
             is SyncOutcome.Ok -> Listing.Ready(r.value)
             is SyncOutcome.Failed -> Listing.Failed(r.error)
@@ -231,23 +252,16 @@ fun SyncScreen(
 
     Scaffold(topBar = {
         SyncTopBar(stringResource(R.string.menu_sync), onBack) {
-            if (settings != null) IconButton(onClick = { reload++ }, enabled = !uploading && listing !is Listing.Loading) {
+            if (settings != null) IconButton(onClick = { reload++ }, enabled = !uploading && !usingFile && listing !is Listing.Loading) {
                 Icon(MokeIcons.Refresh, contentDescription = stringResource(R.string.action_refresh))
             }
         }
     }) { padding ->
-        when {
-            state is MokeViewModel.SyncSettingsState.Loading -> Unit
-            state is MokeViewModel.SyncSettingsState.Unreadable -> SyncEmpty(
-                padding, onSetup,
-                title = R.string.sync_config_unreadable,
-                hint = if (state.damaged) R.string.sync_config_damaged_hint else R.string.sync_config_unreadable_hint,
-                onRetry = onRetryConfig.takeUnless { state.damaged },
-            )
-            settings == null -> SyncEmpty(padding, onSetup)
-            else -> CenteredScrollColumn(
-                contentPadding = padding,
-            ) {
+        if (state is MokeViewModel.SyncSettingsState.Loading) return@Scaffold
+        CenteredScrollColumn(contentPadding = padding) {
+            if (settings == null) {
+                RowsNote(stringResource(R.string.sync_empty_hint))
+            } else {
                 val webdavSummary = listOfNotNull(
                     settings.webDav.username.takeIf { it.isNotBlank() },
                     settings.webDav.url.toHttpUrlOrNull()?.host,
@@ -262,7 +276,7 @@ fun SyncScreen(
                     stringResource(R.string.sync_last_backup, time)
                 }
                 fun upload() {
-                    if (uploading || listing is Listing.Loading) return
+                    if (uploading || usingFile || listing is Listing.Loading) return
                     uploading = true
                     uploadNote = null
                     uploadError = null
@@ -279,12 +293,14 @@ fun SyncScreen(
                         mark = { RowGlyph(MokeIcons.Cloud) },
                         title = "WebDAV",
                         subtitle = webdavSummary.takeIf { it.isNotEmpty() },
+                        enabled = !usingFile && !uploading,
                         onClick = onSetup,
                     )
                     ListRow(
                         mark = { if (uploading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else RowGlyph(MokeIcons.Upload) },
                         title = stringResource(if (uploading) R.string.sync_uploading else R.string.sync_upload),
                         subtitle = lastBackupSubtitle,
+                        enabled = !usingFile && !uploading && listing !is Listing.Loading,
                         onClick = ::upload,
                     )
                 }
@@ -302,7 +318,7 @@ fun SyncScreen(
                     }
                     is Listing.Failed -> {
                         InfoNote(syncErrorText(l.error), Modifier.padding(horizontal = RowPad, vertical = 6.dp), error = true)
-                        TextButton(onClick = { reload++ }) { Text(stringResource(R.string.action_retry)) }
+                        TextButton(enabled = !usingFile, onClick = { reload++ }) { Text(stringResource(R.string.action_retry)) }
                     }
                     is Listing.Ready -> if (l.items.isEmpty()) {
                         RowsNote(stringResource(R.string.sync_no_backups))
@@ -310,7 +326,8 @@ fun SyncScreen(
                         SettingsGroup {
                             l.items.forEachIndexed { i, b ->
                                 ListRow(
-                                    mark = { RowGlyph(MokeIcons.PhoneAndroid) },
+                                    mark = { RowGlyph(if (b.parsed?.platform == BackupName.PLATFORM_ANDROID) MokeIcons.PhoneAndroid else MokeIcons.InsertDriveFile) },
+                                    enabled = !usingFile && !uploading,
                                     title = b.parsed?.device ?: b.name,
                                     maxLines = Int.MAX_VALUE,
                                     subtitle = backupSubtitle(b),
@@ -321,34 +338,45 @@ fun SyncScreen(
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun SyncEmpty(
-    padding: PaddingValues,
-    onSetup: () -> Unit,
-    title: Int = R.string.sync_empty_title,
-    hint: Int = R.string.sync_empty_hint,
-    onRetry: (() -> Unit)? = null,
-) {
-    Box(
-        modifier = Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState())
-            .padding(horizontal = 32.dp, vertical = 16.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Column(modifier = Modifier.widthIn(max = 420.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Icon(MokeIcons.CloudSync, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(44.dp))
-            Text(stringResource(title), fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
-            Text(stringResource(hint), style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
-            MokeButton(onClick = onRetry ?: onSetup, modifier = Modifier.padding(top = 8.dp).sizeIn(minHeight = 48.dp)) {
-                Text(stringResource(if (onRetry != null) R.string.action_retry else R.string.sync_setup_webdav))
-            }
-            // Connecting again replaces what is stored, so it comes second while that may still open.
-            if (onRetry != null) {
-                TextButton(onClick = onSetup, modifier = Modifier.sizeIn(minHeight = 48.dp)) { Text(stringResource(R.string.sync_setup_webdav)) }
+            FileBackups(
+                pending = pending,
+                configured = settings != null,
+                canReuse = !settings?.syncPassword.isNullOrEmpty(),
+                enabled = !busy && !uploading && !usingFile,
+                onExport = { password ->
+                    if (uploading || usingFile) SyncOutcome.Failed(SyncError.Unavailable)
+                    else try {
+                        usingFile = true
+                        listJob?.cancelAndJoin()
+                        onExport(password)
+                    } finally {
+                        usingFile = false
+                        if (listing is Listing.Loading) reload++
+                    }
+                },
+                onOpen = { file ->
+                    if (!uploading && !usingFile) {
+                        usingFile = true
+                        try {
+                            listJob?.cancelAndJoin()
+                            onOpen(file)
+                        } finally {
+                            usingFile = false
+                        }
+                    }
+                },
+            )
+            if (settings == null) {
+                SectionHeader("WebDAV")
+                if (state is MokeViewModel.SyncSettingsState.Unreadable) {
+                    val hint = if (state.damaged) R.string.sync_config_damaged_hint else R.string.sync_config_unreadable_hint
+                    InfoNote(stringResource(hint), Modifier.padding(horizontal = RowPad), error = true)
+                    if (!state.damaged) TextButton(onClick = onRetryConfig) { Text(stringResource(R.string.action_retry)) }
+                }
+                SettingsGroup {
+                    ListRow(mark = { RowGlyph(MokeIcons.CloudSync) }, title = stringResource(R.string.sync_setup_webdav),
+                        subtitle = null, enabled = !usingFile, onClick = onSetup)
+                }
             }
         }
     }
@@ -489,14 +517,15 @@ private sealed interface Detail {
     data class Failed(val error: SyncError) : Detail
     data class NeedsPassword(val blob: ByteArray, val wrong: Boolean) : Detail
     data object Newer : Detail
+    data object NotBackup : Detail
     data object Corrupt : Detail
     data class Ready(val bundle: BackupFile) : Detail
 }
 
-/** 一个备份的详情：下载解密 → 勾选类别与方式 → 差异预览 → 恢复；删除是这里的上下文动作。 */
+/** Both sources use the same preview, confirmation and restore. Only a remote file may be deleted. */
 @Composable
 fun BackupScreen(
-    backup: RemoteBackup,
+    backup: BackupSource,
     onDownload: suspend (RemoteFile) -> SyncOutcome<Downloaded>,
     onDecrypt: suspend (ByteArray, String?) -> OpenOutcome,
     onRelease: (BackupFile) -> Unit,
@@ -518,7 +547,8 @@ fun BackupScreen(
 ) {
     val scope = rememberCoroutineScope()
     // What is shown here, and so what may be deleted.
-    var current by remember { mutableStateOf(backup) }
+    val context = LocalContext.current
+    var current by remember { mutableStateOf(backup as? RemoteBackup) }
     /** Why the last deletion left the file alone, although it did not fail. */
     var kept by remember { mutableStateOf<Int?>(null) }
     var detail by remember { mutableStateOf<Detail>(Detail.Loading) }
@@ -534,16 +564,28 @@ fun BackupScreen(
         // Back from signing in to a network: this visit's result is still shown, nothing is downloaded again.
         if (run != null) return@LaunchedEffect
         detail = Detail.Loading
-        detail = when (val r = onDownload(current.file)) {
-            is SyncOutcome.Failed -> Detail.Failed(r.error)
-            is SyncOutcome.Ok -> {
-                current = current.copy(file = r.value.file)
-                decryptToDetail(r.value.bytes, null, onDecrypt)
+        detail = when (backup) {
+            is BackupDocument -> when (val r = readBackup(context, backup.uri)) {
+                is SyncOutcome.Failed -> Detail.Failed(r.error)
+                is SyncOutcome.Ok -> decryptToDetail(r.value, null, onDecrypt)
+            }
+            is RemoteBackup -> {
+                val remote = checkNotNull(current)
+                when (val r = onDownload(remote.file)) {
+                    is SyncOutcome.Failed -> Detail.Failed(r.error)
+                    is SyncOutcome.Ok -> {
+                        current = remote.copy(file = r.value.file)
+                        decryptToDetail(r.value.bytes, null, onDecrypt)
+                    }
+                }
             }
         }
     }
 
-    Scaffold(topBar = { SyncTopBar(current.parsed?.device ?: current.name, onBack, subtitle = backupSubtitle(current)) }) { padding ->
+    val remote = current
+    val meta = (detail as? Detail.Ready)?.bundle?.meta ?: remote?.parsed
+    val title = meta?.device?.takeIf { it.isNotBlank() } ?: remote?.name ?: stringResource(R.string.sync_file_restore)
+    Scaffold(topBar = { SyncTopBar(title, onBack, subtitle = backupSubtitle(meta)) }) { padding ->
         CenteredScrollColumn(
             contentPadding = padding,
             innerPadding = RowsPadding,
@@ -566,7 +608,7 @@ fun BackupScreen(
             when (val d = detail) {
                 Detail.Loading -> Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = RowPad, vertical = 4.dp)) {
                     CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                    Text(stringResource(R.string.sync_backup_loading), style = MaterialTheme.typography.bodyMedium,
+                    Text(stringResource(if (remote == null) R.string.sync_file_loading else R.string.sync_backup_loading), style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 12.dp))
                 }
                 is Detail.Failed -> {
@@ -574,6 +616,7 @@ fun BackupScreen(
                     TextButton(onClick = { attempt++ }, modifier = Modifier.padding(horizontal = 6.dp)) { Text(stringResource(R.string.action_retry)) }
                 }
                 Detail.Newer -> InfoNote(stringResource(R.string.sync_backup_newer), Modifier.padding(horizontal = RowPad), error = true)
+                Detail.NotBackup -> InfoNote(stringResource(R.string.sync_file_unrecognized), Modifier.padding(horizontal = RowPad), error = true)
                 Detail.Corrupt -> InfoNote(stringResource(R.string.sync_backup_corrupt), Modifier.padding(horizontal = RowPad), error = true)
                 is Detail.NeedsPassword -> PasswordPrompt(d.wrong) { entered ->
                     detail = Detail.Loading
@@ -585,6 +628,7 @@ fun BackupScreen(
                         if (onStartRestore(plan)) detail = Detail.Loading
                     })
             }
+            if (remote == null) return@CenteredScrollColumn
             kept?.let {
                 InfoNote(stringResource(it), Modifier.padding(horizontal = RowPad), error = true)
                 if (detail is Detail.Ready) InfoNote(stringResource(R.string.sync_delete_check), Modifier.padding(horizontal = RowPad))
@@ -597,11 +641,11 @@ fun BackupScreen(
             }
         }
     }
-    if (confirmDelete) {
+    if (confirmDelete && remote != null) {
         ConfirmDialog(
             title = stringResource(R.string.sync_delete_title),
-            message = stringResource(R.string.sync_delete_message, current.name) +
-                if (current.file.etag == null) "\n\n" + stringResource(R.string.sync_delete_by_name) else "",
+            message = stringResource(R.string.sync_delete_message, remote.name) +
+                if (remote.file.etag == null) "\n\n" + stringResource(R.string.sync_delete_by_name) else "",
             confirmLabel = stringResource(R.string.action_delete),
             destructive = true,
             onConfirm = {
@@ -610,7 +654,7 @@ fun BackupScreen(
                 deleteError = null
                 kept = null
                 scope.launch {
-                    when (val r = onDelete(current.file)) {
+                    when (val r = onDelete(remote.file)) {
                         is SyncOutcome.Ok -> r.value?.let { now ->
                             (detail as? Detail.Ready)?.let { onRelease(it.bundle) }
                             detail = Detail.Loading
@@ -636,6 +680,8 @@ private suspend fun decryptToDetail(
 ): Detail = when (val r = onDecrypt(blob, password)) {
     is OpenOutcome.Ready -> Detail.Ready(r.file)
     is OpenOutcome.Failed -> Detail.Failed(r.error)
+    OpenOutcome.NotBackup -> Detail.NotBackup
+    OpenOutcome.PasswordRequired -> Detail.NeedsPassword(blob, wrong = false)
     OpenOutcome.WrongPassword -> Detail.NeedsPassword(blob, wrong = password != null)
     OpenOutcome.NewerFormat -> Detail.Newer
     OpenOutcome.Corrupt -> Detail.Corrupt
@@ -644,12 +690,15 @@ private suspend fun decryptToDetail(
 @Composable
 private fun PasswordPrompt(wrong: Boolean, onUnlock: (String) -> Unit) {
     var value by remember { mutableStateOf("") }
+    var shown by remember { mutableStateOf(false) }
     Text(stringResource(R.string.sync_backup_password_title), fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = RowPad))
     FormTextField(value, { value = it }, stringResource(R.string.sync_password),
         error = if (wrong) stringResource(R.string.sync_backup_password_wrong) else null, submitted = wrong,
         hint = stringResource(R.string.sync_backup_password_hint),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-        visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp))
+        trailingIcon = { RevealToggle(shown) { shown = !shown } },
+        visualTransformation = if (shown) VisualTransformation.None else PasswordVisualTransformation(),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp))
     MokeButton(onClick = { onUnlock(value) }, enabled = value.isNotEmpty(), modifier = Modifier.padding(horizontal = 6.dp).sizeIn(minHeight = 48.dp)) {
         Text(stringResource(R.string.sync_backup_unlock))
     }
@@ -829,7 +878,7 @@ private fun PlanPreview(plan: BackupPreview) {
         if (plan.selectable) stringResource(R.string.sync_preview_select_more) else null,
     )
     leftOut.forEach { lines += it to true }
-    if (plan.settings) lines += stringResource(R.string.sync_preview_settings) to false
+    if (plan.settings) lines += stringResource(if (plan.keepMissingPrefs) R.string.sync_file_prefs else R.string.sync_preview_settings) to false
     if (plan.danglingKeyRefs > 0) lines += pluralStringResource(R.plurals.sync_preview_dangling_keys, plan.danglingKeyRefs, plan.danglingKeyRefs) to true
     if (plan.danglingNetworkRefs > 0) lines += pluralStringResource(R.plurals.sync_preview_dangling, plan.danglingNetworkRefs, plan.danglingNetworkRefs) to true
     // Without other changes, keep only the notes about what stays out.

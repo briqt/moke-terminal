@@ -4,8 +4,7 @@
     <string name="menu_sync_off">Cadangkan dan pulihkan host, kunci, dan lainnya</string>
     <string name="menu_sync_last_backup">%1$s · Cadangan terakhir %2$s</string>
     <string name="sync_last_backup">Cadangan terakhir %1$s</string>
-    <string name="sync_empty_title">Cadangkan dan pulihkan konfigurasi Anda</string>
-    <string name="sync_empty_hint">Host, kunci, jaringan, sidik jari, dan preferensi dienkripsi lalu dicadangkan ke WebDAV. Anda memilih apa yang dipulihkan.</string>
+    <string name="sync_empty_hint">Cadangkan dan pulihkan host, kunci, jaringan, sidik jari, dan preferensi.</string>
     <string name="sync_config_unreadable">Tidak dapat membaca setelan cadangan</string>
     <string name="sync_config_damaged_hint">Setelan WebDAV rusak dan file aslinya tetap dipertahankan. Hubungkan lagi dengan sandi cadangan yang sama. Cadangan di WebDAV tidak terpengaruh.</string>
     <string name="sync_config_unreadable_hint">Setelan WebDAV tidak dapat dibaca saat ini. Coba lagi. Jika terus gagal, hubungkan lagi dengan sandi cadangan yang sama. Cadangan di WebDAV tidak terpengaruh.</string>
@@ -14,7 +13,7 @@
     <string name="sync_upload">Unggah konfigurasi perangkat ini</string>
     <string name="sync_uploading">Mengenkripsi dan mengunggah…</string>
     <string name="sync_uploaded">Diunggah: %1$s</string>
-    <string name="sync_backups">Cadangan</string>
+    <string name="sync_backups">Cadangan di WebDAV</string>
     <string name="sync_loading">Memuat…</string>
     <string name="sync_no_backups">Belum ada cadangan. Ketuk “Unggah konfigurasi perangkat ini” untuk membuatnya.</string>
     <string name="webdav_url">URL server</string>
@@ -56,8 +55,8 @@
     <string name="sync_err_unconfirmed">Tidak dapat memastikan setelan telah disimpan. Simpan lagi.</string>
     <string name="sync_unconfirmed_leave">Tidak dapat memastikan penyimpanan terakhir. Keluar tidak membatalkan setelan yang sudah ditulis. Jika Anda mengubah sandi cadangan, tetap di sini dan simpan lagi. Sandi tidak ditampilkan saat halaman ini dibuka ulang.</string>
     <string name="sync_backup_loading">Mengunduh dan mendekripsi…</string>
-    <string name="sync_backup_password_title">Cadangan ini memakai sandi berbeda</string>
-    <string name="sync_backup_password_hint">Masukkan sandi yang dipakai untuk membuat cadangan ini.</string>
+    <string name="sync_backup_password_title">Masukkan kata sandi cadangan</string>
+    <string name="sync_backup_password_hint">Jika lupa kata sandi, ekspor ulang dari perangkat asal.</string>
     <string name="sync_backup_password_wrong">Sandi salah atau file rusak.</string>
     <string name="sync_backup_unlock">Buka kunci</string>
     <string name="sync_backup_newer">Cadangan ini dibuat oleh versi lebih baru. Perbarui aplikasi terlebih dahulu.</string>
@@ -78,7 +77,7 @@
     <string name="sync_mode_merge">Gabung</string>
     <string name="sync_mode_replace">Ganti</string>
     <string name="sync_mode_merge_hint">Menambah atau memperbarui isi dari cadangan dan mempertahankan item yang hanya ada di perangkat ini. Pengecualian untuk preferensi: dipulihkan sesuai cadangan.</string>
-    <string name="sync_mode_replace_hint">Menyamakan item yang dipilih persis dengan cadangan. Item yang hanya ada di perangkat ini akan dihapus.</string>
+    <string name="sync_mode_replace_hint">Kategori yang dipilih akan diganti. Item yang hanya ada di perangkat ini akan dihapus. Lihat pratinjau untuk perubahan preferensi.</string>
     <string name="sync_auto_keys">“Kunci SSH” ikut dipilih karena sebagian host memakai kunci dari cadangan ini.</string>
     <string name="sync_auto_networks">“Jaringan” ikut dipilih karena sebagian host memakai jaringan dari cadangan ini.</string>
     <string name="sync_preview">Perubahan</string>
@@ -135,4 +134,23 @@
     <string name="sync_result_login">Jaringan yang perlu login di perangkat ini</string>
     <string name="sync_result_login_hint">Setiap perangkat masuk ke Tailscale secara terpisah.</string>
     <string name="sync_done">Selesai</string>
+
+    <string name="sync_files">File cadangan</string>
+    <string name="sync_file_export">Ekspor ke file</string>
+    <string name="sync_file_export_hint">Simpan cadangan terenkripsi</string>
+    <string name="sync_file_restore">Pulihkan dari file</string>
+    <string name="sync_file_restore_hint">Pilih yang akan dipulihkan</string>
+    <string name="sync_file_excluded">Tidak termasuk sesi masuk Tailscale dan font yang diunduh.</string>
+    <string name="sync_file_reuse">Sandi saat ini</string>
+    <string name="sync_file_other">Sandi lain</string>
+    <string name="sync_file_reuse_hint">File ini akan dienkripsi dengan kata sandi cadangan WebDAV.</string>
+    <string name="sync_file_password_hint">Gunakan minimal 8 karakter, sebaiknya 12 atau lebih. Tanpa kata sandi, cadangan tidak dapat dipulihkan.</string>
+    <string name="sync_file_encrypt">Enkripsi dan simpan</string>
+    <string name="sync_file_loading">Membaca dan mendekripsi…</string>
+    <string name="sync_file_unrecognized">File ini bukan cadangan Moke Terminal.</string>
+    <string name="sync_file_read_error">File tidak dapat dibaca. Periksa file dan coba lagi.</string>
+    <string name="sync_file_save_error">Cadangan tidak dapat disimpan. Coba folder lain.</string>
+    <string name="sync_file_saved">Cadangan disimpan</string>
+    <string name="sync_file_share_error">Cadangan ini tidak dapat dibagikan.</string>
+    <string name="sync_file_prefs">Preferensi yang tidak ada dalam cadangan tidak akan berubah.</string>
 </resources>

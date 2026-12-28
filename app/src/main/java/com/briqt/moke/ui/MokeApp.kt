@@ -322,7 +322,7 @@ private fun ListPage(app: AppPages, arrangement: PaneLayout, sessions: List<com.
         onReorderHosts = { vm.reorderHosts(it) },
         onOpenSession = { id -> if (id == page.sessionId) nav.change { dismissList() } else nav.leave { show(id) } },
         onOpenSessionFiles = { ts -> nav.leave { go(if (ts.id == work.sessionId) checkNotNull(work.terminal) else Screen.Terminal(ts.id)).let { if (it.side.docked || !it.side.over) it.open(SidePanel.FILES, nav.room) else it } } },
-        onCloseSession = { id -> if (id == page.sessionId) nav.ask { vm.closeSession(id) } else vm.closeSession(id) },
+        onCloseSession = { ts -> if (ts.id == page.sessionId) nav.ask { vm.closeSession(ts) } else vm.closeSession(ts) },
         onCloseEndedSessions = { if (sessions.any { it.id == page.sessionId && !it.alive.value }) nav.ask { vm.closeEndedSessions() } else vm.closeEndedSessions() },
         onDuplicateSession = { id -> nav.ask { app.launchSessionRequest("duplicate:$id", nav.screen, context) { vm.duplicateSession(id) } } },
         onReorderSessions = { vm.reorderSessions(it) },
@@ -351,8 +351,8 @@ private fun ListPage(app: AppPages, arrangement: PaneLayout, sessions: List<com.
         hostsState = hostsState,
         networkState = networksState,
         onRetryReads = vm::retryNetworkReads,
-        onEndTmux = { id, selection, onlyIfAlone -> vm.sessions.get(id)?.let { vm.tmuxEndCurrent(it, selection, onlyIfAlone) } ?: false },
-        onTmuxRefresh = { id -> vm.sessions.get(id)?.let { vm.refreshTmux(it) } },
+        onEndTmux = vm::tmuxEndCurrent,
+        onTmuxRefresh = { vm.refreshTmux(it) },
     ) }
 }
 

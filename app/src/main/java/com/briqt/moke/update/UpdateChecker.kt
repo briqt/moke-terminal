@@ -22,6 +22,8 @@ import org.json.JSONObject
 import org.w3c.dom.Element
 import org.xml.sax.InputSource
 import java.io.IOException
+import java.net.Proxy
+import java.net.ProxySelector
 import java.util.concurrent.TimeUnit
 import javax.xml.parsers.DocumentBuilderFactory
 import kotlin.coroutines.resumeWithException
@@ -110,11 +112,17 @@ object UpdateChecker {
     }
 
     // Cancel the call even if it is still waiting for headers or reading the body.
-    private suspend fun <T> OkHttpClient.get(url: String, api: Boolean = true, read: (Response) -> T): T =
+    private suspend fun <T> OkHttpClient.get(
+        url: String, api: Boolean = true, followRedirects: Boolean = true, read: (Response) -> T,
+    ): T =
         suspendCancellableCoroutine { waiting ->
             val request = Request.Builder().url(url).header("User-Agent", "moke-terminal")
             if (api) request.header("Accept", "application/vnd.github+json")
-            val call = newCall(request.build())
+            // A change of network may replace the system proxy selector.
+            val selector = ProxySelector.getDefault()
+            val client = newBuilder().followSslRedirects(false).followRedirects(followRedirects)
+            if (selector != null) client.proxySelector(selector) else client.proxy(Proxy.NO_PROXY)
+            val call = client.build().newCall(request.build())
             waiting.invokeOnCancellation { call.cancel() }
             call.enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) = waiting.resumeWithException(e)
@@ -129,8 +137,10 @@ object UpdateChecker {
             if (it.isSuccessful) parseFeed(it.body.string()) else emptyList()
         }
         // The redirect itself identifies the latest stable release.
-        return newBuilder().followRedirects(false).build().get("$REPO_URL/releases/latest", api = false) {
-            if (it.isRedirect) listOfNotNull(webRelease(it.header("Location"))) else emptyList()
+        return get("$REPO_URL/releases/latest", api = false, followRedirects = false) { response ->
+            if (!response.isRedirect) return@get emptyList()
+            val location = response.header("Location")?.let(response.request.url::resolve)
+            listOfNotNull(webRelease(location?.toString()))
         }
     }
 
