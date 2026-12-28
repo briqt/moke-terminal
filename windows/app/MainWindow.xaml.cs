@@ -93,6 +93,7 @@ public sealed partial class MainWindow : Window
                 if (browsing) ConfigurationChanged();
             }
             else SetFocus(false);
+            if (materialAvailable) Resize(true);
         };
         Terminal.LosingFocus += (_, _) => SetFocus(false);
         Panel.SizeChanged += (_, _) => Resize();
@@ -199,6 +200,11 @@ public sealed partial class MainWindow : Window
         }
         var value = msg.Field("value");
         if (kind == "configChanged") { ConfigurationChanged(); return; }
+        if (kind is "surfaceReady" or "surfaceReleased" or "surfaceFallback")
+        {
+            if (value.ValueKind == JsonValueKind.Number && value.TryGetUInt64(out ulong token)) PaperEvent(kind, token);
+            return;
+        }
         if (kind == "sections") { Sections(value); return; }
         if (kind == "storage") { ShowError(value.GetString() ?? "read"); return; }
         if (kind == "error") { ShowError(msg.Str("code")); return; }
@@ -341,6 +347,7 @@ public sealed partial class MainWindow : Window
         if (bound == 0 && id == 0) return true;
         if (!host.Check(Native.moke_surface(host.Handle, id == 0 ? bound : id, target == null ? 0 : hwnd,
                 target == null ? 0 : ((IWinRTObject)target).NativeObject.ThisPtr))) return false;
+        RetirePaper();
         if (id != bound) ++navigationEpoch;
         bound = id;
         ++inputEpoch;
@@ -396,7 +403,7 @@ public sealed partial class MainWindow : Window
             Light = accessibility.HighContrast ? 2u : Root.ActualTheme == ElementTheme.Light ? 1u : 0u
         };
         if (!moved && size.Equals(last)) return;
-        int status = Native.moke_resize(host.Handle, bound, size);
+        int status = DrawSurface(size);
         if (status == Native.Busy) DispatcherQueue.TryEnqueue(() => Resize(moved));
         else if (host.Check(status)) last = size;
     }
@@ -411,6 +418,7 @@ public sealed partial class MainWindow : Window
         placement.Stop();
         undoDeadline.Stop();
         ClearLogin();
+        StopMaterial(flush);
         keys?.Dispose();
         if (flush)
         {

@@ -68,6 +68,8 @@ internal static partial class Strings
     internal static string Theme => Zh ? "主题" : "Theme";
     internal static string[] Themes => Zh ? ["跟随系统", "浅色", "深色"] : ["System", "Light", "Dark"];
     internal static string Transparency => Zh ? "透明效果" : "Transparency effects";
+    internal static string TerminalTransparent => Zh ? "终端背景透明" : "Transparent terminal background";
+    internal static string Opacity => Zh ? "不透明度" : "Opacity";
     internal static string NoTransparency => Zh ? "系统已关闭透明效果。" : "Transparency is off in Windows.";
     internal static string Typography => Zh ? "排版" : "Typography";
     internal static string FontSize => Zh ? "字号" : "Font size";
