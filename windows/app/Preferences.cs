@@ -56,7 +56,7 @@ public sealed partial class MainWindow
             Grid.SetRowSpan(navigation, small ? 1 : 2);
             Grid.SetColumn(OptionsLayer, small ? 0 : 1);
             Grid.SetColumnSpan(OptionsLayer, small ? 2 : 1);
-            options.Padding = new Thickness(small ? 16 : 32);
+            appearance.Margin = input.Margin = new Thickness(small ? 16 : 32);
         };
         void Page(Button button, Border selection, StackPanel page, string title, FrameworkElement icon)
         {
@@ -191,15 +191,13 @@ public sealed partial class MainWindow
     {
         AutomationProperties.SetName(control, title);
         AutomationProperties.SetHelpText(control, hint);
-        var card = new Grid { Style = StyleFor("PreferenceRowStyle") };
-        // Center the whole layout, including a wrapped field, inside the
-        // minimum hit height. An empty Auto row cannot absorb surplus height.
-        var row = new Grid { ColumnSpacing = 16, VerticalAlignment = VerticalAlignment.Center };
-        card.Children.Add(row);
+        var row = new Grid { Style = StyleFor("PreferenceRowStyle"), ColumnSpacing = 16 };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new ColumnDefinition());
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        // Align each child to the same center. Only a wrapped field needs
+        // space in the second row.
+        row.RowDefinitions.Add(new RowDefinition());
         row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         icon.VerticalAlignment = VerticalAlignment.Center;
         row.Children.Add(icon);
@@ -235,7 +233,9 @@ public sealed partial class MainWindow
                 titleWidth = NaturalWidth(caption);
                 noteWidth = note == null ? 0 : NaturalWidth(note) / 2;
             }
-            double available = row.ActualWidth - icon.ActualWidth - 2 * row.ColumnSpacing - control.ActualWidth;
+            double available = row.ActualWidth - row.Padding.Left - row.Padding.Right -
+                row.BorderThickness.Left - row.BorderThickness.Right -
+                icon.ActualWidth - 2 * row.ColumnSpacing - control.ActualWidth;
             bool below = available < titleWidth || (note?.Visibility == Visibility.Visible && available < noteWidth);
             if (below == (Grid.GetRow(control) == 1)) return;
             control.HorizontalAlignment = below ? HorizontalAlignment.Left : HorizontalAlignment.Right;
@@ -249,8 +249,8 @@ public sealed partial class MainWindow
         control.SizeChanged += Fit;
         row.Children.Add(info);
         row.Children.Add(control);
-        group.Children.Add(card);
-        return card;
+        group.Children.Add(row);
+        return row;
     }
 
     private Storyboard? entrance;

@@ -151,7 +151,7 @@
                                 Background="{ThemeResource LayerFillColorDefaultBrush}"
                                 BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                                 BorderThickness="1,1,0,0" CornerRadius="8,0,0,0">
-                            <ScrollViewer x:Name="options" IsTabStop="False" Padding="32"
+                            <ScrollViewer x:Name="options" IsTabStop="False"
                                           HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled"
                                           HorizontalContentAlignment="Stretch" VerticalContentAlignment="Top"/>
                         </Border>
