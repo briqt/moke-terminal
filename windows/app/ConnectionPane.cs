@@ -27,9 +27,15 @@ public sealed partial class MainWindow
     {
         if (!host.SendTracked(open == null ? "restart" : "open", row.Id, open, result =>
         {
-            if (!sessions.Contains(row)) return;
             var login = row.Remote!;
             login.Complete(result);
+            if (!sessions.Contains(row))
+            {
+                // A rejected open may retire its provisional view before the error arrives.
+                if (open != null && login.Attempt == 0 && result.Str("status") == "error")
+                    ShowError("ssh", Strings.HostError(login.Error));
+                return;
+            }
             if (open != null && !result.Ok() && login.Attempt == 0)
             {
                 Remove(row, false);

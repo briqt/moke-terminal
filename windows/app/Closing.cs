@@ -110,7 +110,8 @@ public sealed partial class MainWindow
     private void RestorePageFocus()
     {
         if (host.Closing || modal) return;
-        if (settings) (ReferenceEquals(options.Content, input) ? inputButton : appearanceButton).Focus(FocusState.Programmatic);
+        if (browsing) FocusHosts();
+        else if (settings) (ReferenceEquals(options.Content, input) ? inputButton : appearanceButton).Focus(FocusState.Programmatic);
         else if (current is { } row) Switch(row);
     }
 

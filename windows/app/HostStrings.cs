@@ -7,6 +7,43 @@ internal static partial class Strings
 {
     internal static string Local => Zh ? "本机" : "Local";
     internal static string Hosts => Zh ? "主机" : "Hosts";
+    internal static string MyHosts => Zh ? "我的主机" : "My hosts";
+    internal static string SearchHosts => Zh ? "搜索主机" : "Search hosts";
+    internal static string NoHosts => Zh ? "暂无主机" : "No hosts yet";
+    internal static string NoMatch => Zh ? "未找到匹配的主机" : "No matching hosts";
+    internal static string AddHost => Zh ? "添加主机" : "Add host";
+    internal static string EditHost => Zh ? "编辑主机" : "Edit host";
+    internal static string Refresh => Zh ? "刷新" : "Refresh";
+    internal static string Delete => Zh ? "删除" : "Delete";
+    internal static string More => Zh ? "更多" : "More";
+    internal static string DeleteHost => Zh ? "删除此主机？" : "Delete this host?";
+    internal static string CannotUndo => Zh ? "此操作无法撤销。" : "This can't be undone.";
+    internal static string Back => Zh ? "返回" : "Back";
+    internal static string Save => Zh ? "保存" : "Save";
+    internal static string SaveConnect => Zh ? "保存并连接" : "Save and connect";
+    internal static string HostName => Zh ? "名称" : "Name";
+    internal static string HostGroup => Zh ? "分组" : "Group";
+    internal static string UserName => Zh ? "用户名" : "Username";
+    internal static string Address => Zh ? "主机地址" : "Host address";
+    internal static string Port => Zh ? "端口" : "Port";
+    internal static string PasswordOnConnect => Zh ? "SSH 连接时输入密码。" : "Enter your password when connecting over SSH.";
+    internal static string Latest => Zh ? "当前保存的主机" : "Currently saved host";
+    internal static string LoadSaved => Zh ? "使用已保存的内容" : "Use saved details";
+    internal static string KeepDraft => Zh ? "保留我的修改" : "Keep my changes";
+    internal static string Incompatible => Zh ? "终端组件不支持 SSH 连接。请更新应用。" :
+        "The terminal component does not support SSH. Update the app.";
+    internal static string AttentionNeeded => Zh ? "需要处理" : "Needs attention";
+    internal static string SessionCount(int count) => Zh ? $"{count} 个会话" : count == 1 ? "1 session" : $"{count} sessions";
+    internal static string LastConnection(long milliseconds)
+    {
+        if (milliseconds <= 0 || milliseconds > 253402300799999) return "";
+        var time = DateTimeOffset.FromUnixTimeMilliseconds(milliseconds).LocalDateTime;
+        var now = DateTime.Now;
+        if (time > now || time.Date == now.Date) return time.ToString("HH:mm");
+        if (time.Date == now.Date.AddDays(-1)) return Zh ? "昨天" : "Yesterday";
+        return time.ToString(Zh ? "M 月 d 日" : "MMM d", System.Globalization.CultureInfo.InvariantCulture);
+    }
+
     internal static string Reconnect => Zh ? "重新连接" : "Reconnect";
     internal static string ClosePane => Zh ? "关闭窗格" : "Close pane";
     internal static string TrustHost => Zh ? "信任此主机？" : "Trust this host?";
@@ -29,6 +66,9 @@ internal static partial class Strings
 
     internal static string HostError(string code) => code switch
     {
+        "user" => Zh ? "请填写用户名。" : "Enter a username.",
+        "address" => Zh ? "请填写有效的主机地址。" : "Enter a valid host address.",
+        "port" => Zh ? "端口须为 1 到 65535 之间的整数。" : "Enter a port from 1 to 65535.",
         "changed" => Zh ? "主机指纹已变更，连接已中止。请核实服务器身份。" :
             "The host key changed. Connection stopped. Verify the server’s identity.",
         "refused" => Zh ? "未信任此主机，连接已中止。" : "Host key rejected. Connection stopped.",

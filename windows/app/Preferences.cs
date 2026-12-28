@@ -218,6 +218,7 @@ public sealed partial class MainWindow
     {
         if (host.Closing || modal) return;
         SetFocus(false);
+        HostPage.Visibility = Visibility.Collapsed;
         Terminal.Visibility = Visibility.Collapsed;
         Preferences.Visibility = Visibility.Visible;
         options.Content = terminalPage ? input : appearance;

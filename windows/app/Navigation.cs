@@ -155,6 +155,7 @@ public sealed partial class MainWindow
             Describe(Add, Strings.New(shells.Find(s => s.Id == catalog.Str("default")).Name ?? ""));
             UpdateDefault();
             FillMenu();
+            if (browsing) DrawCards();
         });
     }
 
@@ -245,7 +246,7 @@ public sealed partial class MainWindow
         (0, 117) => () =>
         {
             if (focus) Toggle.Focus(FocusState.Keyboard);
-            else if (settings && current != null) Switch(current);
+            else if (offTerminal && current != null) Switch(current);
             else FocusTerminal();
         },
         (0, 93) or (4, 121) when focus => () =>
@@ -254,6 +255,7 @@ public sealed partial class MainWindow
             DispatcherQueue.TryEnqueue(() => { if (focus && epoch == inputEpoch && !host.Closing) ShowMenu(new Point(16, 12)); });
         },
         (8, 9) or (12, 9) => () => Cycle(mods == 8 ? 1 : -1),
+        (12, 0x48) when remoteEnabled => ShowHosts,
         (12, 0x54) => () => Open(),
         (12, 0x57) => () => { if (current != null) RequestClose(current); },
         (12, 0x42) => ToggleSidebar,

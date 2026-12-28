@@ -45,7 +45,7 @@ public sealed partial class MainWindow : Window
     private string menuAction = "";
     private long menuEpoch;
     private JsonObject? pasteTarget;
-    private bool offTerminal => settings;
+    private bool offTerminal => settings || browsing;
 
     // Resource lookup may return an untyped WinRT wrapper in a native build.
     private static Style StyleFor(string key) => Application.Current.Resources[key].As<Style>();
@@ -130,6 +130,7 @@ public sealed partial class MainWindow : Window
                 Answer(current, question, false);
             }
         };
+        SetupHostPage();
         SetupControls();
         SetupPreferences();
         SetupClosing();
@@ -142,6 +143,7 @@ public sealed partial class MainWindow : Window
             if (host.Closing) return;
             if (!result.Ok()) ShowError("read");
             Restore(result.Field("data"));
+            CheckRemoteSupport();
             RefreshShells();
             Activate();
         }
@@ -245,8 +247,9 @@ public sealed partial class MainWindow : Window
     private bool Switch(SessionRow row, bool opening = false)
     {
         if (row.Hidden || host.Closing || modal || !sessions.Contains(row)) return false;
-        if (settings)
+        if (offTerminal)
         {
+            HostPage.Visibility = Visibility.Collapsed;
             Preferences.Visibility = Visibility.Collapsed;
             Terminal.Visibility = Visibility.Visible;
             Root.UpdateLayout();
@@ -264,9 +267,11 @@ public sealed partial class MainWindow : Window
     {
         ArrangeRows();
         foreach (var row in sessions) row.HighlightRow(!offTerminal && current == row);
+        HostsSelected.Visibility = browsing ? Visibility.Visible : Visibility.Collapsed;
+        if (browsing) UpdateCardStatus();
         SettingsSelected.Visibility = settings ? Visibility.Visible : Visibility.Collapsed;
         Heading.Visibility = offTerminal ? Visibility.Collapsed : Visibility.Visible;
-        Title = SessionTitle.Text = settings ? Strings.Settings : current?.Caption ?? "";
+        Title = SessionTitle.Text = browsing ? Strings.Hosts : settings ? Strings.Settings : current?.Caption ?? "";
         Location.Text = current?.Remote?.Target.Target ?? current?.State.Str("directory") ?? "";
         if (sessions.Any(s => !s.Hidden && s.Ticking)) elapsed.Start();
         else elapsed.Stop();
