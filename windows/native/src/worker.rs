@@ -250,8 +250,9 @@ impl View {
             attempt: login.attempt,
             question: self.shell.as_ref().map_or(0, |s| s.question),
             allowed: self.expires.is_none()
-                && !login.invalidated()
-                && matches!(self.stage, "ready" | "asking"),
+                && self.window != 0
+                && self.size.visible()
+                && (self.stage == "ready" || (self.stage == "asking" && !login.invalidated())),
         })
     }
     fn cancelled(&self) -> bool {
@@ -341,6 +342,7 @@ impl View {
         }
         if session::ready(&snapshot) && self.opening.is_some() {
             self.phase = "ready";
+            let _ = self.sync_visibility().await;
             self.status.changed = true;
             self.changed_io();
             if let Some(login) = &self.login

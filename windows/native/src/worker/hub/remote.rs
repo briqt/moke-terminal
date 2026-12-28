@@ -143,7 +143,7 @@ impl Hub {
         let v = &mut self.views[i];
         match Shell::connect(kernel, login, size).await {
             Ok(mut shell) => {
-                let _ = shell.visibility(v.on_show).await;
+                let _ = shell.visibility(v.shows_terminal()).await;
                 v.updates = Some(Box::pin(session::next(Some(&shell))));
                 v.shell = Some(shell);
             }
@@ -153,27 +153,6 @@ impl Hub {
                 v.reason = if e == "conflict" { e } else { "connect" };
                 v.finish_open(Err(e))
             }
-        }
-    }
-
-    pub(super) async fn withdraw_changed(&mut self, kernel: &Kernel) {
-        for v in &mut self.views {
-            if v.phase != "starting"
-                || v.opening.is_none()
-                || !v.login.as_ref().is_some_and(|l| l.invalidated())
-            {
-                continue;
-            }
-            if let Some(old) = &v.previous {
-                v.frame = old.frame.clone();
-                v.paint()
-            }
-            v.phase = "failed";
-            v.reason = "conflict";
-            v.stage = "disconnected";
-            v.status.changed = true;
-            v.finish_open(Err("conflict"));
-            v.close(kernel).await;
         }
     }
 

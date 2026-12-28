@@ -33,6 +33,7 @@ pub struct Shell {
     pub history_generation: i64,
     pub encoding_revision: i64,
     epoch: i64,
+    visible: bool,
 }
 
 fn seed(view: u64, size: Size) -> Seed {
@@ -197,6 +198,7 @@ impl Shell {
             history_generation: 0,
             encoding_revision: 0,
             epoch: 0,
+            visible: false,
         })
     }
     pub async fn close(self, kernel: &Kernel) {
@@ -228,6 +230,9 @@ impl Shell {
     }
 
     pub async fn visibility(&mut self, visible: bool) -> Result<()> {
+        if self.epoch != 0 && self.visible == visible {
+            return Ok(());
+        }
         self.epoch += 1;
         let epoch = self.epoch;
         self.session
@@ -243,7 +248,9 @@ impl Shell {
             })
             .await
             .map_err(|_| "closed")?
-            .map_err(|_| "context")
+            .map_err(|_| "context")?;
+        self.visible = visible;
+        Ok(())
     }
     pub async fn write(&self, input: Input, follow: bool) -> Result<()> {
         let question = self.question;

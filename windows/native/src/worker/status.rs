@@ -61,6 +61,17 @@ impl View {
         use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
         self.sync_window(|| unsafe { GetForegroundWindow() }).await
     }
+    // A bound pane can show the server's first question before XAML
+    // gives it keyboard focus. This does not mark the pane as read or
+    // authorize input. Those still require their own current bindings.
+    pub(super) fn shows_terminal(&self) -> bool {
+        self.on_show
+            || (self.login.is_some()
+                && self.phase == "starting"
+                && self.window != 0
+                && self.size.visible()
+                && self.expires.is_none())
+    }
     async fn sync_window(
         &mut self,
         front: impl FnOnce() -> windows::Win32::Foundation::HWND,
@@ -83,9 +94,10 @@ impl View {
             if shown {
                 self.seen()
             }
-            if let Some(shell) = &mut self.shell {
-                shell.visibility(shown).await?;
-            }
+        }
+        let visible = self.shows_terminal();
+        if let Some(shell) = &mut self.shell {
+            shell.visibility(visible).await?;
         }
         Ok(())
     }

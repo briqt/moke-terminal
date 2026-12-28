@@ -133,7 +133,6 @@ impl Hub {
                 Ok(())=changes.changed()=>{
                     let generation=*changes.borrow_and_update();
                     self.shared.events.notify(0,"configChanged",json!(generation));
-                    self.withdraw_changed(kernel).await;
                 }
                 Ok(())=directory.changed()=>self.directory=directory.borrow_and_update().clone(),
                 Some(start)=self.started.recv()=>self.start_ssh(kernel,start).await,
@@ -205,6 +204,20 @@ impl Hub {
                     self.shared.events.notify(v.id, "exit", Value::Null);
                 }
                 self.shared.events.finish(id, Err("cancelled"));
+            } else if v.phase == "starting"
+                && v.opening.is_some()
+                && v.login.as_ref().is_some_and(|l| l.invalidated())
+            {
+                if let Some(old) = &v.previous {
+                    v.frame = old.frame.clone();
+                    v.paint()
+                }
+                v.phase = "failed";
+                v.reason = "conflict";
+                v.stage = "disconnected";
+                v.status.changed = true;
+                v.finish_open(Err("conflict"));
+                v.close(kernel).await;
             } else if v.expires.is_some_and(|end| now >= end) {
                 v.close(kernel).await;
                 v.removed = true;
