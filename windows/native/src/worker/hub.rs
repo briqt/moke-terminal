@@ -23,6 +23,7 @@ pub(super) struct Hub {
     started: mpsc::UnboundedReceiver<remote::Start>,
     sections: Vec<Value>,
     group_order: Vec<String>,
+    directory: moke_desktop::remote::Directory,
     cursor: usize,
     writes: usize,
     queries: Vec<probe::Batch>,
@@ -85,6 +86,7 @@ impl Hub {
             started,
             sections: vec![],
             group_order: vec![],
+            directory: Default::default(),
             cursor: 0,
             writes: 0,
             queries: vec![],
@@ -115,6 +117,8 @@ impl Hub {
         self.views.len() - 1
     }
     pub async fn run(&mut self, kernel: &Kernel, mut rx: mpsc::UnboundedReceiver<Message>) {
+        let mut directory = kernel.catalog.directory();
+        self.directory = directory.borrow_and_update().clone();
         while !self.shared.events.closing.load(Ordering::Acquire) {
             let wake = self
                 .views
@@ -125,6 +129,7 @@ impl Hub {
             let mut changed = true;
             tokio::select! {
                 (batch,results)=probe::next(&mut self.queries)=>self.probed(batch,results),
+                Ok(())=directory.changed()=>self.directory=directory.borrow_and_update().clone(),
                 Some(start)=self.started.recv()=>self.start_ssh(kernel,start).await,
                 Some(answer)=self.answers.recv()=>self.answer(kernel,answer).await,
                 message=rx.recv()=>{

@@ -15,14 +15,35 @@ use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
-use tokio::sync::{Mutex, MutexGuard};
+use tokio::sync::{Mutex, MutexGuard, watch};
 
 mod login;
 pub use login::{Login, Prompt};
 
 pub type Result<T> = std::result::Result<T, &'static str>;
 
+#[derive(Clone, Default, PartialEq)]
+pub struct Directory(std::collections::HashMap<String, (String, moke_domain::RouteHost)>);
+
+impl Directory {
+    fn remember(&mut self, h: &RestoreHost) {
+        let label = if h.label.is_empty() {
+            &h.host
+        } else {
+            &h.label
+        };
+        self.0.insert(h.id.clone(), (label.clone(), route_host(h)));
+    }
+    pub fn group(&self, host: &moke_domain::RouteHost) -> (Option<&str>, bool) {
+        match self.0.get(&host.id) {
+            Some((label, live)) => (Some(label), live != host),
+            None => (None, true),
+        }
+    }
+}
+
 pub struct Catalog {
+    directory: watch::Sender<Directory>,
     store: Storage,
     root: OperationId,
     // Keep the last read, original record check and submit together. The
@@ -170,7 +191,11 @@ impl Catalog {
             root,
             writes: Mutex::new(root.serial),
             conflict: Default::default(),
+            directory: watch::channel(Directory::default()).0,
         })
+    }
+    pub fn directory(&self) -> watch::Receiver<Directory> {
+        self.directory.subscribe()
     }
     pub async fn finish(&self) {
         self.store.finish(self.root).await;
@@ -198,10 +223,19 @@ impl Catalog {
     // edit has already checked. Even read-only projections take the guard.
     async fn hosts(&self, _guard: &MutexGuard<'_, u64>) -> Result<(Vec<Stored<RestoreHost>>, u64)> {
         let (bytes, lineage) = self.read(Block::Hosts).await?;
-        Ok((
-            rows(bytes.as_ref(), storage_id, invalid_id).map_err(|_| "read")?,
-            lineage,
-        ))
+        let records = rows(bytes.as_ref(), storage_id, invalid_id).map_err(|_| "read")?;
+        let mut directory = Directory::default();
+        for row in &records {
+            directory.remember(&row.record)
+        }
+        self.directory.send_if_modified(|known| {
+            if *known == directory {
+                return false;
+            }
+            *known = directory;
+            true
+        });
+        Ok((records, lineage))
     }
     /// The caller takes a token before starting a physical host write.
     pub fn host_write(&self) -> HostWrite {
@@ -279,6 +313,7 @@ impl Catalog {
             base,
         };
         self.submit(&mut next, edit, cancel).await?;
+        self.directory.send_modify(|d| d.remember(&entry.record));
         Ok(card(&entry.record))
     }
     pub async fn delete(&self, reference: &Value, cancel: &AtomicBool) -> Result<()> {
@@ -286,10 +321,16 @@ impl Catalog {
         let row = selected(self.hosts(&next).await?.0, reference)?;
         self.submit(
             &mut next,
-            StoreEdit::HostDelete { id: row.record.id },
+            StoreEdit::HostDelete {
+                id: row.record.id.clone(),
+            },
             cancel,
         )
-        .await
+        .await?;
+        self.directory.send_modify(|d| {
+            d.0.remove(&row.record.id);
+        });
+        Ok(())
     }
     pub async fn touch(&self, reference: &Value) -> Result<()> {
         let mut next = self.writes.lock().await;
@@ -318,9 +359,18 @@ mod tests {
         let fields = json!({"name":"a","user":"person","address":"first"});
         let mut row = draft(&fields, "id".into()).unwrap();
         let saved = card(&row.record);
+        let frozen = route_host(&row.record);
+        let mut directory = Directory::default();
+        directory.remember(&row.record);
+        assert_eq!(directory.group(&frozen), (Some("a"), false));
         row.record.last_connected_at = 123;
         assert!(selected(vec![row.clone()], &saved).is_ok());
+        row.record.label = "new name".into();
+        directory.remember(&row.record);
+        assert_eq!(directory.group(&frozen), (Some("new name"), false));
         row.record.host = "second".into();
+        directory.remember(&row.record);
+        assert_eq!(directory.group(&frozen), (Some("new name"), true));
         assert!(matches!(
             selected(vec![row.clone()], &saved),
             Err("conflict")
@@ -345,6 +395,7 @@ mod tests {
             },
             writes: Mutex::new(1),
             conflict: Default::default(),
+            directory: watch::channel(Directory::default()).0,
         };
         let reference = json!({"source":"saved","id":"sample"});
         let mut cx = Context::from_waker(Waker::noop());

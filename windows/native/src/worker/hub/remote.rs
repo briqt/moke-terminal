@@ -165,21 +165,30 @@ impl Hub {
             .iter_mut()
             .filter(|v| v.id != PREVIEW && v.phase != "new" && v.expires.is_none() && !v.removed)
         {
-            let (host, name) = match &v.login {
-                Some(login) => (
-                    login.host.target.host.id.clone(),
-                    v.item["name"].as_str().unwrap_or("").to_owned(),
-                ),
+            let (host, name, target_key, changed) = match &v.login {
+                Some(login) => {
+                    let target = &login.host.target;
+                    let (label, changed) = self.directory.group(&target.host);
+                    let name = label
+                        .or_else(|| v.item["name"].as_str())
+                        .unwrap_or_default();
+                    let key = moke_domain::tmux_target_stamp(
+                        &target.host,
+                        target.jump.as_ref(),
+                        target.network.as_ref(),
+                    );
+                    (target.host.id.clone(), name.to_owned(), key, changed)
+                }
                 None => Default::default(),
             };
             v.publish(titles.entry(host.clone()).or_default());
             views.push(v.id);
             all.push(ListedSession {
-                host: host.clone(),
+                host,
                 row: SessionListRow {
                     display_name: name,
                     group: String::new(),
-                    target_key: host,
+                    target_key,
                     path: None,
                     directory_key: None,
                     directory_label: None,
@@ -187,7 +196,7 @@ impl Hub {
                     last_activity_at: 0,
                 },
                 epoch: 0,
-                changed: false,
+                changed,
                 destination: Choice::Shell,
                 catalog: None,
             });
