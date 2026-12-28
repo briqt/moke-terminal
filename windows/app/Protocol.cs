@@ -13,6 +13,8 @@ internal static class Protocol
         => item.Field(key) is { ValueKind: JsonValueKind.String } value ? value.GetString()! : "";
     internal static int Int(this JsonElement item, string key, int fallback = 0)
         => item.Field(key) is { ValueKind: JsonValueKind.Number } value && value.TryGetInt32(out int n) ? n : fallback;
+    internal static ulong Number(this JsonElement item, string key)
+        => item.Field(key) is { ValueKind: JsonValueKind.Number } value && value.TryGetUInt64(out ulong n) ? n : 0;
     internal static bool Flag(this JsonElement item, string key)
         => item.Field(key).ValueKind == JsonValueKind.True;
     internal static bool Ok(this JsonElement result) => result.Str("status") == "ok";

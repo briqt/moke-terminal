@@ -104,6 +104,59 @@ internal static unsafe class Program
             throw new Exception("Session detail mismatch");
     }
 
+    private static void CheckRemote()
+    {
+        static JsonElement Parse(string json)
+        {
+            using var doc = JsonDocument.Parse(json);
+            return doc.RootElement.Clone();
+        }
+        var saved = SavedHost.Read(Parse("""
+            {"source":"saved","id":"a","revision":"r1","name":"","group":"","address":"example.invalid","user":"u","port":22,"auth":"password","last":0}
+            """)) ?? throw new Exception("Missing saved host");
+        if (SavedHost.Read(Parse("""{"source":"config","id":"a"}""")) != null ||
+            SavedHost.Draft(saved, "", "", "u", "example.invalid", "65535", out var edit) != null ||
+            (string)edit["revision"] != "r1" || (int)edit["port"] != 65535 || edit.Count != 8 ||
+            SavedHost.Draft(null, "", "", "u", "::1", "22", out var create) != null || create.Count != 5 ||
+            SavedHost.Draft(null, "", "", " ", "::1", "22", out _) != "user" ||
+            SavedHost.Draft(null, "", "", "u", "u@host", "22", out _) != "address")
+            throw new Exception("Host draft mismatch");
+        foreach (string port in new[] { "", "0", "-1", "+1", "65536", "2.2" })
+            if (SavedHost.Draft(null, "", "", "u", "::1", port, out _) != "port")
+                throw new Exception("Invalid port accepted");
+
+        var login = new Connection(saved);
+        var password = Parse("""
+            {"attempt":5,"ask":9,"kind":"password","address":"example.invalid","port":22,"user":"u"}
+            """);
+        login.Begin(13);
+        if (login.AcceptsInput || !login.Prompt(password) || login.Dismiss(4, 9) || login.Dismiss(5, 8))
+            throw new Exception("Question mismatch");
+        var bytes = new System.Buffers.ArrayBufferWriter<byte>();
+        const string sample = " \u03BB\"\\ ";
+        login.Question.WritePassword(bytes, 7, sample);
+        using (var doc = JsonDocument.Parse(bytes.WrittenMemory))
+        {
+            var command = doc.RootElement;
+            if (command.Str("op") != "answer" || command.Number("view") != 7 ||
+                command.Number("attempt") != 5 || command.Number("ask") != 9 || command.Str("value") != sample)
+                throw new Exception("Answer mismatch");
+        }
+        bytes.Clear();
+        login.Cancel();
+        if (login.Question != null || login.Prompt(password)) throw new Exception("Cancelled prompt returned");
+        login.Complete(Parse("""{"status":"cancelled"}"""));
+        login.Begin(14);
+        if (login.Prompt(password) || login.AcceptsInput ||
+            !login.Snapshot(Parse("""{"source":"saved","host":"a","attempt":6,"stage":"asking"}""")) ||
+            login.AcceptsInput ||
+            !login.Snapshot(Parse("""{"source":"saved","host":"a","attempt":6,"stage":"asking","question":17}""")) ||
+            !login.AcceptsInput || login.Prompt(password) || (ulong)login.PasteTarget()["question"] != 17 ||
+            !login.Snapshot(Parse("""{"source":"saved","host":"a","attempt":6,"stage":"opening"}""")) ||
+            login.AcceptsInput)
+            throw new Exception("Input carried across connection attempts");
+    }
+
     public static void Main()
     {
         Expect(Native.moke_measure(96, 120, 30, 21, out var normal));
@@ -112,6 +165,7 @@ internal static unsafe class Program
         Expect((int)large.Height, (int)normal.Height * 2);
         Expect(Native.moke_measure(0, 120, 30, 21, out _), -2);
         CheckDetail();
+        CheckRemote();
         Expect(sizeof(Native.Size), 28);
         Expect(sizeof(Native.Pointer), 28);
         Expect(Native.moke_measure(96, 120, 30, 0, out var automatic));

@@ -1,6 +1,7 @@
 // Copyright (C) 2026 briqt
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+using System.Buffers;
 using System.Text.Json.Nodes;
 using System.Text.Json;
 using Microsoft.UI.Dispatching;
@@ -95,19 +96,49 @@ internal sealed class Host
     // Results and events borrow the poll buffer. Only retain cloned data.
     private readonly Dictionary<ulong, (bool Write, Action<JsonElement>? Complete)> pending = new();
 
-    internal unsafe bool Send(string operation, ulong view = 0, JsonObject? args = null,
+    internal bool Send(string operation, ulong view = 0, JsonObject? args = null,
         Action<JsonElement>? complete = null)
+        => SendTracked(operation, view, args, complete, out _);
+
+    internal bool SendTracked(string operation, ulong view, JsonObject? args,
+        Action<JsonElement>? complete, out ulong id)
     {
-        bool write = operation == "set";
-        if (Closing && !(write && Phase == ClosePhase.Preparing)) return false;
+        id = 0;
+        bool write = operation is "set" or "saveHost" or "deleteHost";
+        if (Closing && !(operation == "set" && Phase == ClosePhase.Preparing)) return false;
         args ??= new JsonObject();
         args["op"] = operation;
         if (view != 0) args["view"] = view;
         using var output = new MemoryStream();
         using (var writer = new Utf8JsonWriter(output)) args.WriteTo(writer);
-        ulong id = ++serial;
-        fixed (byte* ptr = output.GetBuffer())
-            if (!Check(Native.moke_command(handle, id, ptr, (nuint)output.Length))) return false;
+        return Submit(output.GetBuffer().AsSpan(0, (int)output.Length), write, complete, out id);
+    }
+
+    internal bool SendPassword(ulong view, LoginQuestion question, ReadOnlySpan<char> password, Action<JsonElement> complete)
+    {
+        if (Closing) return false;
+        var bytes = new ArrayBufferWriter<byte>(checked(512 + password.Length * 6));
+        try
+        {
+            question.WritePassword(bytes, view, password);
+            return Submit(bytes.WrittenSpan, false, complete, out _);
+        }
+        finally { bytes.Clear(); }
+    }
+
+    internal bool Cancel(ulong id)
+    {
+        if (Closing || id == 0 || !pending.ContainsKey(id)) return false;
+        int status = Native.moke_cancel(handle, id);
+        // The completion can already be queued for delivery.
+        return status != -2 && Check(status);
+    }
+
+    private unsafe bool Submit(ReadOnlySpan<byte> bytes, bool write, Action<JsonElement>? complete, out ulong id)
+    {
+        id = ++serial;
+        fixed (byte* ptr = bytes)
+            if (!Check(Native.moke_command(handle, id, ptr, (nuint)bytes.Length))) return false;
         if (write) ++writes;
         if (write || complete != null) pending.Add(id, (write, complete));
         return true;
