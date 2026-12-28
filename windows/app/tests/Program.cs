@@ -125,6 +125,61 @@ internal static unsafe class Program
             saved.SameEndpoint(saved with { Id = "b" }) || saved.SameEndpoint(saved with { User = "v" }) ||
             saved.SameEndpoint(saved with { Address = "other.invalid" }) || saved.SameEndpoint(saved with { Port = 2222 }))
             throw new Exception("Connected host mismatch");
+        var mux = RemoteHost.Read(Parse("""
+            {"source":"saved","id":"a","revision":"r1","address":"example.invalid","user":"u","port":22,"auth":"password","tmux":true}
+            """)) ?? throw new Exception("Missing host");
+        if (!mux.Tmux || saved.Tmux ||
+            RemoteHost.Draft(mux, "", "", "u", "::1", "22", out _) != "unsupported" ||
+            RemoteHost.Draft(mux, "", "", "u", "::1", "22", out var keep, true) != null || !(bool)keep["tmux"] ||
+            RemoteHost.Draft(mux, "", "", "u", "::1", "22", out var disable, false) != null || (bool)disable["tmux"])
+            throw new Exception("Multiplexer setting was lost");
+        var pending = new Connection(mux);
+        pending.Begin(9);
+        var choice = Parse("""
+            {"host":"a","source":"saved","tmux":true,"destination":"pending","attempt":4,"stage":"selecting",
+             "remoteList":{"state":"known","generation":6,"shell":true,"items":[{"token":"t","name":"dev","landing":3}]}}
+            """);
+        if (!pending.Snapshot(choice) || pending.AcceptsInput || !pending.Choosing ||
+            !pending.Reopens(mux) || pending.Reopens(mux with { Revision = "r2" }) ||
+            pending.Catalog.Items.Single().Token != "t" || pending.Catalog.Generation != 6)
+            throw new Exception("Unanswered connection accepted input or lost its selection");
+        pending.Complete(Parse("""{"status":"ok"}"""));
+        pending.BeginSelection(10);
+        pending.FinishSelection(Parse("""{"status":"error","code":"stale"}"""));
+        if (!pending.Choosing || pending.Command != 0 || pending.AcceptsInput)
+            throw new Exception("Stale selection replaced the pending connection");
+        pending.BeginSelection(11);
+        if (!pending.Snapshot(Parse("""{"host":"a","source":"saved","tmux":true,"attempt":5,"stage":"login"}""")) ||
+            pending.Snapshot(choice) || pending.AcceptsInput || pending.Catalog.Items.Length != 0 ||
+            !pending.Prompt(Parse("""{"attempt":5,"ask":12,"kind":"password","address":"example.invalid","user":"u","port":22}""")))
+            throw new Exception("A new login used the old catalog or rejected its prompt");
+        pending.FinishSelection(Parse("""{"status":"error","code":"auth"}"""));
+        if (pending.Stage != "disconnected" || pending.Question != null || pending.AcceptsInput)
+            throw new Exception("Authentication failure restored an expired choice");
+        var regular = new Connection(mux);
+        regular.Begin(20);
+        if (!regular.Snapshot(choice)) throw new Exception("Missing choice");
+        regular.Complete(Parse("""{"status":"ok"}"""));
+        regular.BeginSelection(21);
+        if (!regular.Snapshot(Parse("""{"host":"a","source":"saved","tmux":true,"attempt":4,"stage":"ready","destination":"shell"}""")))
+            throw new Exception("Shell did not keep its connection");
+        regular.FinishSelection(Parse("""{"status":"ok"}"""));
+        if (!regular.AcceptsInput || regular.Pending || regular.Reopens(mux))
+            throw new Exception("Regular shell was treated as unanswered");
+        var beforeSwitch = regular.PasteTarget();
+        if (!regular.Snapshot(Parse("""{"host":"a","source":"saved","tmux":true,"attempt":4,"stage":"ready","destination":"remote","paneSample":3}""")) ||
+            (ulong)beforeSwitch["paneSample"] != 0 || (ulong)regular.PasteTarget()["paneSample"] != 3 ||
+            (ulong)regular.PasteTarget()["attempt"] != 4 || !regular.AcceptsInput)
+            throw new Exception("Paste target did not follow the observed pane");
+        var ended = RemoteCatalog.Read(Parse("""
+            {"state":"known","generation":2,"ended":true,"items":[{"name":"dev","token":"replacement","landing":3,"selected":true}]}
+            """));
+        if (ended.Items.Single().Selected)
+            throw new Exception("A replacement session inherited the Enter shortcut");
+        if (RemoteCatalog.Read(Parse("""{"state":"known","generation":1}""")).State != "unreadable" ||
+            RemoteCatalog.Read(Parse("""{"state":"known","generation":1,"items":[]}""")).State != "known" ||
+            !RemoteCatalog.Read(Parse("""{"state":"notInstalled","shell":true}""")).Shell)
+            throw new Exception("Unavailable list was treated like an empty list");
         foreach (string port in new[] { "", "0", "-1", "+1", "65536", "2.2" })
             if (RemoteHost.Draft(null, "", "", "u", "::1", port, out _) != "port")
                 throw new Exception("Invalid port accepted");
@@ -188,6 +243,14 @@ internal static unsafe class Program
 
     public static void Main(string[] args)
     {
+        Expect(WindowLayout.CaptionPixels(0, 1.25), 40);
+        Expect(WindowLayout.CaptionPixels(49, 1.5), 49);
+        Expect(WindowLayout.SidebarLimit(917, 1, 668), 248);
+        Expect(WindowLayout.SidebarLimit(916, 1, 668), 247);
+        var add = WindowLayout.Hit(52, 2, 28, 28, 1.125);
+        var drop = WindowLayout.Hit(80, 2, 28, 28, 1.125);
+        Expect(add.X + add.Width, drop.X);
+        Expect(add.Y + add.Height, 34);
         CheckDetail();
         CheckRemote();
         if (args is ["--protocol"])

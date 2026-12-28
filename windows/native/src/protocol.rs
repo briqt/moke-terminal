@@ -22,6 +22,12 @@ pub enum Op {
     SaveHost,
     DeleteHost,
     Answer,
+    RemoteCloseCheck,
+    RemoteCreate,
+    RemoteRename,
+    RemoteRefresh,
+    RemoteShell,
+    RemoteSelect,
     Foreground,
     Undo,
     Rename,
@@ -57,6 +63,33 @@ impl Op {
             "answer" if view > 0 && v["ask"].is_u64() && v["attempt"].is_u64() => Self::Answer,
             "foreground" => Self::Foreground,
             _ if view == 0 => return None,
+            "remoteCreate"
+                if v["name"].is_string()
+                    && v["sourceView"].is_u64()
+                    && v["attempt"].is_u64()
+                    && v["generation"].is_u64() =>
+            {
+                Self::RemoteCreate
+            }
+            "remoteRename"
+                if v["name"].is_string()
+                    && v["token"].is_string()
+                    && v["attempt"].is_u64()
+                    && v["generation"].is_u64() =>
+            {
+                Self::RemoteRename
+            }
+            "remoteCloseCheck" if v["attempt"].is_u64() => Self::RemoteCloseCheck,
+            "remoteRefresh" if v["attempt"].is_u64() => Self::RemoteRefresh,
+            "remoteSelect"
+                if v["sourceView"].is_u64()
+                    && v["attempt"].is_u64()
+                    && v["generation"].is_u64()
+                    && v["token"].is_string() =>
+            {
+                Self::RemoteSelect
+            }
+            "remoteShell" if v["attempt"].is_u64() && v["generation"].is_u64() => Self::RemoteShell,
             "restart" => Self::Restart,
             "rename" if v["title"].is_string() => Self::Rename,
             "undo" => Self::Undo,
@@ -194,6 +227,7 @@ impl Events {
         .then(|| super::Destination {
             view,
             attempt: body["attempt"].as_u64().unwrap_or_default(),
+            sample: body["paneSample"].as_u64().unwrap_or_default(),
             question: body["question"].as_u64().unwrap_or_default(),
             allowed: matches!(body["stage"].as_str(), Some("ready" | "asking")),
         });

@@ -11,16 +11,16 @@ namespace MokeTerminal;
 
 public sealed partial class MainWindow
 {
-    private sealed record PastePrompt(ulong View, ulong Token, ulong Attempt, long Epoch, int Top);
+    private sealed record PastePrompt(ulong View, ulong Token, ulong Attempt, ulong Sample, long Epoch, int Top);
     private PastePrompt? pendingPaste;
     private readonly HashSet<uint> pasteKeys = [];
 
     private bool CanConfirm(PastePrompt prompt) =>
         active && focus && !offTerminal && !modal && !host.Closing && CanType &&
-        !menu.IsOpen && !shellMenu.IsOpen && Native.IsIconic(hwnd) == 0 &&
+        !expandOnce && !RemoteMenuOpen && !menu.IsOpen && !shellMenu.IsOpen && Native.IsIconic(hwnd) == 0 &&
         prompt.Epoch == inputEpoch && prompt.View == bound &&
         (current?.Remote is { } remote
-            ? remote.Stage == "ready" && remote.Attempt == prompt.Attempt
+            ? remote.Stage == "ready" && remote.Attempt == prompt.Attempt && remote.PaneSample == prompt.Sample
             : prompt.Attempt == 0);
 
     private void PasteEvent(ulong view, JsonElement value)
@@ -32,7 +32,7 @@ public sealed partial class MainWindow
             if (pendingPaste?.View == view && pendingPaste.Token == token) ClearPaste();
             return;
         }
-        var prompt = new PastePrompt(view, token, value.Number("attempt"), inputEpoch, value.Int("top"));
+        var prompt = new PastePrompt(view, token, value.Number("attempt"), value.Number("paneSample"), inputEpoch, value.Int("top"));
         int lines = value.Int("lines");
         var first = value.Field("first");
         if (!CanConfirm(prompt) || lines < 1 || first.ValueKind != JsonValueKind.Array ||

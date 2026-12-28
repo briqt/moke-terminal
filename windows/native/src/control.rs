@@ -4,7 +4,7 @@
 //! One reader acknowledges every control batch. Requests run separately so
 //! a pending login never holds up a disk request or another pane.
 use moke_desktop::{
-    remote::{Catalog, Login},
+    remote::{Catalog, Login, sessions::Sessions},
     windows::storage::Storage,
 };
 use moke_kernel::{
@@ -53,6 +53,7 @@ impl Routes {
 pub struct Desktop {
     pub kernel: Kernel,
     pub catalog: Arc<Catalog>,
+    pub sessions: Arc<Sessions>,
     routes: Arc<Mutex<Routes>>,
     progress: watch::Receiver<u64>,
     reader: tokio::task::JoinHandle<()>,
@@ -65,6 +66,7 @@ impl Desktop {
             .clone()
             .with_interactive_credential_timeout(Duration::from_secs(100));
         let catalog = Catalog::open_with_profile(&kernel, crate::preferences::test_home());
+        let sessions = Sessions::new(kernel.port.clone(), catalog.clone());
         let (tick, progress) = watch::channel(0);
         let routes = Arc::new(Mutex::new(Routes::default()));
         let reader = kernel.handle().spawn(drain(
@@ -72,10 +74,12 @@ impl Desktop {
             routes.clone(),
             tick,
             catalog.clone(),
+            sessions.clone(),
         ));
         Self {
             kernel,
             catalog,
+            sessions,
             routes,
             progress,
             reader,
@@ -201,12 +205,28 @@ async fn drain(
     routes: Arc<Mutex<Routes>>,
     tick: watch::Sender<u64>,
     catalog: Arc<Catalog>,
+    sessions: Arc<Sessions>,
 ) {
     let disk = Arc::new(Disk {
         adapter: Mutex::default(),
         catalog,
     });
     while let Ok(batch) = port.next_control().await {
+        for item in &batch.items {
+            if let Notice::Tmux { sequence } = item {
+                let Ok(Some(delivery)) = port.tmux_delivery(*sequence).await else {
+                    return;
+                };
+                for resource in &delivery.resources {
+                    if let moke_kernel::tmux::TmuxResource::Finished { root } = resource
+                        && let Some(login) = routes.lock().unwrap().logins.remove(&root.serial)
+                    {
+                        login.stop()
+                    }
+                }
+                sessions.deliver(delivery);
+            }
+        }
         if port.ack(batch.instance, batch.sequence).await != Ok(true) {
             break;
         }

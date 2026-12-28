@@ -26,10 +26,20 @@ public sealed partial class MainWindow
 
     private bool StartConnection(SessionRow row, JsonObject? open = null)
     {
+        long origin = navigationEpoch;
         if (!host.SendTracked(open == null ? "restart" : "open", row.Id, open, result =>
         {
             var login = row.Remote!;
             login.Complete(result);
+            if (open != null && login.Target.Tmux && result.Ok() &&
+                result.Field("data").Number("view") is var actual && actual != 0 && actual != row.Id)
+            {
+                if (origin == navigationEpoch && !offTerminal && current == row &&
+                    sessions.Find(s => s.Id == actual && s.Remote?.Reopens(login.Target) == true) is { } prior)
+                    Switch(prior);
+                Remove(row, false);
+                return;
+            }
             if (!sessions.Contains(row))
             {
                 // A rejected open may retire its provisional view before the error arrives.
@@ -79,7 +89,21 @@ public sealed partial class MainWindow
         paneFocus = null;
         LoginPane.Visibility = Visibility.Collapsed;
         LoginFields.Children.Clear();
+        chooser = null;
+        ChooseBody.Children.Clear();
+        ChoosePane.Visibility = Visibility.Collapsed;
         ConnectionBar.Children.Clear();
+    }
+
+    private void ResetTerminalInput()
+    {
+        ++inputEpoch;
+        remoteKeys.Clear();
+        awaitingTextKey = true;
+        high = default;
+        if (menu.IsOpen) menu.Hide();
+        if (button != 0) { CancelDrag(); Terminal.ReleasePointerCaptures(); }
+        ClearPaste();
     }
 
     private void UpdateConnection()
@@ -89,6 +113,12 @@ public sealed partial class MainWindow
         var nextPane = login == null ? default :
             (row, login.Attempt, login.ServerQuestion, login.Stage, login.Question, login.Command != 0,
                 login.Cancelling, login.Error, row!.State.Str("oldFingerprint"), row.State.Str("newFingerprint"));
+        if (login is { Choosing: true } && pane.Row == row && pane.Attempt == login.Attempt && chooser != null)
+        {
+            pane = nextPane;
+            UpdateChoices(chooser);
+            return;
+        }
         if (pane == nextPane) return;
         bool sameQuestion = pane.Row == row && pane.Prompt != null && ReferenceEquals(pane.Prompt, login?.Question);
         if (sameQuestion) { pane = nextPane; return; }
@@ -98,18 +128,20 @@ public sealed partial class MainWindow
         pane = nextPane;
         if (inputChanged)
         {
-            ++inputEpoch;
-            remoteKeys.Clear();
-            awaitingTextKey = true;
-            high = default;
-            if (menu.IsOpen) menu.Hide();
-            if (button != 0) { CancelDrag(); Terminal.ReleasePointerCaptures(); }
+            ResetTerminalInput();
             SetFocus(false);
         }
         ClearLogin();
         Terminal.IsTabStop = Terminal.IsHitTestVisible = login == null || login.AcceptsInput;
         if (row == null || login == null) return;
         if (login.Question is { } question) ShowQuestion(row, question);
+        else if (login.Choosing)
+        {
+            chooser = new RemoteChoices(this, row, true);
+            ChooseBody.Children.Add(chooser.Body);
+            ChoosePane.Visibility = Visibility.Visible;
+            UpdateChoices(chooser);
+        }
         else if (login.Stage == "disconnected")
         {
             bool staleConfig = login.Target.Config && login.Error is "conflict" or "missing";
@@ -144,11 +176,23 @@ public sealed partial class MainWindow
         }
         if (ConnectionBar.Children.Count > 0 && ConnectionBar.Children[0] is Grid bar && bar.Children.Count > 1)
             paneFocus = bar.Children[1] as Button;
-        if (inputChanged && !modal && !shellMenu.IsOpen && !sessions.Any(s => s.Editing || s.MenuOpen))
+        if (inputChanged && !modal && !shellMenu.IsOpen && !RemoteMenuOpen && !sessions.Any(s => s.Editing || s.MenuOpen))
         {
             Root.UpdateLayout();
             FocusTerminal();
         }
+    }
+
+    private static StackPanel LoginProgress(int currentStep, bool includeRemote)
+    {
+        var progress = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        string[] labels = [Strings.Connect, Strings.Fingerprint, Strings.SignIn, Strings.ChooseRemote];
+        for (int i = 0; i < (includeRemote ? 4 : 3); ++i)
+        {
+            progress.Children.Add(new FontIcon { Glyph = i < currentStep ? "\uE73E" : i == currentStep ? "\uECCB" : "\uECCA", FontSize = 13 });
+            progress.Children.Add(new TextBlock { Text = labels[i], Style = StyleFor("Subtle") });
+        }
+        return progress;
     }
 
     private void ShowQuestion(SessionRow row, LoginQuestion question)
@@ -159,14 +203,8 @@ public sealed partial class MainWindow
             if (shown == inputEpoch) Answer(row, question, accept);
         }
         LoginPane.Visibility = Visibility.Visible;
-        var progress = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        foreach (var step in new[] { Strings.Connect, Strings.Fingerprint, Strings.SignIn })
-        {
-            bool done = step == Strings.Connect || (step == Strings.Fingerprint && !question.Trust);
-            progress.Children.Add(new FontIcon { Glyph = done ? "\uE73E" : step == Strings.SignIn && question.Trust ? "\uECCA" : "\uECCB", FontSize = 13 });
-            progress.Children.Add(new TextBlock { Text = step, Style = StyleFor("Subtle") });
-        }
-        LoginFields.Children.Add(progress);
+        LoginFields.Children.Add(LoginProgress(question.Trust ? 1 : 2,
+            row.Remote?.Pending == true && Panel.ActualWidth >= 440));
         LoginFields.Children.Add(new TextBlock
         {
             Text = question.Trust ? Strings.TrustHost : Strings.SignIn,

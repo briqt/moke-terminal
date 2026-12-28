@@ -124,6 +124,7 @@ impl View {
         let revision = shell.encoding_revision;
         let destination = self.input();
         let attempt = destination.map_or(0, |d| d.attempt);
+        let sample = destination.map_or(0, |d| d.sample);
         let view = self.id;
         let shared = self.shared.clone();
         let token = NEXT_TOKEN.fetch_add(1, Ordering::Relaxed);
@@ -167,9 +168,14 @@ impl View {
                 let row = shared.cursor.load(Ordering::Acquire) >> 16;
                 let bottom = size.px(10) + (row + 1) * u32::from(size.grid().cell_height);
                 let top = bottom.saturating_mul(96) / size.dpi.max(1);
-                shared.events.notify(view, "pasteConfirm", json!({
-                    "token":token, "attempt":attempt, "lines":preview.lines, "first":preview.first, "top":top
-                }));
+                shared.events.notify(
+                    view,
+                    "pasteConfirm",
+                    json!({
+                        "token":token, "attempt":attempt, "paneSample":sample,
+                        "lines":preview.lines, "first":preview.first, "top":top
+                    }),
+                );
                 rx.await.map_err(|_| "cancelled")?;
             }
             match paste.send(flag, revoked, open).await {

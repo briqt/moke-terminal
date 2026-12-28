@@ -25,7 +25,7 @@ internal sealed partial class SidebarGrip : Grid
 
 public sealed partial class MainWindow
 {
-    private int sidebarWidth = 248;
+    private int sidebarWidth = 248, sidebarLimit;
     private bool collapsed, compact, narrow, expandOnce, dragging;
     private readonly Flyout shellMenu = new() { Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft };
     private readonly StackPanel choices = new() { MinWidth = 260, Spacing = 2 };
@@ -44,12 +44,22 @@ public sealed partial class MainWindow
         Root.KeyDown += (_, e) =>
         {
             // Let text services, editors and flyouts handle Escape before the page.
-            if (e.Handled || e.Key != Windows.System.VirtualKey.Escape || !settings || current == null ||
+            if (e.Handled || e.Key != Windows.System.VirtualKey.Escape || current == null || RemoteMenuOpen ||
                 host.Closing || modal || shellMenu.IsOpen || menu.IsOpen ||
                 e.OriginalSource is TextBox or NumberBox || size.FocusState != FocusState.Unfocused ||
-                shellChoice.IsDropDownOpen || themes.IsDropDownOpen || folders.IsDropDownOpen ||
+                rightClick.IsDropDownOpen || shellChoice.IsDropDownOpen || themes.IsDropDownOpen || folders.IsDropDownOpen ||
                 sessions.Any(row => row.Editing || row.MenuOpen)) return;
-            e.Handled = Switch(current);
+            if (expandOnce)
+            {
+                e.Handled = true;
+                if (!e.KeyStatus.WasKeyDown) ToggleSidebar();
+            }
+            else if (settings) e.Handled = Switch(current);
+            else if (chooser != null && current == chooser.Source)
+            {
+                e.Handled = true;
+                if (!e.KeyStatus.WasKeyDown) RequestClose(current);
+            }
         };
         Describe(Add, Strings.New(""));
         Describe(Drop, Strings.Shells);
@@ -64,6 +74,13 @@ public sealed partial class MainWindow
             launchChoice = null;
         };
         Toggle.Click += (_, _) => ToggleSidebar();
+        Workspace.PaneClosed += (_, _) =>
+        {
+            if (host.Closing || Workspace.IsPaneOpen || !expandOnce) return;
+            DismissSidebar();
+            RestorePageFocus();
+        };
+        Tools.SizeChanged += (_, _) => UpdateCaptionHits();
         SettingsButton.Click += (_, _) => Settings(false);
         Splitter.Children.Add(new SidebarGrip());
         Splitter.PointerPressed += (_, e) =>
@@ -73,8 +90,8 @@ public sealed partial class MainWindow
         };
         Splitter.PointerMoved += (_, e) =>
         {
-            if (!dragging) return;
-            sidebarWidth = Math.Clamp((int)Math.Round(e.GetCurrentPoint(Root).Position.X), 200, 360);
+            if (!dragging || sidebarLimit < 200) return;
+            sidebarWidth = Math.Clamp((int)Math.Round(e.GetCurrentPoint(Root).Position.X), 200, Math.Min(360, sidebarLimit));
             Layout(Root.ActualWidth);
             e.Handled = true;
         };
@@ -93,29 +110,44 @@ public sealed partial class MainWindow
         if (Root.XamlRoot == null || width <= 0 || host.Closing) return;
         double scale = Root.XamlRoot.RasterizationScale;
         var title = AppWindow.TitleBar;
-        TitleHeight.Height = new GridLength(Math.Max(48, title.Height / scale));
+        TitleHeight.Height = new GridLength(WindowLayout.CaptionPixels(title.Height, scale) / scale);
         double left = title.LeftInset / scale, right = title.RightInset / scale;
         host.Check(Native.moke_measure((uint)Math.Round(96 * scale), 80, 1, (uint)font, out var grid));
-        narrow = width < sidebarWidth + 1 + grid.Width / scale;
+        sidebarLimit = WindowLayout.SidebarLimit(width, scale, grid.Width);
+        narrow = sidebarLimit < sidebarWidth;
         if (!narrow) expandOnce = false;
         bool before = compact;
-        compact = collapsed || (narrow && !expandOnce && !dragging);
-        double side = compact ? 0 : sidebarWidth;
-        SidebarWidth.Width = new GridLength(side);
-        Sidebar.Visibility = Splitter.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
-        Splitter.Margin = new Thickness(Math.Max(0, side - 4), 0, 0, 0);
+        compact = narrow ? !expandOnce : collapsed;
+        bool docked = !narrow && !compact;
+        Workspace.DisplayMode = narrow ? SplitViewDisplayMode.Overlay : SplitViewDisplayMode.Inline;
+        Workspace.OpenPaneLength = Math.Min(sidebarWidth, Math.Max(0, width - 48));
+        Workspace.IsPaneOpen = !compact;
+        SidebarCover.Visibility = narrow ? Visibility.Visible : Visibility.Collapsed;
+        Splitter.Visibility = docked ? Visibility.Visible : Visibility.Collapsed;
+        Splitter.Margin = new Thickness(sidebarWidth - 4, 0, 0, 0);
         Tools.Margin = new Thickness(left, 0, 0, 0);
-        Tools.Width = compact ? 110 : side;
+        Tools.Width = docked ? sidebarWidth : 116;
         Heading.Margin = new Thickness(left + Tools.Width + 14, 0, right, 0);
         SessionTitle.MaxWidth = Math.Max(32, (width - left - Tools.Width - right - 46) * 0.65);
-        var region = InputNonClientPointerSource.GetForWindowId(AppWindow.Id);
-        RectInt32 Hit(double x, double w) => new((int)Math.Round((left + x) * scale),
-            (int)Math.Round(8 * scale), (int)Math.Round(w * scale), (int)Math.Round(32 * scale));
-        region.SetRegionRects(NonClientRegionKind.Passthrough, [Hit(8, 36), Hit(Tools.Width - 58, 50)]);
+        UpdateCaptionHits();
         if (before != compact) UpdateUndo();
         UpdateBadge();
         MeasurePreview(scale);
         Resize();
+    }
+
+    private void UpdateCaptionHits()
+    {
+        if (Root.XamlRoot == null || host.Closing || Toggle.ActualHeight <= 0 || Drop.ActualWidth <= 0) return;
+        double scale = Root.XamlRoot.RasterizationScale;
+        RectInt32 Hit(Button button)
+        {
+            var origin = button.TransformToVisual(Root).TransformPoint(new Point(0, 0));
+            var r = WindowLayout.Hit(origin.X, origin.Y, button.ActualWidth, button.ActualHeight, scale);
+            return new RectInt32(r.X, r.Y, r.Width, r.Height);
+        }
+        InputNonClientPointerSource.GetForWindowId(AppWindow.Id).SetRegionRects(
+            NonClientRegionKind.Passthrough, [Hit(Toggle), Hit(Add), Hit(Drop)]);
     }
 
     private void UpdateBadge()
@@ -127,16 +159,32 @@ public sealed partial class MainWindow
         ToolTipService.SetToolTip(Toggle, compact && count > 0 ? Strings.Attention(count) : label);
     }
 
+    private void DismissSidebar()
+    {
+        if (!expandOnce) return;
+        expandOnce = false;
+        Layout(Root.ActualWidth);
+    }
+
     private void ToggleSidebar()
     {
         if (host.Closing) return;
-        if (narrow && !collapsed) expandOnce = compact;
-        else
+        if (narrow)
         {
-            collapsed = !compact;
-            expandOnce = narrow && !collapsed;
-            Save("collapsed", collapsed);
+            if (expandOnce)
+            {
+                DismissSidebar();
+                RestorePageFocus();
+                return;
+            }
+            SetFocus(false);
+            expandOnce = true;
+            Layout(Root.ActualWidth);
+            Toggle.Focus(FocusState.Programmatic);
+            return;
         }
+        collapsed = !compact;
+        Save("collapsed", collapsed);
         Layout(Root.ActualWidth);
         FocusTerminal();
     }
@@ -223,6 +271,7 @@ public sealed partial class MainWindow
             if (down) CancelClose();
             return true;
         }
+        if (RemoteMenuOpen) return false;
         if (!focus) RestoreFocus();
         uint mods = key.Modifiers & 28;
         if (down && !shellMenu.IsOpen && !menu.IsOpen && Shortcut(key.Vk, mods) is { } action)
@@ -236,7 +285,7 @@ public sealed partial class MainWindow
             }
             return true;
         }
-        if (!focus || !active || !CanType || offTerminal || shellMenu.IsOpen || menu.IsOpen) return false;
+        if (expandOnce || !focus || !active || !CanType || offTerminal || shellMenu.IsOpen || menu.IsOpen) return false;
         if (pendingPaste is { } prompt && down && !(key.Vk == 115 && mods == 16))
         {
             int allowed = Native.moke_shortcut(host.Handle, key);
@@ -272,7 +321,7 @@ public sealed partial class MainWindow
     {
         (0, 117) => () =>
         {
-            if (focus) Toggle.Focus(FocusState.Keyboard);
+            if (focus || (chooser != null && Toggle.FocusState == FocusState.Unfocused)) Toggle.Focus(FocusState.Keyboard);
             else if (offTerminal && current != null) Switch(current);
             else FocusTerminal();
         },

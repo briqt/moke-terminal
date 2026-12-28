@@ -10,17 +10,13 @@
             <Grid.Resources>
                 <ResourceDictionary Source="ControlPalette.xaml"/>
             </Grid.Resources>
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition x:Name="SidebarWidth" Width="248"/>
-                <ColumnDefinition Width="*"/>
-            </Grid.ColumnDefinitions>
             <Grid.RowDefinitions>
-                <RowDefinition x:Name="TitleHeight" Height="48"/>
+                <RowDefinition x:Name="TitleHeight" Height="32"/>
                 <RowDefinition Height="*"/>
             </Grid.RowDefinitions>
 
-            <Border x:Name="Chrome" Grid.RowSpan="2" Grid.ColumnSpan="2" Background="{ThemeResource ChromeSolid}" />
-            <Grid x:Name="TitleRow" Grid.ColumnSpan="2" Background="Transparent">
+            <Border x:Name="Chrome" Grid.RowSpan="2" Background="{ThemeResource ChromeSolid}" />
+            <Grid x:Name="TitleRow" Background="Transparent">
                 <Grid x:Name="Heading" Margin="262,0,0,0" ColumnSpacing="8"
                       VerticalAlignment="Center" IsHitTestVisible="False">
                     <Grid.ColumnDefinitions>
@@ -43,12 +39,12 @@
                 </Grid>
             </Grid>
 
-            <Grid x:Name="Tools" Grid.ColumnSpan="2" HorizontalAlignment="Left" Width="248" Padding="8,0">
+            <Grid x:Name="Tools" HorizontalAlignment="Left" Width="248" Padding="8,0">
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                     <Button x:Name="Add" TabIndex="1" Style="{StaticResource Tool}">
                         <FontIcon Glyph="&#xE710;" FontSize="14"/>
                     </Button>
-                    <Button x:Name="Drop" TabIndex="2" Style="{StaticResource Tool}" Width="22">
+                    <Button x:Name="Drop" TabIndex="2" Style="{StaticResource Tool}">
                         <FontIcon Glyph="&#xE70D;" FontSize="11"/>
                     </Button>
                 </StackPanel>
@@ -62,133 +58,145 @@
                     </Grid>
                 </Button>
             </Grid>
-            <Grid x:Name="Sidebar" Grid.Row="1" Padding="0,6,0,8">
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="*"/>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="Auto"/>
-                </Grid.RowDefinitions>
-                <Grid x:Name="HostsEntry" Margin="4,0,4,6" MinHeight="32" Visibility="Collapsed">
-                    <Border x:Name="HostsSelected" Background="{ThemeResource Selected}" CornerRadius="4" Visibility="Collapsed">
-                        <Border Style="{StaticResource SelectionIndicator}"/>
-                    </Border>
-                    <Button x:Name="HostsButton" Style="{StaticResource Quiet}">
-                        <Grid Margin="12,4" ColumnSpacing="12">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="16"/>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="Auto"/>
-                            </Grid.ColumnDefinitions>
-                            <ContentControl Style="{StaticResource HostIcon}" Width="16" Height="16"/>
-                            <TextBlock Grid.Column="1" x:Name="HostsLabel" Foreground="{ThemeResource Ink}"/>
-                            <TextBlock Grid.Column="2" x:Name="HostCount" Style="{StaticResource Subtle}"/>
+            <SplitView x:Name="Workspace" Grid.Row="1" DisplayMode="Inline"
+                       PaneBackground="Transparent" IsPaneOpen="True" OpenPaneLength="248">
+                <SplitView.Pane>
+                    <Grid x:Name="Sidebar" Padding="0,6,0,8">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+                        <Border x:Name="SidebarCover" Grid.RowSpan="5" Margin="0,-6,0,-8"
+                                Visibility="Collapsed" Background="{ThemeResource ChromeSolid}"/>
+                        <Grid x:Name="HostsEntry" Margin="4,0,4,6" MinHeight="32" Visibility="Collapsed">
+                            <Border x:Name="HostsSelected" Background="{ThemeResource Selected}" CornerRadius="4" Visibility="Collapsed">
+                                <Border Style="{StaticResource SelectionIndicator}"/>
+                            </Border>
+                            <Button x:Name="HostsButton" Style="{StaticResource Quiet}">
+                                <Grid Margin="12,4" ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="16"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <ContentControl Style="{StaticResource HostIcon}" Width="16" Height="16"/>
+                                    <TextBlock Grid.Column="1" x:Name="HostsLabel" Foreground="{ThemeResource Ink}"/>
+                                    <TextBlock Grid.Column="2" x:Name="HostCount" Style="{StaticResource Subtle}"/>
+                                </Grid>
+                            </Button>
                         </Grid>
-                    </Button>
-                </Grid>
-                <TextBlock Grid.Row="1" x:Name="SessionsLabel" FontSize="12" Padding="16,6" MinHeight="28" Foreground="{ThemeResource Muted}"/>
-                <ScrollViewer Grid.Row="2" HorizontalScrollMode="Disabled" IsTabStop="False">
-                    <StackPanel x:Name="Rows"/>
-                </ScrollViewer>
-                <StackPanel x:Name="SideUndo" Grid.Row="3"/>
-                <Grid Grid.Row="4" Margin="4,0" MinHeight="32">
-                    <Border x:Name="SettingsSelected" Background="{ThemeResource Selected}" CornerRadius="4" Visibility="Collapsed">
-                        <Border Style="{StaticResource SelectionIndicator}"/>
-                    </Border>
-                    <Button x:Name="SettingsButton" Style="{StaticResource Quiet}">
-                        <StackPanel Orientation="Horizontal" Spacing="12" Margin="12,4">
-                            <FontIcon Glyph="&#xE713;" FontSize="16" Foreground="{ThemeResource Muted}"/>
-                            <TextBlock x:Name="SettingsLabel" Foreground="{ThemeResource Ink}"/>
-                        </StackPanel>
-                    </Button>
-                </Grid>
-            </Grid>
-            <Grid Grid.Column="1" Grid.Row="1">
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="*"/>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="Auto"/>
-                </Grid.RowDefinitions>
-                <Grid x:Name="HostPage" Visibility="Collapsed">
-                    <ScrollViewer x:Name="HostList" HorizontalScrollMode="Disabled" IsTabStop="False">
-                        <StackPanel x:Name="HostBody" Padding="28,16,28,24">
-                            <Grid x:Name="HostTools" ColumnSpacing="8" RowSpacing="8">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto"/>
-                                    <RowDefinition Height="Auto"/>
-                                </Grid.RowDefinitions>
-                                <TextBlock x:Name="HostsTitle" FontSize="20" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                                <TextBox x:Name="HostSearch" Grid.Column="1" Width="280" IsSpellCheckEnabled="False" IsTextPredictionEnabled="False"/>
-                                <Button x:Name="AddHost" Grid.Column="2" HorizontalAlignment="Right">
-                                    <StackPanel Orientation="Horizontal" Spacing="8">
-                                        <FontIcon Glyph="&#xE710;" FontSize="14"/>
-                                        <TextBlock x:Name="AddHostLabel"/>
-                                    </StackPanel>
-                                </Button>
-                            </Grid>
-                            <StackPanel x:Name="Cards"/>
-                        </StackPanel>
-                    </ScrollViewer>
-                    <ScrollViewer x:Name="HostEditor" Background="Transparent" HorizontalContentAlignment="Stretch" HorizontalScrollMode="Disabled" IsTabStop="False" Visibility="Collapsed"/>
-                </Grid>
-                <Grid x:Name="Preferences" Visibility="Collapsed"/>
-                <StackPanel Grid.Row="1">
-                    <StackPanel x:Name="PaneUndo"/>
-                    <StackPanel x:Name="ConnectionBar"/>
-                </StackPanel>
-                <StackPanel x:Name="Notices" Grid.Row="2"/>
-                <StackPanel x:Name="Errors" Grid.Row="3"/>
-                <!-- Tab reaches pane actions before entering the terminal. -->
-                <ContentControl x:Name="Terminal"
-                    IsTabStop="True" UseSystemFocusVisuals="False"
-                    HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
-                    HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
-                    GotFocus="GotTerminal" LostFocus="LostTerminal" CharacterReceived="Character"
-                    PointerPressed="Pressed" PointerReleased="Released" PointerMoved="Moved"
-                    PointerWheelChanged="Wheel" PointerCaptureLost="LostPointer">
-                    <Border Background="{ThemeResource Paper}" CornerRadius="8,0,0,0"
-                            BorderThickness="1,1,0,0" BorderBrush="{ThemeResource Edge}">
-                        <SwapChainPanel x:Name="Panel" />
-                    </Border>
-                </ContentControl>
-                <Grid x:Name="PastePane" Visibility="Collapsed" Background="Transparent"
-                      AllowFocusOnInteraction="False">
-                    <Border x:Name="PasteCard" HorizontalAlignment="Left" VerticalAlignment="Top"
-                            Background="{ThemeResource MenuSurface}" CornerRadius="8" BorderThickness="1"
-                            BorderBrush="{ThemeResource Edge}" Margin="14,10">
-                        <ScrollViewer IsTabStop="False" AllowFocusOnInteraction="False"
-                                      HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto">
-                            <StackPanel Padding="16,14">
-                                <TextBlock x:Name="PasteTitle" FontSize="14" FontWeight="SemiBold"
-                                           Foreground="{ThemeResource Ink}" TextWrapping="Wrap"/>
-                                <TextBlock x:Name="PasteNote" Margin="0,2,0,10" Style="{StaticResource Subtle}"
-                                           TextWrapping="Wrap"/>
-                                <Border Background="{ThemeResource Selected}" CornerRadius="4" Padding="10,8">
-                                    <StackPanel x:Name="PastePreview"/>
-                                </Border>
-                                <StackPanel x:Name="PasteButtons" Orientation="Horizontal" Spacing="8"
-                                            Margin="0,12,0,0"/>
+                        <TextBlock Grid.Row="1" x:Name="SessionsLabel" FontSize="12" Padding="16,6" MinHeight="28" Foreground="{ThemeResource Muted}"/>
+                        <ScrollViewer Grid.Row="2" HorizontalScrollMode="Disabled" IsTabStop="False">
+                            <StackPanel x:Name="Rows"/>
+                        </ScrollViewer>
+                        <StackPanel x:Name="SideUndo" Grid.Row="3"/>
+                        <Grid Grid.Row="4" Margin="4,0" MinHeight="32">
+                            <Border x:Name="SettingsSelected" Background="{ThemeResource Selected}" CornerRadius="4" Visibility="Collapsed">
+                                <Border Style="{StaticResource SelectionIndicator}"/>
+                            </Border>
+                            <Button x:Name="SettingsButton" Style="{StaticResource Quiet}">
+                                <StackPanel Orientation="Horizontal" Spacing="12" Margin="12,4">
+                                    <FontIcon Glyph="&#xE713;" FontSize="16" Foreground="{ThemeResource Muted}"/>
+                                    <TextBlock x:Name="SettingsLabel" Foreground="{ThemeResource Ink}"/>
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+                    </Grid>
+                </SplitView.Pane>
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <Grid x:Name="HostPage" Visibility="Collapsed">
+                        <ScrollViewer x:Name="HostList" HorizontalScrollMode="Disabled" IsTabStop="False">
+                            <StackPanel x:Name="HostBody" Padding="28,16,28,24">
+                                <Grid x:Name="HostTools" ColumnSpacing="8" RowSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
+                                    </Grid.RowDefinitions>
+                                    <TextBlock x:Name="HostsTitle" FontSize="20" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                    <TextBox x:Name="HostSearch" Grid.Column="1" Width="280" IsSpellCheckEnabled="False" IsTextPredictionEnabled="False"/>
+                                    <Button x:Name="AddHost" Grid.Column="2" HorizontalAlignment="Right">
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <FontIcon Glyph="&#xE710;" FontSize="14"/>
+                                            <TextBlock x:Name="AddHostLabel"/>
+                                        </StackPanel>
+                                    </Button>
+                                </Grid>
+                                <StackPanel x:Name="Cards"/>
                             </StackPanel>
                         </ScrollViewer>
+                        <ScrollViewer x:Name="HostEditor" Background="Transparent" HorizontalContentAlignment="Stretch" HorizontalScrollMode="Disabled" IsTabStop="False" Visibility="Collapsed"/>
+                    </Grid>
+                    <Grid x:Name="Preferences" Visibility="Collapsed"/>
+                    <StackPanel Grid.Row="1">
+                        <StackPanel x:Name="PaneUndo"/>
+                        <StackPanel x:Name="ConnectionBar"/>
+                    </StackPanel>
+                    <StackPanel x:Name="Notices" Grid.Row="2"/>
+                    <StackPanel x:Name="Errors" Grid.Row="3"/>
+                    <!-- Tab reaches pane actions before entering the terminal. -->
+                    <ContentControl x:Name="Terminal"
+                        IsTabStop="True" UseSystemFocusVisuals="False"
+                        HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                        HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
+                        GotFocus="GotTerminal" LostFocus="LostTerminal" CharacterReceived="Character"
+                        PointerPressed="Pressed" PointerReleased="Released" PointerMoved="Moved"
+                        PointerWheelChanged="Wheel" PointerCaptureLost="LostPointer">
+                        <Border Background="{ThemeResource Paper}" CornerRadius="8,0,0,0"
+                                BorderThickness="1,1,0,0" BorderBrush="{ThemeResource Edge}">
+                            <SwapChainPanel x:Name="Panel" />
+                        </Border>
+                    </ContentControl>
+                    <Grid x:Name="PastePane" Visibility="Collapsed" Background="Transparent"
+                          AllowFocusOnInteraction="False">
+                        <Border x:Name="PasteCard" HorizontalAlignment="Left" VerticalAlignment="Top"
+                                Background="{ThemeResource MenuSurface}" CornerRadius="8" BorderThickness="1"
+                                BorderBrush="{ThemeResource Edge}" Margin="14,10">
+                            <ScrollViewer IsTabStop="False" AllowFocusOnInteraction="False"
+                                          HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto">
+                                <StackPanel Padding="16,14">
+                                    <TextBlock x:Name="PasteTitle" FontSize="14" FontWeight="SemiBold"
+                                               Foreground="{ThemeResource Ink}" TextWrapping="Wrap"/>
+                                    <TextBlock x:Name="PasteNote" Margin="0,2,0,10" Style="{StaticResource Subtle}"
+                                               TextWrapping="Wrap"/>
+                                    <Border Background="{ThemeResource Selected}" CornerRadius="4" Padding="10,8">
+                                        <StackPanel x:Name="PastePreview"/>
+                                    </Border>
+                                    <StackPanel x:Name="PasteButtons" Orientation="Horizontal" Spacing="8"
+                                                Margin="0,12,0,0"/>
+                                </StackPanel>
+                            </ScrollViewer>
+                        </Border>
+                    </Grid>
+                    <Border x:Name="LoginPane" Background="{ThemeResource Paper}" CornerRadius="8,0,0,0"
+                            BorderThickness="1,1,0,0" BorderBrush="{ThemeResource Edge}" Visibility="Collapsed">
+                        <ScrollViewer IsTabStop="False" HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto">
+                            <StackPanel x:Name="LoginFields" Padding="16,28,16,16" Spacing="12" MaxWidth="640"
+                                        HorizontalAlignment="Left"/>
+                        </ScrollViewer>
+                    </Border>
+                    <Border x:Name="ChoosePane" Background="{ThemeResource Paper}" CornerRadius="8,0,0,0"
+                            BorderThickness="1,1,0,0" BorderBrush="{ThemeResource Edge}" Visibility="Collapsed"
+                            Padding="24,28,24,16">
+                        <Grid x:Name="ChooseBody" MaxWidth="480" HorizontalAlignment="Left" VerticalAlignment="Top"/>
                     </Border>
                 </Grid>
-                <Border x:Name="LoginPane" Background="{ThemeResource Paper}" CornerRadius="8,0,0,0"
-                        BorderThickness="1,1,0,0" BorderBrush="{ThemeResource Edge}" Visibility="Collapsed">
-                    <ScrollViewer IsTabStop="False" HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto">
-                        <StackPanel x:Name="LoginFields" Padding="16,28,16,16" Spacing="12" MaxWidth="640"
-                                    HorizontalAlignment="Left"/>
-                    </ScrollViewer>
-                </Border>
-            </Grid>
-            <Grid x:Name="Splitter" Grid.Row="1" Grid.ColumnSpan="2" HorizontalAlignment="Left" Width="8" Background="Transparent"/>
-            <Grid x:Name="Shield" Grid.RowSpan="2" Grid.ColumnSpan="2" Visibility="Collapsed" Background="#50000000"
+            </SplitView>
+            <Grid x:Name="Splitter" Grid.Row="1" HorizontalAlignment="Left" Width="8" Background="Transparent"/>
+            <Grid x:Name="Shield" Grid.RowSpan="2" Visibility="Collapsed" Background="#50000000"
                   TabFocusNavigation="Cycle">
                 <Border MaxWidth="480" Margin="20" Background="{ThemeResource MenuSurface}" BorderBrush="{ThemeResource Edge}"
                         BorderThickness="1" CornerRadius="8" VerticalAlignment="Center">

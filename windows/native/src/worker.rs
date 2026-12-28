@@ -85,6 +85,7 @@ impl Mark {
 // always use the current surface, size, focus and undo deadline.
 struct Previous {
     login: Option<Arc<moke_desktop::remote::Login>>,
+    link: Option<Arc<moke_desktop::remote::sessions::Link>>,
     stage: &'static str,
     frame: Option<Arc<Frame>>,
     phase: &'static str,
@@ -111,11 +112,16 @@ struct View {
     dirty: bool,
     shell: Option<Shell>,
     login: Option<Arc<moke_desktop::remote::Login>>,
+    link: Option<Arc<moke_desktop::remote::sessions::Link>>,
     stage: &'static str,
     updates: Option<std::pin::Pin<Box<dyn Future<Output = Result<Snapshot>>>>>,
     expires: Option<tokio::time::Instant>,
     phase: &'static str,
     reason: &'static str,
+    close_proof: Option<moke_desktop::remote::sessions::CloseProof>,
+    remote_list: Value,
+    remote_name: String,
+    destination: &'static str,
     item: Value,
     directory: String,
     home: String,
@@ -180,12 +186,17 @@ impl View {
             dirty: false,
             shell: None,
             login: None,
+            link: None,
             stage: "",
             updates: None,
             expires: None,
             phase: "new",
             reason: "",
             item: Value::Null,
+            close_proof: None,
+            remote_list: Value::Null,
+            remote_name: String::new(),
+            destination: "",
             directory: String::new(),
             home: String::new(),
             custom: String::new(),
@@ -225,6 +236,7 @@ impl View {
     fn save_previous(&mut self) {
         self.previous = Some(Box::new(Previous {
             login: self.login.clone(),
+            link: self.link.clone(),
             stage: self.stage,
             frame: self.frame.clone(),
             phase: self.phase,
@@ -244,6 +256,7 @@ impl View {
             return false;
         };
         self.login = old.login;
+        self.link = old.link;
         self.stage = old.stage;
         self.frame = old.frame;
         self.phase = old.phase;
@@ -261,10 +274,34 @@ impl View {
         self.paint();
         true
     }
+    fn pane_sample(&self) -> u64 {
+        self.shell.as_ref().map_or(0, Shell::pane_sample)
+    }
+    async fn sync_pane(&mut self) {
+        let Some(link) = self.link.as_ref().filter(|l| l.enabled) else {
+            return;
+        };
+        let sample = link.pane_sample();
+        if self.shell.is_none() || self.pane_sample() == sample {
+            return;
+        }
+        if self.pasting() {
+            self.finish_transfer(Err("cancelled")).await;
+        }
+        self.early.clear();
+        self.preedit.clear();
+        self.consumed.clear();
+        if let Some(shell) = &mut self.shell
+            && shell.bind_pane(sample).await.is_ok()
+        {
+            self.status.changed = true;
+        }
+    }
     fn input(&self) -> Option<Destination> {
         self.login.as_ref().map(|login| Destination {
             view: self.id,
             attempt: login.attempt,
+            sample: self.pane_sample(),
             question: self.shell.as_ref().map_or(0, |s| s.question),
             allowed: self.expires.is_none()
                 && self.window != 0
@@ -280,7 +317,13 @@ impl View {
     fn finish_open(&mut self, result: Result<()>) {
         if let Some((id, _)) = self.opening.take() {
             self.previous = None;
-            self.shared.events.finish(id, result)
+            if self.link.as_ref().is_some_and(|l| l.enabled) {
+                self.shared
+                    .events
+                    .complete(id, result.map(|()| Some(json!({"view":self.id}))));
+            } else {
+                self.shared.events.finish(id, result)
+            }
         }
     }
     async fn close(&mut self, kernel: &Kernel) {
@@ -333,7 +376,7 @@ impl View {
                 Authenticating => "login",
                 Asking => "asking",
                 Opening => "opening",
-                Ready => "ready",
+                Ready => self.link.as_ref().map_or("ready", |l| l.ready_stage()),
                 _ => "disconnected",
             };
             if stage != self.stage || self.shell.as_ref().unwrap().question != snapshot.question {
@@ -375,8 +418,21 @@ impl View {
         if self.cancelled() {
             return;
         }
-        if session::ready(&snapshot) && self.opening.is_some() {
-            self.phase = "ready";
+        if session::ready(&snapshot) && self.opening.is_some() && self.phase != "attaching" {
+            if let Some(link) = &self.link
+                && link.enabled
+            {
+                link.remember_server(&self.shell.as_ref().unwrap().session)
+                    .await;
+                self.early.clear();
+                self.stage = link.ready_stage();
+                if self.stage == "opening" {
+                    self.phase = "attaching";
+                }
+            }
+            if self.phase != "attaching" {
+                self.phase = "ready";
+            }
             let _ = self.sync_visibility().await;
             self.status.changed = true;
             self.changed_io();
@@ -389,7 +445,9 @@ impl View {
                     let _ = catalog.touch(&card).await;
                 });
             }
-            self.finish_open(Ok(()));
+            if self.phase == "ready" {
+                self.finish_open(Ok(()));
+            }
             for msg in std::mem::take(&mut self.early) {
                 if let Err(code) = self.action(kernel, msg).await {
                     self.error(code);
@@ -544,7 +602,13 @@ impl View {
                         _ => Err("invalid"),
                     }
                 };
-                self.shared.events.finish(id, result);
+                if self.link.as_ref().is_some_and(|l| l.enabled) {
+                    self.shared
+                        .events
+                        .complete(id, result.map(|()| Some(json!({"view":self.id}))));
+                } else {
+                    self.shared.events.finish(id, result)
+                };
             }
             Message::Size(s, generation) => {
                 if self.pasting() && (generation != self.generation || !s.visible()) {

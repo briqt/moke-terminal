@@ -46,6 +46,7 @@ impl Session {
             if opened.swap(false, Ordering::AcqRel)
                 && d.encoding_revision() == revision
                 && d.stage == Stage::Ready
+                && d.context.sample == *d.pane.lock().unwrap()
             {
                 d.input(Input::Bytes(CLOSE.into()), Source::User)
             } else {
@@ -70,7 +71,11 @@ impl Session {
         }
         let encoded = self
             .turn(move |d| {
-                if d.stage != Stage::Ready || !expected.visible || d.context != expected {
+                if d.stage != Stage::Ready
+                    || !expected.visible
+                    || d.context != expected
+                    || expected.sample != *d.pane.lock().unwrap()
+                {
                     return None;
                 }
                 d.terminal()

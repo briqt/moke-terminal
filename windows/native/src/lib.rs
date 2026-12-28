@@ -117,10 +117,19 @@ pub struct Pointer {
 struct Destination {
     view: u64,
     attempt: u64,
+    sample: u64,
     question: u64,
     allowed: bool,
 }
 impl Destination {
+    fn permits_paste(self, args: &serde_json::Value) -> bool {
+        self.allowed
+            && args["attempt"] == self.attempt
+            && args["question"] == self.question
+            && args
+                .get("paneSample")
+                .map_or(self.sample == 0, |n| *n == self.sample)
+    }
     fn bind(self, message: Message) -> Message {
         Message::Bound(self, Box::new(message))
     }
@@ -292,6 +301,20 @@ impl Host {
             Ok(f) => f,
             Err(e) => return e,
         };
+        // The picker and the resulting shell may share an attempt. A paste
+        // issued before the ready snapshot was displayed must not cross it.
+        if op == Op::Paste
+            && (!self.focus
+                || self.view != view
+                || self
+                    .shared
+                    .events
+                    .destination(view)
+                    .map_or(args.get("attempt").is_some(), |d| !d.permits_paste(&args)))
+        {
+            self.shared.events.finish(id, Err("stale"));
+            return OK;
+        }
         let message = match prompt {
             Some(prompt) => Message::Answer {
                 view,

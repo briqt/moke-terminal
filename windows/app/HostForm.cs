@@ -64,6 +64,7 @@ public sealed partial class MainWindow
         var user = HostField(Strings.UserName, original?.User ?? "", true);
         var address = HostField(Strings.Address, original?.Address ?? "", true);
         var port = HostField(Strings.Port, (original?.Port ?? 22).ToString());
+        ComboBox? multiplexer = null;
         if (delete)
         {
             fields.Children.Add(new TextBlock { Text = original!.Label, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
@@ -101,6 +102,24 @@ public sealed partial class MainWindow
             Cell(endpoint, port, 4);
             fields.Children.Add(endpoint);
             fields.Children.Add(new TextBlock { Text = Strings.PasswordOnConnect, Style = StyleFor("Subtle"), TextWrapping = TextWrapping.Wrap });
+            if (tmuxEnabled)
+            {
+                var option = Columns(2);
+                option.Style = StyleFor("SettingStyle");
+                option.MinHeight = 48;
+                option.ColumnDefinitions[1].Width = GridLength.Auto;
+                Cell(option, new TextBlock
+                {
+                    Text = Strings.Multiplexer, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center
+                }, 0);
+                multiplexer = new ComboBox();
+                multiplexer.Items.Add(Strings.NoMux);
+                multiplexer.Items.Add("tmux");
+                multiplexer.SelectedIndex = original?.Tmux == true ? 1 : 0;
+                AutomationProperties.SetName(multiplexer, Strings.Multiplexer);
+                Cell(option, multiplexer, 1);
+                fields.Children.Add(new Border { Style = StyleFor("GroupStyle"), Child = option });
+            }
             page.SizeChanged += (_, e) =>
             {
                 bool small = e.NewSize.Width < 548;
@@ -161,6 +180,7 @@ public sealed partial class MainWindow
                 issue.Children.Clear();
                 issue.Children.Add(new TextBlock { Text = Strings.Latest, FontWeight = FontWeights.SemiBold });
                 issue.Children.Add(new TextBlock { Text = $"{latest.Label}  {latest.Group}\n{latest.Target}", TextWrapping = TextWrapping.Wrap });
+                if (tmuxEnabled) issue.Children.Add(new TextBlock { Text = Strings.Multiplexer + "  " + (latest.Tmux ? "tmux" : Strings.NoMux) });
                 var choices = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
                 var load = new Button { Content = Strings.LoadSaved };
                 var keep = new Button { Content = Strings.KeepDraft };
@@ -182,7 +202,8 @@ public sealed partial class MainWindow
             if (hostWrite || !browsing || modal || editPage != page) return;
             System.Text.Json.Nodes.JsonObject args;
             if (delete) args = original!.Reference();
-            else if (RemoteHost.Draft(original, name.Text, group.Text, user.Text, address.Text, port.Text, out args) is { } invalid)
+            else if (RemoteHost.Draft(original, name.Text, group.Text, user.Text, address.Text, port.Text, out args,
+                multiplexer?.SelectedIndex switch { 0 => false, 1 => true, _ => null }) is { } invalid)
             {
                 Warning(invalid);
                 (invalid == "user" ? user : invalid == "address" ? address : port).Focus(FocusState.Programmatic);

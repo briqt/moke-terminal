@@ -21,6 +21,7 @@ pub type Result<T> = std::result::Result<T, &'static str>;
 
 pub struct Shell {
     pub session: Session,
+    id: String,
     pub question: u64,
     pub diagnostic: Arc<std::sync::OnceLock<i32>>,
 
@@ -32,8 +33,7 @@ pub struct Shell {
     size: Size,
     pub history_generation: i64,
     pub encoding_revision: i64,
-    epoch: i64,
-    visible: bool,
+    context: Context,
 }
 
 fn seed(view: u64, size: Size) -> Seed {
@@ -128,6 +128,7 @@ impl Shell {
     pub async fn connect(
         kernel: &Kernel,
         login: Arc<moke_desktop::remote::Login>,
+        link: &moke_desktop::remote::sessions::Link,
         size: Size,
     ) -> Result<Self> {
         let op = OperationId {
@@ -136,14 +137,8 @@ impl Shell {
         };
         let mut spec = seed(op.serial, size);
         spec.target = login.host.target.clone();
-        let (membership, connector) = moke_kernel::session::SshOptions {
-            startup: None,
-            observer: None,
-            observe_default: false,
-            suppress_login: false,
-            server: None,
-        }
-        .link(kernel.ssh.clone());
+        spec.id = link.scope.connection_id.clone();
+        let (membership, connector) = link.options()?.link(kernel.ssh.clone());
         let port = login.port()?;
         kernel.register(login);
         let result = Self::start(
@@ -171,6 +166,7 @@ impl Shell {
         directory_token: Option<String>,
     ) -> Result<Self> {
         let size = spec.size;
+        let id = spec.id.clone();
         if port
             .open_session(op, spec, membership, connector)
             .await
@@ -186,6 +182,7 @@ impl Shell {
             .ok_or("start")?;
         Ok(Self {
             session,
+            id,
             question: 0,
             diagnostic,
             published: 0,
@@ -197,8 +194,7 @@ impl Shell {
             size,
             history_generation: 0,
             encoding_revision: 0,
-            epoch: 0,
-            visible: false,
+            context: Context::default(),
         })
     }
     pub async fn close(self, kernel: &Kernel) {
@@ -229,27 +225,34 @@ impl Shell {
         Ok(())
     }
 
+    pub fn pane_sample(&self) -> u64 {
+        self.context.sample
+    }
     pub async fn visibility(&mut self, visible: bool) -> Result<()> {
-        if self.epoch != 0 && self.visible == visible {
+        if self.context.epoch != 0 && self.context.visible == visible {
             return Ok(());
         }
-        self.epoch += 1;
-        let epoch = self.epoch;
+        self.bind_context(Context {
+            visible,
+            epoch: self.context.epoch + 1,
+            ..self.context
+        })
+        .await
+    }
+    pub async fn bind_pane(&mut self, sample: u64) -> Result<()> {
+        self.bind_context(Context {
+            sample,
+            ..self.context
+        })
+        .await
+    }
+    async fn bind_context(&mut self, context: Context) -> Result<()> {
         self.session
-            .turn(move |d| {
-                d.context(
-                    Context {
-                        visible,
-                        epoch,
-                        ..Default::default()
-                    },
-                    epoch as u64,
-                )
-            })
+            .turn(move |d| d.context(context, context.epoch as u64))
             .await
             .map_err(|_| "closed")?
             .map_err(|_| "context")?;
-        self.visible = visible;
+        self.context = context;
         Ok(())
     }
     pub async fn write(&self, input: Input, follow: bool) -> Result<()> {
@@ -294,7 +297,7 @@ impl Shell {
             .map_err(|_| "scroll")
     }
     pub async fn frame(&mut self) -> Result<Frame> {
-        let session_id = format!("local-{}", self.op.serial);
+        let session_id = self.id.clone();
         let count = self.size.rows as usize;
         let batch = (65536 / self.size.cols as usize).min(256);
         let (frame, published) = self
@@ -372,11 +375,7 @@ impl Shell {
             question: self.question,
             session: self.session.clone(),
             revision: self.encoding_revision,
-            context: Context {
-                visible: true,
-                epoch: self.epoch,
-                ..Default::default()
-            },
+            context: self.context,
         }
     }
 }

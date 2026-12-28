@@ -136,6 +136,8 @@ impl Login {
     async fn recheck(&self) -> Result<()> {
         if let Some(config) = &self.host.config {
             config.recheck().await?;
+        } else if self.host.card["tmux"] == true {
+            self.catalog.resolve(&self.host.card).await?;
         }
         if self.live() { Ok(()) } else { Err("conflict") }
     }

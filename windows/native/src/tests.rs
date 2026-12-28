@@ -712,3 +712,28 @@ fn remote_commands_do_not_fall_back_to_a_default_shell() {
     }
     assert!(Op::parse(br#"{"op":"open","view":2,"host":null}"#).is_none());
 }
+
+#[test]
+fn a_picker_and_a_rebound_pane_do_not_inherit_a_paste() {
+    let events = Events::new(Wake(0));
+    let show = |stage: &str, sample: u64| {
+        events.notify(
+            4,
+            "session",
+            json!({
+                "source":"saved", "attempt":9, "stage":stage, "question":0, "paneSample":sample
+            }),
+        );
+        drain(&events);
+        events.destination(4).unwrap()
+    };
+    let old = json!({"attempt":9,"question":0,"paneSample":3});
+    assert!(!show("selecting", 3).permits_paste(&old));
+    let first = show("ready", 3);
+    assert!(first.permits_paste(&old));
+    let next = show("ready", 4);
+    assert!(first != next);
+    assert!(!next.permits_paste(&old));
+    assert!(!next.permits_paste(&json!({"attempt":9,"question":0})));
+    assert!(next.permits_paste(&json!({"attempt":9,"question":0,"paneSample":4})));
+}

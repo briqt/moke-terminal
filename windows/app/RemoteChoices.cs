@@ -1,0 +1,250 @@
+// Copyright (C) 2026 briqt
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+using Microsoft.UI.Text;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Windows.System;
+
+namespace MokeTerminal;
+
+public sealed partial class MainWindow
+{
+    // Both the login page and the sidebar flyout show the same snapshots. A button
+    // belongs to one object for its lifetime, even across reordering and filtering.
+    private sealed class RemoteChoices
+    {
+        private readonly MainWindow window;
+        internal readonly SessionRow Source;
+        internal readonly ulong Attempt;
+        internal readonly Grid Body = Columns(1);
+        internal readonly bool InPane;
+        private readonly TextBlock status = new()
+        {
+            Style = StyleFor("Subtle"), TextWrapping = TextWrapping.Wrap, MaxLines = 2, TextTrimming = TextTrimming.CharacterEllipsis
+        };
+        private readonly TextBlock notice = new() { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+        private readonly TextBox filter = new() { PlaceholderText = Strings.SearchRemote, Visibility = Visibility.Collapsed };
+        private readonly Button refresh = new() { Style = StyleFor("Tool"), Content = new FontIcon { Glyph = "\uE72C", FontSize = 14 } };
+        private readonly Button shell = new() { Content = Strings.PlainShell, HorizontalAlignment = HorizontalAlignment.Left };
+        private readonly StackPanel entries = new();
+        private readonly Border list;
+        private readonly Dictionary<string, (Button Button, RemoteItem Item, bool Progress)> buttons = [];
+        private RemoteCatalog? catalog;
+        private string? waiting;
+        private string? preferred;
+        private bool first = true;
+
+        internal RemoteChoices(MainWindow window, SessionRow row, bool inPane)
+        {
+            this.window = window;
+            Source = row;
+            Attempt = row.Remote!.Attempt;
+            InPane = inPane;
+            var header = new StackPanel { Spacing = 6 };
+            if (InPane)
+            {
+                var progress = LoginProgress(3, true);
+                header.Children.Add(progress);
+                Body.SizeChanged += (_, e) =>
+                    progress.Visibility = e.NewSize.Width < 388 ? Visibility.Collapsed : Visibility.Visible;
+            }
+            var title = Columns(2);
+            title.ColumnDefinitions[1].Width = GridLength.Auto;
+            Cell(title, new TextBlock
+            {
+                Text = InPane ? Strings.ChooseRemote : Strings.RemoteTitle(row.Remote.Target.Label),
+                FontSize = InPane ? 16 : 13, FontWeight = InPane ? FontWeights.SemiBold : FontWeights.Normal,
+                TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center
+            }, 0);
+            Describe(refresh, Strings.Refresh);
+            refresh.Click += (_, _) => window.RefreshRemotes(this);
+            Cell(title, refresh, 1);
+            header.Children.Add(title);
+            header.Children.Add(status);
+            header.Children.Add(notice);
+            AutomationProperties.SetName(filter, Strings.SearchRemote);
+            filter.IsSpellCheckEnabled = filter.IsTextPredictionEnabled = false;
+            filter.TextChanged += (_, _) => Draw();
+            header.Children.Add(filter);
+            Cell(Body, header, 0);
+            list = new Border
+            {
+                Child = new ScrollViewer
+                {
+                    Content = entries, HorizontalScrollMode = ScrollMode.Disabled, IsTabStop = false,
+                    VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+                }
+            };
+            if (InPane)
+            {
+                list.Style = StyleFor("GroupStyle");
+                list.Padding = new Thickness(3);
+            }
+            Cell(Body, list, 0, 1);
+            Body.RowDefinitions[1].Height = new GridLength(1, GridUnitType.Star);
+            if (InPane)
+            {
+                shell.Click += (_, _) => Submit(null);
+                Cell(Body, shell, 0, 2);
+            }
+            Body.PreviewKeyDown += Navigate;
+        }
+
+        private void Submit(RemoteItem? item)
+        {
+            if (catalog == null || waiting != null || catalog.Busy) return;
+            window.ChooseRemote(this, catalog, item);
+        }
+
+        private void Navigate(object sender, KeyRoutedEventArgs e)
+        {
+            if (e.Key is (VirtualKey.Enter or VirtualKey.Space) && e.KeyStatus.WasKeyDown &&
+                filter.FocusState == FocusState.Unfocused)
+            {
+                e.Handled = true;
+                return;
+            }
+            if (e.Handled || e.Key is not (VirtualKey.Up or VirtualKey.Down or VirtualKey.Home or VirtualKey.End)) return;
+            bool search = filter.FocusState != FocusState.Unfocused;
+            if (search && e.Key != VirtualKey.Down) return;
+            var rows = entries.Children.OfType<Button>().ToList();
+            if (rows.Count == 0) return;
+            int index = rows.FindIndex(b => b.FocusState != FocusState.Unfocused);
+            int next = e.Key switch
+            {
+                VirtualKey.Home => 0,
+                VirtualKey.End => rows.Count - 1,
+                VirtualKey.Up => index < 0 ? rows.Count - 1 : Math.Max(0, index - 1),
+                _ => Math.Min(rows.Count - 1, index + 1)
+            };
+            e.Handled = rows[next].Focus(FocusState.Keyboard);
+        }
+
+        internal void FocusList()
+        {
+            Control target = preferred != null && buttons.TryGetValue(preferred, out var selected) ? selected.Button :
+                !InPane && filter.Visibility == Visibility.Visible ? filter : refresh;
+            target.Focus(FocusState.Keyboard);
+        }
+
+        internal void Error(string message)
+        {
+            notice.Text = message;
+            notice.Visibility = message.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        internal void Update(RemoteCatalog next, string? pending)
+        {
+            if (ReferenceEquals(catalog, next) && waiting == pending) return;
+            catalog = next;
+            waiting = pending;
+            shell.Visibility = next.Shell ? Visibility.Visible : Visibility.Collapsed;
+            shell.IsEnabled = !next.Busy && pending == null;
+            if (!InPane)
+                filter.Visibility = next.Items.Length > 8 || filter.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            Draw();
+        }
+
+        private void Draw()
+        {
+            if (catalog == null) return;
+            string search = filter.Text.Trim();
+            var shown = catalog.Items.Where(i => search.Length == 0 ||
+                i.Name.Contains(search, StringComparison.CurrentCultureIgnoreCase) ||
+                i.Doing.Contains(search, StringComparison.CurrentCultureIgnoreCase)).ToArray();
+            string label = Source.Remote!.Target.Label;
+            string message = catalog.State != "known" ? Strings.RemoteStatus(catalog.State) :
+                shown.Length == 0 && search.Length > 0 ? Strings.NoneFound :
+                InPane || shown.Length == 0 ? Strings.RemoteCount(label, catalog.Items.Length) : "";
+            if (catalog.Ended && InPane) message = Strings.EndedRemote + " " + message;
+            status.Text = message;
+            status.Visibility = message.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+            var live = shown.Select(i => i.Token).ToHashSet();
+            foreach (var token in buttons.Keys.Where(k => !live.Contains(k)).ToArray())
+            {
+                var old = buttons[token].Button;
+                if (old.FocusState != FocusState.Unfocused) refresh.Focus(FocusState.Keyboard);
+                if (preferred == token) preferred = null;
+                entries.Children.Remove(old);
+                buttons.Remove(token);
+            }
+            var initial = first && catalog.State == "known";
+            if (initial)
+            {
+                first = false;
+                preferred = shown.FirstOrDefault(i => i.Selected && !i.Here && !i.Front)?.Token;
+            }
+            int index = 0;
+            foreach (var item in shown)
+            {
+                buttons.TryGetValue(item.Token, out var old);
+                var button = old.Button;
+                if (button == null)
+                {
+                    button = new Button { Style = StyleFor("Quiet"), MinHeight = 44 };
+                    button.Click += (_, _) =>
+                    {
+                        if (button.IsLoaded && buttons.TryGetValue(item.Token, out var entry) && entry.Button == button)
+                            Submit(entry.Item);
+                    };
+                    button.GotFocus += (_, _) => preferred = item.Token;
+                }
+                bool working = waiting == item.Token;
+                if (old.Item != item || old.Progress != working)
+                {
+                    buttons[item.Token] = (button, item, working);
+                    button.Content = Entry(button, item, working);
+                }
+                if (index >= entries.Children.Count || !ReferenceEquals(entries.Children[index], button))
+                {
+                    bool focused = button.FocusState != FocusState.Unfocused;
+                    entries.Children.Remove(button);
+                    entries.Children.Insert(index, button);
+                    if (focused) button.Focus(FocusState.Keyboard);
+                }
+                ++index;
+            }
+            list.Visibility = shown.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+            if (initial && InPane && preferred != null && refresh.FocusState != FocusState.Unfocused) FocusList();
+        }
+
+        private Grid Entry(Button button, RemoteItem item, bool progress)
+        {
+            var line = Columns(2);
+            line.Margin = new Thickness(10, 2, 10, 2);
+            line.ColumnDefinitions[1].Width = GridLength.Auto;
+            var text = new StackPanel();
+            text.Children.Add(new TextBlock { Text = item.Name, TextTrimming = TextTrimming.CharacterEllipsis });
+            var details = Columns(2);
+            details.ColumnSpacing = 8;
+            details.ColumnDefinitions[1].Width = GridLength.Auto;
+            string suffix = string.Join(" · ", new[] {
+                item.Windows > 1 ? Strings.RemoteWindows(item.Windows) : "",
+                item.Elsewhere > 0 ? Strings.Elsewhere(item.Elsewhere) : ""
+            }.Where(s => s.Length != 0));
+            TextBlock Sub(string value) => new()
+            {
+                Text = value, Style = StyleFor("Subtle"), TextTrimming = TextTrimming.CharacterEllipsis
+            };
+            Cell(details, Sub(item.Doing), 0);
+            var trailing = Sub(suffix);
+            trailing.MaxWidth = 178;
+            Cell(details, trailing, 1);
+            text.Children.Add(details);
+            Cell(line, text, 0);
+            string note = item.Front ? Strings.CurrentRemote : item.Here ? Strings.AlreadyOpen :
+                InPane && item.Selected ? Strings.LastOpened : "";
+            var end = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            if (progress) end.Children.Add(new ProgressRing { Width = 14, Height = 14, MinWidth = 0, MinHeight = 0, IsActive = true });
+            if (note.Length > 0) end.Children.Add(Sub(note));
+            if (InPane && item.Selected && !item.Front && !item.Here)
+                end.Children.Add(new Border { Style = StyleFor("GroupStyle"), Padding = new Thickness(4, 0, 4, 0), Child = Sub("Enter") });
+            Cell(line, end, 1);
+            AutomationProperties.SetName(button, $"{item.Name}  {item.Doing}  {suffix}  {note}".TrimEnd());
+            return line;
+        }
+    }
+}

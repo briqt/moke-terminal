@@ -38,6 +38,7 @@ public sealed partial class MainWindow : Window
     private Native.Pointer drag;
     private readonly List<SessionRow> sessions = [];
     private SessionRow? current;
+    private long navigationEpoch;
     private readonly DispatcherTimer elapsed = new() { Interval = TimeSpan.FromSeconds(1) };
     private bool settings => Preferences.Visibility == Visibility.Visible;
     private bool modal => host.Phase == ClosePhase.Confirming;
@@ -60,7 +61,7 @@ public sealed partial class MainWindow : Window
         SettingsLabel.Text = Strings.Settings;
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(TitleRow);
-        AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
+        AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Standard;
         AutomationProperties.SetName(Terminal, Strings.Terminal);
         AutomationProperties.SetName(Panel, Strings.Output);
         WindowBounds.Attach(hwnd, () => DispatcherQueue.TryEnqueue(() =>
@@ -100,6 +101,7 @@ public sealed partial class MainWindow : Window
         Root.Loaded += Start;
         AppWindow.Changed += (_, e) =>
         {
+            if (e.DidPresenterChange) Layout(Root.ActualWidth);
             Resize(e.DidPositionChange);
             if (e.DidSizeChange || e.DidPositionChange || e.DidPresenterChange) RememberBounds();
         };
@@ -114,7 +116,7 @@ public sealed partial class MainWindow : Window
         {
             var action = menuAction;
             menuAction = "";
-            if (host.Closing || modal || offTerminal || menuEpoch != inputEpoch || !CanType) return;
+            if (host.Closing || expandOnce || RemoteMenuOpen || modal || offTerminal || menuEpoch != inputEpoch || !CanType) return;
             FocusTerminal();
             if (action.Length == 0 || bound != menuView || current?.Id != menuView) return;
             if (action != "paste") host.Send(action, menuView);
@@ -127,7 +129,7 @@ public sealed partial class MainWindow : Window
                 void Submit()
                 {
                     if (epoch != inputEpoch || view != bound || !active || !focus || !CanType ||
-                        modal || offTerminal || menu.IsOpen || host.Closing) return;
+                        expandOnce || RemoteMenuOpen || modal || offTerminal || menu.IsOpen || host.Closing) return;
                     host.Send(action, view, target, result =>
                     {
                         if (epoch == inputEpoch && result.Str("status") == "error" && result.Str("code") != "stale")
@@ -151,6 +153,12 @@ public sealed partial class MainWindow : Window
                 e.Handled = true;
                 Answer(current, question, false);
             }
+        };
+        ChoosePane.SizeChanged += (_, e) =>
+        {
+            bool narrowPane = e.NewSize.Width < 520 || e.NewSize.Height < 340;
+            ChoosePane.Padding = narrowPane ? new Thickness(12) : new Thickness(28, 32, 28, 16);
+            ChooseBody.Width = Math.Min(480, Math.Max(1, e.NewSize.Width - (narrowPane ? 26 : 58)));
         };
         SetupHostPage();
         SetupControls();
@@ -222,7 +230,12 @@ public sealed partial class MainWindow : Window
                 if (row.Remote?.Dismiss(value.Number("attempt"), value.Number("ask")) == true) UpdateHeader();
                 break;
             case "session":
-                if (row.Remote != null && !row.Remote.Snapshot(value)) return;
+                if (row.Remote is { } remote)
+                {
+                    ulong sample = remote.PaneSample;
+                    if (!remote.Snapshot(value)) return;
+                    if (row == current && sample != remote.PaneSample) ResetTerminalInput();
+                }
                 row.Update(value);
                 UpdateHeader();
                 break;
@@ -244,20 +257,18 @@ public sealed partial class MainWindow : Window
             ShowError("busy");
             return;
         }
+        if (target is { Tmux: true } && sessions.Find(r => !r.Hidden && r.Remote?.Reopens(target) == true) is { } pending)
+        {
+            if (Switch(pending) && pending.Remote is { Stage: "disconnected", Command: 0 })
+                StartConnection(pending);
+            return;
+        }
         var args = new JsonObject();
         if (current != null) args["after"] = current.Id;
         if (shell != null) args["shell"] = shell;
         if (duplicate != null) args["duplicate"] = duplicate.Id;
         if (target != null) args["host"] = target.Reference();
-        var row = new SessionRow(++next, target);
-        int index = current == null ? 0 : sessions.IndexOf(current) + 1;
-        sessions.Insert(index, row);
-
-        row.Selected += () => Switch(row);
-        row.EditCancelled += RestorePageFocus;
-        row.Duplicate += () => Open(duplicate: row);
-        row.CloseRequested += () => RequestClose(row);
-        row.Renamed += title => host.Send("rename", row.Id, new() { ["title"] = title });
+        var row = InsertRow(target);
         if (!Switch(row, true) || !(target == null
             ? host.Send("open", row.Id, args, result => LaunchResult(row, result, duplicate != null))
             : StartConnection(row, args)))
@@ -268,9 +279,25 @@ public sealed partial class MainWindow : Window
         FocusTerminal();
     }
 
+    private SessionRow InsertRow(RemoteHost? target)
+    {
+        var row = new SessionRow(++next, target);
+        int index = current == null ? 0 : sessions.IndexOf(current) + 1;
+        sessions.Insert(index, row);
+
+        row.Selected += () => Switch(row);
+        row.EditCancelled += RestorePageFocus;
+        row.Duplicate += () => Open(duplicate: row);
+        row.CloseRequested += () => RequestClose(row);
+        row.Renamed += title => host.Send("rename", row.Id, new() { ["title"] = title });
+        row.BrowseRemote += () => BrowseRemotes(row.GroupId, row);
+        return row;
+    }
+
     private bool Switch(SessionRow row, bool opening = false)
     {
         if (row.Hidden || host.Closing || modal || !sessions.Contains(row)) return false;
+        DismissSidebar();
         if (offTerminal)
         {
             HostPage.Visibility = Visibility.Collapsed;
@@ -306,9 +333,10 @@ public sealed partial class MainWindow : Window
 
     private void FocusTerminal()
     {
-        if (!attached || offTerminal || modal || host.Closing) return;
+        if (!attached || offTerminal || modal || host.Closing || expandOnce) return;
         if (!CanType)
         {
+            if (chooser != null) { chooser.FocusList(); return; }
             paneFocus?.Focus(FocusState.Programmatic);
             return;
         }
@@ -328,6 +356,7 @@ public sealed partial class MainWindow : Window
         if (bound == 0 && id == 0) return true;
         if (!host.Check(Native.moke_surface(host.Handle, id == 0 ? bound : id, target == null ? 0 : hwnd,
                 target == null ? 0 : ((IWinRTObject)target).NativeObject.ThisPtr))) return false;
+        if (id != bound) ++navigationEpoch;
         bound = id;
         ++inputEpoch;
         focus = false;
@@ -422,7 +451,7 @@ public sealed partial class MainWindow : Window
     private void SetFocus(bool on)
     {
         if (!on) ClearPaste();
-        if (!attached || host.Closing || (on && (offTerminal || modal || !CanType))) return;
+        if (!attached || host.Closing || (on && (expandOnce || offTerminal || modal || !CanType))) return;
         var input = Native.GetFocus();
         if (on && input == 0 && Native.IsChild(hwnd, lastInput) != 0) input = lastInput;
         if (on && (input == 0 || (input != hwnd && Native.IsChild(hwnd, input) == 0))) return;

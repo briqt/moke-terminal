@@ -3373,3 +3373,65 @@ async fn paste_can_stop_after_the_first_chunk_without_splitting_utf8() {
     })
     .await;
 }
+
+#[tokio::test(start_paused = true)]
+async fn paste_follows_the_observed_pane_only_after_rebinding() {
+    bounded(async {
+        let port = port();
+        let (fake, session) = held(&port, 1).await;
+        let old = Context {
+            visible: true,
+            epoch: 1,
+            sample: 4,
+            ..Default::default()
+        };
+        session.publish_pane(old.sample);
+        let rev = session
+            .turn(move |d| {
+                d.context(old, 1).unwrap();
+                d.encoding_revision()
+            })
+            .await
+            .unwrap();
+        let batch = session
+            .prepare_paste("one\n".into(), rev, old)
+            .await
+            .unwrap();
+        assert!(batch.preview().is_some());
+        session.publish_pane(5);
+        assert!(
+            session
+                .prepare_paste("late\n".into(), rev, old)
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            batch
+                .send(Default::default(), Default::default(), Default::default())
+                .await,
+            InputResult::Stale
+        );
+        let current = Context { sample: 5, ..old };
+        session
+            .turn(move |d| d.context(current, 1))
+            .await
+            .unwrap()
+            .unwrap();
+        let batch = session
+            .prepare_paste("two\n".into(), rev, current)
+            .await
+            .unwrap();
+        fake.hold(false);
+        assert_eq!(
+            batch
+                .send(Default::default(), Default::default(), Default::default())
+                .await,
+            InputResult::Accepted
+        );
+        assert_eq!(
+            release(&port, 1, &fake, &session, 1).await,
+            [Write::Data(b"two\r".into(), Source::Attachment(current))]
+        );
+    })
+    .await;
+}

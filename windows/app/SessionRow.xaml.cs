@@ -18,7 +18,8 @@ public sealed partial class SessionRow : UserControl
     internal JsonElement State { get; private set; }
     internal Connection? Remote { get; }
     internal string GroupId => Remote?.Target.Id ?? "";
-    internal string Caption => State.Str("title") is { Length: > 0 } title ? title : Remote?.Target.Label ?? "";
+    internal string Caption => Remote?.Pending == true ? Strings.ChooseRemote :
+        State.Str("title") is { Length: > 0 } title ? title : Remote?.Target.Label ?? "";
     internal string? Fallback;
     internal bool HasSelection, CloseAfterLogin;
     internal bool NeedsAttention => State.Str("mark") == "attention";
@@ -27,6 +28,12 @@ public sealed partial class SessionRow : UserControl
     internal bool Editing => Editor.Visibility == Visibility.Visible;
     internal bool MenuOpen => actions.IsOpen;
     internal event Action? Selected, Duplicate, CloseRequested, EditCancelled;
+    internal event Action? BrowseRemote;
+    private MenuFlyoutItem? remoteItem;
+    internal void EnableRemoteList(bool enabled)
+    {
+        if (remoteItem != null) remoteItem.IsEnabled = enabled;
+    }
     internal event Action<string>? Renamed;
 
     private bool hovering, showEndpoint;
@@ -60,6 +67,15 @@ public sealed partial class SessionRow : UserControl
         }
         Item(Strings.Rename, Edit);
         if (Remote == null) Item(Strings.Duplicate, () => Duplicate?.Invoke());
+        if (target?.Tmux == true)
+        {
+            remoteItem = new MenuFlyoutItem { Text = Strings.HostSessions, IsEnabled = false };
+            remoteItem.Click += (_, _) => DispatcherQueue.TryEnqueue(() =>
+            {
+                if (IsLoaded && !Hidden) BrowseRemote?.Invoke();
+            });
+            actions.Items.Add(remoteItem);
+        }
         Item(Strings.CloseSession, () => CloseRequested?.Invoke());
         ActivateRow.ContextFlyout = actions;
         Dismiss.Click += (_, _) => CloseRequested?.Invoke();

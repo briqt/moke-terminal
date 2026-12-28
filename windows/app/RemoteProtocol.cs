@@ -22,6 +22,7 @@ internal sealed record RemoteHost(string Id, string Revision, string Name, strin
     internal int Line { get; init; }
     internal bool SystemGroup { get; init; }
     internal bool Hidden { get; init; }
+    internal bool Tmux { get; init; }
     internal bool Config => Source == "config";
     internal bool CanConnect => Mode == "native";
     internal string Label => Name.Length == 0 ? Address : Name;
@@ -54,6 +55,7 @@ internal sealed record RemoteHost(string Id, string Revision, string Name, strin
             item.Str("address"), item.Int("port"), item.Str("user"), last)
         {
             Source = source, Mode = mode, Reason = item.Str("reason"), Route = item.Str("route"),
+            Tmux = !config && item.Flag("tmux"),
             File = item.Str("file"), Line = item.Int("line"), Aliases = Names(item.Field("aliases")),
             Unused = Names(item.Field("unused")), SystemGroup = item.Flag("system"), Hidden = item.Flag("hidden")
         };
@@ -68,10 +70,10 @@ internal sealed record RemoteHost(string Id, string Revision, string Name, strin
     // Rust validates the complete record. Catch incomplete fields before sending, especially
     // ports that cannot be represented as a JSON integer.
     internal static string? Draft(RemoteHost? original, string name, string group, string user,
-        string address, string port, out JsonObject args)
+        string address, string port, out JsonObject args, bool? tmux = null)
     {
         args = original?.Reference() ?? new();
-        if (original?.Config == true) return "unsupported";
+        if (original?.Config == true || (original?.Tmux == true && tmux == null)) return "unsupported";
         user = user.Trim();
         address = address.Trim();
         if (user.Length == 0 || user.Any(char.IsControl)) return "user";
@@ -84,7 +86,47 @@ internal sealed record RemoteHost(string Id, string Revision, string Name, strin
         args["user"] = user;
         args["address"] = address;
         args["port"] = (int)number;
+        if (tmux.HasValue) args["tmux"] = tmux.Value;
         return null;
+    }
+}
+
+internal sealed record RemoteItem(string Token, string Name, string Doing, int Windows, int Elsewhere,
+    bool Here, bool Front, bool Selected, ulong Landing);
+
+internal sealed record RemoteCatalog(string State, ulong Generation, bool Busy, bool Shell, bool Ended, RemoteItem[] Items)
+{
+    internal static readonly RemoteCatalog Checking = new("checking", 0, false, false, false, []);
+
+    internal static RemoteCatalog Read(JsonElement value)
+    {
+        string state = value.Str("state");
+        var items = new List<RemoteItem>();
+        var generation = value.Number("generation");
+        if (state == "known")
+        {
+            if (generation == 0 || value.Field("items") is not { ValueKind: JsonValueKind.Array } list)
+                state = "unreadable";
+            else
+            {
+                var seen = new HashSet<string>();
+                foreach (var item in list.EnumerateArray())
+                {
+                    string token = item.Str("token"), name = item.Str("name");
+                    if (token.Length == 0 || name.Length == 0 || !seen.Add(token) ||
+                        item.Field("landing") is not { ValueKind: JsonValueKind.Number } target ||
+                        !target.TryGetUInt64(out ulong landing))
+                    {
+                        items.Clear();
+                        state = "unreadable";
+                        break;
+                    }
+                    items.Add(new(token, name, item.Str("doing"), item.Int("windows"), item.Int("elsewhere"),
+                        item.Flag("here"), item.Flag("front"), item.Flag("selected") && !value.Flag("ended"), landing));
+                }
+            }
+        }
+        return new(state, generation, value.Flag("busy"), value.Flag("shell"), value.Flag("ended"), items.ToArray());
     }
 }
 
@@ -118,16 +160,28 @@ internal sealed class Connection(RemoteHost target)
     internal bool Cancelling { get; private set; }
     internal string Stage { get; private set; } = "connecting";
     internal string Error { get; private set; } = "";
+    internal bool Pending { get; private set; } = target.Tmux;
+    internal RemoteCatalog Catalog { get; private set; } = RemoteCatalog.Checking;
+    private JsonElement lastCatalog;
+    internal bool Choosing => Stage == "selecting" && Pending && !Cancelling && Question == null;
+    internal bool Reopens(RemoteHost host) => Pending && host.Tmux &&
+        host.SameEndpoint(Target) && Target.Revision == host.Revision;
     internal ulong ServerQuestion { get; private set; }
+    internal ulong PaneSample { get; private set; }
     internal bool AcceptsInput => !Cancelling && Question == null &&
-        (Stage == "ready" || (Stage == "asking" && ServerQuestion != 0));
+        ((Stage == "ready" && !Pending) || (Stage == "asking" && ServerQuestion != 0));
 
-    internal JsonObject PasteTarget() => new() { ["attempt"] = Attempt, ["question"] = ServerQuestion };
+    internal JsonObject PasteTarget() => new()
+    {
+        ["attempt"] = Attempt, ["question"] = ServerQuestion, ["paneSample"] = PaneSample
+    };
     private ulong previous;
+    private ulong? choosingFrom;
     private readonly HashSet<ulong> seenQuestions = [];
 
     internal void Begin(ulong command)
     {
+        choosingFrom = null;
         Command = command;
         previous = Attempt;
         seenQuestions.Clear();
@@ -136,6 +190,27 @@ internal sealed class Connection(RemoteHost target)
         Cancelling = false;
         Error = "";
         Stage = "connecting";
+        Catalog = RemoteCatalog.Checking;
+        lastCatalog = default;
+    }
+
+    // A selection can reuse the current connection or start a new login. Keep the
+    // original view intact until the first snapshot of that login actually arrives.
+    internal void BeginSelection(ulong command)
+    {
+        Command = command;
+        choosingFrom = Attempt;
+    }
+
+    internal void FinishSelection(JsonElement result)
+    {
+        if (choosingFrom != Attempt) Complete(result);
+        else
+        {
+            Command = 0;
+            Cancelling = false;
+        }
+        choosingFrom = null;
     }
 
     internal void Cancel()
@@ -165,7 +240,13 @@ internal sealed class Connection(RemoteHost target)
     {
         if (attempt == 0 || attempt == previous) return false;
         if (attempt == Attempt) return true;
-        if (Attempt != previous) return false;
+        if (choosingFrom == Attempt)
+        {
+            previous = Attempt;
+            seenQuestions.Clear();
+            Error = "";
+        }
+        else if (Attempt != previous) return false;
         Attempt = attempt;
         Question = null;
         return true;
@@ -178,12 +259,32 @@ internal sealed class Connection(RemoteHost target)
             !SelectAttempt(value.Number("attempt"))) return false;
         var stage = value.Str("stage");
         if (value.Str("phase") is "failed" or "ended") stage = "disconnected";
+        if (Target.Tmux && value.Flag("tmux"))
+        {
+            if (value.Str("destination") == "pending") Pending = true;
+            else if (value.Str("destination") is "remote" or "shell") Pending = false;
+        }
+        if (Target.Tmux && value.Flag("tmux") && stage is ("selecting" or "ready") &&
+            value.Field("remoteList") is { ValueKind: JsonValueKind.Object } list)
+        {
+            if (lastCatalog.ValueKind == JsonValueKind.Undefined || !JsonElement.DeepEquals(lastCatalog, list))
+            {
+                lastCatalog = list.Clone();
+                Catalog = RemoteCatalog.Read(list);
+            }
+        }
+        else
+        {
+            Catalog = RemoteCatalog.Checking;
+            lastCatalog = default;
+        }
         if (stage == "disconnected")
         {
             if (value.Str("reason") is { Length: > 0 } reason) Error = reason;
             Question = null;
         }
-        else if (stage is "ready" or "asking" or "opening") Question = null;
+        else if (stage is "ready" or "asking" or "opening" or "selecting") Question = null;
+        PaneSample = value.Number("paneSample");
         ServerQuestion = stage == "asking" ? value.Number("question") : 0;
         Stage = stage;
         return true;
@@ -194,7 +295,7 @@ internal sealed class Connection(RemoteHost target)
         var kind = value.Str("kind");
         ulong ask = value.Number("ask");
         if (Command == 0 || Cancelling || Attempt == previous || value.Number("attempt") != Attempt ||
-            Stage is "disconnected" or "ready" || ask == 0 || kind is not ("trust" or "password") ||
+            Stage is "disconnected" or "ready" or "selecting" || ask == 0 || kind is not ("trust" or "password") ||
             value.Str("address") != Target.Address || value.Int("port") != Target.Port ||
             value.Str("user") != Target.User ||
             (kind == "trust" && (value.Str("algorithm").Length == 0 || value.Str("fingerprint").Length == 0))) return false;
