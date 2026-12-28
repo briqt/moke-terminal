@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -268,10 +267,13 @@ internal fun RemoteLines(lines: List<HostLine>, named: Boolean, front: String?, 
         val pad = ButtonDefaults.TextButtonContentPadding
         val direction = LocalLayoutDirection.current
         val labelWidth = createLabel?.let {
-            val text = rememberTextMeasurer().measure(it, MaterialTheme.typography.labelLarge, softWrap = false)
-            with(LocalDensity.current) { text.size.width.toDp() }
-        } ?: 0.dp
-        maxOf(48.dp, ButtonDefaults.MinWidth, RowIcon + labelWidth + pad.calculateLeftPadding(direction) + pad.calculateRightPadding(direction))
+            rememberTextMeasurer().measure(it, MaterialTheme.typography.labelLarge, softWrap = false).size.width
+        } ?: 0
+        with(LocalDensity.current) {
+            // Match the independent rounding of the icon and both insets, without constraining the button.
+            val sides = pad.calculateLeftPadding(direction).roundToPx() + pad.calculateRightPadding(direction).roundToPx()
+            maxOf(48.dp, ButtonDefaults.MinWidth, (RowIcon.roundToPx() + labelWidth + sides).toDp())
+        }
     } else 0.dp
     for ((index, line) in lines.withIndex()) key(line.host) {
         val source = line.source
@@ -286,11 +288,12 @@ internal fun RemoteLines(lines: List<HostLine>, named: Boolean, front: String?, 
                 }.heightIn(min = 48.dp).padding(
                     start = if (named || largeText()) RowPad else 48.dp,
                     // Keep the spare space inside the tap target when this host has no create button.
-                    end = if (expanded) 8.dp else 8.dp + createWidth,
+                    end = if (!expanded && line.state == ListingState.KNOWN) 8.dp + createWidth else 8.dp,
                 ),
                     verticalAlignment = Alignment.CenterVertically) {
                     Text(if (named) "${line.label} · $label" else label,
-                        Modifier.weight(1f, fill = !inlineCount).padding(end = 4.dp), style = MaterialTheme.typography.bodyMedium,
+                        Modifier.weight(1f, fill = !inlineCount).padding(end = if (inlineCount) 8.dp else 4.dp),
+                        style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     when (line.state) {
                         ListingState.KNOWN -> Text(line.others.size.toString(), style = MaterialTheme.typography.bodyMedium)
@@ -311,10 +314,9 @@ internal fun RemoteLines(lines: List<HostLine>, named: Boolean, front: String?, 
                     val create = stringResource(R.string.tmux_new)
                     val enabled = active?.state?.let(::canCreateTmuxFromEndNotice) == true && actions.opener.opening == null
                     androidx.compose.material3.TextButton(onClick = { active?.let { actions.add(it.id) } }, enabled = enabled,
-                        modifier = Modifier.then(if (inlineCount) Modifier.width(createWidth) else Modifier)
-                            .semantics { contentDescription = create }) {
+                        modifier = Modifier.semantics { contentDescription = create }) {
                         Icon(MokeIcons.Add, contentDescription = null, modifier = Modifier.size(RowIcon))
-                        if (createLabel != null) Text(createLabel, Modifier.clearAndSetSemantics {}, maxLines = 1)
+                        if (createLabel != null) Text(createLabel, Modifier.clearAndSetSemantics {}, maxLines = 1, softWrap = false)
                     }
                 }
             }

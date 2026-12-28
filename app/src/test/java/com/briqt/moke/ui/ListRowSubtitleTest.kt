@@ -252,6 +252,7 @@ class ListRowSubtitleTest {
         }
     }
 
+    @Config(qualifiers = "en-w411dp-h914dp-420dpi")
     @Test fun switcherCountsStayBesideTheirLabelsWithOrWithoutCreate() {
         val lines = listOf("first", "second").mapIndexed { i, host ->
             val source = RemoteViewer(host, host, TmuxScope("target", host), true, TmuxUiState(canCreate = true),
@@ -314,6 +315,7 @@ class ListRowSubtitleTest {
                 assertTrue(texts.keys.any { "3 clients" in it })
                 assertTrue(counts.boundsInRoot.top >= name.boundsInRoot.bottom)
                 val next = texts.getValue("next")
+                assertFalse("" in texts)
                 if (scale == 1f) assertEquals(buttonFor(name).boundsInRoot.height, buttonFor(next).boundsInRoot.height, 1f)
                 assertTextFits(counts)
             }

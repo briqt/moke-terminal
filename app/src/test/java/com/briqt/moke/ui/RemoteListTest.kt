@@ -771,7 +771,7 @@ class RemoteListTest {
         ServerWithSessions.windows["agent"] = 2
         val api = open(host, "api")
         toSession(api)
-        val told = listOf("agent", "⚠ needs you", " · " + app.resources.getQuantityString(R.plurals.tmux_windows, 2, 2))
+        val told = listOf("agent", "⚠ needs you", app.resources.getQuantityString(R.plurals.tmux_windows, 2, 2))
         switcher()
         until { row("agent") == told }
         tap(text(R.string.nav_connections))

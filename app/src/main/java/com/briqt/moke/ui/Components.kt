@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -812,7 +813,10 @@ fun ListRow(
                     textModifier, style = style, color = muted, maxLines = maxLines, overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (kept.isEmpty()) description(Modifier)
+            if (kept.isEmpty() && subtitle != null && subtitle.isEmpty()) {
+                // Reserve the second line without adding empty text to the accessibility tree.
+                Spacer(Modifier.height(with(LocalDensity.current) { style.lineHeight.toDp() }))
+            } else if (kept.isEmpty()) description(Modifier)
             else BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val counts = kept.joinToString(" · ")
                 val measurer = rememberTextMeasurer()
