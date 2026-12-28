@@ -55,22 +55,41 @@ internal class Navigator {
     private class Question(val of: Draft, val kept: () -> Unit)
     private var open by mutableStateOf<Question?>(null)
 
-    /** Choosing a different language can recreate the editor next to the menu. */
-    fun selectLanguage(current: String, tag: String, write: () -> Unit) {
-        if (current == tag || moved || workspace.tab != HomeTab.Settings) return
-        ask { if (!moved && workspace.tab == HomeTab.Settings) write() }
+    private enum class LanguageChange { SELECTED, RESTORED }
+    private var languagePending by mutableStateOf<LanguageChange?>(null)
+    private var languageWrite by mutableStateOf<Any?>(null)
+
+    /** The displayed language stays selected until the activity actually changes. */
+    fun selectLanguage(current: String, tag: String, stored: String = current, write: ((String) -> Unit) -> Unit) {
+        if (moved || workspace.tab != HomeTab.Settings) return
+        fun submit() {
+            if (moved || workspace.tab != HomeTab.Settings) return
+            val ticket = Any()
+            languageWrite = ticket
+            write { saved ->
+                if (languageWrite === ticket) {
+                    languageWrite = null
+                    if (saved == current) languagePending = null
+                    else if (saved == tag) languagePending = LanguageChange.SELECTED
+                }
+            }
+        }
+        if (current != tag) ask { submit() }
+        // Cancelling a pending change does not require giving up a draft.
+        else if (stored != current || languageWrite != null) submit()
     }
 
-    // Both a selection and a restore can finish after the user starts another draft.
-    private var languagePending by mutableStateOf(false)
-    fun languageChanged() { languagePending = true }
+    fun languageRestored() {
+        if (languagePending == null) languagePending = LanguageChange.RESTORED
+    }
 
-    val canReloadLanguage: Boolean get() = languagePending && screen !is Screen.SyncBackup &&
+    val canReloadLanguage: Boolean get() = languagePending != null && languageWrite == null &&
+        (languagePending == LanguageChange.SELECTED || screen !is Screen.SyncBackup) &&
         open == null && drafts.none { it.blocksReload() }
 
     fun consumeLanguageChange(expectedVisit: Any): Boolean {
         if (visit !== expectedVisit || !canReloadLanguage) return false
-        languagePending = false
+        languagePending = null
         return true
     }
 

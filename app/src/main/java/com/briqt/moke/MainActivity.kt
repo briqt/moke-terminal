@@ -32,8 +32,12 @@ class MainActivity : ComponentActivity() {
     private val vm: MokeViewModel by viewModels()
 
     // 应用内语言：按所选语言包裹 context（切换语言后 recreate() 重新走这里）。
+    internal lateinit var languageTag: String
+        private set
+
     override fun attachBaseContext(newBase: Context) {
-        super.attachBaseContext(LocaleManager.wrap(newBase))
+        languageTag = LocaleManager.currentTag(newBase)
+        super.attachBaseContext(LocaleManager.wrap(newBase, languageTag))
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

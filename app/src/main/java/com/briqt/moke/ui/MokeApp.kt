@@ -30,6 +30,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.briqt.moke.LocaleManager
+import com.briqt.moke.MainActivity
 import com.briqt.moke.R
 import com.briqt.moke.data.StoreFailure
 import com.briqt.moke.data.StoreResult
@@ -370,8 +372,9 @@ private fun AppNotices(vm: MokeViewModel, screen: Screen) {
     val nav = vm.navigator
     val visit = nav.visit
     if (nav.canReloadLanguage) LaunchedEffect(visit) {
-        val activity = context as? android.app.Activity ?: return@LaunchedEffect
-        if (!activity.isFinishing && !activity.isDestroyed && nav.consumeLanguageChange(visit)) activity.recreate()
+        val activity = context as? MainActivity ?: return@LaunchedEffect
+        if (!activity.isFinishing && !activity.isDestroyed && nav.consumeLanguageChange(visit) &&
+            activity.languageTag != LocaleManager.currentTag(activity)) activity.recreate()
     }
     val networkNotice by vm.networkNotice.collectAsState()
     LaunchedEffect(networkNotice) {

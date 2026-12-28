@@ -77,6 +77,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.PaddingValues
 import com.briqt.moke.Language
 import com.briqt.moke.LocaleManager
+import com.briqt.moke.MainActivity
 import com.briqt.moke.MokeApplication
 import com.briqt.moke.R
 import com.briqt.moke.core.uniffi.projectHosts
@@ -1061,7 +1062,7 @@ private fun SettingsMenuContent(
         availableKeys.isEmpty() -> stringResource(R.string.menu_keys_empty)
         else -> pluralStringResource(R.plurals.menu_keys_summary, availableKeys.size, availableKeys.size)
     }
-    val langTag = LocaleManager.currentTag(context)
+    val langTag = (context as? MainActivity)?.languageTag ?: LocaleManager.currentTag(context)
     val langLabel = stringResource(Language.of(langTag)?.label ?: R.string.lang_system)
     CenteredScrollColumn(contentPadding = padding) {
         if (startedOver) {
@@ -1114,11 +1115,10 @@ private fun SettingsMenuContent(
             onDismiss = { langDialog = false },
             onPick = { tag ->
                 langDialog = false
-                nav?.selectLanguage(langTag, tag) {
-                    val app = context.applicationContext
-                    if ((app as? MokeApplication)?.changes?.open != false) {
-                        LocaleManager.select(app, tag, nav::languageChanged)
-                    }
+                val app = context.applicationContext
+                nav?.selectLanguage(langTag, tag, LocaleManager.currentTag(app)) { done ->
+                    if ((app as? MokeApplication)?.changes?.open != false) LocaleManager.select(app, tag, done)
+                    else done(LocaleManager.currentTag(app))
                 }
             },
         )

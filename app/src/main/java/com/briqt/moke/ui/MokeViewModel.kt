@@ -684,7 +684,7 @@ class MokeViewModel(app: Application) : AndroidViewModel(app) {
                 // Never leave the page on "restoring": an interrupted run is reported as failed.
                 _restoreRun.value = RestoreRun(visit, result
                     ?: com.briqt.moke.sync.ApplyResult(plan.categories.associateWith { com.briqt.moke.sync.StepOutcome.Failed }, emptyList(), false))
-                if (result?.languageChanged == true) navigator.languageChanged()
+                if (result?.languageChanged == true) navigator.languageRestored()
                 _backupOp.value = null
             }
         }

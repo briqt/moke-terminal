@@ -24,7 +24,7 @@ class NavigatorTest {
         nav.change { select(HomeTab.Settings, wide).go(Screen.SyncSetup) }
         draft("setup")
         var writes = 0
-        fun pick(tag: String) = nav.selectLanguage("", tag) { writes++ }
+        fun pick(tag: String) = nav.selectLanguage("", tag) { writes++; it(tag) }
         pick("")
         assertTrue(asked.isEmpty())
         pick("en")
@@ -46,7 +46,7 @@ class NavigatorTest {
         var busy = false
         val leave = nav.guard(blocksReload = { busy }) { it(true) }
         val original = nav.visit
-        nav.selectLanguage("", "en") { nav.languageChanged() }
+        nav.selectLanguage("", "en") { it("en") }
         assertTrue(nav.canReloadLanguage)
         busy = true
         assertFalse(nav.consumeLanguageChange(original))
@@ -57,7 +57,7 @@ class NavigatorTest {
         leave()
 
         nav.go(Screen.SyncBackup(RemoteBackup(RemoteFile("backup", 1, null), null)))
-        nav.languageChanged()
+        nav.languageRestored()
         assertFalse(nav.consumeLanguageChange(nav.visit))
         nav.go(Screen.NetworkEdit(NetworkKind.PROXY, null, Screen.Networks))
         val done = draft("network")
@@ -67,6 +67,58 @@ class NavigatorTest {
         nav.go(Screen.Networks)
         assertFalse(nav.consumeLanguageChange(original))
         assertTrue(nav.consumeLanguageChange(nav.visit))
+    }
+
+    @Test
+    fun anExplicitChoiceAppliesOnTheRestoreResultPage() {
+        val wide = WorkspaceRoom.of(1280, 800, 552f)
+        val backup = Screen.SyncBackup(RemoteBackup(RemoteFile("backup", 1, null), null))
+        nav.resize(wide)
+        nav.change { select(HomeTab.Settings, wide).go(backup) }
+        nav.languageRestored()
+        assertFalse(nav.canReloadLanguage)
+        nav.go(Screen.NetworkEdit(NetworkKind.TAILSCALE, "key", backup))
+        val leave = draft("login")
+        nav.selectLanguage("zh", "en") { it("en") }
+        nav.go(backup)
+        answers.getValue("login")(true)
+        leave()
+        nav.languageRestored()
+        assertTrue(nav.consumeLanguageChange(nav.visit))
+
+        val password = nav.guard { it(true) }
+        nav.selectLanguage("en", "zh") { it("zh") }
+        assertFalse(nav.consumeLanguageChange(nav.visit))
+        password()
+        assertTrue(nav.consumeLanguageChange(nav.visit))
+    }
+
+    @Test
+    fun reselectingTheVisibleLanguageCancelsPendingChangesWithoutDiscardingInput() {
+        val wide = WorkspaceRoom.of(1280, 800, 552f)
+        nav.resize(wide)
+        nav.change { select(HomeTab.Settings, wide).go(Screen.SyncSetup) }
+        lateinit var first: (String) -> Unit
+        nav.selectLanguage("zh", "en") { first = it }
+        val end = draft("new input")
+        lateinit var last: (String) -> Unit
+        nav.selectLanguage("zh", "zh", stored = "en") { last = it }
+        assertTrue(asked.isEmpty())
+        nav.languageRestored()
+        end()
+        assertFalse(nav.canReloadLanguage)
+        last("zh")
+        first("en")
+        assertFalse(nav.canReloadLanguage)
+
+        nav.languageRestored()
+        val other = draft("another input")
+        nav.selectLanguage("zh", "en", stored = "en") { it("en") }
+        assertEquals(listOf("another input"), asked)
+        answers.getValue("another input")(false)
+        nav.selectLanguage("zh", "zh", stored = "en") { it("zh") }
+        other()
+        assertFalse(nav.canReloadLanguage)
     }
 
     @Test

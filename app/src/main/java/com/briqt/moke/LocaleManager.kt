@@ -87,9 +87,9 @@ object LocaleManager {
         }
     }
 
-    fun select(context: Context, tag: String, onChanged: () -> Unit) {
+    fun select(context: Context, tag: String, onSettled: (String) -> Unit) {
         val main = context.mainExecutor
-        queue(context).submit(tag).invokeOnCompletion { main.execute { if (currentTag(context) == tag) onChanged() } }
+        queue(context).submit(tag).invokeOnCompletion { main.execute { onSettled(currentTag(context)) } }
     }
 
     internal suspend fun restore(context: Context, tag: String?, expected: String): LanguageWrite =
@@ -103,19 +103,17 @@ object LocaleManager {
     }
 
     /** 按存储的语言标签包裹 context（空标签直接返回，跟随系统）。attachBaseContext 调用。 */
-    fun wrap(context: Context): Context {
-        val tag = currentTag(context)
+    fun wrap(context: Context, tag: String = currentTag(context)): Context {
         if (tag.isBlank()) return context
         Locale.setDefault(Locale.forLanguageTag(tag))
-        return localizedContext(context)
+        return localizedContext(context, tag)
     }
 
     /**
      * 只按应用内语言换一层 Configuration，**不动 JVM 默认 Locale**。
      * 供后台路径按需取字符串用——那里每条消息都调一次，不该反复改全局状态。
      */
-    fun localizedContext(context: Context): Context {
-        val tag = currentTag(context)
+    fun localizedContext(context: Context, tag: String = currentTag(context)): Context {
         if (tag.isBlank()) return context
         // 只覆盖语言：带上其余配置，会把深浅色、尺寸和字号钉死在此刻。
         val config = Configuration()
