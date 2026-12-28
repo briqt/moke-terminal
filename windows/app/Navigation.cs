@@ -75,16 +75,13 @@ public sealed partial class MainWindow
             else FocusTerminal();
             launchChoice = null;
         };
-        // Pointer activation can focus the title button before its Click.
-        // Remember the last control on the page, not the button itself.
-        PageContent.GotFocus += (_, e) =>
-        {
-            if (!expandOnce && e.OriginalSource is Control control)
-                pageFocus = new(control);
-        };
+        // GotFocus can arrive after the overlay opens. Remember the page
+        // control synchronously, before focus moves to the title or sidebar.
         PageContent.GettingFocus += (_, e) =>
         {
             if (expandOnce && !modal) e.TrySetNewFocusedElement(SidebarStart);
+            else if (!expandOnce && !e.Cancel && e.NewFocusedElement is Control control)
+                pageFocus = new(control);
         };
         Toggle.Click += (_, _) => ToggleSidebar();
         Workspace.RegisterPropertyChangedCallback(SplitView.IsPaneOpenProperty, (_, _) =>
