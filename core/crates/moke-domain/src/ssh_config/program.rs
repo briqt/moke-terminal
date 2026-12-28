@@ -98,6 +98,66 @@ fn names_file(pattern: &str, name: &str) -> bool {
         && pattern.zip(name).all(|(p, n)| component(p, n))
 }
 
+/// Which paths a desktop reader may look up for these Include directives.
+/// Pass the system directory only when reading a system configuration.
+/// Paths are patterns, not permission to open a file.
+pub fn ssh_config_includes(bytes: &[u8], home: &str, system: Option<&str>) -> Vec<String> {
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return vec![];
+    };
+    text.trim_start_matches('\u{feff}')
+        .lines()
+        .filter_map(|s| {
+            if let Some(Line::Include(patterns)) = line(s) {
+                Some(patterns)
+            } else {
+                None
+            }
+        })
+        .flatten()
+        .filter_map(|arg| include_pattern(&arg, home, system))
+        .collect()
+}
+
+/// Match one path component with the same rules used for a supplied snapshot.
+pub fn ssh_config_component(pattern: &str, name: &str) -> bool {
+    component(&pattern.to_ascii_lowercase(), &name.to_ascii_lowercase())
+}
+
+fn include_pattern(pattern: &str, home: &str, system: Option<&str>) -> Option<String> {
+    let home = home.replace('\\', "/");
+    let pattern = pattern.replace('\\', "/");
+    if pattern.starts_with("//")
+        || pattern.contains("${")
+        || pattern.contains('%')
+        || (system.is_some() && pattern.starts_with('~'))
+        || (pattern.starts_with('~') && !pattern.starts_with("~/"))
+    {
+        return None;
+    }
+    let pattern = if let Some(rest) = pattern.strip_prefix("~/") {
+        format!("{home}/{rest}")
+    } else if pattern.starts_with('/') || pattern.as_bytes().get(1..3) == Some(b":/") {
+        pattern
+    } else if let Some(system) = system {
+        format!(
+            "{}/{pattern}",
+            system.replace('\\', "/").trim_end_matches('/')
+        )
+    } else {
+        format!("{home}/.ssh/{pattern}")
+    };
+    Some(without_dots(&pattern))
+}
+
+// A single dot can be removed without knowing the target of a link.
+fn without_dots(text: &str) -> String {
+    text.split('/')
+        .filter(|p| *p != ".")
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
 impl<'a> Sources<'a> {
     pub fn read(
         files: &'a [SshConfigFile],
@@ -131,40 +191,14 @@ impl<'a> Sources<'a> {
     /// The files an argument of `Include` stands for. `chain` are those being read.
     fn find(&self, pattern: &str, chain: &[usize]) -> Vec<usize> {
         if let Some(system) = self.system_dir {
-            let user = chain[0] < self.users;
-            let home = self.context.home.replace('\\', "/");
-            let pattern = pattern.replace('\\', "/");
-            if pattern.starts_with("//")
-                || pattern.contains("${")
-                || pattern.contains('%')
-                || (!user && pattern.starts_with('~'))
-                || (pattern.starts_with('~') && !pattern.starts_with("~/"))
-            {
+            let system = (chain[0] >= self.users).then_some(system);
+            let Some(pattern) = include_pattern(pattern, &self.context.home, system) else {
                 return Vec::new();
-            }
-            // Only a single-dot component is redundant without knowing
-            // what a symbolic link in the supplied path points to.
-            let path = |text: &str| {
-                text.split('/')
-                    .filter(|p| *p != ".")
-                    .collect::<Vec<_>>()
-                    .join("/")
-                    .to_ascii_lowercase()
             };
-            let pattern = if let Some(rest) = pattern.strip_prefix("~/") {
-                format!("{home}/{rest}")
-            } else if pattern.starts_with('/') || pattern.as_bytes().get(1..3) == Some(b":/") {
-                pattern
-            } else if user {
-                format!("{home}/.ssh/{pattern}")
-            } else {
-                format!(
-                    "{}/{pattern}",
-                    system.replace('\\', "/").trim_end_matches('/')
-                )
+            let pattern = pattern.to_ascii_lowercase();
+            let names = |n: usize| {
+                without_dots(&self.files[n].name.replace('\\', "/")).to_ascii_lowercase()
             };
-            let pattern = path(&pattern);
-            let names = |n: usize| path(&self.files[n].name.replace('\\', "/"));
             let mut files: Vec<_> = (0..self.files.len())
                 .filter(|i| {
                     if chain.contains(i) {

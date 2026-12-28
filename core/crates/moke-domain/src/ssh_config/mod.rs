@@ -20,6 +20,7 @@ mod tests;
 
 pub use directory::*;
 pub use import::{import_ssh_config, preview_ssh_config, use_key};
+pub use program::{ssh_config_component, ssh_config_includes};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SshConfigFile {
@@ -219,4 +220,31 @@ pub struct SshConfigKeyUse {
     /// The saved hosts that use it: their IDs, and as many names.
     pub hosts: Vec<String>,
     pub names: Vec<String>,
+}
+
+#[test]
+fn desktop_include_candidates_obey_the_snapshot_path_rules() {
+    let paths = ssh_config_includes(
+        br#"Include .\dir\*.conf "~\.ssh\sp ace"
+           Include D:\other\file
+           Include ~other/file //share/path ${VARIABLE}
+           Host example
+           IdentityFile private"#,
+        r"C:\Desk",
+        None,
+    );
+    assert_eq!(
+        paths,
+        [
+            "C:/Desk/.ssh/dir/*.conf",
+            "C:/Desk/.ssh/sp ace",
+            "D:/other/file"
+        ]
+    );
+    assert!(ssh_config_component("*.conf", "First.CONF"));
+    assert!(!ssh_config_component("*.conf", ".draft.conf"));
+    assert_eq!(
+        ssh_config_includes(b"Include ~/reject defaults", "unused", Some(r"C:\site\ssh")),
+        ["C:/site/ssh/defaults"]
+    );
 }
