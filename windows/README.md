@@ -40,6 +40,31 @@ host stores these settings, the sidebar state and window bounds in the
 profile's `.moke` directory. Each launch starts a fresh session.
 The appearance preview uses the terminal renderer without opening a shell.
 
+## Native build inputs
+
+Set `MOKE_VT_NATIVE` to a directory containing `include/ghostty/vt.h` and the
+static library for the Rust target. The build checks the COFF machine type
+of each object before linking.
+
+| Rust target | Library under `MOKE_VT_NATIVE` | Console architecture |
+| --- | --- | --- |
+| `x86_64-pc-windows-msvc` | `windows/ghostty-vt.lib` | `x64` (default) |
+| `aarch64-pc-windows-msvc` | `windows-arm64/ghostty-vt.lib` | `arm64` |
+
+Use a separate output directory for each architecture. The app project and
+capture script currently target x64. The following commands stage the console
+runtime from the pinned package and check the application directory offline.
+
+```sh
+python3 scripts/windows/stage-conpty.py "$APP_DIR" --arch x64 --package "$MOKE_CONPTY_PACKAGE"
+python3 scripts/windows/stage-conpty.py "$APP_DIR" --arch x64 --check
+```
+
+Use `--arch arm64` for ARM64 inputs. Staging checks the package digest and
+both console files before writing them. The read-only `--check` command
+requires `MokeTerminal.exe`, `moke_win.dll`, `conpty/conpty.dll` and
+`conpty/OpenConsole.exe` to match the requested architecture.
+
 ## Development capture
 
 Run from the repository root on a cross-build machine with Bash, Python 3,
@@ -76,6 +101,9 @@ directory contains the temporary build.lock directory during compilation.
 Use a normal release build without debug assertions for distribution.
 
 ## Checks
+
+Run `python3 scripts/windows/test-stage-conpty.py "$MOKE_CONPTY_PACKAGE"`
+to exercise both console architectures with the pinned archive offline.
 
 Build the native debug library and run its tests with Cargo on Windows, or
 cross-compile the tests with `cargo test --locked --no-run --lib` and run the
