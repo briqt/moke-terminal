@@ -127,6 +127,10 @@ public sealed partial class MainWindow
             Body.SizeChanged += (_, _) => ArrangeActions();
             actions.SizeChanged += (_, _) => ArrangeActions();
             AutomationProperties.SetName(nameField, Strings.RemoteName);
+            nameField.TextChanging += (_, _) =>
+            {
+                if (window.rejectedName?.Source == Source) window.ClearRejectedName();
+            };
             nameField.TextCompositionStarted += (_, _) => composing = true;
             nameField.TextCompositionEnded += (_, _) => composing = false;
             nameField.KeyDown += (_, e) =>
@@ -148,7 +152,7 @@ public sealed partial class MainWindow
             Body.PreviewKeyDown += Navigate;
         }
 
-        internal void EditName(RemoteItem? original)
+        internal void EditName(RemoteItem? original, string? draft = null)
         {
             if (catalog == null || waiting != null || catalog.Busy)
             {
@@ -161,10 +165,11 @@ public sealed partial class MainWindow
                 Error(Strings.StaleSessions);
                 return;
             }
+            window.ClearRejectedName();
             renaming = original;
             Error("");
             nameField.Header = original == null ? Strings.NewRemote : Strings.RenameRemote;
-            nameField.Text = original?.Name ?? catalog.DefaultName;
+            nameField.Text = draft ?? original?.Name ?? catalog.DefaultName;
             submit.Content = original == null ? Strings.Create : Strings.RenameTo;
             nameEditor.Visibility = Visibility.Visible;
             UpdateEditor();
@@ -186,7 +191,7 @@ public sealed partial class MainWindow
             FocusList();
         }
 
-        private void UpdateEditor()
+        internal void UpdateEditor()
         {
             if (catalog == null) return;
             bool free = waiting == null && !catalog.Busy;
@@ -198,9 +203,9 @@ public sealed partial class MainWindow
             filter.Visibility = !InPane && !Editing && (catalog.Items.Length > 8 || filter.Text.Length > 0)
                 ? Visibility.Visible : Visibility.Collapsed;
             list.Visibility = !Editing && entries.Children.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-            submit.IsEnabled = free && (renaming == null ? catalog.CanCreate :
-                catalog.Managed(renaming.Token)?.Name == renaming.Name);
-            if (Editing && free && !submit.IsEnabled) Error(Strings.StaleSessions);
+            bool permitted = renaming == null ? catalog.CanCreate : catalog.Managed(renaming.Token)?.Name == renaming.Name;
+            submit.IsEnabled = free && permitted && !window.readingRemote.Contains((Source.Id, Attempt));
+            if (Editing && free && !permitted) Error(Strings.StaleSessions);
         }
 
         private void SaveName()
@@ -213,7 +218,7 @@ public sealed partial class MainWindow
                 return;
             }
             if (catalog.Items.Any(i => i.Name == name)) { Error(Strings.ManageError("exists")); return; }
-            window.ChooseRemote(this, catalog, renaming, name);
+            window.ChooseRemote(this, catalog, renaming, nameField.Text);
         }
 
         private void Submit(RemoteItem? item)

@@ -65,6 +65,9 @@ internal static partial class Strings
     internal static string NewRemote => Zh ? "新建远端会话" : "New remote session";
     internal static string RemoteName => Zh ? "远端会话名" : "Remote session name";
     internal static string RenameRemote => Zh ? "重命名远端会话" : "Rename remote session";
+    internal static string ContinueEditing => Zh ? "继续编辑" : "Continue editing";
+    internal static string ReviewName => Zh ? "远端会话列表已变更，请核对名称后重试。" :
+        "The remote session list changed. Check the name and try again.";
     internal static string RenameTo => Zh ? "重命名" : "Rename";
     internal static string Create => Zh ? "新建" : "Create";
     internal static string Disconnect => Zh ? "断开连接" : "Disconnect";

@@ -212,6 +212,19 @@ internal sealed class ManagementLogin(ulong command, ulong ownerAttempt, bool cr
     }
 }
 
+// A stale result alone cannot tell whether the server received a write.
+internal sealed record RejectedName(ulong Attempt, RemoteItem? Item, string Text)
+{
+    internal static RejectedName? Read(JsonElement result, ulong attempt, RemoteItem? item, string text) =>
+        result.Str("status") == "error" && result.Flag("notApplied") &&
+        result.Str("code") is ("stale" or "exists" or "invalid" or "busy")
+            ? new(attempt, item, text) : null;
+
+    internal bool Matches(Connection login) =>
+        login.Command == 0 && login.HasList(Attempt) && !login.Catalog.Busy &&
+        (Item == null ? login.Catalog.CanCreate : login.Catalog.Managed(Item.Token)?.Name == Item.Name);
+}
+
 internal sealed record RemoteClose(ulong Attempt, string Token, string Name, bool Ask, bool Unknown)
 {
     internal JsonObject Arguments(bool requireUndo)

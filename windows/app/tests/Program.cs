@@ -196,6 +196,21 @@ internal static unsafe class Program
             pending.Reopens(mux with { Name = "Renamed", Revision = "r2" }))
             throw new Exception("A label edit missed the picker or changed its login");
         pending.Complete(Parse("""{"status":"ok"}"""));
+        var rejected = Parse("""{"status":"error","code":"stale","notApplied":true}""");
+        var originalItem = pending.Catalog.Items.Single() with { CanManage = true };
+        if (RejectedName.Read(Parse("""{"status":"error","code":"stale"}"""), 4, null, "release") != null ||
+            RejectedName.Read(Parse("""{"status":"error","code":"unknown","notApplied":true}"""), 4, null, "release") != null ||
+            RejectedName.Read(rejected, 4, originalItem, "release") is not { Text: "release" } draft ||
+            draft.Matches(pending))
+            throw new Exception("An uncertain or unauthorized name was offered again");
+        if (!pending.Snapshot(Parse("""
+            {"host":"a","source":"saved","tmux":true,"destination":"pending","attempt":4,"stage":"selecting",
+             "remoteList":{"state":"known","generation":7,"canCreate":true,"landing":4,
+              "items":[{"token":"t","name":"dev","landing":3,"canManage":true}]}}
+            """)) || !draft.Matches(pending) || (draft with { Attempt = 5 }).Matches(pending) ||
+            (draft with { Item = originalItem with { Token = "other" } }).Matches(pending) ||
+            RejectedName.Read(rejected, 4, null, "work")?.Matches(pending) != true)
+            throw new Exception("A rejected name was associated with a different session");
         pending.BeginSelection(10);
         pending.FinishSelection(Parse("""{"status":"error","code":"stale"}"""));
         if (!pending.Choosing || pending.Command != 0 || pending.AcceptsInput)

@@ -337,6 +337,8 @@ public sealed partial class MainWindow : Window
 
     private void UpdateHeader()
     {
+        if (rejectedName is { } draft && (draft.Epoch != navigationEpoch || draft.Source.Hidden ||
+            !sessions.Contains(draft.Source) || !draft.Name.Matches(draft.Source.Remote!))) ClearRejectedName();
         ArrangeRows();
         foreach (var row in sessions) row.HighlightRow(!offTerminal && current == row);
         HostsSelected.Visibility = browsing ? Visibility.Visible : Visibility.Collapsed;

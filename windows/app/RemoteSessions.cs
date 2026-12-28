@@ -73,12 +73,14 @@ public sealed partial class MainWindow
         return footer.Button;
     }
 
-    private void BrowseRemotes(string id, FrameworkElement anchor, SessionRow? owner = null, RemoteItem? rename = null)
+    private void BrowseRemotes(string id, FrameworkElement anchor, SessionRow? owner = null, RemoteItem? rename = null,
+        RejectedName? draft = null)
     {
         var source = owner ?? GroupSource(id);
         if (host.Phase != ClosePhase.Ready || RemoteMenuOpen || settings || source?.Remote is not { } login ||
             source.Hidden || !sessions.Contains(source) || !login.CanRefresh(login.Attempt)) return;
-        if (owner != null && (rename == null || !allowRename || login.Catalog.OwnToken != rename.Token ||
+        if (draft != null && !draft.Matches(login)) return;
+        if (owner != null && draft == null && (rename == null || !allowRename || login.Catalog.OwnToken != rename.Token ||
             login.Catalog.Managed(rename.Token)?.Name != rename.Name)) return;
         var choices = new RemoteChoices(this, source, false);
         var flyout = new Flyout
@@ -90,7 +92,8 @@ public sealed partial class MainWindow
         remoteMenu = flyout;
         SetFocus(false);
         UpdateChoices(choices);
-        if (rename != null) choices.EditName(rename);
+        if (draft != null) choices.EditName(draft.Item, draft.Text);
+        else if (rename != null) choices.EditName(rename);
         void Fit()
         {
             choices.Body.Width = Math.Min(332, Math.Max(1, Root.ActualWidth - 44));
@@ -104,7 +107,7 @@ public sealed partial class MainWindow
         {
             if (browser != choices) return;
             choices.FocusList();
-            if (rename == null) RefreshRemotes(choices);
+            if (rename == null && draft == null) RefreshRemotes(choices);
         };
         flyout.Closed += (_, _) =>
         {
@@ -151,24 +154,64 @@ public sealed partial class MainWindow
     {
         if (!StillShowing(choices) || choices.Source.Remote!.Command != 0 ||
             choices.Source.Remote.Catalog.Busy || openingRemote.ContainsKey(choices.Source.GroupId)) return;
-        // A manual refresh can coincide with opening the same list. Join that
-        // read without blocking the user's selection or management command.
+        // Wait for the latest list before enabling a name submission.
+        // Neither finishing the read nor restoring a name sends a command.
         var key = (choices.Source.Id, choices.Attempt);
         if (!readingRemote.Add(key)) return;
+        void UpdateEditors()
+        {
+            if (chooser?.Source == choices.Source) chooser.UpdateEditor();
+            if (browser?.Source == choices.Source) browser.UpdateEditor();
+        }
         choices.Error("");
+        UpdateEditors();
         if (!host.Send("remoteRefresh", choices.Source.Id, new() { ["attempt"] = choices.Attempt }, result =>
         {
             readingRemote.Remove(key);
+            UpdateEditors();
             if (!result.Ok() && StillShowing(choices) && !choices.Editing)
                 choices.Error(Strings.ManageError(result.Str("code")));
-        })) readingRemote.Remove(key);
+        }))
+        {
+            readingRemote.Remove(key);
+            UpdateEditors();
+        }
     }
 
-    private void ChooseRemote(RemoteChoices choices, RemoteCatalog catalog, RemoteItem? item, string? name = null)
+    private (SessionRow Source, RejectedName Name, long Epoch)? rejectedName;
+
+    private void ClearRejectedName()
+    {
+        rejectedName = null;
+        ClearError("remoteName");
+    }
+
+    private void OfferRejectedName(SessionRow source, RejectedName draft, string message)
+    {
+        ClearRejectedName();
+        rejectedName = (source, draft, navigationEpoch);
+        void Continue()
+        {
+            if (rejectedName is not { } saved || !ReferenceEquals(saved.Name, draft) || saved.Source != source ||
+                saved.Epoch != navigationEpoch || !draft.Matches(source.Remote!) || modal || offTerminal) return;
+            if (chooser?.Source == source) chooser.EditName(draft.Item, draft.Text);
+            else BrowseRemotes(source.GroupId, compact || folded.Contains(source.GroupId) ? Toggle : source, source, draft: draft);
+        }
+        var bar = Bar(message, false, (Strings.ContinueEditing, Continue), (Strings.Close, () =>
+        {
+            ClearRejectedName();
+            RestorePageFocus();
+        }));
+        alerts.Add("remoteName", bar);
+        Errors.Children.Add(bar);
+    }
+
+    private void ChooseRemote(RemoteChoices choices, RemoteCatalog catalog, RemoteItem? item, string? entered = null)
     {
         var source = choices.Source;
         if (!StillShowing(choices) || !ReferenceEquals(source.Remote!.Catalog, catalog) ||
             catalog.Busy || source.Remote.Command != 0 || openingRemote.ContainsKey(source.GroupId)) return;
+        string? name = entered?.Trim();
         bool create = name != null && item == null;
         bool rename = name != null && item != null;
         if (name == null)
@@ -218,9 +261,11 @@ public sealed partial class MainWindow
         void Complete(System.Text.Json.JsonElement result)
         {
             openingRemote.Remove(source.GroupId);
+            bool abandoning = login.Cancelling || target.CloseAfterLogin;
             login.FinishSelection(result);
             bool follow = navigationEpoch == origin && !offTerminal && host.Phase == ClosePhase.Ready;
             bool cancelled = result.Str("status") == "cancelled" || result.Str("code") == "cancelled";
+            RejectedName? draft = null;
             if (result.Ok())
             {
                 ulong view = result.Field("data").Number("view");
@@ -234,7 +279,10 @@ public sealed partial class MainWindow
                 string code = result.Str("code");
                 string message = name != null ? Strings.ManageError(code) :
                     code == "stale" ? Strings.StaleSessions : Strings.HostError(code);
-                if (StillShowing(choices)) choices.Error(message);
+                if (follow && !abandoning && entered != null &&
+                    RejectedName.Read(result, choices.Attempt, item, entered) is { } rejected &&
+                    !source.Hidden && sessions.Contains(source) && rejected.Matches(source.Remote)) draft = rejected;
+                else if (StillShowing(choices)) choices.Error(message);
                 else if (follow || name != null) ShowError("ssh", message);
             }
             if (fresh && login.Attempt == 0 && (!result.Ok() || result.Field("data").Number("view") != target.Id))
@@ -252,12 +300,15 @@ public sealed partial class MainWindow
                 }
             }
             UpdateHeader();
+            if (draft != null)
+                OfferRejectedName(source, draft, result.Str("code") == "stale" ? Strings.ReviewName : Strings.ManageError(result.Str("code")));
         }
         if (!host.SendTracked(op, target.Id, args, Complete, out ulong id))
         {
             if (fresh) Remove(target, false);
             return;
         }
+        ClearRejectedName();
         openingRemote[source.GroupId] = item?.Token ?? "";
         choices.Error("");
         login.BeginSelection(id, name == null ? null : new ManagementLogin(id, before, create, name));
