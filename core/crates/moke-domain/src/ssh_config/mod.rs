@@ -8,6 +8,7 @@
 //! so it can say less than ssh in places. Whatever it cannot answer about where a connection goes
 //! keeps the host from being imported, with the reason.
 
+mod directory;
 mod import;
 mod jump;
 mod list;
@@ -17,6 +18,7 @@ mod resolve;
 #[cfg(test)]
 mod tests;
 
+pub use directory::*;
 pub use import::{import_ssh_config, preview_ssh_config, use_key};
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -23,6 +23,7 @@ pub(super) enum Op {
     Host(Vec<String>),
     Match(Vec<Test>),
     Set(Keyword, String),
+    Paths(Keyword, Vec<String>),
     Bad(Keyword),
 }
 
@@ -62,6 +63,7 @@ pub(super) struct Step {
 }
 
 pub(super) struct Program {
+    pub directory: bool,
     pub steps: Vec<Step>,
     /// `Match final` makes ssh read everything a second time. `Match !final` does not, though
     /// it did in older versions.
@@ -76,6 +78,7 @@ pub(super) struct Sources<'a> {
     users: usize,
     lines: Vec<Vec<(u32, Line)>>,
     context: &'a SshConfigContext,
+    system_dir: Option<&'a str>,
 }
 
 fn component(pattern: &str, name: &str) -> bool {
@@ -120,11 +123,50 @@ impl<'a> Sources<'a> {
             users,
             lines,
             context,
+            system_dir: None,
         })
     }
 
     /// The files an argument of `Include` stands for. `chain` are those being read.
     fn find(&self, pattern: &str, chain: &[usize]) -> Vec<usize> {
+        if let Some(system) = self.system_dir {
+            let user = chain[0] < self.users;
+            let home = self.context.home.replace('\\', "/");
+            let pattern = pattern.replace('\\', "/");
+            if pattern.starts_with("//")
+                || pattern.contains("${")
+                || pattern.contains('%')
+                || (!user && pattern.starts_with('~'))
+                || (pattern.starts_with('~') && !pattern.starts_with("~/"))
+            {
+                return Vec::new();
+            }
+            let pattern = if let Some(rest) = pattern.strip_prefix("~/") {
+                format!("{home}/{rest}")
+            } else if pattern.starts_with('/') || pattern.as_bytes().get(1..3) == Some(b":/") {
+                pattern
+            } else if user {
+                format!("{home}/.ssh/{pattern}")
+            } else {
+                format!(
+                    "{}/{pattern}",
+                    system.replace('\\', "/").trim_end_matches('/')
+                )
+            }
+            .to_ascii_lowercase();
+            let names = |n: usize| self.files[n].name.replace('\\', "/").to_ascii_lowercase();
+            let mut files: Vec<_> = (0..self.files.len())
+                .filter(|i| {
+                    if chain.contains(i) {
+                        return false;
+                    }
+                    let name = names(*i);
+                    name.contains('/') && names_file(&pattern, &name)
+                })
+                .collect();
+            files.sort_by_cached_key(|i| names(*i));
+            return files;
+        }
         let home = self.context.home.as_str();
         let home = if home.is_empty() { "~" } else { home };
         let folder = if chain[0] < self.users {
@@ -181,7 +223,11 @@ impl<'a> Sources<'a> {
             let keyword = keyword.to_ascii_lowercase();
             ignored.iter().any(|p| any_of(p.split(','), &keyword))
         };
-        (0..self.users)
+        (0..if self.system_dir.is_some() {
+            self.files.len()
+        } else {
+            self.users
+        })
             .map(|file| SshConfigSkipped {
                 file: self.files[file].name.clone(),
                 lines: self.lines[file]
@@ -233,21 +279,41 @@ impl<'a> Sources<'a> {
         let system = self.roots(self.users..self.files.len());
         self.roots(0..self.users)
             .into_iter()
-            .map(|root| {
-                let (mut steps, mut cut) = (Vec::new(), HashSet::new());
-                for file in std::iter::once(&root).chain(&system) {
-                    steps.push(Step::new(Op::File, *file, 0));
-                    self.emit(*file, &mut Vec::new(), &mut steps, &mut cut)?;
-                }
-                link(&mut steps);
-                let asks = |t: &Test| t.subject == Subject::Final && !t.negated;
-                let twice = steps
-                    .iter()
-                    .any(|s| matches!(&s.op, Op::Match(tests) if tests.iter().any(asks)));
-                cut.retain(|(file, ..)| *file < self.users);
-                Ok(Program { steps, twice, cut })
-            })
+            .map(|root| self.program(std::iter::once(root).chain(system.iter().copied())))
             .collect()
+    }
+
+    /// Unlike an import, each supplied source has an explicit root. Extra
+    /// files can only be reached by Include, even if the user file is absent.
+    pub fn directory(&mut self, system: &'a str) -> Result<Program, SshConfigError> {
+        self.system_dir = Some(system);
+        let user = (self.users > 0).then_some(0);
+        let system = (self.users < self.files.len()).then_some(self.users);
+        self.program(user.into_iter().chain(system))
+    }
+
+    fn program(&self, roots: impl Iterator<Item = usize>) -> Result<Program, SshConfigError> {
+        let (mut steps, mut cut) = (Vec::new(), HashSet::new());
+        let mut budget = MAX_BYTES;
+        for file in roots {
+            steps.push(Step::new(Op::File, file, 0));
+            self.emit(file, &mut Vec::new(), &mut steps, &mut cut, &mut budget)?;
+        }
+        link(&mut steps);
+        let asks = |t: &Test| t.subject == Subject::Final && !t.negated;
+        let twice = steps
+            .iter()
+            .any(|s| matches!(&s.op, Op::Match(tests) if tests.iter().any(asks)));
+        let directory = self.system_dir.is_some();
+        if !directory {
+            cut.retain(|(file, ..)| *file < self.users)
+        }
+        Ok(Program {
+            steps,
+            twice,
+            cut,
+            directory,
+        })
     }
 
     fn emit(
@@ -256,7 +322,15 @@ impl<'a> Sources<'a> {
         chain: &mut Vec<usize>,
         steps: &mut Vec<Step>,
         cut: &mut HashSet<(usize, u32, String)>,
+        budget: &mut usize,
     ) -> Result<(), SshConfigError> {
+        if self.system_dir.is_some() {
+            // Expanded snapshots are bounded too. Repeated includes can
+            // otherwise multiply even a short list of physical files.
+            *budget = budget
+                .checked_sub(self.files[file].content.len())
+                .ok_or(SshConfigError::TooLarge)?;
+        }
         chain.push(file);
         let push = |steps: &mut Vec<Step>, op, line| {
             steps.push(Step::new(op, file, line));
@@ -265,6 +339,9 @@ impl<'a> Sources<'a> {
             }
             Ok(())
         };
+        if self.system_dir.is_some() && std::str::from_utf8(&self.files[file].content).is_err() {
+            push(steps, Op::Bad("Encoding"), 0)?;
+        }
         for (n, line) in &self.lines[file] {
             let op = match line {
                 Line::Host(patterns) => Op::Host(patterns.clone()),
@@ -273,18 +350,30 @@ impl<'a> Sources<'a> {
                 Line::Bad("Host", rest) if !rest.contains(['*', '?', '!']) => Op::Host(vec![]),
                 Line::Bad("Host" | "Match", _) => Op::Match(vec![Test::new(Subject::Broken)]),
                 Line::Set(keyword, value) => Op::Set(keyword, value.clone()),
+                Line::Paths(keyword, paths) if self.system_dir.is_some() => {
+                    Op::Paths(keyword, paths.clone())
+                }
+                Line::Paths(keyword, paths) => Op::Set(keyword, paths.join(" ")),
                 Line::Bad(keyword, _) => Op::Bad(keyword),
+                Line::Unknown(_) if self.system_dir.is_some() => Op::Bad("Unknown"),
                 Line::Unknown(_) => continue,
                 Line::Include(args) => {
                     for arg in args {
                         let found = self.find(arg, chain);
+                        if self.system_dir.is_some()
+                            && (found.is_empty() || chain.len() == MAX_DEPTH)
+                        {
+                            cut.insert((file, *n, arg.clone()));
+                            push(steps, Op::Bad("Include"), *n)?;
+                            continue;
+                        }
                         if chain.len() == MAX_DEPTH && !found.is_empty() {
                             cut.insert((file, *n, arg.clone()));
                             continue;
                         }
                         for inner in found {
                             push(steps, Op::Enter, *n)?;
-                            self.emit(inner, chain, steps, cut)?;
+                            self.emit(inner, chain, steps, cut, budget)?;
                             push(steps, Op::Leave, *n)?;
                         }
                     }

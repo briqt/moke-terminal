@@ -95,6 +95,53 @@ fn saved(hosts: &[Stored<RestoreHost>]) -> Vec<Saved<'_>> {
         .collect()
 }
 
+/// A directory does not offer to update or overwrite a host by name.
+/// A saved host can stand for just one row, preferring an exact name.
+pub(super) fn directory_matches(
+    entries: &[Entry],
+    hosts: &[Stored<RestoreHost>],
+    eligible: &[bool],
+) -> Vec<Option<String>> {
+    let saved = saved(hosts);
+    let mut matches = vec![None; entries.len()];
+    let mut used = HashSet::new();
+    for named in [true, false] {
+        for (i, entry) in entries.iter().enumerate() {
+            if !eligible[i] || matches[i].is_some() {
+                continue;
+            }
+            let target = comparable(&entry.target.place);
+            let route = route_of(entry);
+            for s in &saved {
+                let h = s.host;
+                if !is_ssh(h) || used.contains(&h.id) {
+                    continue;
+                }
+                let original = h
+                    .ssh_config
+                    .as_ref()
+                    .filter(|o| entry.names.iter().any(|n| o.names.contains(n)));
+                let same_name = original.is_some()
+                    || entry.names.iter().any(|n| folded(&h.label).eq(folded(n)));
+                if named && !same_name {
+                    continue;
+                }
+                let same = s.place == target && s.route.as_ref() == Some(&route);
+                let unchanged = original.is_some_and(|o| {
+                    comparable(&o.place) == target
+                        && o.via.iter().map(comparable).eq(route.via.iter().cloned())
+                });
+                if same || unchanged {
+                    matches[i] = Some(h.id.clone());
+                    used.insert(h.id.clone());
+                    break;
+                }
+            }
+        }
+    }
+    matches
+}
+
 #[derive(Clone)]
 struct Verdict {
     status: Status,

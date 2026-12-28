@@ -68,7 +68,7 @@ const OFF_BY_DEFAULT: &[&str] = &[
 ];
 
 /// Everything about a host but its names.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(super) struct Target {
     pub place: ConfigPlace,
     /// Whether the user name is not from the file.
@@ -83,9 +83,11 @@ pub(super) struct Target {
     pub forward_ports: Vec<i32>,
     pub unused: Vec<String>,
     pub problem: Option<SshConfigProblem>,
+    pub options: std::collections::BTreeMap<super::parse::Keyword, Vec<String>>,
+    pub hops: Vec<(String, super::SshConfigPeer)>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(super) struct Entry {
     /// What to call it: the name in the file, or how a jump host is written.
     pub title: String,
@@ -154,7 +156,7 @@ fn listable(name: &str) -> bool {
 
 type Asked = (String, Option<String>, Option<i32>);
 
-struct Names<'a> {
+pub(super) struct Names<'a> {
     program: &'a Program,
     context: &'a SshConfigContext,
     users: usize,
@@ -164,7 +166,7 @@ struct Names<'a> {
 }
 
 impl<'a> Names<'a> {
-    fn new(
+    pub(super) fn new(
         program: &'a Program,
         context: &'a SshConfigContext,
         users: usize,
@@ -179,7 +181,7 @@ impl<'a> Names<'a> {
         }
     }
 
-    fn entries(&mut self) -> Result<Vec<Entry>, SshConfigError> {
+    pub(super) fn entries(&mut self) -> Result<Vec<Entry>, SshConfigError> {
         let steps = &self.program.steps;
         let mut seen = HashSet::new();
         let names: Vec<_> = steps
@@ -190,7 +192,16 @@ impl<'a> Names<'a> {
             })
             .filter(|name| listable(name) && seen.insert(name.as_str()))
             .collect();
-        if names.len() * steps.iter().map(Step::weight).sum::<usize>() > MAX_WORK {
+        let weight = |step: &Step| match &step.op {
+            Op::Set(_, value) if self.program.directory => value.len().max(1),
+            Op::Paths(_, values) => values.iter().map(String::len).sum::<usize>().max(1),
+            _ => step.weight(),
+        };
+        if names
+            .len()
+            .saturating_mul(steps.iter().map(weight).sum::<usize>())
+            > MAX_WORK
+        {
             return Err(SshConfigError::TooLarge);
         }
         let mut out: Vec<Entry> = Vec::new();
@@ -246,7 +257,18 @@ impl<'a> Names<'a> {
         let mut target = self.direct(resolved);
         let mut open = resolved.leans_on_user();
         let route = self.route(resolved, &mut open);
+        let directory = self.program.directory;
         let mut problem = |jump: &str, reason| {
+            // A definite refusal on a jump outranks a setting that would
+            // otherwise delegate the connection to a different client.
+            if directory
+                && matches!(
+                    reason,
+                    SshConfigReason::Refused { .. } | SshConfigReason::JumpLoop
+                )
+            {
+                target.problem = None;
+            }
             target.problem.get_or_insert(SshConfigProblem {
                 jump: jump.to_owned(),
                 reason,
@@ -259,6 +281,22 @@ impl<'a> Names<'a> {
             Err((jump, reason)) => problem(&jump, reason),
             Ok(hops) => {
                 target.via = hops.iter().map(HopName::written).collect();
+                if self.program.directory {
+                    for hop in &hops {
+                        let found = self.resolve(hop);
+                        let node = self.direct(&found);
+                        if let Some(reason) = self.reason(&found) {
+                            problem(&hop.host, reason)
+                        }
+                        target.hops.push((
+                            hop.written(),
+                            super::SshConfigPeer {
+                                place: node.place,
+                                options: node.options,
+                            },
+                        ));
+                    }
+                }
                 if hops.len() > 1 {
                     let count = hops.len() as u32;
                     problem("", SshConfigReason::JumpChain { count });
@@ -276,7 +314,9 @@ impl<'a> Names<'a> {
         if open && self.context.username.is_empty() {
             // It can all be different with the answer.
             target.needs_user = true;
-            target.problem = None;
+            if !self.program.directory {
+                target.problem = None;
+            }
         }
         target
     }
@@ -340,6 +380,21 @@ impl<'a> Names<'a> {
             forward_ports: ports.into_iter().flatten().collect(),
             unused,
             problem: None,
+            hops: Vec::new(),
+            options: resolved
+                .options
+                .iter()
+                .map(|(&keyword, values)| {
+                    let expanded = values
+                        .iter()
+                        .map(|v| {
+                            let (value, complete) = resolved.fill(v, user);
+                            if complete { value } else { v.clone() }
+                        })
+                        .collect();
+                    (keyword, expanded)
+                })
+                .collect(),
         }
     }
 

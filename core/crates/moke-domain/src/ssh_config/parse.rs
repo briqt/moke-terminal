@@ -155,6 +155,7 @@ pub(super) enum Line {
     Include(Vec<String>),
     /// A setting. Words are joined by a blank, commands are kept as written.
     Set(Keyword, String),
+    Paths(Keyword, Vec<String>),
     /// A known keyword followed by something that cannot be used.
     Bad(Keyword, String),
     Unknown(String),
@@ -243,6 +244,7 @@ fn read(keyword: Keyword, rest: &str) -> Option<Line> {
         "Host" => return Some(Line::Host(args)),
         "Match" => return Some(Line::Match(args)),
         "Include" => return Some(Line::Include(args)),
+        "UserKnownHostsFile" | "GlobalKnownHostsFile" => return Some(Line::Paths(keyword, args)),
         "HostName" | "Port" | "User" | "IdentityFile" | "CertificateFile" => {
             let [value] = args.as_slice() else {
                 return None;
