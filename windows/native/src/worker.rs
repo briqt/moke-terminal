@@ -240,6 +240,7 @@ impl View {
         self.shared.events.notify(self.id, "error", json!(code));
     }
     fn save_previous(&mut self) {
+        self.close_proof = None;
         self.previous = Some(Box::new(Previous {
             login: self.login.clone(),
             link: self.link.clone(),
@@ -258,6 +259,7 @@ impl View {
         }));
     }
     fn restore_previous(&mut self) -> bool {
+        self.close_proof = None;
         let Some(old) = self.previous.take() else {
             return false;
         };
@@ -345,6 +347,7 @@ impl View {
         }
     }
     async fn close(&mut self, kernel: &Kernel) {
+        self.close_proof = None;
         self.answered = None;
         self.attachment = None;
         let reason = if self.shared.events.closing.load(Ordering::Acquire) {

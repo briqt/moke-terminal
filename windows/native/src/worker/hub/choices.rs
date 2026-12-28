@@ -23,6 +23,7 @@ impl Pending {
         hub.index(self.source).is_some_and(|i| {
             let v = &hub.views[i];
             !v.removed
+                && !self.request.source().changed()
                 && (v.phase == "ready" || self.request.writing() && v.phase == "ended")
                 && v.expires.is_none()
                 && v.link

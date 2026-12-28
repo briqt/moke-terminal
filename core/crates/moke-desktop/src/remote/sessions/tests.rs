@@ -378,3 +378,30 @@ fn shutdown_waits_for_workers_and_declines_late_registrations() {
         assert!(closing.await);
     });
 }
+
+#[test]
+fn a_local_close_confirmation_expires_when_the_binding_becomes_unknown() {
+    with_sessions(async |sessions| {
+        let link = sessions.first(host(true)).await.unwrap();
+        sessions
+            .port
+            .tmux_snapshot(link.scope.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        observe(&link, &object(), 1);
+        link.plain.store(true, Ordering::Release);
+        let proof = link.close_proof(true).unwrap();
+        let report = proof.report();
+        let token = report["closeToken"].as_str().unwrap();
+        assert!(proof.accepts(token, &link));
+        let mut v = (*link.state().unwrap()).clone();
+        v.target_changed = true;
+        *link.observed.lock().unwrap() = Some(Arc::new(v.clone()));
+        assert!(!proof.accepts(token, &link));
+        v.target_changed = false;
+        v.presence = SessionTmuxPresence::Unknown;
+        *link.observed.lock().unwrap() = Some(Arc::new(v));
+        assert!(!proof.accepts(token, &link));
+    });
+}

@@ -290,6 +290,18 @@ impl Hub {
                     v.stage == "selecting",
                 )
                 .await;
+                if v.phase == "ready"
+                    && v.expires.is_none()
+                    && !v.removed
+                    && !link.changed()
+                    && link.take_refresh()
+                {
+                    self.serial += 1;
+                    kernel
+                        .sessions
+                        .refresh_open(self.serial, link.clone())
+                        .await;
+                }
                 if v.phase == "attaching" && !v.removed && v.expires.is_none() {
                     let mut result = link.attachment();
                     if result == Ok(false)
@@ -679,6 +691,9 @@ impl Hub {
                 return Ok(None);
             }
             Op::RemoteCloseCheck => {
+                if crate::preferences::test_home().is_none() {
+                    return Err("unsupported");
+                }
                 let i = self.index(view).ok_or("stale")?;
                 let v = &mut self.views[i];
                 if v.expires.is_some()
@@ -699,7 +714,16 @@ impl Hub {
             }
             Op::Close => {
                 let i = self.index(view).ok_or("missing")?;
+                if self.provisional(view) {
+                    self.drop_provisional(view);
+                    return Ok(Some(json!({"undo":false})));
+                }
                 let old = &self.views[i];
+                // A normal close only disconnects locally. Once a close
+                // check has frozen a target it must be answered explicitly.
+                if old.close_proof.is_some() && job.args.get("closeToken").is_none() {
+                    return Err("stale");
+                }
                 if let Some(value) = job.args.get("closeToken") {
                     let token = value.as_str().ok_or("stale")?;
                     let proof = old.close_proof.as_ref().ok_or("stale")?;

@@ -137,7 +137,19 @@ impl Sessions {
                 lineage: host.lineage,
             });
             *r.writing.lock().unwrap() = Some(task);
-            match self.port.tmux_write(task, r.id, route).await {
+            {
+                let mut data = self.data.lock().unwrap();
+                if data.closing || r.cancelled() {
+                    return false;
+                }
+                data.writes
+                    .insert(r.id, (r.clone(), self.working.subscribe()));
+            }
+            let outcome = self.port.tmux_write(task, r.id, route).await;
+            if !matches!(outcome, Ok(TmuxWrite::Accepted)) {
+                self.data.lock().unwrap().writes.remove(&r.id);
+            }
+            match outcome {
                 Ok(TmuxWrite::Accepted) => {
                     if r.cancelled() {
                         let _ = self.port.tmux_cancel_approval(task).await;

@@ -41,9 +41,13 @@ pub struct Link {
     pane: Mutex<u64>,
     visible: Mutex<Option<(bool, bool)>>,
     read_at: AtomicU64,
+    refresh_after_write: AtomicBool,
 }
 
 impl Link {
+    pub fn take_refresh(&self) -> bool {
+        self.refresh_after_write.swap(false, Ordering::AcqRel)
+    }
     pub fn pending(&self) -> bool {
         self.enabled
             && !self.confirmed.load(Ordering::Acquire)
@@ -112,6 +116,9 @@ struct Ledger {
     closing: bool,
     requests: HashMap<OperationId, Arc<Request>>,
     workers: HashMap<OperationId, Arc<AtomicBool>>,
+    // Independent commands outlive their submission task. Only Finished
+    // releases the receipt, even if its UI waiter has already gone away.
+    writes: HashMap<OperationId, (Arc<Request>, watch::Receiver<()>)>,
 }
 
 pub struct Sessions {
@@ -204,6 +211,7 @@ impl Sessions {
             pane: Default::default(),
             visible: Default::default(),
             read_at: Default::default(),
+            refresh_after_write: Default::default(),
         });
         if let Some(server) = server {
             let _ = link.server.set(server);
@@ -412,8 +420,19 @@ impl Sessions {
                 TmuxResource::Release { scope } => {
                     data.links.remove(&scope.connection_id);
                 }
-                // The control reader releases independent login roots.
-                TmuxResource::Handoff { .. } | TmuxResource::Finished { .. } => (),
+                TmuxResource::Finished { root } => {
+                    if let Some((request, _)) = data.writes.remove(&root)
+                        && request.cancelled()
+                        && !data.closing
+                    {
+                        request
+                            .source()
+                            .refresh_after_write
+                            .store(true, Ordering::Release);
+                        changed = true;
+                    }
+                }
+                TmuxResource::Handoff { .. } => (),
             }
         }
         for task in delivery.tasks {

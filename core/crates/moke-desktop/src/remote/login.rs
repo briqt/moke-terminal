@@ -45,6 +45,7 @@ pub struct Login {
     base: Port,
     catalog: Arc<Catalog>,
     cancel: Arc<AtomicBool>,
+    stopped: AtomicBool,
     state: Lock<State>,
     notify: Box<dyn Fn(&'static str, Value) + Send + Sync>,
 }
@@ -64,6 +65,7 @@ impl Login {
             attempt,
             catalog,
             cancel,
+            stopped: AtomicBool::new(false),
             state: Default::default(),
             notify: Box::new(notify),
         })
@@ -126,8 +128,11 @@ impl Login {
             .with_local_ssh(resolver)
             .with_configured_ssh(source))
     }
+    fn cancelled(&self) -> bool {
+        self.stopped.load(Ordering::Acquire) || self.cancel.load(Ordering::Acquire)
+    }
     fn live(&self) -> bool {
-        !self.cancel.load(Ordering::Acquire) && self.host.config.as_ref().is_none_or(|c| c.valid())
+        !self.cancelled() && self.host.config.as_ref().is_none_or(|c| c.valid())
     }
     pub fn invalidated(&self) -> bool {
         self.host.config.as_ref().is_some_and(|c| !c.valid())
@@ -173,7 +178,7 @@ impl Login {
     }
     pub fn answer(&self, attempt: u64, ask: u64, prompt: Prompt) -> Result<()> {
         let mut s = self.state.lock().unwrap();
-        if attempt != self.attempt || self.cancel.load(Ordering::Acquire) {
+        if attempt != self.attempt || self.cancelled() {
             return Err("stale");
         }
         let q = s
@@ -188,7 +193,9 @@ impl Login {
         q.tx.send(prompt).map_err(|_| "stale")
     }
     pub fn stop(&self) {
-        self.cancel.store(true, Ordering::Release);
+        // Finishing this authentication root must not cancel the operation
+        // that owns it. A successful create can still need a terminal login.
+        self.stopped.store(true, Ordering::Release);
         let mut s = self.state.lock().unwrap();
         s.write = None;
         if let Some(q) = s.pending.take() {
@@ -213,7 +220,7 @@ impl Login {
         if self.host.config.as_ref().is_some_and(|c| !c.valid()) && !state.authenticated {
             return Err("conflict");
         }
-        if self.cancel.load(Ordering::Acquire) || id.generation <= state.latest_interrupt {
+        if self.cancelled() || id.generation <= state.latest_interrupt {
             return Err("cancelled");
         }
         Ok(())
@@ -479,4 +486,28 @@ fn configured_trust_never_overrides_a_conflict() {
         Ok((false, true))
     );
     assert_eq!(verification(&FirstUse, None, "ask", true), Ok((true, true)));
+}
+
+#[test]
+fn finishing_an_independent_login_does_not_cancel_its_command() {
+    let kernel = Kernel::new();
+    let catalog = Catalog::open(&kernel);
+    let saved = draft(
+        &json!({"address":"node","user":"user","tmux":true}),
+        "host".into(),
+    )
+    .unwrap();
+    let command = Arc::new(AtomicBool::new(false));
+    let auth = Login::new(
+        kernel.port.clone(),
+        Catalog::saved(saved.record, 0).unwrap(),
+        1,
+        catalog,
+        command.clone(),
+        |_, _| {},
+    );
+    assert!(auth.live());
+    auth.stop();
+    assert!(!auth.live());
+    assert!(!command.load(Ordering::Acquire));
 }

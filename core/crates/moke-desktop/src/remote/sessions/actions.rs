@@ -90,7 +90,10 @@ impl Sessions {
         if let Some(task) = task {
             let _ = self.port.tmux_cancel_approval(task).await;
         }
-        let _ = self.port.tmux_retire(request.id, false).await;
+        // Once a write has its own authentication root, cancellation
+        // withdraws this waiter only. The kernel still owns the receipt.
+        let _ = self.port.tmux_retire(request.id, task.is_some()).await;
+        self.data.lock().unwrap().requests.remove(&request.id);
     }
     pub async fn answer(&self, request: &Request) -> Result<Answer> {
         let result = self.port.tmux_result(request.id).await.ok().flatten();

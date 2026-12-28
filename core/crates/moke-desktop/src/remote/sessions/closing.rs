@@ -15,6 +15,8 @@ pub struct CloseProof {
     token: String,
     decision: SessionCloseDecision,
     action: SessionCloseAction,
+    changed: bool,
+    presence: moke_domain::SessionTmuxPresence,
 }
 impl Link {
     pub fn close_proof(&self, alive: bool) -> Result<CloseProof> {
@@ -39,6 +41,8 @@ impl Link {
         Ok(CloseProof {
             scope: self.scope.clone(),
             token: crate::windows::storage::new_id().map_err(|_| "busy")?,
+            changed: state.target_changed,
+            presence: state.presence.clone(),
             decision: session_close_target(&state, true),
             action: session_close_action(&state, true, RemoteCloseAction::Ask, true, alive),
         })
@@ -67,6 +71,9 @@ impl CloseProof {
         let Some(current) = link.state() else {
             return false;
         };
+        if link.pending() || self.changed != current.target_changed {
+            return false;
+        }
         match &self.decision.selection {
             Some(selection) => {
                 current.verified().is_some()
@@ -75,7 +82,7 @@ impl CloseProof {
                             && selection.expected_client.as_ref() == Some(&b.client)
                     })
             }
-            None => current.current().is_none(),
+            None => current.current().is_none() && self.presence == current.presence,
         }
     }
 }
