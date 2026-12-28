@@ -281,7 +281,7 @@ public sealed partial class MainWindow
             int i = 0;
             foreach (var target in group)
             {
-                string hint = target.Mode switch { "local" => Strings.NativeClient, "blocked" => Strings.Unavailable, _ => "" };
+                string hint = target.Mode switch { "local" => Strings.NativeClient, "blocked" => Strings.BlockedHost, _ => "" };
                 Cell(cells, HostCard(target.Id, target.Label, target.Target, hint, target),
                     i % span, offset + i / span);
                 ++i;

@@ -11,8 +11,7 @@ internal static partial class Strings
     internal static string Configuration => Zh ? "SSH 配置" : "SSH configuration";
     internal static string SystemConfiguration => Zh ? "系统配置" : "System configuration";
     internal static string NativeClient => Zh ? "需本机 ssh" : "Local ssh required";
-    internal static string Unavailable => Zh ? "不可连接" : "Unavailable";
-    internal static string Details => Zh ? "详情" : "Details";
+    internal static string BlockedHost => Zh ? "不可连接" : "Unavailable";
     internal static string Omitted => Zh ? "未采用的设置" : "Unused settings";
     internal static string HiddenHosts(int count, bool show) => show
         ? (Zh ? "隐藏代码托管主机" : "Hide code hosts")
