@@ -46,8 +46,12 @@ public sealed partial class MainWindow
 
     private void SetupPreferences()
     {
+        const string backKey = "Alt+Left";
+        BackLabel.Text = Strings.Back;
+        AutomationProperties.SetName(SettingsBack, Strings.Back);
+        AutomationProperties.SetAcceleratorKey(SettingsBack, backKey);
+        ToolTipService.SetToolTip(SettingsBack, backKey);
         SettingsBack.Click += (_, _) => BackFromSettings();
-        AutomationProperties.SetAcceleratorKey(SettingsBack, "Alt+Left");
         SettingsBack.SizeChanged += (_, _) => ScheduleCaptionHits();
         Preferences.SizeChanged += (_, e) =>
         {

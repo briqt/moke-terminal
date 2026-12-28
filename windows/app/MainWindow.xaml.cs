@@ -332,16 +332,6 @@ public sealed partial class MainWindow : Window
         foreach (var row in sessions) row.HighlightRow(!offTerminal && current == row);
         HostsSelected.Visibility = browsing ? Visibility.Visible : Visibility.Collapsed;
         if (browsing) UpdateCardStatus();
-        if (settings)
-        {
-            string label = browsing || (current == null && remoteEnabled) ? Strings.BackToHosts :
-                current != null ? Strings.BackToSession : Strings.Back;
-            if (BackLabel.Text != label)
-            {
-                BackLabel.Text = label;
-                Describe(SettingsBack, label);
-            }
-        }
         Heading.Visibility = offTerminal ? Visibility.Collapsed : Visibility.Visible;
         Title = SessionTitle.Text = settings ? Strings.Settings : browsing ? Strings.Hosts : current?.Caption ?? "";
         Location.Text = current?.Remote?.Target.Target ?? current?.State.Str("directory") ?? "";
