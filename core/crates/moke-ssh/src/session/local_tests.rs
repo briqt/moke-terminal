@@ -54,6 +54,7 @@ struct Hooks {
     agent: Agent,
     answer: Option<&'static str>,
     changed: bool,
+    app_conflict: bool,
     enabled: bool,
     waiting: Arc<Notify>,
     events: Arc<Mutex<Events>>,
@@ -68,6 +69,7 @@ impl Hooks {
             agent: Agent::Disabled,
             answer: Some("pw-test"),
             changed: false,
+            app_conflict: false,
             enabled: true,
             waiting: Default::default(),
             events: Default::default(),
@@ -83,6 +85,12 @@ impl Hooks {
     }
 }
 impl AsyncHooks for Hooks {
+    fn configured_auth(&self, _: Hop) -> Option<crate::local::ConfiguredAuth> {
+        self.app_conflict.then_some(crate::local::ConfiguredAuth {
+            public_key: true,
+            ..Default::default()
+        })
+    }
     fn local_ssh(&self, hop: Hop) -> Result<Option<LocalSsh>, SshError> {
         if !self.enabled {
             return Ok(None);
@@ -133,7 +141,14 @@ impl AsyncHooks for Hooks {
     }
     fn verify_host_key(&self, _: Hop, _: HostKeyInfo) -> Hook<HostKeyVerdict> {
         self.events.lock().unwrap().steps.push("verify");
-        Box::pin(async { Ok(HostKeyVerdict::Trust) })
+        let changed = self.app_conflict;
+        Box::pin(async move {
+            Ok(if changed {
+                HostKeyVerdict::Changed
+            } else {
+                HostKeyVerdict::Trust
+            })
+        })
     }
     fn credentials(&self, _: Hop, _: Box<dyn Fn() -> bool + Send>) -> Hook<Credential> {
         self.events.lock().unwrap().steps.push("credentials");
@@ -273,6 +288,25 @@ fn relay_dials_the_literal_but_checks_the_original_name_before_secrets() {
             assert!(events.steps.is_empty() && events.problems.is_empty());
             assert!(socket.lock().unwrap().is_some());
         }
+    })
+}
+
+#[test]
+fn a_configured_match_still_checks_the_application_fingerprint() {
+    run(async {
+        let dir = TestDir::new();
+        let mut hooks = Hooks::new();
+        hooks.app_conflict = true;
+        hooks
+            .records
+            .files
+            .push(dir.write("known", format!("original {}", public(1))));
+        let hooks = Arc::new(hooks);
+        let result = login(&hooks.connect(), Hop::Target, Server::default(), None).await;
+        assert_eq!(result.err(), Some(SshError::HostKeyChanged));
+        let events = hooks.events.lock().unwrap();
+        assert_eq!(events.lookups, [(Hop::Target, HostStatus::Matches)]);
+        assert_eq!(events.steps, ["verify"]);
     })
 }
 

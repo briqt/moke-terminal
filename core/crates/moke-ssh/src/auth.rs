@@ -303,6 +303,13 @@ async fn give_password<H: Handler>(
     saved: Option<&Zeroizing<String>>,
     left: &mut Duration,
 ) -> Result<(), SshError> {
+    if peer
+        .hooks
+        .configured_auth(peer.hop)
+        .is_some_and(|auth| !auth.password)
+    {
+        return Err(SshError::AuthFailed);
+    }
     let typed;
     let password = if let Some(password) = saved {
         password
@@ -316,6 +323,9 @@ async fn give_password<H: Handler>(
         *left = ANSWERED_TIMEOUT;
         &typed
     };
+    if peer.hooks.configured_auth(peer.hop).is_some() {
+        peer.hooks.before_local_auth(peer.hop).await?;
+    }
     let reply = handle.authenticate_password(peer.user, password.as_str());
     done(within(left, reply).await?)
 }
@@ -418,6 +428,9 @@ async fn converse<H: Handler>(
         *answered |= !answers.is_empty();
         if !answers.is_empty() && peer.hooks.asks() {
             *left = ANSWERED_TIMEOUT;
+        }
+        if !answers.is_empty() && peer.hooks.configured_auth(peer.hop).is_some() {
+            peer.hooks.before_local_auth(peer.hop).await?;
         }
         let respond = handle.authenticate_keyboard_interactive_respond(hand_over(answers));
         request = within(left, respond).await?;

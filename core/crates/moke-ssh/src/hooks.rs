@@ -4,7 +4,7 @@
 //! The platform owns routes, trust decisions and credentials. The transport only asks for
 //! authentication material after verifying the server key for the corresponding hop.
 
-use crate::local::LocalSsh;
+use crate::local::{ConfiguredAuth, LocalSsh};
 use crate::{Credential, HostKeyInfo, HostKeyVerdict, HostKeys, SshError};
 use std::{pin::Pin, sync::Arc};
 use zeroize::Zeroizing;
@@ -65,6 +65,10 @@ pub struct Question {
 }
 
 pub trait AsyncHooks: Send + Sync + 'static {
+    /// A configured hop checks both sources of trust before using its allowed methods.
+    fn configured_auth(&self, _: Hop) -> Option<ConfiguredAuth> {
+        None
+    }
     /// Resolve a snapshot of this hop's settings without reading secrets.
     fn local_ssh(&self, _: Hop) -> Result<Option<LocalSsh>, SshError> {
         Ok(None)
@@ -112,6 +116,9 @@ impl Expecting {
     }
 }
 impl AsyncHooks for Expecting {
+    fn configured_auth(&self, hop: Hop) -> Option<ConfiguredAuth> {
+        self.hooks.configured_auth(hop)
+    }
     fn local_ssh(&self, hop: Hop) -> Result<Option<LocalSsh>, SshError> {
         self.hooks.local_ssh(hop)
     }

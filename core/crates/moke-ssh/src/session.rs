@@ -211,14 +211,19 @@ impl client::Handler for ClientHandler {
             };
             let lookup = local.records.lookup(&info, signer);
             (local.report)(LocalEvent::Host(lookup));
+            let configured = hooks.configured_auth(hop).is_some();
+            if configured && lookup.unsupported_ca {
+                return Err(SshError::HostKeyRejected);
+            }
             match lookup.status {
                 HostStatus::Revoked => return Err(SshError::HostKeyRejected),
                 HostStatus::Changed => return Err(SshError::HostKeyChanged),
-                HostStatus::Matches => {
+                HostStatus::Matches if !configured => {
                     self.host_key.get_or_init(|| fingerprint);
                     return Ok(true);
                 }
-                HostStatus::Unknown => (),
+                // A local match cannot overrule an application pin.
+                HostStatus::Matches | HostStatus::Unknown => (),
             }
         }
         let verdict = tokio::select! {
@@ -444,6 +449,12 @@ impl SshConnect {
             Hop::Jump => self.jump.as_ref().ok_or(SshError::Callback)?,
         };
         let settings = self.hooks.local_ssh(hop)?;
+        if let Some(methods) = self.hooks.configured_auth(hop)
+            && (methods == Default::default()
+                || settings.as_ref().is_none_or(|s| s.identities.is_none()))
+        {
+            return Err(SshError::AuthFailed);
+        }
         let local = if let Some(LocalSsh {
             known_hosts,
             report,

@@ -6,6 +6,7 @@
 
 use super::*;
 use crate::hooks::{Expecting, GatewayLease, Hook};
+use crate::local::{ConfiguredAuth, Identities, LocalSsh};
 use crate::runtime::{block_on, executor};
 use crate::{ConnectOptions, DialTicket, HostKeyInfo, HostKeyVerdict, HostKeys};
 use crate::{SshConnect, Target};
@@ -338,6 +339,7 @@ impl client::Handler for Trust {
 #[derive(Default)]
 pub(super) struct User {
     answers: Option<&'static [&'static str]>,
+    configured: Option<ConfiguredAuth>,
     /// Signs in with a key, not with the password.
     key: bool,
     /// The connection has a terminal.
@@ -354,6 +356,16 @@ pub(super) fn user(answers: Option<&'static [&'static str]>) -> User {
     }
 }
 impl AsyncHooks for User {
+    fn configured_auth(&self, _: Hop) -> Option<ConfiguredAuth> {
+        self.configured
+    }
+    fn local_ssh(&self, _: Hop) -> Result<Option<LocalSsh>, SshError> {
+        Ok(self.configured.map(|_| LocalSsh {
+            known_hosts: Default::default(),
+            identities: Some(Identities::default()),
+            report: Arc::new(|_| {}),
+        }))
+    }
     fn before_dial(&self, _: Hop) -> Hook<()> {
         unreachable!()
     }
@@ -586,6 +598,82 @@ fn script(rounds: Vec<Vec<Prompt>>) -> Script {
         end: Verdict::Accept,
         slow: Duration::ZERO,
     }
+}
+
+#[test]
+fn a_configured_login_without_keys_only_uses_mutually_permitted_methods() {
+    let play_with = |keyboard_interactive, password, settings| {
+        let person = Arc::new(User {
+            configured: Some(ConfiguredAuth {
+                public_key: true,
+                keyboard_interactive,
+                password,
+            }),
+            terminal: true,
+            ..user(Some(&[SAVED, SAVED]))
+        });
+        block_on(play(settings, Some(&person)))
+    };
+    let none = Sent::None("u".into());
+    let password = Sent::Password("u".into(), SAVED.into());
+    let start = Sent::Start("u".into(), String::new());
+    let answers = Sent::Answers(vec![SAVED.as_bytes().to_vec()]);
+    let server = Script {
+        password: Verdict::Accept,
+        ..script(vec![vec![ASK]])
+    };
+    let failed = Err(SshError::AuthFailed);
+    assert_eq!(
+        play_with(false, false, server.clone()),
+        (failed.clone(), vec![none.clone()])
+    );
+    assert_eq!(
+        play_with(false, true, server.clone()),
+        (Ok(()), vec![none.clone(), password.clone()])
+    );
+    assert_eq!(
+        play_with(true, false, server.clone()),
+        (Ok(()), vec![none.clone(), start.clone(), answers.clone()])
+    );
+    let second_factor = Script {
+        end: PASSWORD_NEXT,
+        ..server.clone()
+    };
+    assert_eq!(
+        play_with(true, false, second_factor),
+        (
+            failed.clone(),
+            vec![none.clone(), start.clone(), answers.clone()]
+        )
+    );
+    // The latest response, not the initial method list, controls fallback.
+    for (end, allowed) in [(REFUSED, true), (NOT_TAKEN, false)] {
+        let no_question = Script {
+            rounds: vec![],
+            end,
+            ..server.clone()
+        };
+        let mut sent = vec![none.clone(), start.clone()];
+        if allowed {
+            sent.push(password.clone());
+        }
+        assert_eq!(
+            play_with(true, true, no_question),
+            (if allowed { Ok(()) } else { failed.clone() }, sent)
+        );
+    }
+    // Never retry a rejected answer with a different method.
+    assert_eq!(
+        play_with(
+            true,
+            true,
+            Script {
+                end: REFUSED,
+                ..server
+            }
+        ),
+        (failed, vec![none, start, answers])
+    );
 }
 
 fn check(rounds: Vec<Vec<Prompt>>, again: usize) -> (Result<(), SshError>, usize, usize) {

@@ -13,6 +13,15 @@ use std::{
     sync::Arc,
 };
 
+/// Permitted methods for a connection from a configuration file. A server
+/// must also offer each method. By default none are allowed.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct ConfiguredAuth {
+    pub public_key: bool,
+    pub keyboard_interactive: bool,
+    pub password: bool,
+}
+
 #[derive(Clone)]
 pub struct LocalSsh {
     pub known_hosts: KnownHosts,

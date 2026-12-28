@@ -7,7 +7,7 @@ mod files;
 mod sign;
 
 use super::*;
-use crate::local::{FileProblem as Problem, Identities, LocalEvent};
+use crate::local::{ConfiguredAuth, FileProblem as Problem, Identities, LocalEvent};
 use files::{FileKey, Material};
 use russh::keys::agent::AgentIdentity;
 use sign::{Failure, Source};
@@ -47,18 +47,30 @@ enum Next {
     Stop,
 }
 
-fn next(result: AuthResult) -> Next {
+fn next(result: &AuthResult, auth: Option<ConfiguredAuth>, keys_left: bool) -> Next {
     match result {
         AuthResult::Success => Next::Done,
         AuthResult::Failure {
             remaining_methods: more,
             partial_success,
         } => {
-            if partial_success && more.contains(&MethodKind::KeyboardInteractive) {
+            let key = keys_left
+                && auth.is_none_or(|a| a.public_key)
+                && more.contains(&MethodKind::PublicKey);
+            let continue_login = *partial_success || auth.is_some();
+            if key && !partial_success {
+                Next::Key
+            } else if continue_login
+                && auth.is_none_or(|a| a.keyboard_interactive)
+                && more.contains(&MethodKind::KeyboardInteractive)
+            {
                 Next::Interactive
-            } else if partial_success && more.contains(&MethodKind::Password) {
+            } else if continue_login
+                && auth.is_none_or(|a| a.password)
+                && more.contains(&MethodKind::Password)
+            {
                 Next::Password
-            } else if more.contains(&MethodKind::PublicKey) {
+            } else if key {
                 Next::Key
             } else {
                 Next::Stop
@@ -149,7 +161,9 @@ impl Authentication {
     ) -> Result<(), SshError> {
         self.jump_key = None;
         check_active(&self.stop, &self.disconnected)?;
-        let mut action = next(within(&mut left, handle.authenticate_none(peer.user)).await?);
+        let methods = peer.hooks.configured_auth(peer.hop);
+        let mut latest = within(&mut left, handle.authenticate_none(peer.user)).await?;
+        let mut action = next(&latest, methods, true);
         if action != Next::Key {
             return finish(action, handle, peer, &mut left, false).await;
         }
@@ -245,7 +259,8 @@ impl Authentication {
                             fingerprint: fingerprint.to_string(),
                         });
                     }
-                    action = next(reply);
+                    latest = reply;
+                    action = next(&latest, methods, true);
                     if action != Next::Key {
                         break;
                     }
@@ -254,6 +269,11 @@ impl Authentication {
             }
         }
         check_active(&self.stop, &self.disconnected)?;
+        // No more identities. Only the most recent reply can authorize a
+        // different method, including when no key was available to offer.
+        if action == Next::Key && methods.is_some() {
+            action = next(&latest, methods, false);
+        }
         finish(action, handle, peer, &mut left, needs_input).await
     }
 }
@@ -268,7 +288,13 @@ async fn finish<H: Handler>(
     match action {
         Next::Done => Ok(()),
         Next::Password => give_password(handle, peer, None, left).await,
-        Next::Interactive => talk(handle, peer, None, false, left).await,
+        Next::Interactive => {
+            let untried = peer
+                .hooks
+                .configured_auth(peer.hop)
+                .is_some_and(|a| a.password);
+            talk(handle, peer, None, untried, left).await
+        }
         Next::Key if needs_input => Err(SshError::AuthInput),
         Next::Key | Next::Stop => Err(SshError::AuthFailed),
     }
@@ -344,16 +370,20 @@ mod tests {
 
     #[test]
     fn no_more_public_keys_after_the_server_withdraws_the_method() {
-        use MethodKind::*;
+        use MethodKind::{KeyboardInteractive, Password, PublicKey};
         let reply = |methods: &[MethodKind], partial_success| {
             let mut remaining_methods = MethodSet::empty();
             for m in methods {
                 remaining_methods.push(*m);
             }
-            next(AuthResult::Failure {
-                remaining_methods,
-                partial_success,
-            })
+            next(
+                &AuthResult::Failure {
+                    remaining_methods,
+                    partial_success,
+                },
+                None,
+                true,
+            )
         };
         assert_eq!(reply(&[], false), Next::Stop);
         assert_eq!(reply(&[Password], false), Next::Stop);
@@ -364,7 +394,46 @@ mod tests {
             reply(&[KeyboardInteractive, Password], true),
             Next::Interactive
         );
-        assert_eq!(next(AuthResult::Success), Next::Done);
+        assert_eq!(next(&AuthResult::Success, None, true), Next::Done);
+    }
+
+    #[test]
+    fn configured_auth_uses_the_latest_offer_and_skips_disabled_keys() {
+        use MethodKind::{KeyboardInteractive, Password, PublicKey};
+        let only_password = ConfiguredAuth {
+            password: true,
+            ..Default::default()
+        };
+        let all = ConfiguredAuth {
+            public_key: true,
+            keyboard_interactive: true,
+            password: true,
+        };
+        let choose = |offered: &[MethodKind], methods, keys| {
+            next(
+                &AuthResult::Failure {
+                    remaining_methods: MethodSet::from(offered),
+                    partial_success: false,
+                },
+                Some(methods),
+                keys,
+            )
+        };
+        assert_eq!(
+            choose(&[PublicKey, Password], only_password, true),
+            Next::Password
+        );
+        assert_eq!(
+            choose(&[PublicKey, KeyboardInteractive], only_password, true),
+            Next::Stop
+        );
+        assert_eq!(choose(&[Password], all, true), Next::Password);
+        assert_eq!(choose(&[PublicKey, Password], all, true), Next::Key);
+        assert_eq!(choose(&[PublicKey], all, false), Next::Stop);
+        assert_eq!(
+            choose(&[Password, KeyboardInteractive], all, false),
+            Next::Interactive
+        );
     }
 
     #[test]

@@ -94,7 +94,13 @@ impl Signer for LocalSigner<'_> {
         let result = tokio::select! {
             biased;
             error = std::future::poll_fn(probe) => Err(Failure::Fatal(error)),
-            result = self.sign(source, offered, hash, data) => result,
+            result = async {
+                let signed = self.sign(source, offered, hash, data).await?;
+                if self.peer.hooks.configured_auth(self.peer.hop).is_some() {
+                    self.peer.hooks.before_local_auth(self.peer.hop).await.map_err(Failure::Fatal)?;
+                }
+                Ok(signed)
+            } => result,
         };
         let _ = end.send(());
         result
