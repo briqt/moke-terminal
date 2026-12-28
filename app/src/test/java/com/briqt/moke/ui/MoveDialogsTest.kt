@@ -13,6 +13,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.core.view.allViews
 import androidx.test.core.app.ApplicationProvider
+import com.briqt.moke.MokeApplication
 import com.briqt.moke.R
 import com.briqt.moke.move.Exchange
 import com.briqt.moke.move.Moved
@@ -30,6 +31,7 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowChoreographer
@@ -46,7 +48,7 @@ class MoveDialogsTest {
 
     private fun renderDialog(
         content: @Composable () -> Unit,
-        check: (List<SemanticsNode>) -> Unit,
+        check: ActivityController<ComponentActivity>.(List<SemanticsNode>) -> Unit,
     ) {
         ShadowChoreographer.setPaused(true)
         ShadowChoreographer.setFrameDelay(Duration.ofMillis(16))
@@ -63,7 +65,7 @@ class MoveDialogsTest {
             }
             val root = root()
             root.updateSemanticsForTest()
-            check(nodes(root.semanticsOwner.unmergedRootSemanticsNode))
+            activity.check(nodes(root.semanticsOwner.unmergedRootSemanticsNode))
         } finally {
             activity.pause().stop().destroy()
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(50))
@@ -176,8 +178,9 @@ class MoveDialogsTest {
             hosts = 2,
             keys = 0,
             networks = 0,
-            fonts = 0,
-            unreadable = setOf(Part.KEYS, Part.TAILNETS),
+            fonts = 2,
+            missingFonts = listOf("Two"),
+            unreadable = setOf(Part.KEYS, Part.FONTS, Part.TAILNETS),
             allowed = emptySet(),
             id = "one",
         )
@@ -198,6 +201,8 @@ class MoveDialogsTest {
             val texts = all.mapNotNull { it.text() }
             assertTrue(texts.any { it == app.getString(R.string.move_partial_title) })
             assertTrue(texts.any { app.getString(R.string.sync_cat_keys) in it && app.getString(R.string.move_cat_tailscale_login) in it })
+            assertTrue(texts.any { app.getString(R.string.move_some_fonts) in it })
+            assertTrue(app.getString(R.string.move_missing_fonts, "Two") in texts)
             assertTrue(texts.any { it.startsWith("Log in again") && "office" in it && "home" in it })
             assertFalse(texts.any { it == app.getString(R.string.move_done_uninstall_hint) })
             assertFalse(texts.any { it == app.getString(R.string.move_action_uninstall_old) })
@@ -235,16 +240,41 @@ class MoveDialogsTest {
             assertTrue(texts.any { it == app.getString(R.string.move_err_newer) })
             assertFalse(texts.any { it == app.getString(R.string.move_action_open_old) })
         }
+    }
 
-        var wakeOpenOld = 0
+    @Test
+    @Config(application = MokeApplication::class)
+    fun onlyReturningFromOpeningTheOldAppRetriesOnce() = try {
+        val mover = (app as MokeApplication).mover
+        var canOpen = false
+        var retries = 0
         renderDialog({
-            WakeOldAppDialog(onOpenOld = { wakeOpenOld++ }, onRetry = {}, onLater = {})
+            WakeOldAppDialog(mover, onOpenOld = { canOpen }, onRetry = { retries++ }, onLater = {})
         }) { all ->
             val texts = all.mapNotNull { it.text() }
             assertTrue(texts.any { it == app.getString(R.string.move_wake_failed_title) })
+            pause().resume()
+            assertEquals(0, retries)
             all.tap(R.string.move_action_open_old)
-            assertEquals(1, wakeOpenOld)
+            // The first launch failed. An unrelated return must not consume a retry.
+            pause().resume()
+            assertEquals(0, retries)
+            canOpen = true
+            all.tap(R.string.move_action_open_old)
+            assertEquals(0, retries)
+            pause().stop().restart().resume()
+            assertEquals(1, retries)
+            // The same dialog stays up if the system refuses again.
+            pause().resume()
+            assertEquals(1, retries)
+            // A manual retry can ask for confirmation before take() is called.
+            all.tap(R.string.move_action_open_old)
+            all.tap(R.string.action_retry)
+            pause().resume()
+            assertEquals(2, retries)
         }
+    } finally {
+        finishTerminalApplication()
     }
 
     @Test fun theNewAppIsOfferedByTheOldOne() {

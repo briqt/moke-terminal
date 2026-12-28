@@ -46,9 +46,11 @@
     <string name="tmux_current">当前</string>
     <string name="tmux_opened">已打开</string>
     <string name="tmux_last_opened">上次打开</string>
-    <plurals name="tmux_more">
-        <item quantity="other">另有 %1$d 个远端会话</item>
-    </plurals>
+    <string name="remote_others">其他远端会话</string>
+    <string name="remote_offline">未连接</string>
+    <string name="remote_not_installed">未安装</string>
+    <string name="remote_check_failed">无法检查</string>
+    <string name="session_connecting">连接中…</string>
     <string name="tmux_empty">暂无远端会话</string>
     <string name="tmux_name_hint">远端会话名</string>
     <string name="tmux_refresh">刷新远端会话</string>
@@ -56,7 +58,7 @@
     <string name="tmux_checking">正在检查 tmux…</string>
     <string name="tmux_not_installed">远端未安装 tmux。</string>
     <string name="tmux_outdated">远端 tmux 版本过低。请更新到 2.6 或更高版本。</string>
-    <string name="tmux_control_unavailable">无法检查远端 tmux，请刷新重试。</string>
+    <string name="tmux_control_unavailable">无法检查远端 tmux</string>
     <string name="tmux_invalid_response">无法识别远端 tmux 返回的内容。</string>
     <string name="tmux_action_failed">tmux 操作失败。</string>
     <string name="tmux_target">目标：%1$s</string>
@@ -763,6 +765,13 @@
     <string name="files_delete_symlink_confirm">删除符号链接「%1$s」？链接指向的内容不会删除。此操作无法撤销。</string>
     <string name="files_delete_folder_title">删除目录？</string>
     <string name="files_delete_folder_confirm">删除「%1$s」及其中的全部内容？此操作无法撤销。</string>
+    <plurals name="viewer_local_missing">
+        <item quantity="other">网页中的 %1$d 个文件未显示</item>
+    </plurals>
+    <string name="viewer_local_path">不在网页所在目录中</string>
+    <string name="viewer_local_unsupported">仅显示图片</string>
+    <string name="viewer_local_limit">文件过大</string>
+    <string name="viewer_local_unavailable">无法读取</string>
     <string name="viewer_mode_preview">预览</string>
     <string name="viewer_mode_source">源码</string>
     <string name="viewer_mode_edit">编辑</string>

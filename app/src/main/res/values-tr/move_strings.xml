@@ -44,6 +44,8 @@
     <string name="move_done_uninstall_hint">Her şey doğru görünüyorsa eski uygulamayı kaldırabilirsiniz. Sistem onayında bu uygulamayla aynı ad görünür; buradan kaldırmak bu uygulamayı etkilemez.</string>
     <string name="move_partial_title">Bazı veriler taşınamadı</string>
     <string name="move_partial_body">Eski uygulamadan şunlar okunamadı: %1$s. Eski uygulamadaki veriler değiştirilmedi.</string>
+    <string name="move_some_fonts">Bazı yazı tipleri</string>
+    <string name="move_missing_fonts">Aktarılmayan içe aktarılmış yazı tipleri: %1$s.</string>
     <string name="move_partial_logins">Yeni uygulamada tekrar oturum açın: %1$s.</string>
     <string name="move_cat_tailscale_login">Yerleşik Tailscale oturumu</string>
     <string name="move_failed_title">Veriler taşınamadı</string>
@@ -57,7 +59,7 @@
     <string name="move_end_sessions_title">Önce oturumları sonlandırın</string>
     <string name="move_end_sessions_body">İçe aktarma yeni uygulamayı yeniden başlatır. Önce oturumlarını ve aktarımlarını sonlandırın.</string>
     <string name="move_wake_failed_title">Eski uygulamaya ulaşılamadı</string>
-    <string name="move_wake_failed_body">Sistem eski uygulamadan okumayı engelledi. Önce eski uygulamayı açın, ardından buraya dönüp Tekrar dene düğmesine dokunun.</string>
+    <string name="move_wake_failed_body">Sistem eski uygulamadan okumayı engelledi. Önce eski uygulamayı açın, ardından buraya dönün.</string>
     <string name="move_stuck_title">Taşıma tamamlanmadı</string>
     <string name="move_stuck_body">Depolama alanına yazılamadı. Yer açın ve tekrar deneyin. Tamamlanmadan yeni uygulama kullanılamaz.</string>
 

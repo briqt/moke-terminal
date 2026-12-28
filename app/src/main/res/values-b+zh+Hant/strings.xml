@@ -39,9 +39,11 @@
     <string name="tmux_current">目前</string>
     <string name="tmux_opened">已開啟</string>
     <string name="tmux_last_opened">上次開啟</string>
-    <plurals name="tmux_more">
-        <item quantity="other">另有 %1$d 個遠端工作階段</item>
-    </plurals>
+    <string name="remote_others">其他遠端工作階段</string>
+    <string name="remote_offline">未連線</string>
+    <string name="remote_not_installed">未安裝</string>
+    <string name="remote_check_failed">無法檢查</string>
+    <string name="session_connecting">連線中…</string>
     <string name="tmux_empty">尚無遠端工作階段</string>
     <string name="tmux_name_hint">遠端工作階段名稱</string>
     <string name="tmux_refresh">重新整理遠端工作階段</string>
@@ -49,7 +51,7 @@
     <string name="tmux_checking">正在檢查 tmux…</string>
     <string name="tmux_not_installed">遠端主機未安裝 tmux。</string>
     <string name="tmux_outdated">遠端主機的 tmux 版本過舊。請更新至 2.6 或以上版本。</string>
-    <string name="tmux_control_unavailable">無法檢查遠端主機上的 tmux。重新整理後再試。</string>
+    <string name="tmux_control_unavailable">無法檢查遠端 tmux</string>
     <string name="tmux_invalid_response">遠端主機上的 tmux 傳回無法識別的回應。</string>
     <string name="tmux_action_failed">tmux 操作失敗。</string>
     <string name="tmux_target">目標：%1$s</string>
@@ -693,6 +695,13 @@
     <string name="files_delete_symlink_confirm">要刪除連結「%1$s」嗎？連結指向的目標不會被刪除。此操作無法復原。</string>
     <string name="files_delete_folder_title">要刪除資料夾嗎？</string>
     <string name="files_delete_folder_confirm">要刪除「%1$s」及其中的所有內容嗎？此操作無法復原。</string>
+    <plurals name="viewer_local_missing">
+        <item quantity="other">網頁中的 %1$d 個檔案未顯示</item>
+    </plurals>
+    <string name="viewer_local_path">不在網頁所在的目錄中</string>
+    <string name="viewer_local_unsupported">僅顯示圖片</string>
+    <string name="viewer_local_limit">檔案過大</string>
+    <string name="viewer_local_unavailable">無法讀取</string>
     <string name="viewer_mode_preview">預覽</string>
     <string name="viewer_mode_source">原始碼</string>
     <string name="viewer_mode_edit">編輯</string>

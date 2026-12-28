@@ -48,6 +48,8 @@
     <string name="move_done_uninstall_hint">Убедившись, что данные на месте, старое приложение можно удалить. В системном запросе показано то же имя, что и у этого приложения; удаление отсюда его не затронет.</string>
     <string name="move_partial_title">Часть данных не перенесена</string>
     <string name="move_partial_body">Не удалось прочитать из старого приложения: %1$s. Данные в старом приложении не изменены.</string>
+    <string name="move_some_fonts">Некоторые шрифты</string>
+    <string name="move_missing_fonts">Не перенесены импортированные шрифты: %1$s.</string>
     <string name="move_partial_logins">Войдите снова в новом приложении: %1$s.</string>
     <string name="move_cat_tailscale_login">Вход во встроенный Tailscale</string>
     <string name="move_failed_title">Данные не перенесены</string>
@@ -61,7 +63,7 @@
     <string name="move_end_sessions_title">Сначала завершите сессии</string>
     <string name="move_end_sessions_body">Перенос перезапустит новое приложение. Сначала завершите его сессии и передачи.</string>
     <string name="move_wake_failed_title">Не удалось подключиться к старому приложению</string>
-    <string name="move_wake_failed_body">Система заблокировала чтение из старого приложения. Сначала откройте старое приложение, затем вернитесь сюда и нажмите Повторить.</string>
+    <string name="move_wake_failed_body">Система заблокировала чтение из старого приложения. Сначала откройте старое приложение, затем вернитесь сюда.</string>
     <string name="move_stuck_title">Перенос не завершён</string>
     <string name="move_stuck_body">Не удалось записать в хранилище. Освободите место и повторите попытку. До завершения новым приложением нельзя пользоваться.</string>
 

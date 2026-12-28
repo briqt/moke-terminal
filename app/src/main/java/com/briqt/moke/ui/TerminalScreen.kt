@@ -206,13 +206,15 @@ fun TerminalScreen(
     panelDocks: Boolean = false,
     /** Whether something lies over the terminal. */
     covered: Boolean = false,
+    choice: (@Composable () -> Unit)? = null,
     /** Offers the other sessions, from the title. */
     onSwitchSession: (() -> Unit)? = null,
     /** Whether one of those wants the user. */
     othersWant: Boolean = false,
     onOpenPanel: (SidePanel) -> Unit,
     /** Shows what goes on at the host, whether it is open here or not. */
-    onOpenRemote: () -> Unit,
+    onOpenRemote: (TermSession) -> Unit,
+    sessions: List<TermSession> = listOf(ts),
     /** Whether the keyboard was put away for something else and comes back after it. */
     keyboardAway: Boolean = false,
     onKeyboardAway: (Boolean) -> Unit = {},
@@ -258,7 +260,6 @@ fun TerminalScreen(
     val tmuxShown = ts.tmuxShown.collectAsState()
     val observeCurrent = observesCurrentTmux(ts.usesMosh, ts.host.persistence == SessionPersistence.TMUX, ts.tmuxIntent)
     val endNotice = remember(ts) { derivedStateOf { terminalEndNotice(tmuxShown.value, alive, connectFailed, disconnected) } }.value
-    val withTmux by remember(ts) { derivedStateOf { usesTmux(ts.host.persistence, tmuxShown.value) } }
     val tmuxRoute = if (ts.jumpHost != null) {
         stringResource(R.string.tmux_via_jump, ts.jumpHost.displayName)
     } else {
@@ -278,7 +279,7 @@ fun TerminalScreen(
         keyboard?.hide()
         if (closeTarget != null) return
         val now = ts.tmuxState.value
-        when (val action = sessionCloseAction(now, confirmClose, remoteCloseAction, observeCurrent, alive)) {
+        when (val action = if (ts.undecided) SessionCloseAction.CLOSE else sessionCloseAction(now, confirmClose, remoteCloseAction, observeCurrent, alive)) {
             SessionCloseAction.CLOSE -> onClose()
             SessionCloseAction.ASK, SessionCloseAction.END_REMOTE -> closeTarget = freezeSessionCloseTarget(
                 now,
@@ -805,20 +806,37 @@ fun TerminalScreen(
                     controller = controller,
                     canSendPaste = alive && !connectFailed && !dialogOpen && !showComposer && !searchOpen &&
                         controller.view === view && view.currentSession === ts.session,
-                    title = title,
+                    title = if (choice != null) ts.group.name else title,
                     protocol = ts.protocol,
                     isTelnet = ts.host.isTelnet,
                     alive = alive,
                     fontSizeSp = fontSizeSp,
                     extraKeysVisible = extraKeysVisible,
                     forwardCount = forwardEntries.size,
+                    canForward = !ts.undecided,
                     ground = ground,
                     panes = panes,
                     panelOpen = panelOpen,
                     onSwitch = onSwitchSession?.let { switch -> { putKeyboardAway(); switch() } },
                     othersWant = othersWant,
                     onOpenPanel = openPanel,
-                    onOpenRemote = onOpenRemote.takeIf { offersRemoteSessions(withTmux, alive, dataReady, ts.host.isTelnet) },
+                    remoteItem = { close ->
+                        if (!ts.host.isTelnet && (ts.group.remote || tmuxShown.value.currentBinding != null)) {
+                            val source = if (alive && dataReady) ts else {
+                                val peer = remoteViewers(sessions).firstOrNull {
+                                    it.host == ts.host.id && it.scope.targetStamp == ts.scopeKey.targetStamp &&
+                                        it.scope.networkEpoch == ts.scopeKey.networkEpoch && it.alive && it.ready && !it.state.targetChanged
+                                }
+                                sessions.firstOrNull { it.scopeKey == peer?.scope }
+                            }
+                            MenuItem(
+                                text = { Text(stringResource(R.string.tmux_open)) },
+                                leadingIcon = { Icon(MokeIcons.Dashboard, contentDescription = null, modifier = Modifier.size(20.dp)) },
+                                enabled = source != null,
+                                onClick = { close(); source?.let(onOpenRemote) },
+                            )
+                        }
+                    },
                     onPaste = { expectedUpload, token ->
                         if (alive && !connectFailed && !nonSelectionInputBlocked &&
                             controller.view === view && view.currentSession === ts.session
@@ -831,7 +849,7 @@ fun TerminalScreen(
                             controller.pasteFromMenu(ts.session, expectedUpload, token)
                         }
                     },
-                    onUpload = if (ts.keepAliveEligible) ({ putKeyboardAway(); showAttachmentSources = true }) else null,
+                    onUpload = if (ts.keepAliveEligible && !ts.undecided) ({ putKeyboardAway(); showAttachmentSources = true }) else null,
                     onOpenSearch = {
                         keysOpen = false
                         showComposer = false
@@ -851,6 +869,7 @@ fun TerminalScreen(
         },
     ) { padding ->
         val horizontalCutout = WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)
+        Box(Modifier.fillMaxSize()) {
         TerminalContentLayout(
             modifier = Modifier
                 .fillMaxSize()
@@ -1087,7 +1106,7 @@ fun TerminalScreen(
                     onClose = { requestClose() },
                     onEditHost = onEditHost,
                     onEditHostKeepingSession = onEditHostKeepingSession,
-                    onOpenTmux = onOpenRemote,
+                    onOpenTmux = { onOpenRemote(ts) },
                     onNewTmux = { showNewTmux = true },
                     onRecover = onRecover,
                     onAllowBackground = { BackgroundKeepalive.requestIgnoreBatteryOptimizations(context) },
@@ -1151,6 +1170,10 @@ fun TerminalScreen(
                     },
                 )
             }
+        }
+        if (choice != null) Surface(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
+            CenteredItem { choice() }
+        }
         }
     }
 
@@ -1495,13 +1518,14 @@ private fun TerminalTopBar(
     fontSizeSp: Float,
     extraKeysVisible: Boolean,
     forwardCount: Int,
+    canForward: Boolean,
     ground: Color,
     panes: Boolean,
     panelOpen: Boolean,
     onSwitch: (() -> Unit)?,
     othersWant: Boolean,
     onOpenPanel: (SidePanel) -> Unit,
-    onOpenRemote: (() -> Unit)?,
+    remoteItem: @Composable (close: () -> Unit) -> Unit,
     onPaste: (Boolean, TerminalController.PasteConsentToken?) -> Unit,
     onOpenSearch: () -> Unit,
     onUpload: (() -> Unit)?,
@@ -1524,8 +1548,8 @@ private fun TerminalTopBar(
             onPaste = onPaste,
             onOpenSearch = onOpenSearch,
             onUpload = onUpload,
-            onOpenForwards = { onOpenPanel(SidePanel.FORWARDS) },
-            onOpenRemote = onOpenRemote,
+            onOpenForwards = if (canForward) ({ onOpenPanel(SidePanel.FORWARDS) }) else null,
+            remoteItem = remoteItem,
             onSetTitle = onSetTitle,
             onFontSize = onFontSize,
             onInput = onInput,
@@ -1538,7 +1562,7 @@ private fun TerminalTopBar(
         // 端口转发在手机上只在有转发时出现（交互原则 P1），角标是转发条数。
         if (!panes && forwardCount > 0) BarTool(MokeIcons.SwapHoriz, stringResource(R.string.menu_port_forward), forwardCount) { onOpenPanel(SidePanel.FORWARDS) }
         BarTool(MokeIcons.FolderFill, stringResource(R.string.files_open)) { onOpenPanel(SidePanel.FILES) }
-        if (panes) BarTool(MokeIcons.SwapHoriz, stringResource(R.string.menu_port_forward), forwardCount) { onOpenPanel(SidePanel.FORWARDS) }
+        if (panes && canForward) BarTool(MokeIcons.SwapHoriz, stringResource(R.string.menu_port_forward), forwardCount) { onOpenPanel(SidePanel.FORWARDS) }
     }
     Surface(color = ground, contentColor = MaterialTheme.colorScheme.onSurface) {
         Row(
@@ -1626,8 +1650,8 @@ internal fun TerminalTopBarOverflowMenu(
     onPaste: (Boolean, TerminalController.PasteConsentToken?) -> Unit,
     onOpenSearch: () -> Unit = {},
     onUpload: (() -> Unit)? = null,
-    onOpenForwards: () -> Unit = {},
-    onOpenRemote: (() -> Unit)? = null,
+    onOpenForwards: (() -> Unit)? = {},
+    remoteItem: @Composable (close: () -> Unit) -> Unit = {},
     onSetTitle: () -> Unit = {},
     onFontSize: (Float) -> Unit = {},
     onInput: () -> Unit = {},
@@ -1759,7 +1783,7 @@ internal fun TerminalTopBarOverflowMenu(
                     onClick = { closeMenu(); onUpload() },
                 )
                 // 端口转发的主入口（交互原则 P2）；顶栏图标与 localhost 链接都只是它的快捷方式。
-                MenuItem(
+                if (onOpenForwards != null) MenuItem(
                     text = { Text(stringResource(R.string.menu_port_forward)) },
                     leadingIcon = { Icon(MokeIcons.SwapHoriz, contentDescription = null, modifier = Modifier.size(20.dp)) },
                     onClick = { closeMenu(); onOpenForwards() },
@@ -1771,11 +1795,7 @@ internal fun TerminalTopBarOverflowMenu(
                 leadingIcon = { Icon(MokeIcons.Edit, contentDescription = null, modifier = Modifier.size(20.dp)) },
                 onClick = { closeMenu(); onSetTitle() },
             )
-            if (onOpenRemote != null) MenuItem(
-                text = { Text(stringResource(R.string.tmux_open)) },
-                leadingIcon = { Icon(MokeIcons.Dashboard, contentDescription = null, modifier = Modifier.size(20.dp)) },
-                onClick = { closeMenu(); onOpenRemote() },
-            )
+            remoteItem(::closeMenu)
             MenuLine()
             // 字号步进（点 ± 不关闭菜单，便于连续调整；带 20dp 前置图标与下方菜单项像素级左对齐）。
             Row(

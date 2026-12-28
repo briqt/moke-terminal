@@ -33,6 +33,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,6 +45,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.net.toUri
+import com.briqt.moke.core.uniffi.PageImage
 import com.briqt.moke.R
 import com.briqt.moke.terminal.FontCatalog
 import com.briqt.moke.terminal.TerminalThemes
@@ -64,7 +66,6 @@ internal const val TRUSTED_VIEWER_CSP =
     "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'"
 
 internal const val UNTRUSTED_SANDBOX_ORIGIN = "https://sandbox.moke.invalid"
-private const val UNTRUSTED_HTML_URL = "$UNTRUSTED_SANDBOX_ORIGIN/index.html"
 private const val UNTRUSTED_SVG_URL = "$UNTRUSTED_SANDBOX_ORIGIN/preview.html"
 internal const val UNTRUSTED_SVG_CSP =
     "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:"
@@ -740,22 +741,26 @@ internal fun TrustedCodeViewerWebView(
     )
 }
 
-internal enum class SandboxRequestKind { DOCUMENT, NETWORK, FORBIDDEN }
+internal enum class SandboxRequestKind { DOCUMENT, LOCAL, NETWORK, FORBIDDEN }
 
 private const val SANDBOX_HOST = "sandbox.moke.invalid"
 
 /**
- * Classifies a request made by the untrusted HTML preview. Only the document itself is served from
- * the sandbox origin; other http(s) requests go to the network like a desktop browser, except
+ * Classify before resolving local images. External http(s) requests go to the network except
  * loopback targets, which could reach this app's local proxy leases and port forwards.
  */
-internal fun classifyUntrustedHtmlRequest(scheme: String?, host: String?, path: String?): SandboxRequestKind {
+internal fun classifyUntrustedHtmlRequest(
+    scheme: String?, host: String?, path: String?, document: String? = null, mainFrame: Boolean = false,
+): SandboxRequestKind {
     val s = scheme?.lowercase() ?: return SandboxRequestKind.FORBIDDEN
     val h = host?.lowercase()?.trimEnd('.').orEmpty()
     if (h == SANDBOX_HOST || h.endsWith(".moke.invalid")) {
-        return if (s == "https" && h == SANDBOX_HOST && path == "/index.html") {
-            SandboxRequestKind.DOCUMENT
-        } else SandboxRequestKind.FORBIDDEN
+        return when {
+            host != SANDBOX_HOST || s != "https" -> SandboxRequestKind.FORBIDDEN
+            !mainFrame -> SandboxRequestKind.LOCAL
+            document != null && path == document -> SandboxRequestKind.DOCUMENT
+            else -> SandboxRequestKind.FORBIDDEN
+        }
     }
     if (s != "http" && s != "https") return SandboxRequestKind.FORBIDDEN
     if (h.isEmpty() || isLoopbackHost(h)) return SandboxRequestKind.FORBIDDEN
@@ -840,6 +845,7 @@ private const val MAX_JS_DIALOGS_PER_PAGE = 3
 @Composable
 internal fun UntrustedHtmlPreviewWebView(
     searchHandle: UntrustedSearchHandle,
+    readImage: suspend (String, UInt) -> PageImage,
     documentKey: Any,
     charsetName: String,
     openDocument: () -> InputStream,
@@ -851,6 +857,10 @@ internal fun UntrustedHtmlPreviewWebView(
     val context = LocalContext.current
     val currentSearchCb by rememberUpdatedState(onSearchState)
     val currentRenderGoneCb by rememberUpdatedState(onRenderProcessGone)
+    val viewer = remember { UUID.randomUUID() }
+    val images = remember(documentKey) { HtmlImages(viewer, read = readImage) }
+    val currentImages by rememberUpdatedState(images)
+    DisposableEffect(images) { onDispose { images.close() } }
     val latestOpenDocument by rememberUpdatedState(openDocument)
     val latestCharset by rememberUpdatedState(charsetName)
 
@@ -928,10 +938,25 @@ internal fun UntrustedHtmlPreviewWebView(
                     request: WebResourceRequest,
                 ): WebResourceResponse? {
                     val url = request.url
-                    val kind = classifyUntrustedHtmlRequest(url.scheme, url.host, url.path)
+                    val page = currentImages
+                    val path = url.encodedPath.orEmpty()
+                    val kind = classifyUntrustedHtmlRequest(url.scheme, url.host, path, page.document, request.isForMainFrame)
+                    val exactOrigin = url.encodedAuthority == SANDBOX_HOST
                     // Navigations shouldOverrideUrlLoading never sees (form POSTs) must not replace the document.
-                    if (request.isForMainFrame && kind != SandboxRequestKind.DOCUMENT) return stayOnDocumentResponse()
+                    if (request.isForMainFrame && (kind != SandboxRequestKind.DOCUMENT || !exactOrigin)) {
+                        return stayOnDocumentResponse()
+                    }
                     return when (kind) {
+                        SandboxRequestKind.LOCAL -> {
+                            val ready = page.intercept(path, exactOrigin, imageRequest(request.method, request.requestHeaders))
+                                ?: return forbiddenResponse()
+                            if (page !== currentImages) return forbiddenResponse()
+                            WebResourceResponse(
+                                ready.mime, null, 200, "OK",
+                                mapOf("Cache-Control" to "no-store", "X-Content-Type-Options" to "nosniff"),
+                                ByteArrayInputStream(ready.bytes),
+                            )
+                        }
                         SandboxRequestKind.DOCUMENT -> try {
                             WebResourceResponse(
                                 "text/html",
@@ -958,7 +983,7 @@ internal fun UntrustedHtmlPreviewWebView(
                         return scheme !in setOf("http", "https", "about", "data", "blob")
                     }
                     val isSandboxSelf = scheme == "https" && uri.host.equals(SANDBOX_HOST, ignoreCase = true)
-                    if (isSandboxSelf && uri.path == "/index.html") return false
+                    if (isSandboxSelf && uri.encodedAuthority == SANDBOX_HOST && uri.encodedPath == currentImages.document) return false
                     if (!isSandboxSelf && request.hasGesture() && (scheme == "http" || scheme == "https")) {
                         openWebUrl(context, uri.toString())
                     }
@@ -967,16 +992,17 @@ internal fun UntrustedHtmlPreviewWebView(
 
                 override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
                     // The dialog budget is per page load, including the page reloading itself.
-                    if (url == UNTRUSTED_HTML_URL) dialogsThisPage[0] = 0
+                    if (url == currentImages.url) dialogsThisPage[0] = 0
                 }
 
                 override fun onPageFinished(view: WebView, url: String?) {
-                    if (url == UNTRUSTED_HTML_URL) {
+                    if (url == currentImages.url) {
                         pageLoaded = true
                     }
                 }
 
                 override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                    currentImages.close()
                     searchHandle.webView = null
                     currentRenderGoneCb()
                     return true
@@ -1007,7 +1033,7 @@ internal fun UntrustedHtmlPreviewWebView(
         jsDialog = null
         dialogsThisPage[0] = 0
         pageLoaded = false
-        webView.loadUrl(UNTRUSTED_HTML_URL)
+        webView.loadUrl(images.url)
     }
 
     LaunchedEffect(pageLoaded, searchQuery) {
@@ -1020,7 +1046,10 @@ internal fun UntrustedHtmlPreviewWebView(
         }
     }
 
-    AndroidView(factory = { webView }, modifier = modifier)
+    Column(modifier) {
+        key(images) { HtmlImageNotice(images) }
+        AndroidView(factory = { webView }, modifier = Modifier.fillMaxWidth().weight(1f))
+    }
 
     jsDialog?.let { request ->
         PageScriptDialog(request = request, onDone = { jsDialog = null })

@@ -44,6 +44,8 @@
     <string name="move_done_uninstall_hint">Sobald alles stimmt, kannst du die alte App deinstallieren. Die Systemabfrage zeigt denselben Namen wie diese App; die Deinstallation von hier aus betrifft diese App nicht.</string>
     <string name="move_partial_title">Einige Daten wurden nicht übernommen</string>
     <string name="move_partial_body">Folgende Daten konnten nicht aus der alten App gelesen werden: %1$s. Die Daten in der alten App wurden nicht verändert.</string>
+    <string name="move_some_fonts">Einige Schriftarten</string>
+    <string name="move_missing_fonts">Nicht übertragene importierte Schriftarten: %1$s.</string>
     <string name="move_partial_logins">Melde dich in der neuen App erneut an: %1$s.</string>
     <string name="move_cat_tailscale_login">Anmeldung für integriertes Tailscale</string>
     <string name="move_failed_title">Daten nicht übernommen</string>
@@ -57,7 +59,7 @@
     <string name="move_end_sessions_title">Sitzungen zuerst beenden</string>
     <string name="move_end_sessions_body">Für den Import startet die neue App neu. Beende zuerst ihre Sitzungen und Übertragungen.</string>
     <string name="move_wake_failed_title">Alte App nicht erreichbar</string>
-    <string name="move_wake_failed_body">Das System hat das Lesen aus der alten App blockiert. Öffne zuerst die alte App, kehre dann hierher zurück und tippe auf Erneut versuchen.</string>
+    <string name="move_wake_failed_body">Das System hat das Lesen aus der alten App blockiert. Öffne zuerst die alte App und kehre dann hierher zurück.</string>
     <string name="move_stuck_title">Übernahme nicht abgeschlossen</string>
     <string name="move_stuck_body">Speicher konnte nicht beschrieben werden. Gib Speicherplatz frei und versuche es erneut. Bis dahin kann die neue App nicht verwendet werden.</string>
 

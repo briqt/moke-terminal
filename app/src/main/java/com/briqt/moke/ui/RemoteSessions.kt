@@ -1,9 +1,7 @@
 package com.briqt.moke.ui
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -14,19 +12,23 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
@@ -34,16 +36,31 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.briqt.moke.R
+import com.briqt.moke.core.uniffi.RemoteConnection
+import com.briqt.moke.core.uniffi.RemoteRow
+import com.briqt.moke.core.uniffi.ListingState
+import com.briqt.moke.core.uniffi.SessionGrouping
+import com.briqt.moke.core.uniffi.SessionSort
+import com.briqt.moke.core.uniffi.sessionList
+import com.briqt.moke.core.uniffi.tmuxCatalog
+import com.briqt.moke.data.GroupBy
+import com.briqt.moke.data.SortBy
+import com.briqt.moke.terminal.sameInstance
+import com.briqt.moke.terminal.listKey
+import com.briqt.moke.core.uniffi.Destination
+import com.briqt.moke.core.uniffi.TmuxPhase
+import com.briqt.moke.core.uniffi.remotePeersToRefresh
+import com.briqt.moke.core.uniffi.remotePlaces
 import com.briqt.moke.terminal.TermSession
+import com.briqt.moke.terminal.Tmux
 import com.briqt.moke.terminal.TmuxIntent
-import com.briqt.moke.terminal.TmuxPhase
 import com.briqt.moke.terminal.TmuxPresence
 import com.briqt.moke.terminal.TmuxScope
 import com.briqt.moke.terminal.TmuxSession
 import com.briqt.moke.terminal.TmuxSessionRef
 import com.briqt.moke.terminal.TmuxUiState
+import com.briqt.moke.terminal.core
 import com.briqt.moke.terminal.ref
-import com.briqt.moke.terminal.sameInstance
 import com.briqt.moke.ui.theme.MokeIcons
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -58,67 +75,69 @@ internal data class RemoteViewer(
     /** When [state] was last read. */
     val readAt: Long,
     /** The one it was opened for. */
-    val wanted: TmuxSessionRef? = null,
+    val intent: TmuxIntent,
+    val telnet: Boolean,
+    val ready: Boolean,
 ) {
-    /** The one it is in. Until it has a list, which tells, it is taken to be on its way to the one it was opened for. */
-    val inside: TmuxSessionRef? get() = state.currentBinding?.session
-        ?: wanted.takeIf { state.snapshot == null && !state.targetChanged && state.presence !is TmuxPresence.Ended }
-
-    /** It was not seen in any since it was opened for one. Its list may be older than its terminal, so that only another look tells. */
-    val unseen: Boolean get() = alive && wanted != null && state.snapshot != null && state.lastBinding == null
-
-    /** Whether it can tell what else goes on there. In a plain shell it is not asked to. */
-    val knows: Boolean get() = alive && state.phase == TmuxPhase.READY && !state.targetChanged &&
-        state.currentBinding != null && state.snapshot?.verified == true
+    fun connection() = RemoteConnection(
+        scope.core(), host, telnet, alive, ready, readAt,
+        TmuxPhase.valueOf(state.phase.name), state.targetChanged, state.presence is TmuxPresence.Ended,
+        (state.currentBinding ?: state.lastBinding?.takeUnless { alive })?.session?.core(), intent.core(), state.snapshot?.verified == true,
+        state.lastBinding != null,
+        state.snapshot?.observation?.server?.core(),
+        state.snapshot?.let { state.sessions.map { RemoteRow(it.id, it.name, it.created, it.clients) } },
+    )
 }
 
-private fun RemoteViewer.beside(other: RemoteViewer) =
-    host == other.host && scope.targetStamp == other.scope.targetStamp && scope.networkEpoch == other.scope.networkEpoch
-
-/** Whether a choice made in this one can turn to the other one, instead of connecting once more. */
-private fun RemoteViewer.reaches(other: RemoteViewer) =
-    id == other.id || other.alive && beside(other) && !state.targetChanged && !other.state.targetChanged
-
-/** Those that are in [row] of the list that [source] has. Another session may have the same name. */
-internal fun List<RemoteViewer>.inside(source: RemoteViewer, row: TmuxSession): List<RemoteViewer> {
-    val server = source.state.snapshot?.observation?.server ?: return emptyList()
-    val ref = row.ref(server)
-    return filter { it.alive && source.reaches(it) && it.inside?.sameInstance(ref) == true }
-}
-
-/** The others to look at once when a list of the place that the one with this [id] is connected to comes up. */
+/** Recheck connections whose first observation may predate the requested attachment. */
 internal fun List<RemoteViewer>.toLookAt(id: String): List<RemoteViewer> {
     val from = firstOrNull { it.id == id } ?: return emptyList()
-    return filter { it.id != id && it.unseen && from.reaches(it) }
+    val peers = remotePeersToRefresh(map { it.connection() }, from.scope.connectionId).toSet()
+    return filter { it.scope.connectionId in peers }
 }
 
-/** What goes on at a host without being open here. */
-internal data class RemoteSessions(
-    /** Whose connection tells. */
-    val source: String,
-    /** All that are connected to the same place. */
-    val viewers: Set<String>,
-    val unopened: List<TmuxSession>,
-    /** Why the last thing that was asked of it did not work. */
-    val problem: String? = null,
-)
+/** The line and its items always use indices from the same snapshot. */
+internal class HostLine(val host: String, val label: String, val section: String?, val state: ListingState,
+                        val source: RemoteViewer?, val others: List<TmuxSession>, val targets: List<TmuxSessionRef>)
 
-/** Whose list to go by for the place that [viewer] is connected to: its own, or else the one that was read last. */
-internal fun List<RemoteViewer>.teller(viewer: RemoteViewer): RemoteViewer? =
-    viewer.takeIf { it.knows } ?: filter { it.knows && it.beside(viewer) }.maxByOrNull { it.readAt }
-
-/** For each place that sessions are connected to. That of the one in [front] is told by it, if it can. */
-internal fun remoteSessions(viewers: List<RemoteViewer>, front: String?): List<RemoteSessions> {
-    val left = viewers.filterTo(mutableListOf()) { it.alive }
-    return buildList {
-        while (left.isNotEmpty()) {
-            val there = left.filter { it.beside(left.first()) }
-            left -= there
-            val source = there.filter { it.knows }.let { all -> all.firstOrNull { it.id == front } ?: all.maxByOrNull { it.readAt } } ?: continue
-            val unopened = source.state.sessions.filter { there.inside(source, it).isEmpty() }
-            if (unopened.isNotEmpty()) add(RemoteSessions(source.id, there.mapTo(mutableSetOf()) { it.id }, unopened, source.state.message))
+@Composable
+internal fun sessionLayout(sessions: List<TermSession>, grouping: GroupBy, sort: SortBy, order: Map<GroupBy,List<String>>) =
+    remoteViewers(sessions).let { viewers ->
+        val rows = sessions.mapIndexed { i, ts -> key(ts) {
+            val directory by ts.directory.collectAsState()
+            val where by ts.destination.collectAsState()
+            val viewer = viewers[i]
+            val cached = ts.previousCatalog?.takeIf { viewer.alive && viewer.state.snapshot == null &&
+                viewer.state.phase in listOf(com.briqt.moke.terminal.TmuxPhase.IDLE, com.briqt.moke.terminal.TmuxPhase.CHECKING) }
+            val catalog = remember(viewer, cached) { if (ts.group.remote) tmuxCatalog(
+                (cached?.let { viewer.copy(state = it, ready = true, readAt = 0) } ?: viewer).connection()
+            ) else null }
+            // A login script can already have attached this terminal while the
+            // user still has a choice. Count the client without deciding for them.
+            val occupied = viewer.state.currentBinding?.session?.let { Destination.Remote(it.listKey()) }
+            ts.listing(directory ?: ts.lastDirectory, occupied ?: where).copy(catalog = catalog)
+        } }
+        val hosts = sessions.sortedBy { it.group.order }.map { it.host.id }.distinct()
+        val ordered = (order[GroupBy.HOST].orEmpty().filter { it in hosts } + hosts).distinct()
+        val result = remember(rows, grouping, sort, order, ordered) {
+            sessionList(rows, SessionGrouping.valueOf(grouping.name), SessionSort.valueOf(sort.name), order[grouping].orEmpty(), ordered)
+        }
+        result.list to result.remotes.map { line ->
+            val anchor = sessions[line.anchor.toInt()]
+            val source = line.source?.let { viewers[it.toInt()] }
+            val state = source?.state?.takeIf { it.snapshot != null } ?: line.source?.let { sessions[it.toInt()].previousCatalog }
+            val others = line.others.mapNotNull { state?.sessions?.getOrNull(it.toInt()) }
+            val targets = state?.snapshot?.observation?.server?.let { server -> others.map { it.ref(server) } }.orEmpty()
+            HostLine(anchor.host.id, anchor.group.name, line.section?.let { result.list.sections[it.toInt()].key },
+                line.state, source, others, targets)
         }
     }
+
+/** A switcher and the management page opened over it share one visit. */
+internal class Switcher {
+    var frozen: HostLine? = null
+    var initialized = false
+    var collapsed by mutableStateOf(emptySet<String>())
 }
 
 /** Where a row of the list is open already. */
@@ -130,59 +149,92 @@ internal data class RemotePlace(
     val elsewhere: Int = 0,
 )
 
-internal fun List<RemoteViewer>.place(source: RemoteViewer?, row: TmuxSession, front: String?): RemotePlace {
-    val here = if (source == null) emptyList() else inside(source, row)
-    // One that is on its way is not counted there yet.
-    return RemotePlace(here.isNotEmpty(), here.any { it.id == front }, (row.clients - here.count { it.state.currentBinding != null }).coerceAtLeast(0))
+internal fun List<RemoteViewer>.places(source: String, front: String?): Map<TmuxSession, RemotePlace> {
+    val current = firstOrNull { it.id == source } ?: return emptyMap()
+    val rows = current.state.sessions
+    val places = remotePlaces(map { it.connection() }, current.scope.connectionId, firstOrNull { it.id == front }?.scope?.connectionId)
+    return rows.zip(places).associate { (row, p) -> row to RemotePlace(p.here, p.front, p.elsewhere) }
 }
 
 @Composable
 internal fun remoteViewers(sessions: List<TermSession>): List<RemoteViewer> = sessions.map { ts ->
-    key(ts.id) {
+    key(ts) {
         val alive by ts.alive.collectAsState()
         val state by ts.tmuxShown.collectAsState()
-        ts.viewer(alive, state)
+        ts.viewer(alive, state, ts.dataReady.collectAsState().value)
     }
 }
 
 /** The same at this moment. */
-internal fun List<TermSession>.viewers() = map { it.viewer(it.alive.value, it.tmuxShown.value) }
+internal fun List<TermSession>.viewers() = map { it.viewer(it.alive.value, it.tmuxShown.value, it.dataReady.value) }
 
-private fun TermSession.viewer(alive: Boolean, state: TmuxUiState) =
-    RemoteViewer(id, host.id, scopeKey, alive, state, tmux.readAt, (tmuxIntent as? TmuxIntent.Open)?.target)
+private fun TermSession.viewer(alive: Boolean, state: TmuxUiState, ready: Boolean) =
+    RemoteViewer(id, host.id, scopeKey, alive, state, tmux.readAt, tmuxIntent,
+        host.isTelnet, ready)
 
-/** What the end of a host's group leads to. */
 internal class RemoteActions(
-    /** Shows all that goes on at the host of this session. */
-    val onList: (id: String) -> Unit,
-    /** Without it none are listed one by one. */
-    val opener: RemoteOpener? = null,
-    /** A new one at the host of the session in front, from the end of its group. */
-    val add: RemoteAdd? = null,
+    val onList: (String) -> Unit,
+    val refresh: (String) -> Unit,
+    val opener: RemoteOpener,
+    val add: (String) -> Unit,
 )
 
-internal class RemoteAdd(val source: TermSession, val onClick: () -> Unit)
+/** Held above the lazy rows, including while the source loses its connection. */
+@Composable
+internal fun rememberRemoteActions(
+    app: AppPages,
+    sessions: List<TermSession>,
+    sheetHeld: MutableState<Boolean>? = null,
+    onDismiss: () -> Unit = {},
+): RemoteActions {
+    val vm = app.vm
+    val page = app.nav.screen
+    val held = sheetHeld ?: remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val opener = remember(page, held) { RemoteOpener(scope, held) { id, session -> app.openRemote(id, session, page) } }
+    var creating by remember(page) { mutableStateOf<TermSession?>(null) }
+    val source = creating?.takeIf { it in sessions }
+    val state = source?.tmuxState?.collectAsState()?.value
+    SideEffect { held.value = opener.opening != null || state?.busy == true }
+    DisposableEffect(held) { onDispose { held.value = false } }
+    if (source != null && state != null) {
+        TmuxVisibility(source, panel = true)
+        TmuxNameDialog(
+            initial = Tmux.defaultSessionName(source.host.displayName, state.sessions.map { it.name }),
+            state = state,
+            onDismiss = { creating = null },
+            onSubmit = { name -> app.requestSession("session:${source.id}", page) { vm.tmuxNew(source, name) } },
+            onSuccess = { creating = null; onDismiss() },
+        )
+    }
+    return RemoteActions(
+        onList = { id -> vm.sessions.get(id)?.let { app.openRemote(it, over = sheetHeld != null) } },
+        refresh = { id -> vm.sessions.get(id)?.let { vm.refreshTmux(it); vm.lookBeside(it) } },
+        opener = opener,
+        add = { creating = vm.sessions.get(it) },
+    )
+}
 
 /**
  * Opens what the rows offer. It outlasts them, because a row goes as soon as there is a session for it, which is before
  * that one is shown.
  */
 @Stable
-internal class RemoteOpener(private val scope: CoroutineScope, private val held: MutableState<Boolean>, private val request: suspend (id: String, session: TmuxSession) -> Boolean) {
-    var opening by mutableStateOf<String?>(null)
+internal class RemoteOpener(private val scope: CoroutineScope, private val held: MutableState<Boolean>, private val request: suspend (id: String, session: TmuxSessionRef) -> Boolean) {
+    var opening by mutableStateOf<TmuxSessionRef?>(null)
         private set
-    var failed by mutableStateOf<String?>(null)
+    var failed by mutableStateOf<TmuxSessionRef?>(null)
         private set
 
     /** Opens [session] through the connection of [id], unless something is being opened already. */
-    fun open(id: String, session: TmuxSession) {
+    fun open(id: String, session: TmuxSessionRef) {
         if (opening != null) return
-        opening = session.key
+        opening = session
         failed = null
         held.value = true
         scope.launch {
             try {
-                if (!request(id, session)) failed = session.key
+                completeTmuxUiAction({ request(id, session) }, {}, { failed = session })
             } finally {
                 opening = null
                 held.value = false
@@ -193,71 +245,82 @@ internal class RemoteOpener(private val scope: CoroutineScope, private val held:
 
 internal val TmuxSession.key get() = "$id:$created"
 
-/** More than these take one row together. */
-internal const val LISTED_REMOTES = 3
-
-/** The last rows in the group of a host, for what goes on there without being open. */
 @Composable
-internal fun RemoteRows(there: List<RemoteSessions>, front: String?, actions: RemoteActions, add: RemoteAdd?) = Column(verticalArrangement = Arrangement.spacedBy(SegmentGap)) {
-    there.forEach { remote ->
-        key(remote.viewers.min()) {
-            val opener = actions.opener
-            if (opener != null && front in remote.viewers && remote.unopened.size <= LISTED_REMOTES) RemoteOnes(remote, opener)
-            else RestOfThem(remote.unopened.size) { actions.onList(remote.source) }
+internal fun RefreshRemotes(lines: List<HostLine>, actions: RemoteActions) {
+    for (line in lines) key(line.host) {
+        val ready = line.source?.takeIf { it.ready }
+        LaunchedEffect(ready != null) { ready?.let { actions.refresh(it.id) } }
+    }
+}
+
+@Composable
+internal fun RemoteLines(lines: List<HostLine>, named: Boolean, front: String?, frozen: HostLine?, actions: RemoteActions) {
+    for ((index, line) in lines.withIndex()) key(line.host) {
+        val source = line.source
+        val active = source?.takeIf { it.ready }
+        val expanded = line.host == front
+        val label = stringResource(R.string.remote_others)
+        SegmentSlot(first = line.section == null && index == 0, last = index == lines.lastIndex) {
+            Row(Modifier.fillMaxWidth().segment(), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.weight(1f).clickable(enabled = active != null && actions.opener.opening == null) {
+                    active?.let { actions.onList(it.id) }
+                }.heightIn(min = 48.dp).padding(start = if (named || largeText()) RowPad else 48.dp, end = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (named) "${line.label} · $label" else label,
+                        Modifier.weight(1f).padding(end = 4.dp), style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    when (line.state) {
+                        ListingState.KNOWN -> Text(line.others.size.toString(), style = MaterialTheme.typography.bodyMedium)
+                        ListingState.CONNECTING, ListingState.CHECKING -> CircularProgressIndicator(
+                            Modifier.size(16.dp).semantics { stateDescription = label }, strokeWidth = 2.dp)
+                        else -> Text(stringResource(when (line.state) {
+                            ListingState.OFFLINE -> R.string.remote_offline
+                            ListingState.NOT_INSTALLED -> R.string.remote_not_installed
+                            else -> R.string.remote_check_failed
+                        }), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Icon(MokeIcons.KeyboardArrowRight, contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(RowIcon))
+                }
+                if (expanded) {
+                    val create = stringResource(R.string.tmux_new)
+                    val enabled = active?.state?.let(::canCreateTmuxFromEndNotice) == true && actions.opener.opening == null
+                    androidx.compose.material3.TextButton(onClick = { active?.let { actions.add(it.id) } }, enabled = enabled,
+                        modifier = Modifier.semantics { contentDescription = create }) {
+                        Icon(MokeIcons.Add, contentDescription = null, modifier = Modifier.size(RowIcon))
+                        if (!largeText()) Text(stringResource(R.string.action_create), Modifier.clearAndSetSemantics {}, maxLines = 1)
+                    }
+                }
+            }
+        }
+        if (expanded && frozen != null && frozen.host == line.host) {
+            frozen.targets.forEachIndexed { i, target ->
+                val now = line.targets.indexOfFirst { it.sameInstance(target) }
+                val row = line.others.getOrNull(now) ?: frozen.others[i]
+                RemoteOne(active?.takeIf { now >= 0 && line.state == ListingState.KNOWN }, row, target, actions.opener)
+            }
         }
     }
-    if (add != null) NewRemote(add)
-}
-
-/** Like [RestOfThem], and allowed when the button of the list is. */
-@Composable
-private fun NewRemote(add: RemoteAdd) {
-    val state by add.source.tmuxState.collectAsState()
-    val enabled = canCreateTmuxFromEndNotice(state)
-    Row(
-        Modifier.fillMaxWidth().alpha(if (enabled) 1f else 0.5f).segment().clickable(enabled = enabled, onClick = add.onClick)
-            .heightIn(min = 48.dp).padding(start = RowPad),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(MokeIcons.Add, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(RowIcon))
-        Text(
-            stringResource(R.string.tmux_new), Modifier.weight(1f).padding(start = 14.dp, top = 6.dp, bottom = 6.dp),
-            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis,
-        )
-    }
-}
-
-/** Smaller than the rows for what is open, but as easy to hit. */
-@Composable
-private fun RestOfThem(count: Int, onClick: () -> Unit) = Row(
-    Modifier.fillMaxWidth().segment().clickable(onClick = onClick).heightIn(min = 48.dp).padding(start = RowPad + RowIcon + 14.dp),
-    verticalAlignment = Alignment.CenterVertically,
-) {
-    Text(
-        pluralStringResource(R.plurals.tmux_more, count, count), Modifier.weight(1f).padding(vertical = 6.dp),
-        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis,
-    )
-    // Below the buttons of the rows above.
-    Icon(MokeIcons.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 14.dp).size(RowIcon))
 }
 
 @Composable
-private fun RemoteOnes(remote: RemoteSessions, opener: RemoteOpener) {
+private fun RemoteOne(source: RemoteViewer?, session: TmuxSession, target: TmuxSessionRef, opener: RemoteOpener) {
     val working = stringResource(R.string.action_working)
-    remote.unopened.forEach { session ->
-        val opening = opener.opening == session.key
-        ListRow(
-            mark = { StateDot(false) },
-            title = session.name,
-            subtitle = if (opener.failed == session.key) AnnotatedString(remote.problem ?: stringResource(R.string.tmux_action_failed), SpanStyle(MaterialTheme.colorScheme.error)) else session.doing,
-            kept = remoteDetail(session).takeIf { opener.failed != session.key },
-            cut = TextOverflow.MiddleEllipsis,
-            modifier = Modifier.semantics { if (opening) stateDescription = working },
-            onClick = { opener.open(remote.source, session) },
-        ) {
-            if (opening) Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(Modifier.size(20.dp).clearAndSetSemantics {}, strokeWidth = 2.dp)
-            }
+    val opening = opener.opening == target
+    val failed = opener.failed == target
+    ListRow(
+        mark = { StateDot(false) },
+        title = session.name,
+        subtitle = if (failed) AnnotatedString(source?.state?.message ?: stringResource(R.string.tmux_action_failed), SpanStyle(MaterialTheme.colorScheme.error)) else session.doing.orEmpty(),
+        kept = remoteDetail(session, session.clients).takeUnless { failed },
+        cut = TextOverflow.MiddleEllipsis,
+        enabled = source != null && (source.state.canManage || opening),
+        faded = source == null,
+        modifier = Modifier.semantics { if (opening) stateDescription = working },
+        onClick = { source?.let { opener.open(it.id, target) } },
+    ) {
+        if (opening) Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(Modifier.size(20.dp).clearAndSetSemantics {}, strokeWidth = 2.dp)
         }
     }
 }

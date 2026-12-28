@@ -43,11 +43,11 @@
     <string name="tmux_current">Attuale</string>
     <string name="tmux_opened">Aperta</string>
     <string name="tmux_last_opened">Ultima aperta</string>
-    <plurals name="tmux_more">
-        <item quantity="one">%1$d altra sessione remota</item>
-        <item quantity="many">Altre %1$d sessioni remote</item>
-        <item quantity="other">Altre %1$d sessioni remote</item>
-    </plurals>
+    <string name="remote_others">Altre sessioni remote</string>
+    <string name="remote_offline">Non connesso</string>
+    <string name="remote_not_installed">Non installato</string>
+    <string name="remote_check_failed">Verifica non riuscita</string>
+    <string name="session_connecting">Connessione…</string>
     <string name="tmux_empty">Nessuna sessione remota</string>
     <string name="tmux_name_hint">Nome della sessione remota</string>
     <string name="tmux_refresh">Aggiorna sessioni remote</string>
@@ -55,7 +55,7 @@
     <string name="tmux_checking">Controllo tmux…</string>
     <string name="tmux_not_installed">tmux non è installato sull’host remoto.</string>
     <string name="tmux_outdated">La versione di tmux sull’host remoto è troppo vecchia. Aggiornala alla 2.6 o successiva.</string>
-    <string name="tmux_control_unavailable">Impossibile verificare tmux sull’host remoto. Aggiorna per riprovare.</string>
+    <string name="tmux_control_unavailable">Impossibile verificare tmux</string>
     <string name="tmux_invalid_response">tmux sull’host remoto ha restituito una risposta imprevista.</string>
     <string name="tmux_action_failed">Azione tmux non riuscita.</string>
     <string name="tmux_target">Destinazione: %1$s</string>
@@ -719,6 +719,15 @@
     <string name="files_delete_symlink_confirm">Eliminare il collegamento «%1$s»? La destinazione non verrà eliminata. Questa azione non può essere annullata.</string>
     <string name="files_delete_folder_title">Eliminare la cartella?</string>
     <string name="files_delete_folder_confirm">Eliminare «%1$s» e tutto il suo contenuto? Questa azione non può essere annullata.</string>
+    <plurals name="viewer_local_missing">
+        <item quantity="one">%1$d file della pagina non visualizzato</item>
+        <item quantity="other">%1$d file della pagina non visualizzati</item>
+        <item quantity="many">%1$d file della pagina non visualizzati</item>
+    </plurals>
+    <string name="viewer_local_path">Fuori dalla cartella della pagina</string>
+    <string name="viewer_local_unsupported">Sono mostrate solo le immagini</string>
+    <string name="viewer_local_limit">File troppo grande</string>
+    <string name="viewer_local_unavailable">Lettura non riuscita</string>
     <string name="viewer_mode_preview">Anteprima</string>
     <string name="viewer_mode_source">Sorgente</string>
     <string name="viewer_mode_edit">Modifica</string>

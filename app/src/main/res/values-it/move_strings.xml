@@ -46,6 +46,8 @@
     <string name="move_done_uninstall_hint">Dopo aver verificato che sia tutto a posto, puoi disinstallare la vecchia app. La conferma di sistema mostra lo stesso nome di questa app; disinstallando da qui questa non viene toccata.</string>
     <string name="move_partial_title">Alcuni dati non sono stati spostati</string>
     <string name="move_partial_body">Impossibile leggere questi dati dalla vecchia app: %1$s. I dati nella vecchia app non sono stati modificati.</string>
+    <string name="move_some_fonts">Alcuni font</string>
+    <string name="move_missing_fonts">Font importati non trasferiti: %1$s.</string>
     <string name="move_partial_logins">Accedi di nuovo nella nuova app: %1$s.</string>
     <string name="move_cat_tailscale_login">Accesso Tailscale integrato</string>
     <string name="move_failed_title">Dati non spostati</string>
@@ -59,7 +61,7 @@
     <string name="move_end_sessions_title">Termina prima le sessioni</string>
     <string name="move_end_sessions_body">L’importazione riavvia la nuova app. Termina prima le sue sessioni e trasferimenti.</string>
     <string name="move_wake_failed_title">Impossibile raggiungere la vecchia app</string>
-    <string name="move_wake_failed_body">Il sistema ha bloccato la lettura dalla vecchia app. Aprila prima, poi torna qui e tocca Riprova.</string>
+    <string name="move_wake_failed_body">Il sistema ha bloccato la lettura dalla vecchia app. Aprila prima, poi torna qui.</string>
     <string name="move_stuck_title">Spostamento non completato</string>
     <string name="move_stuck_body">Impossibile scrivere nell’archivio. Libera spazio e riprova. La nuova app non può essere usata fino al completamento.</string>
 

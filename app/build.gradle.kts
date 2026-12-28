@@ -17,12 +17,12 @@ val validation = providers.gradleProperty("moke.validation").orNull.toBoolean()
 val currentApplicationId = "com.mokelabs.terminal"
 val legacyApplicationId = "com.briqt.moke"
 // Which of the two package names to build. Both builds can pass data to each other.
-val legacy = when (val edition = providers.gradleProperty("moke.edition").orNull ?: "legacy") {
+val legacy = when (val edition = providers.gradleProperty("moke.edition").orNull ?: "new") {
     "legacy" -> true
     "new" -> false
     else -> throw GradleException("Unknown moke.edition '$edition' (pass 'legacy' or 'new')")
 }
-// The version that is offered under the new package name when the installed app is too old to pass its data on.
+// The last release that can update an older installation in place before moving its data.
 val lastLegacyVersion = providers.gradleProperty("moke.lastLegacyVersion").orNull ?: "0.3.0"
 val releaseKeyPath = if (validation) null else System.getenv("MOKE_KEYSTORE")
 
@@ -48,8 +48,8 @@ android {
         applicationId = if (legacy) legacyApplicationId else currentApplicationId
         minSdk = 30
         targetSdk = 36
-        versionCode = 94
-        versionName = "0.3.0"
+        versionCode = 96
+        versionName = "0.3.1-rc.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables { useSupportLibrary = true }
         // 原生库只提供 arm64-v8a。

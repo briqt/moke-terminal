@@ -11,6 +11,7 @@ import com.briqt.moke.core.uniffi.InternalException
 import com.briqt.moke.core.uniffi.PageChange
 import com.briqt.moke.core.uniffi.PageChanged
 import com.briqt.moke.core.uniffi.PageProgress
+import com.briqt.moke.core.uniffi.PageImage
 import com.briqt.moke.core.uniffi.PagePreview
 import com.briqt.moke.core.uniffi.PageSnapshot
 import com.briqt.moke.core.uniffi.PreviewFormat
@@ -18,6 +19,7 @@ import com.briqt.moke.core.uniffi.SaveReason
 import com.briqt.moke.core.uniffi.SaveResult
 import com.briqt.moke.core.uniffi.SaveStage
 import com.briqt.moke.core.uniffi.SshException
+import com.briqt.moke.core.uniffi.sameConnectionTarget
 import com.briqt.moke.core.uniffi.openFilePage
 import com.briqt.moke.data.HostSummary
 import com.briqt.moke.data.NetworkSummary
@@ -282,6 +284,14 @@ internal class KernelFiles(
         } finally {
             root?.let { viewer.release(it.serial, read) }
         }
+    }
+
+    /** Subresources may only borrow an existing page on the original route. Never dial or prompt for them. */
+    suspend fun image(origin: FileOrigin, folder: String, relative: String, remaining: UInt): PageImage {
+        if (closed || !sameConnectionTarget(target, origin.target)) return PageImage.Blocked
+        val connected = page ?: return PageImage.Unavailable(0u)
+        return try { connected.image(folder, relative, origin.server, remaining) }
+        catch (_: FileException.Cancelled) { throw CancellationException() }
     }
 
     /** Runs [work] while reporting the progress of [read]. */

@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Text
@@ -44,6 +43,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.app.ActivityCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.briqt.moke.BuildConfig
 import com.briqt.moke.MokeApplication
@@ -292,10 +293,10 @@ private fun NewMoveDialogs(app: AppPages, application: MokeApplication) {
         null -> Unit
     }
     val failed = moverState as? Mover.State.Failed
-    if (failed != null && !failureDismissed) {
+    if (failed != null && !failureDismissed && question == null) {
         val retry = { start(replace = false) }
         val dismiss = { failureDismissed = true }
-        if (failed.reason == Mover.Failure.UNREACHABLE) WakeOldAppDialog({ context.openOtherApp() }, retry, dismiss)
+        if (failed.reason == Mover.Failure.UNREACHABLE) WakeOldAppDialog(mover, { context.openOtherApp() }, retry, dismiss)
         else MoveFailedDialog(failed.reason, { context.openOtherApp() }, retry, dismiss)
     }
 }
@@ -380,12 +381,11 @@ internal fun UpdateOldDialog(
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 when (state) {
                     is UpdateInstaller.State.Downloading -> {
-                        if (state.totalBytes > 0) LinearProgressIndicator({ state.downloadedBytes.toFloat() / state.totalBytes }, Modifier.fillMaxWidth())
-                        else LinearProgressIndicator(Modifier.fillMaxWidth())
+                        MokeProgressBar(fraction = progressFraction(state.downloadedBytes, state.totalBytes))
                         Text(downloaded(context, state))
                     }
                     UpdateInstaller.State.Verifying -> {
-                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                        MokeProgressBar()
                         Text(stringResource(R.string.update_verifying))
                     }
                     is UpdateInstaller.State.Installing -> Text(stringResource(R.string.update_confirming))
@@ -456,9 +456,7 @@ internal fun ImportingDialog() {
         ProvideTextStyle(MaterialTheme.typography.titleMedium) {
             Text(stringResource(R.string.move_importing_title))
         }
-        LinearProgressIndicator(
-            modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 10.dp),
-        )
+        MokeProgressBar(Modifier.padding(top = 4.dp, bottom = 10.dp))
     }
 }
 
@@ -563,7 +561,9 @@ internal fun MoveResultDialog(
         else -> null
     }
     val unreadableText = if (partial) {
-        val names = Part.entries.filter { it in moved.unreadable }.map { stringResource(partLabelRes(it)) }
+        val names = Part.entries.filter { it in moved.unreadable }.map {
+            stringResource(if (it == Part.FONTS && moved.fonts > 0) R.string.move_some_fonts else partLabelRes(it))
+        }
         stringResource(R.string.move_partial_body, names.joinToString(separator))
     } else {
         null
@@ -580,6 +580,9 @@ internal fun MoveResultDialog(
             ) {
                 summaryText?.let { Text(it) }
                 unreadableText?.let { Text(it) }
+                if (moved.missingFonts.isNotEmpty()) {
+                    Text(stringResource(R.string.move_missing_fonts, moved.missingFonts.joinToString(separator)))
+                }
                 if (relogin.isNotEmpty()) Text(stringResource(R.string.move_partial_logins, relogin.joinToString(separator)))
                 if (missingPermissions.any) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -709,22 +712,30 @@ internal fun EndSessionsDialog(onClose: () -> Unit) {
 
 @Composable
 internal fun WakeOldAppDialog(
-    onOpenOld: () -> Unit,
+    mover: Mover,
+    onOpenOld: () -> Boolean,
     onRetry: () -> Unit,
     onLater: () -> Unit,
 ) {
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        if (mover.consumeRetryOnReturn()) onRetry()
+    }
+    fun later() {
+        mover.retryOnReturn(false)
+        onLater()
+    }
     MokeDialog(
-        onDismissRequest = onLater,
+        onDismissRequest = ::later,
         title = { Text(stringResource(R.string.move_wake_failed_title)) },
         text = { Text(stringResource(R.string.move_wake_failed_body), Modifier.verticalScroll(rememberScrollState())) },
         dismissButton = {
-            TextButton(onClick = onLater) {
+            TextButton(onClick = ::later) {
                 Text(stringResource(R.string.move_action_later), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            TextButton(onClick = onRetry) { Text(stringResource(R.string.action_retry)) }
+            TextButton(onClick = { mover.retryOnReturn(false); onRetry() }) { Text(stringResource(R.string.action_retry)) }
         },
         confirmButton = {
-            TextButton(onClick = onOpenOld) { Text(stringResource(R.string.move_action_open_old)) }
+            TextButton(onClick = { mover.retryOnReturn(onOpenOld()) }) { Text(stringResource(R.string.move_action_open_old)) }
         },
     )
 }

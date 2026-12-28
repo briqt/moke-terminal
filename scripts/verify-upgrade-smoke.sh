@@ -6,7 +6,7 @@
 #     --serial <adb-serial> \
 #     --from <old.apk> \
 #     --to <new.apk> \
-#     [--package com.briqt.moke] \
+#     [--package com.mokelabs.terminal] \
 #     [--seed-tag v9.9.9] \
 #     [--root]
 #

@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Every command against a real tmux, as one terminal after the other uses
-//! them. The servers are the test's own, in a directory of its own.
+//! them. The servers are the test's own, in a private directory or, only
+//! with an isolated test shell, a fresh account's default directory.
 //!
 //! MOKE_TMUX_SHELL names another place to test: a program with its arguments
 //! that runs one more argument as a shell command there, with the tmux to
@@ -37,6 +38,8 @@ fn sh(command: &str) -> String {
 struct Place {
     dir: String,
     socket: String,
+    tmp: String,
+    discover: bool,
     system: Option<TmuxSystem>,
     reads: std::cell::Cell<u32>,
 }
@@ -45,10 +48,31 @@ impl Place {
     fn new() -> Option<Self> {
         let made = sh("command -v tmux >/dev/null 2>&1 || exit 0
             cd -P \"$(mktemp -d /tmp/moke-live-XXXXXX)\" && mkdir 'a|b%7C é' && printf '%s %s' \"$PWD\" \"$(id -u)\"");
+        if std::env::var_os("MOKE_TMUX_SHELL").is_some() {
+            assert!(!made.is_empty(), "missing tmux or test directory");
+        }
         let (dir, uid) = made.split_once(' ')?;
+        let mode = std::env::var("MOKE_TMUX_LIVE_MODE").unwrap_or("private".into());
+        let (base, tmp) = match mode.as_str() {
+            "private" => (dir, format!("export TMUX_TMPDIR={dir}")),
+            "trailing" => (dir, format!("export TMUX_TMPDIR={dir}///")),
+            "alias" => {
+                sh(&format!("ln -s . {dir}/link"));
+                (dir, format!("export TMUX_TMPDIR={dir}/link/"))
+            }
+            "default" => {
+                // Only a fresh account in an isolated test shell may use /tmp.
+                assert!(std::env::var_os("MOKE_TMUX_SHELL").is_some());
+                sh("test ! -e /tmp/tmux-$(id -u)");
+                ("/tmp", "unset TMUX_TMPDIR".into())
+            }
+            _ => panic!("unknown socket mode"),
+        };
         let mut place = Self {
             dir: dir.into(),
-            socket: format!("{dir}/tmux-{uid}/default"),
+            socket: format!("{base}/tmux-{uid}/default"),
+            tmp,
+            discover: mode != "private",
             system: None,
             reads: Default::default(),
         };
@@ -59,8 +83,9 @@ impl Place {
     }
     fn environment(&self) -> String {
         let dir = &self.dir;
+        let tmp = &self.tmp;
         format!(
-            "unset TMUX TMUX_PANE; export TMUX_TMPDIR={dir} TMPDIR={dir} HOME={dir} SHELL=/bin/sh TERM=xterm-256color; cd {dir}/a*"
+            "unset TMUX TMUX_PANE; {tmp}; export TMPDIR={dir} HOME={dir} SHELL=/bin/sh TERM=xterm-256color; cd {dir}/a*"
         )
     }
     fn run(&self, command: &str) -> String {
@@ -89,7 +114,7 @@ impl Place {
         number: u32,
     ) -> TmuxWireObservation {
         let id = format!("r{number}");
-        let path = Some(self.socket.as_str());
+        let path = (!self.discover).then_some(self.socket.as_str());
         let read = observe(&id, token, token.is_some(), path, prior, system).unwrap();
         let out = self.run(&read);
         // No more than this is taken from a connection.
@@ -167,8 +192,7 @@ fn every_command_does_its_work_and_no_other_starts_a_server() {
         .any(|v| version.starts_with(&format!("tmux {v}")))
     {
         assert_eq!(place.read(None, None).kind, TmuxWireKind::Outdated);
-        place.run("mkdir -m 700 \"$TMUX_TMPDIR/tmux-$(id -u)\"");
-        place.tmux("new-session -d");
+        place.run("tmux -u -f /dev/null new-session -d");
         assert_eq!(place.read(None, None).kind, TmuxWireKind::Outdated);
         return;
     }
@@ -179,10 +203,22 @@ fn every_command_does_its_work_and_no_other_starts_a_server() {
     assert!(tmux_verified(&none, None, false, Some(&place.socket)));
     assert!(!place.server());
 
+    // Let tmux choose its own path, as it would before the first connection.
+    if place.discover {
+        place.run("tmux -u -f /dev/null new-session -d -s seed");
+        let path = place.tmux("display-message -p '#{socket_path}'");
+        eprintln!("{version} socket={path:?}");
+        let seen = place.read(None, None);
+        assert_eq!(seen.kind, TmuxWireKind::Ready);
+        assert_eq!(seen.server.unwrap().socket_path, place.socket);
+    }
     let peer = none.peer_boot_id.unwrap();
     let name = "工作 'a' #{x} #1 | 50%";
     let made = place.operate(create(name, Some(&place.socket)));
     assert_eq!(made.code, TmuxWireCode::Ok);
+    if place.discover {
+        place.tmux("kill-session -t seed");
+    }
     let row = made.created.unwrap();
     assert_eq!(row.name, name);
     let target = TmuxSessionRef {
@@ -413,6 +449,11 @@ fn every_command_does_its_work_and_no_other_starts_a_server() {
     assert_eq!(place.operate(kill(&target, true)).code, TmuxWireCode::Ok);
     let left = place.read(None, Some(&target.server));
     assert_eq!((left.kind, left.sessions.len()), (TmuxWireKind::Ready, 1));
+    // The server still exists but the requested session has gone. A rejected
+    // attachment must leave a live shell for the next verified observation.
+    let stale = open(&target, false, None, false).unwrap();
+    let output = place.run(&format!("SHELL=/usr/bin/true; {stale}"));
+    assert!(output.contains("tmux attach failed"), "{output}");
     let last = TmuxSessionRef {
         server: target.server.clone(),
         id: left.sessions[0].id.clone(),

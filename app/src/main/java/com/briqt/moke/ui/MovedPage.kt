@@ -6,12 +6,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -57,7 +55,7 @@ internal fun MovedPage(vm: MokeViewModel, leaving: Leaving, padding: PaddingValu
             when {
                 leaving == Leaving.DECIDING -> {
                     Text(stringResource(R.string.move_importing_title), style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
-                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                    MokeProgressBar()
                     return@Column
                 }
                 !installed -> Say(R.string.move_reinstall_title, R.string.move_reinstall_body)

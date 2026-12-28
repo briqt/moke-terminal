@@ -39,7 +39,11 @@ Saved passwords, SSH private keys, network credentials and the Tailscale login s
 
 ## Install
 
-Requires **Android 11 or newer** and an **arm64-v8a** device. Download the APK from [Releases](https://github.com/briqt/moke-terminal/releases) and allow installation from that source. Published APKs use a stable signing key and support in-place upgrades. In-app update checks offer stable releases by default; pre-releases can be enabled under **Settings → About**. This page describes the current source, so some features may only be in a pre-release.
+Requires **Android 11 or newer** and an **arm64-v8a** device. Download the APK from [Releases](https://github.com/briqt/moke-terminal/releases) and follow the installation prompts. Starting with 0.3.1, the package name is `com.mokelabs.terminal`.
+
+**Moving from the old app?** Keep it installed. Install and open the new app, then tap **Start moving** or **Update old app and move**. The old app is disabled after the move. Check your data in the new app before tapping **Uninstall old app**.
+
+Update checks offer stable releases by default. You can enable pre-releases under **Settings → About**. This page describes the current source, so some features may only be in a pre-release.
 
 Release APKs are published with a build provenance attestation, which you can check with the GitHub CLI:
 

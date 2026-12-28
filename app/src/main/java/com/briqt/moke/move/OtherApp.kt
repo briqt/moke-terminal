@@ -37,9 +37,15 @@ internal fun Context.otherAppGone(): Boolean {
 internal const val EXTRA_MOVE = "com.briqt.moke.extra.MOVE"
 
 /** From an app in sight only. */
-internal fun Context.openOtherApp() {
-    val start = packageManager.getLaunchIntentForPackage(BuildConfig.OTHER_PACKAGE)?.takeIf { otherAppInstalled() }?.putExtra(EXTRA_MOVE, true)
-    if (start == null || runCatching { startActivity(start) }.isFailure) Toast.makeText(this, R.string.link_open_failed, Toast.LENGTH_SHORT).show()
+internal fun Context.openOtherApp(): Boolean {
+    val opened = runCatching {
+        val start = packageManager.getLaunchIntentForPackage(BuildConfig.OTHER_PACKAGE) ?: return@runCatching false
+        if (!otherAppInstalled()) return@runCatching false
+        startActivity(start.putExtra(EXTRA_MOVE, true))
+        true
+    }.getOrDefault(false)
+    if (!opened) Toast.makeText(this, R.string.link_open_failed, Toast.LENGTH_SHORT).show()
+    return opened
 }
 
 /** The system asks the user. */

@@ -45,12 +45,11 @@
     <string name="tmux_current">Текущая</string>
     <string name="tmux_opened">Открыта</string>
     <string name="tmux_last_opened">Последняя</string>
-    <plurals name="tmux_more">
-        <item quantity="one">Ещё %1$d удалённая сессия</item>
-        <item quantity="few">Ещё %1$d удалённые сессии</item>
-        <item quantity="many">Ещё %1$d удалённых сессий</item>
-        <item quantity="other">Ещё %1$d удалённой сессии</item>
-    </plurals>
+    <string name="remote_others">Другие удалённые сессии</string>
+    <string name="remote_offline">Нет связи</string>
+    <string name="remote_not_installed">Не установлено</string>
+    <string name="remote_check_failed">Ошибка проверки</string>
+    <string name="session_connecting">Подключение…</string>
     <string name="tmux_empty">Нет удалённых сессий</string>
     <string name="tmux_name_hint">Имя удалённой сессии</string>
     <string name="tmux_refresh">Обновить удалённые сессии</string>
@@ -58,7 +57,7 @@
     <string name="tmux_checking">Проверка tmux…</string>
     <string name="tmux_not_installed">На удалённом хосте не установлен tmux.</string>
     <string name="tmux_outdated">Версия tmux на удалённом хосте устарела. Обновите её до 2.6 или новее.</string>
-    <string name="tmux_control_unavailable">Не удалось проверить tmux на удалённом хосте. Обновите и повторите.</string>
+    <string name="tmux_control_unavailable">Не удалось проверить tmux</string>
     <string name="tmux_invalid_response">tmux на удалённом хосте вернул неожиданный ответ.</string>
     <string name="tmux_action_failed">Не удалось выполнить действие tmux.</string>
     <string name="tmux_target">Цель: %1$s</string>
@@ -732,6 +731,16 @@
     <string name="files_delete_symlink_confirm">Удалить ссылку «%1$s»? Цель ссылки не будет удалена. Это действие нельзя отменить.</string>
     <string name="files_delete_folder_title">Удалить папку?</string>
     <string name="files_delete_folder_confirm">Удалить «%1$s» и всё её содержимое? Это действие нельзя отменить.</string>
+    <plurals name="viewer_local_missing">
+        <item quantity="one">На странице не показан %1$d файл</item>
+        <item quantity="other">На странице не показано %1$d файлов</item>
+        <item quantity="few">На странице не показаны %1$d файла</item>
+        <item quantity="many">На странице не показано %1$d файлов</item>
+    </plurals>
+    <string name="viewer_local_path">Вне папки страницы</string>
+    <string name="viewer_local_unsupported">Показаны только изображения</string>
+    <string name="viewer_local_limit">Файл слишком большой</string>
+    <string name="viewer_local_unavailable">Не удалось прочитать</string>
     <string name="viewer_mode_preview">Просмотр</string>
     <string name="viewer_mode_source">Исходник</string>
     <string name="viewer_mode_edit">Правка</string>

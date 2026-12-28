@@ -5,7 +5,9 @@ import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
+import android.os.RemoteException
 import android.os.SystemClock
+import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
 import android.system.StructPollfd
@@ -19,8 +21,11 @@ import com.briqt.moke.data.kernel.records
 import com.briqt.moke.net.outOfSpace
 import com.briqt.moke.terminal.sftp.busy
 import java.io.File
+import java.io.FileNotFoundException
 import java.io.FilterInputStream
 import java.io.IOException
+import java.nio.file.AccessDeniedException
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -29,7 +34,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.plus
-import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -58,7 +62,6 @@ internal class Mover(private val app: MokeApplication, scope: CoroutineScope) {
     }
 
     private val delivery = Delivery(app.dataDir, CredentialCrypto::encrypt)
-    private val one = Mutex()
     private val _state = MutableStateFlow<State>(State.Idle)
     val state: StateFlow<State> = _state.asStateFlow()
 
@@ -93,6 +96,12 @@ internal class Mover(private val app: MokeApplication, scope: CoroutineScope) {
     /** The user is asked whether to move, as the other app cannot be used any more after that. */
     val offered: StateFlow<Boolean> = _offered.asStateFlow()
 
+    // Like the failed move itself, this survives activity recreation but not a new process.
+    private val pendingRetry = AtomicBoolean()
+
+    fun retryOnReturn(opened: Boolean) = pendingRetry.set(opened)
+    fun consumeRetryOnReturn(): Boolean = pendingRetry.getAndSet(false)
+
     private val _allHere = MutableStateFlow<Boolean?>(null)
     /**
      * Whether the other app can go: what is in place here is what it handed over last, and nothing was missing. That app may
@@ -125,11 +134,14 @@ internal class Mover(private val app: MokeApplication, scope: CoroutineScope) {
 
     /** The user comes from the other app. Nothing is asked if what that one handed over last is in place. */
     fun sent() {
+        // Opening the old app to retry can bring us back with the very same request.
+        if (_offered.value) return
         scope.launch { if (!tell() && other() != Other.NONE) _offered.value = true }
     }
 
     /** From then on only the user brings it up again. */
     fun decline() {
+        pendingRetry.set(false)
         _offered.value = false
         scope.launch { runCatching { declined.createNewFile() } }
     }
@@ -140,13 +152,15 @@ internal class Mover(private val app: MokeApplication, scope: CoroutineScope) {
      * [replace] it is looked again whether there is anything, when nothing is on its way any longer.
      */
     fun take(replace: Boolean) {
+        pendingRetry.set(false)
+        val previous = _state.value
+        if (previous == State.Taking || previous == State.Arrived) return
         scope.launch {
-            if (!one.tryLock()) return@launch
+            // Taking also guards the move, so publishing the result lets a retry start immediately.
+            if (!_state.compareAndSet(previous, State.Taking)) return@launch
+            var result: State = State.Failed(Failure.UNREADABLE)
             try {
-                // It waits for the next process, which someone has asked for already.
-                if (_state.value == State.Arrived) return@launch
-                _state.value = State.Taking
-                _state.value = when {
+                result = when {
                     !app.changes.seal(app.kernelStores::settled) -> State.Failed(Failure.CHANGING)
                     working() || !replace && !empty() -> State.Idle
                     else -> attempt()
@@ -155,10 +169,9 @@ internal class Mover(private val app: MokeApplication, scope: CoroutineScope) {
                 // From then on there is only the next process.
                 if (delivery.waiting) _state.value = State.Arrived
                 else {
-                    if (_state.value == State.Taking) _state.value = State.Failed(Failure.UNREADABLE)
                     app.changes.reopen()
+                    _state.value = result
                 }
-                one.unlock()
             }
         }
     }
@@ -206,15 +219,18 @@ internal class Mover(private val app: MokeApplication, scope: CoroutineScope) {
     }
 
     private suspend fun attempt(): State {
-        if (other() != Other.READY) return State.Failed(Failure.UNREACHABLE)
         val sender = BuildConfig.OTHER_PACKAGE
+        var opening = true
         try {
+            if (other() != Other.READY) return State.Failed(Failure.UNREACHABLE)
             repeat(ATTEMPTS) {
                 val began = SystemClock.elapsedRealtime()
+                opening = true
                 val client = app.contentResolver.acquireUnstableContentProviderClient(Exchange.authority(sender))
                     ?: return State.Failed(Failure.UNREACHABLE)
                 val arrived = client.use {
-                    val pipe = it.openFile(Exchange.everything(sender), "r") ?: return State.Failed(Failure.UNREADABLE)
+                    val pipe = it.openFile(Exchange.everything(sender), "r") ?: return State.Failed(Failure.UNREACHABLE)
+                    opening = false
                     Arriving(pipe).use(delivery::receive)
                 }
                 // The other app goes through everything once more, which takes no longer than it took to get here.
@@ -231,11 +247,8 @@ internal class Mover(private val app: MokeApplication, scope: CoroutineScope) {
                 if (SystemClock.elapsedRealtime() >= until) return State.Failed(Failure.CHANGING)
             }
             return State.Failed(Failure.CHANGING)
-        } catch (_: NewerParcel) {
-            return State.Failed(Failure.NEWER)
         } catch (e: Exception) {
-            // The cause may quote what was read, so only its kind goes on.
-            return State.Failed(if (e.outOfSpace()) Failure.NO_SPACE else Failure.UNREADABLE)
+            return State.Failed(moveFailure(e, opening))
         } finally {
             if (!delivery.waiting) runCatching { delivery.discard() }
         }
@@ -248,6 +261,18 @@ internal class Mover(private val app: MokeApplication, scope: CoroutineScope) {
         /** For an answer that was given in time. */
         const val GRACE_MS = 10_000L
     }
+}
+
+/** The cause may quote what was read, so only its kind goes on. */
+internal fun moveFailure(error: Exception, opening: Boolean): Mover.Failure = when {
+    error is NewerParcel -> Mover.Failure.NEWER
+    error.outOfSpace() -> Mover.Failure.NO_SPACE
+    opening && generateSequence<Throwable>(error) { it.cause }.take(8).any {
+        // A provider can also report a denied open as a missing file.
+        it is SecurityException || it is AccessDeniedException || it is RemoteException || it is FileNotFoundException ||
+            it is ErrnoException && (it.errno == OsConstants.EACCES || it.errno == OsConstants.EPERM)
+    } -> Mover.Failure.UNREACHABLE
+    else -> Mover.Failure.UNREADABLE
 }
 
 /** Fails if nothing comes for a while, as a reader would wait for ever. */

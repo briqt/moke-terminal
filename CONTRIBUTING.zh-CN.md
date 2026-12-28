@@ -105,6 +105,8 @@ Debug APK 位于 `app/build/outputs/apk/debug/`。主字体与符号兜底资源
 
 ## Release 构建
 
+默认构建新版应用（`com.mokelabs.terminal`）。测试迁移时可加 `-Pmoke.edition=legacy` 构建旧版应用。两种构建共用输出目录，请依次运行，并在切换前复制需要保留的 APK。
+
 ```bash
 ./gradlew assembleRelease
 bash scripts/verify-bundled-fonts.sh apk app/build/outputs/apk/release/app-release.apk
@@ -120,6 +122,7 @@ APK 字体校验按内容核对随包资源，拒绝缺失、额外或内容不�
 
 ```bash
 ./gradlew testDebugUnitTest lintDebug
+./gradlew -Pmoke.edition=legacy lintDebug
 (cd core && cargo test --workspace --locked)
 (cd core && cargo clippy --workspace --all-targets --locked -- -D warnings)
 python3 -I scripts/verify-core-layering.py
@@ -131,7 +134,7 @@ python3 -I scripts/test-release-metadata.py
 
 不带模块前缀的 Gradle 任务覆盖全部模块。Rust 测试链接 `scripts/build-rust-core.sh` 构建的宿主库，请先运行该脚本。Clippy 需在 `core/` 中执行 `rustup component add clippy` 安装。Go race 测试需要主机 C 编译器。
 
-CI 并行构建 Rust 核心和 Go 网络桥接，同时执行 Rust 测试、Clippy 与模块依赖方向检查。网络桥接任务包含 Go race 测试。两项构建完成后，CI 组装 Debug APK，执行 JVM 测试与 Android Lint，再校验 APK 的随包字体、16 KB 对齐、核心库和声明文件。
+CI 并行构建 Rust 核心和 Go 网络桥接，同时执行 Rust 测试、Clippy 与模块依赖方向检查。网络桥接任务包含 Go race 测试。两项构建完成后，CI 组装 Debug APK，执行 JVM 测试与 Android Lint，再校验 APK 的随包字体、16 KB 对齐、核心库和声明文件。旧版应用另跑一次 Android Lint。
 
 拉取请求只读取构建缓存，只有推送到 `main` 时才写入缓存。推送到 `main` 和发版时还会独立重建核心，逐字节比对 Android 核心库、Kotlin 绑定和声明文件。
 
@@ -141,7 +144,7 @@ Android 仪器测试工作流每周在模拟器上运行一次，也可手动启
 
 联网执行 `python3 scripts/audit-vt.py` 可核对原生依赖的上游通告，覆盖 Zig 包和内嵌 C/C++。安全巡检也会执行该命令。遇到新增或修订的通告，请按锁定版本和目标架构评估后再更新 `scripts/vt-advisories.json`。公开通告源可能不完整。
 
-发布工作流会重新执行 Rust 测试，签名 APK，检查包内原生库与字体，并发布构建来源证明。
+发布工作流重新执行 Rust 测试，检查包名、正式签名、原生库和字体，并下载校验迁移所需的 v0.3.0 安装包。每版只发布一个 `moke-terminal-<tag>.apk`，附构建来源证明。
 
 ## 代码约定
 

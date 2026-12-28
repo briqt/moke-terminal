@@ -23,7 +23,7 @@ import com.briqt.moke.data.summary
 import com.briqt.moke.net.NetworkRecovery
 import com.briqt.moke.net.RecoveryKind
 import com.briqt.moke.terminal.TermSession
-import com.briqt.moke.terminal.TmuxSession
+import com.briqt.moke.terminal.TmuxSessionRef
 import com.briqt.moke.terminal.selectionFor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -63,16 +63,16 @@ internal class AppPages(
 
     /** The sessions that go on at the host of [source]. [over]: opened from the list of sessions, which it leads back to. */
     fun openRemote(source: TermSession, over: Boolean = false) {
-        // The choice that comes up by itself is about the same.
-        if (vm.tmuxSheet.value?.source == source.scopeKey || vm.sessions.get(source.id) !== source || source.connectFailed.value) return
+        if (vm.sessions.get(source.id) !== source || source.connectFailed.value) return
         sheet = AppSheet.Remote(source, over)
     }
 
     /** Opens [session], which the connection of [id] knows, and shows it. Returns whether that worked. */
-    suspend fun openRemote(id: String, session: TmuxSession, page: Screen): Boolean {
+    suspend fun openRemote(id: String, session: TmuxSessionRef, page: Screen): Boolean {
         val source = vm.sessions.get(id) ?: return false
         // The last look counts, not the one that is on show.
         val state = source.tmuxState.value
+        if (state.snapshot?.observation?.server != session.server) return false
         val choice = state.sessions.firstOrNull { it.id == session.id && it.created == session.created }?.let(state::selectionFor)
             ?: return false
         return requestSession("session:$id", page) { vm.openTmuxSession(source, choice) }
@@ -103,14 +103,9 @@ internal class AppPages(
             nav.clear()
             if (nav.screen !== source || nav.visit !== visit) return false
             val id = open()?.takeIf { it.isNotBlank() } ?: return false
-            // A completed connection may remain in the background; neither navigation nor its
-            // automatic tmux sheet may replay when the user later visits that connection.
-            val stay = { vm.tmuxSessionOpened(id, null) }
-            if (!currentCoroutineContext().isActive || nav.screen !== source || nav.visit !== visit) stay()
-            else nav.ask(kept = stay) {
-                val target = Screen.Terminal(id)
-                vm.tmuxSessionOpened(id, target.visit.takeIf { lifecycle.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) })
-                show(target)
+            if (currentCoroutineContext().isActive && nav.screen === source && nav.visit === visit &&
+                lifecycle.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                nav.ask { if (nav.visit === visit && vm.sessions.get(id) != null) show(Screen.Terminal(id)) }
             }
             currentCoroutineContext().ensureActive()
             true

@@ -322,10 +322,10 @@ jobs:
             run = window[starts[0].end():]
             require(not re.search(r"FATAL EXCEPTION|Fatal signal|am_crash\s*:|am_anr\s*:|"
                                   r"TestRunner:.*(?:AssertionError|failed:|run finished:|begin exception)", run))
-            active = re.split(r"ActivityManager: (?:Force stopping|Killing \d+:)\s*com\.briqt\.moke\.debug\b|"
-                              r"am_(?:kill|proc_died)\s*:.*com\.briqt\.moke\.debug\b", run, maxsplit=1)[0]
+            active = re.split(r"ActivityManager: (?:Force stopping|Killing \d+:)\s*com\.mokelabs\.terminal\.debug\b|"
+                              r"am_(?:kill|proc_died)\s*:.*com\.mokelabs\.terminal\.debug\b", run, maxsplit=1)[0]
             # Uninstalling after transport loss can itself report a crashed process.
-            require(not re.search(r"Process crashed|Process com\.briqt\.moke\.debug\b.*has died", active))
+            require(not re.search(r"Process crashed|Process com\.mokelabs\.terminal\.debug\b.*has died", active))
             disconnect = re.search(r"adbd\s*: host-\d+: connection terminated: (?:read|write) failed", active)
             require(disconnect and "TestRunner:" not in active[disconnect.end():])
             events = active[:disconnect.start()]

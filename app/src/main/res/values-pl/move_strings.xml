@@ -48,6 +48,8 @@
     <string name="move_done_uninstall_hint">Gdy wszystko się zgadza, możesz odinstalować starą aplikację. W oknie systemowym widnieje ta sama nazwa co tej aplikacji; odinstalowanie stąd jej nie dotyczy.</string>
     <string name="move_partial_title">Części danych nie przeniesiono</string>
     <string name="move_partial_body">Nie udało się odczytać ze starej aplikacji: %1$s. Dane w starej aplikacji nie zostały zmienione.</string>
+    <string name="move_some_fonts">Niektóre czcionki</string>
+    <string name="move_missing_fonts">Nie przeniesiono następujących zaimportowanych czcionek: %1$s.</string>
     <string name="move_partial_logins">Zaloguj się ponownie w nowej aplikacji: %1$s.</string>
     <string name="move_cat_tailscale_login">Logowanie wbudowanego Tailscale</string>
     <string name="move_failed_title">Danych nie przeniesiono</string>
@@ -61,7 +63,7 @@
     <string name="move_end_sessions_title">Najpierw zakończ sesje</string>
     <string name="move_end_sessions_body">Import uruchamia ponownie nową aplikację. Najpierw zakończ jej sesje i transfery.</string>
     <string name="move_wake_failed_title">Nie można połączyć ze starą aplikacją</string>
-    <string name="move_wake_failed_body">System zablokował odczyt ze starej aplikacji. Najpierw otwórz starą aplikację, potem wróć tutaj i stuknij Ponów.</string>
+    <string name="move_wake_failed_body">System zablokował odczyt ze starej aplikacji. Najpierw otwórz starą aplikację, potem wróć tutaj.</string>
     <string name="move_stuck_title">Przenoszenie nie zostało ukończone</string>
     <string name="move_stuck_body">Nie udało się zapisać w pamięci. Zwolnij miejsce i spróbuj ponownie. Do czasu ukończenia nie można korzystać z nowej aplikacji.</string>
 

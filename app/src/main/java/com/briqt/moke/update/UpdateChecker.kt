@@ -9,12 +9,22 @@ import com.briqt.moke.localized
 import com.briqt.moke.net.requestFailure
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
+import org.w3c.dom.Element
+import org.xml.sax.InputSource
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+import javax.xml.parsers.DocumentBuilderFactory
+import kotlin.coroutines.resumeWithException
 
 /** 检查更新的结果状态。 */
 sealed interface UpdateStatus {
@@ -45,62 +55,113 @@ object UpdateChecker {
 
     private const val TAG_API = "https://api.github.com/repos/briqt/moke-terminal/releases/tags"
 
-    suspend fun check(
+    private val http by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
+            .build()
+    }
+
+    internal suspend fun check(
         current: String,
         context: Context,
         includePrerelease: Boolean = false,
+        client: OkHttpClient = http,
     ): UpdateStatus = withContext(Dispatchers.IO) {
-        // 硬超时兜底：任何慢网络/卡住都在 12s 内收敛，spinner 不会永转。
+        var limited: UpdateStatus.Failed? = null
         withTimeoutOrNull(12_000) {
-            var conn: HttpURLConnection? = null
             try {
-                conn = open(if (includePrerelease) LIST_API else LATEST_API)
-                val code = conn.responseCode
-                // 404 = 仓库私有或尚无 Release（公开 REST API 不可见）——给出可读提示而非裸 HTTP 码。
-                if (code == 404) return@withTimeoutOrNull UpdateStatus.Failed(context.localized(R.string.update_none))
-                if (code !in 200..299) return@withTimeoutOrNull UpdateStatus.Failed(context.localized(R.string.sync_err_server, code))
-                val body = conn.inputStream.bufferedReader().use { it.readText() }
-                val entries = if (includePrerelease) parseList(body) else listOf(parseOne(JSONObject(body)))
+                val (code, body) = client.get(if (includePrerelease) LIST_API else LATEST_API) {
+                    it.code to if (it.isSuccessful) it.body.string() else ""
+                }
+                val entries = when (code) {
+                    in 200..299 -> if (includePrerelease) parseList(body) else listOf(parseOne(JSONObject(body)))
+                    403, 429 -> {
+                        limited = UpdateStatus.Failed(context.localized(R.string.sync_err_server, code))
+                        client.webReleases(includePrerelease)
+                    }
+                    404 -> return@withTimeoutOrNull UpdateStatus.Failed(context.localized(R.string.update_none))
+                    else -> return@withTimeoutOrNull UpdateStatus.Failed(context.localized(R.string.sync_err_server, code))
+                }
                 val picked = pickLatest(entries, includePrerelease)
-                    ?: return@withTimeoutOrNull UpdateStatus.Failed(context.localized(R.string.update_parse_failed))
+                    ?: return@withTimeoutOrNull limited ?: UpdateStatus.Failed(context.localized(R.string.update_parse_failed))
                 val latest = picked.tag.removePrefix("v").removePrefix("V")
                 if (isNewer(latest, current)) UpdateStatus.Available(picked.tag, picked.url)
                 else UpdateStatus.UpToDate(current)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (e: Throwable) {
-                // 捕获 Throwable（含 Error），否则未捕获异常会让上层 spinner 永转。
-                UpdateStatus.Failed(context.localized(e.requestFailure() ?: R.string.update_parse_failed))
-            } finally {
-                runCatching { conn?.disconnect() }
+                limited ?: UpdateStatus.Failed(context.localized(e.requestFailure() ?: R.string.update_parse_failed))
             }
-        } ?: UpdateStatus.Failed(context.localized(R.string.update_timeout))
+        } ?: limited ?: UpdateStatus.Failed(context.localized(R.string.update_timeout))
     }
 
     /** Notes and files of the release [tag]; null when they cannot be read. */
     suspend fun details(tag: String): ReleaseDetails? = withContext(Dispatchers.IO) {
         withTimeoutOrNull(12_000) {
-            var conn: HttpURLConnection? = null
             try {
-                conn = open("$TAG_API/$tag")
-                if (conn.responseCode !in 200..299) null
-                else parseReleaseDetails(conn.inputStream.bufferedReader().use { it.readText() }, tag)
+                http.get("$TAG_API/$tag") { if (it.isSuccessful) parseReleaseDetails(it.body.string(), tag) else null }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Throwable) {
                 null
-            } finally {
-                runCatching { conn?.disconnect() }
             }
         }
     }
 
-    private fun open(url: String): HttpURLConnection = (URL(url).openConnection() as HttpURLConnection).apply {
-        setRequestProperty("Accept", "application/vnd.github+json")
-        setRequestProperty("User-Agent", "moke-terminal")
-        connectTimeout = 8_000
-        readTimeout = 8_000
-        instanceFollowRedirects = true
+    // Cancel the call even if it is still waiting for headers or reading the body.
+    private suspend fun <T> OkHttpClient.get(url: String, api: Boolean = true, read: (Response) -> T): T =
+        suspendCancellableCoroutine { waiting ->
+            val request = Request.Builder().url(url).header("User-Agent", "moke-terminal")
+            if (api) request.header("Accept", "application/vnd.github+json")
+            val call = newCall(request.build())
+            waiting.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) = waiting.resumeWithException(e)
+                override fun onResponse(call: Call, response: Response) {
+                    waiting.resumeWith(runCatching { response.use(read) })
+                }
+            })
+        }
+
+    private suspend fun OkHttpClient.webReleases(previews: Boolean): List<ReleaseEntry> {
+        if (previews) return get("$REPO_URL/releases.atom", api = false) {
+            if (it.isSuccessful) parseFeed(it.body.string()) else emptyList()
+        }
+        // The redirect itself identifies the latest stable release.
+        return newBuilder().followRedirects(false).build().get("$REPO_URL/releases/latest", api = false) {
+            if (it.isRedirect) listOfNotNull(webRelease(it.header("Location"))) else emptyList()
+        }
+    }
+
+    private val releaseTag = Regex("""v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?""")
+
+    private fun webRelease(url: String?): ReleaseEntry? {
+        val prefix = "$REPO_URL/releases/tag/"
+        if (url == null || !url.startsWith(prefix)) return null
+        val tag = url.removePrefix(prefix)
+        if (!releaseTag.matches(tag)) return null
+        return ReleaseEntry(tag, url, prerelease = '-' in tag, draft = false)
+    }
+
+    private const val ATOM = "http://www.w3.org/2005/Atom"
+
+    private fun parseFeed(xml: String): List<ReleaseEntry> {
+        require("<!DOCTYPE" !in xml)
+        val parser = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }.newDocumentBuilder()
+        val feed = parser.parse(InputSource(xml.reader())).documentElement
+        if (feed.namespaceURI != ATOM || feed.localName != "feed") return emptyList()
+
+        fun Element.children(name: String) = (0 until childNodes.length).mapNotNull { childNodes.item(it) as? Element }
+            .filter { it.namespaceURI == ATOM && it.localName == name }
+
+        return feed.children("entry").mapNotNull { entry ->
+            val link = entry.children("link").firstOrNull { it.getAttribute("rel") == "alternate" }
+            val release = webRelease(link?.getAttribute("href")) ?: return@mapNotNull null
+            // Bare tags also have release links, but their title is just the tag.
+            val title = entry.children("title").firstOrNull()?.textContent?.trim().orEmpty()
+            release.takeIf { title.isNotEmpty() && title != it.tag }
+        }
     }
 
     private fun parseOne(o: JSONObject) = ReleaseEntry(

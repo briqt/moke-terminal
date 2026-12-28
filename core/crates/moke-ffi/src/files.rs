@@ -11,7 +11,7 @@ use moke_kernel::{
     files::{
         self, LocalRefusal,
         local::HostFiles,
-        page::{self as kernel_page, Page},
+        page::{self as kernel_page, Page, PageImage},
         registry::{Kind, Refusal},
         remote::{Dialer, SshHandshake},
     },
@@ -152,6 +152,15 @@ impl From<kernel_page::Snapshot> for PageSnapshot {
             server: s.server,
         }
     }
+}
+
+#[uniffi::remote(Enum)]
+pub enum PageImage {
+    Ready { mime: String, bytes: Vec<u8> },
+    Blocked,
+    Unsupported,
+    Limit,
+    Unavailable { spent: u32 },
 }
 
 #[derive(uniffi::Enum)]
@@ -410,6 +419,15 @@ impl FilePage {
         server: HostKeys,
     ) -> Result<Option<SftpAttrs>, FileError> {
         Ok(self.0.inspect(dir.into(), name, server).await?)
+    }
+    pub async fn image(
+        &self,
+        folder: String,
+        relative: String,
+        server: HostKeys,
+        remaining: u32,
+    ) -> Result<PageImage, FileError> {
+        Ok(self.0.image(folder, relative, server, remaining).await?)
     }
     pub async fn snapshot(&self, path: String) -> Result<PageSnapshot, FileError> {
         Ok(self.0.snapshot(path).await?.into())

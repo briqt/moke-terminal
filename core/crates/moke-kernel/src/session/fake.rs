@@ -3129,3 +3129,37 @@ async fn the_host_hears_of_a_program_once_its_state_stays() {
     })
     .await;
 }
+
+#[tokio::test(start_paused = true)]
+async fn only_the_plain_shell_releases_the_pending_login_once() {
+    bounded(async {
+        for rendered in [false, true] {
+            let port = port();
+            let fake = Fake::new();
+            let mut live = fake.live();
+            live.login = if rendered {
+                live.origin = Origin::Rendered;
+                Login::fixed("run".into(), false, Duration::from_millis(1500))
+            } else {
+                Login::new("run".into(), false)
+            }
+            .hold(true);
+            let session = open(&port, op(1), connector(async move { Ok(live) })).await;
+            until(&port, op(1), ready(op(1))).await;
+            fake.wait_writes(1).await;
+            fake.output(b"prompt");
+            tokio::time::advance(Duration::from_secs(5)).await;
+            assert_eq!(fake.writes().len(), 1);
+            session.choose_shell().await.unwrap();
+            let writes = fake.wait_writes(2).await;
+            assert_eq!(writes[1], Write::Data(b"run\r".to_vec(), Source::Login));
+            session.choose_shell().await.unwrap();
+            fake.output(b"more");
+            fake.end(None);
+            until(&port, op(1), terminal(op(1))).await;
+            assert_eq!(fake.writes().len(), 2);
+            finish(&port, op(1), &session).await;
+        }
+    })
+    .await;
+}

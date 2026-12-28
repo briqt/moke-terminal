@@ -24,3 +24,15 @@ moke_result() {
     if [ -n "${2-}" ]; then printf '__MOKE_TMUX_V1__|DETAIL|%s\n' "$2"; fi
     printf '__MOKE_TMUX_V1__|OP_END|0\n'
 }
+moke_squeeze() { printf '%s\n' "$1" | sed 's://*:/:g'; }
+moke_report_matches() {
+    [ "$moke_raw" = "$moke_pid|$moke_started|$moke_reported" ] || return 1
+    case "$moke_reported" in *//*) moke_reported=$(moke_squeeze "$moke_reported") || return 1;; esac
+    [ "$moke_reported" = "$moke_socket" ] && return 0
+    # Only the configured base can stand for the verified default, even
+    # for a frozen operation that has not yet checked the socket directory.
+    moke_alias=${TMUX_TMPDIR:-/tmp}
+    case "/$moke_alias/" in */./*|*/../*) return 1;; esac
+    (moke_select_socket && [ -n "$moke_dir" ] && [ "$moke_alias" -ef "$moke_base" ] &&
+        [ "$moke_reported" = "$(moke_squeeze "$moke_alias/tmux-$moke_uid/default")" ])
+}

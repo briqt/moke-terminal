@@ -16,6 +16,6 @@ object TmuxLaunchPolicy {
     fun requestsPicker(route: Route): Boolean =
         route is Route.Ok && route.host.persistence == SessionPersistence.TMUX
 
-    fun offersPlainShell(state: TmuxUiState): Boolean =
-        !state.targetChanged && state.presence is TmuxPresence.Shell
+    /** It only closes the picker, so it also helps where tmux is missing or cannot be read. */
+    fun offersPlainShell(state: TmuxUiState): Boolean = state.presence !is TmuxPresence.Attached
 }

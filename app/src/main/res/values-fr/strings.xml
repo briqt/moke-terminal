@@ -43,11 +43,11 @@
     <string name="tmux_current">Actuelle</string>
     <string name="tmux_opened">Ouverte</string>
     <string name="tmux_last_opened">Dernière ouverte</string>
-    <plurals name="tmux_more">
-        <item quantity="one">%1$d autre session distante</item>
-        <item quantity="many">%1$d autres sessions distantes</item>
-        <item quantity="other">%1$d autres sessions distantes</item>
-    </plurals>
+    <string name="remote_others">Autres sessions distantes</string>
+    <string name="remote_offline">Hors ligne</string>
+    <string name="remote_not_installed">Non installé</string>
+    <string name="remote_check_failed">Vérification impossible</string>
+    <string name="session_connecting">Connexion…</string>
     <string name="tmux_empty">Aucune session distante</string>
     <string name="tmux_name_hint">Nom de la session distante</string>
     <string name="tmux_refresh">Actualiser les sessions distantes</string>
@@ -55,7 +55,7 @@
     <string name="tmux_checking">Vérification de tmux…</string>
     <string name="tmux_not_installed">tmux n’est pas installé sur l’hôte distant.</string>
     <string name="tmux_outdated">La version de tmux sur l’hôte distant est trop ancienne. Mettez-la à jour vers la 2.6 ou une version ultérieure.</string>
-    <string name="tmux_control_unavailable">Impossible de vérifier tmux sur l’hôte distant. Actualisez pour réessayer.</string>
+    <string name="tmux_control_unavailable">Impossible de vérifier tmux</string>
     <string name="tmux_invalid_response">tmux sur l’hôte distant a renvoyé une réponse inattendue.</string>
     <string name="tmux_action_failed">Échec de l’action tmux.</string>
     <string name="tmux_target">Cible : %1$s</string>
@@ -719,6 +719,15 @@
     <string name="files_delete_symlink_confirm">Supprimer le lien « %1$s » ? Sa cible n’est pas supprimée. Cette action est irréversible.</string>
     <string name="files_delete_folder_title">Supprimer le dossier ?</string>
     <string name="files_delete_folder_confirm">Supprimer « %1$s » et tout son contenu ? Cette action est irréversible.</string>
+    <plurals name="viewer_local_missing">
+        <item quantity="one">%1$d fichier de la page non affiché</item>
+        <item quantity="other">%1$d fichiers de la page non affichés</item>
+        <item quantity="many">%1$d fichiers de la page non affichés</item>
+    </plurals>
+    <string name="viewer_local_path">Hors du dossier de la page</string>
+    <string name="viewer_local_unsupported">Seules les images sont affichées</string>
+    <string name="viewer_local_limit">Fichier trop volumineux</string>
+    <string name="viewer_local_unavailable">Lecture impossible</string>
     <string name="viewer_mode_preview">Aperçu</string>
     <string name="viewer_mode_source">Source</string>
     <string name="viewer_mode_edit">Modifier</string>

@@ -725,11 +725,11 @@ impl Start {
         };
         attempt.1 = true;
         self.cell.report(Event::Ready);
-        let suppressed = self.options.suppress_login || self.options.startup.is_some();
+        let suppressed = self.options.startup.is_some();
         Ok(Live {
             link: Arc::new(Mosh { client }),
             origin: Origin::Rendered,
-            login: Login::fixed(login, suppressed, LOGIN_DELAY),
+            login: Login::fixed(login, suppressed, LOGIN_DELAY).hold(self.options.suppress_login),
             tmux: Some(TmuxReady {
                 nonce,
                 capability,

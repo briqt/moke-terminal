@@ -8,7 +8,6 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
-import com.briqt.moke.data.SessionPersistence
 import com.briqt.moke.terminal.TermSession
 import com.briqt.moke.core.uniffi.SessionCloseAction
 import com.briqt.moke.core.uniffi.sessionCloseAction as coreSessionCloseAction
@@ -158,14 +157,6 @@ internal fun canRefreshTmuxObservation(state: TmuxUiState): Boolean =
 /** This requests observation, not proof that a tmux client exists. */
 internal fun observesCurrentTmux(useMosh: Boolean, persistenceTmux: Boolean, intent: TmuxIntent): Boolean =
     useMosh || persistenceTmux || intent != TmuxIntent.None
-
-/** Whether a session has to do with tmux: its host is set to use it, or it is seen to be in there right now. */
-internal fun usesTmux(persistence: SessionPersistence, state: TmuxUiState): Boolean =
-    persistence == SessionPersistence.TMUX || state.currentBinding != null
-
-/** Whether what goes on at the host of a terminal can be got at from it. */
-internal fun offersRemoteSessions(withTmux: Boolean, alive: Boolean, dataReady: Boolean, telnet: Boolean): Boolean =
-    withTmux && alive && dataReady && !telnet
 
 /** Captured when a close request is made; live refreshes must not retarget its destructive action. */
 internal data class SessionCloseTarget(

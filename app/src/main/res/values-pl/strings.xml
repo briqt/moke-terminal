@@ -45,12 +45,11 @@
     <string name="tmux_current">Bieżąca</string>
     <string name="tmux_opened">Otwarta</string>
     <string name="tmux_last_opened">Ostatnio otwarta</string>
-    <plurals name="tmux_more">
-        <item quantity="one">Jeszcze %1$d zdalna sesja</item>
-        <item quantity="few">Jeszcze %1$d zdalne sesje</item>
-        <item quantity="many">Jeszcze %1$d zdalnych sesji</item>
-        <item quantity="other">Jeszcze %1$d zdalnej sesji</item>
-    </plurals>
+    <string name="remote_others">Inne sesje zdalne</string>
+    <string name="remote_offline">Brak połączenia</string>
+    <string name="remote_not_installed">Nie zainstalowano</string>
+    <string name="remote_check_failed">Błąd sprawdzania</string>
+    <string name="session_connecting">Łączenie…</string>
     <string name="tmux_empty">Brak zdalnych sesji</string>
     <string name="tmux_name_hint">Nazwa zdalnej sesji</string>
     <string name="tmux_refresh">Odśwież zdalne sesje</string>
@@ -58,7 +57,7 @@
     <string name="tmux_checking">Sprawdzanie tmux…</string>
     <string name="tmux_not_installed">Na zdalnym hoście nie zainstalowano tmux.</string>
     <string name="tmux_outdated">Wersja tmux na zdalnym hoście jest za stara. Zaktualizuj ją do 2.6 lub nowszej.</string>
-    <string name="tmux_control_unavailable">Nie udało się sprawdzić tmux na zdalnym hoście. Odśwież i spróbuj ponownie.</string>
+    <string name="tmux_control_unavailable">Nie można sprawdzić tmux</string>
     <string name="tmux_invalid_response">tmux na zdalnym hoście zwrócił nieoczekiwaną odpowiedź.</string>
     <string name="tmux_action_failed">Operacja tmux nie powiodła się.</string>
     <string name="tmux_target">Cel: %1$s</string>
@@ -732,6 +731,16 @@
     <string name="files_delete_symlink_confirm">Usunąć dowiązanie „%1$s”? Element docelowy nie zostanie usunięty. Tej operacji nie można cofnąć.</string>
     <string name="files_delete_folder_title">Usunąć katalog?</string>
     <string name="files_delete_folder_confirm">Usunąć „%1$s” i całą jego zawartość? Tej operacji nie można cofnąć.</string>
+    <plurals name="viewer_local_missing">
+        <item quantity="one">Nie wyświetlono %1$d pliku na stronie</item>
+        <item quantity="other">Nie wyświetlono %1$d plików na stronie</item>
+        <item quantity="few">Nie wyświetlono %1$d plików na stronie</item>
+        <item quantity="many">Nie wyświetlono %1$d plików na stronie</item>
+    </plurals>
+    <string name="viewer_local_path">Poza folderem strony</string>
+    <string name="viewer_local_unsupported">Wyświetlane są tylko obrazy</string>
+    <string name="viewer_local_limit">Plik jest za duży</string>
+    <string name="viewer_local_unavailable">Nie można odczytać</string>
     <string name="viewer_mode_preview">Podgląd</string>
     <string name="viewer_mode_source">Źródło</string>
     <string name="viewer_mode_edit">Edycja</string>

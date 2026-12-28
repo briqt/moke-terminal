@@ -79,11 +79,11 @@ internal fun FilesPage(
             vm.setDownloadTree(uri.toString())
         }
     }
-    val canSend = ts != null && key(ts.id) {
+    val canSend = ts != null && key(ts) {
         val alive by ts.alive.collectAsState()
         val dataReady by ts.dataReady.collectAsState()
         val tmuxState by ts.tmuxShown.collectAsState()
-        alive && dataReady && !tmuxState.targetChanged
+        alive && dataReady && !tmuxState.targetChanged && ts.destination.collectAsState().value != com.briqt.moke.core.uniffi.Destination.Undecided
     }
     FilesScreen(
         state = state,
@@ -122,7 +122,7 @@ internal fun FilesPage(
         onPickDownloadDir = { treePicker.launch(null) },
         onSendToTerminal = if (canSend && ts != null) {
             { path: String -> scope.launch {
-                if (files.listsFor(ts)) nav.ask { vm.sendToTerminal(ts.id, path); onSentToTerminal() }
+                if (files.listsFor(ts)) nav.ask { if (vm.sendToTerminal(ts, path)) onSentToTerminal() }
                 else Toast.makeText(context, R.string.session_other_server, Toast.LENGTH_LONG).show()
             } }
         } else null,
@@ -208,6 +208,7 @@ internal fun DocumentPage(app: AppPages, page: Screen.FileViewer) {
                 if (!retried && nav.screen === page) Toast.makeText(context, R.string.terminal_preview_unavailable, Toast.LENGTH_SHORT).show()
             }
         },
+        readImage = files.readImage,
         onRefresh = { files.refreshDocument() },
         onContinuePreview = { files.continuePreview() },
         onCancelLargePreview = { files.cancelLargePreview() },

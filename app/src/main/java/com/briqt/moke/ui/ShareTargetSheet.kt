@@ -187,8 +187,9 @@ internal fun ShareTargetSheet(
     val uploads = manager.attachmentUploads
     val targets = sessions.mapNotNull { ts ->
         key(ts) {
+            val choosing = ts.destination.collectAsState().value == com.briqt.moke.core.uniffi.Destination.Undecided
             val reason = observeAttachmentBlocker(ts, uploads)
-            if (reason == R.string.attach_session_gone) null else ShareTarget(ts, reason)
+            if (choosing || reason == R.string.attach_session_gone) null else ShareTarget(ts, reason)
         }
     }.sortedBy { it.reason != null }
     val available = targets.filter { it.reason == null }.map { it.session }

@@ -6,8 +6,11 @@ import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.briqt.moke.core.uniffi.Block
+import com.briqt.moke.data.UserFont
+import com.briqt.moke.data.importedFonts
 import com.briqt.moke.data.kernel.documentKeys
 import com.briqt.moke.data.replaceDurably
+import com.briqt.moke.data.setImportedFonts
 import com.briqt.moke.data.settingsOfThisInstallation
 import com.briqt.moke.terminal.isSafeFontId
 import java.io.File
@@ -39,6 +42,8 @@ internal data class Moved(
     val seen: Boolean = false,
     /** So was the other app. */
     val told: Boolean = false,
+    /** Imported fonts listed in the settings but absent from an incomplete set of files. */
+    val missingFonts: List<String> = emptyList(),
 )
 
 /**
@@ -92,6 +97,7 @@ internal class Delivery(
         fun staged(place: String) = beside(place).also { files.put(place) }
         /** Parts that arrived in a state that cannot be read. */
         val damaged = mutableSetOf<Part>()
+        var imported = emptyList<UserFont>()
         val label = unpack(parcel) { name, content ->
             val part = Part.entries.firstOrNull { it.name == name }
             when {
@@ -106,7 +112,10 @@ internal class Delivery(
                     val file = beside(name)
                     write(file, content)
                     try {
-                        preferences(file) { it.settingsOfThisInstallation() }
+                        preferences(file) {
+                            it.settingsOfThisInstallation()
+                            imported = it.importedFonts()
+                        }
                         files.put(name)
                     } catch (_: CorruptionException) {
                         damaged += Part.SETTINGS
@@ -121,10 +130,21 @@ internal class Delivery(
                     throw IOException("Unexpected entry")
             }
         }
-        incoming.walkBottomUp().filter { it.isDirectory }.forEach(::sync)
         val unreadable = label.unreadable + damaged
-        // Fonts stay behind as a whole if one of them did, so none of them is counted.
-        if (Part.FONTS in unreadable) list.remove(Part.FONTS.name)
+        // The sender marks the whole category. Only imported fonts have a list of names in the settings.
+        if (Part.FONTS in unreadable) {
+            val received = files.strings().toSet()
+            // One that is already here stays, so it is not missing.
+            val missing = imported.filterNot { font ->
+                "files/fonts/${font.id}.ttf".let { it in received || File(data, it).isFile }
+            }
+            if (missing.isNotEmpty()) {
+                list.put("missingFonts", JSONArray(missing.map { it.name }))
+                // Without its file, an entry could neither be used nor deleted.
+                preferences(beside(Part.SETTINGS.places.single())) { it.setImportedFonts(imported - missing.toSet()) }
+            }
+        }
+        incoming.walkBottomUp().filter { it.isDirectory }.forEach(::sync)
         list.put("unreadable", JSONArray(unreadable.map { it.name })).put("allowed", JSONArray(label.allowed))
             .put("id", label.id).put("logins", JSONArray(label.logins)).put("parts", JSONArray(label.parts.map { it.name }))
         return Arrived(label.sum, label.id, list)
@@ -148,12 +168,14 @@ internal class Delivery(
             return
         }
         val list = JSONObject(ready.readText())
-        // Of a part that did not arrive as a whole, nothing is touched, so that old and new do not mix. Identities go with
-        // the networks they are of: without them ours stay, and otherwise each network that has none logs in anew.
+        // Each font stands on its own. Install the files received, but do not delete unlisted files
+        // when the sender could not read the entire folder.
         val kept = list.getJSONArray("unreadable").strings().mapTo(mutableSetOf(), Part::valueOf)
-            .also { if (Part.NETWORKS in it) it += Part.TAILNETS else it -= Part.TAILNETS }
-            // The other app says nothing about a part it does not know of.
-            .also { it += Part.entries - partsNamed(list.getJSONArray("parts").strings()) }
+        val partialFonts = list.optInt(Part.FONTS.name) > 0 && kept.remove(Part.FONTS)
+        // Identities go with their networks. Without an identity the network needs a new login.
+        if (Part.NETWORKS in kept) kept += Part.TAILNETS else kept -= Part.TAILNETS
+        // The other app says nothing about a part it does not know of.
+        kept += Part.entries - partsNamed(list.getJSONArray("parts").strings())
         val files = list.getJSONArray("files").strings().filter { partOf(it) !in kept }
         // First what needs space, while the rest is untouched.
         if (Part.TRUST !in kept) {
@@ -163,6 +185,7 @@ internal class Delivery(
         if (Part.LANGUAGE !in kept && !language(list.optString(Part.LANGUAGE.name))) throw IOException("Language not saved")
         val coming = files.toSet()
         for (part in Part.entries - kept - Part.TRUST - Part.LANGUAGE) for (place in part.places) {
+            if (part == Part.FONTS && partialFonts) continue
             val root = File(data, place)
             for (file in root.walkBottomUp().onFail { _, e -> throw e }) {
                 // An empty folder of a network would still count as an identity.
@@ -222,6 +245,7 @@ internal class Delivery(
         getJSONArray("allowed").strings().toSet(),
         getString("id"), getJSONArray("logins").strings().toSet(),
         optBoolean("seen"), optBoolean("told"),
+        optJSONArray("missingFonts")?.strings().orEmpty(),
     )
 
     private companion object {

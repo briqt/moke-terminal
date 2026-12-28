@@ -39,7 +39,11 @@
 
 ## 安装
 
-需要 **Android 11 及以上**、**arm64-v8a** 设备。从 [Releases](https://github.com/briqt/moke-terminal/releases) 下载 APK，按系统提示允许安装。发布包使用固定签名，可覆盖升级。应用内默认检查正式版，可在「设置 → 关于」中开启包含预览版。本页按当前源码编写，部分功能可能只在预览版中提供。
+需要 **Android 11 及以上**、**arm64-v8a** 设备。从 [Releases](https://github.com/briqt/moke-terminal/releases) 下载 APK，按系统提示安装。自 0.3.1 起，包名为 `com.mokelabs.terminal`。
+
+**旧版用户**请保留旧版应用，安装并打开新版应用，点按「开始迁移」或「更新旧版并迁移」。迁移后旧版应用停用。请先在新版应用中确认数据无误，再点按「卸载旧版应用」。
+
+应用内默认检查正式版，可在「设置 → 关于」中开启包含预览版。本页按当前源码编写，部分功能可能只在预览版中提供。
 
 发布的 APK 附有构建来源证明，可用 GitHub CLI 核对：
 

@@ -138,6 +138,15 @@ pub struct Session {
     pub(crate) forwards: Arc<crate::forward::Registry>,
 }
 impl Session {
+    pub async fn choose_shell(&self) -> Result<(), Closed> {
+        self.turn(|d| {
+            if d.stage == Stage::Ready {
+                d.shell_chosen = true;
+            }
+        })
+        .await
+    }
+
     pub async fn cancel_approval(&self) -> Result<(), Closed> {
         self.turn(|d| d.approval_cancelled = true).await
     }
@@ -806,8 +815,8 @@ async fn serve(
         if authorized == Some(false) {
             live.login = Login::default();
         }
-        if authorized == Some(true)
-            && let Some(bytes) = live.login.due(d.now())
+        let login_allowed = authorized == Some(true) && (!live.login.held || d.shell_chosen);
+        if login_allowed && let Some(bytes) = live.login.due(d.now())
         {
             d.generated(bytes, Source::Login);
         }
@@ -892,7 +901,7 @@ async fn serve(
         let wait = live
             .login
             .deadline
-            .filter(|_| authorized == Some(true))
+            .filter(|_| login_allowed)
             .into_iter()
             .chain(defer.then_some(next_resize))
             .chain(d.prediction_due())

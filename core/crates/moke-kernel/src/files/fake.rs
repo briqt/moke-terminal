@@ -470,6 +470,7 @@ impl Remote for FakeRemote {
             }
         }
         self.fs.state.lock().unwrap().opened += 1;
+        self.step("open_reply").await?;
         Ok(FakeFile {
             fs: self.fs.clone(),
             dead: self.dead.clone(),

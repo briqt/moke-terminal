@@ -296,6 +296,9 @@ impl TerminalHandle {
             percent: s.percent,
         })
     }
+    pub async fn choose_shell(&self) -> Result<(), KernelError> {
+        Ok(self.0.choose_shell().await?)
+    }
     pub async fn cancel_approval(&self) -> Result<(), KernelError> {
         Ok(self.0.cancel_approval().await?)
     }

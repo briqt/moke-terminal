@@ -43,11 +43,11 @@
     <string name="tmux_current">Atual</string>
     <string name="tmux_opened">Aberta</string>
     <string name="tmux_last_opened">Última aberta</string>
-    <plurals name="tmux_more">
-        <item quantity="one">Mais %1$d sessão remota</item>
-        <item quantity="many">Mais %1$d sessões remotas</item>
-        <item quantity="other">Mais %1$d sessões remotas</item>
-    </plurals>
+    <string name="remote_others">Outras sessões remotas</string>
+    <string name="remote_offline">Sem conexão</string>
+    <string name="remote_not_installed">Não instalado</string>
+    <string name="remote_check_failed">Falha ao verificar</string>
+    <string name="session_connecting">Conectando…</string>
     <string name="tmux_empty">Nenhuma sessão remota</string>
     <string name="tmux_name_hint">Nome da sessão remota</string>
     <string name="tmux_refresh">Atualizar sessões remotas</string>
@@ -55,7 +55,7 @@
     <string name="tmux_checking">Verificando tmux…</string>
     <string name="tmux_not_installed">O tmux não está instalado no host remoto.</string>
     <string name="tmux_outdated">A versão do tmux no host remoto é muito antiga. Atualize para a 2.6 ou posterior.</string>
-    <string name="tmux_control_unavailable">Não foi possível verificar o tmux no host remoto. Atualize para tentar novamente.</string>
+    <string name="tmux_control_unavailable">Não foi possível verificar o tmux</string>
     <string name="tmux_invalid_response">O tmux no host remoto retornou uma resposta inesperada.</string>
     <string name="tmux_action_failed">Falha na ação do tmux.</string>
     <string name="tmux_target">Destino: %1$s</string>
@@ -719,6 +719,15 @@
     <string name="files_delete_symlink_confirm">Excluir o link “%1$s”? O destino dele não é excluído. Esta ação não pode ser desfeita.</string>
     <string name="files_delete_folder_title">Excluir pasta?</string>
     <string name="files_delete_folder_confirm">Excluir “%1$s” e todo o seu conteúdo? Esta ação não pode ser desfeita.</string>
+    <plurals name="viewer_local_missing">
+        <item quantity="one">%1$d arquivo da página não exibido</item>
+        <item quantity="other">%1$d arquivos da página não exibidos</item>
+        <item quantity="many">%1$d arquivos da página não exibidos</item>
+    </plurals>
+    <string name="viewer_local_path">Fora da pasta da página</string>
+    <string name="viewer_local_unsupported">Apenas imagens são exibidas</string>
+    <string name="viewer_local_limit">Arquivo muito grande</string>
+    <string name="viewer_local_unavailable">Não foi possível ler</string>
     <string name="viewer_mode_preview">Prévia</string>
     <string name="viewer_mode_source">Código</string>
     <string name="viewer_mode_edit">Editar</string>

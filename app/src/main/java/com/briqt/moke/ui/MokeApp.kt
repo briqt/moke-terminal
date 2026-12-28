@@ -157,8 +157,7 @@ fun MokeApp(vm: MokeViewModel = viewModel()) {
             middle = {
                 when {
                     terminal != null && session == null && held == null -> GoneSession(app, terminal.sessionId)
-                    terminal != null -> key(terminal.sessionId) {
-                        if (session != null) SessionVisit(app, session, terminal.visit)
+                    terminal != null -> key(terminal.sessionId, session) {
                         if (screen is Screen.FileViewer) DocumentPage(app, screen)
                         else if (session != null) TerminalPage(app, terminal, session, arrangement, stays = openSessionsRequest == null, pickAttachments, back)
                         if (session != null && !nav.room.panes && arrangement.side == Place.OVER && window.homeNavMode == HomeNavMode.Bottom) {
@@ -327,7 +326,7 @@ private fun ListPage(app: AppPages, arrangement: PaneLayout, sessions: List<com.
         onCloseEndedSessions = { if (sessions.any { it.id == page.sessionId && !it.alive.value }) nav.ask { vm.closeEndedSessions() } else vm.closeEndedSessions() },
         onDuplicateSession = { id -> nav.ask { app.launchSessionRequest("duplicate:$id", nav.screen, context) { vm.duplicateSession(id) } } },
         onReorderSessions = { vm.reorderSessions(it) },
-        onListRemote = { id -> vm.sessions.get(id)?.let { app.openRemote(it) } },
+        remoteActions = { rememberRemoteActions(app, sessions) },
         keyboardMode = keyboardMode,
         confirmClose = confirmClose,
         remoteCloseAction = remoteCloseAction,

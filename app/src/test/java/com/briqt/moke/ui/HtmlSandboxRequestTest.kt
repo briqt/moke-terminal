@@ -8,10 +8,18 @@ import org.junit.Test
 
 class HtmlSandboxRequestTest {
     @Test
-    fun `only the document is served from the sandbox origin`() {
-        assertEquals(SandboxRequestKind.DOCUMENT, classifyUntrustedHtmlRequest("https", "sandbox.moke.invalid", "/index.html"))
-        assertEquals(SandboxRequestKind.FORBIDDEN, classifyUntrustedHtmlRequest("https", "sandbox.moke.invalid", "/style.css"))
-        assertEquals(SandboxRequestKind.FORBIDDEN, classifyUntrustedHtmlRequest("http", "sandbox.moke.invalid", "/index.html"))
+    fun `only the current main document bypasses local image checks`() {
+        val host = "sandbox.moke.invalid"
+        val document = "/current/index.html"
+        fun classify(path: String, main: Boolean) = classifyUntrustedHtmlRequest("https", host, path, document, main)
+        assertEquals(SandboxRequestKind.DOCUMENT, classify(document, true))
+        assertEquals(SandboxRequestKind.LOCAL, classify(document, false))
+        for (path in listOf("/old/index.html", "/current/a.png", "/style.css", "/.env")) {
+            assertEquals(SandboxRequestKind.FORBIDDEN, classify(path, true))
+            assertEquals(SandboxRequestKind.LOCAL, classify(path, false))
+        }
+        assertEquals(SandboxRequestKind.FORBIDDEN, classifyUntrustedHtmlRequest("http", host, document))
+        assertEquals(SandboxRequestKind.FORBIDDEN, classifyUntrustedHtmlRequest("https", "$host.", document))
         assertEquals(SandboxRequestKind.FORBIDDEN, classifyUntrustedHtmlRequest("https", "viewer.moke.invalid", "/doc"))
     }
 

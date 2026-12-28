@@ -42,8 +42,6 @@ import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -1168,16 +1166,11 @@ private fun NamedAction(label: String, what: String) {
 }
 
 /** Moves while the transfer does; one that stopped shows how far it got. */
-@OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun TransferProgress(task: TransferTask, modifier: Modifier) {
     val fraction = task.fraction
-    val bar = modifier.fillMaxWidth()
-    when {
-        task.active && fraction != null -> LinearWavyProgressIndicator(progress = { fraction }, modifier = bar)
-        task.active -> LinearWavyProgressIndicator(modifier = bar)
-        task.state == TransferState.FAILED && fraction != null && fraction > 0f ->
-            LinearProgressIndicator(progress = { fraction }, modifier = bar, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    if (task.active || (task.state == TransferState.FAILED && fraction != null && fraction > 0f)) {
+        MokeProgressBar(modifier, fraction, paused = !task.active)
     }
 }
 

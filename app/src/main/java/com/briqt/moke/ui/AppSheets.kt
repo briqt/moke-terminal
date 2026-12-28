@@ -21,13 +21,14 @@ import androidx.compose.ui.platform.LocalWindowInfo
 internal fun AppSheets(app: AppPages) {
     val sheet = app.sheet ?: return
     // Something is under way in it, and what comes of that is told there.
+    val switcher = remember { Switcher() }
     val held = remember { mutableStateOf(false) }
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = { it != SheetValue.Hidden || !held.value })
     val close = { app.sheet = null }
     MokeSheet(onDismissRequest = { if (!held.value) close() }, sheetState = state) {
         Column(Modifier.heightIn(max = LocalWindowInfo.current.containerDpSize.height * 0.75f)) {
             when (sheet) {
-                AppSheet.Sessions -> SessionSwitcher(app, held, onDismiss = close)
+                AppSheet.Sessions -> SessionSwitcher(app, held, switcher, onDismiss = close)
                 is AppSheet.Remote -> {
                     val sessions by app.vm.sessions.sessions.collectAsState()
                     val gone = sessions.none { it === sheet.source }

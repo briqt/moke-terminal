@@ -58,13 +58,10 @@ fn group_key(parts: &[&str]) -> String {
 }
 
 impl SessionListRow {
-    fn section(&self, grouping: SessionGrouping) -> (String, String) {
+    fn section(&self, grouping: SessionGrouping, host: &str) -> (String, String) {
         match grouping {
             SessionGrouping::None => (String::new(), String::new()),
-            SessionGrouping::Host => (
-                group_key(&["host", &self.display_name]),
-                self.display_name.clone(),
-            ),
+            SessionGrouping::Host => (host.to_owned(), self.display_name.clone()),
             SessionGrouping::Connection => {
                 (group_key(&["connection", &self.group]), self.group.clone())
             }
@@ -138,15 +135,16 @@ pub fn project_hosts(groups: &[String], order: &[String]) -> ListProjection {
     }
 }
 
-pub fn project_sessions(
-    rows: &[SessionListRow],
+pub(crate) fn project<'a>(
+    rows: impl Iterator<Item = (&'a SessionListRow, &'a str)>,
     grouping: SessionGrouping,
     sort: SessionSort,
     order: &[String],
 ) -> ListProjection {
+    let rows: Vec<_> = rows.collect();
     let grouped = grouping != SessionGrouping::None;
     let mut sections = if grouped {
-        sections(rows.iter().map(|row| row.section(grouping)), order)
+        sections(rows.iter().map(|(row, h)| row.section(grouping, h)), order)
     } else {
         vec![ListSection {
             key: String::new(),
@@ -160,7 +158,7 @@ pub fn project_sessions(
     } else {
         for section in &mut sections {
             section.rows.sort_by_key(|&i| {
-                let row = &rows[i as usize];
+                let row = rows[i as usize].0;
                 Reverse(if sort == SessionSort::Updated {
                     row.last_activity_at
                 } else {

@@ -214,7 +214,7 @@ async fn connect_shell(
         } else {
             Origin::Remote
         },
-        login: Login::new(login, options.suppress_login || options.startup.is_some()),
+        login: Login::new(login, options.startup.is_some()).hold(options.suppress_login),
         tmux: Some(TmuxReady {
             nonce,
             capability,

@@ -42,6 +42,8 @@
     <string name="move_done_uninstall_hint">データに問題がないことを確認したら、旧版アプリをアンインストールできます。システムの確認画面には新版と同じ名前が表示されますが、ここから操作すれば新版に影響はありません。</string>
     <string name="move_partial_title">一部のデータを移行できませんでした</string>
     <string name="move_partial_body">旧版アプリから次のデータを読み込めませんでした：%1$s。旧版アプリのデータは変更されていません。</string>
+    <string name="move_some_fonts">一部のフォント</string>
+    <string name="move_missing_fonts">移行されなかったインポート済みフォント：%1$s。</string>
     <string name="move_partial_logins">新版アプリで再ログインが必要なネットワーク：%1$s。</string>
     <string name="move_cat_tailscale_login">内蔵 Tailscale のログイン状態</string>
     <string name="move_failed_title">データを移行できませんでした</string>
@@ -55,7 +57,7 @@
     <string name="move_end_sessions_title">先にセッションを終了してください</string>
     <string name="move_end_sessions_body">データ移行では新版アプリを再起動します。先に新版アプリのセッションと転送を終了してください。</string>
     <string name="move_wake_failed_title">旧版アプリに接続できません</string>
-    <string name="move_wake_failed_body">システムによりアプリ間の読み込みがブロックされました。先に旧版アプリを開いてからここに戻り、再試行をタップしてください。</string>
+    <string name="move_wake_failed_body">システムによりアプリ間の読み込みがブロックされました。先に旧版アプリを開いてからここに戻ってください。</string>
     <string name="move_stuck_title">移行が完了していません</string>
     <string name="move_stuck_body">ストレージに書き込めませんでした。空き容量を確保して再試行してください。完了するまで新版アプリは使用できません。</string>
 

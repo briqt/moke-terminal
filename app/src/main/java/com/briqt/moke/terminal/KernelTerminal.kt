@@ -16,7 +16,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /** Pending kinds of screen and link commands; a newer command of a kind replaces an older one under pressure. */
-internal enum class ScreenCommand { CONTEXT, DETACH, READ, RESIZE, RESET, PALETTE, CURSOR, LINK }
+internal enum class ScreenCommand { CONTEXT, DETACH, READ, RESIZE, RESET, PALETTE, CURSOR, LINK, LOGIN }
 private typealias TerminalCommand = suspend (TerminalHandle) -> Unit
 
 /** What every kernel terminal needs, independent of its link. */
@@ -67,6 +67,8 @@ internal abstract class KernelTerminal(context: Context) {
     @Volatile private var ready = false
     /** The number of the question the server asks to sign in, which what is typed answers, or 0 without one. */
     @Volatile private var question = 0uL
+    internal val asking = MutableStateFlow(false)
+    internal var awaitingChoice: () -> Boolean = { false }
     var registration: Job? = null
     @Volatile var admitted = false
         private set
@@ -122,7 +124,7 @@ internal abstract class KernelTerminal(context: Context) {
     /** The live handle while the session accepts work. */
     protected fun usableHandle(): TerminalHandle? = handle?.takeIf { usable }
     /** Whether input reaches the session now; anything sent before or after that is dropped. */
-    internal open val usable: Boolean get() = (ready || question != 0uL) && !closed.get()
+    internal open val usable: Boolean get() = (question != 0uL || ready && !awaitingChoice()) && !closed.get()
 
     /** Creates the screen [session] shows, before [start]. */
     open fun create(session: HostTerminalSession, controller: TerminalController, size: VtSize): KernelScreen =
@@ -175,6 +177,7 @@ internal abstract class KernelTerminal(context: Context) {
                         }
                         if (question != snapshot.question) {
                             question = snapshot.question
+                            asking.value = question != 0uL
                             session.onOtherQuestion(asked = question != 0uL)
                         }
                         engine.project(terminal, snapshot)

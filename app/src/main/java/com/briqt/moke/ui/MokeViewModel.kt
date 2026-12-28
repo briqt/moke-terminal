@@ -22,6 +22,7 @@ import com.briqt.moke.data.Host
 import com.briqt.moke.terminal.HostKeyChangePrompt
 import com.briqt.moke.terminal.HostKeyPrompt
 import com.briqt.moke.terminal.KnownHosts
+import com.briqt.moke.terminal.TerminalAlerts
 import com.briqt.moke.terminal.TermSession
 import com.briqt.moke.terminal.TmuxIntent
 import com.briqt.moke.terminal.TmuxLaunchPolicy
@@ -96,6 +97,8 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.getAndUpdate
@@ -423,10 +426,10 @@ class MokeViewModel(app: Application) : AndroidViewModel(app) {
         .stateIn(viewModelScope, SharingStarted.Eagerly, SortBy.CREATED)
 
     // 会话分组的顺序/折叠：会话本身是内存态（重启即清空），故这两项也只放内存、不持久化。
-    private val _sessionGroupOrder = MutableStateFlow<List<String>>(emptyList())
-    val sessionGroupOrder: StateFlow<List<String>> = _sessionGroupOrder.asStateFlow()
-    private val _sessionCollapsedGroups = MutableStateFlow<Set<String>>(emptySet())
-    val sessionCollapsedGroups: StateFlow<Set<String>> = _sessionCollapsedGroups.asStateFlow()
+    val sessionGroupOrder = MutableStateFlow<Map<GroupBy, List<String>>>(emptyMap())
+    private val collapsed = MutableStateFlow<Map<GroupBy, Set<String>>>(emptyMap())
+    val sessionCollapsedGroups = combine(sessionGroupBy, collapsed) { grouping, stored -> stored[grouping].orEmpty() }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
 
     val lineSpacing: StateFlow<Float> = settings.lineSpacing
         .stateIn(viewModelScope, SharingStarted.Eagerly, SettingsStore.DEFAULT_SPACING)
@@ -774,11 +777,14 @@ class MokeViewModel(app: Application) : AndroidViewModel(app) {
     fun setSessionSortBy(s: SortBy) = viewModelScope.launch { settings.setSessionSortBy(s) }
 
     /** 会话分组之间顺序（长按分组头拖动，内存态）。 */
-    fun setSessionGroupOrder(order: List<String>) { _sessionGroupOrder.value = order }
+    fun setSessionGroupOrder(order: List<String>) = sessionGroupOrder.update { it + (sessionGroupBy.value to order) }
 
     /** 折叠/展开某个会话分组（内存态）。 */
-    fun toggleSessionGroupCollapsed(group: String) =
-        _sessionCollapsedGroups.update { if (group in it) it - group else it + group }
+    fun toggleSessionGroupCollapsed(group: String) = collapsed.update { stored ->
+        val mode = sessionGroupBy.value
+        val keys = stored[mode].orEmpty()
+        stored + (mode to if (group in keys) keys - group else keys + group)
+    }
 
     /** 连接页分组之间的顺序（长按分组头拖动后持久化）。 */
     fun setHostGroupOrder(order: List<String>) = viewModelScope.launch { writes.setLayout(order = order) }
@@ -800,28 +806,6 @@ class MokeViewModel(app: Application) : AndroidViewModel(app) {
     fun reorderSessions(orderedIds: List<String>) = sessions.reorder(orderedIds)
 
     // ---------- tmux：管理动作永远使用来源连接；新连接另行校验最新持久化 Route。 ----------
-    private val sheetEndJobs = mutableMapOf<String, kotlinx.coroutines.Job>()
-    private val tmuxSheets = TmuxSheetController()
-    internal val tmuxSheet: StateFlow<TmuxSheetRequest?> = tmuxSheets.request
-
-    /** A connection finishing in the background consumes, rather than defers, its automatic sheet. */
-    internal fun tmuxSessionOpened(id: String, visit: Any?) {
-        sessions.get(id)?.let {
-            tmuxSheets.opened(it.scopeKey, visit)
-            if (!it.alive.value || it.connectFailed.value) tmuxSheets.dataEnded(it.scopeKey)
-        }
-    }
-
-    internal fun enterTmuxVisit(ts: TermSession, visit: Any) {
-        if (sessions.get(ts.id) === ts) tmuxSheets.enter(ts.scopeKey, visit)
-    }
-
-    internal fun leaveTmuxVisit(ts: TermSession, visit: Any) = tmuxSheets.leave(ts.scopeKey, visit)
-    internal fun backgroundTmuxVisit(ts: TermSession, visit: Any) = tmuxSheets.background(ts.scopeKey, visit)
-    internal fun tmuxSheetPresented(request: TmuxSheetRequest) = tmuxSheets.presented(request)
-
-    internal fun dismissTmuxSheet(request: TmuxSheetRequest) = tmuxSheets.dismiss(request)
-
     fun refreshTmux(ts: TermSession) = viewModelScope.launch { sessions.tmux.refresh(ts) }
 
     /** One look at the other sessions there that were opened for a remote one and not seen in it yet, for a list that comes up. */
@@ -840,36 +824,40 @@ class MokeViewModel(app: Application) : AndroidViewModel(app) {
         sessions.tmux.endCurrent(ts, selection, onlyIfAlone)
 
     suspend fun openTmuxSession(source: TermSession, target: TmuxSelection, detachOthers: Boolean = false): String? =
-        sessions.tmux.select(source, target, detachOthers)
+        sessions.choose(source, target, null, TerminalAlerts.visibleSessionId, false, detachOthers)
 
-    suspend fun tmuxNew(source: TermSession, name: String): String? = sessions.tmux.create(source, name)
+    suspend fun tmuxNew(source: TermSession, name: String): String? = sessions.choose(source, null, name, TerminalAlerts.visibleSessionId, false, false)
 
     /** [useSsh]: open this time over SSH because the server has no mosh-server; saved host settings stay as they are. */
-    suspend fun reconnectSession(source: TermSession, useSsh: Boolean = false): String {
-        tmuxSheets.invalidate(source.scopeKey)
+    suspend fun reconnectSession(source: TermSession, useSsh: Boolean = false, missing: Boolean = false): String {
         val epoch = sessions.nextTmuxChoice(source.host.id)
         return storeMutex.withLock {
             val saved = sessions.storedRouteOf(source.host.id)
             val route = saved.route
             val ok = route as? Route.Ok
+            if (sessions.get(source.id) !== source) return@withLock ""
+            if (missing && (ok == null || !sessions.routeMatches(source, saved))) return@withLock ""
             if (ok != null && !sessions.routeMatches(source, saved)) return@withLock openSessionLocked(ok.host, epoch)
             touchHost(source.host)
-            val intent = source.tmux.reconnectIntent()
-            val picker = intent == TmuxIntent.None && ok?.host?.persistence == SessionPersistence.TMUX
+            val picker = missing || source.undecided
+            val plain = source.tmuxIntent == TmuxIntent.None &&
+                source.destination.value == com.briqt.moke.core.uniffi.Destination.Shell
+            val intent = if (picker || plain) TmuxIntent.None else source.tmux.reconnectIntent()
+            if (sessions.get(source.id) !== source || missing && !source.tmuxState.value.restoreMissing) return@withLock ""
             val host = ok?.host ?: source.host
             val refused = refusalOf(source.host.id, route)
             val session = sessions.open(
+                inPlaceOf = source, undecided = picker, missing = missing,
                 networkEpoch = saved.epoch,
                 host = host, suppressLogin = picker,
                 jumpHost = ok?.jump, network = ok?.network,
                 refusal = refused?.connectFailureText(getApplication()),
-                tmuxIntent = intent, rememberEpoch = epoch, observeTmux = picker || intent != TmuxIntent.None,
+                tmuxIntent = intent, rememberEpoch = epoch, observeTmux = picker || source.group.remote || intent != TmuxIntent.None,
                 sshInsteadOfMosh = useSsh || source.sshInsteadOfMosh,
             ).also {
                 it.recovery.value = refused?.networkRecovery()
                 it.setTitleOverrides(source.customPrefix.value, source.customTitle.value)
             }
-            if (picker) tmuxSheets.prepareSelection(session.scopeKey)
             session.id
         }
     }
@@ -892,44 +880,25 @@ class MokeViewModel(app: Application) : AndroidViewModel(app) {
         touchHost(current)
         // A host-card action starts a new choice, not an implicit attachment to saved memory.
         val intent = TmuxIntent.None
-        val picker = TmuxLaunchPolicy.requestsPicker(route)
+        val picker = !current.isTelnet && TmuxLaunchPolicy.requestsPicker(route)
+        val pending = sessions.sessions.value.firstOrNull { it.host.id == host.id && it.undecided &&
+            !it.tmuxState.value.targetChanged && sessions.routeMatches(it, saved) }?.takeIf { picker }
+        if (pending != null && pending.alive.value) return pending.id
         val refused = refusalOf(host.id, route)
         val ts = sessions.open(
             networkEpoch = saved.epoch,
-            host = current, suppressLogin = picker,
+            host = current, suppressLogin = picker, inPlaceOf = pending, undecided = picker,
             jumpHost = ok?.jump, network = ok?.network, refusal = refused?.connectFailureText(getApplication()),
             tmuxIntent = intent,
             rememberEpoch = epoch, observeTmux = picker,
         ).also { it.recovery.value = refused?.networkRecovery() }
-        if (picker) tmuxSheets.prepareSelection(ts.scopeKey)
         return ts.id
-    }
-
-    private fun tmuxSheetSource(request: TmuxSheetRequest): TermSession? =
-        sessions.get(request.source.connectionId)?.takeIf { tmuxSheets.owns(request) && it.scopeKey == request.source }
-
-    private fun finishTmuxSheet(request: TmuxSheetRequest, newId: String) {
-        val disposable = tmuxSheets.finish(request, newId) ?: return
-        // A late completion from an abandoned visit cannot dispose a source now used independently.
-        sessions.get(disposable.connectionId)?.takeIf { it.scopeKey == disposable }?.let { closeSession(it.id) }
-    }
-
-    internal suspend fun pickTmuxSession(request: TmuxSheetRequest, target: TmuxSelection): String? {
-        val source = tmuxSheetSource(request) ?: return null
-        val id = openTmuxSession(source, target) ?: return null
-        finishTmuxSheet(request, id)
-        return id
-    }
-
-    internal suspend fun createPickedTmuxSession(request: TmuxSheetRequest, name: String): String? {
-        val source = tmuxSheetSource(request) ?: return null
-        val id = tmuxNew(source, name) ?: return null
-        finishTmuxSheet(request, id)
-        return id
     }
 
     suspend fun duplicateSession(id: String): String? = storeMutex.withLock {
         val source = sessions.get(id) ?: return@withLock null
+        if (source.destination.value != com.briqt.moke.core.uniffi.Destination.Shell)
+            return@withLock openSessionLocked(source.host, sessions.nextTmuxChoice(source.host.id))
         val saved = sessions.storedRouteOf(source.host.id)
         val route = saved.route
         val ok = route as? Route.Ok
@@ -951,8 +920,6 @@ class MokeViewModel(app: Application) : AndroidViewModel(app) {
     private fun routeOf(hostId: String): Route = resolveRouteSummaries(hostId, hostsState.value, networksState.value, keysState.value)
 
     fun closeSession(id: String) {
-        sessions.get(id)?.let { tmuxSheets.invalidate(it.scopeKey) }
-        sheetEndJobs.remove(id)?.cancel()
         sessions.close(id)
     }
 
@@ -1067,10 +1034,10 @@ class MokeViewModel(app: Application) : AndroidViewModel(app) {
     fun clearFinishedTransfers() = transfers.clearFinished()
 
     /** 把远端路径写进终端输入行（已 shell 转义），省掉在手机上手打长路径。 */
-    fun sendToTerminal(sessionId: String, text: String) {
-        val ts = sessions.get(sessionId) ?: return
-        if (!ts.alive.value || !ts.dataReady.value || ts.tmuxState.value.targetChanged) return
+    fun sendToTerminal(ts: TermSession, text: String): Boolean {
+        if (sessions.get(ts.id) !== ts || ts.undecided || !ts.alive.value || !ts.dataReady.value || ts.tmuxState.value.targetChanged) return false
         ts.session.write(text)
+        return true
     }
 
     fun setColorScheme(id: String) = viewModelScope.launch { settings.setColorScheme(id) }
@@ -1204,18 +1171,21 @@ class MokeViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { application.kernelHost.networkCuts.collect { cuts -> cuts?.let { places.value.values.forEach { files -> files.cut(it) } } } }
         transfers.uploadCompletions.onEach { (hostId, dir) -> places.value.values.forEach { it.uploaded(hostId, dir) } }.launchIn(viewModelScope)
         sessions.sessions.onEach { current ->
+            val hosts = current.map { it.host.id }.toSet()
+            sessionGroupOrder.update { it + (GroupBy.HOST to it[GroupBy.HOST].orEmpty().filter(hosts::contains)) }
+            collapsed.update { it + (GroupBy.HOST to it[GroupBy.HOST].orEmpty().intersect(hosts)) }
             val ids = current.map { it.id }.toSet()
             places.value.keys.filter { place -> place.sessionId.let { it != null && it !in ids } }.forEach(::retireFiles)
-            sheetEndJobs.keys.filterNot { it in ids }.forEach { sheetEndJobs.remove(it)?.cancel() }
-            tmuxSheets.retainSources(current.map { it.scopeKey }.toSet())
-            for (ts in current) {
-                sheetEndJobs.getOrPut(ts.id) {
-                    viewModelScope.launch {
-                        combine(ts.alive, ts.connectFailed) { alive, failed -> !alive || failed }.first { it }
-                        tmuxSheets.dataEnded(ts.scopeKey)
-                    }
-                }
-            }
+        }.launchIn(viewModelScope)
+        // A failed attachment can leave a login shell with the old restore target.
+        // Replace it only on confirmed absence, before it has ever been attached.
+        sessions.sessions.flatMapLatest { current ->
+            current.filter { it.tmuxIntent is TmuxIntent.Open }.map { ts ->
+                ts.tmuxShown.filter { it.restoreMissing && it.lastBinding == null && !it.targetChanged }
+                    .map { ts }
+            }.merge()
+        }.onEach { ts ->
+            if (sessions.get(ts.id) === ts) reconnectSession(ts, missing = true)
         }.launchIn(viewModelScope)
         collectExitDiagnostics()
         checkUpdateSilently()

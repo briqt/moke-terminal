@@ -48,10 +48,11 @@
     <string name="tmux_current">Current</string>
     <string name="tmux_opened">Open</string>
     <string name="tmux_last_opened">Last opened</string>
-    <plurals name="tmux_more">
-        <item quantity="one">%1$d more remote session</item>
-        <item quantity="other">%1$d more remote sessions</item>
-    </plurals>
+    <string name="remote_others">Other remote sessions</string>
+    <string name="remote_offline">Not connected</string>
+    <string name="remote_not_installed">Not installed</string>
+    <string name="remote_check_failed">Check failed</string>
+    <string name="session_connecting">Connecting…</string>
     <string name="tmux_empty">No remote sessions</string>
     <string name="tmux_name_hint">Remote session name</string>
     <string name="tmux_refresh">Refresh remote sessions</string>
@@ -59,7 +60,7 @@
     <string name="tmux_checking">Checking tmux…</string>
     <string name="tmux_not_installed">tmux is not installed on the remote host.</string>
     <string name="tmux_outdated">tmux on the remote host is too old. Update it to 2.6 or later.</string>
-    <string name="tmux_control_unavailable">Couldn\'t check tmux on the remote host. Refresh to try again.</string>
+    <string name="tmux_control_unavailable">Couldn\'t check remote tmux</string>
     <string name="tmux_invalid_response">tmux on the remote host returned an unexpected response.</string>
     <string name="tmux_action_failed">The tmux action failed.</string>
     <string name="tmux_target">Target: %1$s</string>
@@ -776,6 +777,14 @@
     <string name="files_delete_symlink_confirm">Delete the link “%1$s”? What it points to is not deleted. This can\'t be undone.</string>
     <string name="files_delete_folder_title">Delete folder?</string>
     <string name="files_delete_folder_confirm">Delete “%1$s” and all of its contents? This can\'t be undone.</string>
+    <plurals name="viewer_local_missing">
+        <item quantity="one">%1$d file on this page not shown</item>
+        <item quantity="other">%1$d files on this page not shown</item>
+    </plurals>
+    <string name="viewer_local_path">Outside the page’s folder</string>
+    <string name="viewer_local_unsupported">Only images are shown</string>
+    <string name="viewer_local_limit">File too large</string>
+    <string name="viewer_local_unavailable">Could not read file</string>
     <string name="viewer_mode_preview">Preview</string>
     <string name="viewer_mode_source">Source</string>
     <string name="viewer_mode_edit">Edit</string>

@@ -317,12 +317,18 @@ fn since(at: &mut Option<Duration>, holds: bool, now: Duration) {
 
 #[derive(Default)]
 pub struct Login {
+    pub(crate) held: bool,
     payload: Option<Vec<u8>>,
     first: Option<Duration>,
     fixed: Option<Duration>,
     pub deadline: Option<Duration>,
 }
 impl Login {
+    /// Keep the original timing, but wait for the user to choose this shell.
+    pub(crate) fn hold(mut self, held: bool) -> Self {
+        self.held = held;
+        self
+    }
     pub fn new(command: String, suppressed: bool) -> Self {
         if suppressed || command.trim().is_empty() {
             return Self::default();

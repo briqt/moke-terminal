@@ -41,10 +41,11 @@
     <string name="tmux_current">Aktuell</string>
     <string name="tmux_opened">Geöffnet</string>
     <string name="tmux_last_opened">Zuletzt geöffnet</string>
-    <plurals name="tmux_more">
-        <item quantity="one">%1$d weitere entfernte Sitzung</item>
-        <item quantity="other">%1$d weitere entfernte Sitzungen</item>
-    </plurals>
+    <string name="remote_others">Weitere entfernte Sitzungen</string>
+    <string name="remote_offline">Nicht verbunden</string>
+    <string name="remote_not_installed">Nicht installiert</string>
+    <string name="remote_check_failed">Prüfung fehlgeschlagen</string>
+    <string name="session_connecting">Verbinden…</string>
     <string name="tmux_empty">Keine entfernten Sitzungen</string>
     <string name="tmux_name_hint">Name der entfernten Sitzung</string>
     <string name="tmux_refresh">Entfernte Sitzungen aktualisieren</string>
@@ -52,7 +53,7 @@
     <string name="tmux_checking">tmux wird geprüft…</string>
     <string name="tmux_not_installed">tmux ist auf dem entfernten Host nicht installiert.</string>
     <string name="tmux_outdated">tmux auf dem entfernten Host ist zu alt. Auf 2.6 oder neuer aktualisieren.</string>
-    <string name="tmux_control_unavailable">tmux konnte auf dem entfernten Host nicht geprüft werden. Zum Wiederholen aktualisieren.</string>
+    <string name="tmux_control_unavailable">tmux konnte nicht geprüft werden</string>
     <string name="tmux_invalid_response">tmux auf dem entfernten Host lieferte eine unerwartete Antwort.</string>
     <string name="tmux_action_failed">tmux-Aktion fehlgeschlagen.</string>
     <string name="tmux_target">Ziel: %1$s</string>
@@ -706,6 +707,14 @@
     <string name="files_delete_symlink_confirm">Link „%1$s“ löschen? Das Ziel bleibt erhalten. Dies kann nicht rückgängig gemacht werden.</string>
     <string name="files_delete_folder_title">Ordner löschen?</string>
     <string name="files_delete_folder_confirm">„%1$s“ und den gesamten Inhalt löschen? Dies kann nicht rückgängig gemacht werden.</string>
+    <plurals name="viewer_local_missing">
+        <item quantity="one">%1$d Datei auf dieser Seite nicht angezeigt</item>
+        <item quantity="other">%1$d Dateien auf dieser Seite nicht angezeigt</item>
+    </plurals>
+    <string name="viewer_local_path">Außerhalb des Seitenordners</string>
+    <string name="viewer_local_unsupported">Nur Bilder werden angezeigt</string>
+    <string name="viewer_local_limit">Datei zu groß</string>
+    <string name="viewer_local_unavailable">Nicht lesbar</string>
     <string name="viewer_mode_preview">Vorschau</string>
     <string name="viewer_mode_source">Quelltext</string>
     <string name="viewer_mode_edit">Bearbeiten</string>

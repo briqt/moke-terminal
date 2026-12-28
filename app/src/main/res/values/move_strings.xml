@@ -44,6 +44,8 @@
     <string name="move_done_uninstall_hint">Once everything looks right, you can uninstall the old app. The system\'s prompt shows the same name as this app; uninstalling from here doesn\'t affect this one.</string>
     <string name="move_partial_title">Some data wasn\'t moved</string>
     <string name="move_partial_body">Couldn\'t read the following from the old app: %1$s. Data in the old app wasn\'t changed.</string>
+    <string name="move_some_fonts">Some fonts</string>
+    <string name="move_missing_fonts">Imported fonts that did not transfer: %1$s.</string>
     <string name="move_partial_logins">Log in again in the new app: %1$s.</string>
     <string name="move_cat_tailscale_login">Built-in Tailscale login</string>
     <string name="move_failed_title">Data wasn\'t moved</string>
@@ -57,7 +59,7 @@
     <string name="move_end_sessions_title">End your sessions first</string>
     <string name="move_end_sessions_body">Importing restarts the new app. End its sessions and transfers first.</string>
     <string name="move_wake_failed_title">Couldn\'t reach the old app</string>
-    <string name="move_wake_failed_body">The system blocked reading from the old app. Open the old app first, then return here and tap Retry.</string>
+    <string name="move_wake_failed_body">The system blocked reading from the old app. Open the old app, then return here.</string>
     <string name="move_stuck_title">Moving isn\'t finished</string>
     <string name="move_stuck_body">Couldn\'t write to storage. Free up space and try again. The new app can\'t be used until this is done.</string>
 
