@@ -229,6 +229,8 @@ pub struct StoreResult {
     pub epoch: Option<u64>,
     #[uniffi(default = None)]
     pub imported: Option<SshConfigImported>,
+    #[uniffi(default = None)]
+    pub backup_name: Option<String>,
 }
 #[uniffi::remote(Enum)]
 pub enum ReadState {
@@ -283,6 +285,9 @@ pub enum BackupCommand {
     },
     Close {
         file: u64,
+    },
+    Export {
+        password: Option<StoreBytes>,
     },
 }
 #[uniffi::remote(Enum)]
