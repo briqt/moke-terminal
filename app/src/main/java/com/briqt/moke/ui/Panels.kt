@@ -103,7 +103,7 @@ internal fun <T> PanelTabs(labels: List<Triple<T, String, Int>>, selected: T, on
                 Modifier.weight(1f).fillMaxHeight()
                     .selectable(on, touched, indication = null, role = Role.Tab) { onSelect(tab) }.padding(vertical = 7.dp)
                     .clip(RoundedCornerShape(8.dp)).indication(touched, LocalIndication.current)
-                    .then(if (on) Modifier.background(MaterialTheme.colorScheme.secondaryContainer) else Modifier)
+                    .choiceGround(on, MaterialTheme.colorScheme.secondaryContainer)
                     .padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
