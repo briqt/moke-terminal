@@ -182,21 +182,22 @@ public sealed partial class MainWindow
             FocusList();
         }
 
-        private void UpdateEditor()
+        internal void UpdateEditor()
         {
             if (catalog == null) return;
             bool free = waiting == null && !catalog.Busy;
+            bool reading = window.refreshingRemote.Contains((Source.Id, Attempt));
             create.Visibility = !Editing && window.allowCreate && catalog.CanCreate ? Visibility.Visible : Visibility.Collapsed;
             create.IsEnabled = free;
             shell.Visibility = InPane && catalog.Shell && (!Editing || catalog.Items.Length == 0)
                 ? Visibility.Visible : Visibility.Collapsed;
-            shell.IsEnabled = free;
+            shell.IsEnabled = free && !reading;
             filter.Visibility = !InPane && !Editing && (catalog.Items.Length > 8 || filter.Text.Length > 0)
                 ? Visibility.Visible : Visibility.Collapsed;
             list.Visibility = !Editing && entries.Children.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-            submit.IsEnabled = free && (renaming == null ? catalog.CanCreate :
+            submit.IsEnabled = free && !reading && (renaming == null ? catalog.CanCreate :
                 catalog.Managed(renaming.Token)?.Name == renaming.Name);
-            if (Editing && free && !submit.IsEnabled) Error(Strings.StaleSessions);
+            if (Editing && free && !reading && !submit.IsEnabled) Error(Strings.StaleSessions);
         }
 
         private void SaveName()

@@ -16,6 +16,7 @@ public sealed partial class MainWindow
     private readonly Dictionary<string, RemoteGroup> remoteGroups = [];
     private readonly Dictionary<string, Footer> remoteFooters = [];
     private readonly Dictionary<string, string> openingRemote = [];
+    private readonly HashSet<(ulong View, ulong Attempt)> refreshingRemote = [];
     private RemoteChoices? chooser, browser;
     private Flyout? remoteMenu;
     private bool allowCreate, allowRename, checkDisconnect;
@@ -151,13 +152,35 @@ public sealed partial class MainWindow
 
     private void RefreshRemotes(RemoteChoices choices)
     {
-        if (!StillShowing(choices) || choices.Source.Remote!.Command != 0 ||
-            choices.Source.Remote.Catalog.Busy || openingRemote.ContainsKey(choices.Source.GroupId)) return;
-        choices.Error("");
-        host.Send("remoteRefresh", choices.Source.Id, new() { ["attempt"] = choices.Attempt }, result =>
+        if (StillShowing(choices)) RefreshRemoteList(choices.Source, choices.Attempt, choices);
+    }
+
+    // Native can still be processing this read before the busy snapshot reaches
+    // either list. Keep typing available, but never queue a later submission.
+    private void RefreshRemoteList(SessionRow source, ulong attempt, RemoteChoices? initiator = null)
+    {
+        var login = source.Remote!;
+        var key = (source.Id, attempt);
+        if (login.Command != 0 || !login.CanRefresh(attempt) || login.Catalog.Busy ||
+            openingRemote.ContainsKey(source.GroupId) || !refreshingRemote.Add(key)) return;
+        void UpdateEditors()
         {
-            if (!result.Ok() && StillShowing(choices)) choices.Error(Strings.HostError(result.Str("code")));
-        });
+            if (chooser?.Source == source) chooser.UpdateEditor();
+            if (browser?.Source == source) browser.UpdateEditor();
+        }
+        initiator?.Error("");
+        UpdateEditors();
+        void Done()
+        {
+            refreshingRemote.Remove(key);
+            UpdateEditors();
+        }
+        if (!host.Send("remoteRefresh", source.Id, new() { ["attempt"] = attempt }, result =>
+        {
+            Done();
+            if (!result.Ok() && initiator != null && StillShowing(initiator))
+                initiator.Error(Strings.ManageError(result.Str("code")));
+        })) Done();
     }
 
     private void ChooseRemote(RemoteChoices choices, RemoteCatalog catalog, RemoteItem? item, string? name = null)
@@ -165,6 +188,11 @@ public sealed partial class MainWindow
         var source = choices.Source;
         if (!StillShowing(choices) || !ReferenceEquals(source.Remote!.Catalog, catalog) ||
             catalog.Busy || source.Remote.Command != 0 || openingRemote.ContainsKey(source.GroupId)) return;
+        if (refreshingRemote.Contains((source.Id, choices.Attempt)))
+        {
+            choices.Error(Strings.Error("busy"));
+            return;
+        }
         bool create = name != null && item == null;
         bool rename = name != null && item != null;
         if (name == null)
@@ -223,7 +251,7 @@ public sealed partial class MainWindow
                 if (rename)
                 {
                     if (sessions.Contains(source) && !source.Hidden && source.Remote.HasList(choices.Attempt))
-                        host.Send("remoteRefresh", source.Id, new() { ["attempt"] = choices.Attempt });
+                        RefreshRemoteList(source, choices.Attempt);
                 }
                 else if (follow && !target.CloseAfterLogin &&
                     sessions.Find(s => s.Id == view && s.GroupId == source.GroupId && !s.Hidden) is { } actual)
