@@ -424,6 +424,12 @@ public sealed partial class MainWindow : Window
             Light = accessibility.HighContrast ? 2u : Root.ActualTheme == ElementTheme.Light ? 1u : 0u
         };
         if (!moved && size.Equals(last)) return;
+        if (bound == Native.Preview && size.Width > 0)
+        {
+            MeasurePreview(scale);
+            // SizeChanged will submit the frame after the sample reflows.
+            if (size.Height != Math.Round(preview.Height * scale)) return;
+        }
         int status = DrawSurface(size);
         if (status == Native.Busy) DispatcherQueue.TryEnqueue(() => Resize(moved));
         else if (host.Check(status)) last = size;

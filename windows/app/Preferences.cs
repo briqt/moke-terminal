@@ -48,45 +48,49 @@ public sealed partial class MainWindow
     {
         Preferences.SizeChanged += (_, e) =>
         {
+            if (e.NewSize.Width <= 0) return;
             bool small = e.NewSize.Width < 780;
             navigation.Orientation = small ? Orientation.Horizontal : Orientation.Vertical;
             navigation.Width = small ? double.NaN : 212;
-            navigation.Margin = small ? new Thickness(12, 8, 12, 8) : new Thickness(4, 12, 4, 0);
+            navigation.Margin = small ? new Thickness(8) : new Thickness(4, 12, 4, 0);
+            appearanceButton.MaxWidth = inputButton.MaxWidth = small
+                ? Math.Max(0, e.NewSize.Width - navigation.Margin.Left - navigation.Margin.Right - navigation.Spacing) / 2
+                : navigation.Width;
             Grid.SetColumnSpan(navigation, small ? 2 : 1);
             Grid.SetRowSpan(navigation, small ? 1 : 2);
             Grid.SetColumn(OptionsLayer, small ? 0 : 1);
             Grid.SetColumnSpan(OptionsLayer, small ? 2 : 1);
+            OptionsLayer.CornerRadius = new CornerRadius(small ? 0 : 8, 0, 0, 0);
+            OptionsLayer.BorderThickness = new Thickness(small ? 0 : 1, 1, 0, 0);
             appearance.Margin = input.Margin = new Thickness(small ? 16 : 32);
         };
         void Page(Button button, Border selection, StackPanel page, string title, FrameworkElement icon)
         {
-            button.Style = StyleFor("SubtleButtonStyle");
             button.MinHeight = 36;
             button.HorizontalAlignment = HorizontalAlignment.Stretch;
             button.HorizontalContentAlignment = HorizontalAlignment.Left;
-            var item = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
+            var item = new Grid { ColumnSpacing = 12 };
+            item.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            item.ColumnDefinitions.Add(new ColumnDefinition());
             icon.VerticalAlignment = VerticalAlignment.Center;
             item.Children.Add(icon);
-            item.Children.Add(new TextBlock { Text = title, VerticalAlignment = VerticalAlignment.Center });
+            var label = new TextBlock { Text = title, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
+            Grid.SetColumn(label, 1);
+            item.Children.Add(label);
             button.Content = item;
             button.Click += (_, _) => Settings(page == input);
             var row = new Grid();
-            selection.Style = StyleFor("ActivePage");
-            selection.Child = new Border { Style = StyleFor("SelectionIndicator") };
-            row.Children.Add(selection);
+            selection.Style = StyleFor("SelectionIndicator");
+            selection.IsHitTestVisible = false;
             row.Children.Add(button);
+            row.Children.Add(selection);
             navigation.Children.Add(row);
             page.Children.Add(new TextBlock { Text = title, Style = StyleFor("TitleTextBlockStyle") });
         }
         Page(appearanceButton, appearanceHighlight, appearance, Strings.Appearance, new FontIcon { Glyph = "\uE790", FontSize = 16 });
-        Page(inputButton, inputHighlight, input, Strings.Input, new ContentControl { Style = StyleFor("ConsoleIcon"), Width = 16, Height = 16 });
+        Page(inputButton, inputHighlight, input, Strings.Input, new ContentControl { Style = StyleFor("ConsoleGlyph"), Width = 16, Height = 16 });
         AutomationProperties.SetName(preview, Strings.Preview);
-        preview.SizeChanged += (_, e) =>
-        {
-            if (e.NewSize.Width != e.PreviousSize.Width && Root.XamlRoot != null)
-                MeasurePreview(Root.XamlRoot.RasterizationScale);
-            Resize();
-        };
+        preview.SizeChanged += (_, _) => Resize();
         var sample = new Grid();
         sample.Children.Add(preview);
         sample.Children.Add(previewPlane);
@@ -128,6 +132,7 @@ public sealed partial class MainWindow
         };
         shellChoice.SelectionChanged += (_, _) =>
         {
+            ToolTipService.SetToolTip(shellChoice, shellChoice.SelectedItem as string);
             if (!loading && shellChoice.SelectedIndex >= 0 && shellChoice.SelectedIndex <= shells.Count)
                 SetDefault(shellChoice.SelectedIndex == 0 ? "" : shells[shellChoice.SelectedIndex - 1].Id);
         };
@@ -169,7 +174,7 @@ public sealed partial class MainWindow
             uint rows = 3 * ((cols + fit - 1) / fit);
             if (!host.Check(Native.moke_measure(dpi, fit, rows, (uint)font, out pixels))) return;
         }
-        preview.Height = Math.Ceiling(pixels.Height / scale);
+        preview.Height = pixels.Height / scale;
     }
 
     private static StackPanel Group(StackPanel page, string title)
@@ -217,7 +222,7 @@ public sealed partial class MainWindow
         Grid.SetColumn(control, 2);
         static double NaturalWidth(TextBlock text)
         {
-            var probe = new TextBlock { Text = text.Text, FontFamily = text.FontFamily, FontSize = text.FontSize };
+            var probe = new TextBlock { Text = text.Text, FontFamily = text.FontFamily, FontSize = text.FontSize, Language = text.Language };
             probe.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
             return probe.DesiredSize.Width;
         }
@@ -233,10 +238,13 @@ public sealed partial class MainWindow
                 titleWidth = NaturalWidth(caption);
                 noteWidth = note == null ? 0 : NaturalWidth(note) / 2;
             }
-            double available = row.ActualWidth - row.Padding.Left - row.Padding.Right -
+            double line = row.ActualWidth - row.Padding.Left - row.Padding.Right -
                 row.BorderThickness.Left - row.BorderThickness.Right -
-                icon.ActualWidth - 2 * row.ColumnSpacing - control.ActualWidth;
-            bool below = available < titleWidth || (note?.Visibility == Visibility.Visible && available < noteWidth);
+                icon.ActualWidth - row.ColumnSpacing;
+            double inline = line - row.ColumnSpacing - Math.Max(titleWidth, note?.Visibility == Visibility.Visible ? noteWidth : 0);
+            if (control == shellChoice)
+                control.MaxWidth = inline >= control.MinWidth ? inline : Math.Max(control.MinWidth, line);
+            bool below = inline < control.ActualWidth;
             if (below == (Grid.GetRow(control) == 1)) return;
             control.HorizontalAlignment = below ? HorizontalAlignment.Left : HorizontalAlignment.Right;
             Grid.SetRow(control, below ? 1 : 0);
@@ -279,6 +287,8 @@ public sealed partial class MainWindow
         Preferences.Visibility = Visibility.Visible;
         options.Content = terminalPage ? input : appearance;
         options.ChangeView(null, 0, null, true);
+        appearanceButton.Style = StyleFor(terminalPage ? "SubtleButtonStyle" : "SelectedPreferencePage");
+        inputButton.Style = StyleFor(terminalPage ? "SelectedPreferencePage" : "SubtleButtonStyle");
         appearanceHighlight.Visibility = terminalPage ? Visibility.Collapsed : Visibility.Visible;
         inputHighlight.Visibility = terminalPage ? Visibility.Visible : Visibility.Collapsed;
         UpdateHeader();

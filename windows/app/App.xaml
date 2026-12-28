@@ -117,6 +117,9 @@
                 <Setter Property="Background" Value="{ThemeResource Selected}"/>
                 <Setter Property="CornerRadius" Value="4"/>
             </Style>
+            <Style TargetType="Button" x:Key="SelectedPreferencePage" BasedOn="{StaticResource SubtleButtonStyle}">
+                <Setter Property="Background" Value="{ThemeResource Selected}"/>
+            </Style>
             <Style TargetType="Border" x:Key="ConnectedMark">
                 <Setter Property="Background" Value="{ThemeResource Connected}"/>
                 <Setter Property="Width" Value="8"/>
@@ -170,7 +173,7 @@
                     </Setter.Value>
                 </Setter>
             </Style>
-            <Style TargetType="ContentControl" x:Key="ConsoleIcon">
+            <Style TargetType="ContentControl" x:Key="ConsoleGlyph">
                 <Setter Property="IsTabStop" Value="False"/>
                 <Setter Property="IsHitTestVisible" Value="False"/>
                 <Setter Property="VerticalAlignment" Value="Center"/>
@@ -179,13 +182,16 @@
                         <ControlTemplate TargetType="ContentControl">
                             <Viewbox>
                                 <Canvas Width="20" Height="20" VerticalAlignment="Center">
-                                    <Path Stroke="{ThemeResource Muted}" StrokeThickness="1.1" StrokeLineJoin="Round"
+                                    <Path Stroke="{TemplateBinding Foreground}" StrokeThickness="1.1" StrokeLineJoin="Round"
                                           Data="M5,3.5 H15 Q17,3.5 17,5.5 V14.5 Q17,16.5 15,16.5 H5 Q3,16.5 3,14.5 V5.5 Q3,3.5 5,3.5 M3,6.5 H17 M5.5,9 L8,11.5 L5.5,14 M10,14 H14" />
                                 </Canvas>
                             </Viewbox>
                         </ControlTemplate>
                     </Setter.Value>
                 </Setter>
+            </Style>
+            <Style TargetType="ContentControl" x:Key="ConsoleIcon" BasedOn="{StaticResource ConsoleGlyph}">
+                <Setter Property="Foreground" Value="{ThemeResource Muted}"/>
             </Style>
             <Style TargetType="FlyoutPresenter" x:Key="PickerStyle">
                 <Setter Property="Background" Value="{ThemeResource MenuSurface}"/>

@@ -41,7 +41,9 @@ public sealed partial class MainWindow
         Setting(group, terminalTransparent, Strings.TerminalTransparent, "\uE81E");
         terminalTransparent.IsOn = data.Flag("terminalTransparent");
         terminalOpacity.Value = data.Int("terminalOpacity", 30);
-        var opacityValue = new TextBlock { VerticalAlignment = VerticalAlignment.Center };
+        var opacityValue = new TextBlock { Text = "100%", VerticalAlignment = VerticalAlignment.Center, TextAlignment = TextAlignment.Right };
+        opacityValue.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
+        opacityValue.MinWidth = opacityValue.DesiredSize.Width;
         AutomationProperties.SetName(terminalOpacity, Strings.Opacity);
         var slider = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
         slider.Children.Add(terminalOpacity);

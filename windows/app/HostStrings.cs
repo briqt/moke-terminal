@@ -76,7 +76,7 @@ internal static partial class Strings
         if (count <= 0) return windows;
         string clients = item.OwnClientsExcluded
             ? (Zh ? $"另有 {count} 个连接" : count == 1 ? "1 other client" : $"{count} other clients")
-            : (Zh ? $"已有 {count} 个连接" : count == 1 ? "1 client connected" : $"{count} clients connected");
+            : (Zh ? $"已有 {count} 个连接" : count == 1 ? "1 client" : $"{count} clients");
         return windows.Length == 0 ? clients : $"{windows} · {clients}";
     }
     internal static string RemoteStatus(string state, bool brief = false) => state switch

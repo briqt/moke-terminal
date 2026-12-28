@@ -168,7 +168,6 @@ public sealed partial class MainWindow
         }
         if (before != compact) UpdateUndo();
         UpdateBadge();
-        MeasurePreview(scale);
         Resize();
         if (widened) ReturnToPage();
     }

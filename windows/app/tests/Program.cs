@@ -231,8 +231,8 @@ internal static unsafe class Program
         string[] expected = Strings.Language == "zh"
             ? ["已有 1 个连接", "已有 2 个连接", "另有 1 个连接", "2 个窗口 · 另有 2 个连接",
                 "2 个窗口", "", "2 个窗口 · 已有 2 个连接"]
-            : ["1 client connected", "2 clients connected", "1 other client", "2 windows · 2 other clients",
-                "2 windows", "", "2 windows · 2 clients connected"];
+            : ["1 client", "2 clients", "1 other client", "2 windows · 2 other clients",
+                "2 windows", "", "2 windows · 2 clients"];
         if (!details.SequenceEqual(expected)) throw new Exception("Remote client count mismatch");
         if (RemoteCatalog.Read(Parse("""{"state":"known","generation":1}""")).State != "unreadable" ||
             RemoteCatalog.Read(Parse("""{"state":"known","generation":1,"items":[]}""")).State != "known" ||
