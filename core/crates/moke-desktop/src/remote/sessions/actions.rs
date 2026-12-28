@@ -172,8 +172,13 @@ impl Sessions {
         if matches!(intent, TmuxIntent::Open { .. }) && old.server.get().is_none() {
             return Err("conflict");
         }
-        self.register(host, intent, old.server.get().cloned(), None, plain)
-            .await
+        let next = self
+            .register(host, intent, old.server.get().cloned(), None, plain)
+            .await?;
+        if old.pending() && old.missing.load(Ordering::Acquire) {
+            next.missing.store(true, Ordering::Release);
+        }
+        Ok(next)
     }
     pub async fn track(&self, link: &Link) {
         if !link.enabled || link.pending() {

@@ -262,7 +262,13 @@ impl Link {
             busy: v.is_some_and(|v| v.busy),
             shell: pending && ready && v.is_some_and(allows_shell),
             ended: self.missing.load(Ordering::Acquire),
-            remembered: self.host.remembered.clone(),
+            // A remembered name cannot identify the replacement of an object
+            // the server has already confirmed is gone.
+            remembered: if self.missing.load(Ordering::Acquire) {
+                None
+            } else {
+                self.host.remembered.clone()
+            },
         }
     }
 }

@@ -266,3 +266,52 @@ fn reconnect_requires_the_same_object_and_a_verified_binding() {
         assert!(!proof.accepts(token, &retry));
     });
 }
+
+#[test]
+fn a_recreated_name_is_selectable_but_never_preselected_after_a_missing_restore() {
+    with_sessions(async |sessions| {
+        let mut saved = host(true);
+        let old = object();
+        saved.remembered = Some(old.name.clone());
+        let link = sessions
+            .register(
+                saved.clone(),
+                TmuxIntent::Open {
+                    target: old.clone(),
+                    take_over: false,
+                },
+                Some(HostKeys {
+                    target: "pin".into(),
+                    jump: None,
+                }),
+                None,
+                false,
+            )
+            .await
+            .unwrap();
+        sessions
+            .port
+            .tmux_snapshot(link.scope.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        let mut replacement = old;
+        replacement.created += 1;
+        observe(&link, &replacement, 5);
+        let mut v = (*link.state().unwrap()).clone();
+        v.restore_missing = true;
+        v.presence = SessionTmuxPresence::Ended {
+            last_binding: None,
+            remote_ended: true,
+        };
+        *link.observed.lock().unwrap() = Some(Arc::new(v));
+        assert_eq!(link.attachment(), Ok(true));
+        let p = link.project(true, true);
+        assert!(p.ended && link.pending());
+        assert!(p.remembered.is_none());
+        let token = projection::token(&projection::key(&replacement));
+        assert_eq!(link.selection(5, &token).unwrap().session, replacement);
+        let retry = sessions.restart(saved, &link).await.unwrap();
+        assert!(retry.pending() && retry.project(true, true).remembered.is_none());
+    })
+}
