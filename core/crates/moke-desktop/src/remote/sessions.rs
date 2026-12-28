@@ -105,6 +105,7 @@ impl Link {
 struct Ledger {
     links: HashMap<String, Arc<Link>>,
     order: Vec<String>,
+    closing: bool,
     requests: HashMap<OperationId, Arc<Request>>,
     workers: HashMap<OperationId, Arc<AtomicBool>>,
 }
@@ -114,6 +115,7 @@ pub struct Sessions {
     catalog: Arc<Catalog>,
     data: Mutex<Ledger>,
     changed: watch::Sender<u64>,
+    working: watch::Sender<()>,
 }
 
 impl Sessions {
@@ -123,6 +125,7 @@ impl Sessions {
             catalog,
             data: Default::default(),
             changed: watch::channel(0).0,
+            working: watch::channel(()).0,
         })
     }
     pub fn changes(&self) -> watch::Receiver<u64> {
@@ -149,6 +152,9 @@ impl Sessions {
         ticket: Option<u64>,
         plain: bool,
     ) -> Result<Arc<Link>> {
+        if self.data.lock().unwrap().closing {
+            return Err("closed");
+        }
         let target = &host.target;
         let stamp = tmux_target_stamp(&target.host, target.jump.as_ref(), target.network.as_ref());
         let enabled = host.config.is_none() && host.card["tmux"] == true;
@@ -198,11 +204,13 @@ impl Sessions {
         if let Some(server) = server {
             let _ = link.server.set(server);
         }
-        self.data
-            .lock()
-            .unwrap()
-            .links
-            .insert(scope.connection_id.clone(), link.clone());
+        {
+            let mut data = self.data.lock().unwrap();
+            if data.closing {
+                return Err("closed");
+            }
+            data.links.insert(scope.connection_id.clone(), link.clone());
+        }
         if !self
             .port
             .tmux_fact(TmuxInput::Register { connection: reg })
@@ -302,18 +310,57 @@ impl Sessions {
         }
     }
     pub async fn finish(&self) -> bool {
-        let links = self
-            .data
-            .lock()
-            .unwrap()
-            .links
-            .values()
-            .cloned()
-            .collect::<Vec<_>>();
-        for link in links {
-            self.close(&link).await;
+        let requests = {
+            let mut data = self.data.lock().unwrap();
+            data.closing = true;
+            for flag in data.workers.values() {
+                flag.store(true, Ordering::Release);
+            }
+            data.requests.values().cloned().collect::<Vec<_>>()
+        };
+        let drain = async {
+            for request in requests {
+                self.cancel(&request).await;
+            }
+            // The control reader keeps running until every claimed task has
+            // returned its receipt. New workers cannot register connections.
+            self.working.closed().await;
+            let links = self
+                .data
+                .lock()
+                .unwrap()
+                .links
+                .values()
+                .cloned()
+                .collect::<Vec<_>>();
+            for link in links {
+                self.close(&link).await;
+            }
+            self.working.closed().await;
+            self.port.tmux_finish().await == Ok(true)
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(4), drain)
+            .await
+            .unwrap_or(false)
+    }
+
+    // A first observation can precede attachment. Only an active open uses
+    // these additional reads; idle polling remains entirely kernel-owned.
+    pub async fn refresh_open(self: &Arc<Self>, serial: u64, link: Arc<Link>) {
+        if link.state().is_some_and(|v| v.refreshing) {
+            return;
         }
-        self.port.tmux_finish().await == Ok(true)
+        if let Ok(request) = self
+            .issue(serial, link, Operation::Refresh, false, Default::default())
+            .await
+        {
+            let owner = self.clone();
+            let working = self.working.subscribe();
+            tokio::spawn(async move {
+                let _guard = working;
+                let _ = owner.answer(&request).await;
+            });
+        }
     }
 
     /// Called by the sole control reader before acknowledging the batch.
@@ -346,23 +393,30 @@ impl Sessions {
                     }
                 }
                 TmuxResource::CheckRoute { scope } => {
+                    if data.closing {
+                        continue;
+                    }
                     let owner = self.clone();
+                    let working = self.working.subscribe();
                     tokio::spawn(async move {
+                        let _guard = working;
                         owner.check_route(scope).await;
                     });
                 }
                 TmuxResource::Release { scope } => {
                     data.links.remove(&scope.connection_id);
                 }
-                // No temporary connections or owned writes are submitted here.
+                // The control reader releases independent login roots.
                 TmuxResource::Handoff { .. } | TmuxResource::Finished { .. } => (),
             }
         }
         for task in delivery.tasks {
             let owner = self.clone();
-            let cancel = Arc::new(AtomicBool::new(false));
+            let cancel = Arc::new(AtomicBool::new(data.closing));
+            let working = self.working.subscribe();
             data.workers.insert(task.id, cancel.clone());
             tokio::spawn(async move {
+                let _guard = working;
                 let id = task.id;
                 owner.execute(task, cancel).await;
                 owner.data.lock().unwrap().workers.remove(&id);

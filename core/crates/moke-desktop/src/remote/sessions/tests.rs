@@ -343,3 +343,38 @@ fn display_edits_leave_the_route_live_but_disabling_persistence_revokes_it() {
         assert!(!current.can_open && current.target_changed);
     })
 }
+
+#[test]
+fn closing_before_the_first_layout_releases_the_registered_connection() {
+    with_sessions(async |sessions| {
+        let link = sessions.first(host(false)).await.unwrap();
+        sessions.adopt(&link);
+        sessions.order(Vec::new()).await;
+        assert!(sessions.get(&link.scope).is_none());
+        assert!(
+            sessions
+                .port
+                .tmux_snapshot(link.scope.clone())
+                .await
+                .unwrap()
+                .is_none()
+        );
+    });
+}
+
+#[test]
+fn shutdown_waits_for_workers_and_declines_late_registrations() {
+    with_sessions(async |sessions| {
+        let _active = sessions.first(host(true)).await.unwrap();
+        let worker = sessions.working.subscribe();
+        let mut closing = std::pin::pin!(sessions.finish());
+        tokio::select! {
+            biased;
+            _=&mut closing=>panic!("worker still owns a receipt"),
+            _=tokio::task::yield_now()=>{}
+        }
+        assert!(matches!(sessions.first(host(true)).await, Err("closed")));
+        drop(worker);
+        assert!(closing.await);
+    });
+}

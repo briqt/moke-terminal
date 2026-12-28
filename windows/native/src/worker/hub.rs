@@ -8,6 +8,36 @@ use crate::preferences::{self, Answer, Job, Reply};
 use std::{task::Poll, time::Duration};
 use tokio::time::Instant;
 
+// A remote attach can finish after the first observation. Retry early,
+// then leave room for one full kernel observation (ten seconds).
+pub(super) struct Attachment {
+    start: Instant,
+    retry: usize,
+}
+impl Attachment {
+    const READS: [u64; 4] = [150, 450, 1050, 2250];
+    const LIMIT: u64 = 11_000;
+    pub(super) fn new(start: Instant) -> Self {
+        Self { start, retry: 0 }
+    }
+    fn wake(&self) -> Instant {
+        self.start
+            + Duration::from_millis(Self::READS.get(self.retry).copied().unwrap_or(Self::LIMIT))
+    }
+    fn due(&mut self, now: Instant) -> Result<bool> {
+        if now >= self.start + Duration::from_millis(Self::LIMIT) {
+            return Err("connect");
+        }
+        if now < self.wake() {
+            return Ok(false);
+        }
+        while self.retry < Self::READS.len() && self.wake() <= now {
+            self.retry += 1;
+        }
+        Ok(true)
+    }
+}
+
 pub(super) struct Hub {
     pub shared: Arc<Shared>,
     draw: watch::Sender<Option<Scene>>,
@@ -140,7 +170,14 @@ impl Hub {
             let wake = self
                 .views
                 .iter()
-                .flat_map(|v| [v.expires, v.dirty.then_some(v.frame_due), v.status.due])
+                .flat_map(|v| {
+                    [
+                        v.expires,
+                        v.dirty.then_some(v.frame_due),
+                        v.status.due,
+                        v.attachment.as_ref().map(Attachment::wake),
+                    ]
+                })
                 .flatten()
                 .min();
             let mut changed = true;
@@ -253,8 +290,25 @@ impl Hub {
                 )
                 .await;
                 if v.phase == "attaching" && !v.removed && v.expires.is_none() {
-                    match link.attachment() {
+                    let mut result = link.attachment();
+                    if result == Ok(false)
+                        && let Some(wait) = &mut v.attachment
+                    {
+                        match wait.due(now) {
+                            Ok(true) => {
+                                self.serial += 1;
+                                kernel
+                                    .sessions
+                                    .refresh_open(self.serial, link.clone())
+                                    .await;
+                            }
+                            Ok(false) => (),
+                            Err(e) => result = Err(e),
+                        }
+                    }
+                    match result {
                         Ok(true) => {
+                            v.attachment = None;
                             v.phase = "ready";
                             v.stage = link.ready_stage();
                             kernel.sessions.track(link).await;
@@ -267,6 +321,10 @@ impl Hub {
                             }
                         }
                         Err(e) => {
+                            if let Some(old) = &v.previous {
+                                v.frame = old.frame.clone();
+                                v.paint();
+                            }
                             v.phase = "failed";
                             v.reason = e;
                             v.stage = "disconnected";
@@ -931,6 +989,17 @@ impl Hub {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn attachment_check_retries_early_and_stops_when_the_client_never_appears() {
+        let start = Instant::now();
+        let mut wait = Attachment::new(start);
+        assert_eq!(wait.due(start), Ok(false));
+        assert_eq!(wait.due(start + Duration::from_millis(160)), Ok(true));
+        assert_eq!(wait.due(start + Duration::from_millis(160)), Ok(false));
+        assert_eq!(wait.due(start + Duration::from_secs(4)), Ok(true));
+        assert_eq!(wait.due(start + Duration::from_secs(12)), Err("connect"));
+    }
 
     #[test]
     fn a_rejected_remote_open_cannot_recreate_a_blank_pane() {

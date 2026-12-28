@@ -117,6 +117,7 @@ struct View {
     expires: Option<tokio::time::Instant>,
     phase: &'static str,
     reason: &'static str,
+    attachment: Option<hub::Attachment>,
     rollback_from: Option<u64>,
     answered: Option<(u64, Arc<moke_desktop::remote::sessions::Link>)>,
     close_proof: Option<moke_desktop::remote::sessions::CloseProof>,
@@ -179,6 +180,7 @@ impl View {
             phase: "new",
             reason: "",
             item: Value::Null,
+            attachment: None,
             rollback_from: None,
             answered: None,
             close_proof: None,
@@ -297,6 +299,7 @@ impl View {
     }
     async fn close(&mut self, kernel: &Kernel) {
         self.answered = None;
+        self.attachment = None;
         let reason = if self.shared.events.closing.load(Ordering::Acquire) {
             "closed"
         } else {
@@ -380,6 +383,7 @@ impl View {
                 self.stage = link.ready_stage();
                 if self.stage == "opening" {
                     self.phase = "attaching";
+                    self.attachment = Some(hub::Attachment::new(tokio::time::Instant::now()));
                 }
             }
             if self.phase != "attaching" {

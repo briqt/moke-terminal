@@ -66,6 +66,9 @@ impl Sessions {
         });
         {
             let mut data = self.data.lock().unwrap();
+            if data.closing {
+                return Err("closed");
+            }
             if data.requests.values().any(|old| {
                 old.source.scope == scope
                     || (old.source.host.target.host.id == request.source.host.target.host.id
@@ -250,6 +253,10 @@ impl Sessions {
     }
     pub(super) async fn execute(&self, task: TmuxTask, cancel: Arc<AtomicBool>) {
         let id = task.id;
+        if cancel.load(Ordering::Acquire) {
+            let _ = self.port.tmux_answer(id, None, TmuxAnswer::Failed).await;
+            return;
+        }
         let mut execution = None;
         let mut response = TmuxAnswer::Failed;
         match task.effect {
