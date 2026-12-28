@@ -23,6 +23,9 @@ internal static unsafe partial class Native
     [LibraryImport(Dll)] internal static partial int moke_create(uint abi, nint wake, out nint host);
     [LibraryImport(Dll)] internal static partial int moke_surface(nint host, ulong view, nint window, nint panel);
     [LibraryImport(Dll)] internal static partial int moke_resize(nint host, ulong view, in Size size);
+    [LibraryImport(Dll)] internal static partial int moke_material_device(out nint device);
+    [LibraryImport(Dll)] internal static partial int moke_material_resize(nint host, ulong view, in Size size,
+        nint surface, uint opacity, ulong token);
     [LibraryImport(Dll)] internal static partial int moke_focus(nint host, ulong view, nint input);
     [LibraryImport(Dll)] internal static partial int moke_shortcut(nint host, in Key key);
     [LibraryImport(Dll)] internal static partial int moke_key(nint host, ulong view, in Key key);
@@ -37,6 +40,7 @@ internal static unsafe partial class Native
     [LibraryImport("kernel32", EntryPoint = "OutputDebugStringW", StringMarshalling = StringMarshalling.Utf16)]
     internal static partial void OutputDebugString(string message);
     [LibraryImport("user32")] internal static partial uint GetDoubleClickTime();
+    [LibraryImport("user32")] internal static partial int GetSystemMetrics(int index);
     [LibraryImport("user32")] internal static partial int GetSystemMetricsForDpi(int index, uint dpi);
     [LibraryImport("user32")] internal static partial int IsChild(nint parent, nint child);
     [LibraryImport("user32")] internal static partial uint GetDpiForWindow(nint window);

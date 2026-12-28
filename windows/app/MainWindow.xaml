@@ -155,9 +155,13 @@
                         GotFocus="GotTerminal" LostFocus="LostTerminal" CharacterReceived="Character"
                         PointerPressed="Pressed" PointerReleased="Released" PointerMoved="Moved"
                         PointerWheelChanged="Wheel" PointerCaptureLost="LostPointer">
-                        <Border Background="{ThemeResource Paper}" CornerRadius="8,0,0,0"
+                        <Border Background="Transparent" CornerRadius="8,0,0,0"
                                 BorderThickness="1,1,0,0" BorderBrush="{ThemeResource Edge}">
-                            <SwapChainPanel x:Name="Panel" />
+                            <Grid>
+                                <Border x:Name="TerminalPaper" Background="{ThemeResource Paper}"/>
+                                <SwapChainPanel x:Name="Panel"/>
+                                <Border x:Name="TerminalPlane" IsHitTestVisible="False"/>
+                            </Grid>
                         </Border>
                     </ContentControl>
                     <Grid x:Name="PastePane" Visibility="Collapsed" Background="Transparent"

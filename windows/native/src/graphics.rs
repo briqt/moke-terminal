@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The panel stays in the UI apartment. Only the DXGI chain crosses threads.
+pub(super) mod material;
 use super::*;
 use moke_vt::{Frame, Point, Width};
 use std::{collections::HashMap, time::Duration};
@@ -62,10 +63,12 @@ pub fn refresh_period() -> Duration {
 
 pub async fn render(shared: Arc<Shared>, mut frames: tokio::sync::watch::Receiver<Option<Scene>>) {
     let mut gpu: Option<Device> = None;
+    let mut canvas = material::Renderer::default();
     let mut warned = false;
     'frame: while frames.changed().await.is_ok() {
         let Some(mut next) = frames.borrow_and_update().clone() else {
             gpu = None;
+            canvas.reset();
             shared
                 .chain
                 .lock()
@@ -79,6 +82,36 @@ pub async fn render(shared: Arc<Shared>, mut frames: tokio::sync::watch::Receive
                 return;
             }
 
+            if let Some((generation, target)) = shared.drawing() {
+                if generation != next.generation {
+                    continue 'frame;
+                }
+                gpu = None;
+                let first = !canvas.current(&next);
+                if canvas.present(&next, &target).is_err() {
+                    if canvas.fail(target.token) {
+                        shared.events.notify(
+                            next.view,
+                            "surfaceFallback",
+                            serde_json::json!(target.token),
+                        );
+                    }
+                } else if first {
+                    shared.events.notify(
+                        next.view,
+                        "surfaceReady",
+                        serde_json::json!(target.token),
+                    );
+                    if warned {
+                        shared
+                            .events
+                            .notify(next.view, "recovered", serde_json::json!("render"));
+                        warned = false;
+                    }
+                }
+                continue 'frame;
+            }
+            canvas.reset();
             let result = (|| -> Result<()> {
                 #[cfg(debug_assertions)]
                 if next.device == u64::MAX
@@ -243,6 +276,70 @@ struct Layouts {
     cells: HashMap<(char, usize), IDWriteTextLayout>,
     formats: Vec<IDWriteTextFormat>,
 }
+impl Layouts {
+    fn for_size(text: &IDWriteFactory, s: Size) -> Result<Self> {
+        unsafe {
+            let mut layouts = Layouts::default();
+            let mut fonts = None;
+            text.GetSystemFontCollection(&mut fonts, false)?;
+            let mut found = windows_core::BOOL::default();
+            if let Some(fonts) = fonts {
+                let mut index = 0;
+                fonts.FindFamilyName(w!("Cascadia Mono"), &mut index, &mut found)?;
+            }
+            let family = if found.as_bool() {
+                w!("Cascadia Mono")
+            } else {
+                w!("Consolas")
+            };
+            for style in 0..4 {
+                let fmt = text.CreateTextFormat(
+                    family,
+                    None,
+                    if style & 1 != 0 {
+                        DWRITE_FONT_WEIGHT_BOLD
+                    } else {
+                        DWRITE_FONT_WEIGHT_NORMAL
+                    },
+                    if style & 2 != 0 {
+                        DWRITE_FONT_STYLE_ITALIC
+                    } else {
+                        DWRITE_FONT_STYLE_NORMAL
+                    },
+                    DWRITE_FONT_STRETCH_NORMAL,
+                    s.half_points() as f32 * s.dpi as f32 / 144.,
+                    w!(""),
+                )?;
+                fmt.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+                fmt.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+                layouts.formats.push(fmt);
+            }
+            Ok(layouts)
+        }
+    }
+}
+
+fn rendering_device() -> Result<ID3D11Device> {
+    unsafe {
+        let mut d3d = None;
+        let mut create = |driver| {
+            D3D11CreateDevice(
+                None,
+                driver,
+                HMODULE::default(),
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                None,
+                D3D11_SDK_VERSION,
+                Some(&mut d3d),
+                None,
+                None,
+            )
+        };
+        create(D3D_DRIVER_TYPE_HARDWARE).or_else(|_| create(D3D_DRIVER_TYPE_WARP))?;
+        Ok(d3d.unwrap())
+    }
+}
+
 struct Device {
     chain: IDXGISwapChain1,
     target: Option<ID2D1RenderTarget>,
@@ -256,22 +353,7 @@ struct Device {
 impl Device {
     fn new(scene: &Scene) -> Result<Self> {
         unsafe {
-            let mut d3d = None;
-            let mut create = |driver| {
-                D3D11CreateDevice(
-                    None,
-                    driver,
-                    HMODULE::default(),
-                    D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-                    None,
-                    D3D11_SDK_VERSION,
-                    Some(&mut d3d),
-                    None,
-                    None,
-                )
-            };
-            create(D3D_DRIVER_TYPE_HARDWARE).or_else(|_| create(D3D_DRIVER_TYPE_WARP))?;
-            let d3d = d3d.unwrap();
+            let d3d = rendering_device()?;
             let dxgi: IDXGIDevice = d3d.cast()?;
             // Bound the queue without delaying the first change after an idle interval.
             dxgi.cast::<IDXGIDevice1>()?.SetMaximumFrameLatency(1)?;
@@ -338,41 +420,7 @@ impl Device {
                         ..Default::default()
                     },
                 )?);
-                self.layouts = Layouts::default();
-                let mut fonts = None;
-                self.text.GetSystemFontCollection(&mut fonts, false)?;
-                let mut found = windows_core::BOOL::default();
-                if let Some(fonts) = fonts {
-                    let mut index = 0;
-                    fonts.FindFamilyName(w!("Cascadia Mono"), &mut index, &mut found)?;
-                }
-                let family = if found.as_bool() {
-                    w!("Cascadia Mono")
-                } else {
-                    w!("Consolas")
-                };
-                for style in 0..4 {
-                    let fmt = self.text.CreateTextFormat(
-                        family,
-                        None,
-                        if style & 1 != 0 {
-                            DWRITE_FONT_WEIGHT_BOLD
-                        } else {
-                            DWRITE_FONT_WEIGHT_NORMAL
-                        },
-                        if style & 2 != 0 {
-                            DWRITE_FONT_STYLE_ITALIC
-                        } else {
-                            DWRITE_FONT_STYLE_NORMAL
-                        },
-                        DWRITE_FONT_STRETCH_NORMAL,
-                        s.half_points() as f32 * s.dpi as f32 / 144.,
-                        w!(""),
-                    )?;
-                    fmt.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
-                    fmt.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
-                    self.layouts.formats.push(fmt);
-                }
+                self.layouts = Layouts::for_size(&self.text, s)?;
             }
             self.size = s;
             Ok(())
@@ -445,6 +493,13 @@ impl Device {
                     right: s.width as i32,
                     bottom: end,
                 });
+                if !full {
+                    painter.fill(
+                        rect(0., top as f32, s.width as f32, h as f32),
+                        scene.paper(),
+                        1.,
+                    );
+                }
                 painter.row(scene, row, i as i32, top as f32)?;
             }
             target.PopAxisAlignedClip();
@@ -587,7 +642,6 @@ impl Painter<'_> {
         let h = f.size.cell_height as f32;
         let left = s.size.padding() as f32;
         let cursor = f.visible && line == s.cursor_line() && s.preedit.is_empty();
-        self.fill(rect(0., y, s.size.width as f32, h), s.paper(), 1.);
         // Fill the whole row before drawing ink, so overhangs survive.
         for background in [true, false] {
             let mut run: Option<(f32, f32, Rgb)> = None;
@@ -601,7 +655,8 @@ impl Painter<'_> {
                 let flags = style.flags;
                 let mut fg = s.palette(style.fg, s.ink());
                 let mut bg = s.palette(style.bg, s.paper());
-                if f.modes.reverse ^ (flags & 16 != 0) {
+                let reversed = f.modes.reverse ^ (flags & 16 != 0);
+                if reversed {
                     std::mem::swap(&mut fg, &mut bg);
                 }
                 if flags & 4 != 0 && s.size.light != 2 {
@@ -609,7 +664,8 @@ impl Painter<'_> {
                         fg[i] = ((fg[i] as u16 + bg[i] as u16) / 2) as u8;
                     }
                 }
-                if s.selected(line + f.first, c.col) {
+                let selected = s.selected(line + f.first, c.col);
+                if selected {
                     bg = if s.size.light == 2 {
                         fg = system(Gdi::COLOR_HIGHLIGHTTEXT);
                         system(Gdi::COLOR_HIGHLIGHT)
@@ -637,7 +693,10 @@ impl Painter<'_> {
                     bg = caret;
                 }
                 if background {
-                    if let Some((_, end, old)) = &mut run
+                    let solid =
+                        material::solid(bg, s.paper(), reversed, selected, here && shape == 1);
+                    if solid
+                        && let Some((_, end, old)) = &mut run
                         && *end == x
                         && *old == bg
                     {
@@ -647,7 +706,7 @@ impl Painter<'_> {
                     if let Some((start, end, old)) = run.take() {
                         self.fill(rect(start, y, end - start, h), old, 1.);
                     }
-                    if bg != s.paper() {
+                    if solid {
                         run = Some((x, x + width, bg));
                     }
                     continue;

@@ -166,6 +166,9 @@ internal sealed class Connection(RemoteHost target)
     internal bool Choosing => Stage == "selecting" && Pending && !Cancelling && Question == null;
     internal bool Reopens(RemoteHost host) => Pending && host.Tmux &&
         host.SameEndpoint(Target) && Target.Revision == host.Revision;
+    internal bool ReuseOnly => !Pending && Stage != "disconnected";
+    internal bool HasList(ulong attempt) => Target.Tmux && attempt != 0 && Attempt == attempt &&
+        Stage is ("ready" or "selecting") && Catalog.State == "known";
     internal ulong ServerQuestion { get; private set; }
     internal ulong PaneSample { get; private set; }
     internal bool AcceptsInput => !Cancelling && Question == null &&
@@ -255,10 +258,20 @@ internal sealed class Connection(RemoteHost target)
     internal bool Snapshot(JsonElement value)
     {
         if (value.Str("source") != Target.Source || value.Str("host") != Target.Id ||
-            (Target.Config && value.Str("route") != Target.Route) ||
-            !SelectAttempt(value.Number("attempt"))) return false;
+            (Target.Config && value.Str("route") != Target.Route)) return false;
         var stage = value.Str("stage");
         if (value.Str("phase") is "failed" or "ended") stage = "disconnected";
+        ulong attempt = value.Number("attempt");
+        ulong from = value.Number("rollbackFrom");
+        if (attempt != Attempt && from != 0)
+        {
+            // A cancelled replacement can restore only its own disconnected predecessor.
+            if (from != Attempt || attempt != previous || attempt == 0 || stage != "disconnected" ||
+                Question != null || (Command != 0 && !Cancelling)) return false;
+            previous = Attempt;
+            Attempt = attempt;
+        }
+        else if (!SelectAttempt(attempt)) return false;
         if (Target.Tmux && value.Flag("tmux"))
         {
             if (value.Str("destination") == "pending") Pending = true;
@@ -269,8 +282,15 @@ internal sealed class Connection(RemoteHost target)
         {
             if (lastCatalog.ValueKind == JsonValueKind.Undefined || !JsonElement.DeepEquals(lastCatalog, list))
             {
+                bool sameItems = Catalog.State == "known" && list.Str("state") == "known" &&
+                    list.Number("generation") != 0 && Catalog.Ended == list.Flag("ended") &&
+                    list.Field("items").ValueKind == JsonValueKind.Array &&
+                    JsonElement.DeepEquals(lastCatalog.Field("items"), list.Field("items"));
                 lastCatalog = list.Clone();
-                Catalog = RemoteCatalog.Read(list);
+                Catalog = sameItems ? Catalog with
+                {
+                    Generation = list.Number("generation"), Busy = list.Flag("busy"), Shell = list.Flag("shell")
+                } : RemoteCatalog.Read(list);
             }
         }
         else

@@ -99,7 +99,10 @@ public sealed partial class MainWindow
         };
         AutomationProperties.SetName(preview, Strings.Preview);
         preview.SizeChanged += (_, _) => Resize();
-        appearance.Children.Add(new Border { Child = preview, CornerRadius = new CornerRadius(6) });
+        var sample = new Grid();
+        sample.Children.Add(preview);
+        sample.Children.Add(previewPlane);
+        appearance.Children.Add(new Border { Child = sample, CornerRadius = new CornerRadius(6) });
         var ui = Group(appearance, Strings.Interface);
         Setting(ui, themes, Strings.Theme, new ContentControl { Style = StyleFor("ThemeIcon"), Width = 16, Height = 16 });
         Setting(ui, transparent, Strings.Transparency, "\uE81E", system.AdvancedEffectsEnabled ? "" : Strings.NoTransparency);
@@ -127,6 +130,8 @@ public sealed partial class MainWindow
         {
             if (loading) return;
             ApplyTheme();
+            UpdateMaterialControls();
+            Resize(true);
             Save("transparent", transparent.IsOn);
         };
         size.ValueChanged += (_, e) =>
@@ -192,10 +197,10 @@ public sealed partial class MainWindow
         return group;
     }
 
-    private static void Setting(StackPanel group, Control control, string title, string glyph, string hint = "")
+    private static Grid Setting(StackPanel group, Control control, string title, string glyph, string hint = "")
         => Setting(group, control, title, new FontIcon { Glyph = glyph, FontSize = 16 }, hint);
 
-    private static void Setting(StackPanel group, Control control, string title, FrameworkElement icon, string hint = "")
+    private static Grid Setting(StackPanel group, Control control, string title, FrameworkElement icon, string hint = "")
     {
         AutomationProperties.SetName(control, title);
         AutomationProperties.SetHelpText(control, hint);
@@ -231,6 +236,7 @@ public sealed partial class MainWindow
         row.Children.Add(info);
         row.Children.Add(field);
         group.Children.Add(row);
+        return row;
     }
 
     private Storyboard? entrance;
@@ -356,6 +362,7 @@ public sealed partial class MainWindow
         size.Value = font / 2.0;
         themes.SelectedIndex = Math.Max(0, Array.IndexOf(themeIds, data.Str("theme")));
         transparent.IsOn = data.Field("transparent").ValueKind != JsonValueKind.False;
+        SetUpMaterial(data);
         ask.IsOn = data.Field("confirmClose").ValueKind != JsonValueKind.False;
         rightClick.SelectedIndex = data.Flag("rightClickPaste") ? 1 : 0;
         autoCopy.IsOn = data.Flag("copyOnSelect");

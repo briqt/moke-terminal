@@ -171,6 +171,38 @@ internal static unsafe class Program
             (ulong)beforeSwitch["paneSample"] != 0 || (ulong)regular.PasteTarget()["paneSample"] != 3 ||
             (ulong)regular.PasteTarget()["attempt"] != 4 || !regular.AcceptsInput)
             throw new Exception("Paste target did not follow the observed pane");
+        if (!regular.ReuseOnly) throw new Exception("A live shell could be replaced");
+        regular.BeginSelection(22);
+        if (!regular.Snapshot(Parse("""{"host":"a","source":"saved","tmux":true,"attempt":7,"stage":"login","destination":"remote"}""")) ||
+            !regular.Prompt(Parse("""{"attempt":7,"ask":11,"kind":"password","address":"example.invalid","user":"u","port":22}""")))
+            throw new Exception("A login racing a disconnect could not present its question");
+        regular.Cancel();
+        regular.FinishSelection(Parse("""{"status":"cancelled"}"""));
+        if (regular.Snapshot(choice) ||
+            regular.Snapshot(Parse("""{"host":"a","source":"saved","tmux":true,"attempt":4,"rollbackFrom":6,"stage":"disconnected"}""")) ||
+            !regular.Snapshot(Parse("""{"host":"a","source":"saved","tmux":true,"attempt":4,"rollbackFrom":7,"stage":"disconnected","destination":"shell"}""")) ||
+            regular.Attempt != 4 || regular.Pending || regular.AcceptsInput || regular.ReuseOnly)
+            throw new Exception("Cancellation did not restore only its own disconnected predecessor");
+        var retry = new Connection(mux);
+        retry.Begin(32);
+        if (!retry.Snapshot(choice)) throw new Exception("Missing pending connection");
+        retry.Complete(Parse("""{"status":"ok"}"""));
+        var initial = retry.Catalog;
+        if (!retry.Snapshot(Parse("""
+            {"host":"a","source":"saved","tmux":true,"destination":"pending","attempt":4,"stage":"selecting",
+             "remoteList":{"state":"known","generation":7,"shell":true,"items":[{"token":"t","name":"dev","landing":3}]}}
+            """)) || retry.Catalog.Generation != 7 || !ReferenceEquals(retry.Catalog.Items, initial.Items) ||
+            !retry.HasList(4) || retry.HasList(5))
+            throw new Exception("An unchanged refresh discarded its rows or reused another attempt");
+        retry.BeginSelection(33);
+        if (!retry.Snapshot(Parse("""{"host":"a","source":"saved","tmux":true,"attempt":8,"stage":"login","destination":"remote"}""")))
+            throw new Exception("The candidate did not begin");
+        retry.Cancel();
+        if (!retry.Snapshot(Parse("""{"host":"a","source":"saved","tmux":true,"attempt":4,"rollbackFrom":8,"stage":"disconnected","destination":"pending"}""")))
+            throw new Exception("Rollback before command completion was lost");
+        retry.FinishSelection(Parse("""{"status":"cancelled"}"""));
+        if (!retry.Reopens(mux) || retry.Attempt != 4 || retry.AcceptsInput || retry.HasList(4))
+            throw new Exception("Reopening after cancellation lost the original pending row");
         var ended = RemoteCatalog.Read(Parse("""
             {"state":"known","generation":2,"ended":true,"items":[{"name":"dev","token":"replacement","landing":3,"selected":true}]}
             """));

@@ -258,20 +258,37 @@ fn read_checked(path: &Path) -> io::Result<File> {
 
 /// A signalled handle stays signalled. The old generation can never become valid again.
 #[derive(Default)]
-pub(crate) struct Changes(HashMap<PathBuf, isize>);
+pub(crate) struct Changes(HashMap<(PathBuf, u32), isize>);
 impl Changes {
     fn watch(&mut self, path: &Path) -> Result<()> {
-        if self.0.contains_key(path) {
+        self.watch_for(
+            path,
+            FILE_NOTIFY_CHANGE_DIR_NAME
+                | FILE_NOTIFY_CHANGE_FILE_NAME
+                | FILE_NOTIFY_CHANGE_LAST_WRITE
+                | FILE_NOTIFY_CHANGE_SIZE
+                | FILE_NOTIFY_CHANGE_SECURITY,
+        )
+    }
+
+    // A missing directory can only appear through a name change. Watching
+    // writes in the nearest existing ancestor would also invalidate login
+    // when an unrelated directory, including the trust store, is updated.
+    fn watch_missing(&mut self, path: &Path) -> Result<()> {
+        self.watch_for(
+            path,
+            FILE_NOTIFY_CHANGE_DIR_NAME | FILE_NOTIFY_CHANGE_FILE_NAME,
+        )
+    }
+
+    fn watch_for(&mut self, path: &Path, flags: u32) -> Result<()> {
+        let key = (path.to_owned(), flags);
+        if self.0.contains_key(&key) {
             return Ok(());
         }
         if self.0.len() >= 64 {
             return Err("too_large");
         }
-        let flags = FILE_NOTIFY_CHANGE_DIR_NAME
-            | FILE_NOTIFY_CHANGE_FILE_NAME
-            | FILE_NOTIFY_CHANGE_LAST_WRITE
-            | FILE_NOTIFY_CHANGE_SIZE
-            | FILE_NOTIFY_CHANGE_SECURITY;
         // SAFETY: a terminated local directory name. The returned notification
         // is owned here until the last snapshot is dropped.
         let handle =
@@ -279,7 +296,7 @@ impl Changes {
         if handle == INVALID_HANDLE_VALUE {
             return Err("read");
         }
-        self.0.insert(path.to_owned(), handle as isize);
+        self.0.insert(key, handle as isize);
         Ok(())
     }
     pub fn valid(&self) -> bool {
@@ -411,7 +428,7 @@ impl Scan {
         let f = match options.open(path) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 if let Some(parent) = path.parent() {
-                    self.changes.watch(parent)?
+                    self.changes.watch_missing(parent)?
                 }
                 return Ok(false);
             }
@@ -638,6 +655,23 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_missing_system_folder_does_not_watch_unrelated_application_writes() {
+        let temp = Temp::new();
+        let _store = super::super::storage::Storage::open_profile(&temp.0).unwrap();
+        let home = temp.0.join(".moke");
+        let ssh = home.join(".ssh");
+        let app = home.join(".moke");
+        fs::create_dir(&app).unwrap();
+        fs::create_dir(&ssh).unwrap();
+        fs::write(ssh.join("config"), b"Host box\n IdentityFile none\n").unwrap();
+        let snapshot = Snapshot::read(Some(home.clone()), |_| {}).unwrap();
+        fs::write(app.join("temporary"), b"synthetic").unwrap();
+        fs::rename(app.join("temporary"), app.join("trust.bin")).unwrap();
+        assert!(snapshot.changes.valid());
+        fs::create_dir(home.join("ProgramData")).unwrap();
+        assert!(!snapshot.changes.valid());
+    }
     #[test]
     fn absolute_paths_can_vary_the_case_of_existing_profile_folders() {
         let temp = Temp::new();
