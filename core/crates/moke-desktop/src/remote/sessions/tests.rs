@@ -132,13 +132,42 @@ fn admission_and_late_selection_do_not_change_the_target() {
         t.created += 1;
         observe(&link, &t, 3);
         assert_eq!(link.selection(3, &token), Err("stale"));
+        let mut v = (*link.state().unwrap()).clone();
+        v.can_create = true;
+        v.can_manage = true;
+        *link.observed.lock().unwrap() = Some(Arc::new(v));
+        assert!(matches!(link.management(3, "renamed", None), Err("exists")));
+        assert!(matches!(
+            link.management(3, "bad.name", None),
+            Err("invalid")
+        ));
+        assert!(matches!(
+            link.management(3, "new", Some(&token)),
+            Err("stale")
+        ));
+        assert!(matches!(
+            link.management(3, "new", None),
+            Ok(Operation::Create(_))
+        ));
         let frozen = sessions
-            .issue(1, link.clone(), None, false, Default::default())
+            .issue(
+                1,
+                link.clone(),
+                Operation::Refresh,
+                false,
+                Default::default(),
+            )
             .await
             .unwrap();
         assert!(matches!(
             sessions
-                .issue(2, link.clone(), None, false, Default::default())
+                .issue(
+                    2,
+                    link.clone(),
+                    Operation::Refresh,
+                    false,
+                    Default::default()
+                )
                 .await,
             Err("busy")
         ));
@@ -218,10 +247,22 @@ fn reconnect_requires_the_same_object_and_a_verified_binding() {
         *link.observed.lock().unwrap() = Some(Arc::new(v));
         assert_eq!(link.attachment(), Ok(true));
         assert_eq!(link.ready_stage(), "ready");
+        let proof = link.close_proof(true).unwrap();
+        let shown = proof.report();
+        let token = shown["closeToken"].as_str().unwrap();
+        assert!(proof.accepts(token, &link));
+        assert!(!proof.accepts("late", &link));
+        let mut changed = (*link.state().unwrap()).clone();
+        if let SessionTmuxPresence::Attached { binding } = &mut changed.presence {
+            binding.client.created += 1;
+        }
+        *link.observed.lock().unwrap() = Some(Arc::new(changed));
+        assert!(!proof.accepts(token, &link));
         let retry = sessions.restart(host(true), &link).await.unwrap();
         assert_ne!(retry.scope.connection_id, link.scope.connection_id);
         assert_eq!(retry.intent, link.intent);
         assert_eq!(retry.server.get(), link.server.get());
         assert_eq!(retry.ready_stage(), "opening");
+        assert!(!proof.accepts(token, &retry));
     });
 }

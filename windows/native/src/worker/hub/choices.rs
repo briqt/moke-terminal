@@ -4,7 +4,7 @@
 //! A view is a proposed landing place. Only the confirmed connection may
 //! become active. A concurrent switch never changes the target of a request.
 use super::*;
-use moke_desktop::remote::sessions::{Answer as Outcome, Link, Request};
+use moke_desktop::remote::sessions::{Answer as Outcome, Link, Operation, Request};
 use moke_domain::{Destination, TmuxSessionRef};
 
 pub(super) struct Pending {
@@ -15,6 +15,7 @@ pub(super) struct Pending {
     target: Option<TmuxSessionRef>,
     flag: Arc<AtomicBool>,
     is_new: bool,
+    management: Option<Arc<moke_desktop::remote::Login>>,
 }
 
 impl Pending {
@@ -22,7 +23,7 @@ impl Pending {
         hub.index(self.source).is_some_and(|i| {
             let v = &hub.views[i];
             !v.removed
-                && v.phase == "ready"
+                && (v.phase == "ready" || self.request.writing() && v.phase == "ended")
                 && v.expires.is_none()
                 && v.link
                     .as_ref()
@@ -55,9 +56,25 @@ pub(super) struct Finished {
 }
 
 impl Hub {
+    pub(super) fn management_login(
+        &self,
+        view: u64,
+        attempt: u64,
+    ) -> Option<&Arc<moke_desktop::remote::Login>> {
+        self.choices
+            .values()
+            .filter(|c| {
+                c.landing == view
+                    && c.source_live(self)
+                    && c.candidate_live(self)
+                    && !c.request.cancelled()
+            })
+            .filter_map(|c| c.management.as_ref())
+            .find(|a| a.attempt == attempt)
+    }
     pub(super) async fn choose(&mut self, kernel: &Kernel, job: Job) -> Result<Option<Value>> {
         let view = job.view;
-        let source = if job.op == Op::RemoteSelect {
+        let source = if matches!(job.op, Op::RemoteSelect | Op::RemoteCreate) {
             job.args["sourceView"].as_u64().ok_or("invalid")?
         } else {
             view
@@ -100,15 +117,37 @@ impl Hub {
         let mut fresh = false;
         let mut can_replace = false;
         let mut original = None;
-        let choice = if job.op == Op::RemoteSelect {
-            let stamp = job.args["generation"].as_i64().ok_or("stale")?;
-            let token = job.args["token"].as_str().ok_or("invalid")?;
-            let choice = link.selection(stamp, token)?;
-            let suggested = v.remote_list["items"]
-                .as_array()
-                .and_then(|rows| rows.iter().find(|row| row["token"] == token))
-                .and_then(|row| row["landing"].as_u64())
-                .ok_or("stale")?;
+        let stamp = job.args["generation"].as_i64().unwrap_or_default();
+        let identity = job.args["token"].as_str();
+        let operation = match job.op {
+            Op::RemoteCreate | Op::RemoteRename => {
+                if crate::preferences::test_home().is_none() {
+                    return Err("unsupported");
+                }
+                let name = job.args["name"].as_str().ok_or("invalid")?;
+                let token = if job.op == Op::RemoteRename {
+                    Some(identity.ok_or("invalid")?)
+                } else {
+                    None
+                };
+                link.management(stamp, name, token)?
+            }
+            Op::RemoteSelect => {
+                Operation::Select(link.selection(stamp, identity.ok_or("invalid")?)?)
+            }
+            Op::RemoteRefresh => Operation::Refresh,
+            _ => return Err("unsupported"),
+        };
+        if matches!(operation, Operation::Select(_) | Operation::Create(_)) {
+            let suggested = if matches!(operation, Operation::Create(_)) {
+                v.remote_list["landing"].as_u64()
+            } else {
+                v.remote_list["items"]
+                    .as_array()
+                    .and_then(|rows| rows.iter().find(|row| row["token"].as_str() == identity))
+                    .and_then(|row| row["landing"].as_u64())
+            }
+            .ok_or("stale")?;
             fresh = suggested == 0;
             if fresh {
                 if view <= self.high {
@@ -133,17 +172,66 @@ impl Hub {
                 can_replace = prior.pending() || matches!(to.phase, "ended" | "failed");
                 original = Some(prior.clone());
             }
-            Some(choice)
         } else {
             original = Some(link.clone());
+        }
+        self.serial += 1;
+        let target = operation.selection().map(|s| s.session.clone());
+        let management = if matches!(operation, Operation::Create(_) | Operation::Rename(..)) {
+            let shared = self.shared.clone();
+            let owner = if fresh {
+                0
+            } else {
+                self.index(view)
+                    .and_then(|i| self.views[i].login.as_ref())
+                    .ok_or("stale")?
+                    .attempt
+            };
+            let command = job.id;
+            let auth = moke_desktop::remote::Login::new(
+                kernel.port.clone(),
+                link.host.clone(),
+                self.serial,
+                kernel.catalog.clone(),
+                job.cancel.clone(),
+                move |event, mut body| {
+                    body["ownerAttempt"] = owner.into();
+                    body["command"] = command.into();
+                    shared.events.notify(
+                        view,
+                        if event == "ask" {
+                            "manageAsk"
+                        } else {
+                            "manageDismiss"
+                        },
+                        body,
+                    )
+                },
+            );
+            kernel.register(auth.clone());
+            Some(auth)
+        } else {
             None
         };
-        self.serial += 1;
-        let target = choice.as_ref().map(|c| c.session.clone());
-        let request = kernel
+        let request = match kernel
             .sessions
-            .issue(self.serial, link, choice, can_replace, job.cancel.clone())
-            .await?;
+            .issue(
+                self.serial,
+                link,
+                operation,
+                can_replace,
+                job.cancel.clone(),
+            )
+            .await
+        {
+            Ok(r) => r,
+            Err(e) => {
+                if let Some(auth) = management {
+                    kernel.unregister(auth.attempt)
+                }
+                return Err(e);
+            }
+        };
         let manager = kernel.sessions.clone();
         let tx = self.finishes.clone();
         let id = job.id;
@@ -157,6 +245,7 @@ impl Hub {
                 target,
                 flag: job.cancel,
                 is_new: fresh,
+                management,
             },
         );
         tokio::spawn(async move {
@@ -182,6 +271,9 @@ impl Hub {
         for id in ids {
             let choice = self.choices.remove(&id).unwrap();
             kernel.sessions.cancel(&choice.request).await;
+            if let Some(auth) = choice.management {
+                kernel.unregister(auth.attempt)
+            }
             self.shared
                 .events
                 .finish(id, Err(if all { "closed" } else { "cancelled" }));
@@ -206,6 +298,9 @@ impl Hub {
             }
             return;
         };
+        if let Some(auth) = &choice.management {
+            kernel.unregister(auth.attempt)
+        }
         let valid = choice.source_live(self)
             && !choice.request.cancelled()
             && !choice.request.source().changed();
@@ -236,7 +331,7 @@ impl Hub {
                 Err("stale")
             }
             Ok(Outcome::Reuse(link)) if valid => self.reused(kernel, &choice, &link).await,
-            Ok(Outcome::Refreshed) if valid => Ok(choice.source),
+            Ok(Outcome::Refreshed | Outcome::Updated) if valid => Ok(choice.source),
             Err(code) => Err(code),
             _ => Err("stale"),
         };

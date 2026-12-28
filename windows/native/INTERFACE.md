@@ -287,3 +287,33 @@ locate the confirmed session. A reused session keeps its existing login.
 The result precedes exit of a redundant picker. Do not steal focus after
 a switch. A stale selection requires another explicit choice. Restart
 retains the original destination and never creates a replacement session.
+
+### Management checks in isolated development profiles
+
+In an isolated debug profile, check `info.data.tmuxCreate`,
+`info.data.tmuxManage` and `info.data.tmuxClose` independently. The choices
+list supplies `canCreate`, `defaultName` and a suggested `landing`.
+A manageable item has `canManage:true`. Creation and renaming require a
+user action and a current generation. A confirmed creation supplies its
+own object identity. No later step looks it up by name.
+
+```json
+{"op":"remoteCreate","view":4,"sourceView":4,"attempt":5,"generation":7,"name":"work"}
+{"op":"remoteRename","view":4,"attempt":5,"generation":7,"token":"…","name":"work"}
+{"op":"remoteCloseCheck","view":4,"attempt":5}
+{"op":"close","view":4,"attempt":5,"closeToken":"…"}
+```
+
+Management may ask for a password using an independent authentication
+attempt. The `manageAsk` and `manageDismiss` events add `ownerAttempt` and
+`command` to the regular question fields. Check both before showing the
+question. Use its own attempt and ask number with `answer`. For a new
+landing pane ownerAttempt is zero. A subsequent terminal login has a
+separate attempt. Keep the source pane when opening a new one. Discard
+a provisional pane if no terminal login was started. Never repeat a write
+after an unknown outcome.
+
+A close check freezes the connection and any verified client. It returns
+`closeToken`, `action` (ask or close), `name`, `otherClients`, `unknown`
+and `canEnd:false`. Only disconnect locally. A stale token requires
+another check.

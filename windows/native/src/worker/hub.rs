@@ -367,6 +367,7 @@ impl Hub {
                         .map(|i| &self.views[i])
                         .filter(|v| v.expires.is_none() && v.phase == "starting")
                         .and_then(|v| v.login.as_ref())
+                        .or_else(|| self.management_login(view, attempt))
                         .ok_or("stale")
                         .and_then(|login| login.answer(attempt, ask, prompt))
                 };
@@ -428,8 +429,19 @@ impl Hub {
         let Job { id, view, op, .. } = job;
         let mut data = json!({});
         match op {
-            Op::Info => data = json!({"abi":ABI,"remote":1,"config":1,"tmux":1}),
-            Op::RemoteRefresh | Op::RemoteShell | Op::RemoteSelect => {
+            Op::Info => {
+                data = json!({"abi":ABI,"remote":1,"config":1,"tmux":1});
+                if crate::preferences::test_home().is_some() {
+                    data["tmuxCreate"] = 1.into();
+                    data["tmuxManage"] = 1.into();
+                    data["tmuxClose"] = 1.into();
+                }
+            }
+            Op::RemoteCreate
+            | Op::RemoteRename
+            | Op::RemoteRefresh
+            | Op::RemoteShell
+            | Op::RemoteSelect => {
                 return self.choose(kernel, job).await;
             }
             Op::Hosts | Op::DeleteHost | Op::SaveHost => {
@@ -581,8 +593,42 @@ impl Hub {
                 self.queries.push(probe::Batch::new(job, targets));
                 return Ok(None);
             }
+            Op::RemoteCloseCheck => {
+                let i = self.index(view).ok_or("stale")?;
+                let v = &mut self.views[i];
+                if v.expires.is_some()
+                    || v.opening.is_some()
+                    || v.login
+                        .as_ref()
+                        .is_none_or(|login| job.args["attempt"] != login.attempt)
+                {
+                    return Err("stale");
+                }
+                let proof = v
+                    .link
+                    .as_ref()
+                    .ok_or("unsupported")?
+                    .close_proof(v.phase == "ready")?;
+                data = proof.report();
+                v.close_proof = Some(proof);
+            }
             Op::Close => {
                 let i = self.index(view).ok_or("missing")?;
+                let old = &self.views[i];
+                if let Some(value) = job.args.get("closeToken") {
+                    let token = value.as_str().ok_or("stale")?;
+                    let proof = old.close_proof.as_ref().ok_or("stale")?;
+                    let link = old.link.as_ref().ok_or("stale")?;
+                    if old
+                        .login
+                        .as_ref()
+                        .is_none_or(|l| job.args["attempt"] != l.attempt)
+                        || !proof.accepts(token, link)
+                    {
+                        return Err("stale");
+                    }
+                }
+                self.views[i].close_proof = None;
                 let undo = self
                     .views
                     .iter()

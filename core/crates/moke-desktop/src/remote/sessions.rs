@@ -4,6 +4,10 @@
 //! One connection instance per SSH attempt, including ordinary shells. The
 //! kernel owns observation and the proof that a selectable object is current.
 mod actions;
+mod manage;
+pub use manage::Operation;
+mod closing;
+pub use closing::CloseProof;
 pub mod projection;
 use super::{Catalog, Directory, Host, Result};
 pub use actions::{Answer, Request};

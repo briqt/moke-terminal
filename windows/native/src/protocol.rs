@@ -22,6 +22,9 @@ pub enum Op {
     SaveHost,
     DeleteHost,
     Answer,
+    RemoteCloseCheck,
+    RemoteCreate,
+    RemoteRename,
     RemoteRefresh,
     RemoteShell,
     RemoteSelect,
@@ -59,6 +62,23 @@ impl Op {
             "answer" if view > 0 && v["ask"].is_u64() && v["attempt"].is_u64() => Self::Answer,
             "foreground" => Self::Foreground,
             _ if view == 0 => return None,
+            "remoteCreate"
+                if v["name"].is_string()
+                    && v["sourceView"].is_u64()
+                    && v["attempt"].is_u64()
+                    && v["generation"].is_u64() =>
+            {
+                Self::RemoteCreate
+            }
+            "remoteRename"
+                if v["name"].is_string()
+                    && v["token"].is_string()
+                    && v["attempt"].is_u64()
+                    && v["generation"].is_u64() =>
+            {
+                Self::RemoteRename
+            }
+            "remoteCloseCheck" if v["attempt"].is_u64() => Self::RemoteCloseCheck,
             "remoteRefresh" if v["attempt"].is_u64() => Self::RemoteRefresh,
             "remoteSelect"
                 if v["sourceView"].is_u64()

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use super::*;
-use moke_domain::{TmuxSelection, tmux_same_object};
+
 use moke_kernel::{
     control::Admission,
     store::StoreEdit,
@@ -11,14 +11,16 @@ use moke_kernel::{
 
 pub enum Answer {
     Refreshed,
+    Updated,
     Reuse(Arc<Link>),
     Staged(Arc<Link>),
 }
 
 pub struct Request {
-    id: OperationId,
+    pub(super) id: OperationId,
     source: Arc<Link>,
-    choice: Option<TmuxSelection>,
+    pub(super) operation: Operation,
+    pub(super) writing: Mutex<Option<OperationId>>,
     can_replace: bool,
     cancel: Arc<AtomicBool>,
     staged: Mutex<Option<Arc<Link>>>,
@@ -26,6 +28,9 @@ pub struct Request {
 impl Request {
     pub fn cancelled(&self) -> bool {
         self.cancel.load(Ordering::Acquire)
+    }
+    pub fn writing(&self) -> bool {
+        self.writing.lock().unwrap().is_some()
     }
     pub fn source(&self) -> &Arc<Link> {
         &self.source
@@ -37,7 +42,7 @@ impl Sessions {
         &self,
         serial: u64,
         source: Arc<Link>,
-        choice: Option<TmuxSelection>,
+        operation: Operation,
         can_replace: bool,
         cancel: Arc<AtomicBool>,
     ) -> Result<Arc<Request>> {
@@ -48,18 +53,13 @@ impl Sessions {
             instance: self.port.instance(),
             serial,
         };
-        let action = match &choice {
-            Some(selection) => TmuxAction::Select {
-                selection: selection.clone(),
-                take_over: false,
-            },
-            None => TmuxAction::Refresh,
-        };
+        let action = operation.action();
         let scope = source.scope.clone();
         let request = Arc::new(Request {
             id,
             source,
-            choice,
+            operation,
+            writing: Default::default(),
             can_replace,
             cancel,
             staged: Default::default(),
@@ -68,14 +68,8 @@ impl Sessions {
             let mut data = self.data.lock().unwrap();
             if data.requests.values().any(|old| {
                 old.source.scope == scope
-                    || old
-                        .choice
-                        .as_ref()
-                        .zip(request.choice.as_ref())
-                        .is_some_and(|(a, b)| {
-                            old.source.host.target.host.id == request.source.host.target.host.id
-                                && tmux_same_object(&a.session, &b.session)
-                        })
+                    || (old.source.host.target.host.id == request.source.host.target.host.id
+                        && old.operation.conflicts(&request.operation))
             }) {
                 return Err("busy");
             }
@@ -89,6 +83,10 @@ impl Sessions {
     }
     pub async fn cancel(&self, request: &Request) {
         request.cancel.store(true, Ordering::Release);
+        let task = *request.writing.lock().unwrap();
+        if let Some(task) = task {
+            let _ = self.port.tmux_cancel_approval(task).await;
+        }
         let _ = self.port.tmux_retire(request.id, false).await;
     }
     pub async fn answer(&self, request: &Request) -> Result<Answer> {
@@ -116,13 +114,16 @@ impl Sessions {
             });
         }
         match result {
-            Some(TmuxOutcome::Refreshed { .. }) if request.choice.is_none() => {
+            Some(TmuxOutcome::Success { value: true }) => Ok(Answer::Updated),
+            Some(TmuxOutcome::Refreshed { .. })
+                if matches!(request.operation, Operation::Refresh) =>
+            {
                 Ok(Answer::Refreshed)
             }
             Some(TmuxOutcome::Session {
                 connection_id: Some(id),
             }) => {
-                let selection = request.choice.as_ref().ok_or("stale")?;
+                let selection = request.operation.selection().ok_or("stale")?;
                 let link = self
                     .data
                     .lock()
@@ -136,7 +137,13 @@ impl Sessions {
                 }
                 Ok(Answer::Reuse(link))
             }
-            _ => Err("stale"),
+            _ => Err(match request.source.state().and_then(|s| s.problem) {
+                Some(TmuxProblem::NameExists) => "exists",
+                Some(TmuxProblem::ResultUnknown) => "unknown",
+                Some(TmuxProblem::ActionFailed) => "write",
+                Some(TmuxProblem::OtherServer | TmuxProblem::TargetChanged) => "conflict",
+                _ => "stale",
+            }),
         }
     }
     pub async fn restart(&self, host: Host, old: &Link) -> Result<Arc<Link>> {
@@ -248,6 +255,11 @@ impl Sessions {
                     response = self.remember(evidence).await;
                 }
             }
+            TmuxEffect::Operate { step, plan } => {
+                if self.write(id, &step.scope, &plan.mutation, &cancel).await {
+                    return;
+                }
+            }
             TmuxEffect::Reuse { source, .. } => {
                 if let Some(link) = self.get(&source)
                     && self.claim_route(id, &link, &cancel).await.is_some()
@@ -269,11 +281,7 @@ impl Sessions {
                     .requests
                     .values()
                     .find(|r| {
-                        r.source.scope == step.scope
-                            && r.can_replace
-                            && r.choice
-                                .as_ref()
-                                .is_some_and(|s| tmux_same_object(&s.session, &target))
+                        r.source.scope == step.scope && r.can_replace && r.operation.opens(&target)
                     })
                     .cloned();
                 if let Some(plan) = plan

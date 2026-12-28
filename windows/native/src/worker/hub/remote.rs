@@ -317,7 +317,7 @@ impl Hub {
                             }
                         };
                         items.push(json!({"token":token(key),"name":row.name,"doing":row.doing.as_deref().unwrap_or(""),
-                            "windows":row.windows,"elsewhere":place.elsewhere,"here":place.here,"front":place.front,
+                            "canManage":p.can_manage,"windows":row.windows,"elsewhere":place.elsewhere,"here":place.here,"front":place.front,
                             "selected":!place.here && p.remembered.as_ref()==Some(&row.name),"landing":target}));
                     }
                 }
@@ -327,7 +327,11 @@ impl Hub {
                     Choice::Shell => "shell",
                     Choice::Remote { .. } => "remote",
                 };
-                v.remote_list = json!({"state":state_name(state),"generation":p.generation,"busy":p.busy,"shell":p.shell && !all[n].changed,"ended":p.ended,"items":items});
+                let creation = match landing(&all, n as u32, None, front) {
+                    Landing::Undecided { index } => views[index as usize],
+                    _ => 0,
+                };
+                v.remote_list = json!({"canCreate":p.can_create && !all[n].changed,"defaultName":p.default_name,"landing":creation,"state":state_name(state),"generation":p.generation,"busy":p.busy,"shell":p.shell && !all[n].changed,"ended":p.ended,"items":items});
             }
             v.publish(titles.entry(all[n].host.clone()).or_default());
         }

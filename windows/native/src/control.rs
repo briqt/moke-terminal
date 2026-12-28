@@ -217,6 +217,13 @@ async fn drain(
                 let Ok(Some(delivery)) = port.tmux_delivery(*sequence).await else {
                     return;
                 };
+                for resource in &delivery.resources {
+                    if let moke_kernel::tmux::TmuxResource::Finished { root } = resource
+                        && let Some(login) = routes.lock().unwrap().logins.remove(&root.serial)
+                    {
+                        login.stop()
+                    }
+                }
                 sessions.deliver(delivery);
             }
         }
