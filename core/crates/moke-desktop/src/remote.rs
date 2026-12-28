@@ -28,6 +28,9 @@ pub struct Catalog {
     // Keep the last read, original record check and submit together. The
     // block adapter also checks for a concurrent write by another process.
     writes: Mutex<u64>,
+    // The platform must decline a stale write without triggering automatic
+    // retry. Tie the reason to this submission, including late disk replies.
+    conflict: std::sync::Mutex<Arc<AtomicBool>>,
 }
 
 #[derive(Clone)]
@@ -142,6 +145,19 @@ fn draft(args: &Value, id: String) -> Result<Stored<RestoreHost>> {
     .map_err(|_| "invalid")
 }
 
+pub struct HostWrite(Arc<AtomicBool>);
+impl HostWrite {
+    pub fn finish(self, reply: moke_kernel::store::StoreReply) -> moke_kernel::store::StoreReply {
+        use moke_kernel::store::StoreReply;
+        if matches!(reply, StoreReply::Conflict) {
+            self.0.store(true, Ordering::Release);
+            StoreReply::Refused
+        } else {
+            reply
+        }
+    }
+}
+
 impl Catalog {
     pub fn open(kernel: &Kernel) -> Arc<Self> {
         let root = OperationId {
@@ -153,6 +169,7 @@ impl Catalog {
             store: kernel.store.clone(),
             root,
             writes: Mutex::new(root.serial),
+            conflict: Default::default(),
         })
     }
     pub async fn finish(&self) {
@@ -186,6 +203,10 @@ impl Catalog {
             lineage,
         ))
     }
+    /// The caller takes a token before starting a physical host write.
+    pub fn host_write(&self) -> HostWrite {
+        HostWrite(self.conflict.lock().unwrap().clone())
+    }
     async fn submit(&self, next: &mut u64, edit: StoreEdit, cancel: &AtomicBool) -> Result<()> {
         if cancel.load(Ordering::Acquire) {
             return Err("cancelled");
@@ -195,6 +216,8 @@ impl Catalog {
             serial: *next,
             ..self.root
         };
+        let conflict = Arc::new(AtomicBool::new(false));
+        *self.conflict.lock().unwrap() = conflict.clone();
         if self.store.submit(self.root, id, edit) != Admission::Accepted {
             return Err("busy");
         }
@@ -204,6 +227,7 @@ impl Catalog {
             Saved | Unchanged | AlreadyDone => Ok(()),
             Missing => Err("missing"),
             Conflict => Err("conflict"),
+            Cancelled if conflict.load(Ordering::Acquire) => Err("conflict"),
             Invalid => Err("invalid"),
             Unreadable => Err("read"),
             _ => Err("write"),
@@ -320,6 +344,7 @@ mod tests {
                 serial: 1,
             },
             writes: Mutex::new(1),
+            conflict: Default::default(),
         };
         let reference = json!({"source":"saved","id":"sample"});
         let mut cx = Context::from_waker(Waker::noop());

@@ -67,9 +67,12 @@ impl Desktop {
         let catalog = Catalog::open(&kernel);
         let (tick, progress) = watch::channel(0);
         let routes = Arc::new(Mutex::new(Routes::default()));
-        let reader = kernel
-            .handle()
-            .spawn(drain(kernel.port.clone(), routes.clone(), tick));
+        let reader = kernel.handle().spawn(drain(
+            kernel.port.clone(),
+            routes.clone(),
+            tick,
+            catalog.clone(),
+        ));
         Self {
             kernel,
             catalog,
@@ -124,10 +127,13 @@ impl Drop for Desktop {
     }
 }
 
-type Disk = Arc<Mutex<Option<Storage>>>;
+struct Disk {
+    adapter: Mutex<Option<Storage>>,
+    catalog: Arc<Catalog>,
+}
 
-fn answer_store(disk: Disk, routes: Arc<Mutex<Routes>>, call: StoreCall) -> StoreReply {
-    let Ok(mut store) = disk.lock() else {
+fn answer_store(disk: Arc<Disk>, routes: Arc<Mutex<Routes>>, call: StoreCall) -> StoreReply {
+    let Ok(mut store) = disk.adapter.lock() else {
         return StoreReply::Io;
     };
     if store.is_none() {
@@ -150,6 +156,7 @@ fn answer_store(disk: Disk, routes: Arc<Mutex<Routes>>, call: StoreCall) -> Stor
             ..
         }
     );
+    let write = hosts.then(|| disk.catalog.host_write());
     let answer = store.answer(call, |waiter| {
         let table = routes.lock().unwrap();
         table
@@ -157,11 +164,9 @@ fn answer_store(disk: Disk, routes: Arc<Mutex<Routes>>, call: StoreCall) -> Stor
             .iter()
             .any(|(id, login)| id.serial == waiter && login.claim(waiter))
     });
-    match answer.reply {
-        // A refreshed host document needs a fresh card. Do not allow a
-        // transparent retry of an edit against a different physical file.
-        StoreReply::Conflict if hosts => StoreReply::Refused,
-        reply => reply,
+    match write {
+        Some(write) => write.finish(answer.reply),
+        None => answer.reply,
     }
 }
 
@@ -169,7 +174,7 @@ async fn respond(
     port: Port,
     id: RequestId,
     login: Option<Arc<Login>>,
-    disk: Disk,
+    disk: Arc<Disk>,
     routes: Arc<Mutex<Routes>>,
 ) {
     let answer = match port.host_request(id).await {
@@ -191,8 +196,16 @@ async fn respond(
     let _ = port.dispose(id.owner).await;
 }
 
-async fn drain(port: Port, routes: Arc<Mutex<Routes>>, tick: watch::Sender<u64>) {
-    let disk = Disk::default();
+async fn drain(
+    port: Port,
+    routes: Arc<Mutex<Routes>>,
+    tick: watch::Sender<u64>,
+    catalog: Arc<Catalog>,
+) {
+    let disk = Arc::new(Disk {
+        adapter: Mutex::default(),
+        catalog,
+    });
     while let Ok(batch) = port.next_control().await {
         if port.ack(batch.instance, batch.sequence).await != Ok(true) {
             break;
@@ -232,4 +245,105 @@ async fn drain(port: Port, routes: Arc<Mutex<Routes>>, tick: watch::Sender<u64>)
         }
         tick.send_replace(batch.sequence);
     }
+}
+
+#[test]
+fn a_concurrent_edit_does_not_delete_or_replace_a_new_target() {
+    use serde_json::json;
+    use std::sync::atomic::AtomicBool;
+    let kernel = Kernel::new();
+    let catalog = Catalog::open(&kernel);
+    let dir = std::env::temp_dir().join(format!("moke-hosts-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    {
+        let disk = Arc::new(Disk {
+            adapter: Mutex::new(Some(Storage::open_profile(&dir).unwrap())),
+            catalog: catalog.clone(),
+        });
+        let other = Storage::open_profile(&dir).unwrap();
+        let mut version = 0;
+        let mut ordinal = 0;
+        let mut replace = |name: &str| {
+            ordinal += 1;
+            let bytes = json!([{"id":"sample","host":name,"username":"user","port":22}])
+                .to_string()
+                .into_bytes();
+            let call = StoreCall::Write {
+                name: Block::Hosts,
+                round: 1,
+                commit: ordinal,
+                expected: version,
+                bytes: Some(bytes.into()),
+                waiter: None,
+            };
+            let StoreReply::Durable { version: next } = other.answer(call, |_| false).reply else {
+                panic!("could not stage competing revision")
+            };
+            version = next;
+        };
+        replace("first");
+        let port = &kernel.port;
+        kernel.handle().block_on(async {
+            let steps = async {
+                let mut turn = 0;
+                let serve = async {
+                    loop {
+                        let batch = port.next_control().await.unwrap();
+                        assert!(port.ack(batch.instance, batch.sequence).await.unwrap());
+                        for item in batch.items {
+                            let Notice::Request { id, .. } = item else {
+                                continue;
+                            };
+                            let (HostRequest::Storage { call }, _) =
+                                port.host_request(id).await.unwrap().unwrap()
+                            else {
+                                panic!("unexpected request")
+                            };
+                            if matches!(
+                                call,
+                                StoreCall::Write {
+                                    name: Block::Hosts,
+                                    ..
+                                }
+                            ) {
+                                turn += 1;
+                                assert!(turn <= 2, "unexpected automatic retry");
+                                // A second adapter commits after the form check but before
+                                // the original adapter can acquire the file lock.
+                                replace(if turn == 1 { "second" } else { "third" });
+                            }
+                            let reply = answer_store(disk.clone(), Default::default(), call);
+                            port.host_answer(id, HostAnswer::Storage { reply })
+                                .await
+                                .unwrap();
+                        }
+                    }
+                };
+                let edit = async {
+                    let cancel = AtomicBool::new(false);
+                    let first = catalog.list().await.unwrap()["hosts"][0].clone();
+                    assert_eq!(first["address"], "first");
+                    assert_eq!(catalog.delete(&first, &cancel).await, Err("conflict"));
+                    let mut next = catalog.list().await.unwrap()["hosts"][0].clone();
+                    assert_eq!(next["address"], "second");
+                    next.as_object_mut().unwrap().remove("last");
+                    next["address"] = "replacement".into();
+                    assert!(matches!(
+                        catalog.save(&next, &cancel).await,
+                        Err("conflict")
+                    ));
+                    assert_eq!(
+                        catalog.list().await.unwrap()["hosts"][0]["address"],
+                        "third"
+                    );
+                    catalog.finish().await;
+                };
+                tokio::select! { _=serve=>unreachable!(), _=edit=>() }
+            };
+            tokio::time::timeout(Duration::from_secs(15), steps)
+                .await
+                .unwrap();
+        });
+    }
+    std::fs::remove_dir_all(dir).unwrap();
 }
