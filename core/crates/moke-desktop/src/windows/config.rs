@@ -59,6 +59,15 @@ fn text(path: &Path) -> Result<&str> {
     path.to_str().ok_or("unsupported")
 }
 
+fn matches_root(path: &Path, root: &Path) -> bool {
+    let mut parts = path.components();
+    root.components().all(|part| {
+        parts
+            .next()
+            .is_some_and(|p| p.as_os_str().eq_ignore_ascii_case(part.as_os_str()))
+    }) && parts.next().is_some()
+}
+
 #[derive(Clone)]
 pub(crate) struct Roots {
     pub home: PathBuf,
@@ -119,13 +128,13 @@ impl Roots {
             Err(_) => path.replace('\\', "/"),
         }
     }
-    /// Absolute local files inside the approved trees only. Do not let
-    /// relative paths depend on the application's working directory.
-    pub fn authorized(&self, path: &Path, system: bool) -> Result<()> {
+    /// Lexical filter for listing cards without filesystem access. Scan
+    /// verifies the actual directories before using a different spelling.
+    pub fn candidate(&self, path: &Path, system: bool) -> Result<&Path> {
         let root = if system { &self.system } else { &self.home };
         if !matches!(path.components().next(),Some(Component::Prefix(p)) if matches!(p.kind(),Prefix::Disk(_)))
             || !path.is_absolute()
-            || !path.starts_with(root)
+            || !matches_root(path, root)
             || path.components().count() > 64
         {
             return Err("unsupported");
@@ -156,7 +165,7 @@ impl Roots {
                 _ => (),
             }
         }
-        Ok(())
+        Ok(root)
     }
 
     /// Check the actual paths on the blocking worker only when a card is
@@ -172,30 +181,34 @@ impl Roots {
             return Err("too_large");
         }
         for path in keys {
-            self.authorized(path, false)?;
+            let root = self.candidate(path, false)?;
             let public = path.extension().is_some_and(|ext| ext == "pub");
-            scan.check_path(path, if public { Role::Public } else { Role::Private })?;
+            scan.check_path(
+                path,
+                root,
+                if public { Role::Public } else { Role::Private },
+            )?;
             let suffix = |base: &Path, tail: &str| {
                 let mut name = base.as_os_str().to_owned();
                 name.push(tail);
                 PathBuf::from(name)
             };
             if !public {
-                scan.check_path(&suffix(path, ".pub"), Role::Public)?
+                scan.check_path(&suffix(path, ".pub"), root, Role::Public)?
             }
             let base = if public {
                 path.with_extension("")
             } else {
                 path.clone()
             };
-            scan.check_path(&suffix(&base, "-cert.pub"), Role::Certificate)?;
+            scan.check_path(&suffix(&base, "-cert.pub"), root, Role::Certificate)?;
         }
         for path in &known.files {
-            self.authorized(path, path.starts_with(&self.system))?;
-            scan.check_path(path, Role::Host)?;
+            let root = self.candidate(path, matches_root(path, &self.system))?;
+            scan.check_path(path, root, Role::Host)?;
         }
         Ok(Arc::new(Approved {
-            paths: scan.seen,
+            paths: scan.approved,
             changes: scan.changes,
         }))
     }
@@ -204,7 +217,7 @@ impl Roots {
 /// Only paths frozen for this login may be used, including public keys and
 /// adjacent certificates. Check again on the very handle returned to SSH.
 pub(crate) struct Approved {
-    paths: HashSet<PathBuf>,
+    paths: HashMap<PathBuf, PathBuf>,
     changes: Changes,
 }
 impl Approved {
@@ -213,15 +226,17 @@ impl Approved {
     }
     pub fn open(&self, path: &Path) -> io::Result<File> {
         let denied = || io::Error::from(io::ErrorKind::PermissionDenied);
-        if !self.valid() || !self.paths.contains(path) {
+        if !self.valid() {
             return Err(denied());
         }
+        let root = self.paths.get(path).ok_or_else(denied)?;
         let mut scan = Scan::default();
+        let path = scan.normalize(path, root).map_err(|_| denied())?;
         let parent = path.parent().ok_or_else(denied)?;
         if !scan.folder(parent).map_err(|_| denied())? {
             return Err(io::ErrorKind::NotFound.into());
         }
-        let file = read_checked(path)?;
+        let file = read_checked(&path)?;
         if !self.valid() {
             return Err(denied());
         }
@@ -300,6 +315,7 @@ struct Scan {
     folders: HashMap<PathBuf, File>,
     changes: Changes,
     seen: HashSet<PathBuf>,
+    approved: HashMap<PathBuf, PathBuf>,
     bytes: usize,
     visited: usize,
 }
@@ -332,7 +348,49 @@ fn ordinary(file: &File) -> Result<(u32, u32, u32)> {
     ))
 }
 
+fn directory_id(directory: &File) -> Result<(u64, [u8; 16])> {
+    let mut info = FILE_ID_INFO::default();
+    // SAFETY: the directory handle stays open and the buffer matches FileIdInfo.
+    let ok = unsafe {
+        GetFileInformationByHandleEx(
+            directory.as_raw_handle(),
+            FileIdInfo,
+            (&mut info as *mut FILE_ID_INFO).cast(),
+            size_of::<FILE_ID_INFO>() as u32,
+        )
+    };
+    if ok == 0 || info.VolumeSerialNumber == 0 || info.FileId.Identifier == [0; 16] {
+        return Err("permission");
+    }
+    Ok((info.VolumeSerialNumber, info.FileId.Identifier))
+}
+
 impl Scan {
+    /// Resolve case variants one component at a time, always from the pinned,
+    /// approved parent. A case-sensitive sibling must never supply a child.
+    fn normalize(&mut self, path: &Path, root: &Path) -> Result<PathBuf> {
+        if path.starts_with(root) {
+            return Ok(path.to_owned());
+        }
+        let mut remaining = path.components();
+        let mut expected = PathBuf::new();
+        for part in root.components() {
+            let supplied = remaining.next().ok_or("unsupported")?;
+            expected.push(part);
+            if part != supplied {
+                let variant = expected.with_file_name(supplied);
+                if !self.folder(&expected)?
+                    || !self.folder(&variant)?
+                    || directory_id(&self.folders[&expected])?
+                        != directory_id(&self.folders[&variant])?
+                {
+                    return Err("permission");
+                }
+            }
+        }
+        Ok(expected.join(remaining.as_path()))
+    }
+
     /// Pin each ancestor until enumeration and reading finish. Opening a
     /// reparse point itself avoids following a redirect before authorization.
     fn folder(&mut self, path: &Path) -> Result<bool> {
@@ -367,12 +425,13 @@ impl Scan {
         Ok(true)
     }
 
-    fn check_path(&mut self, path: &Path, role: Role) -> Result<()> {
-        let name = text(path)?.replace('\\', "/").to_uppercase();
+    fn check_path(&mut self, path: &Path, root: &Path, role: Role) -> Result<()> {
+        self.approved.insert(path.to_owned(), root.to_owned());
+        let path = self.normalize(path, root)?;
+        let name = text(&path)?.replace('\\', "/").to_uppercase();
         if self.roles.insert(name, role).is_some_and(|old| old != role) {
             return Err("permission");
         }
-        self.seen.insert(path.to_owned());
         let parent = path.parent().ok_or("unsupported")?;
         if !self.folder(parent)? {
             return Ok(());
@@ -448,7 +507,7 @@ impl Scan {
         depth: usize,
         files: &mut Vec<SshConfigFile>,
     ) -> Result<()> {
-        roots.authorized(&path, system)?;
+        let path = self.normalize(&path, roots.candidate(&path, system)?)?;
         if depth > DEPTH || !self.seen.insert(path.clone()) {
             return Ok(());
         }
@@ -483,8 +542,9 @@ impl Scan {
             content: bytes,
         });
         for pattern in patterns {
-            roots.authorized(Path::new(&pattern), system)?;
-            for candidate in self.expand(Path::new(&pattern))? {
+            let pattern = Path::new(&pattern);
+            let pattern = self.normalize(pattern, roots.candidate(pattern, system)?)?;
+            for candidate in self.expand(&pattern)? {
                 self.file(roots, candidate, system, depth + 1, files)?;
             }
         }
@@ -558,22 +618,72 @@ mod tests {
             r"C:\Test\key:stream",
             r"C:\Test\CON.txt",
             r"C:\Test2\key",
+            r"C:\TEST",
         ] {
-            assert_eq!(roots.authorized(Path::new(name), false), Err("unsupported"));
+            assert_eq!(roots.candidate(Path::new(name), false), Err("unsupported"));
+        }
+    }
+
+    struct Temp(PathBuf);
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    impl Temp {
+        fn new() -> Self {
+            let dir = std::env::temp_dir().join(super::super::storage::new_id().unwrap());
+            fs::create_dir(&dir).unwrap();
+            Self(dir)
+        }
+    }
+
+    #[test]
+    fn absolute_paths_can_vary_the_case_of_existing_profile_folders() {
+        let temp = Temp::new();
+        let _store = super::super::storage::Storage::open_profile(&temp.0).unwrap();
+        let home = temp.0.join(".moke");
+        let other_case = temp.0.join(".MOKE");
+        let ssh = home.join(".ssh");
+        let system = home.join("ProgramData/ssh");
+        fs::create_dir_all(&ssh).unwrap();
+        fs::create_dir_all(&system).unwrap();
+        fs::write(ssh.join("box.conf"), b"Host box\n HostName node\n").unwrap();
+        let pattern = other_case.join(".ssh/*.conf");
+        fs::write(
+            ssh.join("config"),
+            format!(
+                "Include \"{}\"\n",
+                pattern.display().to_string().replace('\\', "/")
+            ),
+        )
+        .unwrap();
+        fs::write(ssh.join("identity"), b"synthetic").unwrap();
+        fs::write(system.join("known"), b"record").unwrap();
+        let snapshot = Snapshot::read(Some(home), |_| {}).unwrap();
+        assert_eq!(snapshot.files.len(), 2);
+        let mut scan = Scan::default();
+        assert_eq!(
+            scan.normalize(&system.join("known"), &ssh),
+            Err("permission")
+        );
+        let ids = Identities {
+            files: Some(vec![other_case.join(".ssh/identity")]),
+            ..Default::default()
+        };
+        let known = KnownHosts {
+            files: vec![other_case.join("PROGRAMDATA/SSH/known")],
+            alias: None,
+        };
+        let permit = snapshot.roots.check_credentials(&ids, &known).unwrap();
+        for path in [ids.files.unwrap()[0].clone(), known.files[0].clone()] {
+            permit.open(&path).unwrap();
         }
     }
 
     #[test]
     fn credentials_have_one_purpose_and_only_checked_handles_supply_their_bytes() {
-        struct Temp(PathBuf);
-        impl Drop for Temp {
-            fn drop(&mut self) {
-                let _ = fs::remove_dir_all(&self.0);
-            }
-        }
-        let dir = std::env::temp_dir().join(super::super::storage::new_id().unwrap());
-        fs::create_dir(&dir).unwrap();
-        let temp = Temp(dir);
+        let temp = Temp::new();
         // The storage helper creates a fresh directory with a private inherited ACL.
         let store = super::super::storage::Storage::open_profile(&temp.0).unwrap();
         let (roots, _) = Roots::new(Some(temp.0.join(".moke"))).unwrap();

@@ -430,7 +430,7 @@ impl Settings {
                 Some(rest) => roots.home.join(rest),
                 None => PathBuf::from(name),
             };
-            roots.authorized(&path, system).map_err(|_| key)?;
+            roots.candidate(&path, system).map_err(|_| key)?;
             Ok(path)
         };
         let mut identities = Identities::standard(&roots.home.join(".ssh"));
@@ -443,6 +443,8 @@ impl Settings {
         identities.identities_only =
             option("IdentitiesOnly").is_some_and(|v| v.eq_ignore_ascii_case("yes"));
         if let Some(keys) = options.get("IdentityFile") {
+            // A lone "none" suppresses the defaults. Other explicit entries
+            // still accumulate in order, including across matching Host blocks.
             identities.files = Some(
                 keys.iter()
                     .filter(|v| v.as_str() != "none")
@@ -507,6 +509,39 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn none_suppresses_default_key_files_and_keeps_explicit_ones() {
+        let roots = Roots {
+            home: r"C:\Isolated".into(),
+            system: r"C:\Isolated\ProgramData\ssh".into(),
+            isolated: true,
+        };
+        let files = [SshConfigFile {
+            name: r"C:\Isolated\.ssh\config".into(),
+            content: b"Host a*\n IdentityFile ~/.ssh/k\nHost a\n IdentityFile none\n IdentityFile ~/.ssh/l\nHost b\n IdentityFile none\n".to_vec(),
+        }];
+        let dir = ssh_config_directory(
+            &files,
+            &SshConfigContext {
+                home: roots.home.to_str().unwrap().into(),
+                username: "test".into(),
+                ..Default::default()
+            },
+            roots.system.to_str().unwrap(),
+            &[],
+        )
+        .unwrap();
+        let files = |name: &str| {
+            let row = dir.groups[0].1.iter().find(|r| r.names[0] == name).unwrap();
+            Settings::new(&roots, &row.target).unwrap().identities.files
+        };
+        assert_eq!(
+            files("a"),
+            Some(vec![roots.home.join(".ssh/k"), roots.home.join(".ssh/l")])
+        );
+        assert_eq!(files("b"), Some(vec![]));
+    }
 
     #[test]
     fn the_card_names_the_source_but_carries_no_login_options() {
