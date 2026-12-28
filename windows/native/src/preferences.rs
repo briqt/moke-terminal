@@ -259,6 +259,8 @@ fn item(shell: &Shell, zh: bool) -> Value {
 fn valid(key: &str, v: &Value) -> bool {
     match key {
         "font" => matches!(v.as_u64(), Some(0 | 12..=72)),
+        "terminalOpacity" => matches!(v.as_u64(), Some(10..=100)),
+        "terminalTransparent" => v.is_boolean(),
         "sidebarWidth" => matches!(v.as_u64(), Some(200..=360)),
         "collapsed" | "transparent" | "newTabAtHome" | "confirmClose" | "copyOnSelect"
         | "rightClickPaste" => v.is_boolean(),
@@ -283,7 +285,12 @@ fn read(s: &Settings) -> Value {
         None
     };
     let mut data = json!({"theme":"system","transparent":true,"font":21,"rightClickPaste":false,"copyOnSelect":false,"defaultShell":default,"newTabAtHome":s.terminal.new_tab_at_home,"confirmClose":s.terminal.confirm_close,"sidebarWidth":248,"collapsed":false,"window":null});
+    data["drawingSurface"] = cfg!(debug_assertions).into();
+    data["terminalTransparent"] = false.into();
+    data["terminalOpacity"] = 30.into();
     for key in [
+        "terminalTransparent",
+        "terminalOpacity",
         "theme",
         "transparent",
         "font",
@@ -646,7 +653,16 @@ mod tests {
                 service.change(&json!({"font":90,"theme":"light"})),
                 Err("invalid")
             );
+            service
+                .change(&json!({"terminalTransparent":true,"terminalOpacity":30}))
+                .unwrap();
+            assert_eq!(
+                service.change(&json!({"terminalOpacity":101})),
+                Err("invalid")
+            );
             let saved = writer.load().unwrap().settings;
+            assert_eq!(read(&saved)["terminalTransparent"], true);
+            assert_eq!(read(&saved)["terminalOpacity"], 30);
             assert_eq!(saved.appearance["future"], 22);
             assert_eq!(read(&saved)["theme"], "dark");
             assert_eq!(read(&saved)["font"], 37);

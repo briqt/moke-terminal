@@ -40,6 +40,9 @@ int32_t moke_create(uint32_t abi, void *wake_event, Moke **out);
 int32_t moke_surface(Moke *, uint64_t view, void *window, void *panel);
 int32_t moke_measure(uint32_t dpi, uint32_t cols, uint32_t rows, uint32_t font, MokeSize *out);
 int32_t moke_resize(Moke *, uint64_t view, const MokeSize *);
+// Optional composition path. The caller owns the returned ID2D1Device reference.
+int32_t moke_material_device(void **out);
+int32_t moke_material_resize(Moke *, uint64_t view, const MokeSize *, void *surface, uint32_t opacity, uint64_t token);
 int32_t moke_focus(Moke *, uint64_t view, void *input_window);
 // OK for an application shortcut, PASS for composition or AltGr. No key is sent.
 int32_t moke_shortcut(Moke *, const MokeKey *);

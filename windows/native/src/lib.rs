@@ -145,6 +145,7 @@ enum Message {
 struct Shared {
     events: Events,
     chain: Mutex<Option<(u64, IDXGISwapChain1)>>,
+    drawing: Mutex<Option<(u64, Arc<graphics::material::Drawing>)>>,
     cursor: AtomicU32,
     mouse: AtomicU32,
     selected: AtomicBool,
@@ -153,10 +154,25 @@ struct Shared {
     retired: Mutex<Vec<u64>>,
 }
 impl Shared {
+    fn drawing(&self) -> Option<(u64, Arc<graphics::material::Drawing>)> {
+        self.drawing
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+    fn set_drawing(&self, target: Option<(u64, Arc<graphics::material::Drawing>)>) {
+        let old = std::mem::replace(
+            &mut *self.drawing.lock().unwrap_or_else(|e| e.into_inner()),
+            target,
+        );
+        // A final COM Release may pump messages.
+        drop(old);
+    }
     fn new(wake: Wake) -> Arc<Self> {
         Arc::new(Shared {
             events: Events::new(wake),
             chain: Mutex::new(None),
+            drawing: Mutex::new(None),
             cursor: AtomicU32::new(0),
             mouse: AtomicU32::new(0),
             selected: AtomicBool::new(false),
@@ -291,6 +307,7 @@ impl Host {
             return CLOSED;
         }
         self.blur();
+        self.shared.set_drawing(None);
         if let Some(panel) = self.panel.take() {
             let _ = graphics::bind(&panel, None);
         }
@@ -374,6 +391,7 @@ pub unsafe extern "C" fn moke_surface(
             if let Some(old) = h.panel.take() {
                 let _ = graphics::bind(&old, None);
             }
+            h.shared.set_drawing(None);
             h.view = view;
             h.size = Size::default();
             h.shared.mouse.store(0, Ordering::Release);
@@ -420,6 +438,51 @@ pub unsafe extern "C" fn moke_measure(
 }
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn moke_resize(h: *mut Host, view: u64, size: *const Size) -> i32 {
+    unsafe { resize(h, view, size, ptr::null_mut(), 100, 0) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn moke_material_device(out: *mut *mut c_void) -> i32 {
+    guard(|| unsafe {
+        let Some(out) = out.as_mut() else {
+            return INVALID;
+        };
+        *out = ptr::null_mut();
+        if !cfg!(debug_assertions) {
+            return PASS;
+        }
+        let Ok(device) = graphics::material::make_device() else {
+            return FAILED;
+        };
+        *out = device.into_raw();
+        OK
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn moke_material_resize(
+    h: *mut Host,
+    view: u64,
+    size: *const Size,
+    surface: *mut c_void,
+    opacity: u32,
+    token: u64,
+) -> i32 {
+    if surface.is_null() || token == 0 || !(10..=100).contains(&opacity) || !cfg!(debug_assertions)
+    {
+        return INVALID;
+    }
+    unsafe { resize(h, view, size, surface, opacity, token) }
+}
+
+unsafe fn resize(
+    h: *mut Host,
+    view: u64,
+    size: *const Size,
+    surface: *mut c_void,
+    opacity: u32,
+    token: u64,
+) -> i32 {
     unsafe {
         enter(h, |h| {
             timing::mark("resize");
@@ -435,7 +498,36 @@ pub unsafe extern "C" fn moke_resize(h: *mut Host, view: u64, size: *const Size)
             {
                 return INVALID;
             }
-            if !s.visible()
+            let previous = h.shared.drawing();
+            let drawing = if let Some(obj) = IUnknown::from_raw_borrowed(&surface) {
+                if !s.visible() || s.light == 2 {
+                    return INVALID;
+                }
+                let Ok(target) = graphics::material::Drawing::new(
+                    obj,
+                    opacity,
+                    token,
+                    previous.as_ref().map(|(_, d)| d.as_ref()),
+                    &h.shared,
+                ) else {
+                    return FAILED;
+                };
+                Some(Arc::new(target))
+            } else {
+                None
+            };
+            let changed = previous.as_ref().map(|(_, d)| d.as_ref()) != drawing.as_deref();
+            if changed {
+                if drawing.is_some()
+                    && previous.is_none()
+                    && let Some(panel) = &h.panel
+                    && graphics::bind(panel, None).is_err()
+                {
+                    return FAILED;
+                }
+                h.generation += 1;
+                h.shared.set_drawing(drawing.map(|d| (h.generation, d)));
+            } else if !s.visible()
                 && h.size.visible()
                 && let Some(panel) = &h.panel
             {
@@ -444,7 +536,7 @@ pub unsafe extern "C" fn moke_resize(h: *mut Host, view: u64, size: *const Size)
                 h.generation += 1;
                 let _ = graphics::bind(panel, None);
             }
-            if s == h.size && s.light != 2 {
+            if !changed && s == h.size && s.light != 2 {
                 h.layout();
                 return OK;
             }
@@ -618,6 +710,7 @@ pub unsafe extern "C" fn moke_poll(
                 h.shared.mouse.store(0, Ordering::Release);
                 h.shared.cursor.store(0, Ordering::Release);
                 h.generation += 1;
+                h.shared.set_drawing(None);
                 h.size = Size::default();
                 h.window = 0;
                 h.view = 0;

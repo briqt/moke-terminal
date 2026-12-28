@@ -41,6 +41,28 @@ Append uint32 clicks to MokePointer. Supply system click count on left DOWN.
 The native layer handles Shift extension, copy-on-select and direct right clicks.
 PASS on right DOWN opens the menu. Shift+right always opens it locally.
 
+## Optional drawing surface
+
+When settings reports `drawingSurface: true`, a UI thread may call
+`moke_material_device` for one owned ID2D1Device reference. Release it after
+creating the composition graphics device on the UI thread. For an attached
+view, `moke_material_resize` takes the same physical size as `moke_resize`,
+a borrowed agile composition drawing surface, a background opacity in
+percent (10–100) and a fresh nonzero token for that surface. Use that token
+throughout resizing and changes of opacity. The surface must be at least as
+large as the view. Do not resize or draw to the surface while it is bound.
+
+The screen thread owns BeginDraw and EndDraw and holds the surface until
+drawing has finished. The UI thread alone attaches the visual, after
+`surfaceReady`. For `surfaceFallback` revert the matching binding to
+`moke_resize`. Both events carry the token as value. A regular resize
+or a new view detaches the previous drawing surface. Wait for
+`surfaceReleased` with the old token, or complete shutdown, before closing
+that surface. Ignore stale ready and fallback events. User preferences
+`terminalTransparent` (false) and `terminalOpacity` (30) are independent of
+current availability. The original ABI 3 entry points and MokeSize layout
+are unchanged.
+
 ## Commands
 
 Command IDs are independent increasing positive uint64 values. OK accepts one
