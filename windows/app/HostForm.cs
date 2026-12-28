@@ -108,11 +108,12 @@ public sealed partial class MainWindow
                 option.Style = StyleFor("SettingStyle");
                 option.MinHeight = 48;
                 option.ColumnDefinitions[1].Width = GridLength.Auto;
+                option.RowDefinitions.Add(new RowDefinition());
                 Cell(option, new TextBlock
                 {
                     Text = Strings.Multiplexer, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center
                 }, 0);
-                multiplexer = new ComboBox();
+                multiplexer = new ComboBox { VerticalAlignment = VerticalAlignment.Center };
                 multiplexer.Items.Add(Strings.NoMux);
                 multiplexer.Items.Add("tmux");
                 multiplexer.SelectedIndex = original?.Tmux == true ? 1 : 0;
