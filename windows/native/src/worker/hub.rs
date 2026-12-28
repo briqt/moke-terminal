@@ -542,7 +542,7 @@ impl Hub {
         let mut data = json!({});
         match op {
             Op::Info => {
-                if cfg!(target_arch = "x86_64") && job.args["tmuxClose"] == 1 {
+                if job.args["tmuxClose"] == 1 {
                     self.remote_management = true;
                     data = json!({"abi":ABI,"remote":1,"config":1,"tmux":1,
                         "tmuxCreate":1,"tmuxManage":1,"tmuxClose":1});
@@ -1042,7 +1042,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(target_arch = "x86_64")]
     fn remote_management_requires_the_disconnect_handshake() {
         let kernel = Kernel::new();
         kernel.handle().block_on(async {
