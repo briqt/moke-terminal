@@ -43,6 +43,9 @@ public sealed partial class MainWindow : Window
     private bool modal => host.Phase == ClosePhase.Confirming;
     private ulong menuView;
     private string menuAction = "";
+    private long menuEpoch;
+    private JsonObject? pasteTarget;
+    private bool offTerminal => settings;
 
     // Resource lookup may return an untyped WinRT wrapper in a native build.
     private static Style StyleFor(string key) => Application.Current.Resources[key].As<Style>();
@@ -107,17 +110,25 @@ public sealed partial class MainWindow : Window
         {
             var action = menuAction;
             menuAction = "";
-            if (host.Closing || modal || settings) return;
+            if (host.Closing || modal || offTerminal || menuEpoch != inputEpoch || !CanType) return;
             FocusTerminal();
             // Commands target the view; focus can be restored later by WinUI.
             if (action.Length > 0 && bound == menuView && current?.Id == menuView)
-                host.Send(action, menuView);
+                host.Send(action, menuView, action == "paste" ? pasteTarget : null);
         };
         edge.Tick += (_, _) => { if (attached && !host.Closing) Native.moke_pointer(host.Handle, bound, drag); };
         elapsed.Tick += (_, _) =>
         {
             foreach (var row in sessions)
                 if (!row.Hidden && row.Ticking) row.Tick();
+        };
+        LoginPane.KeyDown += (_, e) =>
+        {
+            if (!e.Handled && e.Key == VirtualKey.Escape && current?.Remote?.Question is { } question)
+            {
+                e.Handled = true;
+                Answer(current, question, false);
+            }
         };
         SetupControls();
         SetupPreferences();
@@ -164,6 +175,7 @@ public sealed partial class MainWindow : Window
             return;
         }
         var value = msg.Field("value");
+        if (kind == "sections") { Sections(value); return; }
         if (kind == "storage") { ShowError(value.GetString() ?? "read"); return; }
         if (kind == "error") { ShowError(msg.Str("code")); return; }
         if (kind == "recovered")
@@ -177,7 +189,14 @@ public sealed partial class MainWindow : Window
         if (row == null) return;
         switch (kind)
         {
+            case "ask":
+                if (row.Remote?.Prompt(value) == true) UpdateHeader();
+                break;
+            case "dismiss":
+                if (row.Remote?.Dismiss(value.Number("attempt"), value.Number("ask")) == true) UpdateHeader();
+                break;
             case "session":
+                if (row.Remote != null && !row.Remote.Snapshot(value)) return;
                 row.Update(value);
                 UpdateHeader();
                 break;
@@ -190,10 +209,10 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void Open(string? shell = null, SessionRow? duplicate = null)
+    private void Open(string? shell = null, SessionRow? duplicate = null, SavedHost? target = null)
     {
         if (host.Phase != ClosePhase.Ready || keys == null) return;
-        if (duplicate != null && (duplicate.Hidden || !sessions.Contains(duplicate) ||
+        if (duplicate != null && (duplicate.Remote != null || duplicate.Hidden || !sessions.Contains(duplicate) ||
             duplicate.State.Str("shell").Length == 0))
         {
             ShowError("busy");
@@ -203,16 +222,19 @@ public sealed partial class MainWindow : Window
         if (current != null) args["after"] = current.Id;
         if (shell != null) args["shell"] = shell;
         if (duplicate != null) args["duplicate"] = duplicate.Id;
-        var row = new SessionRow(++next);
+        if (target != null) args["host"] = target.Reference();
+        var row = new SessionRow(++next, target);
         int index = current == null ? 0 : sessions.IndexOf(current) + 1;
         sessions.Insert(index, row);
-        Rows.Children.Insert(index, row);
+
         row.Selected += () => Switch(row);
         row.EditCancelled += RestorePageFocus;
         row.Duplicate += () => Open(duplicate: row);
         row.CloseRequested += () => RequestClose(row);
         row.Renamed += title => host.Send("rename", row.Id, new() { ["title"] = title });
-        if (!Switch(row, true) || !host.Send("open", row.Id, args, result => LaunchResult(row, result, duplicate != null)))
+        if (!Switch(row, true) || !(target == null
+            ? host.Send("open", row.Id, args, result => LaunchResult(row, result, duplicate != null))
+            : StartConnection(row, args)))
         {
             Remove(row, false);
             return;
@@ -231,6 +253,7 @@ public sealed partial class MainWindow : Window
         }
         if (bound != row.Id && !Bind(row.Id, Panel)) return false;
         current = row;
+        folded.Remove(row.GroupId);
         UpdateHeader();
         row.StartBringIntoView();
         if (!opening) FocusTerminal();
@@ -239,20 +262,27 @@ public sealed partial class MainWindow : Window
 
     private void UpdateHeader()
     {
-        foreach (var row in sessions) row.HighlightRow(!settings && current == row);
+        ArrangeRows();
+        foreach (var row in sessions) row.HighlightRow(!offTerminal && current == row);
         SettingsSelected.Visibility = settings ? Visibility.Visible : Visibility.Collapsed;
-        Heading.Visibility = settings ? Visibility.Collapsed : Visibility.Visible;
+        Heading.Visibility = offTerminal ? Visibility.Collapsed : Visibility.Visible;
         Title = SessionTitle.Text = settings ? Strings.Settings : current?.Caption ?? "";
-        Location.Text = current?.State.Str("directory") ?? "";
+        Location.Text = current?.Remote?.Target.Target ?? current?.State.Str("directory") ?? "";
         if (sessions.Any(s => !s.Hidden && s.Ticking)) elapsed.Start();
         else elapsed.Stop();
         UpdateBadge();
         UpdateNotice();
+        UpdateConnection();
     }
 
     private void FocusTerminal()
     {
-        if (!attached || settings || modal || host.Closing) return;
+        if (!attached || offTerminal || modal || host.Closing) return;
+        if (!CanType)
+        {
+            paneFocus?.Focus(FocusState.Programmatic);
+            return;
+        }
         Terminal.Focus(FocusState.Programmatic);
         RestoreFocus();
     }
@@ -270,6 +300,7 @@ public sealed partial class MainWindow : Window
         if (!host.Check(Native.moke_surface(host.Handle, id == 0 ? bound : id, target == null ? 0 : hwnd,
                 target == null ? 0 : ((IWinRTObject)target).NativeObject.ThisPtr))) return false;
         bound = id;
+        ++inputEpoch;
         focus = false;
         high = default;
         last = default;
@@ -280,7 +311,10 @@ public sealed partial class MainWindow : Window
 
     private void ShowMenu(Point point)
     {
+        if (!CanType) return;
         menuView = bound;
+        menuEpoch = inputEpoch;
+        pasteTarget = current?.Remote?.PasteTarget();
         menuAction = "";
         copy.IsEnabled = current?.HasSelection == true;
         menu.ShowAt(Panel, point);
@@ -333,6 +367,7 @@ public sealed partial class MainWindow : Window
         elapsed.Stop();
         placement.Stop();
         undoDeadline.Stop();
+        ClearLogin();
         keys?.Dispose();
         if (flush)
         {
@@ -351,12 +386,12 @@ public sealed partial class MainWindow : Window
 
     private void RestoreFocus()
     {
-        if (active && !modal && !settings && Terminal.FocusState != FocusState.Unfocused) SetFocus(true);
+        if (active && CanType && !modal && !offTerminal && Terminal.FocusState != FocusState.Unfocused) SetFocus(true);
     }
 
     private void SetFocus(bool on)
     {
-        if (!attached || host.Closing || (on && (settings || modal))) return;
+        if (!attached || host.Closing || (on && (offTerminal || modal || !CanType))) return;
         var input = Native.GetFocus();
         if (on && input == 0 && Native.IsChild(hwnd, lastInput) != 0) input = lastInput;
         if (on && (input == 0 || (input != hwnd && Native.IsChild(hwnd, input) == 0))) return;
@@ -369,6 +404,7 @@ public sealed partial class MainWindow : Window
         }
         if (!host.Check(status)) return;
         if (on) lastInput = input;
+        else remoteKeys.Clear();
         focus = on;
         high = default;
     }
@@ -377,7 +413,7 @@ public sealed partial class MainWindow : Window
 
     private void Character(UIElement sender, CharacterReceivedRoutedEventArgs e)
     {
-        if (!focus || host.Closing) return;
+        if (!focus || host.Closing || !CanType || !active || modal || offTerminal) return;
         char c = e.Character;
         if (char.IsControl(c)) return;
         if (char.IsHighSurrogate(c)) { high = c; return; }

@@ -94,7 +94,10 @@
                     <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
                 <Grid x:Name="Preferences" Visibility="Collapsed"/>
-                <StackPanel x:Name="PaneUndo" Grid.Row="1"/>
+                <StackPanel Grid.Row="1">
+                    <StackPanel x:Name="PaneUndo"/>
+                    <StackPanel x:Name="ConnectionBar"/>
+                </StackPanel>
                 <StackPanel x:Name="Notices" Grid.Row="2"/>
                 <StackPanel x:Name="Errors" Grid.Row="3"/>
                 <!-- Tab reaches pane actions before entering the terminal. -->
@@ -110,6 +113,13 @@
                         <SwapChainPanel x:Name="Panel" />
                     </Border>
                 </ContentControl>
+                <Border x:Name="LoginPane" Background="{ThemeResource Paper}" CornerRadius="8,0,0,0"
+                        BorderThickness="1,1,0,0" BorderBrush="{ThemeResource Edge}" Visibility="Collapsed">
+                    <ScrollViewer IsTabStop="False" HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto">
+                        <StackPanel x:Name="LoginFields" Padding="16,28,16,16" Spacing="12" MaxWidth="640"
+                                    HorizontalAlignment="Left"/>
+                    </ScrollViewer>
+                </Border>
             </Grid>
             <Grid x:Name="Splitter" Grid.Row="1" Grid.ColumnSpan="2" HorizontalAlignment="Left" Width="8" Background="Transparent"/>
             <Grid x:Name="Shield" Grid.RowSpan="2" Grid.ColumnSpan="2" Visibility="Collapsed" Background="#50000000"

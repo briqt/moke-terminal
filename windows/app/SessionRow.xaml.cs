@@ -16,12 +16,14 @@ public sealed partial class SessionRow : UserControl
 {
     internal ulong Id { get; }
     internal JsonElement State { get; private set; }
-    internal string Caption => State.Str("title");
+    internal Connection? Remote { get; }
+    internal string GroupId => Remote?.Target.Id ?? "";
+    internal string Caption => State.Str("title") is { Length: > 0 } title ? title : Remote?.Target.Label ?? "";
     internal string? Fallback;
-    internal bool HasSelection;
+    internal bool HasSelection, CloseAfterLogin;
     internal bool NeedsAttention => State.Str("mark") == "attention";
     internal bool Ticking => State.Str("detail") is "running" or "done";
-    internal bool Hidden => Visibility == Visibility.Collapsed;
+    internal bool Hidden { get; set; }
     internal bool Editing => Editor.Visibility == Visibility.Visible;
     internal bool MenuOpen => actions.IsOpen;
     internal event Action? Selected, Duplicate, CloseRequested, EditCancelled;
@@ -32,10 +34,11 @@ public sealed partial class SessionRow : UserControl
     private string fullDetail = "";
     private readonly MenuFlyout actions = new();
 
-    internal SessionRow(ulong id)
+    internal SessionRow(ulong id, SavedHost? target)
     {
         InitializeComponent();
         Id = id;
+        if (target != null) Remote = new(target);
         AutomationProperties.SetName(Editor, Strings.Rename);
         AutomationProperties.SetName(Dismiss, Strings.CloseSession);
         ToolTipService.SetToolTip(Dismiss, Strings.CloseSession);
@@ -56,7 +59,7 @@ public sealed partial class SessionRow : UserControl
             actions.Items.Add(item);
         }
         Item(Strings.Rename, Edit);
-        Item(Strings.Duplicate, () => Duplicate?.Invoke());
+        if (Remote == null) Item(Strings.Duplicate, () => Duplicate?.Invoke());
         Item(Strings.CloseSession, () => CloseRequested?.Invoke());
         ActivateRow.ContextFlyout = actions;
         Dismiss.Click += (_, _) => CloseRequested?.Invoke();
@@ -126,7 +129,8 @@ public sealed partial class SessionRow : UserControl
         Attention.Visibility = mark == "attention" ? Visibility.Visible : Visibility.Collapsed;
         Failed.Visibility = mark == "failed" ? Visibility.Visible : Visibility.Collapsed;
         Unread.Visibility = mark == "unread" ? Visibility.Visible : Visibility.Collapsed;
-        Ended.Visibility = mark is "ended" or "disconnected" ? Visibility.Visible : Visibility.Collapsed;
+        Disconnected.Visibility = mark == "disconnected" ? Visibility.Visible : Visibility.Collapsed;
+        Ended.Visibility = mark == "ended" ? Visibility.Visible : Visibility.Collapsed;
         Progress.IsActive = mark == "progress";
         UpdateColors();
         Tick();

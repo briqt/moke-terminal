@@ -1,0 +1,95 @@
+// Copyright (C) 2026 briqt
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+using System.Text.Json;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+
+namespace MokeTerminal;
+
+public sealed partial class MainWindow
+{
+    private readonly Dictionary<string, string> groupNames = [];
+    private readonly Dictionary<string, (Button Button, TextBlock Name, TextBlock Count, FontIcon Arrow)> headings = [];
+    private readonly HashSet<string> folded = [];
+
+    private void Sections(JsonElement value)
+    {
+        if (value.ValueKind != JsonValueKind.Array) return;
+        groupNames.Clear();
+        var ordered = new List<SessionRow>();
+        foreach (var section in value.EnumerateArray())
+        {
+            var id = section.Str("host");
+            groupNames[id] = section.Str("name");
+            if (section.Field("views") is not { ValueKind: JsonValueKind.Array } views) continue;
+            foreach (var view in views.EnumerateArray())
+                if (view.ValueKind == JsonValueKind.Number && view.TryGetUInt64(out ulong number) &&
+                    sessions.Find(s => s.Id == number && s.GroupId == id) is { } row && !ordered.Contains(row))
+                    ordered.Add(row);
+        }
+        // Keep pending opens and undo slots until their own result arrives.
+        var positions = sessions.Select((row, index) => (row, index)).Where(p => ordered.Contains(p.row)).ToArray();
+        for (int i = 0; i < positions.Length; ++i) sessions[positions[i].index] = ordered[i];
+        ArrangeRows();
+    }
+
+    private void ArrangeRows()
+    {
+        int index = 0;
+        void Place(UIElement item)
+        {
+            if (index >= Rows.Children.Count || !ReferenceEquals(Rows.Children[index], item))
+            {
+                Rows.Children.Remove(item);
+                Rows.Children.Insert(index, item);
+            }
+            ++index;
+        }
+        foreach (var group in sessions.Where(r => !r.Hidden).GroupBy(r => r.GroupId))
+        {
+            string id = group.Key;
+            if (!headings.TryGetValue(id, out var header))
+            {
+                var line = new Grid { Margin = new Thickness(10, 0, 8, 0), ColumnSpacing = 12 };
+                foreach (var width in new[] { new GridLength(16), new GridLength(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto })
+                    line.ColumnDefinitions.Add(new ColumnDefinition { Width = width });
+                header = (new Button { Content = line, Style = StyleFor("Quiet"), MinHeight = 28, Margin = new Thickness(4, 0, 4, 0) },
+                    new TextBlock { Style = StyleFor("Subtle"), TextTrimming = TextTrimming.CharacterEllipsis },
+                    new TextBlock { Style = StyleFor("Subtle") }, new FontIcon { FontSize = 10 });
+                line.Children.Add(new ContentControl { Style = StyleFor(id == "" ? "ConsoleIcon" : "HostIcon"), Width = 16, Height = 16 });
+                foreach (var item in new UIElement[] { header.Name, header.Count, header.Arrow })
+                {
+                    Grid.SetColumn(item, line.Children.Count);
+                    line.Children.Add(item);
+                }
+                header.Button.Click += (_, _) =>
+                {
+                    if (!folded.Remove(id)) folded.Add(id);
+                    ArrangeRows();
+                };
+                headings.Add(id, header);
+            }
+            bool fold = folded.Contains(id);
+            string label = id == "" ? Strings.Local : groupNames.GetValueOrDefault(id) is { Length: > 0 } name
+                ? name : group.First().Remote!.Target.Label;
+            header.Name.Text = label;
+            header.Count.Text = fold ? (group.Any(r => r.NeedsAttention) ? "▪ " : "") + group.Count() : "";
+            header.Arrow.Glyph = fold ? "\uE76C" : "\uE70D";
+            AutomationProperties.SetName(header.Button, label + " " + header.Count.Text);
+            Place(header.Button);
+            foreach (var row in group)
+            {
+                row.Visibility = fold ? Visibility.Collapsed : Visibility.Visible;
+                Place(row);
+            }
+        }
+        while (Rows.Children.Count > index) Rows.Children.RemoveAt(index);
+        foreach (var id in headings.Keys.Where(id => !sessions.Any(r => r.GroupId == id)).ToArray())
+        {
+            headings.Remove(id);
+            folded.Remove(id);
+        }
+    }
+}

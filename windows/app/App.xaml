@@ -132,6 +132,23 @@
                     </Setter.Value>
                 </Setter>
             </Style>
+            <Style TargetType="ContentControl" x:Key="HostIcon">
+                <Setter Property="IsTabStop" Value="False"/>
+                <Setter Property="IsHitTestVisible" Value="False"/>
+                <Setter Property="VerticalAlignment" Value="Center"/>
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="ContentControl">
+                            <Viewbox>
+                                <Canvas Width="20" Height="20">
+                                    <Path Stroke="{ThemeResource Muted}" StrokeThickness="1.2" StrokeLineJoin="Round"
+                                          Data="M3,3 H17 V8.5 H3 Z M3,11.5 H17 V17 H3 Z M5.5,5.75 H7 M5.5,14.25 H7"/>
+                                </Canvas>
+                            </Viewbox>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
             <Style TargetType="ContentControl" x:Key="ConsoleIcon">
                 <Setter Property="IsTabStop" Value="False"/>
                 <Setter Property="IsHitTestVisible" Value="False"/>

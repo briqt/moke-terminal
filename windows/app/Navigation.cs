@@ -226,7 +226,14 @@ public sealed partial class MainWindow
             }
             return true;
         }
-        if (!focus || shellMenu.IsOpen || menu.IsOpen) return false;
+        if (!focus || !active || !CanType || offTerminal || shellMenu.IsOpen || menu.IsOpen) return false;
+        if (current?.Remote != null)
+        {
+            // Don't send an orphaned release or auto-repeat after an input boundary.
+            if (!down && !remoteKeys.Remove(key.Vk)) return true;
+            if (down && (key.Flags & (1u << 30)) != 0 && !remoteKeys.Contains(key.Vk)) return true;
+            if (down) remoteKeys.Add(key.Vk);
+        }
         int status = Native.moke_key(host.Handle, bound, key);
         if (status == Native.Pass) return false;
         host.Check(status);
@@ -243,8 +250,8 @@ public sealed partial class MainWindow
         },
         (0, 93) or (4, 121) when focus => () =>
         {
-            ulong target = bound;
-            DispatcherQueue.TryEnqueue(() => { if (focus && target == bound && !host.Closing) ShowMenu(new Point(16, 12)); });
+            long epoch = inputEpoch;
+            DispatcherQueue.TryEnqueue(() => { if (focus && epoch == inputEpoch && !host.Closing) ShowMenu(new Point(16, 12)); });
         },
         (8, 9) or (12, 9) => () => Cycle(mods == 8 ? 1 : -1),
         (12, 0x54) => () => Open(),

@@ -9,6 +9,7 @@
   <ItemGroup>
     <Compile Include="../RemoteProtocol.cs" Link="RemoteProtocol.cs" />
     <Compile Include="../Protocol.cs" Link="Protocol.cs" />
+    <Compile Include="../HostStrings.cs" Link="HostStrings.cs" />
     <Compile Include="../Strings.cs" Link="Strings.cs" />
     <Compile Include="../Native.cs" Link="Native.cs" />
   </ItemGroup>

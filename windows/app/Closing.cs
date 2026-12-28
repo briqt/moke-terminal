@@ -35,6 +35,14 @@ public sealed partial class MainWindow
     {
         if (host.Phase != ClosePhase.Ready || row?.Hidden == true) return;
         if (current == null) { host.Shutdown(); return; }
+        if (row?.Remote is { Command: not 0 } connection && connection.Stage != "ready")
+        {
+            if (connection.Cancelling || CancelConnection(row))
+            {
+                row.CloseAfterLogin = true;
+                return;
+            }
+        }
         host.Phase = ClosePhase.Checking;
         closeTarget = row;
         long ticket = ++inspection;
@@ -71,7 +79,13 @@ public sealed partial class MainWindow
             Shield.UpdateLayout();
             Confirm.Focus(FocusState.Programmatic);
         }
-        if (!host.Send("foreground", row?.Id ?? 0, complete: Inspected))
+        if (row?.Remote != null)
+        {
+            // A direct connection has no local foreground process to inspect.
+            if (row.Remote.Stage == "disconnected") CommitClose();
+            else Inspected(default);
+        }
+        else if (!host.Send("foreground", row?.Id ?? 0, complete: Inspected))
             Inspected(default);
         else
             _ = LimitInspection();
@@ -136,6 +150,7 @@ public sealed partial class MainWindow
             closeTarget = null;
         }
         bool activeRow = row == current;
+        row.Hidden = true;
         row.Visibility = Visibility.Collapsed;
         if (canUndo) undo.Add((row, Environment.TickCount64 + 5000));
         else
@@ -190,6 +205,7 @@ public sealed partial class MainWindow
             if (result.Ok() && sessions.Contains(row))
             {
                 undo.RemoveAll(t => t.Row == row);
+                row.Hidden = false;
                 row.Visibility = Visibility.Visible;
                 Switch(row);
             }
@@ -236,13 +252,13 @@ public sealed partial class MainWindow
     {
         var row = current;
         string phase = row?.State.Str("phase") ?? "";
-        var key = settings || row == null ? default :
+        var key = offTerminal || row == null || row.Remote != null ? default :
             (row.Id, phase, row.Fallback, row.State.Str("reason"), row.State.Flag("clean"),
                 row.State.Str("name"), row.State.Field("detailCode").ToString());
         if (key == noticeKey) return;
         noticeKey = key;
         Notices.Children.Clear();
-        if (settings || row == null) return;
+        if (offTerminal || row == null || row.Remote != null) return;
         string name = row.State.Str("name");
         void Restart(bool clean)
         {

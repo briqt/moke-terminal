@@ -159,6 +159,7 @@ internal sealed class Connection(SavedHost target)
             value.Str("user") != Target.User ||
             (kind == "trust" && (value.Str("algorithm").Length == 0 || value.Str("fingerprint").Length == 0)) ||
             !SelectAttempt(value.Number("attempt"))) return false;
+        if (Question?.Ask == ask) return false;
         Question = new(Attempt, ask, kind == "trust",
             SavedHost.Endpoint(Target.User, Target.Address, Target.Port, true),
             value.Str("algorithm"), value.Str("fingerprint"));

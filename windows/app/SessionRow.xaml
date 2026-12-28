@@ -13,7 +13,7 @@
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="14"/>
                 </Grid.ColumnDefinitions>
-                <ContentControl Style="{StaticResource ConsoleIcon}" Width="20" Height="20"/>
+
                 <StackPanel Grid.Column="1" VerticalAlignment="Center">
                     <TextBlock x:Name="Label" FontSize="14" LineHeight="20" TextTrimming="CharacterEllipsis"
                                Foreground="{ThemeResource Ink}"/>
@@ -26,6 +26,7 @@
                     <Border x:Name="Attention" Width="8" Height="8" CornerRadius="2" Background="{ThemeResource Seal}"/>
                     <Ellipse x:Name="Unread" Width="6" Height="6" Fill="{ThemeResource Ink}"/>
                     <Ellipse x:Name="Failed" Width="7" Height="7" Fill="{ThemeResource ErrorInk}"/>
+                    <Ellipse x:Name="Disconnected" Width="8" Height="8" StrokeThickness="1.5" Stroke="{ThemeResource ErrorInk}"/>
                     <Ellipse x:Name="Ended" Width="8" Height="8" StrokeThickness="1.5" Stroke="{ThemeResource Muted}"/>
                     <ProgressRing x:Name="Progress" Width="14" Height="14" MinWidth="0" MinHeight="0"
                                   Foreground="{ThemeResource Ink}" IsActive="False"/>

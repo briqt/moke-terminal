@@ -6,7 +6,7 @@ using System.Text.Json;
 
 namespace MokeTerminal;
 
-internal static class Strings
+internal static partial class Strings
 {
     private static readonly bool Zh = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh";
     internal static string Language => Zh ? "zh" : "en";
@@ -108,6 +108,8 @@ internal static class Strings
 
     internal static string Detail(JsonElement state, int elapsed)
     {
+        if (state.Str("source") == "saved" && state.Str("stage") is "connecting" or "trust" or "login" or "asking" or "opening")
+            return LoginStage(state.Str("stage"));
         if (state.Str("message") is { Length: > 0 } text) return text;
         var program = state.Str("program");
         var seconds = (long)state.Int("seconds") + elapsed;

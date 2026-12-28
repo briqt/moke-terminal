@@ -1,0 +1,214 @@
+// Copyright (C) 2026 briqt
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.UI.Text;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using Windows.System;
+
+namespace MokeTerminal;
+
+public sealed partial class MainWindow
+{
+    private bool CanType => attached && current?.Id == bound && current.Remote?.AcceptsInput != false;
+    private long inputEpoch;
+    private readonly HashSet<uint> remoteKeys = [];
+    private Control? paneFocus;
+    private PasswordBox? password;
+    private (SessionRow? Row, ulong Attempt, ulong ServerQuestion, string Stage, LoginQuestion? Prompt,
+        bool Pending, bool Cancelling, string Error, string OldKey, string NewKey) pane;
+
+    private bool StartConnection(SessionRow row, JsonObject? open = null)
+    {
+        if (!host.SendTracked(open == null ? "restart" : "open", row.Id, open, result =>
+        {
+            if (!sessions.Contains(row)) return;
+            var login = row.Remote!;
+            login.Complete(result);
+            if (open != null && !result.Ok() && login.Attempt == 0)
+            {
+                Remove(row, false);
+                if (result.Str("status") != "cancelled") ShowError("ssh", Strings.HostError(login.Error));
+                return;
+            }
+            UpdateHeader();
+            if (row.CloseAfterLogin)
+            {
+                row.CloseAfterLogin = false;
+                RequestClose(row);
+            }
+        }, out var id)) return false;
+        row.Remote!.Begin(id);
+        UpdateHeader();
+        return true;
+    }
+
+    private bool CancelConnection(SessionRow row)
+    {
+        if (row.Remote is not { Command: not 0, Cancelling: false } login ||
+            !host.Cancel(login.Command)) return false;
+        login.Cancel();
+        UpdateHeader();
+        return true;
+    }
+
+    private void ClearLogin()
+    {
+        if (password != null) password.Password = "";
+        password = null;
+        paneFocus = null;
+        LoginPane.Visibility = Visibility.Collapsed;
+        LoginFields.Children.Clear();
+        ConnectionBar.Children.Clear();
+    }
+
+    private void UpdateConnection()
+    {
+        var row = offTerminal ? null : current;
+        var login = row?.Remote;
+        var nextPane = login == null ? default :
+            (row, login.Attempt, login.ServerQuestion, login.Stage, login.Question, login.Command != 0,
+                login.Cancelling, login.Error, row!.State.Str("oldFingerprint"), row.State.Str("newFingerprint"));
+        if (pane == nextPane) return;
+        bool sameQuestion = pane.Row == row && pane.Prompt != null && ReferenceEquals(pane.Prompt, login?.Question);
+        if (sameQuestion) { pane = nextPane; return; }
+        bool inputChanged = pane.Row != row || pane.Attempt != login?.Attempt ||
+            pane.ServerQuestion != login?.ServerQuestion || pane.Stage != login?.Stage ||
+            pane.Prompt != login?.Question || pane.Cancelling != login?.Cancelling;
+        pane = nextPane;
+        if (inputChanged)
+        {
+            ++inputEpoch;
+            remoteKeys.Clear();
+            high = default;
+            if (menu.IsOpen) menu.Hide();
+            if (button != 0) { CancelDrag(); Terminal.ReleasePointerCaptures(); }
+            SetFocus(false);
+        }
+        ClearLogin();
+        Terminal.IsTabStop = Terminal.IsHitTestVisible = login == null || login.AcceptsInput;
+        if (row == null || login == null) return;
+        if (login.Question is { } question) ShowQuestion(row, question);
+        else if (login.Stage == "disconnected")
+        {
+            string message = Strings.HostError(login.Error);
+            if (login.Error == "changed")
+            {
+                if (pane.OldKey.Length != 0) message += $"\n{Strings.PreviousKey}  {pane.OldKey}";
+                if (pane.NewKey.Length != 0) message += $"\n{Strings.NewKey}  {pane.NewKey}";
+            }
+            if (login.Command == 0)
+            {
+                void Restart()
+                {
+                    if (current == row && !row.Hidden && host.Phase == ClosePhase.Ready &&
+                        login.Command == 0 && login.Stage == "disconnected") StartConnection(row);
+                }
+                ConnectionBar.Children.Add(Bar(message, false,
+                    (Strings.Reconnect, Restart), (Strings.ClosePane, () => RequestClose(row))));
+            }
+            else ConnectionBar.Children.Add(Bar(message, false));
+        }
+        else if (login.Stage != "ready")
+        {
+            if (login.Cancelling) ConnectionBar.Children.Add(Bar(Strings.Cancelling, false));
+            else if (login.Command != 0)
+            {
+                ulong command = login.Command;
+                ConnectionBar.Children.Add(Bar(Strings.LoginStage(login.Stage), false,
+                    (Strings.Cancel, () => { if (command == login.Command) CancelConnection(row); })));
+            }
+        }
+        if (ConnectionBar.Children.Count > 0 && ConnectionBar.Children[0] is Grid bar && bar.Children.Count > 1)
+            paneFocus = bar.Children[1] as Button;
+        if (inputChanged && active && !modal && !shellMenu.IsOpen && !sessions.Any(s => s.Editing || s.MenuOpen))
+            FocusTerminal();
+    }
+
+    private void ShowQuestion(SessionRow row, LoginQuestion question)
+    {
+        LoginPane.Visibility = Visibility.Visible;
+        var progress = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        foreach (var step in new[] { Strings.Connect, Strings.Fingerprint, Strings.SignIn })
+        {
+            bool done = step == Strings.Connect || (step == Strings.Fingerprint && !question.Trust);
+            progress.Children.Add(new FontIcon { Glyph = done ? "\uE73E" : step == Strings.SignIn && question.Trust ? "\uEA3A" : "\uEA3B", FontSize = 13 });
+            progress.Children.Add(new TextBlock { Text = step, Style = StyleFor("Subtle") });
+        }
+        LoginFields.Children.Add(progress);
+        LoginFields.Children.Add(new TextBlock
+        {
+            Text = question.Trust ? Strings.TrustHost : Strings.SignIn,
+            FontSize = 16, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 6, 0, 0)
+        });
+        LoginFields.Children.Add(new TextBlock { Text = question.Target, TextWrapping = TextWrapping.Wrap });
+        if (question.Trust)
+        {
+            LoginFields.Children.Add(new Border
+            {
+                Style = StyleFor("GroupStyle"), Padding = new Thickness(12, 8, 12, 8),
+                Child = new TextBlock
+                {
+                    Text = question.Algorithm + "  " + question.Fingerprint, FontSize = 13,
+                    FontFamily = new FontFamily("Consolas"), TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true
+                }
+            });
+        }
+        else
+        {
+            password = new PasswordBox { Header = Strings.Password, PasswordRevealMode = PasswordRevealMode.Hidden };
+            AutomationProperties.SetName(password, Strings.Password);
+            password.KeyDown += (_, e) =>
+            {
+                if (e.Key != VirtualKey.Enter) return;
+                e.Handled = true;
+                if (!e.KeyStatus.WasKeyDown) Answer(row, question, true);
+            };
+            LoginFields.Children.Add(password);
+        }
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        var accept = new Button { Content = question.Trust ? Strings.Trust : Strings.SignIn, Style = StyleFor("AccentButtonStyle") };
+        var cancel = new Button { Content = Strings.Cancel };
+        accept.Click += (_, _) => Answer(row, question, true);
+        cancel.Click += (_, _) => Answer(row, question, false);
+        actions.Children.Add(accept);
+        actions.Children.Add(cancel);
+        LoginFields.Children.Add(actions);
+        // An Enter left over from the previous control must not approve a new host key.
+        paneFocus = question.Trust ? cancel : password;
+    }
+
+    private void Answer(SessionRow row, LoginQuestion question, bool accept)
+    {
+        var login = row.Remote!;
+        if (host.Closing || modal || offTerminal || current != row || bound != row.Id ||
+            !ReferenceEquals(question, login.Question) || login.Cancelling) return;
+        if (!accept && !question.Trust) { CancelConnection(row); return; }
+        void Complete(JsonElement result)
+        {
+            if (result.Ok() || result.Str("code") == "stale" || !sessions.Contains(row) || row.Hidden ||
+                login.Attempt != question.Attempt || login.Command == 0 || login.Question != null) return;
+            ShowError("ssh", Strings.HostError(result.Str("code")));
+        }
+        bool sent;
+        if (question.Trust)
+            sent = host.Send("answer", row.Id, new()
+            {
+                ["attempt"] = question.Attempt, ["ask"] = question.Ask, ["accept"] = accept
+            }, Complete);
+        else
+        {
+            var field = password;
+            if (field == null) return;
+            try { sent = host.SendPassword(row.Id, question, field.Password.AsSpan(), Complete); }
+            finally { field.Password = ""; }
+        }
+        if (sent) login.Dismiss(question.Attempt, question.Ask);
+        UpdateHeader();
+    }
+}
