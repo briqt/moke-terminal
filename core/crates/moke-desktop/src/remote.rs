@@ -3,7 +3,10 @@
 
 //! Saved SSH destinations. A card, edit and reconnect all refer to the
 //! record the user saw, never a fresh lookup by display name.
-use moke_domain::{EffectiveTarget, form_host, form_username, store::*};
+use moke_domain::{
+    EffectiveTarget, SshConfigContext, SshConfigDirectory, SshConfigFile, form_host, form_username,
+    ssh_config_directory, store::*,
+};
 use moke_kernel::{
     Kernel,
     control::{Admission, OperationId},
@@ -272,6 +275,26 @@ impl Catalog {
         let (hosts, _) = self.hosts(&guard).await?;
         Ok(json!({"hosts":hosts.iter().map(|h|card(&h.record)).collect::<Vec<_>>() }))
     }
+    /// Project a single authorized source against the current saved hosts.
+    /// Its file names are metadata only. They are never opened by the catalog.
+    pub async fn configured_hosts(
+        &self,
+        files: Vec<SshConfigFile>,
+        context: SshConfigContext,
+        system_directory: String,
+    ) -> Result<SshConfigDirectory> {
+        let saved = {
+            let guard = self.writes.lock().await;
+            self.hosts(&guard).await?.0
+        };
+        tokio::task::spawn_blocking(move || {
+            ssh_config_directory(&files, &context, &system_directory, &saved)
+        })
+        .await
+        .map_err(|_| "read")?
+        .map_err(|_| "too_large")
+    }
+
     pub async fn resolve(&self, reference: &Value) -> Result<Host> {
         let guard = self.writes.lock().await;
         self.resolve_locked(&guard, reference).await
@@ -407,5 +430,73 @@ mod tests {
         drop(lock);
         assert!(list.as_mut().poll(&mut cx).is_ready());
         assert!(resolve.as_mut().poll(&mut cx).is_ready());
+    }
+
+    #[test]
+    fn directory_uses_the_saved_snapshot_without_importing_anything() {
+        use moke_kernel::{
+            control::Notice,
+            platform::{HostAnswer, HostRequest},
+            store::{StoreCall, StoreReply},
+        };
+        let kernel = Kernel::new();
+        let catalog = Catalog::open(&kernel);
+        let port = &kernel.port;
+        kernel.handle().block_on(async {
+            let serve = async {
+                loop {
+                    let batch = port.next_control().await.unwrap();
+                    assert!(port.ack(batch.instance, batch.sequence).await.unwrap());
+                    for item in batch.items {
+                        let Notice::Request { id, .. } = item else {
+                            continue;
+                        };
+                        let (HostRequest::Storage { call }, _) =
+                            port.host_request(id).await.unwrap().unwrap()
+                        else {
+                            panic!("unexpected request")
+                        };
+                        let reply = match call {
+                            StoreCall::Read {
+                                name: Block::Hosts, ..
+                            } => StoreReply::Present {
+                                version: 2,
+                                bytes: json!([{"id":"saved","host":"first","username":"demo"}])
+                                    .to_string()
+                                    .into_bytes()
+                                    .into(),
+                            },
+                            StoreCall::Seal { .. } => StoreReply::Sealed,
+                            _ => panic!("listing must not write or access another block"),
+                        };
+                        port.host_answer(id, HostAnswer::Storage { reply })
+                            .await
+                            .unwrap();
+                    }
+                }
+            };
+            let read = async {
+                let files = vec![SshConfigFile {
+                    name: r"C:\Desk\.ssh\config".into(),
+                    content: b"Host first\nHost other\n".to_vec(),
+                }];
+                let context = SshConfigContext {
+                    username: "demo".into(),
+                    ..Default::default()
+                };
+                let result = catalog
+                    .configured_hosts(files, context, r"C:\Site\ssh".into())
+                    .await
+                    .unwrap();
+                assert_eq!(result.represented[0].0, "saved");
+                assert_eq!(result.groups[0].1[0].names, ["other"]);
+                catalog.finish().await;
+            };
+            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                tokio::select! {_=serve=>unreachable!(),_=read=>()}
+            })
+            .await
+            .unwrap()
+        });
     }
 }
