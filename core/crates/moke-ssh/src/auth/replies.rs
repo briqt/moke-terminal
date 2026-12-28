@@ -359,6 +359,9 @@ impl AsyncHooks for User {
     fn configured_auth(&self, _: Hop) -> Option<ConfiguredAuth> {
         self.configured
     }
+    fn configured_files(&self, _: Hop) -> Option<Arc<crate::local::OpenFile>> {
+        Some(Arc::new(|_| unreachable!()))
+    }
     fn local_ssh(&self, _: Hop) -> Result<Option<LocalSsh>, SshError> {
         Ok(self.configured.map(|_| LocalSsh {
             known_hosts: Default::default(),

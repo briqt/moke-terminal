@@ -361,6 +361,7 @@ async fn another_operation_or_route_cannot_request_configured_trust() {
         remember: true,
         auth: Default::default(),
         current: Arc::new(|| true),
+        open_file: Arc::new(|_| unreachable!()),
     });
     for (op, route, epoch, jump) in [
         (id(11), target.clone(), 0, false),
@@ -423,6 +424,7 @@ async fn configured_fingerprint_writes_need_a_live_verified_source_not_a_saved_h
             remember: case != "off",
             auth: Default::default(),
             current: Arc::new(move || current.load(Ordering::Acquire)),
+            open_file: Arc::new(|_| unreachable!()),
         });
         let (tx, waiter) = oneshot::channel();
         let pending = tokio::spawn(async move {

@@ -55,6 +55,7 @@ struct Hooks {
     answer: Option<&'static str>,
     changed: bool,
     app_conflict: bool,
+    open_file: Option<Arc<crate::local::OpenFile>>,
     enabled: bool,
     waiting: Arc<Notify>,
     events: Arc<Mutex<Events>>,
@@ -70,6 +71,7 @@ impl Hooks {
             answer: Some("pw-test"),
             changed: false,
             app_conflict: false,
+            open_file: None,
             enabled: true,
             waiting: Default::default(),
             events: Default::default(),
@@ -86,10 +88,16 @@ impl Hooks {
 }
 impl AsyncHooks for Hooks {
     fn configured_auth(&self, _: Hop) -> Option<crate::local::ConfiguredAuth> {
-        self.app_conflict.then_some(crate::local::ConfiguredAuth {
-            public_key: true,
-            ..Default::default()
-        })
+        self.open_file
+            .is_some()
+            .then_some(crate::local::ConfiguredAuth {
+                public_key: true,
+                password: true,
+                ..Default::default()
+            })
+    }
+    fn configured_files(&self, _: Hop) -> Option<Arc<crate::local::OpenFile>> {
+        self.open_file.clone()
     }
     fn local_ssh(&self, hop: Hop) -> Result<Option<LocalSsh>, SshError> {
         if !self.enabled {
@@ -297,6 +305,7 @@ fn a_configured_match_still_checks_the_application_fingerprint() {
         let dir = TestDir::new();
         let mut hooks = Hooks::new();
         hooks.app_conflict = true;
+        hooks.open_file = Some(Arc::new(|path| std::fs::File::open(path)));
         hooks
             .records
             .files
@@ -307,6 +316,72 @@ fn a_configured_match_still_checks_the_application_fingerprint() {
         let events = hooks.events.lock().unwrap();
         assert_eq!(events.lookups, [(Hop::Target, HostStatus::Matches)]);
         assert_eq!(events.steps, ["verify"]);
+    })
+}
+
+#[test]
+fn configured_files_use_only_the_handles_approved_for_the_attempt() {
+    run(async {
+        let dir = TestDir::new();
+        let trust = dir.write("approved-trust", format!("original {}", public(1)));
+        let key = dir.write("approved-key", ENCRYPTED);
+        let records = KnownHosts {
+            files: vec![trust.clone()],
+            alias: None,
+        };
+        let denied = |_: &std::path::Path| Err(std::io::ErrorKind::PermissionDenied.into());
+        assert!(
+            records
+                .read_with(&endpoint("original"), Some(&denied), || false)
+                .is_err()
+        );
+        for denied in [
+            None,
+            Some("identity"),
+            Some("identity-cert.pub"),
+            Some("identity.pub"),
+        ] {
+            let mut hooks = Hooks::new();
+            hooks.records.files.push(dir.0.join("trust"));
+            hooks.files.push(dir.0.join("identity"));
+            let seen = Arc::new(Mutex::new(vec![]));
+            let (seen_by_open, trust, key) = (seen.clone(), trust.clone(), key.clone());
+            hooks.open_file = Some(Arc::new(move |path| {
+                let name = path.file_name().unwrap().to_str().unwrap();
+                seen_by_open.lock().unwrap().push(name.to_owned());
+                if denied == Some(name) {
+                    return Err(std::io::ErrorKind::PermissionDenied.into());
+                }
+                match name {
+                    "trust" => std::fs::File::open(&trust),
+                    "identity" if denied == Some("identity.pub") => {
+                        Err(std::io::ErrorKind::NotFound.into())
+                    }
+                    "identity" => std::fs::File::open(&key),
+                    "identity-cert.pub" => Err(std::io::ErrorKind::NotFound.into()),
+                    _ => panic!("unexpected file"),
+                }
+            }));
+            let hooks = Arc::new(hooks);
+            let server = Server::default();
+            let result = login(&hooks.connect(), Hop::Target, server.clone(), None).await;
+            assert_eq!(result.is_ok(), denied.is_none());
+            assert_eq!(
+                server.0.load(Ordering::Relaxed),
+                usize::from(denied.is_none())
+            );
+            let mut expected = vec!["trust", "identity-cert.pub"];
+            if denied != Some("identity-cert.pub") {
+                expected.push("identity");
+            }
+            if denied == Some("identity.pub") {
+                expected.push("identity.pub");
+            }
+            assert_eq!(*seen.lock().unwrap(), expected);
+            if denied.is_some() {
+                assert!(!hooks.events.lock().unwrap().steps.contains(&"ask"));
+            }
+        }
     })
 }
 

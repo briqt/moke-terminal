@@ -5,7 +5,7 @@
 mod windows;
 use crate::{
     keys::{self, KeyError},
-    local::FileProblem as Problem,
+    local::{FileProblem as Problem, OpenFile},
 };
 use ssh_key::{Certificate, PrivateKey, PublicKey, certificate::CertType};
 use std::{
@@ -34,11 +34,20 @@ fn classify(error: io::Error) -> Problem {
     }
 }
 
-fn read(path: &Path, private: bool) -> Result<Zeroizing<Vec<u8>>, Problem> {
-    if !path.metadata().map_err(classify)?.is_file() {
-        return Err(Problem::Unreadable);
+fn read(
+    path: &Path,
+    private: bool,
+    open: Option<&OpenFile>,
+) -> Result<Zeroizing<Vec<u8>>, Problem> {
+    let mut file = if let Some(open) = open {
+        open(path)
+    } else {
+        if !path.metadata().map_err(classify)?.is_file() {
+            return Err(Problem::Unreadable);
+        }
+        File::open(path)
     }
-    let mut file = File::open(path).map_err(classify)?;
+    .map_err(classify)?;
     let meta = file.metadata().map_err(classify)?;
     if !meta.is_file() || meta.len() > 1024 * 1024 {
         return Err(Problem::Invalid);
@@ -66,13 +75,13 @@ fn text(bytes: &[u8]) -> Result<&str, Problem> {
         .map_err(|_| Problem::Invalid)
 }
 
-fn public(path: &Path) -> Result<PublicKey, Problem> {
-    PublicKey::from_openssh(text(&read(path, false)?)?).map_err(|_| Problem::Invalid)
+fn public(path: &Path, open: Option<&OpenFile>) -> Result<PublicKey, Problem> {
+    PublicKey::from_openssh(text(&read(path, false, open)?)?).map_err(|_| Problem::Invalid)
 }
 
-pub(super) fn certificate(path: &Path) -> Result<Certificate, Problem> {
-    let cert =
-        Certificate::from_openssh(text(&read(path, false)?)?).map_err(|_| Problem::Invalid)?;
+pub(super) fn certificate(path: &Path, open: Option<&OpenFile>) -> Result<Certificate, Problem> {
+    let cert = Certificate::from_openssh(text(&read(path, false, open)?)?)
+        .map_err(|_| Problem::Invalid)?;
     if cert.cert_type() != CertType::User {
         return Err(Problem::Invalid);
     }
@@ -102,17 +111,26 @@ pub(super) fn decode(bytes: &[u8], passphrase: Option<&str>) -> Result<PrivateKe
     Ok(key)
 }
 
-pub(super) fn load(path: &Path) -> Result<FileKey, Problem> {
+fn companion_key(path: &Path, open: Option<&OpenFile>) -> Result<Option<PublicKey>, Problem> {
+    match public(&companion(path, ".pub"), open) {
+        Ok(key) => Ok(Some(key)),
+        Err(e @ (Problem::Permission | Problem::Unreadable)) if open.is_some() => Err(e),
+        Err(_) => Ok(None),
+    }
+}
+
+pub(super) fn load(path: &Path, open: Option<&OpenFile>) -> Result<FileKey, Problem> {
     if path.extension().is_some_and(|ext| ext == "pub") {
         return Ok(FileKey {
-            public: Some(public(path)?),
+            public: Some(public(path, open)?),
             material: Material::Public(Problem::NoAgentKey),
         });
     }
-    let bytes = match read(path, true) {
+    let bytes = match read(path, true, open) {
         Ok(bytes) => bytes,
+        Err(e) if open.is_some() && e != Problem::Missing => return Err(e),
         Err(e) => {
-            if let Ok(key) = public(&companion(path, ".pub")) {
+            if let Some(key) = companion_key(path, open)? {
                 return Ok(FileKey {
                     public: Some(key),
                     material: Material::Public(e),
@@ -131,8 +149,10 @@ pub(super) fn load(path: &Path) -> Result<FileKey, Problem> {
             },
         }),
         Err(Problem::PassphraseRequired) => {
-            let public = keys::openssh::public_key(text(&bytes)?)
-                .or_else(|| public(&companion(path, ".pub")).ok());
+            let public = match keys::openssh::public_key(text(&bytes)?) {
+                Some(key) => Some(key),
+                None => companion_key(path, open)?,
+            };
             let hardware = public
                 .as_ref()
                 .is_some_and(|key| key.algorithm().as_str().starts_with("sk-"));

@@ -84,6 +84,7 @@ impl Login {
             serial: self.attempt,
         };
         let current = Arc::downgrade(self);
+        let config_for_open = config.clone();
         let source = ConfiguredSsh {
             root,
             target: target.clone(),
@@ -95,6 +96,7 @@ impl Login {
                 password: config.password,
             },
             current: Arc::new(move || current.upgrade().is_some_and(|login| login.live())),
+            open_file: Arc::new(move |path| config_for_open.open_file(path)),
         };
         let owner = Arc::downgrade(self);
         let resolver = Arc::new(

@@ -449,12 +449,16 @@ impl SshConnect {
             Hop::Jump => self.jump.as_ref().ok_or(SshError::Callback)?,
         };
         let settings = self.hooks.local_ssh(hop)?;
-        if let Some(methods) = self.hooks.configured_auth(hop)
-            && (methods == Default::default()
-                || settings.as_ref().is_none_or(|s| s.identities.is_none()))
-        {
-            return Err(SshError::AuthFailed);
-        }
+        let open_file = if let Some(methods) = self.hooks.configured_auth(hop) {
+            if methods == Default::default()
+                || settings.as_ref().is_none_or(|s| s.identities.is_none())
+            {
+                return Err(SshError::AuthFailed);
+            }
+            Some(self.hooks.configured_files(hop).ok_or(SshError::Callback)?)
+        } else {
+            None
+        };
         let local = if let Some(LocalSsh {
             known_hosts,
             report,
@@ -462,6 +466,7 @@ impl SshConnect {
         }) = &settings
         {
             let files = known_hosts.clone();
+            let open = open_file.clone();
             let target = endpoint.clone();
             // Dropping the read future (including on timeout) closes the
             // receiver even when the blocking worker is still scanning.
@@ -470,7 +475,9 @@ impl SshConnect {
             let records = auth
                 .executor
                 .local_file(move || {
-                    files.read_while(&target, || reader.is_closed() || cancelled.stopped())
+                    files.read_with(&target, open.as_deref(), || {
+                        reader.is_closed() || cancelled.stopped()
+                    })
                 })
                 .await?;
             Some(LocalTrust {
@@ -540,7 +547,7 @@ impl SshConnect {
                 _ = self.disconnected.cancelled() => Err(SshError::Io { kind: IoKind::Reset }),
                 result = async {
                     self.hooks.before_local_auth(hop).await?;
-                    auth.local(&mut handle, &peer, ids, report, HANDSHAKE_TIMEOUT).await
+                    auth.local(&mut handle, &peer, ids, report, open_file, HANDSHAKE_TIMEOUT).await
                 } => result,
             }
         } else {

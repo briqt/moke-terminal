@@ -44,6 +44,7 @@ pub struct ConfiguredSsh {
     pub remember: bool,
     pub auth: moke_ssh::local::ConfiguredAuth,
     pub current: Arc<dyn Fn() -> bool + Send + Sync>,
+    pub open_file: Arc<moke_ssh::local::OpenFile>,
 }
 
 /// A host key alias replaces the complete lookup name, including the port.

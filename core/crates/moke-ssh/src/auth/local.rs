@@ -7,7 +7,7 @@ mod files;
 mod sign;
 
 use super::*;
-use crate::local::{ConfiguredAuth, FileProblem as Problem, Identities, LocalEvent};
+use crate::local::{ConfiguredAuth, FileProblem as Problem, Identities, LocalEvent, OpenFile};
 use files::{FileKey, Material};
 use russh::keys::agent::AgentIdentity;
 use sign::{Failure, Source};
@@ -128,6 +128,7 @@ impl Authentication {
         &self,
         ids: &Identities,
         report: &Report,
+        open_file: Option<&Arc<OpenFile>>,
     ) -> Result<Vec<Certificate>, SshError> {
         let explicit = !ids.certificates.is_empty();
         let paths: Vec<PathBuf> = if explicit {
@@ -142,9 +143,19 @@ impl Authentication {
         };
         let mut certs = Vec::new();
         for (index, path) in paths.into_iter().enumerate() {
-            match self.read(move || files::certificate(&path)).await? {
+            let open = open_file.cloned();
+            match self
+                .read(move || files::certificate(&path, open.as_deref()))
+                .await?
+            {
                 Ok(cert) => certs.push(cert),
                 Err(Problem::Missing) if !explicit => (),
+                Err(problem @ (Problem::Permission | Problem::Unreadable))
+                    if open_file.is_some() =>
+                {
+                    report(LocalEvent::Certificate { index, problem });
+                    return Err(SshError::AuthFailed);
+                }
                 Err(problem) => report(LocalEvent::Certificate { index, problem }),
             }
         }
@@ -157,6 +168,7 @@ impl Authentication {
         peer: &Peer<'_>,
         ids: Identities,
         report: Report,
+        open_file: Option<Arc<OpenFile>>,
         mut left: Duration,
     ) -> Result<(), SshError> {
         self.jump_key = None;
@@ -167,7 +179,7 @@ impl Authentication {
         if action != Next::Key {
             return finish(action, handle, peer, &mut left, false).await;
         }
-        let certs = self.certificates(&ids, &report).await?;
+        let certs = self.certificates(&ids, &report, open_file.as_ref()).await?;
         let (mut client, agents) = match ids.agent.identities(handle.agent_session_binding()).await
         {
             Some((client, agents)) => (Some(client), agents),
@@ -199,12 +211,20 @@ impl Authentication {
                 ),
                 Candidate::File(n) => {
                     let path = paths[n].clone();
-                    let loaded = self.read(move || files::load(&path)).await?;
+                    let open = open_file.clone();
+                    let loaded = self
+                        .read(move || files::load(&path, open.as_deref()))
+                        .await?;
                     let file = match loaded {
                         Ok(file) => file,
                         Err(problem) => {
                             if problem != Problem::Missing || ids.files.is_some() {
                                 report(LocalEvent::File { index: n, problem });
+                            }
+                            if open_file.is_some()
+                                && matches!(problem, Problem::Permission | Problem::Unreadable)
+                            {
+                                return Err(SshError::AuthFailed);
                             }
                             continue;
                         }
@@ -395,6 +415,23 @@ mod tests {
             Next::Interactive
         );
         assert_eq!(next(&AuthResult::Success, None, true), Next::Done);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn an_approved_handle_still_needs_private_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = crate::test_dir::TestDir::new();
+        let key = dir.write(
+            "key",
+            include_str!("../../tests/fixtures/keys/corpus/ossh-ed25519-plain"),
+        );
+        std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let open = move |_: &std::path::Path| std::fs::File::open(&key);
+        assert!(matches!(
+            files::load(&dir.0.join("logical"), Some(&open)),
+            Err(Problem::Permission)
+        ));
     }
 
     #[test]

@@ -730,6 +730,9 @@ impl AsyncHooks for Platform {
     fn configured_auth(&self, _: Hop) -> Option<moke_ssh::local::ConfiguredAuth> {
         self.port.configured_ssh.as_ref().map(|source| source.auth)
     }
+    fn configured_files(&self, _: Hop) -> Option<Arc<moke_ssh::local::OpenFile>> {
+        self.port.configured_ssh.as_ref().map(|source| source.open_file.clone())
+    }
 
     fn local_ssh(&self, hop: Hop) -> Result<Option<moke_ssh::local::LocalSsh>, SshError> {
         self.check_configured_source(hop)?;
@@ -753,7 +756,8 @@ impl AsyncHooks for Platform {
             this.notices
                 .send(Progress::Stage(crate::rules::Stage::Authenticating))
                 .await
-                .map_err(|_| SshError::Cancelled)
+                .map_err(|_| SshError::Cancelled)?;
+            this.check_configured_source(hop)
         })
     }
     fn before_dial(&self, hop: Hop) -> Hook<()> {
