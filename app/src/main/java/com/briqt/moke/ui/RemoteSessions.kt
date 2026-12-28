@@ -1,13 +1,14 @@
 package com.briqt.moke.ui
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -27,6 +28,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -34,6 +37,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.briqt.moke.R
@@ -257,6 +261,18 @@ internal fun RefreshRemotes(lines: List<HostLine>, actions: RemoteActions) {
 
 @Composable
 internal fun RemoteLines(lines: List<HostLine>, named: Boolean, front: String?, frozen: HostLine?, actions: RemoteActions) {
+    // Only the switcher shows a create button beside one host. Keep every host's count next to its label.
+    val inlineCount = front != null && !named
+    val createLabel = if (largeText()) null else stringResource(R.string.action_create)
+    val createWidth = if (inlineCount) {
+        val pad = ButtonDefaults.TextButtonContentPadding
+        val direction = LocalLayoutDirection.current
+        val labelWidth = createLabel?.let {
+            val text = rememberTextMeasurer().measure(it, MaterialTheme.typography.labelLarge, softWrap = false)
+            with(LocalDensity.current) { text.size.width.toDp() }
+        } ?: 0.dp
+        maxOf(48.dp, ButtonDefaults.MinWidth, RowIcon + labelWidth + pad.calculateLeftPadding(direction) + pad.calculateRightPadding(direction))
+    } else 0.dp
     for ((index, line) in lines.withIndex()) key(line.host) {
         val source = line.source
         val active = source?.takeIf { it.ready }
@@ -267,10 +283,14 @@ internal fun RemoteLines(lines: List<HostLine>, named: Boolean, front: String?, 
             Row(Modifier.fillMaxWidth().segment(), verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.weight(1f).clickable(enabled = canOpen) {
                     active?.let { actions.onList(it.id) }
-                }.heightIn(min = 48.dp).padding(start = if (named || largeText()) RowPad else 48.dp, end = 8.dp),
+                }.heightIn(min = 48.dp).padding(
+                    start = if (named || largeText()) RowPad else 48.dp,
+                    // Keep the spare space inside the tap target when this host has no create button.
+                    end = if (expanded) 8.dp else 8.dp + createWidth,
+                ),
                     verticalAlignment = Alignment.CenterVertically) {
                     Text(if (named) "${line.label} · $label" else label,
-                        Modifier.weight(1f).padding(end = 4.dp), style = MaterialTheme.typography.bodyMedium,
+                        Modifier.weight(1f, fill = !inlineCount).padding(end = 4.dp), style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     when (line.state) {
                         ListingState.KNOWN -> Text(line.others.size.toString(), style = MaterialTheme.typography.bodyMedium)
@@ -291,9 +311,10 @@ internal fun RemoteLines(lines: List<HostLine>, named: Boolean, front: String?, 
                     val create = stringResource(R.string.tmux_new)
                     val enabled = active?.state?.let(::canCreateTmuxFromEndNotice) == true && actions.opener.opening == null
                     androidx.compose.material3.TextButton(onClick = { active?.let { actions.add(it.id) } }, enabled = enabled,
-                        modifier = Modifier.semantics { contentDescription = create }) {
+                        modifier = Modifier.then(if (inlineCount) Modifier.width(createWidth) else Modifier)
+                            .semantics { contentDescription = create }) {
                         Icon(MokeIcons.Add, contentDescription = null, modifier = Modifier.size(RowIcon))
-                        if (!largeText()) Text(stringResource(R.string.action_create), Modifier.clearAndSetSemantics {}, maxLines = 1)
+                        if (createLabel != null) Text(createLabel, Modifier.clearAndSetSemantics {}, maxLines = 1)
                     }
                 }
             }
@@ -314,18 +335,16 @@ private fun RemoteOne(source: RemoteViewer?, session: TmuxSession, target: TmuxS
     val opening = opener.opening == target
     val failed = opener.failed == target
     ListRow(
-        mark = { StateDot(false) },
+        mark = { if (opening) RemoteOpeningIndicator() else StateDot(false) },
         title = session.name,
         subtitle = if (failed) AnnotatedString(source?.state?.message ?: stringResource(R.string.tmux_action_failed), SpanStyle(MaterialTheme.colorScheme.error)) else session.doing.orEmpty(),
-        kept = remoteDetail(session).takeUnless { failed },
+        kept = if (failed) emptyList() else remoteDetail(session),
         cut = TextOverflow.MiddleEllipsis,
         enabled = source != null && (source.state.canManage || opening),
         faded = source == null,
         modifier = Modifier.semantics { if (opening) stateDescription = working },
         onClick = { source?.let { opener.open(it.id, target) } },
     ) {
-        if (opening) Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(Modifier.size(20.dp).clearAndSetSemantics {}, strokeWidth = 2.dp)
-        } else Spacer(Modifier.size(8.dp))
+        Spacer(Modifier.size(8.dp))
     }
 }

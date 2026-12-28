@@ -84,6 +84,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
@@ -745,8 +746,8 @@ fun ListRow(
     subtitle: CharSequence?,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    /** The end of the second line, which stays whole when the rest is cut. */
-    kept: String? = null,
+    /** Counts at the end of the second line. Keep each one whole when space is tight. */
+    kept: List<String> = emptyList(),
     onLongClick: (() -> Unit)? = null,
     dragHandle: Modifier? = null,
     dragging: Boolean = false,
@@ -777,7 +778,7 @@ fun ListRow(
             )
             // 拖动检测要排在点击之后（更靠内，先拿到事件）：点击的长按判定一触发就吞掉后续事件，排在前面拖动就收不到。
             .then(dragHandle ?: Modifier)
-            .heightIn(min = if (subtitle == null && kept == null) RowOneLine else RowTwoLines)
+            .heightIn(min = if (subtitle == null && kept.isEmpty()) RowOneLine else RowTwoLines)
             .alpha(if (enabled) 1f else 0.38f)
             .padding(start = RowPad, end = 2.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -801,7 +802,7 @@ fun ListRow(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     heading(Modifier.weight(1f).alignByBaseline())
                     Text(titleStatus, Modifier.widthIn(max = limit).alignByBaseline(),
-                        style = MaterialTheme.typography.bodyMedium, color = muted)
+                        style = MaterialTheme.typography.bodyMedium, color = muted, textAlign = TextAlign.End)
                 }
             }
             val style = MaterialTheme.typography.bodyMedium
@@ -811,17 +812,22 @@ fun ListRow(
                     textModifier, style = style, color = muted, maxLines = maxLines, overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (kept == null) description(Modifier)
-            else if (subtitle.isNullOrEmpty()) Text(kept, style = style, color = muted)
-            else BoxWithConstraints {
-                // If even the ellipsis would not fit, give the counts their own line without a leading separator.
-                val minimum = rememberTextMeasurer().measure("… · $kept", style, softWrap = false).size.width
-                if (minimum <= constraints.maxWidth) Row {
-                    description(Modifier.weight(1f, fill = false).alignByBaseline())
-                    Text(" · $kept", Modifier.alignByBaseline(), style = style, color = muted, softWrap = false)
-                } else Column {
-                    description(Modifier)
-                    Text(kept, style = style, color = muted)
+            if (kept.isEmpty()) description(Modifier)
+            else BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val counts = kept.joinToString(" · ")
+                val measurer = rememberTextMeasurer()
+                val remaining = constraints.maxWidth - measurer.measure(counts, style, softWrap = false).size.width
+                val gap = 8.dp
+                val minimum = measurer.measure("…", style).size.width + with(LocalDensity.current) { gap.roundToPx() }
+                if (!subtitle.isNullOrEmpty() && remaining >= minimum) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
+                        description(Modifier.weight(1f).alignByBaseline())
+                        Text(counts, Modifier.alignByBaseline(), style = style, color = muted, softWrap = false)
+                    }
+                } else Column(Modifier.fillMaxWidth()) {
+                    if (!subtitle.isNullOrEmpty()) description(Modifier)
+                    val lines = if (remaining >= 0) counts else kept.joinToString("\n")
+                    Text(lines, Modifier.align(Alignment.End), style = style, color = muted, textAlign = TextAlign.End)
                 }
             }
         }

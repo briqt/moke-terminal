@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.progressSemantics
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -20,6 +21,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -37,6 +39,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -44,7 +47,9 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import com.briqt.moke.R
 import com.briqt.moke.core.uniffi.RemoteStatus
@@ -113,7 +118,7 @@ internal fun TmuxSessionList(
     var creating by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<TmuxRowTarget?>(null) }
     var confirmation by remember { mutableStateOf<TmuxConfirmation?>(null) }
-    // 正在打开的那一行（key 同列表项）。进度只画在这一行末尾，不往列表里插「处理中」行——插行会让整个面板高度跳一下。
+    // Replace an existing icon on the selected row so that the other rows stay in place.
     var openingKey by remember { mutableStateOf<String?>(null) }
     val opening = openingKey != null
     var openFailed by remember { mutableStateOf(false) }
@@ -227,17 +232,21 @@ internal fun TmuxSessionList(
                 }
             }
     }
-    val foot: @Composable () -> Unit = {
-        PanelAction(MokeIcons.Add, stringResource(R.string.tmux_new), enabled = canCreateTmuxFromEndNotice(state) && !opening) { creating = true }
-        if (onPlainShell != null) TextButton(onClick = onPlainShell, enabled = plainShellEnabled && !opening && !state.busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-            Text(stringResource(R.string.tmux_plain_shell))
-        }
-    }
     val targetDescription = stringResource(R.string.tmux_target, targetLabel)
-    Column(Modifier.fillMaxWidth()) {
+    Column(Modifier.fillMaxWidth().padding(top = if (onPlainShell != null) 12.dp else 0.dp)) {
         SheetTitle(title, targetLabel, targetDescription, onBack?.let { back -> { if (!opening && !state.busy) back() } }) { refreshAction() }
         Box(Modifier.fillMaxWidth().weight(1f, fill = onPlainShell != null)) { list() }
-        PanelFoot { foot() }
+        PanelFoot {
+            val canCreate = canCreateTmuxFromEndNotice(state) && !opening
+            if (onPlainShell == null) {
+                PanelAction(MokeIcons.Add, stringResource(R.string.tmux_new), enabled = canCreate) { creating = true }
+            } else {
+                PickerActions(
+                    onPlainShell, plainShellEnabled && !opening && !state.busy,
+                    onCreate = { creating = true }, canCreate = canCreate,
+                )
+            }
+        }
     }
     if (creating) {
         TmuxNameDialog(
@@ -294,6 +303,45 @@ internal fun TmuxSessionList(
     }
 }
 
+/** Use each complete button's single-line width, including its padding and icon. */
+@Composable
+private fun PickerActions(onShell: () -> Unit, canUseShell: Boolean, onCreate: () -> Unit, canCreate: Boolean) {
+    Layout(modifier = Modifier.fillMaxWidth(), content = {
+        val target = Modifier.heightIn(min = 48.dp)
+        MokeButton(onShell, target, enabled = canUseShell, tonal = true) {
+            Text(stringResource(R.string.tmux_plain_shell), textAlign = TextAlign.Center)
+        }
+        MokeButton(onCreate, target, enabled = canCreate) {
+            Icon(MokeIcons.Add, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
+            Spacer(Modifier.width(ButtonDefaults.IconSpacing))
+            Text(stringResource(R.string.tmux_new), textAlign = TextAlign.Center)
+        }
+    }) { (shell, create), constraints ->
+        val width = constraints.maxWidth
+        val gap = 8.dp.roundToPx()
+        val available = width - gap
+        val first = shell.maxIntrinsicWidth(Constraints.Infinity)
+        val second = create.maxIntrinsicWidth(Constraints.Infinity)
+        if (first + second <= available) {
+            val split = (available / 2).coerceIn(first, available - second)
+            val left = shell.measure(Constraints.fixedWidth(split))
+            val right = create.measure(Constraints.fixedWidth(available - split))
+            val height = maxOf(left.height, right.height)
+            layout(width, height) {
+                left.placeRelative(0, (height - left.height) / 2)
+                right.placeRelative(split + gap, (height - right.height) / 2)
+            }
+        } else {
+            val top = shell.measure(Constraints.fixedWidth(width))
+            val bottom = create.measure(Constraints.fixedWidth(width))
+            layout(width, top.height + gap + bottom.height) {
+                top.placeRelative(0, 0)
+                bottom.placeRelative(0, top.height + gap)
+            }
+        }
+    }
+}
+
 @Composable
 internal fun RemoteStatusLine(
     status: RemoteStatus, retry: (() -> Unit)? = null, retryEnabled: Boolean = true, showLabel: Boolean = true,
@@ -331,12 +379,17 @@ private fun TmuxStatusText(
 
 /** Only a count reduced by the active clients of this app describes other clients. */
 @Composable
-internal fun remoteDetail(session: TmuxSession, clients: Int = session.clients): String? = listOfNotNull(
+internal fun remoteDetail(session: TmuxSession, clients: Int = session.clients): List<String> = listOfNotNull(
     if (session.windows > 1) pluralStringResource(R.plurals.tmux_windows, session.windows, session.windows) else null,
     if (clients > 0) pluralStringResource(
         if (clients < session.clients) R.plurals.tmux_other_clients else R.plurals.tmux_clients, clients, clients,
     ) else null,
-).takeIf { it.isNotEmpty() }?.joinToString(" · ")
+)
+
+@Composable
+internal fun RemoteOpeningIndicator() {
+    CircularProgressIndicator(Modifier.size(RowIcon).clearAndSetSemantics {}, strokeWidth = 2.dp)
+}
 
 @Composable
 private fun TmuxSessionRow(
@@ -366,10 +419,10 @@ private fun TmuxSessionRow(
         else -> null
     }
     ListRow(
-        mark = { StateDot(here) },
+        mark = { if (loading && !showManagement) RemoteOpeningIndicator() else StateDot(here) },
         title = session.name,
         titleStatus = status?.let { stringResource(it) },
-        subtitle = session.doing,
+        subtitle = session.doing.orEmpty(),
         kept = remoteDetail(session, place.elsewhere),
         strong = true,
         current = current,
@@ -379,10 +432,10 @@ private fun TmuxSessionRow(
         onClick = onOpen,
         modifier = Modifier.semantics { if (loading) stateDescription = workingDescription },
     ) {
-        // 打开中：在本行末尾转圈（占「更多」按钮的位置，行高不变）。
-        if (loading) Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator(modifier = Modifier.size(20.dp).clearAndSetSemantics {}, strokeWidth = 2.dp)
-        } else if (showManagement) Box {
+        if (!showManagement) Spacer(Modifier.size(8.dp))
+        else if (loading) Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+            RemoteOpeningIndicator()
+        } else Box {
             IconButton(onClick = {
                 if (target != null) {
                     menuTarget = target
@@ -431,7 +484,7 @@ private fun TmuxSessionRow(
                     )
                 }
             }
-        } else Spacer(Modifier.size(8.dp))
+        }
     }
 }
 

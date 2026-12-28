@@ -5,9 +5,11 @@ import android.os.Looper
 import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.BroadcastFrameClock
 import androidx.compose.runtime.Composable
@@ -15,8 +17,11 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Recomposer
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.node.RootForTest
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalDensity
@@ -31,16 +36,18 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.core.view.allViews
 import androidx.core.view.drawToBitmap
-import com.briqt.moke.terminal.TmuxPhase
-import com.briqt.moke.terminal.TmuxSession
-import com.briqt.moke.terminal.TmuxUiState
+import com.briqt.moke.core.uniffi.Destination
+import com.briqt.moke.core.uniffi.ListingState
+import com.briqt.moke.terminal.*
 import com.briqt.moke.ui.theme.LocalRaised
 import com.briqt.moke.ui.theme.MokeTheme
 import java.time.Duration
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -63,6 +70,7 @@ class ListRowSubtitleTest {
 
     private fun render(
         fontScale: Float = 1f,
+        before: ((List<SemanticsNode>) -> Unit)? = null,
         content: @Composable () -> Unit,
         check: (List<SemanticsNode>) -> Unit,
     ) {
@@ -84,18 +92,23 @@ class ListRowSubtitleTest {
                 }
             }
             activity.setContentView(composeView)
-            repeat(6) {
+            fun frame() {
                 Snapshot.sendApplyNotifications()
                 frameNanos += 16_000_000L
                 frameClock.sendFrame(frameNanos)
                 shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16))
                 activity.window.decorView.allViews.filterIsInstance<RootForTest>().singleOrNull()?.measureAndLayoutForTest()
             }
-            val root = activity.window.decorView.allViews.filterIsInstance<RootForTest>().single()
-            root.measureAndLayoutForTest()
-            root.updateSemanticsForTest()
-            fun collect(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::collect)
-            check(collect(root.semanticsOwner.unmergedRootSemanticsNode))
+            fun nodes(): List<SemanticsNode> {
+                repeat(6) { frame() }
+                val root = activity.window.decorView.allViews.filterIsInstance<RootForTest>().single()
+                root.measureAndLayoutForTest()
+                root.updateSemanticsForTest()
+                fun collect(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::collect)
+                return collect(root.semanticsOwner.unmergedRootSemanticsNode)
+            }
+            before?.invoke(nodes())
+            check(nodes())
         } finally {
             recomposer.cancel()
             recomposerScope.cancel()
@@ -117,7 +130,7 @@ class ListRowSubtitleTest {
     }
 
     @Composable
-    private fun RowWithColumnPx(columnPx: Int, subtitle: String?, kept: String?) {
+    private fun RowWithColumnPx(columnPx: Int, subtitle: String?, kept: List<String>) {
         val colDp = with(LocalDensity.current) { columnPx.toDp() }
         Box(Modifier.fillMaxSize()) {
             Box(Modifier.width(rowChrome + colDp)) {
@@ -158,7 +171,7 @@ class ListRowSubtitleTest {
         lateinit var view: View
         render(content = {
             view = LocalView.current
-            Box(Modifier.width(320.dp).height(280.dp)) {
+            Box(Modifier.wrapContentSize(Alignment.TopStart).width(320.dp).height(280.dp)) {
                 TmuxSessionList(
                     state = TmuxUiState(phase = TmuxPhase.READY, sessions = List(20) {
                         TmuxSession("$it", "work-$it", 1, 0, 1, "/work")
@@ -184,16 +197,105 @@ class ListRowSubtitleTest {
         }
     }
 
-    @Test fun lastOpenedSharesTheNameBaselineAndLeavesTheSecondLineFree() {
-        val row = TmuxSession("1", "project-with-a-long-name", 2, 1, 1, "/work")
-        for (scale in listOf(1f, 1.8f)) {
-            render(fontScale = scale, content = {
-                Box(Modifier.width(320.dp)) {
+    private fun buttonFor(node: SemanticsNode): SemanticsNode =
+        generateSequence(node) { it.parent }.first { SemanticsActions.OnClick in it.config }
+
+    private fun assertTextFits(node: SemanticsNode) {
+        val result = layoutOf(node)
+        val box = node.boundsInRoot
+        val info = "${result.layoutInput.text}: $box, ${result.size}, ${result.layoutInput.constraints}"
+        for (line in 0 until result.lineCount) {
+            assertFalse(info, result.isLineEllipsized(line))
+            val width = result.getLineRight(line) - result.getLineLeft(line)
+            assertTrue("$info line $line: $width", width <= box.width + 1f)
+        }
+        assertTrue(info, result.size.height <= box.height + 1f)
+    }
+
+    @Test fun pickerActionsFitTheirLabelsAndStayInPlaceWhenTheListArrives() {
+        for ((width, scale) in listOf(411 to 1f, 320 to 1.8f)) {
+            val state = mutableStateOf(TmuxUiState(phase = TmuxPhase.CHECKING))
+            var initial = emptyList<Rect>()
+            var minimum = 0f
+            fun positions(nodes: List<SemanticsNode>): List<Rect> {
+                val texts = textNodes(nodes).toMap()
+                val buttons = listOf("Use a plain shell", "New remote session").map {
+                    val label = texts.getValue(it)
+                    assertTextFits(label)
+                    buttonFor(label).boundsInRoot.also { rect -> assertTrue(rect.height >= minimum) }
+                }
+                val refresh = nodes.single { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Refresh remote sessions") == true }
+                return buttons + refresh.boundsInRoot
+            }
+            render(fontScale = scale, before = { nodes ->
+                initial = positions(nodes)
+                state.value = TmuxUiState(TmuxPhase.READY, List(24) { TmuxSession("$it", "work-$it", 1, 0, 1) })
+            }, content = {
+                minimum = with(LocalDensity.current) { 48.dp.roundToPx().toFloat() }
+                Box(Modifier.wrapContentSize(Alignment.TopStart).width(width.dp)) {
                     TmuxSessionList(
-                        state = TmuxUiState(phase = TmuxPhase.READY, sessions = listOf(row)),
+                        state.value, "Choose", "Target", "New", remember { mutableStateOf(false) },
+                        onOpen = { false }, onOpened = {}, onNew = { false }, onPlainShell = {}, onRefresh = {},
+                    )
+                }
+            }) { nodes ->
+                assertEquals(initial, positions(nodes))
+                val (shell, create) = initial
+                if (scale == 1f) {
+                    assertTrue(shell.right < create.left)
+                    assertEquals(shell.center.y, create.center.y, 1f)
+                } else {
+                    assertTrue(shell.bottom < create.top)
+                    assertEquals(shell.width, create.width, 1f)
+                }
+            }
+        }
+    }
+
+    @Test fun switcherCountsStayBesideTheirLabelsWithOrWithoutCreate() {
+        val lines = listOf("first", "second").mapIndexed { i, host ->
+            val source = RemoteViewer(host, host, TmuxScope("target", host), true, TmuxUiState(canCreate = true),
+                1, TmuxIntent.None, false, true, Destination.Shell)
+            HostLine(host, host, host, ListingState.KNOWN, source, List(i) { TmuxSession("1", "work", 1, 0, 1) }, emptyList())
+        }
+        render(content = {
+            val opener = RemoteOpener(rememberCoroutineScope(), remember { mutableStateOf(false) }) { _, _ -> false }
+            Column(Modifier.wrapContentSize(Alignment.TopStart).width(320.dp).sessionListViewport(4.dp, 12.dp)) {
+                RemoteLines(lines, false, "first", lines.first(), RemoteActions({}, {}, opener, {}))
+            }
+        }) { nodes ->
+            val texts = textNodes(nodes).toMap()
+            val zero = texts.getValue("0")
+            val one = texts.getValue("1")
+            assertEquals(zero.boundsInRoot.left, one.boundsInRoot.left, 1f)
+            assertTrue(buttonFor(zero).boundsInRoot.right < buttonFor(one).boundsInRoot.right)
+            assertTrue(buttonFor(one).boundsInRoot.right > one.boundsInRoot.right)
+        }
+    }
+
+    @Test fun lastOpenedSharesTheNameBaselineAndOpeningKeepsCountsAndRowsInPlace() {
+        val row = TmuxSession("1", "project-with-a-long-name", 2, 3, 1, "/work/" + "project/".repeat(12))
+        val rows = listOf(row, TmuxSession("2", "next", 1, 0, 2))
+        val server = TmuxServerId(101, 1234, "/socket", "boot", 456, 7, 8)
+        val snapshot = TmuxSnapshot(TmuxScope("target", "source"), 1,
+            TmuxObservation(TmuxProbeKind.READY, server = server, sessions = rows), verified = true)
+        for (scale in listOf(1f, 1.8f)) {
+            val pending = CompletableDeferred<Boolean>()
+            var original = emptyList<Rect>()
+            fun positions(nodes: List<SemanticsNode>) = textNodes(nodes).filter { (text, _) ->
+                text == row.name || text == "next" || "windows" in text || text == row.doing
+            }.map { it.second.boundsInRoot }
+            render(fontScale = scale, before = { nodes ->
+                original = positions(nodes)
+                val button = buttonFor(textNodes(nodes).toMap().getValue(row.name))
+                assertTrue(button.config[SemanticsActions.OnClick].action!!.invoke())
+            }, content = {
+                Box(Modifier.wrapContentSize(Alignment.TopStart).width(320.dp)) {
+                    TmuxSessionList(
+                        state = TmuxUiState(TmuxPhase.READY, rows, snapshot = snapshot, canManage = true),
                         title = "Choose", targetLabel = "Target", defaultName = "New",
                         held = remember { mutableStateOf(false) },
-                        onOpen = { false }, onOpened = {}, onNew = { false }, onPlainShell = {},
+                        onOpen = { withTimeout(5_000) { pending.await() } }, onOpened = {}, onNew = { false }, onPlainShell = {},
                         place = { RemotePlace(elsewhere = it.clients) },
                         lastOpened = LastOpenedRemote(row.name, "target", "target"),
                     )
@@ -202,24 +304,26 @@ class ListRowSubtitleTest {
                 val texts = textNodes(nodes).toMap()
                 val name = texts.getValue(row.name)
                 val label = texts.getValue("Last opened")
+                assertEquals("Working…", buttonFor(name).config[SemanticsProperties.StateDescription])
+                assertEquals(original, positions(nodes))
                 fun baseline(node: SemanticsNode) = node.boundsInRoot.top + layoutOf(node).firstBaseline
                 assertEquals("name and status at $scale", baseline(name), baseline(label), 1f)
                 assertTrue(name.boundsInRoot.width > 0 && name.boundsInRoot.right <= label.boundsInRoot.left)
                 val counts = texts.entries.single { "2 windows" in it.key }.value
+                assertEquals(label.boundsInRoot.right, counts.boundsInRoot.right, 1f)
+                assertTrue(texts.keys.any { "3 clients" in it })
                 assertTrue(counts.boundsInRoot.top >= name.boundsInRoot.bottom)
-                val result = layoutOf(counts)
-                for (line in 0 until result.lineCount) {
-                    assertFalse(result.isLineEllipsized(line))
-                    assertTrue(result.getLineRight(line) <= counts.boundsInRoot.width + 1)
-                }
-                assertTrue(result.size.height <= counts.boundsInRoot.height + 1)
+                val next = texts.getValue("next")
+                if (scale == 1f) assertEquals(buttonFor(name).boundsInRoot.height, buttonFor(next).boundsInRoot.height, 1f)
+                assertTextFits(counts)
             }
+            pending.cancel()
         }
     }
 
     @Test fun countsOnlySayOtherAfterSubtractingAnAttachedClient() {
         val row = TmuxSession("1", "build", 1, 2, 1)
-        var details = emptyList<String?>()
+        var details = emptyList<List<String>>()
         render(content = {
             details = listOf(
                 remoteDetail(row.copy(clients = 1), 1), remoteDetail(row, 2),
@@ -227,7 +331,8 @@ class ListRowSubtitleTest {
                 remoteDetail(row.copy(windows = 2, clients = 3), 2),
             )
         }) {
-            assertEquals(listOf("1 client", "2 clients", "1 other client", null, "2 windows · 2 other clients"), details)
+            assertEquals(listOf(listOf("1 client"), listOf("2 clients"), listOf("1 other client"), emptyList(),
+                listOf("2 windows", "2 other clients")), details)
         }
     }
 
@@ -238,31 +343,31 @@ class ListRowSubtitleTest {
             val measurer = rememberTextMeasurer()
             val style = MaterialTheme.typography.bodyMedium
             fullSubW = measurer.measure("/home/dev/project", style, maxLines = 1, softWrap = false).size.width
-            fullSufW = measurer.measure(" · 2 windows", style, maxLines = 1, softWrap = false).size.width
-            RowWithColumnPx(fullSubW + fullSufW + 40, subtitle = "/home/dev/project", kept = "2 windows")
+            fullSufW = measurer.measure("2 windows", style, maxLines = 1, softWrap = false).size.width
+            RowWithColumnPx(fullSubW + fullSufW + 40, subtitle = "/home/dev/project", kept = listOf("2 windows"))
         }) { nodes ->
             val texts = textNodes(nodes)
             val sub = texts.single { it.first == "/home/dev/project" }.second
-            val kept = texts.single { it.first == " · 2 windows" }.second
+            val kept = texts.single { it.first == "2 windows" }.second
+            assertTrue(sub.boundsInRoot.right < kept.boundsInRoot.left)
             assertTrue("subtitle fits whole at normal width", sub.boundsInRoot.width >= fullSubW.toFloat())
             assertTrue("kept suffix fits whole at normal width", kept.boundsInRoot.width >= fullSufW.toFloat())
             assertFalse(layoutOf(sub).isLineEllipsized(0))
             assertFalse(layoutOf(kept).isLineEllipsized(0))
         }
 
-        val longKept = "3 окна · ещё 2 клиента"
+        val longKept = listOf("3 окна", "ещё 2 клиента")
         var fullLongSufW = 0
         render(fontScale = 1.3f, content = {
             val measurer = rememberTextMeasurer()
             val style = MaterialTheme.typography.bodyMedium
-            fullLongSufW = measurer.measure(longKept, style, maxLines = 1, softWrap = false).size.width
+            fullLongSufW = measurer.measure(longKept.joinToString(" · "), style, maxLines = 1, softWrap = false).size.width
             RowWithColumnPx((fullLongSufW - 6).coerceAtLeast(4), subtitle = "/home/dev", kept = longKept)
         }) { nodes ->
-            val keptNode = textNodes(nodes).single { it.first == longKept }.second
+            val keptNode = textNodes(nodes).single { it.first == longKept.joinToString("\n") }.second
             val keptLayout = layoutOf(keptNode)
             assertTrue(keptLayout.lineCount > 1)
-            assertFalse(keptLayout.hasVisualOverflow)
-            assertTrue(keptNode.boundsInRoot.height >= keptLayout.size.height)
+            assertTextFits(keptNode)
         }
     }
 }
