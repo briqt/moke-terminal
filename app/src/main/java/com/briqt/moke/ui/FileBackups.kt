@@ -15,7 +15,11 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -38,16 +42,25 @@ import com.briqt.moke.sync.SyncError
 import com.briqt.moke.sync.SyncOutcome
 import com.briqt.moke.sync.saveBackup
 import com.briqt.moke.ui.theme.MokeIcons
+import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+/** Only the encrypted snapshot survives a configuration change, in memory for this visit. */
+internal class BackupPick(val visit: Any?, val file: EncryptedBackup) {
+    val token = UUID.randomUUID().toString()
+    var launched = false
+}
 
 @Composable
 internal fun FileBackups(
     configured: Boolean,
     canReuse: Boolean,
     enabled: Boolean,
+    pending: MutableStateFlow<BackupPick?>,
     onExport: suspend (String?) -> SyncOutcome<EncryptedBackup>,
     onOpen: suspend (BackupDocument) -> Unit,
 ) {
@@ -56,7 +69,9 @@ internal fun FileBackups(
     var prompt by remember { mutableStateOf(false) }
     var retryPassword by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
-    var pending by remember { mutableStateOf<EncryptedBackup?>(null) }
+    val nav = LocalNavigator.current
+    val visit = nav?.visit
+    val active by pending.collectAsState()
     var saved by remember { mutableStateOf<EncryptedBackup?>(null) }
     var error by remember { mutableStateOf<Int?>(null) }
     var failure by remember { mutableStateOf<SyncError?>(null) }
@@ -64,26 +79,44 @@ internal fun FileBackups(
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch { onOpen(BackupDocument(uri)) }
     }
-    val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(BACKUP_MIME)) { uri ->
-        val file = pending
-        pending = null
-        if (uri == null) return@rememberLauncherForActivityResult
-        if (file == null) {
-            error = R.string.sync_file_save_error
-        } else {
+    DisposableEffect(visit) {
+        onDispose {
+            val current = pending.value
+            if (current != null && current.visit === visit && nav?.visit !== visit) pending.compareAndSet(current, null)
+        }
+    }
+    // A new registry key per request prevents a late URI from taking another export.
+    val request = active
+    if (request != null) key(request.token) {
+        val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(BACKUP_MIME)) { uri ->
+            if (!pending.compareAndSet(request, null) || uri == null || nav?.visit !== request.visit) {
+                return@rememberLauncherForActivityResult
+            }
             busy = true
             scope.launch {
-                when (saveBackup(context, uri, file)) {
-                    SaveBackup.SAVED -> saved = file
+                when (saveBackup(context, uri, request.file)) {
+                    SaveBackup.SAVED -> saved = request.file
                     SaveBackup.FULL -> error = R.string.update_err_space
                     SaveBackup.FAILED -> error = R.string.sync_file_save_error
                 }
                 busy = false
             }
         }
+        LaunchedEffect(request) {
+            if (nav?.visit !== request.visit) {
+                pending.compareAndSet(request, null)
+            } else if (!request.launched && pending.value === request) {
+                try {
+                    request.launched = true
+                    save.launch(request.file.name)
+                } catch (_: RuntimeException) {
+                    if (pending.compareAndSet(request, null)) error = R.string.attach_picker_failed
+                }
+            }
+        }
     }
     fun export(password: String?) {
-        if (busy || pending != null || !enabled) return
+        if (busy || pending.value != null || !enabled) return
         prompt = false
         saved = null
         error = null
@@ -91,14 +124,8 @@ internal fun FileBackups(
         busy = true
         scope.launch {
             when (val result = onExport(password)) {
-                is SyncOutcome.Ok -> {
-                    pending = result.value
-                    try {
-                        save.launch(result.value.name)
-                    } catch (_: Exception) {
-                        pending = null
-                        error = R.string.attach_picker_failed
-                    }
+                is SyncOutcome.Ok -> if (nav?.visit === visit) {
+                    pending.compareAndSet(null, BackupPick(visit, result.value))
                 }
                 is SyncOutcome.Failed -> when {
                     password == null && (result.error == SyncError.NotConfigured || result.error == SyncError.LocalUnreadable) -> {
@@ -112,7 +139,7 @@ internal fun FileBackups(
             busy = false
         }
     }
-    val available = enabled && !busy && pending == null
+    val available = enabled && !busy && request == null
     SectionHeader(stringResource(R.string.sync_files))
     SettingsGroup {
         ListRow(

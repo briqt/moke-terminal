@@ -163,6 +163,7 @@ internal fun SettingsPage(app: AppPages, page: Screen, onBack: () -> Unit) {
             SyncScreen(
                 state = syncSettings,
                 busy = backupOp != null,
+                pending = vm.pendingBackupPick,
                 onExport = vm.sync::export,
                 onList = vm.sync::list,
                 onUpload = vm.sync::upload,

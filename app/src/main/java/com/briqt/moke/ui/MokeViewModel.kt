@@ -200,6 +200,7 @@ class MokeViewModel(app: Application) : AndroidViewModel(app) {
     fun requestOpenSessions(sessionId: String? = null) { _openSessionsRequest.value = OpenSessionsRequest(sessionId) }
 
     internal val pendingAttachmentPick = MutableStateFlow<AttachmentPick?>(null)
+    internal val pendingBackupPick = MutableStateFlow<BackupPick?>(null)
 
     /** Files shared from another app, waiting for the user to pick the session they go to. */
     private val _shareUpload = MutableStateFlow<ShareUpload?>(null)

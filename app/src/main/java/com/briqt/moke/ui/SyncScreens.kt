@@ -79,6 +79,7 @@ import com.briqt.moke.ui.theme.fitting
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -214,7 +215,7 @@ private sealed interface Listing {
 
 /** A saved server and its backups stay together. File operations need no server. */
 @Composable
-fun SyncScreen(
+internal fun SyncScreen(
     state: MokeViewModel.SyncSettingsState,
     busy: Boolean,
     onList: suspend () -> SyncOutcome<List<RemoteBackup>>,
@@ -222,6 +223,7 @@ fun SyncScreen(
     onRetryConfig: () -> Unit,
     onSetup: () -> Unit,
     onOpen: (BackupSource) -> Unit,
+    pending: MutableStateFlow<BackupPick?>,
     onExport: suspend (String?) -> SyncOutcome<EncryptedBackup>,
     onBack: (() -> Unit)?,
 ) {
@@ -337,6 +339,7 @@ fun SyncScreen(
                 }
             }
             FileBackups(
+                pending = pending,
                 configured = settings != null,
                 canReuse = !settings?.syncPassword.isNullOrEmpty(),
                 enabled = !busy && !uploading && !usingFile,

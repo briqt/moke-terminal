@@ -17,6 +17,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
@@ -83,6 +84,7 @@ import java.io.IOException
 import java.time.Duration
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -237,7 +239,7 @@ class RecoveryUiTest {
     @Test fun fileBackupsAreAvailableWithoutReadableServerSettingsAndRequireMatchingPasswords() {
         for (state in listOf(MokeViewModel.SyncSettingsState.Ready(null), MokeViewModel.SyncSettingsState.Unreadable(false))) {
             steps({
-                SyncScreen(state, false, onList = { error("No server") }, onUpload = { error("No upload") },
+                SyncScreen(state, false, pending = remember { MutableStateFlow(null) }, onList = { error("No server") }, onUpload = { error("No upload") },
                     onExport = { error("No export before confirmation") }, onRetryConfig = {}, onSetup = {}, onOpen = {}, onBack = {})
             }) { rendered ->
                 assertTrue(rendered().any { it.text() == app.getString(R.string.sync_file_restore) })
@@ -260,7 +262,7 @@ class RecoveryUiTest {
         var lists = 0
         var exports = 0
         steps({
-            SyncScreen(MokeViewModel.SyncSettingsState.Ready(settings), false, onList = {
+            SyncScreen(MokeViewModel.SyncSettingsState.Ready(settings), false, pending = remember { MutableStateFlow(null) }, onList = {
                 if (++lists == 1) try {
                     kotlinx.coroutines.withTimeout(10_000) { kotlinx.coroutines.awaitCancellation() }
                 } finally {
@@ -289,7 +291,7 @@ class RecoveryUiTest {
         var deleting by mutableStateOf(true)
         var lists = 0
         steps({
-            SyncScreen(MokeViewModel.SyncSettingsState.Ready(settings), deleting, onList = { lists++; SyncOutcome.Ok(emptyList()) },
+            SyncScreen(MokeViewModel.SyncSettingsState.Ready(settings), deleting, pending = remember { MutableStateFlow(null) }, onList = { lists++; SyncOutcome.Ok(emptyList()) },
                 onUpload = { error("Unexpected upload") }, onExport = { error("Unexpected export") },
                 onRetryConfig = {}, onSetup = {}, onOpen = {}, onBack = {})
         }) { rendered ->
