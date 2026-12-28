@@ -67,6 +67,8 @@ internal static partial class Strings
     };
     internal static string ErrorNumber(string code) => Zh ? $"系统错误 {code}" : $"System error {code}";
     internal static string Settings => Zh ? "设置" : "Settings";
+    internal static string BackToSession => Zh ? "返回会话" : "Back to session";
+    internal static string BackToHosts => Zh ? "返回主机" : "Back to hosts";
     internal static string Appearance => Zh ? "外观" : "Appearance";
     internal static string Input => Zh ? "终端与输入" : "Terminal and input";
     internal static string Preview => Zh ? "终端预览" : "Terminal preview";

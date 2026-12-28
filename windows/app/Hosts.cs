@@ -81,7 +81,7 @@ public sealed partial class MainWindow
 
     private void FocusHosts()
     {
-        if (!browsing || modal || host.Closing) return;
+        if (!browsing || settings || modal || host.Closing) return;
         if (editingHost) editorFocus?.Focus(FocusState.Programmatic);
         else HostSearch.Focus(FocusState.Programmatic);
     }
@@ -95,8 +95,9 @@ public sealed partial class MainWindow
             expandOnce = false;
             Layout(Root.ActualWidth);
         }
-        Terminal.Visibility = Preferences.Visibility = Visibility.Collapsed;
+        Terminal.Visibility = Visibility.Collapsed;
         HostPage.Visibility = Visibility.Visible;
+        if (settings) SetSettingsVisible(false);
         UpdateHeader();
         Root.UpdateLayout();
         if (!editingHost)

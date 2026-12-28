@@ -40,23 +40,34 @@ public sealed partial class MainWindow
         ToolTipService.SetToolTip(control, name);
     }
 
+    private bool SettingsPopupOpen => rightClick.IsDropDownOpen || shellChoice.IsDropDownOpen ||
+        themes.IsDropDownOpen || folders.IsDropDownOpen ||
+        VisualTreeHelper.GetOpenPopupsForXamlRoot(Root.XamlRoot)
+            .Any(p => p.IsLightDismissEnabled || p.Child is MenuFlyoutPresenter or FlyoutPresenter);
+
     private void SetupControls()
     {
         Root.KeyDown += (_, e) =>
         {
             // Let text services, editors and flyouts handle Escape before the page.
-            if (e.Handled || e.Key != Windows.System.VirtualKey.Escape || current == null || RemoteMenuOpen ||
+            if (e.Handled || e.Key != Windows.System.VirtualKey.Escape || RemoteMenuOpen ||
                 host.Closing || modal || shellMenu.IsOpen || menu.IsOpen ||
-                e.OriginalSource is TextBox or NumberBox || size.FocusState != FocusState.Unfocused ||
-                rightClick.IsDropDownOpen || shellChoice.IsDropDownOpen || themes.IsDropDownOpen || folders.IsDropDownOpen ||
                 sessions.Any(row => row.Editing || row.MenuOpen)) return;
+            if (settings)
+            {
+                if (SettingsPopupOpen) return;
+                e.Handled = true;
+                shortcuts.Claim(27);
+                if (!e.KeyStatus.WasKeyDown) BackFromSettings();
+                return;
+            }
+            if (e.OriginalSource is TextBox or NumberBox) return;
             if (expandOnce)
             {
                 e.Handled = true;
                 if (!e.KeyStatus.WasKeyDown) ToggleSidebar();
             }
-            else if (settings) e.Handled = Switch(current);
-            else if (chooser != null && current == chooser.Source)
+            else if (!offTerminal && chooser != null && current == chooser.Source)
             {
                 e.Handled = true;
                 if (!e.KeyStatus.WasKeyDown) RequestClose(current);
@@ -79,6 +90,7 @@ public sealed partial class MainWindow
         // control synchronously, before focus moves to the title or sidebar.
         PageContent.GettingFocus += (_, e) =>
         {
+            if (settings) return;
             if (expandOnce && !modal) e.TrySetNewFocusedElement(SidebarStart);
             else if (!expandOnce && !e.Cancel && e.NewFocusedElement is Control control)
                 pageFocus = new(control);
@@ -152,30 +164,35 @@ public sealed partial class MainWindow
         Workspace.OpenPaneLength = Math.Min(sidebarWidth, Math.Max(0, width - 48));
         Workspace.IsPaneOpen = !compact;
         SidebarCover.Visibility = narrow ? Visibility.Visible : Visibility.Collapsed;
-        Splitter.Visibility = docked ? Visibility.Visible : Visibility.Collapsed;
+        Splitter.Visibility = docked && !settings ? Visibility.Visible : Visibility.Collapsed;
         Splitter.Margin = new Thickness(sidebarWidth - 4, 0, 0, 0);
         Tools.Margin = new Thickness(left, 0, 0, 0);
         Tools.Width = docked ? sidebarWidth : 116;
+        SettingsBack.Margin = new Thickness(left + 8, 0, right + 8, 0);
         Heading.Margin = new Thickness(left + Tools.Width + 14, 0, right, 0);
         SessionTitle.MaxWidth = Math.Max(32, (width - left - Tools.Width - right - 46) * 0.65);
-        // A changed system inset may move the tools without changing their size.
-        // Sample the final arranged positions, once per layout pass.
-        if (!measuringTools)
-        {
-            measuringTools = true;
-            Tools.LayoutUpdated += UpdateCaptionHits;
-            Tools.InvalidateArrange();
-        }
+        ScheduleCaptionHits();
         if (before != compact) UpdateUndo();
         UpdateBadge();
         Resize();
         if (widened) ReturnToPage();
     }
 
+    // Use the common parent because either set of caption buttons can be hidden.
+    private void ScheduleCaptionHits()
+    {
+        if (measuringTools || host.Closing) return;
+        measuringTools = true;
+        Root.LayoutUpdated += UpdateCaptionHits;
+        Root.InvalidateArrange();
+    }
+
     private void UpdateCaptionHits(object? sender, object args)
     {
-        if (Root.XamlRoot == null || Toggle.ActualHeight <= 0 || Drop.ActualWidth <= 0) return;
-        Tools.LayoutUpdated -= UpdateCaptionHits;
+        if (Root.XamlRoot == null || (settings
+            ? SettingsBack.ActualWidth <= 0 || SettingsBack.ActualHeight <= 0
+            : Toggle.ActualHeight <= 0 || Drop.ActualWidth <= 0)) return;
+        Root.LayoutUpdated -= UpdateCaptionHits;
         measuringTools = false;
         if (host.Closing) return;
         double scale = Root.XamlRoot.RasterizationScale;
@@ -185,8 +202,8 @@ public sealed partial class MainWindow
             var r = WindowLayout.Hit(origin.X, origin.Y, button.ActualWidth, button.ActualHeight, scale);
             return new RectInt32(r.X, r.Y, r.Width, r.Height);
         }
-        InputNonClientPointerSource.GetForWindowId(AppWindow.Id).SetRegionRects(
-            NonClientRegionKind.Passthrough, [Hit(Toggle), Hit(Add), Hit(Drop)]);
+        RectInt32[] hits = settings ? [Hit(SettingsBack)] : [Hit(Toggle), Hit(Add), Hit(Drop)];
+        InputNonClientPointerSource.GetForWindowId(AppWindow.Id).SetRegionRects(NonClientRegionKind.Passthrough, hits);
     }
 
     private void UpdateBadge()
@@ -203,10 +220,16 @@ public sealed partial class MainWindow
 
     private void ReturnToPage()
     {
-        if (host.Closing || modal || RemoteMenuOpen || shellMenu.IsOpen || sessions.Any(s => s.Editing || s.MenuOpen)) return;
-        if (pageFocus != null && pageFocus.TryGetTarget(out var target) &&
-            target.IsLoaded && target.IsEnabled && target.Focus(FocusState.Programmatic)) return;
-        RestorePageFocus();
+        if (settings || host.Closing || modal || RemoteMenuOpen || shellMenu.IsOpen || sessions.Any(s => s.Editing || s.MenuOpen)) return;
+        if (!RestoreControl(pageFocus)) RestorePageFocus();
+    }
+
+    private bool RestoreControl(WeakReference<Control>? previous)
+    {
+        if (previous == null || !previous.TryGetTarget(out var target) || !target.IsLoaded || !target.IsEnabled ||
+            (target == Terminal && !CanType) || !target.Focus(FocusState.Programmatic)) return false;
+        if (target == Terminal) RestoreFocus();
+        return true;
     }
 
     private void DismissSidebar()
@@ -218,7 +241,7 @@ public sealed partial class MainWindow
 
     private void ToggleSidebar()
     {
-        if (host.Closing) return;
+        if (host.Closing || settings) return;
         if (narrow)
         {
             if (expandOnce)
@@ -299,7 +322,7 @@ public sealed partial class MainWindow
         }
     }
 
-    private readonly HashSet<uint> consumed = [];
+    private readonly WindowShortcuts shortcuts = new();
 
     private bool RouteKey(Native.Key key)
     {
@@ -314,11 +337,16 @@ public sealed partial class MainWindow
             }
             pasteKeys.Remove(key.Vk);
         }
-        if (!down && consumed.Remove(key.Vk)) return true;
+        bool repeat = (key.Flags & (1u << 30)) != 0;
+        if (shortcuts.ConsumeRemainder(key.Vk, down, repeat)) return true;
         if (modal)
         {
             if (key.Vk != 27) return false;
-            if (down) CancelClose();
+            if (down && !repeat)
+            {
+                shortcuts.Claim(key.Vk);
+                CancelClose();
+            }
             return true;
         }
         if (RemoteMenuOpen) return false;
@@ -326,12 +354,13 @@ public sealed partial class MainWindow
         uint mods = key.Modifiers & 28;
         if (down && !shellMenu.IsOpen && !menu.IsOpen && Shortcut(key.Vk, mods) is { } action)
         {
+            if (settings && SettingsPopupOpen) return false;
             int allowed = Native.moke_shortcut(host.Handle, key);
             if (allowed == Native.Pass) return false;
             if (host.Check(allowed))
             {
-                consumed.Add(key.Vk);
-                if ((key.Flags & (1u << 30)) == 0 || key.Vk is 9 or 187 or 189 or 107 or 109) action();
+                shortcuts.Claim(key.Vk);
+                if (!repeat || WindowShortcuts.CanRepeat(key.Vk)) action();
             }
             return true;
         }
@@ -369,6 +398,8 @@ public sealed partial class MainWindow
 
     private Action? Shortcut(uint vk, uint mods) => (mods, vk) switch
     {
+        _ when settings && WindowShortcuts.SettingsBack(vk, mods) => BackFromSettings,
+        (0, 13) when settings && SettingsBack.FocusState != FocusState.Unfocused => BackFromSettings,
         (0, 117) => () =>
         {
             if (expandOnce) ToggleSidebar();
@@ -384,7 +415,7 @@ public sealed partial class MainWindow
         (8, 9) or (12, 9) => () => Cycle(mods == 8 ? 1 : -1),
         (12, 0x48) when remoteEnabled => ShowHosts,
         (12, 0x54) => () => Open(),
-        (12, 0x57) when !browsing => () => { if (current != null) RequestClose(current); },
+        (12, 0x57) when !offTerminal => () => { if (current != null) RequestClose(current); },
         (12, 0x42) => ToggleSidebar,
         (12, 0x4A) => () => Cycle(1, true),
         (8, 188) => () => Settings(false),

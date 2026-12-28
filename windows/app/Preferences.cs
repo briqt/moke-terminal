@@ -46,6 +46,9 @@ public sealed partial class MainWindow
 
     private void SetupPreferences()
     {
+        SettingsBack.Click += (_, _) => BackFromSettings();
+        AutomationProperties.SetAcceleratorKey(SettingsBack, "Alt+Left");
+        SettingsBack.SizeChanged += (_, _) => ScheduleCaptionHits();
         Preferences.SizeChanged += (_, e) =>
         {
             if (e.NewSize.Width <= 0) return;
@@ -279,12 +282,13 @@ public sealed partial class MainWindow
     private void Settings(bool terminalPage)
     {
         if (host.Closing || modal) return;
-        DismissSidebar();
         bool entering = !settings;
-        SetFocus(false);
-        HostPage.Visibility = Visibility.Collapsed;
-        Terminal.Visibility = Visibility.Collapsed;
-        Preferences.Visibility = Visibility.Visible;
+        if (entering)
+        {
+            expandOnce = false;
+            SetFocus(false);
+            SetSettingsVisible(true);
+        }
         options.Content = terminalPage ? input : appearance;
         options.ChangeView(null, 0, null, true);
         appearanceButton.Style = StyleFor(terminalPage ? "SubtleButtonStyle" : "SelectedPreferencePage");
@@ -295,7 +299,41 @@ public sealed partial class MainWindow
         Root.UpdateLayout();
         Bind(terminalPage ? 0 : Native.Preview, terminalPage ? null : preview);
         if (entering) EnterPage(navigation);
-        (terminalPage ? inputButton : appearanceButton).Focus(FocusState.Programmatic);
+        (entering ? SettingsBack : terminalPage ? inputButton : appearanceButton).Focus(FocusState.Programmatic);
+    }
+
+    // Hide the whole split view. Its selected page, editor and pane preference
+    // remain the source of truth while the settings pages change.
+    private void SetSettingsVisible(bool show)
+    {
+        Preferences.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        SettingsBack.Visibility = Preferences.Visibility;
+        Workspace.Visibility = Tools.Visibility = show ? Visibility.Collapsed : Visibility.Visible;
+        // The window or font may have changed while the terminal was hidden.
+        if (!show) Root.UpdateLayout();
+        Layout(Root.ActualWidth);
+    }
+
+    private void BackFromSettings()
+    {
+        if (!settings || host.Closing || modal) return;
+        if (!browsing && current == null && remoteEnabled)
+        {
+            ShowHosts();
+            return;
+        }
+        var previous = pageFocus;
+        var row = browsing ? null : current;
+        if (!Bind(row?.Id ?? 0, row == null ? null : Panel)) return;
+        SetSettingsVisible(false);
+        UpdateHeader();
+        Root.UpdateLayout();
+        if (row == null && !browsing) Add.Focus(FocusState.Programmatic);
+        else if (!RestoreControl(previous))
+        {
+            if (browsing) FocusHosts();
+            else FocusTerminal();
+        }
     }
 
     private void Save(string key, JsonNode? value, Action<bool>? complete = null)

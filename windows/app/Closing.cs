@@ -110,9 +110,10 @@ public sealed partial class MainWindow
     private void RestorePageFocus()
     {
         if (host.Closing || modal) return;
-        if (browsing) FocusHosts();
-        else if (settings) (ReferenceEquals(options.Content, input) ? inputButton : appearanceButton).Focus(FocusState.Programmatic);
+        if (settings) (ReferenceEquals(options.Content, input) ? inputButton : appearanceButton).Focus(FocusState.Programmatic);
+        else if (browsing) FocusHosts();
         else if (current is { } row) Switch(row);
+        else Add.Focus(FocusState.Programmatic);
     }
 
     private void CommitClose(bool requireUndo = false)
@@ -163,8 +164,8 @@ public sealed partial class MainWindow
         if (activeRow || current == null)
         {
             current = sessions.Skip(index).FirstOrDefault(r => !r.Hidden) ?? sessions.LastOrDefault(r => !r.Hidden);
-            if (current == null) { host.Shutdown(); return; }
-            if (!modal) RestorePageFocus();
+            if (current == null && !settings) { host.Shutdown(); return; }
+            if (!modal && (!settings || cancelled)) RestorePageFocus();
         }
         UpdateHeader();
         UpdateUndo();
@@ -208,7 +209,12 @@ public sealed partial class MainWindow
                 undo.RemoveAll(t => t.Row == row);
                 row.Hidden = false;
                 row.Visibility = Visibility.Visible;
-                Switch(row);
+                if (settings)
+                {
+                    current ??= row;
+                    UpdateHeader();
+                }
+                else Switch(row);
             }
             else
             {
@@ -253,13 +259,13 @@ public sealed partial class MainWindow
     {
         var row = current;
         string phase = row?.State.Str("phase") ?? "";
-        var key = offTerminal || row == null || row.Remote != null ? default :
+        var key = browsing || row == null || row.Remote != null ? default :
             (row.Id, phase, row.Fallback, row.State.Str("reason"), row.State.Flag("clean"),
                 row.State.Str("name"), row.State.Field("detailCode").ToString());
         if (key == noticeKey) return;
         noticeKey = key;
         Notices.Children.Clear();
-        if (offTerminal || row == null || row.Remote != null) return;
+        if (browsing || row == null || row.Remote != null) return;
         string name = row.State.Str("name");
         void Restart(bool clean)
         {

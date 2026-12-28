@@ -313,8 +313,8 @@ public sealed partial class MainWindow : Window
         if (offTerminal)
         {
             HostPage.Visibility = Visibility.Collapsed;
-            Preferences.Visibility = Visibility.Collapsed;
             Terminal.Visibility = Visibility.Visible;
+            if (settings) SetSettingsVisible(false);
             Root.UpdateLayout();
         }
         if (bound != row.Id && !Bind(row.Id, Panel)) return false;
@@ -332,9 +332,18 @@ public sealed partial class MainWindow : Window
         foreach (var row in sessions) row.HighlightRow(!offTerminal && current == row);
         HostsSelected.Visibility = browsing ? Visibility.Visible : Visibility.Collapsed;
         if (browsing) UpdateCardStatus();
-        SettingsSelected.Visibility = settings ? Visibility.Visible : Visibility.Collapsed;
+        if (settings)
+        {
+            string label = browsing || (current == null && remoteEnabled) ? Strings.BackToHosts :
+                current != null ? Strings.BackToSession : Strings.Back;
+            if (BackLabel.Text != label)
+            {
+                BackLabel.Text = label;
+                Describe(SettingsBack, label);
+            }
+        }
         Heading.Visibility = offTerminal ? Visibility.Collapsed : Visibility.Visible;
-        Title = SessionTitle.Text = browsing ? Strings.Hosts : settings ? Strings.Settings : current?.Caption ?? "";
+        Title = SessionTitle.Text = settings ? Strings.Settings : browsing ? Strings.Hosts : current?.Caption ?? "";
         Location.Text = current?.Remote?.Target.Target ?? current?.State.Str("directory") ?? "";
         if (sessions.Any(s => !s.Hidden && s.Ticking)) elapsed.Start();
         else elapsed.Stop();
@@ -408,7 +417,7 @@ public sealed partial class MainWindow : Window
 
     private void Resize(bool moved = false)
     {
-        if (bound == 0 || host.Closing || Root.XamlRoot == null) return;
+        if (bound == 0 || host.Closing || Root.XamlRoot == null || settings != (bound == Native.Preview)) return;
         var panel = bound == Native.Preview ? preview : Panel;
         double scale = Root.XamlRoot.RasterizationScale;
         var org = panel.TransformToVisual(null).TransformPoint(new Point(0, 0));

@@ -9,9 +9,10 @@
             <Grid.RowDefinitions>
                 <RowDefinition x:Name="TitleHeight" Height="32"/>
                 <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
 
-            <Border x:Name="Chrome" Grid.RowSpan="2" Background="{ThemeResource SolidBackgroundFillColorBaseBrush}" />
+            <Border x:Name="Chrome" Grid.RowSpan="3" Background="{ThemeResource SolidBackgroundFillColorBaseBrush}" />
             <Grid x:Name="TitleRow" Background="Transparent">
                 <Grid x:Name="Heading" Margin="262,0,0,0" ColumnSpacing="8"
                       VerticalAlignment="Center" IsHitTestVisible="False">
@@ -54,6 +55,18 @@
                     </Grid>
                 </Button>
             </Grid>
+            <Button x:Name="SettingsBack" TabIndex="0" Visibility="Collapsed" Style="{StaticResource Quiet}"
+                    HorizontalAlignment="Left" VerticalAlignment="Center" Height="28" Padding="10,0">
+                <Grid ColumnSpacing="10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <FontIcon Glyph="&#xE72B;" FontSize="16"/>
+                    <TextBlock x:Name="BackLabel" Grid.Column="1" VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis"/>
+                </Grid>
+            </Button>
             <SplitView x:Name="Workspace" Grid.Row="1" DisplayMode="Inline"
                        PaneBackground="Transparent" IsPaneOpen="True" OpenPaneLength="248">
                 <SplitView.Pane>
@@ -90,9 +103,6 @@
                         </ScrollViewer>
                         <StackPanel x:Name="SideUndo" Grid.Row="3"/>
                         <Grid Grid.Row="4" Margin="4,0" MinHeight="32">
-                            <Border x:Name="SettingsSelected" Background="{ThemeResource Selected}" CornerRadius="4" Visibility="Collapsed">
-                                <Border Style="{StaticResource SelectionIndicator}"/>
-                            </Border>
                             <Button x:Name="SettingsButton" Style="{StaticResource Quiet}">
                                 <StackPanel Orientation="Horizontal" Spacing="12" Margin="12,4">
                                     <FontIcon Glyph="&#xE713;" FontSize="16" Foreground="{ThemeResource Muted}"/>
@@ -105,7 +115,6 @@
                 <Grid x:Name="PageContent">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="*"/>
-                        <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
@@ -136,32 +145,11 @@
                         </ScrollViewer>
                         <ScrollViewer x:Name="HostEditor" Background="Transparent" HorizontalContentAlignment="Stretch" HorizontalScrollMode="Disabled" IsTabStop="False" Visibility="Collapsed"/>
                     </Grid>
-                    <Grid x:Name="Preferences" Visibility="Collapsed">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="*"/>
-                        </Grid.ColumnDefinitions>
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto"/>
-                            <RowDefinition Height="*"/>
-                        </Grid.RowDefinitions>
-                        <StackPanel x:Name="navigation" Grid.RowSpan="2" Spacing="4"
-                                    Margin="4,12,4,0" Width="212"/>
-                        <Border x:Name="OptionsLayer" Grid.Row="1" Grid.Column="1"
-                                Background="{ThemeResource LayerFillColorDefaultBrush}"
-                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                                BorderThickness="1,1,0,0" CornerRadius="8,0,0,0">
-                            <ScrollViewer x:Name="options" IsTabStop="False"
-                                          HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled"
-                                          HorizontalContentAlignment="Stretch" VerticalContentAlignment="Top"/>
-                        </Border>
-                    </Grid>
                     <StackPanel Grid.Row="1">
                         <StackPanel x:Name="PaneUndo"/>
                         <StackPanel x:Name="ConnectionBar"/>
                     </StackPanel>
                     <StackPanel x:Name="Notices" Grid.Row="2"/>
-                    <StackPanel x:Name="Errors" Grid.Row="3"/>
                     <!-- Tab reaches pane actions before entering the terminal. -->
                     <ContentControl x:Name="Terminal"
                         IsTabStop="True" UseSystemFocusVisuals="False"
@@ -215,7 +203,28 @@
                 </Grid>
             </SplitView>
             <Grid x:Name="Splitter" Grid.Row="1" HorizontalAlignment="Left" Width="8" Background="Transparent"/>
-            <Grid x:Name="Shield" Grid.RowSpan="2" Visibility="Collapsed" Background="#50000000"
+            <Grid x:Name="Preferences" Grid.Row="1" Visibility="Collapsed">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+                <StackPanel x:Name="navigation" Grid.RowSpan="2" Spacing="4"
+                            Margin="4,12,4,0" Width="212"/>
+                <Border x:Name="OptionsLayer" Grid.Row="1" Grid.Column="1"
+                        Background="{ThemeResource LayerFillColorDefaultBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1,1,0,0" CornerRadius="8,0,0,0">
+                    <ScrollViewer x:Name="options" IsTabStop="False"
+                                  HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled"
+                                  HorizontalContentAlignment="Stretch" VerticalContentAlignment="Top"/>
+                </Border>
+            </Grid>
+            <StackPanel x:Name="Errors" Grid.Row="2"/>
+            <Grid x:Name="Shield" Grid.RowSpan="3" Visibility="Collapsed" Background="#50000000"
                   TabFocusNavigation="Cycle">
                 <Border MaxWidth="480" Margin="20" Background="{ThemeResource MenuSurface}" BorderBrush="{ThemeResource Edge}"
                         BorderThickness="1" CornerRadius="8" VerticalAlignment="Center">

@@ -299,8 +299,30 @@ internal static unsafe class Program
             throw new Exception("Input carried across connection attempts");
     }
 
+    private static void CheckSettingsKeys()
+    {
+        var keys = new WindowShortcuts();
+        foreach (var (vk, mods) in new (uint, uint)[] { (37, 16), (117, 0), (166, 0), (87, 8), (87, 12) })
+            if (!WindowShortcuts.SettingsBack(vk, mods)) throw new Exception("Missing settings back key");
+        if (WindowShortcuts.SettingsBack(37, 0) || WindowShortcuts.SettingsBack(87, 24) ||
+            WindowShortcuts.SettingsBack(115, 16) || WindowShortcuts.SettingsBack(9, 8))
+            throw new Exception("Settings intercepted navigation or window close");
+
+        // After returning to a session, the modifier can be released before the key.
+        foreach (uint vk in new uint[] { 27, 37, 87 })
+        {
+            keys.Claim(vk);
+            if (!keys.ConsumeRemainder(vk, true, true) || !keys.ConsumeRemainder(vk, false, true) ||
+                keys.ConsumeRemainder(vk, true, false))
+                throw new Exception("Back key crossed the page boundary");
+        }
+        keys.Claim(9);
+        if (keys.ConsumeRemainder(9, true, true)) throw new Exception("Held session switch stopped repeating");
+    }
+
     public static void Main(string[] args)
     {
+        CheckSettingsKeys();
         Expect(WindowLayout.CaptionPixels(0, 1.25), 40);
         Expect(WindowLayout.CaptionPixels(49, 1.5), 49);
         Expect(WindowLayout.SidebarLimit(917, 1, 668), 248);

@@ -112,7 +112,9 @@ public sealed partial class MainWindow
 
     private void UpdateConnection()
     {
-        var row = offTerminal ? null : current;
+        // The settings page hides this workspace. Keep the same controls only
+        // while their session and login question are still current.
+        var row = browsing ? null : current;
         var login = row?.Remote;
         var nextPane = login == null ? default :
             (row, login.Attempt, login.ServerQuestion, login.Stage, login.Question, login.Command != 0,
@@ -180,7 +182,7 @@ public sealed partial class MainWindow
         }
         if (ConnectionBar.Children.Count > 0 && ConnectionBar.Children[0] is Grid bar && bar.Children.Count > 1)
             paneFocus = bar.Children[1] as Button;
-        if (inputChanged && !modal && !shellMenu.IsOpen && !RemoteMenuOpen && !sessions.Any(s => s.Editing || s.MenuOpen))
+        if (inputChanged && !settings && !modal && !shellMenu.IsOpen && !RemoteMenuOpen && !sessions.Any(s => s.Editing || s.MenuOpen))
         {
             Root.UpdateLayout();
             FocusTerminal();
@@ -201,10 +203,12 @@ public sealed partial class MainWindow
 
     private void ShowQuestion(SessionRow row, LoginQuestion question)
     {
-        long shown = inputEpoch;
+        // Preview binding changes the input epoch. Keep replies tied to this
+        // instance of the form as well as the question checked by Answer.
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         void Reply(bool accept)
         {
-            if (shown == inputEpoch) Answer(row, question, accept);
+            if (LoginFields.Children.Contains(actions)) Answer(row, question, accept);
         }
         LoginPane.Visibility = Visibility.Visible;
         LoginFields.Children.Add(LoginProgress(question.Trust ? 1 : 2,
@@ -239,7 +243,6 @@ public sealed partial class MainWindow
             };
             LoginFields.Children.Add(password);
         }
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         var accept = new Button { Content = question.Trust ? Strings.Trust : Strings.SignIn, Style = StyleFor("AccentButtonStyle") };
         var cancel = new Button { Content = Strings.Cancel };
         accept.Click += (_, _) => Reply(true);
