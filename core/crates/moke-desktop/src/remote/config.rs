@@ -248,30 +248,8 @@ impl Source {
             return Err("conflict");
         }
         let (snapshot, directory) = scan(self.profile.clone(), saved, None).await?;
-        let revision = directory.revision;
-        let rows = directory
-            .groups
-            .iter()
-            .flat_map(|(group, rows)| rows.iter().map(move |row| (row, group, false)))
-            .chain(
-                directory
-                    .code_hosts
-                    .iter()
-                    .map(|row| (row, &SshConfigSource::Main, true)),
-            );
-        let mut matched = rows.filter(|(row, _, _)| identity(row) == id);
-        let (row, group, hidden) = matched.next().ok_or("conflict")?;
-        if matched.next().is_some() {
-            return Err("conflict");
-        }
-        let card = describe(&snapshot, &revision, row, group, hidden, &mut Groups::new())?;
-        if reference["revision"] != card["revision"] {
-            return Err("conflict");
-        }
-        if card["mode"] != "native" {
-            return Err("unsupported");
-        }
-        let options = Settings::new(&snapshot.roots, &row.target)?;
+        let (card, peer) = select_card(&snapshot, &directory, reference)?;
+        let options = Settings::new(&snapshot.roots, &peer)?;
         let credentials = verify_paths(
             snapshot.roots,
             options.identities.clone(),
@@ -279,7 +257,7 @@ impl Source {
         )
         .await?;
         let target = EffectiveTarget {
-            host: route(id, &row.target),
+            host: route(id, &peer),
             jump: None,
             network: None,
         };
@@ -292,10 +270,10 @@ impl Source {
             lineage,
             config: Some(Arc::new(ConfigLogin {
                 profile: self.profile.clone(),
-                revision,
+                revision: directory.revision,
                 changes: snapshot.changes,
                 credentials,
-                peer: row.target.clone(),
+                peer,
                 identities: options.identities,
                 known_hosts: options.hosts,
                 strict: options.strict,
@@ -307,6 +285,45 @@ impl Source {
             })),
         })
     }
+}
+
+// Finish all borrows of the directory before the next asynchronous file check.
+fn select_card(
+    snapshot: &Snapshot,
+    directory: &SshConfigDirectory,
+    reference: &Value,
+) -> Result<(Value, SshConfigPeer)> {
+    let id = reference["id"].as_str().ok_or("invalid")?;
+    let rows = directory
+        .groups
+        .iter()
+        .flat_map(|(group, rows)| rows.iter().map(move |row| (row, group, false)))
+        .chain(
+            directory
+                .code_hosts
+                .iter()
+                .map(|row| (row, &SshConfigSource::Main, true)),
+        );
+    let mut matched = rows.filter(|(row, _, _)| identity(row) == id);
+    let (row, group, hidden) = matched.next().ok_or("conflict")?;
+    if matched.next().is_some() {
+        return Err("conflict");
+    }
+    let card = describe(
+        snapshot,
+        &directory.revision,
+        row,
+        group,
+        hidden,
+        &mut Groups::new(),
+    )?;
+    if reference["revision"] != card["revision"] {
+        return Err("conflict");
+    }
+    if card["mode"] != "native" {
+        return Err("unsupported");
+    }
+    Ok((card, row.target.clone()))
 }
 
 fn hash(value: Value) -> String {
