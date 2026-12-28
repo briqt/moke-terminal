@@ -16,8 +16,8 @@ namespace MokeTerminal;
 
 public sealed partial class MainWindow
 {
-    private readonly ComboBox themes = Picker(), shellChoice = Picker(), folders = Picker();
-    private readonly ToggleSwitch transparent = SwitchControl(), rightClick = SwitchControl(), autoCopy = SwitchControl(), ask = SwitchControl();
+    private readonly ComboBox themes = Picker(), shellChoice = Picker(), folders = Picker(), rightClick = Picker();
+    private readonly ToggleSwitch transparent = SwitchControl(), autoCopy = SwitchControl(), ask = SwitchControl();
     private readonly NumberBox size = new()
     {
         Minimum = 6, Maximum = 36, SmallChange = 0.5, LargeChange = 1,
@@ -105,7 +105,11 @@ public sealed partial class MainWindow
         Setting(ui, transparent, Strings.Transparency, "\uE81E", system.AdvancedEffectsEnabled ? "" : Strings.NoTransparency);
         Setting(Group(appearance, Strings.Typography), size, Strings.FontSize, "\uE8E9");
         var scroll = Group(input, Strings.Scrolling);
-        Setting(scroll, rightClick, Strings.RightClick, "\uE77F", Strings.RightClickHint);
+        Setting(scroll, rightClick, Strings.RightClick, "\uE77F");
+        rightClick.Items.Add(Strings.OpenMenu);
+        rightClick.Items.Add(Strings.CopyOrPaste);
+        AutomationProperties.SetHelpText(rightClick, Strings.RightClickHint);
+        ToolTipService.SetToolTip(rightClick, Strings.RightClickHint);
         Setting(scroll, autoCopy, Strings.CopyOnSelect, "\uE8C8");
         var tabs = Group(input, Strings.Sessions);
         Setting(tabs, shellChoice, Strings.DefaultShell, "\uE710", Strings.DefaultHint);
@@ -136,8 +140,22 @@ public sealed partial class MainWindow
         };
         folders.SelectionChanged += (_, _) => Save("newTabAtHome", folders.SelectedIndex == 1);
         ask.Toggled += (_, _) => Save("confirmClose", ask.IsOn);
-        autoCopy.Toggled += (_, _) => Save("copyOnSelect", autoCopy.IsOn);
-        rightClick.Toggled += (_, _) => Save("rightClickPaste", rightClick.IsOn);
+        bool relabeling = false;
+        autoCopy.Toggled += (_, _) =>
+        {
+            // The direct action always pastes when selection already copies.
+            int selected = rightClick.SelectedIndex;
+            relabeling = true;
+            rightClick.Items[1] = autoCopy.IsOn ? Strings.Paste : Strings.CopyOrPaste;
+            rightClick.SelectedIndex = selected;
+            relabeling = false;
+            Save("copyOnSelect", autoCopy.IsOn);
+        };
+        rightClick.SelectionChanged += (_, _) =>
+        {
+            if (!relabeling && rightClick.SelectedIndex >= 0)
+                Save("rightClickPaste", rightClick.SelectedIndex == 1);
+        };
         placement.Tick += (_, _) => SaveBounds();
         fontDelay.Tick += (_, _) => SaveFont();
     }
@@ -233,6 +251,7 @@ public sealed partial class MainWindow
     private void Settings(bool terminalPage)
     {
         if (host.Closing || modal) return;
+        DismissSidebar();
         bool entering = !settings;
         SetFocus(false);
         HostPage.Visibility = Visibility.Collapsed;
@@ -338,7 +357,7 @@ public sealed partial class MainWindow
         themes.SelectedIndex = Math.Max(0, Array.IndexOf(themeIds, data.Str("theme")));
         transparent.IsOn = data.Field("transparent").ValueKind != JsonValueKind.False;
         ask.IsOn = data.Field("confirmClose").ValueKind != JsonValueKind.False;
-        rightClick.IsOn = data.Flag("rightClickPaste");
+        rightClick.SelectedIndex = data.Flag("rightClickPaste") ? 1 : 0;
         autoCopy.IsOn = data.Flag("copyOnSelect");
         folders.SelectedIndex = data.Flag("newTabAtHome") ? 1 : 0;
         defaultId = savedDefault = data.Str("defaultShell");
@@ -363,7 +382,7 @@ public sealed partial class MainWindow
             var area = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary).WorkArea;
             host.Check(Native.moke_measure(dpi, 120, 30, (uint)font, out var initial));
             int width = Px(sidebarWidth + 1) + (int)initial.Width;
-            int height = Math.Max(Px(48), AppWindow.TitleBar.Height) + Px(1) + (int)initial.Height;
+            int height = WindowLayout.CaptionPixels(AppWindow.TitleBar.Height, dpi / 96.0) + Px(1) + (int)initial.Height;
             AppWindow.ResizeClient(new SizeInt32(Math.Min(width, area.Width - Px(32)), Math.Min(height, area.Height - Px(40))));
         }
         loading = false;

@@ -72,9 +72,11 @@ internal static partial class Strings
     internal static string Typography => Zh ? "排版" : "Typography";
     internal static string FontSize => Zh ? "字号" : "Font size";
     internal static string Scrolling => Zh ? "输入与滚动" : "Input and scrolling";
-    internal static string RightClick => Zh ? "右键直接复制粘贴" : "Right-click to copy or paste";
-    internal static string RightClickHint => Zh ? "有选中时复制，没选中时粘贴。按住 Shift 点右键打开菜单。" :
-        "Copy the selection or paste if nothing is selected. Shift+right-click opens the menu.";
+    internal static string RightClick => Zh ? "右键" : "Right-click";
+    internal static string OpenMenu => Zh ? "打开菜单" : "Open menu";
+    internal static string CopyOrPaste => Zh ? "复制或粘贴" : "Copy or paste";
+    internal static string RightClickHint => Zh ? "按住 Shift 点右键打开菜单。程序接管鼠标时，普通右键交给程序。" :
+        "Shift+right-click opens the menu. Programs that capture the mouse receive regular right-clicks.";
     internal static string CopyOnSelect => Zh ? "选中即复制" : "Copy on selection";
     internal static string DefaultShell => Zh ? "默认打开" : "Default shell";
     internal static string DefaultHint => Zh ? "启动应用、「+」与 Ctrl+Shift+T 打开此项。" : "Used on launch and with + or Ctrl+Shift+T.";

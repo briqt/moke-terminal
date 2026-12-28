@@ -61,7 +61,7 @@ public sealed partial class MainWindow : Window
         SettingsLabel.Text = Strings.Settings;
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(TitleRow);
-        AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
+        AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Standard;
         AutomationProperties.SetName(Terminal, Strings.Terminal);
         AutomationProperties.SetName(Panel, Strings.Output);
         WindowBounds.Attach(hwnd, () => DispatcherQueue.TryEnqueue(() =>
@@ -101,6 +101,7 @@ public sealed partial class MainWindow : Window
         Root.Loaded += Start;
         AppWindow.Changed += (_, e) =>
         {
+            if (e.DidPresenterChange) Layout(Root.ActualWidth);
             Resize(e.DidPositionChange);
             if (e.DidSizeChange || e.DidPositionChange || e.DidPresenterChange) RememberBounds();
         };
@@ -281,6 +282,7 @@ public sealed partial class MainWindow : Window
     private bool Switch(SessionRow row, bool opening = false)
     {
         if (row.Hidden || host.Closing || modal || !sessions.Contains(row)) return false;
+        DismissSidebar();
         if (offTerminal)
         {
             HostPage.Visibility = Visibility.Collapsed;
@@ -316,7 +318,7 @@ public sealed partial class MainWindow : Window
 
     private void FocusTerminal()
     {
-        if (!attached || offTerminal || modal || host.Closing) return;
+        if (!attached || offTerminal || modal || host.Closing || expandOnce) return;
         if (!CanType)
         {
             if (chooser != null) { chooser.FocusList(); return; }
@@ -432,7 +434,7 @@ public sealed partial class MainWindow : Window
 
     private void SetFocus(bool on)
     {
-        if (!attached || host.Closing || (on && (offTerminal || modal || !CanType))) return;
+        if (!attached || host.Closing || (on && (expandOnce || offTerminal || modal || !CanType))) return;
         var input = Native.GetFocus();
         if (on && input == 0 && Native.IsChild(hwnd, lastInput) != 0) input = lastInput;
         if (on && (input == 0 || (input != hwnd && Native.IsChild(hwnd, input) == 0))) return;

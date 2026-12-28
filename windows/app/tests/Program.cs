@@ -233,6 +233,14 @@ internal static unsafe class Program
 
     public static void Main(string[] args)
     {
+        Expect(WindowLayout.CaptionPixels(0, 1.25), 40);
+        Expect(WindowLayout.CaptionPixels(49, 1.5), 49);
+        Expect(WindowLayout.SidebarLimit(917, 1, 668), 248);
+        Expect(WindowLayout.SidebarLimit(916, 1, 668), 247);
+        var add = WindowLayout.Hit(52, 2, 28, 28, 1.125);
+        var drop = WindowLayout.Hit(80, 2, 28, 28, 1.125);
+        Expect(add.X + add.Width, drop.X);
+        Expect(add.Y + add.Height, 34);
         CheckDetail();
         CheckRemote();
         if (args is ["--protocol"])

@@ -7,6 +7,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../WindowLayout.cs" Link="WindowLayout.cs" />
     <Compile Include="../RemoteProtocol.cs" Link="RemoteProtocol.cs" />
     <Compile Include="../Protocol.cs" Link="Protocol.cs" />
     <Compile Include="../HostStrings.cs" Link="HostStrings.cs" />
