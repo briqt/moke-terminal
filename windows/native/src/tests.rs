@@ -680,6 +680,37 @@ fn interactive_launcher_and_inner_bash_script_are_distinct() {
 }
 
 #[test]
+fn remote_open_completion_preserves_the_new_attempt_before_the_result() {
+    for (result, stage, status) in [
+        (Err("connect"), "disconnected", "error"),
+        (Ok(Some(json!({"view":4}))), "ready", "ok"),
+    ] {
+        let events = Events::new(Wake(0));
+        events.accept(7).unwrap();
+        let snapshot = |view, stage| {
+            events.notify(
+                view,
+                "session",
+                json!({"source":"saved","attempt":11,"stage":stage}),
+            )
+        };
+        snapshot(5, "connecting");
+        snapshot(4, "connecting");
+        events.complete_open(4, 7, result);
+        snapshot(4, stage);
+        snapshot(5, "ready");
+        let shown = drain(&events);
+        assert_eq!(shown[0]["value"]["attempt"], 11);
+        assert_eq!(shown[0]["value"]["stage"], "connecting");
+        assert_eq!(shown[0]["view"], 4);
+        assert_eq!(shown[1]["status"], status);
+        assert_eq!(shown[2]["value"]["stage"], stage);
+        assert_eq!(shown[3]["view"], 5);
+        assert_eq!(shown.len(), 4);
+    }
+}
+
+#[test]
 fn only_delivered_sessions_authorize_input_for_the_current_question() {
     let events = Events::new(Wake(0));
     let pending = json!({"source":"saved","stage":"login","attempt":9,"question":0});

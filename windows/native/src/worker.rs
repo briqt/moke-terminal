@@ -341,9 +341,11 @@ impl View {
             self.created_opening = false;
             self.previous = None;
             if self.link.as_ref().is_some_and(|l| l.enabled) {
-                self.shared
-                    .events
-                    .complete(id, result.map(|()| Some(json!({"view":self.id}))));
+                self.shared.events.complete_open(
+                    self.id,
+                    id,
+                    result.map(|()| Some(json!({"view":self.id}))),
+                );
             } else {
                 self.shared.events.finish(id, result)
             }

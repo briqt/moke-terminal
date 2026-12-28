@@ -253,7 +253,14 @@ impl Link {
             name,
             generation: v.map_or(0, generation),
             can_create: ready && v.is_some_and(|v| v.can_create && v.can_open),
-            can_manage: ready && v.is_some_and(|v| v.can_manage && v.can_open && !v.target_changed),
+            can_manage: ready
+                && v.is_some_and(|v| {
+                    v.can_manage
+                        && v.can_open
+                        && !v.target_changed
+                        && !v.restore_missing
+                        && !v.ended()
+                }),
             // Occupancy includes previous bindings and opening intents. A
             // shortcut on this pane must identify its current live client.
             own_token: current

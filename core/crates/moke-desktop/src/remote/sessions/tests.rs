@@ -247,8 +247,12 @@ fn reconnect_requires_the_same_object_and_a_verified_binding() {
         *link.observed.lock().unwrap() = Some(Arc::new(v));
         assert_eq!(link.attachment(), Ok(true));
         assert_eq!(link.ready_stage(), "ready");
-        let proof = link.close_proof(true).unwrap();
+        let proof = link.close_proof(true, false).unwrap();
         let shown = proof.report();
+        assert_eq!(shown["action"], "ask");
+        let own = projection::token(&projection::key(&binding.session));
+        assert_eq!(link.project(true, true).own_token.as_ref(), Some(&own));
+        assert!(link.project(false, false).own_token.is_none());
         let token = shown["closeToken"].as_str().unwrap();
         assert!(proof.accepts(token, &link));
         assert!(!proof.accepts("late", &link));
@@ -300,6 +304,7 @@ fn a_recreated_name_is_selectable_but_never_preselected_after_a_missing_restore(
         observe(&link, &replacement, 5);
         let mut v = (*link.state().unwrap()).clone();
         v.restore_missing = true;
+        v.can_manage = true;
         v.presence = SessionTmuxPresence::Ended {
             last_binding: None,
             remote_ended: true,
@@ -309,8 +314,13 @@ fn a_recreated_name_is_selectable_but_never_preselected_after_a_missing_restore(
         let p = link.project(true, true);
         assert!(p.ended && link.pending());
         assert!(p.remembered.is_none());
+        assert!(!p.can_manage && p.own_token.is_none());
         let token = projection::token(&projection::key(&replacement));
         assert_eq!(link.selection(5, &token).unwrap().session, replacement);
+        assert!(matches!(
+            link.management(5, "other", Some(&token)),
+            Err("stale")
+        ));
         let retry = sessions.restart(saved, &link).await.unwrap();
         assert!(retry.pending() && retry.project(true, true).remembered.is_none());
     })
@@ -391,8 +401,13 @@ fn a_local_close_confirmation_expires_when_the_binding_becomes_unknown() {
             .unwrap();
         observe(&link, &object(), 1);
         link.plain.store(true, Ordering::Release);
-        let proof = link.close_proof(true).unwrap();
+        let proof = link.close_proof(true, false).unwrap();
         let report = proof.report();
+        assert_eq!(report["action"], "close");
+        assert_eq!(
+            link.close_proof(true, true).unwrap().report()["action"],
+            "ask"
+        );
         let token = report["closeToken"].as_str().unwrap();
         assert!(proof.accepts(token, &link));
         let mut v = (*link.state().unwrap()).clone();
@@ -403,5 +418,9 @@ fn a_local_close_confirmation_expires_when_the_binding_becomes_unknown() {
         v.presence = SessionTmuxPresence::Unknown;
         *link.observed.lock().unwrap() = Some(Arc::new(v));
         assert!(!proof.accepts(token, &link));
+        assert_eq!(
+            link.close_proof(true, false).unwrap().report()["action"],
+            "ask"
+        );
     });
 }

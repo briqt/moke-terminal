@@ -151,6 +151,20 @@ struct Ledger {
     queue: VecDeque<Item>,
     stopped: bool,
 }
+impl Ledger {
+    // A prompt or completion consumes this attempt. A later snapshot may
+    // replace another update, but cannot move this one past its consumer.
+    fn preserve_session(&mut self, view: u64) {
+        if let Some(item) = self
+            .queue
+            .iter_mut()
+            .rev()
+            .find(|i| i.state == Some((view, "session")))
+        {
+            item.state = None;
+        }
+    }
+}
 pub struct Events {
     state: Mutex<Ledger>,
     pub wake: Wake,
@@ -192,9 +206,18 @@ impl Events {
         self.complete(id, result.map(|_| None));
     }
     pub fn complete(&self, id: u64, result: Result<Option<Value>, &str>) {
+        self.complete_for(None, id, result)
+    }
+    pub fn complete_open(&self, view: u64, id: u64, result: Result<Option<Value>, &str>) {
+        self.complete_for(Some(view), id, result)
+    }
+    fn complete_for(&self, view: Option<u64>, id: u64, result: Result<Option<Value>, &str>) {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if s.pending.remove(&id).is_none() {
             return;
+        }
+        if let Some(view) = view {
+            s.preserve_session(view);
         }
         let body = match result {
             Ok(Some(data)) => json!({"id":id,"status":"ok","data":data}),
@@ -241,14 +264,8 @@ impl Events {
         if s.stopped {
             return;
         }
-        if event == "ask" {
-            // Keep the last session snapshot preceding this question.
-            for item in s.queue.iter_mut().rev() {
-                if item.state == Some((view, "session")) {
-                    item.state = None;
-                    break;
-                }
-            }
+        if matches!(event, "ask" | "manageAsk") {
+            s.preserve_session(view);
         }
         if key.is_some() {
             s.queue.retain(|item| item.state != key)

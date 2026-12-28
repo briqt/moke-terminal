@@ -19,7 +19,7 @@ pub struct CloseProof {
     presence: moke_domain::SessionTmuxPresence,
 }
 impl Link {
-    pub fn close_proof(&self, alive: bool) -> Result<CloseProof> {
+    pub fn close_proof(&self, alive: bool, confirm_close: bool) -> Result<CloseProof> {
         if !self.enabled || self.pending() {
             return Err("unsupported");
         }
@@ -44,7 +44,13 @@ impl Link {
             changed: state.target_changed,
             presence: state.presence.clone(),
             decision: session_close_target(&state, true),
-            action: session_close_action(&state, true, RemoteCloseAction::Ask, true, alive),
+            action: session_close_action(
+                &state,
+                confirm_close,
+                RemoteCloseAction::Ask,
+                true,
+                alive,
+            ),
         })
     }
 }

@@ -717,7 +717,7 @@ impl Hub {
                     .link
                     .as_ref()
                     .ok_or("unsupported")?
-                    .close_proof(v.phase == "ready")?;
+                    .close_proof(v.phase == "ready", job.args["confirmClose"] != false)?;
                 data = proof.report();
                 v.close_proof = Some(proof);
             }

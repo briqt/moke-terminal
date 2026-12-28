@@ -389,7 +389,7 @@ own object identity. No later step looks it up by name.
 ```json
 {"op":"remoteCreate","view":4,"sourceView":4,"attempt":5,"generation":7,"targetAttempt":5,"name":"work"}
 {"op":"remoteRename","view":4,"attempt":5,"generation":7,"token":"…","name":"work"}
-{"op":"remoteCloseCheck","view":4,"attempt":5}
+{"op":"remoteCloseCheck","view":4,"attempt":5,"confirmClose":true}
 {"op":"close","view":4,"attempt":5,"closeToken":"…"}
 ```
 
@@ -402,7 +402,17 @@ separate attempt. Keep the source pane when opening a new one. Discard
 a provisional pane if no terminal login was started. Never repeat a write
 after an unknown outcome.
 
-A close check freezes the connection and any verified client. It returns
+A new terminal attempt is delivered before its opening command completes,
+even if login fails before a password prompt. After a confirmed creation,
+cancelling the separate login retains the disconnected destination for
+restart. Completion triggers a read of the source, never a repeat write.
+
+A close check freezes the connection and any verified client. Pass the
+current `confirmClose` preference for a plain shell (default true). Keep
+it true on the last pane. A live attachment or uncertain destination
+still requires confirmation. Send the close token and attempt when
+closing any settled multiplexed pane. Unselected panes close directly.
+The check returns
 `closeToken`, `action` (ask or close), `name`, `otherClients`, `unknown`
 and `canEnd:false`. Only disconnect locally. A stale token requires
 another check.

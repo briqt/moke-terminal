@@ -75,7 +75,13 @@ impl Link {
         {
             return Err("invalid");
         }
-        if !self.enabled || v.target_changed || v.busy || !v.can_open {
+        if !self.enabled
+            || v.target_changed
+            || v.busy
+            || !v.can_open
+            || v.restore_missing
+            || v.ended()
+        {
             return Err("stale");
         }
         let s = v
