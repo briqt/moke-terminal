@@ -41,10 +41,13 @@
         <item quantity="other">%1$d windows</item>
     </plurals>
     <plurals name="tmux_clients">
-        <item quantity="one">Connected in %1$d other place</item>
-        <item quantity="other">Connected in %1$d other places</item>
+        <item quantity="one">%1$d client</item>
+        <item quantity="other">%1$d clients</item>
     </plurals>
-    <string name="tmux_elsewhere">Connected elsewhere</string>
+    <plurals name="tmux_other_clients">
+        <item quantity="one">%1$d other client</item>
+        <item quantity="other">%1$d other clients</item>
+    </plurals>
     <string name="tmux_current">Current</string>
     <string name="tmux_opened">Open</string>
     <string name="tmux_last_opened">Last opened</string>

@@ -890,8 +890,10 @@ private fun SessionsContent(
             val order = projection.dragOrder(ids, groupKey, newItems.map { it.id })
             commitOrder(order, projection.dragBase.map { ids[it.toInt()] })
         },
-        modifier = (if (whole) Modifier.fillMaxSize() else Modifier.fillMaxWidth()).padding(top = padding.calculateTopPadding()),
-        contentPadding = PaddingValues(start = RowSide, end = RowSide, top = 4.dp, bottom = 12.dp + listEnd(padding)),
+        modifier = if (whole) Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())
+            else Modifier.fillMaxWidth().sessionListViewport(top = 4.dp, bottom = 12.dp),
+        contentPadding = if (whole) PaddingValues(start = RowSide, end = RowSide, top = 4.dp, bottom = 12.dp + listEnd(padding))
+            else PaddingValues(bottom = listEnd(padding)),
         onItemHold = { menuFor = it.connectionId },
         startAt = marked.takeIf { !whole },
         footers = bySection.keys.filterNotNull().toSet(),

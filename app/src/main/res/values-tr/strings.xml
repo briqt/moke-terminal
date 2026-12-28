@@ -34,10 +34,13 @@
         <item quantity="other">%1$d pencere</item>
     </plurals>
     <plurals name="tmux_clients">
-        <item quantity="one">%1$d başka yerde bağlı</item>
-        <item quantity="other">%1$d başka yerde bağlı</item>
+        <item quantity="one">%1$d istemci</item>
+        <item quantity="other">%1$d istemci</item>
     </plurals>
-    <string name="tmux_elsewhere">Başka yerde bağlı</string>
+    <plurals name="tmux_other_clients">
+        <item quantity="one">%1$d başka istemci</item>
+        <item quantity="other">%1$d başka istemci</item>
+    </plurals>
     <string name="tmux_current">Geçerli</string>
     <string name="tmux_opened">Açık</string>
     <string name="tmux_last_opened">Son açılan</string>

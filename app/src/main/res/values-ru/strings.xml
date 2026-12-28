@@ -36,12 +36,17 @@
         <item quantity="other">%1$d окна</item>
     </plurals>
     <plurals name="tmux_clients">
-        <item quantity="one">Подключена ещё в %1$d месте</item>
-        <item quantity="few">Подключена ещё в %1$d местах</item>
-        <item quantity="many">Подключена ещё в %1$d местах</item>
-        <item quantity="other">Подключена ещё в %1$d места</item>
+        <item quantity="one">%1$d клиент</item>
+        <item quantity="few">%1$d клиента</item>
+        <item quantity="many">%1$d клиентов</item>
+        <item quantity="other">%1$d клиента</item>
     </plurals>
-    <string name="tmux_elsewhere">Подключена в другом месте</string>
+    <plurals name="tmux_other_clients">
+        <item quantity="one">Ещё %1$d клиент</item>
+        <item quantity="few">Ещё %1$d клиента</item>
+        <item quantity="many">Ещё %1$d клиентов</item>
+        <item quantity="other">Ещё %1$d клиента</item>
+    </plurals>
     <string name="tmux_current">Текущая</string>
     <string name="tmux_opened">Открыта</string>
     <string name="tmux_last_opened">Последняя</string>

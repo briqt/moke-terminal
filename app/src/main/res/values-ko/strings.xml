@@ -33,9 +33,11 @@
         <item quantity="other">창 %1$d개</item>
     </plurals>
     <plurals name="tmux_clients">
-        <item quantity="other">다른 %1$d곳에서 연결됨</item>
+        <item quantity="other">연결 %1$d개</item>
     </plurals>
-    <string name="tmux_elsewhere">다른 곳에서 연결됨</string>
+    <plurals name="tmux_other_clients">
+        <item quantity="other">다른 연결 %1$d개</item>
+    </plurals>
     <string name="tmux_current">현재</string>
     <string name="tmux_opened">열림</string>
     <string name="tmux_last_opened">마지막으로 열림</string>

@@ -33,9 +33,11 @@
         <item quantity="other">%1$d jendela</item>
     </plurals>
     <plurals name="tmux_clients">
-        <item quantity="other">Terhubung di %1$d tempat lain</item>
+        <item quantity="other">%1$d klien</item>
     </plurals>
-    <string name="tmux_elsewhere">Terhubung di tempat lain</string>
+    <plurals name="tmux_other_clients">
+        <item quantity="other">%1$d klien lain</item>
+    </plurals>
     <string name="tmux_current">Saat ini</string>
     <string name="tmux_opened">Terbuka</string>
     <string name="tmux_last_opened">Terakhir dibuka</string>
