@@ -136,7 +136,7 @@
                             <StackPanel x:Name="Cards"/>
                         </StackPanel>
                     </ScrollViewer>
-                    <ScrollViewer x:Name="HostEditor" MaxWidth="720" HorizontalContentAlignment="Stretch" HorizontalScrollMode="Disabled" IsTabStop="False" Visibility="Collapsed"/>
+                    <ScrollViewer x:Name="HostEditor" Background="Transparent" HorizontalContentAlignment="Stretch" HorizontalScrollMode="Disabled" IsTabStop="False" Visibility="Collapsed"/>
                 </Grid>
                 <Grid x:Name="Preferences" Visibility="Collapsed"/>
                 <StackPanel Grid.Row="1">
