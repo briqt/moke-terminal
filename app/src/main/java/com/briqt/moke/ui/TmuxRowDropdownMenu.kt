@@ -46,11 +46,13 @@ internal fun TmuxRowDropdownMenu(
         TmuxMenuPositionProvider(with(density) { 48.dp.roundToPx() }) { latestExpanded }
     }
     if (visibility.currentState || visibility.targetState || !visibility.isIdle) {
+        val window = rememberMenuWindow(positionProvider)
         Popup(
-            popupPositionProvider = positionProvider,
+            popupPositionProvider = window,
             onDismissRequest = onDismissRequest,
             properties = PopupProperties(focusable = true),
         ) {
+            window.Observe()
             // M3 1.4.0 FastEffects: the standard and expressive schemes both use these spring
             // values. The scheme accessor itself is internal, so use the public animation API.
             val effectsSpec = spring<Float>(dampingRatio = 1f, stiffness = 3800f)
