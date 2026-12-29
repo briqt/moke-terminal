@@ -44,6 +44,9 @@ pub enum Op {
     FailDevice,
     #[cfg(debug_assertions)]
     Panic,
+    CrashNotice,
+    Crashes,
+    DeleteCrash,
 }
 impl Op {
     pub fn parse(json: &[u8]) -> Option<(Self, u64, Value)> {
@@ -58,6 +61,9 @@ impl Op {
             "set" if view == 0 && v["patch"].is_object() => Self::Set,
             "shells" if view == 0 => Self::Shells,
             "hosts" if view == 0 => Self::Hosts,
+            "crashNotice" if view == 0 => Self::CrashNotice,
+            "crashes" if view == 0 => Self::Crashes,
+            "deleteCrash" if view == 0 && v["reportId"].is_string() => Self::DeleteCrash,
             "saveHost" if view == 0 => Self::SaveHost,
             "deleteHost" if view == 0 => Self::DeleteHost,
             "answer" if view > 0 && v["ask"].is_u64() && v["attempt"].is_u64() => Self::Answer,

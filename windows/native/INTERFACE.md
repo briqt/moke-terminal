@@ -434,3 +434,43 @@ The check returns
 `closeToken`, `action` (ask or close), `name`, `otherClients`, `unknown`
 and `canEnd:false`. Only disconnect locally. A stale token requires
 another check.
+
+## Local diagnostics
+
+The app installs diagnostics once before initializing its window. The library
+must stay loaded until process exit. These exports do not borrow a host.
+
+- `moke_diagnostics_start(abi, version, os, debug)` checks ABI 3. Pack the four
+  unsigned 16-bit assembly version components most significant first. Pack
+  OS major, minor and build in the low three words. Set debug to 0 or 1.
+  A missing or failed installation must not prevent a normal launch.
+- `moke_managed_failure(kind, code, frames, count)` accepts a 32-bit HRESULT
+  and up to 32 relative instruction offsets in the app image. A null pointer
+  is valid only with zero count. Kinds 0–6 mean other, out of memory,
+  invalid operation, null reference, index out of range, argument and I/O.
+  The callback can run on any thread and does not handle the exception.
+- `moke_copy_report(window, bytes, len)` copies the displayed UTF-8 JSON to
+  the clipboard on explicit request. Run on a background thread, with a
+  valid owner HWND and at most 48 KiB. Check the returned status.
+
+Rust panic handling still unwinds to the existing isolation boundary. The
+last-chance exception filter preserves the previous filter. The writer runs
+independently of the terminal and UI. Fault callbacks wait at most three
+seconds for it. Reporting is best effort, including during process teardown.
+No exception messages, paths, absolute addresses or terminal data are inputs.
+
+All three JSON commands omit view and use the normal asynchronous result path.
+
+| op | arguments | success data |
+| --- | --- | --- |
+| crashNotice | none, once on startup | reportId or null, claimed before display |
+| crashes | none | reports, newest first, each with id and report |
+| deleteCrash | reportId | empty object, missing if already gone |
+
+A null report indicates an unreadable body. A list failure returns read,
+never a successful empty list. Only display, copy or save the validated
+report object. The private numeric capture fields stay on disk. Reports use
+`moke-crash-report/v1` with platform windows and no Android device fields.
+Native failures use native_crash, Rust panics use uncaught, and managed
+failures use uncaught or oom. Retain five reports. Suppress the startup
+notice from the third consecutive failure with gaps of at most ten seconds.

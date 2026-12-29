@@ -407,6 +407,10 @@ impl Service {
         if self.storage.is_none() || j.op == Op::Settings {
             self.load()
         }
+        if matches!(j.op, Op::CrashNotice | Op::Crashes | Op::DeleteCrash) {
+            let store = self.storage.as_ref().ok_or("read")?;
+            return super::diagnostics::command(store, j.op, args).map(Answer::Data);
+        }
         if j.op == Op::Settings {
             if let Some(language) = args["language"].as_str() {
                 self.chinese = language == "zh"

@@ -604,7 +604,12 @@ impl Hub {
                     .await?;
                 return Ok(None);
             }
-            Op::Shells | Op::Set | Op::Settings => {
+            Op::Shells
+            | Op::Set
+            | Op::Settings
+            | Op::Crashes
+            | Op::CrashNotice
+            | Op::DeleteCrash => {
                 self.jobs.send(job).map_err(|_| "closed")?;
                 if op == Op::Set {
                     self.writes += 1;
@@ -955,7 +960,7 @@ impl Hub {
                         }
                     }
                 }
-                if op != Op::Shells {
+                if matches!(op, Op::Settings | Op::Set) {
                     self.shared
                         .direct
                         .store(value["rightClickPaste"] == true, Ordering::Release);

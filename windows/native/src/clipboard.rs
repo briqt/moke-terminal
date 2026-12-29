@@ -55,7 +55,7 @@ pub async fn exchange(
     rx.await.map_err(|_| "clipboard")?
 }
 
-fn access(
+pub(super) fn access(
     window: usize,
     text: Option<String>,
     cancel: &AtomicBool,
