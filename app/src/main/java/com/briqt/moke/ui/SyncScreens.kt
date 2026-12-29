@@ -299,6 +299,7 @@ internal fun SyncScreen(
                     ListRow(
                         mark = { if (uploading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else RowGlyph(MokeIcons.Upload) },
                         title = stringResource(if (uploading) R.string.sync_uploading else R.string.sync_upload),
+                        maxLines = Int.MAX_VALUE,
                         subtitle = lastBackupSubtitle,
                         enabled = !usingFile && !uploading && listing !is Listing.Loading,
                         onClick = ::upload,
