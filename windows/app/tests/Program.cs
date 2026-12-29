@@ -312,6 +312,7 @@ internal static unsafe class Program
         regular.BeginSelection(21);
         if (!regular.Snapshot(Parse("""{"host":"a","source":"saved","tmux":true,"attempt":4,"stage":"ready","destination":"shell"}""")))
             throw new Exception("Shell did not keep its connection");
+        if (regular.Persists) throw new Exception("A plain shell was said to outlive its connection");
         regular.FinishSelection(Parse("""{"status":"ok"}"""));
         if (!regular.AcceptsInput || regular.Pending || regular.Reopens(mux))
             throw new Exception("Regular shell was treated as unanswered");
@@ -327,6 +328,7 @@ internal static unsafe class Program
             (ulong)beforeSwitch["paneSample"] != 0 || (ulong)regular.PasteTarget()["paneSample"] != 3 ||
             (ulong)regular.PasteTarget()["attempt"] != 4 || !regular.AcceptsInput)
             throw new Exception("Paste target did not follow the observed pane");
+        if (!regular.Persists) throw new Exception("A remote session was said to end with its connection");
         if (!regular.ReuseOnly) throw new Exception("A live shell could be replaced");
         regular.BeginSelection(22);
         if (!regular.Snapshot(Parse("""{"host":"a","source":"saved","tmux":true,"attempt":7,"stage":"login","destination":"remote"}""")) ||
@@ -460,6 +462,18 @@ internal static unsafe class Program
             throw new Exception("Input carried across connection attempts");
     }
 
+    // Closing a connection must name its host and say what happens to the programs.
+    private static void CheckDisconnectNotes()
+    {
+        foreach (string[] hosts in new string[][] { ["one"], ["one", "two"], ["one", "two", "three"] })
+            foreach (string note in new[] { Strings.DisconnectEnds(hosts), Strings.DisconnectKeeps(hosts) })
+                if (hosts.Any(h => note.Split(h).Length != 2)) throw new Exception("Host missing from " + note);
+        string many = Strings.DisconnectEnds(["one", "two", "three", "four", "five"]);
+        if (many.Contains("four") || !many.Contains(Strings.Language == "zh" ? "5" : "2 more")) throw new Exception(many);
+        if (Strings.DisconnectNote("one", "", false) != Strings.DisconnectEnds(["one"]))
+            throw new Exception("A plain shell on a host with remote sessions must name the consequence");
+    }
+
     // The entries of the shortcut table, and nothing else, may be taken from a focused terminal.
     private static void CheckTerminalKeys()
     {
@@ -512,6 +526,7 @@ internal static unsafe class Program
             if (WindowLayout.CloseOnExit(last, settings, editing) != close)
                 throw new Exception("Unexpected window close on session exit");
         CheckTerminalKeys();
+        CheckDisconnectNotes();
         CheckSettingsKeys();
         Expect(WindowLayout.CaptionPixels(0, 1.25), 40);
         Expect(WindowLayout.CaptionPixels(49, 1.5), 49);

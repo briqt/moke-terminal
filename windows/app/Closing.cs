@@ -80,16 +80,24 @@ public sealed partial class MainWindow
                     CommitClose(requireUndo: !forceCheck && !lastVisible);
                     return;
                 }
-                message = data.Str("state") == "running" && data.Str("program") is { Length: > 0 } program
-                    ? Strings.Running(program) : Strings.Unknown;
+                message = row.Remote is { } direct ? Strings.DisconnectEnds([direct.Target.GroupLabel(groupNames)]) :
+                    data.Str("state") == "running" && data.Str("program") is { Length: > 0 } program
+                        ? Strings.Running(program) : Strings.Unknown;
             }
             else
             {
                 int count = data.Int("running");
                 bool unknown = !result.Ok() || data.Int("unknown", 1) > 0;
-                if (count == 0 && !unknown) { CommitClose(); return; }
-                message = count > 0 ? Strings.RunningCount(count) : "";
-                if (unknown) message += (count > 0 ? "\n" : "") + Strings.Unknown;
+                var remotes = sessions.Where(s => !s.Hidden && s.Remote?.Stage == "ready")
+                    .ToLookup(s => s.Remote!.Persists, s => s.Remote!.Target.GroupLabel(groupNames));
+                string[] ends = [.. remotes[false].Distinct()], keeps = [.. remotes[true].Distinct()];
+                if (count == 0 && !unknown && ends.Length + keeps.Length == 0) { CommitClose(); return; }
+                List<string> notes = [];
+                if (count > 0) notes.Add(Strings.RunningCount(count));
+                if (unknown) notes.Add(Strings.Unknown);
+                if (ends.Length > 0) notes.Add(Strings.DisconnectEnds(ends));
+                if (keeps.Length > 0) notes.Add(Strings.DisconnectKeeps(keeps));
+                message = string.Join("\n", notes);
             }
             host.Phase = ClosePhase.Confirming;
             Confirm.Content = disconnect != null ? Strings.Disconnect : Strings.Close;

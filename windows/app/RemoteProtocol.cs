@@ -317,6 +317,8 @@ internal sealed class Connection(RemoteHost target)
     internal string Stage { get; private set; } = "connecting";
     internal string Error { get; private set; } = "";
     internal bool Pending { get; private set; } = target.Tmux;
+    // Its programs run in a remote session and outlive the connection.
+    internal bool Persists { get; private set; }
     internal RemoteCatalog Catalog { get; private set; } = RemoteCatalog.Checking;
     private JsonElement lastCatalog;
     internal ManagementLogin? Management { get; private set; }
@@ -480,6 +482,7 @@ internal sealed class Connection(RemoteHost target)
         {
             if (value.Str("destination") == "pending") Pending = true;
             else if (value.Str("destination") is "remote" or "shell") Pending = false;
+            Persists = value.Str("destination") == "remote";
         }
         if (Target.Tmux && value.Flag("tmux") && stage is ("selecting" or "ready") &&
             value.Field("remoteList") is { ValueKind: JsonValueKind.Object } list)

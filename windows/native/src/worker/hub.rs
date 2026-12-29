@@ -827,7 +827,15 @@ impl Hub {
                 let targets = self
                     .views
                     .iter()
-                    .filter(|v| v.id != PREVIEW && v.phase != "new" && (view == 0 || view == v.id))
+                    .filter(|v| {
+                        v.id != PREVIEW
+                            && v.phase != "new"
+                            && if view == 0 {
+                                v.login.is_none()
+                            } else {
+                                view == v.id
+                            }
+                    })
                     .map(probe::Target::new)
                     .collect::<Vec<_>>();
                 if view != 0 && targets.is_empty() {
@@ -1035,6 +1043,7 @@ impl Hub {
                 .filter(|v| {
                     v.phase != "new"
                         && v.id != PREVIEW
+                        && v.login.is_none()
                         && !batch.targets.iter().any(|t| t.view == v.id)
                 })
                 .count();
