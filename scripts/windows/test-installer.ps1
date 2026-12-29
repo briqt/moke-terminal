@@ -79,9 +79,12 @@ function Send-ShellCommand($Process, $Shell, $Command) {
         return
     }
 
-    # A hosted desktop may keep focus in another process even after activation.
-    # Address only this app's local console and verify the same output and exit.
     $owner = if ($focused) { Get-Process -Id $focused.Current.ProcessId -ErrorAction SilentlyContinue }
+    if ($Arch -ne 'arm64') {
+        throw "Expected the installed terminal to own keyboard focus (focus: $($owner.ProcessName))"
+    }
+    # The hosted Arm64 desktop may keep focus in another process even after activation.
+    # Address only this app's local console and verify the same output and exit.
     Write-Host "Inactive desktop (focus: $($owner.ProcessName)). Targeting the test console."
     $helper = "$out\ShellInput.exe"
     if (!(Test-Path $helper)) {
@@ -92,7 +95,16 @@ function Send-ShellCommand($Process, $Shell, $Command) {
         throw 'Test shell exited before input'
     }
     $sender = Start-Process $helper -PassThru -ArgumentList @($Shell.ProcessId, ('"' + $Command + '"'))
-    if (!$sender.WaitForExit(5000) -or $sender.ExitCode) { throw "Console input failed: $($sender.ExitCode)" }
+    try {
+        if (!$sender.WaitForExit(5000)) {
+            if (!$sender.HasExited) { $sender.Kill() }
+            if (!$sender.WaitForExit(5000)) { throw 'Console input helper did not stop' }
+            throw 'Console input timed out'
+        }
+        if ($sender.ExitCode) { throw "Console input failed: $($sender.ExitCode)" }
+    } finally {
+        $sender.Dispose()
+    }
 }
 
 function Test-Window([bool]$Busy) {
