@@ -51,6 +51,16 @@ pub fn terminal_palette(id: String, tone: String) -> TerminalPalette {
     }
 }
 
+/// The engine seed uses signed, opaque ARGB entries.
+#[uniffi::export]
+pub fn terminal_color_table(id: String, tone: String) -> Vec<i32> {
+    colors::palette(&id, &tone)
+        .table()
+        .into_iter()
+        .map(|[r, g, b]| i32::from_be_bytes([255, r, g, b]))
+        .collect()
+}
+
 #[uniffi::export]
 pub fn resolve_contrast(setting: Contrast, system_high: bool) -> bool {
     colors::resolve(setting, system_high)
