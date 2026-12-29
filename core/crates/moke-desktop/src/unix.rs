@@ -3,6 +3,8 @@
 
 //! Run discovery and launch preparation off the UI thread.
 mod discover;
+mod directory;
+pub mod preferences;
 pub mod storage;
 pub use discover::discover;
 

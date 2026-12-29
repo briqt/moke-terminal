@@ -4,6 +4,7 @@
 use super::*;
 use moke_desktop::{
     local_shell::{Catalog, Shell, ShellId, Start, Target},
+    preferences::{Patch, default_id, identity, kind, read},
     windows::{
         self, Launch,
         storage::{DirectoryAccess, Loaded, Settings, Storage},
@@ -199,28 +200,6 @@ struct Service {
     chinese: bool,
     warnings: Vec<&'static str>,
 }
-fn kind(id: &ShellId) -> &'static str {
-    match id {
-        ShellId::PowerShell => "powerShell",
-        ShellId::WindowsPowerShell => "windowsPowerShell",
-        ShellId::Preview | ShellId::OtherPowerShell(_) => "preview",
-        ShellId::Cmd => "cmd",
-        ShellId::GitBash => "gitBash",
-        ShellId::Wsl { .. } => "wsl",
-        ShellId::Nu => "nu",
-        ShellId::Msys2 => "msys2",
-        ShellId::Cygwin => "cygwin",
-        _ => "manual",
-    }
-}
-fn identity(id: &ShellId) -> String {
-    match id {
-        ShellId::Wsl { name, .. } => format!("wsl:{name}"),
-        ShellId::Manual(key) => format!("manual:{key}"),
-        ShellId::OtherPowerShell(key) => format!("preview:{key}"),
-        _ => kind(id).into(),
-    }
-}
 fn name(id: &ShellId, zh: bool) -> &str {
     match id {
         ShellId::PowerShell => "PowerShell",
@@ -256,67 +235,6 @@ fn item(shell: &Shell, zh: bool) -> Value {
            "icon":shell.icon,"clean":shell.supports_clean_start()})
 }
 
-fn valid(key: &str, v: &Value) -> bool {
-    match key {
-        "font" => matches!(v.as_u64(), Some(0 | 12..=72)),
-        "terminalOpacity" => matches!(v.as_u64(), Some(10..=100)),
-        "terminalTransparent" => v.is_boolean(),
-        "sidebarWidth" => matches!(v.as_u64(), Some(200..=360)),
-        "collapsed" | "transparent" | "newTabAtHome" | "confirmClose" | "copyOnSelect"
-        | "rightClickPaste" | "tmuxScroll" => v.is_boolean(),
-        "window" => {
-            v.is_null()
-                || (["x", "y", "width", "height"]
-                    .iter()
-                    .all(|k| v[*k].as_i64().is_some_and(|n| i32::try_from(n).is_ok()))
-                    && v["maximized"].is_boolean()
-                    && v["width"].as_i64() > Some(0)
-                    && v["height"].as_i64() > Some(0))
-        }
-        "theme" => matches!(v.as_str(), Some("system" | "dark" | "light")),
-        "defaultShell" => v.is_null() || v.is_string(),
-        _ => false,
-    }
-}
-fn read(s: &Settings) -> Value {
-    let default = if let Target::Local(id) = &s.shells.default {
-        Some(identity(id))
-    } else {
-        None
-    };
-    let mut data = json!({"theme":"system","transparent":true,"font":21,"rightClickPaste":false,"copyOnSelect":false,"tmuxScroll":true,"defaultShell":default,"newTabAtHome":s.terminal.new_tab_at_home,"confirmClose":s.terminal.confirm_close,"sidebarWidth":248,"collapsed":false,"window":null});
-    data["drawingSurface"] = cfg!(debug_assertions).into();
-    data["terminalTransparent"] = false.into();
-    data["terminalOpacity"] = 30.into();
-    for key in [
-        "terminalTransparent",
-        "terminalOpacity",
-        "theme",
-        "transparent",
-        "font",
-        "rightClickPaste",
-        "copyOnSelect",
-        "tmuxScroll",
-        "sidebarWidth",
-        "collapsed",
-        "window",
-    ] {
-        let fields = if matches!(key, "copyOnSelect" | "rightClickPaste" | "tmuxScroll") {
-            &s.terminal.extra
-        } else {
-            &s.appearance
-        };
-        if let Some(value) = fields.get(key)
-            && valid(key, value)
-        {
-            data[key] = value.clone();
-        }
-    }
-    if data["font"] == 0 {
-        data["font"] = 21.into();
-    }
-    data
-}
 impl Service {
     fn install(&mut self, loaded: Loaded) {
         if loaded.unsupported_root() {
@@ -359,45 +277,17 @@ impl Service {
         Ok(())
     }
     fn change(&mut self, patch: &Value) -> Result<()> {
-        let patch = patch.as_object().ok_or("invalid")?;
-        if !patch.iter().all(|(k, v)| valid(k, v)) {
-            return Err("invalid");
-        }
-        let target = if let Some(key) = patch.get("defaultShell").and_then(Value::as_str) {
+        let patch = Patch::new(patch, |key| {
             if self.catalog.is_none() {
                 self.refresh()?;
             }
-            let found = self
-                .catalog
-                .as_ref()
-                .unwrap()
-                .shells
-                .iter()
-                .find(|s| identity(&s.id) == key && s.program.is_some())
-                .ok_or("missing")?;
-            Target::Local(found.id.clone())
-        } else {
-            Target::Auto
-        };
+            default_id(self.catalog.as_ref(), key)
+        })?;
         let result = self
             .storage
             .as_ref()
             .ok_or("write")?
-            .update(|settings| {
-                for (k, v) in patch {
-                    match k.as_str() {
-                        "newTabAtHome" => settings.terminal.new_tab_at_home = v == true,
-                        "confirmClose" => settings.terminal.confirm_close = v == true,
-                        "defaultShell" => settings.shells.default = target.clone(),
-                        "copyOnSelect" | "rightClickPaste" | "tmuxScroll" => {
-                            settings.terminal.extra.insert(k.clone(), v.clone());
-                        }
-                        _ => {
-                            settings.appearance.insert(k.clone(), v.clone());
-                        }
-                    }
-                }
-            })
+            .apply_patch(patch)
             .map_err(|_| "write")?;
         self.install(result);
         Ok(())

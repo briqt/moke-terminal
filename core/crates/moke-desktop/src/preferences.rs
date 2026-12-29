@@ -1,0 +1,174 @@
+// Copyright (C) 2026 briqt
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The desktop settings contract. Validate the whole change before taking
+//! the write lock. Apply only the requested keys to the latest document.
+pub(crate) mod document;
+use crate::local_shell::{Catalog, Preferences, ShellId, Target};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Settings {
+    pub shells: Preferences,
+    pub appearance: Map<String, Value>,
+    pub terminal: Terminal,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Terminal {
+    pub new_tab_at_home: bool,
+    pub confirm_close: bool,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+impl Default for Terminal {
+    fn default() -> Self {
+        Self {
+            new_tab_at_home: false,
+            confirm_close: true,
+            extra: Default::default(),
+        }
+    }
+}
+
+pub fn kind(id: &ShellId) -> &'static str {
+    match id {
+        ShellId::PowerShell => "powerShell",
+        ShellId::WindowsPowerShell => "windowsPowerShell",
+        ShellId::Preview | ShellId::OtherPowerShell(_) => "preview",
+        ShellId::Cmd => "cmd",
+        ShellId::GitBash => "gitBash",
+        ShellId::Wsl { .. } => "wsl",
+        ShellId::Nu => "nu",
+        ShellId::Msys2 => "msys2",
+        ShellId::Cygwin => "cygwin",
+        ShellId::Unix(_) => "unix",
+        _ => "manual",
+    }
+}
+pub fn identity(id: &ShellId) -> String {
+    match id {
+        ShellId::Wsl { name, .. } => format!("wsl:{name}"),
+        ShellId::Unix(path) => format!("unix:{path}"),
+        ShellId::Manual(key) => format!("manual:{key}"),
+        ShellId::OtherPowerShell(key) => format!("preview:{key}"),
+        _ => kind(id).into(),
+    }
+}
+fn valid(key: &str, v: &Value) -> bool {
+    match key {
+        "font" => matches!(v.as_u64(), Some(0 | 12..=72)),
+        "terminalOpacity" => matches!(v.as_u64(), Some(10..=100)),
+        "terminalTransparent" => v.is_boolean(),
+        "sidebarWidth" => matches!(v.as_u64(), Some(200..=360)),
+        "collapsed" | "transparent" | "newTabAtHome" | "confirmClose" | "copyOnSelect"
+        | "rightClickPaste" | "tmuxScroll" => v.is_boolean(),
+        #[cfg(windows)]
+        "window" => crate::windows::window_bounds(v),
+        "theme" => matches!(v.as_str(), Some("system" | "dark" | "light")),
+        "defaultShell" => v.is_null() || v.is_string(),
+        _ => false,
+    }
+}
+pub fn read(s: &Settings) -> Value {
+    let default = if let Target::Local(id) = &s.shells.default {
+        Some(identity(id))
+    } else {
+        None
+    };
+    let mut data = json!({"theme":"system","transparent":true,"font":21,"rightClickPaste":false,"copyOnSelect":false,"tmuxScroll":true,"defaultShell":default,"newTabAtHome":s.terminal.new_tab_at_home,"confirmClose":s.terminal.confirm_close,"sidebarWidth":248,"collapsed":false});
+    #[cfg(windows)]
+    {
+        data["window"] = Value::Null;
+        data["drawingSurface"] = cfg!(debug_assertions).into();
+    }
+    data["terminalTransparent"] = false.into();
+    data["terminalOpacity"] = 30.into();
+    for key in [
+        "terminalTransparent",
+        "terminalOpacity",
+        "theme",
+        "transparent",
+        "font",
+        "rightClickPaste",
+        "copyOnSelect",
+        "tmuxScroll",
+        "sidebarWidth",
+        "collapsed",
+        #[cfg(windows)]
+        "window",
+    ] {
+        let fields = if matches!(key, "copyOnSelect" | "rightClickPaste" | "tmuxScroll") {
+            &s.terminal.extra
+        } else {
+            &s.appearance
+        };
+        if let Some(value) = fields.get(key)
+            && valid(key, value)
+        {
+            data[key] = value.clone();
+        }
+    }
+    if data["font"] == 0 {
+        data["font"] = 21.into();
+    }
+    data
+}
+
+pub fn default_id(catalog: Option<&Catalog>, key: &str) -> Result<ShellId, &'static str> {
+    catalog
+        .and_then(|catalog| {
+            catalog
+                .shells
+                .iter()
+                .find(|s| identity(&s.id) == key && s.program.is_some())
+        })
+        .map(|s| s.id.clone())
+        .ok_or("missing")
+}
+
+pub struct Patch<'a> {
+    values: &'a Map<String, Value>,
+    target: Target,
+}
+
+impl<'a> Patch<'a> {
+    pub fn new(
+        patch: &'a Value,
+        lookup: impl FnOnce(&str) -> Result<ShellId, &'static str>,
+    ) -> Result<Self, &'static str> {
+        let values = patch
+            .as_object()
+            .filter(|object| object.iter().all(|(k, v)| valid(k, v)))
+            .ok_or("invalid")?;
+        let target = match values.get("defaultShell").and_then(Value::as_str) {
+            Some(key) => Target::Local(lookup(key)?),
+            None => Target::Auto,
+        };
+        Ok(Self { values, target })
+    }
+    pub(crate) fn apply(self, settings: &mut Settings, opaque: &mut document::Opaque) {
+        opaque.edited(self.values);
+        for (k, v) in self.values {
+            match k.as_str() {
+                "newTabAtHome" => settings.terminal.new_tab_at_home = v == true,
+                "confirmClose" => settings.terminal.confirm_close = v == true,
+                "defaultShell" => settings.shells.default = self.target.clone(),
+                "copyOnSelect" | "rightClickPaste" | "tmuxScroll" => {
+                    settings.terminal.extra.insert(k.clone(), v.clone());
+                }
+                _ => {
+                    settings.appearance.insert(k.clone(), v.clone());
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

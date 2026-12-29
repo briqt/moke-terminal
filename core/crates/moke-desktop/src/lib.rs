@@ -11,6 +11,8 @@ pub use moke_domain::local_shell;
 
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 mod device;
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+pub mod preferences;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub mod unix;
 

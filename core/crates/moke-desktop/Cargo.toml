@@ -20,11 +20,11 @@ libc.workspace = true
 aes-gcm.workspace = true
 
 [target.'cfg(any(windows, target_os = "linux", target_os = "macos"))'.dependencies]
+serde = { version = "=1.0.229", features = ["derive"] }
 moke-pty = { path = "../moke-pty" }
 moke-vt = { path = "../moke-vt" }
 
 [target.'cfg(windows)'.dependencies]
-serde = { version = "=1.0.229", features = ["derive"] }
 windows-sys = { version = "=0.61.2", features = [
     "Win32_Foundation",
     "Win32_Security_Authentication_Identity",

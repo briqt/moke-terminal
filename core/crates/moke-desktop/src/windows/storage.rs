@@ -6,48 +6,19 @@
 #[path = "../blocks.rs"]
 mod blocks;
 pub mod crashes;
-mod document;
 mod dpapi;
 mod private;
 
-use crate::local_shell::Preferences;
+use crate::preferences::document;
+pub use crate::preferences::{Settings, Terminal};
 use moke_kernel::store::StoreCall;
-use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::Value;
 use std::{
     fs::{self, File},
     io::{self, Read, Write},
     path::PathBuf,
     sync::Mutex,
 };
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub struct Settings {
-    pub shells: Preferences,
-    pub appearance: Map<String, Value>,
-    pub terminal: Terminal,
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub struct Terminal {
-    pub new_tab_at_home: bool,
-    pub confirm_close: bool,
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-impl Default for Terminal {
-    fn default() -> Self {
-        Self {
-            new_tab_at_home: false,
-            confirm_close: true,
-            extra: Default::default(),
-        }
-    }
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DirectoryAccess {
@@ -134,22 +105,30 @@ impl Storage {
     }
 
     pub fn update(&self, edit: impl FnOnce(&mut Settings)) -> io::Result<Loaded> {
-        self.edit(edit).map(|(loaded, ())| loaded)
+        self.edit(|s, _| edit(s)).map(|(loaded, ())| loaded)
+    }
+
+    pub fn apply_patch(&self, patch: crate::preferences::Patch<'_>) -> io::Result<Loaded> {
+        self.edit(|s, opaque| patch.apply(s, opaque))
+            .map(|(loaded, ())| loaded)
     }
 
     /// Probe without holding the store lock, then merge into a fresh snapshot.
     pub fn refresh_shells(&self) -> io::Result<(Loaded, crate::local_shell::Catalog)> {
         let first = self.load()?;
         let probe = super::probe(&first.settings.shells)?;
-        let (mut loaded, catalog) = self.edit(|s| probe.merge(&mut s.shells))?;
+        let (mut loaded, catalog) = self.edit(|s, _| probe.merge(&mut s.shells))?;
         loaded.recovered = loaded.recovered.or(first.recovered);
         Ok((loaded, catalog))
     }
 
-    fn edit<T>(&self, edit: impl FnOnce(&mut Settings) -> T) -> io::Result<(Loaded, T)> {
+    fn edit<T>(
+        &self,
+        edit: impl FnOnce(&mut Settings, &mut document::Opaque) -> T,
+    ) -> io::Result<(Loaded, T)> {
         let _lock = self.lock()?;
         let mut loaded = self.read_settings(true)?;
-        let result = edit(&mut loaded.settings);
+        let result = edit(&mut loaded.settings, &mut loaded.opaque);
         let bytes = loaded.opaque.encode(&loaded.settings)?;
         self.write(SETTINGS, &bytes, || true)?;
         Ok((loaded, result))

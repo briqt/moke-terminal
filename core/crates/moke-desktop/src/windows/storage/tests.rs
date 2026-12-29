@@ -321,7 +321,7 @@ fn merging_a_finished_probe_uses_the_latest_preferences() {
             });
         })
         .unwrap();
-    let (saved, catalog) = store.edit(|s| observation.merge(&mut s.shells)).unwrap();
+    let (saved, catalog) = store.edit(|s, _| observation.merge(&mut s.shells)).unwrap();
     assert_eq!(saved.settings.shells.default, Target::Local(ShellId::Cmd));
     assert_eq!(
         catalog.available(&ShellId::Cmd).unwrap().name.as_deref(),
