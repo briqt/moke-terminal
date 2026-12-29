@@ -77,7 +77,33 @@ Write-Host '::endgroup::'
 
 Write-Host '::group::Build the native host and collect notices'
 $env:RUSTUP_TOOLCHAIN = python -I -c "import tomllib; print(tomllib.load(open('core/rust-toolchain.toml', 'rb'))['toolchain']['channel'])"
+Get-VerifiedFile "https://static.rust-lang.org/dist/channel-rust-$env:RUSTUP_TOOLCHAIN.toml" `
+    "$out\rust.toml" '5b7037aed7436905b9c8ebc5af92554df9e045408a294a8f08f216ff7687d273'
 rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal --component rust-docs --no-self-update
+# rustup authenticates its downloads against its manifest. Compare the
+# component digests it used with those in the pinned release manifest.
+$sysroot = Split-Path (Split-Path (rustup which rustc))
+@'
+import sys, tomllib
+from pathlib import Path
+release, installed = [tomllib.loads(Path(p).read_text(encoding="utf-8")) for p in sys.argv[1:3]]
+for name in ("cargo", "rustc", "rust-std", "rust-docs"):
+    want, got = [m["pkg"][name]["target"][sys.argv[3]] for m in (release, installed)]
+    if any(want[key] != got[key] for key in ("hash", "xz_hash")):
+        sys.exit(f"Unexpected Rust component: {name}")
+'@ | python -I - "$out\rust.toml" "$sysroot\lib\rustlib\multirust-channel-manifest.toml" $target
+# Use the Windows image's C++ desktop workload and SDK.
+$vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+$vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 `
+    Microsoft.VisualStudio.Component.Windows11SDK.26100 -format json | ConvertFrom-Json
+if (!$vs -or $vs.installationVersion -notlike '17.14.*') { throw 'Expected the 17.14 C++ tools and SDK 26100' }
+$tools = "$($vs.installationPath)\VC\Tools\MSVC"
+$toolset = (Get-Content "$($vs.installationPath)\VC\Auxiliary\Build\Microsoft.VCToolsVersion.default.txt" -Raw).Trim()
+foreach ($name in 'cl.exe','link.exe') {
+    $file = "$tools\$toolset\bin\Hostx64\x64\$name"
+    if ((Get-AuthenticodeSignature $file).Status -ne 'Valid') { throw "Invalid signature on $file" }
+    Write-Host "$name $((Get-Item $file).VersionInfo.FileVersion) $((Get-FileHash $file).Hash)"
+}
 # Load the host's Hybrid CRT flags from windows/native/.cargo/config.toml.
 Push-Location windows/native
 try {
@@ -100,14 +126,12 @@ try {
 Write-Host '::endgroup::'
 
 Write-Host '::group::Publish the x64 application'
-if ((dotnet --version) -ne '10.0.405') {
-    Get-VerifiedFile 'https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.405/dotnet-sdk-10.0.405-win-x64.zip' `
-        "$out\sdk.zip" '0f6f74b00a3a610520f722ae54ef00fdd5039df797eae23f42ed705a0d7d156759ca4aedbf888f5039d60d75e9a547e330e03e3f73a567a06c519fb09237c282' SHA512
-    $env:DOTNET_ROOT = (New-Item -ItemType Directory "$out\dotnet").FullName
-    tar.exe -xf "$out\sdk.zip" -C $env:DOTNET_ROOT
-    $env:PATH = "$env:DOTNET_ROOT;$env:PATH"
-    if ((dotnet --version) -ne '10.0.405') { throw 'Unexpected .NET SDK' }
-}
+Get-VerifiedFile 'https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.405/dotnet-sdk-10.0.405-win-x64.zip' `
+    "$out\sdk.zip" '0f6f74b00a3a610520f722ae54ef00fdd5039df797eae23f42ed705a0d7d156759ca4aedbf888f5039d60d75e9a547e330e03e3f73a567a06c519fb09237c282' SHA512
+$env:DOTNET_ROOT = (New-Item -ItemType Directory "$out\dotnet").FullName
+tar.exe -xf "$out\sdk.zip" -C $env:DOTNET_ROOT
+$env:PATH = "$env:DOTNET_ROOT;$env:PATH"
+if ((dotnet --version) -ne '10.0.405') { throw 'Unexpected .NET SDK' }
 dotnet publish windows/app/MokeTerminal.csproj -c Release -r win-x64 -p:Platform=x64 `
     -p:RestoreLockedMode=true -p:NativeDebugSymbols=false -o $payload
 python -I scripts/windows/stage-conpty.py $payload --check
@@ -147,16 +171,6 @@ if ($Test) {
 Write-Host '::endgroup::'
 
 Write-Host '::group::Check runtime imports and compile the unsigned installer'
-$vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-$dumpbin = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 `
-    -find 'VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe' | Select-Object -First 1
-if (!$dumpbin) { throw 'Missing x64 dumpbin' }
-foreach ($file in Get-ChildItem $payload -Recurse -File -Include *.dll,*.exe) {
-    $imports = & $dumpbin /nologo /dependents $file.FullName
-    if ($file.Name -eq 'vcruntime140.dll' -or $imports -match '^\s*vcruntime140\.dll\s*$') {
-        throw "Unexpected runtime dependency in $file"
-    }
-}
 Copy-Item windows/installer/moke-terminal.iss $out
 Get-VerifiedFile 'https://raw.githubusercontent.com/jrsoftware/issrc/6ef32198ef1f7b7b375cd4b6b90896c2a58eb4c2/Files/Languages/ChineseSimplified.isl' `
     "$out\ChineseSimplified.isl" 'e0b0b350e2245f3c5e65586dfe43d574f6e7f06f2261149aba284954b3fc9a8d'
@@ -169,8 +183,12 @@ if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.GetNameInfo('
 $setup = Start-Process "$out\inno.exe" -PassThru -ArgumentList `
     "/PORTABLE=1 /CURRENTUSER /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR=`"$out\inno`""
 if (!$setup.WaitForExit(90000) -or $setup.ExitCode) { throw 'Compiler extraction failed' }
+if ((Get-FileHash "$out\inno\ISCC.exe").Hash -ne 'f02fa0e5f237b47d7ed1edae9b991866ec94fe02af61eb6a73e94f92fe8e0604') {
+    throw 'Unexpected installer compiler'
+}
 & "$out\inno\ISCC.exe" /Qp "/DAppVersion=$version" "/DPayloadDir=$payload" "/O$out" "$out\moke-terminal.iss"
 $installer = Get-Item "$out\moke-terminal-v$version-windows-x64-setup.exe"
 if ($installer.VersionInfo.ProductVersion.TrimEnd() -cne $version) { throw 'Wrong installer version' }
+python -I scripts/windows/check-imports.py $payload $installer.FullName
 Get-FileHash $installer.FullName
 Write-Host '::endgroup::'
