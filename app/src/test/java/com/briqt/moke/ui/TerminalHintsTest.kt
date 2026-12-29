@@ -155,10 +155,12 @@ class TerminalHintsTest {
             if (hold) main.idleFor(Duration.ofMillis(ViewConfiguration.getLongPressTimeout() + 50L))
             if (drag) send(MotionEvent.ACTION_MOVE, 100f)
             send(MotionEvent.ACTION_UP, if (drag) 100f else 0f)
-            main.idleFor(Duration.ofMillis(ViewConfiguration.getDoubleTapTimeout() + 50L))
         }
+        // A tap counts once the finger is up, also one that comes right after another.
         gesture()
         assertEquals(1, taps)
+        gesture()
+        assertEquals(2, taps)
         gesture(hold = true)
         assertEquals(1, holds)
         assertTrue(transport.sent.isEmpty())
