@@ -2,7 +2,7 @@
 
 [English](THIRD_PARTY_NOTICES.md) · **简体中文**
 
-Moke Terminal 包含以下组件，各自保留版权与许可。本页只列主要组件。Android 版全部组件的许可文本随 APK 提供，可在「设置 → 关于 → 开源与许可」中查看。[Windows 应用](#windows-应用)另附自己的许可文本。
+Moke Terminal 包含以下组件，各自保留版权与许可。本页只列主要组件。Android 版全部组件的许可文本随 APK 提供，可在「设置 → 关于 → 开源与许可」中查看。[Windows](#windows-应用)、[macOS](#macos-应用) 与 [Linux](#linux-应用) 应用各自附带许可文本。
 
 | 部分 | APK 中的许可文本 | 版本 |
 |---|---|---|
@@ -97,6 +97,20 @@ Windows 应用使用上文的终端引擎与 Rust 内核，不含内置网络、
 | [WebView2 SDK](https://www.nuget.org/packages/Microsoft.Web.WebView2)，Windows App SDK 的依赖 | BSD-3-Clause |
 | [Microsoft.Windows.Console.ConPTY](https://github.com/microsoft/terminal) 中的控制台宿主 | MIT |
 
+### macOS 应用
+
+macOS 应用使用上文的终端引擎与 Rust 内核，不含内置网络、终端视图和文件查看器，其余只用系统自带的框架。许可文本在应用的 `Contents/Resources/licenses/` 中，可在「设置 → 关于」中查看：`rust.txt` 对应 Rust 代码，`terminal.txt` 对应终端引擎，`fonts.txt` 对应字体。版本锁定在 `core/Cargo.lock`。
+
+### Linux 应用
+
+Linux 应用使用上文的终端引擎与 Rust 内核，不含内置网络、终端视图和文件查看器。GTK 4 与 libadwaita 由发行版提供，不在安装包中。全部许可文本合为一份 `copyright`，随安装包放在 `/usr/share/doc/moke-terminal/`（deb）或 `/usr/share/licenses/moke-terminal/`（rpm），可在「关于 Moke Terminal」中查看。版本锁定在 `linux/Cargo.lock`。
+
+| 组件 | 许可 |
+|---|---|
+| [gtk4-rs](https://github.com/gtk-rs/gtk4-rs)、[gtk-rs-core](https://github.com/gtk-rs/gtk-rs-core) 与 [libadwaita-rs](https://gitlab.gnome.org/World/Rust/libadwaita-rs)，GTK 与 libadwaita 的 Rust 绑定 | MIT |
+| [oo7](https://github.com/linux-credentials/oo7)，访问系统密钥环 | MIT |
+| [zbus](https://github.com/z-galaxy/zbus)，D-Bus 通信 | MIT |
+
 ## 字体
 
 ### 随 APK 分发
@@ -107,7 +121,7 @@ Windows 应用使用上文的终端引擎与 Rust 内核，不含内置网络、
 | [Noto Sans Symbols 2](https://github.com/notofonts/symbols) | SIL OFL 1.1；未修改 |
 | [Symbols Nerd Font Mono](https://github.com/ryanoasis/nerd-fonts) | MIT；官方 v3.4.0 Regular，未修改。所含图标集另有各自许可，列于 `app.txt` |
 
-Windows 应用包含后两种字体，未修改。
+macOS 应用包含上表中的全部字体。Windows 与 Linux 应用包含后两种，未修改。
 
 ### 按需下载
 
@@ -127,7 +141,7 @@ Windows 应用包含后两种字体，未修改。
 
 ## 构建工具
 
-以下工具只用于构建，不进入 APK 或 Windows 应用：Zig 编译器（MIT）、aro（MIT 与 Unicode-3.0）、Minisign 2.0.1（ISC）、Rust crate cc 1.13.0（MIT / Apache-2.0），以及仓库内的 [Gradle Wrapper](https://github.com/gradle/gradle)（Apache-2.0）。libghostty-vt 的依赖归档还包含 wuffs，构建时会移除，不链接。Windows 安装程序用 [Inno Setup](https://jrsoftware.org/isinfo.php) 制作，适用 Inno Setup License。获取、校验与复建步骤见 [CONTRIBUTING](CONTRIBUTING.zh-CN.md)。
+以下工具只用于构建，不进入应用：Zig 编译器（MIT）、aro（MIT 与 Unicode-3.0）、Minisign 2.0.1（ISC）、Rust crate cc 1.13.0（MIT / Apache-2.0），以及仓库内的 [Gradle Wrapper](https://github.com/gradle/gradle)（Apache-2.0）。libghostty-vt 的依赖归档还包含 wuffs，构建时会移除，不链接。Windows 安装程序用 [Inno Setup](https://jrsoftware.org/isinfo.php) 制作，适用 Inno Setup License。获取、校验与复建步骤见 [CONTRIBUTING](CONTRIBUTING.zh-CN.md)。
 
 ## 分发义务
 

@@ -55,6 +55,12 @@ REQUIRED = {
 # Published without a copyright line in any file.
 UNSIGNED = set("""anyhow cargo-platform cargo_metadata fastrand itoa once_cell pin-project-lite rsa russh-sftp russh-util
 semver serde serde_bytes serde_core simdutf8 thiserror uniffi uniffi_core uniffi_pipeline zmij""".split())
+UNSIGNED.update({
+    "endi 1.1.1", "ordered-stream 0.2.1", "proc-macro2 1.0.107", "quote 1.0.47", "syn 3.0.10", "winnow 1.0.5",
+    "cairo-sys-rs 0.22.9", "gdk-pixbuf-sys 0.22.9", "gdk4-sys 0.11.5", "gio-sys 0.22.11",
+    "glib-sys 0.22.11", "gobject-sys 0.22.9", "graphene-sys 0.22.9", "gsk4-sys 0.11.5",
+    "gtk4-sys 0.11.5", "libadwaita 0.9.2", "libadwaita-sys 0.9.2", "pango-sys 0.22.11",
+})
 
 
 def license_files(directory):
@@ -97,7 +103,7 @@ def collect(component, folders, fallback=()):
             sys.exit(f"{component}: no copyright line of {holder} in {file}. Review scripts/notices.py")
         if path not in files:
             quoted.append(comment_around(lines(path), at))
-    if not quoted and name not in UNSIGNED and not any(HOLDER.search(text) for text in texts):
+    if not quoted and name not in UNSIGNED and component not in UNSIGNED and not any(HOLDER.search(text) for text in texts):
         sys.exit(f"No copyright line: {component}. Look for one in its sources and list it in scripts/notices.py")
     return [(component, text) for text in [*dict.fromkeys(quoted), *texts]]
 

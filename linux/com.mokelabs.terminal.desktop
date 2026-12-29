@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Moke Terminal
+GenericName=Terminal
+GenericName[zh_CN]=终端
+Comment=Open a local shell or connect to a remote host
+Comment[zh_CN]=打开本机 Shell 或连接远端主机
+Exec=moke-terminal
+Icon=com.mokelabs.terminal
+Terminal=false
+Categories=System;TerminalEmulator;
+StartupNotify=true

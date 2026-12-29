@@ -3,23 +3,35 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 set -euo pipefail
 cd "$(dirname "$0")/.."
+source macos/check-package.sh
 root=$PWD
 config=${1:-release}
+[[ $# -le 2 && $(uname -sm) == "Darwin arm64" ]] || mac_fail "Expected an arm64 Mac and [debug|release] [TAG]"
+identifier=com.mokelabs.terminal
 case $config in
-  debug) flags=() ;;
+  debug) flags=(--profile dev); identifier+=.debug ;;
   release) flags=(--release) ;;
-  *) echo "Usage: $0 [debug|release]" >&2; exit 2 ;;
+  *) mac_fail "Usage: $0 [debug|release] [TAG]" ;;
 esac
-export MACOSX_DEPLOYMENT_TARGET=13.0
-if [[ -z ${MOKE_VT_NATIVE:-} && ! -s app/libs/rust-core/native/host/libghostty-vt.a ]]; then
+mac_version "${@:2}"
+export MACOSX_DEPLOYMENT_TARGET=15.0
+if [[ -n ${MOKE_VT_NATIVE:-} ]]; then
+  MOKE_VT_NATIVE=$(cd "$MOKE_VT_NATIVE" && pwd -P)
+elif [[ ! -s app/libs/rust-core/native/host/libghostty-vt.a ]]; then
   export MOKE_VT_NATIVE="$root/build/vt-host"
-  python3 scripts/vt/native.py build-host "$MOKE_VT_NATIVE"
+  # It is made of these files alone, so it serves until one of them changes.
+  made=$(shasum -a 256 scripts/vt/*.* | shasum -a 256 | cut -d ' ' -f 1)
+  if [[ ! -f $MOKE_VT_NATIVE/made || $(<"$MOKE_VT_NATIVE/made") != "$made" ]]; then
+    rm -rf "$MOKE_VT_NATIVE"
+    python3 scripts/vt/native.py build-host "$MOKE_VT_NATIVE"
+    printf '%s\n' "$made" > "$MOKE_VT_NATIVE/made"
+  fi
 fi
 (
   cd core
   cargo rustc --locked -p moke-desktop --lib --crate-type staticlib "${flags[@]}"
 )
-lib="${CARGO_TARGET_DIR:-$root/core/target}/$config"
+lib=$(cd core && cd "${CARGO_TARGET_DIR:-target}/$config" && pwd -P)
 test -s "$lib/libmoke_desktop.a"
 # Force a new link when only the external static library changed.
 stamp=$(shasum -a 256 "$lib/libmoke_desktop.a" | cut -d ' ' -f 1)
@@ -27,15 +39,37 @@ swift build --package-path macos -c "$config" -Xlinker "-L$lib" -Xswiftc "-DMOKE
 bin=$(swift build --package-path macos -c "$config" --show-bin-path)
 stage=$(mktemp -d "$root/macos/.build/package.XXXXXXXX")
 bundle="$stage/Moke Terminal.app"
-mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
+plist="$bundle/Contents/Info.plist"
+resources="$bundle/Contents/Resources"
+licenses="$resources/licenses"
+mkdir -p "$bundle/Contents/MacOS" "$licenses"
 install -m 755 "$bin/Moke" "$bundle/Contents/MacOS/Moke"
-install -m 644 macos/Info.plist "$bundle/Contents/Info.plist"
-if [[ $config == debug ]]; then
-  plutil -replace CFBundleIdentifier -string com.mokelabs.terminal.debug "$bundle/Contents/Info.plist"
-fi
-cp -R macos/Resources/*.lproj "$bundle/Contents/Resources/"
-for font in jetbrains_mono noto_sans_symbols2 symbols_nerd_font; do
-  install -m 644 "app/src/main/res/font/$font.ttf" "$bundle/Contents/Resources/"
-done
-plutil -lint "$bundle/Contents/Info.plist"
+install -m 644 macos/Info.plist "$plist"
+plutil -replace CFBundleIdentifier -string "$identifier" "$plist"
+# Keep the numeric system version separate from the full prerelease label.
+plutil -insert CFBundleShortVersionString -string "${version%%-*}" "$plist"
+plutil -insert CFBundleVersion -string "$build" "$plist"
+plutil -insert MokeReleaseVersion -string "$version" "$plist"
+cp -R macos/Resources/*.lproj "$resources/"
+install -m 644 macos/Resources/Moke.icns "$resources/"
+bash scripts/verify-bundled-fonts.sh check
+install -m 644 app/src/main/res/font/*.ttf "$resources/"
+install -m 644 LICENSE "$licenses/"
+shasum -a 256 -c scripts/app-notices.sha256
+sed -n '/^== JetBrains Mono, Noto Sans Symbols 2 ==$/,$p' app/src/main/assets/notices/app.txt |
+  sed 's/(see AndroidX)/(see Apache License below)/' > "$licenses/fonts.txt"
+test -s "$licenses/fonts.txt"
+printf '\n' >> "$licenses/fonts.txt"
+cat LICENSE-APACHE-2.0.txt >> "$licenses/fonts.txt"
+install -m 644 "${MOKE_VT_NATIVE:-app/libs/rust-core/native}/NOTICES.txt" "$licenses/terminal.txt"
+(
+  cd core
+  target=aarch64-apple-darwin
+  cargo metadata --locked --format-version 1 --filter-platform "$target" > "$stage/metadata.json"
+  cargo tree --locked -p moke-desktop --target "$target" -e normal,no-proc-macro --prefix none --format '{p}' > "$stage/tree.txt"
+  python3 -B -X utf8 ../scripts/rust-notices.py "$stage/metadata.json" "$stage/tree.txt" \
+    "$(rustc --print target-libdir --target "$target")" "$licenses/rust.txt"
+)
+codesign --force --sign - --timestamp=none "$bundle"
+mac_check_app "$bundle" "$identifier"
 printf '%s\n' "$bundle"

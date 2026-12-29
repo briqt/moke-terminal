@@ -2,7 +2,7 @@
 
 **English** · [简体中文](THIRD_PARTY_NOTICES.zh-CN.md)
 
-Moke Terminal includes the components below. Each keeps its own copyright and license. This page names the main ones. The Android APK carries the license texts of all its components, which you can read under **Settings → About → Open source & licenses**. The [Windows app](#windows-app) carries its own.
+Moke Terminal includes the components below. Each keeps its own copyright and license. This page names the main ones. The Android APK carries the license texts of all its components, which you can read under **Settings → About → Open source & licenses**. The [Windows](#windows-app), [macOS](#macos-app) and [Linux](#linux-app) apps each carry their own.
 
 | Part | License texts in the APK | Versions |
 |---|---|---|
@@ -97,6 +97,20 @@ The Windows app uses the terminal engine and the Rust core described above, with
 | [WebView2 SDK](https://www.nuget.org/packages/Microsoft.Web.WebView2), a dependency of the Windows App SDK | BSD-3-Clause |
 | Console host from [Microsoft.Windows.Console.ConPTY](https://github.com/microsoft/terminal) | MIT |
 
+### macOS app
+
+The macOS app uses the terminal engine and the Rust core described above, without the built-in network, the terminal view or the file viewer. Everything else comes with the system. The license texts are in `Contents/Resources/licenses/` in the app, and **Settings → About** shows them: `rust.txt` for the Rust code, `terminal.txt` for the terminal engine and `fonts.txt` for the fonts. Versions are locked in `core/Cargo.lock`.
+
+### Linux app
+
+The Linux app uses the terminal engine and the Rust core described above, without the built-in network, the terminal view or the file viewer. GTK 4 and libadwaita come from the distribution and are not in the packages. One file named `copyright` holds all license texts. The packages install it in `/usr/share/doc/moke-terminal/` (deb) or `/usr/share/licenses/moke-terminal/` (rpm), and **About Moke Terminal** shows it. Versions are locked in `linux/Cargo.lock`.
+
+| Component | License |
+|---|---|
+| [gtk4-rs](https://github.com/gtk-rs/gtk4-rs), [gtk-rs-core](https://github.com/gtk-rs/gtk-rs-core) and [libadwaita-rs](https://gitlab.gnome.org/World/Rust/libadwaita-rs), Rust bindings for GTK and libadwaita | MIT |
+| [oo7](https://github.com/linux-credentials/oo7), access to the system keyring | MIT |
+| [zbus](https://github.com/z-galaxy/zbus), D-Bus communication | MIT |
+
 ## Fonts
 
 ### In the APK
@@ -107,7 +121,7 @@ The Windows app uses the terminal engine and the Rust core described above, with
 | [Noto Sans Symbols 2](https://github.com/notofonts/symbols) | SIL OFL 1.1; unmodified |
 | [Symbols Nerd Font Mono](https://github.com/ryanoasis/nerd-fonts) | MIT; the official v3.4.0 Regular, unmodified. The icon sets in it have their own licenses, listed in `app.txt` |
 
-The Windows app includes the last two, without changes.
+The macOS app includes all of these fonts. The Windows and Linux apps include the last two, without changes.
 
 ### Downloaded on request
 
@@ -127,7 +141,7 @@ Fonts that users import stay on their device. Users are responsible for the lice
 
 ## Build tools
 
-These tools are used to build Moke Terminal and are not part of the APK or the Windows app: the Zig compiler (MIT), aro (MIT and Unicode-3.0), Minisign 2.0.1 (ISC), the Rust crate cc 1.13.0 (MIT / Apache-2.0), and the [Gradle Wrapper](https://github.com/gradle/gradle) in this repository (Apache-2.0). The libghostty-vt dependency archive also contains wuffs, which the build removes and does not link. The Windows installer is made with [Inno Setup](https://jrsoftware.org/isinfo.php), under the Inno Setup License. [CONTRIBUTING](CONTRIBUTING.md) describes how the inputs are fetched, verified and rebuilt.
+These tools are used to build Moke Terminal and are not part of the apps: the Zig compiler (MIT), aro (MIT and Unicode-3.0), Minisign 2.0.1 (ISC), the Rust crate cc 1.13.0 (MIT / Apache-2.0), and the [Gradle Wrapper](https://github.com/gradle/gradle) in this repository (Apache-2.0). The libghostty-vt dependency archive also contains wuffs, which the build removes and does not link. The Windows installer is made with [Inno Setup](https://jrsoftware.org/isinfo.php), under the Inno Setup License. [CONTRIBUTING](CONTRIBUTING.md) describes how the inputs are fetched, verified and rebuilt.
 
 ## Distribution
 

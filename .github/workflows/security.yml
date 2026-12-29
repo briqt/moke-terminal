@@ -14,6 +14,8 @@ on:
       - 'core/crates/moke-desktop/Cargo.toml'
       - 'windows/native/Cargo.toml'
       - 'windows/native/Cargo.lock'
+      - 'linux/Cargo.toml'
+      - 'linux/Cargo.lock'
       - 'core/crates/moke-vt/**'
       - 'scripts/vt/**'
       - 'scripts/vt-advisories.json'
@@ -55,6 +57,8 @@ jobs:
         run: cargo audit --file core/Cargo.lock
       - name: Audit windows/native/Cargo.lock
         run: cargo audit --file windows/native/Cargo.lock
+      - name: Audit linux/Cargo.lock
+        run: cargo audit --file linux/Cargo.lock
       - name: Check licenses of all locked Windows dependencies
         working-directory: core
         run: |
