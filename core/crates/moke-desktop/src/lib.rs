@@ -1,0 +1,24 @@
+// Copyright (C) 2026 briqt
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Desktop-only orchestration built on top of `moke-kernel`.
+
+mod config;
+pub mod control;
+pub mod find;
+pub mod remote;
+pub use moke_domain::local_shell;
+
+#[cfg(windows)]
+pub mod windows;
+#[cfg(windows)]
+pub use windows::shell::{self, ShellOptions};
+
+fn new_id() -> Result<String, getrandom::Error> {
+    let mut bytes = [0; 16];
+    getrandom::getrandom(&mut bytes)?;
+    // Preserve the compact version 4 UUID format used in saved records.
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    Ok(format!("{:032x}", u128::from_be_bytes(bytes)))
+}

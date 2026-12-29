@@ -10,29 +10,41 @@ import subprocess
 import sys
 from pathlib import Path
 
-FOUNDATION = {"moke-glyph", "moke-vt", "moke-text", "moke-mosh", "moke-ssh", "moke-telnet", "moke-sync"}
+FOUNDATION = {"moke-glyph", "moke-vt", "moke-text", "moke-mosh", "moke-pty", "moke-ssh", "moke-telnet", "moke-sync"}
 DOMAIN = {"moke-domain", "moke-kernel"}
+DESKTOP = {"moke-desktop"}
 EXPORT = {"moke-ffi"}
 TOOLS = {"moke-bindgen"}
 UNIFFI_OWNERS = {"moke-ffi", "moke-bindgen"}
 
 # member -> workspace members it must not depend on (normal and build dependencies)
 FORBIDDEN = {
-    "moke-domain": {"moke-kernel", "moke-ffi", "moke-bindgen"},
-    "moke-kernel": {"moke-ffi", "moke-bindgen"},
+    "moke-domain": {"moke-kernel", "moke-desktop", "moke-ffi", "moke-bindgen"},
+    "moke-kernel": {"moke-desktop", "moke-ffi", "moke-bindgen"},
+    "moke-desktop": {"moke-ffi", "moke-bindgen"},
+    "moke-ffi": {"moke-desktop", "moke-bindgen"},
 }
 
 
 def check(metadata):
     members = {p["name"]: p for p in metadata["packages"] if p["id"] in set(metadata["workspace_members"])}
     errors = []
-    classified = FOUNDATION | DOMAIN | EXPORT | TOOLS
+    classified = FOUNDATION | DOMAIN | DESKTOP | EXPORT | TOOLS
     for name in sorted(members):
         if name not in classified:
             errors.append(f"{name}: workspace member is not classified; add it to a layer in scripts/verify-core-layering.py")
     for name in sorted(members):
-        for dep in members[name]["dependencies"]:
+        dependencies = members[name]["dependencies"]
+        if name in DESKTOP and not any(
+            dep["name"] == "moke-kernel" and dep.get("kind") is None
+            and not dep.get("target") and not dep.get("optional")
+            for dep in dependencies
+        ):
+            errors.append(f"{name}: the shared desktop layer must depend on moke-kernel on every target")
+        for dep in dependencies:
             dname, dev = dep["name"], dep.get("kind") == "dev"
+            if name in DESKTOP and dname in {"windows-sys", "moke-pty"} and dep.get("target") != "cfg(windows)":
+                errors.append(f"{name} -> {dname}: the Windows backend must be gated by cfg(windows)")
             if dname.startswith("uniffi") and name not in UNIFFI_OWNERS:
                 errors.append(f"{name} -> {dname}: uniffi packages are only allowed in moke-ffi and moke-bindgen")
             if dev or dname not in members:
