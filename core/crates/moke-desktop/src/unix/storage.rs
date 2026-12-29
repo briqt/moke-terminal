@@ -1,0 +1,299 @@
+// Copyright (C) 2026 briqt
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Only the platform can provide an unlocked key. No fallback key is
+//! generated or stored next to the ciphertext.
+#[path = "../blocks.rs"]
+mod blocks;
+
+use crate::control::Store;
+use aes_gcm::{
+    Aes256Gcm, Nonce,
+    aead::{Aead, KeyInit, Payload},
+};
+use std::{
+    ffi::{CStr, CString},
+    fs::{File, OpenOptions},
+    io::{self, Read, Write},
+    os::unix::{
+        fs::{MetadataExt, OpenOptionsExt},
+        io::{AsRawFd, FromRawFd},
+    },
+    path::Path,
+    sync::Mutex,
+};
+use zeroize::Zeroizing;
+
+pub struct Storage {
+    directory: File,
+    profile: File,
+    key: Zeroizing<[u8; 32]>,
+    round: Mutex<blocks::Round>,
+}
+
+fn at(dir: &File, name: &CStr, flags: i32) -> io::Result<File> {
+    // SAFETY: name is terminated and relative to the live directory.
+    let fd = unsafe {
+        libc::openat(
+            dir.as_raw_fd(),
+            name.as_ptr(),
+            flags | libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK,
+            0o600 as libc::c_int,
+        )
+    };
+    if fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: openat returned a new owned descriptor.
+    Ok(unsafe { File::from_raw_fd(fd) })
+}
+
+fn check(file: &File, directory: bool) -> io::Result<()> {
+    let meta = file.metadata()?;
+    // SAFETY: geteuid takes no arguments.
+    if meta.uid() != unsafe { libc::geteuid() }
+        || meta.mode() & 0o077 != 0
+        || if directory {
+            !meta.is_dir()
+        } else {
+            !meta.is_file() || meta.nlink() != 1
+        }
+    {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    #[cfg(target_os = "macos")]
+    reject_acl(file)?;
+    Ok(())
+}
+
+// Extended grants can bypass traditional mode bits.
+#[cfg(target_os = "macos")]
+fn reject_acl(file: &File) -> io::Result<()> {
+    use std::ffi::c_void;
+    unsafe extern "C" {
+        fn acl_get_fd_np(fd: i32, kind: i32) -> *mut c_void;
+        fn acl_free(acl: *mut c_void) -> i32;
+    }
+    // SAFETY: free only a returned ACL. On an open descriptor with no
+    // FILESEC_ACL property, the extended ACL query fails with ENOENT.
+    unsafe {
+        let acl = acl_get_fd_np(file.as_raw_fd(), 0x100); // ACL_TYPE_EXTENDED
+        if !acl.is_null() {
+            acl_free(acl);
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        let error = io::Error::last_os_error();
+        if error.raw_os_error() != Some(libc::ENOENT) {
+            return Err(error);
+        }
+    }
+    Ok(())
+}
+
+const MAX: u64 = 64 << 20;
+
+impl Storage {
+    /// Use an existing, trusted home directory. Create only its private
+    /// storage directory. Never follow a replacement or repair permissions.
+    pub fn open_profile(home: &Path, key: Zeroizing<[u8; 32]>) -> io::Result<Self> {
+        if !home.is_absolute() {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        let profile = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+            .open(home)?;
+        let meta = profile.metadata()?;
+        // SAFETY: geteuid takes no arguments. mkdirat uses a fixed leaf.
+        unsafe {
+            if meta.uid() != libc::geteuid() || meta.mode() & 0o022 != 0 {
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
+            if libc::mkdirat(profile.as_raw_fd(), c".moke".as_ptr(), 0o700) < 0 {
+                let error = io::Error::last_os_error();
+                if error.kind() != io::ErrorKind::AlreadyExists {
+                    return Err(error);
+                }
+            }
+        }
+        let directory = at(&profile, c".moke", libc::O_RDONLY | libc::O_DIRECTORY)?;
+        check(&directory, true)?;
+        Ok(Self {
+            profile,
+            directory,
+            key,
+            round: Mutex::default(),
+        })
+    }
+
+    pub fn into_store(self) -> Store {
+        Box::new(move |call, claim| self.dispatch(call, claim))
+    }
+
+    fn validate(&self) -> io::Result<()> {
+        let current =
+            at(&self.profile, c".moke", libc::O_RDONLY | libc::O_DIRECTORY)?.metadata()?;
+        let held = self.directory.metadata()?;
+        if (held.dev(), held.ino()) != (current.dev(), current.ino()) {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        check(&self.directory, true)
+    }
+
+    fn transform(&self, name: &str, data: &[u8], seal: bool) -> io::Result<Vec<u8>> {
+        let cipher = Aes256Gcm::new_from_slice(self.key.as_ref())
+            .map_err(|_| io::ErrorKind::InvalidInput)?;
+        let aad = name.as_bytes();
+        if seal {
+            let mut nonce = [0u8; 12];
+            getrandom::getrandom(&mut nonce).map_err(|_| io::ErrorKind::Other)?;
+            let body = cipher
+                .encrypt(Nonce::from_slice(&nonce), Payload { msg: data, aad })
+                .map_err(|_| io::ErrorKind::Other)?;
+            Ok([nonce.as_slice(), &body].concat())
+        } else {
+            let (nonce, body) = data
+                .split_at_checked(12)
+                .ok_or(io::ErrorKind::InvalidData)?;
+            cipher
+                .decrypt(Nonce::from_slice(nonce), Payload { msg: body, aad })
+                .map_err(|_| io::ErrorKind::InvalidData.into())
+        }
+    }
+
+    fn lock(&self) -> io::Result<File> {
+        self.validate()?;
+        let lock = at(&self.directory, c"store.lock", libc::O_RDWR | libc::O_CREAT)?;
+        check(&lock, false)?;
+        lock.try_lock()?;
+        Ok(lock)
+    }
+
+    fn read(&self, name: &str) -> io::Result<Option<Vec<u8>>> {
+        self.validate()?;
+        let name = CString::new(name)?;
+        let file = match at(&self.directory, &name, libc::O_RDONLY) {
+            Ok(file) => file,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        check(&file, false)?;
+        let mut data = vec![];
+
+        file.take(MAX + 1).read_to_end(&mut data)?;
+        if data.len() as u64 > MAX {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        self.validate()?;
+        Ok(Some(data))
+    }
+
+    fn write(
+        &self,
+        name: &str,
+        bytes: &[u8],
+        authorize: impl FnOnce() -> bool,
+    ) -> io::Result<bool> {
+        if bytes.len() as u64 > MAX {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        let leaf = CString::new(name)?;
+        let tmp = CString::new(crate::new_id().map_err(|_| io::ErrorKind::Other)?)?;
+        let mut file = at(
+            &self.directory,
+            &tmp,
+            libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL,
+        )?;
+        let dir = self.directory.as_raw_fd();
+        let result = (|| {
+            check(&file, false)?;
+            file.write_all(bytes)?;
+            file.sync_all()?;
+            moke_kernel::files::local::close(file.into())?;
+            self.validate()?;
+            if !authorize() {
+                return Ok(false);
+            }
+            // SAFETY: both names are fixed leaves of the same held directory.
+            if unsafe { libc::renameat(dir, tmp.as_ptr(), dir, leaf.as_ptr()) } < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            self.directory.sync_all()?;
+            Ok(true)
+        })();
+        if !matches!(result, Ok(true)) {
+            // SAFETY: the exclusive create succeeded. Remove only our staging leaf.
+            unsafe {
+                libc::unlinkat(dir, tmp.as_ptr(), 0);
+            }
+        }
+        result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use moke_kernel::store::{Block, StoreCall, StoreReply::*};
+    use std::{
+        fs,
+        os::unix::fs::{DirBuilderExt, PermissionsExt, symlink},
+        path::PathBuf,
+    };
+
+    struct Profile(PathBuf);
+    impl Drop for Profile {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn encrypted_replacement_rejects_stale_keys_permissions_and_links() {
+        let home = std::env::temp_dir().join(crate::new_id().unwrap());
+        fs::DirBuilder::new().mode(0o700).create(&home).unwrap();
+        let _profile = Profile(home.clone());
+        let open = |key| {
+            Storage::open_profile(&home, Zeroizing::new([key; 32]))
+                .unwrap()
+                .into_store()
+        };
+        let mut store = open(1);
+        let write = |commit, waiter| StoreCall::Write {
+            name: Block::Trust,
+            round: 1,
+            commit,
+            expected: 0,
+            bytes: Some(b"private-test-data".to_vec().into()),
+            waiter,
+        };
+        let read = || StoreCall::Read {
+            name: Block::Trust,
+            round: 1,
+        };
+        assert!(matches!(store(write(1, Some(42)), &|_| false), Refused));
+        assert!(matches!(store(read(), &|_| false), Missing { .. }));
+        assert!(matches!(
+            store(write(2, Some(42)), &|id| id == 42),
+            Durable { .. }
+        ));
+        let path = home.join(".moke/trust.bin");
+        let saved = fs::read(&path).unwrap();
+        assert!(!saved.windows(17).any(|v| v == b"private-test-data"));
+        assert!(matches!(open(2)(read(), &|_| false), Unreadable));
+        assert!(matches!(open(2)(write(3, None), &|_| false), Unreadable));
+        assert!(
+            matches!(open(1)(read(),&|_|false),Present{bytes,..} if bytes.as_ref()==b"private-test-data")
+        );
+        assert!(matches!(store(write(3, None), &|_| false), Conflict));
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(matches!(store(read(), &|_| false), Io));
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        fs::rename(&path, home.join("outside")).unwrap();
+        symlink(home.join("outside"), &path).unwrap();
+        assert!(matches!(store(read(), &|_| false), Io));
+        assert_eq!(fs::read(home.join("outside")).unwrap(), saved);
+        fs::set_permissions(home.join(".moke"), fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(Storage::open_profile(&home, Zeroizing::new([1; 32])).is_err());
+    }
+}

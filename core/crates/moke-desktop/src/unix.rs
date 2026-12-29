@@ -3,6 +3,7 @@
 
 //! Run discovery and launch preparation off the UI thread.
 mod discover;
+pub mod storage;
 pub use discover::discover;
 
 use crate::local_shell::{self, Shell, ShellId, Start};

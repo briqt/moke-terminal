@@ -3,6 +3,7 @@
 
 //! One adapter per kernel. Dispatch HostRequest::Storage on a blocking worker.
 //! Desktop preferences have no representation in the kernel's backup blocks.
+#[path = "../blocks.rs"]
 mod blocks;
 pub mod crashes;
 mod document;
@@ -10,6 +11,7 @@ mod dpapi;
 mod private;
 
 use crate::local_shell::Preferences;
+use moke_kernel::store::StoreCall;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::{
@@ -84,6 +86,21 @@ pub struct Storage {
 
 const SETTINGS: &str = "settings.json";
 impl Storage {
+    fn transform(&self, name: &str, bytes: &[u8], seal: bool) -> io::Result<Vec<u8>> {
+        dpapi::transform(name, bytes, seal)
+    }
+
+    /// Serialize answers, including late writes, with resolve and seal.
+    /// A fingerprint waiter is claimed only after the version check and
+    /// immediately before replacement. Other calls never invoke claim.
+    pub fn answer(&self, call: StoreCall, claim: impl FnOnce(u64) -> bool) -> BlockAnswer {
+        let reply = self.dispatch(call, claim);
+        BlockAnswer {
+            reply,
+            access: self.directory_access(),
+        }
+    }
+
     pub fn open() -> io::Result<Self> {
         Self::at(super::profile()?.join(".moke"))
     }

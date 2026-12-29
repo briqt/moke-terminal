@@ -1,7 +1,7 @@
 // Copyright (C) 2026 briqt
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use super::{BlockAnswer, Storage, dpapi};
+use super::Storage;
 use moke_kernel::store::{Block, StoreCall, StoreReply};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -36,18 +36,7 @@ fn version(bytes: &[u8]) -> u64 {
 }
 
 impl Storage {
-    /// Serialize answers, including late writes, with resolve and seal.
-    /// A fingerprint waiter is claimed only after the version check and
-    /// immediately before replacement. Other calls never invoke claim.
-    pub fn answer(&self, call: StoreCall, claim: impl FnOnce(u64) -> bool) -> BlockAnswer {
-        let reply = self.dispatch(call, claim);
-        BlockAnswer {
-            reply,
-            access: self.directory_access(),
-        }
-    }
-
-    fn dispatch(&self, call: StoreCall, claim: impl FnOnce(u64) -> bool) -> StoreReply {
+    pub(super) fn dispatch(&self, call: StoreCall, claim: impl FnOnce(u64) -> bool) -> StoreReply {
         use StoreReply::*;
         let Ok(mut state) = self.round.lock() else {
             return Io;
@@ -147,7 +136,7 @@ impl Storage {
         use StoreReply::*;
         match self.read(name) {
             Ok(None) => Missing { version: 0 },
-            Ok(Some(cipher)) => match dpapi::transform(name, &cipher, false) {
+            Ok(Some(cipher)) => match self.transform(name, &cipher, false) {
                 Ok(bytes) => Present {
                     version: version(&cipher),
                     bytes: bytes.into(),
@@ -183,7 +172,7 @@ impl Storage {
                 return Conflict;
             }
         }
-        let Ok(cipher) = dpapi::transform(name, data, true) else {
+        let Ok(cipher) = self.transform(name, data, true) else {
             return SealFailed;
         };
         match self.write(name, &cipher, claim) {
