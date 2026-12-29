@@ -330,6 +330,48 @@ const TEXTS: &[Entry] = &[
         "远端会话已变更，请重新选择。",
         "Remote sessions changed. Select again.",
     ),
+    Entry(
+        &["selectAuth"],
+        "请选择认证方式。",
+        "Select an authentication method.",
+    ),
+    Entry(&["selectJump"], "请选择跳板机。", "Select a jump host."),
+    Entry(&["keyInUse"], "此密钥正在使用。", "This key is in use."),
+    Entry(
+        &["keyring.denied"],
+        "未获准访问密钥环。",
+        "Keyring access was denied.",
+    ),
+    Entry(
+        &["keyring.locked"],
+        "请解锁密钥环后重试。",
+        "Unlock the keyring and try again.",
+    ),
+    Entry(
+        &["keyring.missing"],
+        "本机资料的密钥缺失或无效。",
+        "The key for saved data is missing or invalid.",
+    ),
+    Entry(
+        &["keyring.unavailable"],
+        "密钥环不可用。",
+        "The keyring is unavailable.",
+    ),
+    Entry(
+        &["manage.notInstalled"],
+        "未安装 tmux。",
+        "tmux isn't installed.",
+    ),
+    Entry(
+        &["manage.read"],
+        "无法读取远端会话。",
+        "Couldn't read remote sessions.",
+    ),
+    Entry(
+        &["trustNotSaved"],
+        "主机指纹未保存，仅本次连接信任此密钥。",
+        "Host fingerprint not saved. This key is trusted for this connection only.",
+    ),
 ];
 
 #[test]
