@@ -65,7 +65,7 @@ public sealed partial class MainWindow
         {
             var target = (choice.Source == "config" ? configuration : savedHosts)?.Find(h => OpenChoice.For(h) == choice);
             if (target is { CanConnect: true }) AddChoice(target.Label, () => Open(target: target), choice);
-            else if (choice == defaultId && DefaultHost() is { } missing)
+            else if (choice == defaultId && !DefaultDeleted && DefaultHost() is { } missing)
                 AddChoice(missing.Label, () => Open(target: missing), choice);
         }
         AddChoice(Strings.Hosts, ShowHosts);

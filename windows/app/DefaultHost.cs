@@ -11,6 +11,9 @@ public sealed partial class MainWindow
     private OpenChoice defaultId = OpenChoice.Shell(""), savedDefault = OpenChoice.Shell("");
     private readonly List<OpenChoice?> defaultChoices = [];
 
+    // Unknown until the first list arrives. The worker then reports a missing host.
+    private bool DefaultDeleted => defaultId.Source == "saved" && savedHosts?.Exists(h => h.Id == defaultId.Key) == false;
+
     private RemoteHost? DefaultHost()
     {
         if (defaultId.Source == "shell") return null;
@@ -83,13 +86,15 @@ public sealed partial class MainWindow
         }
         shellChoice.SelectedIndex = selected;
         loading = wasLoading;
-        string name = DefaultHost()?.Label ?? shells.Find(s => s.Id == catalog.Str("default")).Name ?? auto;
+        string name = (DefaultDeleted ? null : DefaultHost()?.Label) ?? shells.Find(s => s.Id == catalog.Str("default")).Name ?? auto;
         Describe(Add, Strings.New(name));
     }
 }
 
 internal static partial class Strings
 {
+    internal static string DefaultDeleted(string opened) => Zh ? $"默认主机已删除，已打开 {opened}。" :
+        $"The default host was deleted. Opened {opened}.";
     internal static string LocalShells => Zh ? "本机 Shell" : "Local shells";
     internal static string MissingAlias(string alias) => Zh ? $"SSH 配置中找不到「{alias}」。" :
         $"Couldn’t find “{alias}” in the SSH configuration.";
