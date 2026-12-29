@@ -28,6 +28,8 @@ fn exact_code<T: Code + Copy>(value: &str) -> Result<T> {
     }
 }
 
+// An import origin records where a saved host came from. Its old route and
+// key path never participate in a connection using the saved record.
 pub(super) fn supported(h: &RestoreHost) -> bool {
     matches!(
         h.auth_type,
@@ -35,7 +37,6 @@ pub(super) fn supported(h: &RestoreHost) -> bool {
     ) && h.network_id.is_empty()
         && h.private_key_pem.is_empty()
         && h.passphrase.is_empty()
-        && h.ssh_config.is_none()
         && moke_domain::parse_forward_ports(&h.forward_ports)
             .invalid
             .is_empty()
@@ -497,5 +498,34 @@ fn phone_records_project_without_ssh_secrets_or_a_transport_downgrade() {
             assert!(row.record.password.is_empty() && row.record.username.is_empty());
             assert_eq!(fields["port"], 23);
         }
+    }
+}
+
+#[test]
+fn restored_hosts_use_saved_routes_without_following_import_paths() {
+    for (protocol, mosh, mode) in [("TELNET", false, "none"), ("SSH", true, "password")] {
+        let mut row = Row::decode(
+            json!({
+                "id":"entry","hostProtocol":protocol,"host":"current.invalid","username":"user",
+                "useMosh":mosh,"sshConfig":{
+                    "names":["alias"],"host":"old.invalid","port":22,"username":"before",
+                    "via":[],"keyPath":"old-key-path","importedAt":1
+                }
+            }),
+            storage_id,
+            invalid_id,
+        )
+        .unwrap();
+        assert!(row.record.ssh_config.is_some());
+        let fields = card(&row, &[]);
+        assert_eq!(fields["auth"], mode);
+        assert!(!fields.to_string().contains("old-key-path"));
+        let entry = selected(std::slice::from_ref(&row), &fields).unwrap();
+        assert_eq!(
+            route_host(&entry.record).endpoint.address,
+            "current.invalid"
+        );
+        row.record.network_id = "unavailable".into();
+        assert_eq!(auth(&row), "unsupported");
     }
 }

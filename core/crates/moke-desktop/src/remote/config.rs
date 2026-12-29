@@ -146,8 +146,11 @@ async fn scan(
             }
         })?;
         // A record this client cannot use cannot stand in for a configuration card.
+        // Imported names can match an old destination. Keep live configuration
+        // entries available independently of those saved copies.
         saved.retain(|h| {
             supported(&h.record)
+                && h.record.ssh_config.is_none()
                 && h.record.host_protocol == RestoreHostProtocol::Ssh
                 && !h.record.use_mosh
         });

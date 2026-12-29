@@ -1,7 +1,7 @@
 // Copyright (C) 2026 briqt
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Saved SSH destinations. A card, edit and reconnect all refer to the
+//! Saved terminal destinations. A card, edit and reconnect all refer to the
 //! record the user saw, never a fresh lookup by display name.
 use moke_domain::{
     EffectiveTarget, SshConfigContext, SshConfigDirectory, SshConfigFile, form_host, form_username,
