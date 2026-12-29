@@ -159,6 +159,27 @@ impl Terminal {
         self.cursor();
         self.queue_draw();
     }
+    pub fn top_occupied(&self, top: i32, bottom: i32) -> bool {
+        let slot = self.imp().image.borrow();
+        let Some(image) = slot.as_ref() else {
+            return false;
+        };
+        let frame = &image.frame;
+        let h = self.grid().height;
+        let offset = crate::paint::PAD - i32::from(image.crop) / self.scale_factor();
+        let overlaps = |row: i32| {
+            let y = offset + row * h;
+            y < bottom && y + h > top
+        };
+        if frame.visible && overlaps(frame.cursor.row - frame.first) {
+            return true;
+        }
+        frame
+            .rows
+            .iter()
+            .rposition(|row| row.cells.iter().any(|c| !c.text.trim().is_empty()))
+            .is_some_and(|n| overlaps(n as i32))
+    }
     fn cursor(&self) {
         if let Some(im) = self.context()
             && let Some(image) = self.imp().image.borrow().as_ref()

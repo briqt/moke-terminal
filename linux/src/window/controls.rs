@@ -12,7 +12,7 @@ pub(super) struct Controls {
     pub user: adw::EntryRow,
     pub name: adw::EntryRow,
     pub save: gtk::Button,
-    pub reconnect: adw::Banner,
+    pub hint: hint::Hint,
     pub editing: RefCell<Option<Value>>,
     pub cards: RefCell<Vec<Value>>,
     pub configured: RefCell<Vec<Value>>,
@@ -143,12 +143,7 @@ impl Controls {
             filter,
             config_status,
             save: gtk::Button::with_label(tr("Save", "保存")),
-            reconnect: adw::Banner::builder()
-                .title(tr("Session ended.", "会话已结束。"))
-                .button_label(tr("Reconnect", "重新连接"))
-                .revealed(true)
-                .visible(false)
-                .build(),
+            hint: hint::Hint::new(),
             notice,
             invalid,
             section,
@@ -309,7 +304,7 @@ impl Window {
             self,
             move |_| ui.submit_host(false)
         ));
-        c.reconnect.connect_button_clicked(glib::clone!(
+        c.hint.action.connect_clicked(glib::clone!(
             #[weak(rename_to=ui)]
             self,
             move |_| ui.verify_change()
@@ -355,8 +350,7 @@ impl Window {
             .sync_create()
             .build();
         content.append(&overlay);
-        c.reconnect.set_valign(gtk::Align::End);
-        overlay.add_overlay(&c.reconnect);
+        overlay.add_overlay(&c.hint.bar);
         let main = adw::ToolbarView::new();
         main.add_top_bar(&bar);
         self.toast.set_child(Some(&content));
@@ -426,7 +420,7 @@ impl Window {
         self.controls.question.set(None);
         self.controls.ask.set_visible(false);
         self.screen.set_visible(false);
-        self.controls.reconnect.set_visible(false);
+        self.controls.hint.hide();
         self.controls.remote.panel.set_visible(false);
         self.controls.remote.button.set_visible(false);
         let c = &self.controls;

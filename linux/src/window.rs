@@ -4,6 +4,7 @@
 mod colors;
 mod controls;
 mod find;
+mod hint;
 mod keys;
 mod pointer;
 mod remote;
@@ -514,21 +515,8 @@ impl Window {
         self.title
             .set_subtitle(pane.group.as_deref().unwrap_or_default());
         let ready = pane.session["stage"] == "ready";
-        let changed = pane.session["oldFingerprint"].is_string();
-        self.controls.reconnect.set_title(if changed {
-            tr("Host key changed.", "主机密钥已变更。")
-        } else {
-            pane.failure
-                .unwrap_or_else(|| tr("Session ended.", "会话已结束。"))
-        });
-        self.controls.reconnect.set_button_label(Some(if changed {
-            tr("Verify fingerprint", "核实指纹")
-        } else {
-            tr("Reconnect", "重新连接")
-        }));
-        self.controls.reconnect.set_visible(
-            pane.session["stage"] == "disconnected" && !self.controls.form.is_visible(),
-        );
+        let failure = pane.failure;
+        let remote = pane.group.is_some();
         let prompt = pane.prompt.clone();
         let state = pane.session.clone();
         drop(panes);
@@ -539,6 +527,12 @@ impl Window {
         self.screen
             .accept((ready && !picker && prompt.is_none() && !self.closing.get()).then_some(f));
         self.show_prompt(prompt.as_ref());
+        if prompt.is_some() || picker {
+            self.controls.hint.hide();
+        } else {
+            self.controls.hint.update(&state, failure, remote);
+            self.place_hint();
+        }
     }
 
     fn drain(self: &Rc<Self>) -> ControlFlow {
@@ -575,6 +569,7 @@ impl Window {
             && (image.view, image.binding, image.attempt) == (f.view, f.binding, f.attempt)
         {
             self.screen.set_image(image);
+            self.place_hint();
         }
         ControlFlow::Continue
     }
@@ -829,7 +824,7 @@ impl Window {
                 p.opening = id;
                 p.failure = None;
             }
-            self.controls.reconnect.set_visible(false);
+            self.controls.hint.hide();
         }
     }
     fn should_confirm(&self) -> bool {

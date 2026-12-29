@@ -92,6 +92,7 @@ fn desktop_session() {
     clipboard_sources(&ui);
     selection_and_search(&ui, &dir);
     paste_preview(&ui);
+    hint_geometry(&ui, &dir);
     exit_during_close_check(&ui);
     settings_and_directory(&ui, &dir);
     let old = screen.context().unwrap();
@@ -189,7 +190,7 @@ fn desktop_session() {
     let dimensions = || (screen.width(), screen.height(), ui.size.get());
     let connected = dimensions();
     enter(&ui, "exit");
-    until("disconnected", || c.reconnect.is_visible());
+    until("disconnected", || c.hint.action.is_visible());
     capture(&ui, &dir, "disconnected.png");
     assert_eq!(dimensions(), connected);
     ui.restart();
@@ -728,7 +729,7 @@ fn multiplex_session() {
     capture(&ui, &dir, "remote-return.png");
     enter(&ui, "exit");
     until("remote session ended", || {
-        c.reconnect.is_visible() || r.panel.is_visible() || ui.focus.get().view == local
+        c.hint.action.is_visible() || r.panel.is_visible() || ui.focus.get().view == local
     });
     ui.shutdown();
     until("stopped", || ui.host.drained());
@@ -931,4 +932,53 @@ fn session_rows() {
     until("restore automatic title", || titles()[4] != "Build");
     ui.shutdown();
     until("stopped", || ui.host.drained());
+}
+
+fn hint_geometry(ui: &Rc<Window>, dir: &Path) {
+    let hint = &ui.controls.hint;
+    let screen = &ui.screen;
+    let bounds = || (screen.width(), screen.height(), ui.size.get());
+    let before = bounds();
+    let settings = json!({"stage":"ready","moshWait":"server","moshSeconds":12});
+    let draw = |s: &Value, name: &str, expected| {
+        hint.update(s, None, true);
+        ui.place_hint();
+        until(name, || {
+            let Some(bounds) = hint.bar.compute_bounds(screen) else {
+                return false;
+            };
+            let centered = (2. * bounds.x() + bounds.width() - screen.width() as f32).abs() <= 2.;
+            let below = bounds.y() > screen.height() as f32 / 2.;
+            bounds.width() > 0. && centered && below == (expected == gtk::Align::End)
+        });
+        capture(ui, dir, name);
+        assert!(hint.bar.is_visible());
+        assert_eq!(hint.bar.valign(), expected);
+        assert_eq!(bounds(), before);
+        assert!(screen.context().is_some());
+    };
+    enter(ui, r#"printf '\033[2J\033[H%s %s\n' top line"#);
+    until("first line", || screen.output().contains("top line"));
+    draw(&settings, "hint-below.png", gtk::Align::End);
+    assert!(hint.text.text().contains("12"));
+    enter(
+        ui,
+        r#"printf '\033[2J\033[H%s %s\033[9;1H' last row; read -r"#,
+    );
+    until("last line near top", || {
+        screen.output().contains("last row")
+    });
+    draw(&settings, "hint-last.png", gtk::Align::End);
+    enter(ui, "");
+    enter(ui, r#"printf '\033[2J\033[9;1H%s %s\n' lower text"#);
+    until("lower lines", || screen.output().contains("lower text"));
+    draw(&settings, "hint-above.png", gtk::Align::Start);
+    draw(
+        &json!({"stage":"connecting"}),
+        "connecting.png",
+        gtk::Align::Start,
+    );
+    hint.update(&json!({"stage":"ready"}), None, true);
+    assert!(!hint.bar.is_visible());
+    assert_eq!(bounds(), before);
 }
