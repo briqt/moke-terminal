@@ -6,6 +6,7 @@ mod batch;
 pub(crate) mod config;
 mod discover;
 mod registry;
+pub mod shell;
 mod version;
 pub use discover::{Probe, probe, resolve_program};
 

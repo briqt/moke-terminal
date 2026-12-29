@@ -424,10 +424,7 @@ impl Catalog {
             if args.get("revision").is_some() || args.get("source").is_some_and(|v| v != "saved") {
                 return Err("invalid");
             }
-            (
-                crate::windows::storage::new_id().map_err(|_| "write")?,
-                None,
-            )
+            (crate::new_id().map_err(|_| "write")?, None)
         };
         let entry = draft(args, id)?;
         let edit = StoreEdit::HostPut {

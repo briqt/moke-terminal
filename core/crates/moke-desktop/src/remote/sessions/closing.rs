@@ -40,7 +40,7 @@ impl Link {
         };
         Ok(CloseProof {
             scope: self.scope.clone(),
-            token: crate::windows::storage::new_id().map_err(|_| "busy")?,
+            token: crate::new_id().map_err(|_| "busy")?,
             changed: state.target_changed,
             presence: state.presence.clone(),
             decision: session_close_target(&state, true),

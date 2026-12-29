@@ -232,22 +232,9 @@ impl Storage {
 }
 
 fn temporary() -> io::Result<String> {
-    Ok(format!(".moke-write-{}.tmp", new_id()?))
-}
-
-pub(crate) fn new_id() -> io::Result<String> {
-    let mut id = windows_sys::core::GUID::default();
-    // SAFETY: output is a single writable GUID.
-    let hr = unsafe { windows_sys::Win32::System::Com::CoCreateGuid(&mut id) };
-    if hr < 0 {
-        return Err(io::Error::from_raw_os_error(hr));
-    }
     Ok(format!(
-        "{:08x}{:04x}{:04x}{:016x}",
-        id.data1,
-        id.data2,
-        id.data3,
-        u64::from_be_bytes(id.data4)
+        ".moke-write-{}.tmp",
+        crate::new_id().map_err(|e| io::Error::other(e.to_string()))?
     ))
 }
 

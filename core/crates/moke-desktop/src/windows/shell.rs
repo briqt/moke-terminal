@@ -89,7 +89,7 @@ async fn start(
     // A start whose session is gone meanwhile ends with its last handle.
     let started = tokio::task::spawn_blocking(move || {
         if program.directory.is_none() {
-            program.directory = Some(crate::windows::profile()?);
+            program.directory = Some(super::profile()?);
         }
         moke_pty::spawn_raw(&program, size, &raw)
     });
