@@ -842,6 +842,7 @@ mod tests {
                 None,
             )?;
             let mut host = Host::start(Wake(0)).unwrap();
+            crate::UI_HOST.set(std::ptr::from_mut(&mut host));
             host.view = 2;
             host.window = window.0 as usize;
             // A zero-sized surface only needs an IUnknown to accept focus.
@@ -876,6 +877,7 @@ mod tests {
             host.panel = None;
             host.shutdown();
             host.worker.take().unwrap().join().unwrap();
+            crate::UI_HOST.set(std::ptr::null_mut());
             drop(panel);
             DestroyWindow(window)?;
             CoUninitialize();

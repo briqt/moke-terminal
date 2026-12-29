@@ -55,6 +55,18 @@ const BUSY: i32 = -4;
 const PANIC: i32 = -5;
 const FAILED: i32 = -6;
 static ACTIVE: AtomicBool = AtomicBool::new(false);
+thread_local! {
+    static UI_HOST: std::cell::Cell<*mut Host> = const { std::cell::Cell::new(ptr::null_mut()) };
+}
+
+// Held from admission through the last field of Host, including unwind.
+struct Registration;
+impl Drop for Registration {
+    fn drop(&mut self) {
+        UI_HOST.set(ptr::null_mut());
+        ACTIVE.store(false, Ordering::Release);
+    }
+}
 
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 #[repr(C)]
@@ -172,6 +184,9 @@ struct Shared {
     retired: Mutex<Vec<u64>>,
 }
 impl Shared {
+    fn retired(&self) -> std::sync::MutexGuard<'_, Vec<u64>> {
+        self.retired.lock().unwrap_or_else(|e| e.into_inner())
+    }
     fn drawing(&self) -> Option<(u64, Arc<graphics::material::Drawing>)> {
         self.drawing
             .lock()
@@ -216,6 +231,7 @@ pub struct Host {
     revoked: Arc<AtomicBool>,
     keys: input::Keys,
     ime: Option<ime::Context>,
+    registration: Option<Registration>,
 }
 impl Host {
     fn start(wake: Wake) -> Result<Self, i32> {
@@ -243,6 +259,7 @@ impl Host {
             revoked: Default::default(),
             keys: Default::default(),
             ime: None,
+            registration: None,
         })
     }
     fn bind(&mut self, view: u64) -> bool {
@@ -393,9 +410,12 @@ fn guard(f: impl FnOnce() -> i32) -> i32 {
 
 // Handles are only valid on the creating UI thread and until destroy.
 unsafe fn enter(ptr: *mut Host, f: impl FnOnce(&mut Host) -> i32) -> i32 {
-    guard(|| match unsafe { ptr.as_mut() } {
-        Some(host) => f(host),
-        None => INVALID,
+    guard(|| {
+        if ptr.is_null() || UI_HOST.get() != ptr {
+            return INVALID;
+        }
+        // Only the owning apartment may form a reference, once per call.
+        f(unsafe { &mut *ptr })
     })
 }
 
@@ -415,16 +435,16 @@ pub unsafe extern "C" fn moke_create(abi: u32, wake: *mut c_void, out: *mut *mut
         if ACTIVE.swap(true, Ordering::AcqRel) {
             return BUSY;
         }
-        match Host::start(Wake(wake as usize)) {
-            Ok(host) => {
-                unsafe { *out = Box::into_raw(Box::new(host)) };
-                OK
-            }
-            Err(code) => {
-                ACTIVE.store(false, Ordering::Release);
-                code
-            }
-        }
+        let registration = Registration;
+        let mut host = match Host::start(Wake(wake as usize)) {
+            Ok(host) => host,
+            Err(code) => return code,
+        };
+        host.registration = Some(registration);
+        let host = Box::into_raw(Box::new(host));
+        UI_HOST.set(host);
+        unsafe { *out = host };
+        OK
     })
 }
 #[unsafe(no_mangle)]
@@ -775,7 +795,7 @@ pub unsafe extern "C" fn moke_poll(
             {
                 return INVALID;
             }
-            let retired = std::mem::take(&mut *h.shared.retired.lock().unwrap());
+            let retired = std::mem::take(&mut *h.shared.retired());
             if retired.contains(&h.view) {
                 h.blur();
                 if let Some(panel) = h.panel.take() {
@@ -850,12 +870,13 @@ pub unsafe extern "C" fn moke_shutdown(h: *mut Host) -> i32 {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn moke_destroy(h: *mut Host) -> i32 {
     guard(|| {
-        let Some(host) = (unsafe { h.as_ref() }) else {
+        if h.is_null() || UI_HOST.get() != h {
             return INVALID;
-        };
-        if !host.shared.events.drained() {
+        }
+        if !unsafe { &*h }.shared.events.drained() {
             return BUSY;
         }
+        UI_HOST.set(ptr::null_mut());
         let mut host = unsafe { Box::from_raw(h) };
         host.blur();
         if let Some(panel) = host.panel.take() {
@@ -866,7 +887,6 @@ pub unsafe extern "C" fn moke_destroy(h: *mut Host) -> i32 {
         }
         drop(host);
         timing::finish();
-        ACTIVE.store(false, Ordering::Release);
         OK
     })
 }

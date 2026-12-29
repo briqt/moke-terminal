@@ -515,6 +515,7 @@ mod surface {
         );
         let mut host = Host::start(Wake(0)).unwrap();
         let h = std::ptr::from_mut(&mut host);
+        UI_HOST.set(h);
         let attached = Rc::new(Cell::new(false));
         let reject = Rc::new(Cell::new(false));
         let panel: IPanel = Panel(attached.clone(), reject.clone()).into();
@@ -603,6 +604,7 @@ mod surface {
             wait(&|_| attached.get());
             assert_eq!(moke_shutdown(h), OK);
             wait(&|v| v["event"] == "stopped");
+            UI_HOST.set(ptr::null_mut());
             DestroyWindow(hwnd).unwrap();
         }
         host.worker.take().unwrap().join().unwrap();
@@ -767,4 +769,27 @@ fn a_picker_and_a_rebound_pane_do_not_inherit_a_paste() {
     assert!(!next.permits_paste(&old));
     assert!(!next.permits_paste(&json!({"attempt":9,"question":0})));
     assert!(next.permits_paste(&json!({"attempt":9,"question":0,"paneSample":4})));
+}
+
+#[test]
+fn host_access_requires_the_owning_thread_and_survives_retirement_poison() {
+    let mut host = Host::start(Wake(0)).unwrap();
+    let h = ptr::from_mut(&mut host);
+    UI_HOST.set(h);
+    let flag = host.shared.events.accept(1).unwrap();
+    let addr = h as usize;
+    let result = std::thread::spawn(move || unsafe { moke_cancel(addr as *mut Host, 1) })
+        .join()
+        .unwrap();
+    assert_eq!(result, INVALID);
+    assert!(!flag.load(Ordering::Acquire));
+    assert_eq!(unsafe { moke_cancel(h, 1) }, OK);
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        let _guard = host.shared.retired.lock().unwrap();
+        panic!("interrupted retirement");
+    }));
+    assert_eq!(unsafe { moke_poll(h, ptr::null_mut(), 0, &mut 0) }, EMPTY);
+    host.shutdown();
+    host.worker.take().unwrap().join().unwrap();
+    UI_HOST.set(ptr::null_mut());
 }

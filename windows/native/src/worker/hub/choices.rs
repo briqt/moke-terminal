@@ -316,7 +316,7 @@ impl Hub {
             && self.views[i].phase == "new"
         {
             self.views[i].removed = true;
-            self.shared.retired.lock().unwrap().push(id);
+            self.shared.retired().push(id);
         }
     }
     pub(super) async fn chosen(&mut self, kernel: &Kernel, finished: Finished) {
@@ -400,7 +400,7 @@ impl Hub {
         }
         old.close(kernel).await;
         old.removed = true;
-        self.shared.retired.lock().unwrap().push(view);
+        self.shared.retired().push(view);
         self.shared.events.notify(view, "exit", Value::Null);
     }
     fn may_replace(&self, c: &Pending) -> bool {

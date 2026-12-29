@@ -115,7 +115,7 @@ impl Hub {
             let actual = existing.id;
             self.views[i].opening = None;
             self.views[i].removed = true;
-            self.shared.retired.lock().unwrap().push(start.view);
+            self.shared.retired().push(start.view);
             self.shared
                 .events
                 .complete(start.id, Ok(Some(json!({"view":actual}))));
@@ -142,7 +142,7 @@ impl Hub {
                     v.reason = code;
                 } else {
                     v.removed = true;
-                    self.shared.retired.lock().unwrap().push(v.id);
+                    self.shared.retired().push(v.id);
                     self.shared.events.notify(v.id, "exit", Value::Null);
                 }
                 v.finish_open(Err(code));

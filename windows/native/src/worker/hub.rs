@@ -273,7 +273,7 @@ impl Hub {
                 v.close(kernel).await;
                 if !v.restore_previous() {
                     v.removed = true;
-                    self.shared.retired.lock().unwrap().push(v.id);
+                    self.shared.retired().push(v.id);
                     self.shared.events.notify(v.id, "exit", Value::Null);
                 }
                 self.shared.events.finish(id, Err("cancelled"));
@@ -443,7 +443,7 @@ impl Hub {
                 if view <= self.high && self.index(view).is_none() && !self.provisional(view) {
                     self.active = 0;
                     self.draw.send_replace(None);
-                    self.shared.retired.lock().unwrap().push(view);
+                    self.shared.retired().push(view);
                     return;
                 }
                 let i = self.ensure(view);
@@ -492,7 +492,7 @@ impl Hub {
                         if let Some(i) = self.index(view) {
                             self.views[i].removed = true;
                         }
-                        self.shared.retired.lock().unwrap().push(view);
+                        self.shared.retired().push(view);
                         self.shared.events.notify(view, "exit", Value::Null);
                     }
                     Err("cancelled")
@@ -790,7 +790,7 @@ impl Hub {
                     v.close(kernel).await;
                     if v.login.is_none() {
                         v.removed = true;
-                        self.shared.retired.lock().unwrap().push(v.id);
+                        self.shared.retired().push(v.id);
                         return Ok(Some(json!({"undo":false})));
                     }
                     v.phase = "failed";

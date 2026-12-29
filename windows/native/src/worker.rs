@@ -32,40 +32,44 @@ pub fn run(shared: Arc<Shared>, rx: mpsc::UnboundedReceiver<Message>) {
     let runtime = kernel.handle().clone();
     let renderer = shared.clone();
     let (failed, fault) = tokio::sync::oneshot::channel();
-    let thread = std::thread::Builder::new()
-        .name("screen".into())
-        .spawn(move || {
-            let result = catch_unwind(AssertUnwindSafe(|| {
-                runtime.block_on(graphics::render(renderer, frames))
-            }));
-            if let Err(payload) = result {
-                let _ = failed.send(());
-                std::panic::resume_unwind(payload);
-            }
-        })
-        .expect("renderer");
-    let mut hub = hub::Hub::new(shared, draw);
-    let outcome = catch_unwind(AssertUnwindSafe(|| {
-        kernel.handle().block_on(async {
-            tokio::select! {
-                _ = hub.run(&kernel, rx) => {}
-                _ = fault => {
-                    hub.shared.events.notify(0,"error",json!("render"));
-                    hub.close(&kernel).await;
+    // Drop all frame senders before the scope joins the renderer, including
+    // when constructing or closing the hub panics.
+    std::thread::scope(|scope| {
+        let thread = std::thread::Builder::new()
+            .name("screen".into())
+            .spawn_scoped(scope, move || {
+                let result = catch_unwind(AssertUnwindSafe(|| {
+                    runtime.block_on(graphics::render(renderer, frames))
+                }));
+                if let Err(payload) = result {
+                    let _ = failed.send(());
+                    std::panic::resume_unwind(payload);
                 }
-            }
-        })
-    }));
-    if outcome.is_err() {
-        kernel.handle().block_on(hub.close(&kernel))
-    }
-    drop(hub);
-    if let Err(panic) = thread.join() {
-        std::panic::resume_unwind(panic);
-    }
-    if let Err(panic) = outcome {
-        std::panic::resume_unwind(panic)
-    }
+            })
+            .expect("renderer");
+        let mut hub = hub::Hub::new(shared, draw);
+        let outcome = catch_unwind(AssertUnwindSafe(|| {
+            kernel.handle().block_on(async {
+                tokio::select! {
+                    _ = hub.run(&kernel, rx) => {}
+                    _ = fault => {
+                        hub.shared.events.notify(0,"error",json!("render"));
+                        hub.close(&kernel).await;
+                    }
+                }
+            })
+        }));
+        if outcome.is_err() {
+            kernel.handle().block_on(hub.close(&kernel))
+        }
+        drop(hub);
+        if let Err(panic) = thread.join() {
+            std::panic::resume_unwind(panic);
+        }
+        if let Err(panic) = outcome {
+            std::panic::resume_unwind(panic)
+        }
+    });
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
