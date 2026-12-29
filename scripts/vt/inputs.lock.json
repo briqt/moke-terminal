@@ -18,6 +18,11 @@
       "sha256": "a6e6f0eb5affcd13b730fcd04acc0537c9260ef03eee0b510af2c35255c4273d",
       "binary_sha256": "6f3e974ca588f930b0619063f8d81b99541755c53589b6d81869e126f58e5b0b"
     },
+    "aarch64-windows-msvc": {
+      "url": "https://github.com/jedisct1/minisign/releases/download/2.0.1/minisign-2.0.1-win64.zip",
+      "sha256": "c96dba875b7b8ad9c0e5f1341182ee1854f03f8b0315dfd7faa39a9770297bf9",
+      "binary_sha256": "8d0475baa27cb2dd58cca996b25e9f21f13fb1e0e8647e0f66d83f45999d05e2"
+    },
     "x86_64-windows-msvc": {
       "url": "https://github.com/jedisct1/minisign/releases/download/2.0.1/minisign-2.0.1-win64.zip",
       "sha256": "c96dba875b7b8ad9c0e5f1341182ee1854f03f8b0315dfd7faa39a9770297bf9",
@@ -42,6 +47,11 @@
       "url": "https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz",
       "sha256": "3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a",
       "binary_sha256": "58959f01285c05a74276f09327b551d42ed6006bf325a78dc661a024e314987b"
+    },
+    "aarch64-windows-msvc": {
+      "url": "https://ziglang.org/download/0.17.1/zig-aarch64-windows-0.17.1.zip",
+      "sha256": "4789895bdb1e312a2ea73b2a7c0a0cc8d2ab62ba6976e834a7c54cf443377c15",
+      "binary_sha256": "656322ca411d3003dce9225e20b934c83bb56b4746a567860a8f18e7c0f5adc3"
     },
     "x86_64-windows-msvc": {
       "url": "https://ziglang.org/download/0.17.1/zig-x86_64-windows-0.17.1.zip",
