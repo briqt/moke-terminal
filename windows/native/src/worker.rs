@@ -897,6 +897,7 @@ impl View {
             highlights: self.find.marks.clone(),
             underline: self.hover.spans.clone(),
             size: self.size,
+            text: self.shared.text.load(Ordering::Acquire),
             generation: self.generation,
             #[cfg(debug_assertions)]
             device: self.device,

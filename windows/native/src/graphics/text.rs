@@ -38,6 +38,19 @@ fn symbol_fallback(text: &IDWriteFactory) -> Result<IDWriteFontFallback> {
     }
 }
 
+/// The system's gamma and contrast for text. The user can change them while the app runs.
+pub fn settings() -> Option<[f32; 3]> {
+    unsafe {
+        let text: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED).ok()?;
+        let now: IDWriteRenderingParams1 = text.CreateRenderingParams().ok()?.cast().ok()?;
+        Some([
+            now.GetGamma(),
+            now.GetEnhancedContrast(),
+            now.GetGrayscaleEnhancedContrast(),
+        ])
+    }
+}
+
 /// The room a symbol of one cell may use: its own cell, or a blank one after it as well.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Room {
@@ -234,6 +247,7 @@ mod tests {
             selection: None,
             highlights: Default::default(),
             size,
+            text: 0,
             generation: 1,
             #[cfg(debug_assertions)]
             device: 0,
@@ -363,5 +377,16 @@ mod tests {
                 D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE
             );
         }
+
+        // The system's text settings are read again only after they change.
+        let mut applied = |change| {
+            let mut scene = scene(frame(), size);
+            scene.text = change;
+            device.present(&scene).unwrap();
+            unsafe { device.target.as_ref().unwrap().GetTextRenderingParams() }.unwrap()
+        };
+        let before = applied(0);
+        assert_eq!(applied(0), before);
+        assert_ne!(applied(1), before);
     }
 }

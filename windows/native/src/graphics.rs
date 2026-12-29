@@ -5,7 +5,7 @@
 #[cfg(debug_assertions)]
 mod fault;
 pub(super) mod material;
-mod text;
+pub(super) mod text;
 use super::*;
 use moke_vt::{Frame, Point, Width};
 use std::{collections::HashMap, time::Duration};
@@ -34,6 +34,8 @@ pub struct Scene {
     pub selection: Option<(Point, Point)>,
     pub highlights: moke_desktop::find::Highlights,
     pub size: Size,
+    /// Counts the changes of the system's text settings.
+    pub text: u32,
     pub generation: u64,
     #[cfg(debug_assertions)]
     pub device: u64,
@@ -443,7 +445,9 @@ impl Device {
             })
         }
     }
-    fn configure(&mut self, s: Size) -> Result<()> {
+    fn configure(&mut self, scene: &Scene) -> Result<()> {
+        let s = scene.size;
+        let text = self.last.as_ref().is_some_and(|old| old.text != scene.text);
         unsafe {
             if (s.width, s.height) != (self.size.width, self.size.height) {
                 self.target = None;
@@ -455,7 +459,7 @@ impl Device {
                     DXGI_SWAP_CHAIN_FLAG(0),
                 )?;
             }
-            if self.target.is_none() || self.size.dpi != s.dpi || self.size.font != s.font {
+            if text || self.target.is_none() || self.size.dpi != s.dpi || self.size.font != s.font {
                 let scale = 96. / s.dpi as f32;
                 self.chain
                     .cast::<IDXGISwapChain2>()?
@@ -486,11 +490,12 @@ impl Device {
     }
 
     fn present(&mut self, scene: &Scene) -> Result<()> {
-        self.configure(scene.size)?;
+        self.configure(scene)?;
         let f = &scene.frame;
         let full = self.last.as_ref().is_none_or(|old| {
             scene.size.light == 2
                 || old.size != scene.size
+                || old.text != scene.text
                 || old.crop != scene.crop
                 || old.palette != scene.palette
                 || old.high_contrast != scene.high_contrast
