@@ -32,7 +32,7 @@ internal sealed record RemoteHost(string Id, string Revision, string Name, strin
     internal bool Config => Source == "config";
     internal bool CanConnect => Mode == "native";
     internal string Label => Name.Length == 0 ? Address : Name;
-    internal string Target => Endpoint(User, Address, Port, false);
+    internal string Target => Address == "" ? "" : Endpoint(User, Address, Port, false);
 
     internal string GroupLabel(IReadOnlyDictionary<string, string> names) =>
         names.GetValueOrDefault(Id) is { Length: > 0 } name ? name : Label;
@@ -278,7 +278,14 @@ internal sealed record RemoteClose(ulong Attempt, string Token, string Name, boo
 // Attempt and ask come from the server-side flow and never double as command IDs.
 internal sealed class Connection(RemoteHost target)
 {
-    internal RemoteHost Target { get; } = target;
+    internal RemoteHost Target { get; private set; } = target;
+    internal bool Deferred { get; private set; }
+
+    internal void Defer()
+    {
+        Deferred = true;
+        Stage = "disconnected";
+    }
     internal ulong Command { get; private set; }
     internal ulong ClearedFingerprint { get; set; }
     internal ulong Attempt { get; private set; }
@@ -297,7 +304,7 @@ internal sealed class Connection(RemoteHost target)
 
     internal bool Choosing => Management == null && Stage == "selecting" && Pending && !Cancelling && Question == null;
     // Only a native reuse result can confirm a changed card still has the same route.
-    internal bool Reopens(RemoteHost host, bool confirmed = false) => Pending && host.Tmux &&
+    internal bool Reopens(RemoteHost host, bool confirmed = false) => !Deferred && Pending && host.Tmux &&
         host.SameEndpoint(Target) && (confirmed || Target.Revision == host.Revision);
     internal bool ReuseOnly => !Pending && Stage != "disconnected";
     internal bool CanRefresh(ulong attempt) => Target.Tmux && attempt != 0 && Attempt == attempt &&
@@ -318,6 +325,7 @@ internal sealed class Connection(RemoteHost target)
 
     internal void Begin(ulong command)
     {
+        Deferred = false;
         Management = null;
         choosingFrom = null;
         Command = command;
@@ -396,8 +404,9 @@ internal sealed class Connection(RemoteHost target)
 
     internal bool Snapshot(JsonElement value)
     {
+        if (value.Flag("restored") && value.Number("attempt") == 0) return Attempt == 0;
         if (value.Str("source") != Target.Source || value.Str("host") != Target.Id ||
-            (Target.Config && value.Str("route") != Target.Route)) return false;
+            (Target.Config && Target.Route != "" && value.Str("route") != Target.Route)) return false;
         var stage = value.Str("stage");
         if (value.Str("phase") is "failed" or "ended") stage = "disconnected";
         ulong attempt = value.Number("attempt");
@@ -411,6 +420,9 @@ internal sealed class Connection(RemoteHost target)
             Attempt = attempt;
         }
         else if (!SelectAttempt(attempt)) return false;
+        if (value.Flag("restored") && RemoteHost.Read(value.Field("card")) is { } resolved &&
+            resolved.Id == Target.Id && resolved.Source == Target.Source)
+            Target = resolved;
         if (Target.Tmux && value.Flag("tmux"))
         {
             if (value.Str("destination") == "pending") Pending = true;

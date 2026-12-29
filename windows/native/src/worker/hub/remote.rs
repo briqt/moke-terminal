@@ -100,6 +100,7 @@ impl Hub {
                 v.opening = Some((id, job.cancel));
                 v.early.clear();
                 let tx = self.starts.clone();
+                let restored = v.deferred_host().cloned();
                 let previous = v
                     .previous
                     .as_ref()
@@ -108,6 +109,8 @@ impl Hub {
                 tokio::spawn(async move {
                     let result = if let Some(host) = previous {
                         catalog.reconnect(&host).await
+                    } else if let Some(remote) = restored {
+                        remote.resolve(&catalog).await
                     } else {
                         catalog.resolve(&reference).await
                     };
@@ -155,6 +158,8 @@ impl Hub {
             Ok(host) => {
                 let link = if let Some(old) = v.previous.as_ref().and_then(|p| p.link.as_ref()) {
                     kernel.sessions.restart(host.clone(), old).await
+                } else if let Some(remote) = v.deferred_host() {
+                    kernel.sessions.restore(host.clone(), remote).await
                 } else {
                     kernel.sessions.first(host.clone()).await
                 };
@@ -200,6 +205,11 @@ impl Hub {
             move |event, body| shared.events.notify(view, event, body),
         );
         v.item = login.host.card.clone();
+        if v.restore.is_some()
+            && let Some(fields) = v.item.as_object_mut()
+        {
+            fields.remove("startupCommand");
+        }
         if v.item["name"] == "" {
             v.item["name"] = v.item["address"].clone()
         }
@@ -281,6 +291,15 @@ impl Hub {
                         )
                     };
                     (target.host.id.clone(), name.to_owned(), key, changed)
+                }
+                None if v.deferred_host().is_some() => {
+                    let h = v.deferred_host().unwrap();
+                    let label = v.item["name"]
+                        .as_str()
+                        .filter(|s| !s.is_empty())
+                        .or_else(|| v.item["address"].as_str())
+                        .unwrap_or("SSH");
+                    (h.id.clone(), label.to_owned(), String::new(), true)
                 }
                 None => Default::default(),
             };

@@ -15,6 +15,24 @@ status is unknown, the last session always asks for confirmation. Enter
 confirms and Escape cancels. The setting for close prompts applies to
 individual sessions that still have an undo option.
 
+## Restoring a window
+
+By default, reopening the app restores the window position, session order,
+custom titles and selected session. A local shell starts a new process in its
+previous folder when available. Open custom command profiles manually.
+Only the selected SSH session connects on launch. Select another session to
+connect it. If the original remote session ended, choose a session again,
+even if a new one has the same name.
+
+Restoring or retrying a restored connection skips startup commands.
+The layout contains no passwords, terminal output or input history.
+Administrator windows use a separate layout. Closing a session removes it
+from the layout. Undo puts it back. Closing the whole window keeps the list.
+
+To clear the saved list and start with the default shell each time, turn off
+**Settings → Terminal and input → Restore previous window**. The app still
+remembers the window position.
+
 ## SSH and remote sessions
 
 In **Hosts → Add host**, choose a password, a private key or the local
@@ -25,7 +43,7 @@ prompt for their passphrase at login unless you choose **Save passphrase**.
 
 Choose another saved SSH host as a single jump host. **Save and connect**
 checks each host key separately. Check the address and port on each prompt.
-A startup command runs on the destination when multiplexing is off.
+On a new connection, a startup command runs on the destination when multiplexing is off.
 If a host key changes, the connection stops. After verifying the server,
 you can clear the saved fingerprint for that hop and reconnect manually.
 **Delete key** lists hosts that still need the selected key. Change their
@@ -104,7 +122,7 @@ Open Settings from the sidebar to change the theme, transparency, font size,
 copy and paste behavior, default shell, starting folder and close prompts.
 Changes apply immediately. Repeated font changes are saved together. The
 host stores these settings, the sidebar state and window bounds in the
-profile's `.moke` directory. Each launch starts a fresh session.
+profile's `.moke` directory.
 The appearance preview uses the terminal renderer without opening a shell.
 
 ## About and crash reports

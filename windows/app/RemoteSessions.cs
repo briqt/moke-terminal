@@ -59,7 +59,7 @@ public sealed partial class MainWindow
             remoteFooters.Add(id, footer);
         }
         bool available = GroupSource(id) != null;
-        string state = data?.State ?? "connecting";
+        string state = data?.State ?? (group.All(s => s.Remote?.Stage == "disconnected") ? "offline" : "connecting");
         bool checking = !available && state is ("known" or "connecting" or "checking");
         string label = available && state == "known" ? data!.Count.ToString() : checking ? "" : Strings.RemoteStatus(state, true);
         if (footer.Status.Text == label && footer.Button.IsEnabled == available &&

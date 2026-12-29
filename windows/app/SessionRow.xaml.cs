@@ -18,7 +18,7 @@ public sealed partial class SessionRow : UserControl
     internal JsonElement State { get; private set; }
     internal Connection? Remote { get; }
     internal string GroupId => Remote?.Target.Id ?? "";
-    internal string Caption => Remote?.Pending == true ? Strings.ChooseRemote :
+    internal string Caption => Remote is { Pending: true, Attempt: > 0 } ? Strings.ChooseRemote :
         State.Str("title") is { Length: > 0 } title ? title : Remote?.Target.Label ?? "";
     internal string? Fallback;
     internal bool HasSelection, CloseAfterLogin;
@@ -179,7 +179,7 @@ public sealed partial class SessionRow : UserControl
         Label.Text = showEndpoint && Remote != null ? $"{Remote.Target.Target} · {Caption}" : Caption;
         ToolTipService.SetToolTip(ActivateRow, showEndpoint ? Label.Text : null);
         Label.FontWeight = State.Flag("bold") ? FontWeights.SemiBold : FontWeights.Normal;
-        var mark = Remote?.Stage switch
+        var mark = Remote?.Deferred == true ? "none" : Remote?.Stage switch
         {
             "disconnected" => "disconnected",
             "connecting" => "none",
@@ -198,7 +198,8 @@ public sealed partial class SessionRow : UserControl
 
     internal void Tick()
     {
-        string next = Remote?.Cancelling == true ? Strings.Cancelling :
+        string next = Remote?.Deferred == true ? Strings.NotConnected :
+            Remote?.Cancelling == true ? Strings.Cancelling :
             Remote?.Management is { } operation
             ? operation.Question != null ? Strings.LoginStage("login") : Strings.RemoteChange(operation.Create, operation.Name)
             : Remote?.Stage switch

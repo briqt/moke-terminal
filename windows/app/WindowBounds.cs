@@ -16,9 +16,11 @@ internal static unsafe partial class WindowBounds
     private static partial nint DefSubclassProc(nint window, uint message, nuint wParam, nint lParam);
 
     private static nint Callback => (nint)(delegate* unmanaged[Stdcall]<nint, uint, nuint, nint, nuint, nuint, nint>)&Bounds;
-    internal static void Attach(nint window, Action systemChanged)
+    private sealed record Hooks(Action Changed, Action<bool> Ending);
+
+    internal static void Attach(nint window, Action systemChanged, Action<bool> ending)
     {
-        var handle = GCHandle.Alloc(systemChanged);
+        var handle = GCHandle.Alloc(new Hooks(systemChanged, ending));
         if (SetWindowSubclass(window, Callback, 1, (nuint)GCHandle.ToIntPtr(handle)) == 0) handle.Free();
     }
 
@@ -32,9 +34,15 @@ internal static unsafe partial class WindowBounds
             RemoveWindowSubclass(window, Callback, id);
             callback.Free();
         }
+        else if (message is 0x11 or 0x16) // WM_QUERYENDSESSION and WM_ENDSESSION
+        {
+            try { ((Hooks)callback.Target!).Ending(message == 0x11 || wParam != 0); }
+            catch (Exception e) { Native.OutputDebugString($"Session notification {e.HResult}"); }
+            if (message == 0x11) return 1;
+        }
         else if (message is 0x15 or 0x1a or 0x7e or 0x31a or 0x2e0)
         {
-            try { ((Action)callback.Target!)(); }
+            try { ((Hooks)callback.Target!).Changed(); }
             catch (Exception e) { Native.OutputDebugString($"Window change {e.HResult}"); }
         }
         nint result = DefSubclassProc(window, message, wParam, lParam);

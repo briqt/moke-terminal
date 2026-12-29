@@ -263,7 +263,7 @@ fn valid(key: &str, v: &Value) -> bool {
         "terminalTransparent" => v.is_boolean(),
         "sidebarWidth" => matches!(v.as_u64(), Some(200..=360)),
         "collapsed" | "transparent" | "newTabAtHome" | "confirmClose" | "copyOnSelect"
-        | "rightClickPaste" | "tmuxScroll" => v.is_boolean(),
+        | "rightClickPaste" | "tmuxScroll" | "restoreWindow" => v.is_boolean(),
         "window" => {
             v.is_null()
                 || (["x", "y", "width", "height"]
@@ -285,6 +285,7 @@ fn read(s: &Settings) -> Value {
         None
     };
     let mut data = json!({"theme":"system","transparent":true,"font":21,"rightClickPaste":false,"copyOnSelect":false,"tmuxScroll":true,"defaultShell":default,"newTabAtHome":s.terminal.new_tab_at_home,"confirmClose":s.terminal.confirm_close,"sidebarWidth":248,"collapsed":false,"window":null});
+    data["restoreWindow"] = true.into();
     data["drawingSurface"] = cfg!(debug_assertions).into();
     data["terminalTransparent"] = false.into();
     data["terminalOpacity"] = 30.into();
@@ -297,16 +298,29 @@ fn read(s: &Settings) -> Value {
         "rightClickPaste",
         "copyOnSelect",
         "tmuxScroll",
+        "restoreWindow",
         "sidebarWidth",
         "collapsed",
         "window",
     ] {
-        let fields = if matches!(key, "copyOnSelect" | "rightClickPaste" | "tmuxScroll") {
+        let fields = if matches!(
+            key,
+            "copyOnSelect" | "rightClickPaste" | "tmuxScroll" | "restoreWindow"
+        ) {
             &s.terminal.extra
         } else {
             &s.appearance
         };
-        if let Some(value) = fields.get(key)
+        let stored = if key == "window" {
+            match windows::storage::elevated() {
+                Ok(true) => "adminWindow",
+                Ok(false) => key,
+                Err(_) => continue,
+            }
+        } else {
+            key
+        };
+        if let Some(value) = fields.get(stored)
             && valid(key, value)
         {
             data[key] = value.clone();
@@ -379,6 +393,8 @@ impl Service {
         } else {
             Target::Auto
         };
+        let admin_window =
+            patch.contains_key("window") && windows::storage::elevated().map_err(|_| "write")?;
         let result = self
             .storage
             .as_ref()
@@ -389,8 +405,11 @@ impl Service {
                         "newTabAtHome" => settings.terminal.new_tab_at_home = v == true,
                         "confirmClose" => settings.terminal.confirm_close = v == true,
                         "defaultShell" => settings.shells.default = target.clone(),
-                        "copyOnSelect" | "rightClickPaste" | "tmuxScroll" => {
+                        "copyOnSelect" | "rightClickPaste" | "tmuxScroll" | "restoreWindow" => {
                             settings.terminal.extra.insert(k.clone(), v.clone());
+                        }
+                        "window" if admin_window => {
+                            settings.appearance.insert("adminWindow".into(), v.clone());
                         }
                         _ => {
                             settings.appearance.insert(k.clone(), v.clone());
@@ -445,7 +464,7 @@ impl Service {
         if self.catalog.is_none()
             || missing_default
             || args["refresh"] == true
-            || j.op == Op::Restart
+            || (j.op == Op::Restart && args["restored"] != true)
         {
             self.refresh()?;
         }
@@ -480,6 +499,13 @@ impl Service {
             cat.shells
                 .iter()
                 .find(|s| identity(&s.id) == key && s.program.is_some())
+                .or_else(|| {
+                    if args["restored"] != true {
+                        return None;
+                    }
+                    missing = Some(missing_item(key)["name"].as_str()?.to_owned());
+                    cat.available(cat.automatic.as_ref()?)
+                })
         } else {
             let selection = selection.ok_or("missing")?;
             if let Some(Target::Local(id)) = selection.missing {

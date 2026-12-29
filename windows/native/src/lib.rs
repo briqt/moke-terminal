@@ -174,6 +174,15 @@ enum Message {
     Shutdown,
     SaveKey(u64, Box<moke_desktop::remote::KeyInput>, Arc<AtomicBool>),
 }
+static SESSION_END: std::sync::LazyLock<moke_desktop::window::Fence> =
+    std::sync::LazyLock::new(Default::default);
+
+/// May run inside a nested window procedure. No host borrow or disk I/O.
+#[unsafe(no_mangle)]
+pub extern "C" fn moke_session_ending(ending: i32) {
+    SESSION_END.ending(ending != 0);
+}
+
 struct Shared {
     events: Events,
     chain: Mutex<Option<(u64, IDXGISwapChain1)>>,

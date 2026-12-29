@@ -96,6 +96,10 @@ internal static partial class Strings
     internal static string Unavailable => Zh ? "未找到" : "Not found";
     internal static string StartAt => Zh ? "新标签的起始目录" : "Starting folder for new tabs";
     internal static string[] Folders => Zh ? ["当前会话的目录", "主目录"] : ["Current session’s folder", "Home folder"];
+    internal static string RestoreWindow => Zh ? "恢复上次的窗口" : "Restore previous window";
+    internal static string NotConnected => Zh ? "未连接" : "Not connected";
+    internal static string UnavailableHost => Zh ? "主机不可用" : "Unavailable host";
+    internal static string ManualShell => Zh ? "此启动项需要手动打开。" : "Open this custom profile manually.";
     internal static string Ask => Zh ? "关闭前询问" : "Ask before closing";
     internal static string On => Zh ? "开" : "On";
     internal static string Off => Zh ? "关" : "Off";
