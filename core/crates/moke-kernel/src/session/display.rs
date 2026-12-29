@@ -216,6 +216,8 @@ pub struct Display {
     pub(crate) capability: Option<TmuxCapability>,
     pub(crate) failure: Option<SshError>,
     pub(crate) failure_key: String,
+    /// How often the user typed, pasted or pressed a button here.
+    pub(super) touched: u64,
     /// It was on show at least once.
     pub(super) seen: Arc<std::sync::atomic::AtomicBool>,
     pub(super) asking: Option<ask::Asking>,
@@ -283,6 +285,7 @@ impl Display {
             update,
             changed,
             context: Context::default(),
+            touched: 0,
             pane: Arc::default(),
             token: 0,
             queue: Writes::default(),
@@ -702,6 +705,7 @@ impl Display {
     ) {
         let result = self.enqueue(input, Source::Attachment(expected));
         if result == InputResult::Accepted {
+            self.touched += u64::from(paste.is_some());
             self.insert = Some(Insert { receipt, paste });
         } else {
             let _ = receipt.send(result);
@@ -766,6 +770,18 @@ impl Display {
         {
             return InputResult::Stale;
         }
+        // The wheel and mere movement change no place where text goes.
+        let press = matches!(
+            input,
+            Input::Encode(
+                VtInput::Mouse {
+                    button: 0..=2,
+                    pressed: true,
+                    ..
+                },
+                _
+            )
+        );
         let bytes = match input {
             Input::Bytes(data) => data,
             Input::Keys(keys, otherwise) => match self.terminal.encode_console_keys(&keys) {
@@ -805,10 +821,12 @@ impl Display {
             _ if asking => self.answer(bytes),
             _ => self.queue.admit(self.stage, bytes, source),
         };
-        if result == InputResult::Accepted
-            && matches!(source, Source::Key | Source::User | Source::Submit)
-        {
-            self.note_typing();
+        if result == InputResult::Accepted {
+            let typed = matches!(source, Source::Key | Source::User | Source::Submit);
+            if typed {
+                self.note_typing();
+            }
+            self.touched += u64::from(typed || press);
         }
         result
     }

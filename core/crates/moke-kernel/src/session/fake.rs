@@ -1926,6 +1926,109 @@ async fn an_attachment_insert_is_decided_once_at_the_ordered_entry() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_late_insert_goes_only_where_nothing_was_put_since() {
+    use moke_vt::engine::{VtExtraKey, VtInput};
+    bounded(async {
+        let port = port();
+        let (fake, session) = held(&port, 1).await;
+        let shown = |visible, epoch| {
+            let session = session.clone();
+            async move {
+                let context = Context {
+                    visible,
+                    epoch,
+                    ..Context::default()
+                };
+                let shown = session.turn(move |d| d.context(context, 0)).await;
+                shown.unwrap().unwrap();
+            }
+        };
+        let put = |input: Input, source| {
+            let session = session.clone();
+            async move {
+                let taken = session.turn(move |d| d.input(input, source)).await;
+                assert_eq!(taken.unwrap(), InputResult::Accepted);
+            }
+        };
+        let mouse = |button| {
+            Input::Encode(
+                VtInput::Mouse {
+                    button,
+                    x: 1,
+                    y: 1,
+                    pressed: true,
+                },
+                1,
+            )
+        };
+        let late = |place| session.attach_at("late".into(), place, AttachClaim::new());
+        fake.hold(false);
+        shown(true, 1).await;
+        fake.output(b"\x1b[?1000h\x1b[?1006h");
+        fake.consumed(1).await;
+
+        // Neither replies nor the wheel say that the user went on, and
+        // neither does a look at something else in between.
+        let place = session.place().await;
+        put(Input::Bytes(b"reply".to_vec()), Source::Reply).await;
+        put(mouse(64), Source::User).await;
+        shown(false, 2).await;
+        assert_eq!(late(place).await, InputResult::Stale);
+        shown(true, 3).await;
+        assert_eq!(late(place).await, InputResult::Accepted);
+        // An insert is not input either: the next one still goes there.
+        assert_eq!(late(place).await, InputResult::Accepted);
+
+        for input in [
+            Input::Bytes(b"x".to_vec()),
+            Input::Encode(
+                VtInput::Extra {
+                    key: VtExtraKey::Named {
+                        name: "Left".into(),
+                    },
+                    modifiers: 0,
+                },
+                1,
+            ),
+            mouse(0),
+        ] {
+            let place = session.place().await;
+            put(input, Source::User).await;
+            assert_eq!(late(place).await, InputResult::Stale);
+        }
+        let place = session.place().await;
+        let current = session.turn(|d| (d.encoding_revision(), d.context)).await;
+        let (revision, context) = current.unwrap();
+        let paste = session
+            .prepare_paste("text".into(), revision, context)
+            .await
+            .ok()
+            .unwrap();
+        let sent = paste.send(Arc::default(), Arc::default(), Arc::default());
+        assert_eq!(sent.await, InputResult::Accepted);
+        assert_eq!(late(place).await, InputResult::Stale);
+
+        let place = session.place().await;
+        session.publish_pane(7);
+        assert_eq!(late(place).await, InputResult::Stale);
+        // Asked for by the user, it goes to whatever is there now.
+        session.turn(|d| d.context.sample = 7).await.unwrap();
+        assert_eq!(late(None).await, InputResult::Accepted);
+
+        fake.end(None);
+        until(&port, op(1), terminal(op(1))).await;
+        assert_eq!(session.place().await, None);
+        let inserted = fake
+            .writes()
+            .into_iter()
+            .filter(|w| matches!(w, Write::Data(bytes, Source::Attachment(_)) if bytes == b"late"));
+        assert_eq!(inserted.count(), 3);
+        finish(&port, op(1), &session).await;
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn draining_cancels_the_submit_return_and_rejects_the_queued_insert() {
     bounded(async {
         let port = port();

@@ -1,11 +1,12 @@
 // Copyright (C) 2026 briqt
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! One private upload connection per batch. Only verified paths may be rolled back.
+//! One batch of files for a terminal, over a connection of its own or the one
+//! of the session. Only verified paths may be rolled back.
 use super::{
     FileError, LocalRefusal,
     local::{Lane, Opened, Reservation},
-    remote::{Connector, Remote, RemoteFile, Stop, connect_expecting},
+    remote::{Connector, Remote, RemoteFile, Stop, WRITE, connect_expecting},
 };
 use crate::executor::{Owner, Phase, Pools, Work};
 use moke_domain::{attachment_candidate, attachment_directory, attachment_name};
@@ -60,6 +61,10 @@ pub trait Sources: Send + Sync {
     fn finish(&self, resource: u64) -> impl Future<Output = Result<(), FileError>> + Send;
 }
 
+/// Files with the account they were written as. A lost connection leaves
+/// them behind, and the next attempt of the same batch removes them first.
+pub type Left = std::sync::Arc<std::sync::Mutex<Vec<(String, u32)>>>;
+
 pub struct Attachment<'a, C, L> {
     pub owner: Owner,
     pub connector: C,
@@ -67,6 +72,7 @@ pub struct Attachment<'a, C, L> {
     pub lane: Lane,
     pub pools: &'a Pools,
     pub progress: watch::Sender<u64>,
+    pub left: Left,
 }
 
 fn private(attrs: &SftpAttrs, kind: u32) -> bool {
@@ -116,6 +122,19 @@ async fn prepare(remote: &impl Remote, directory: &str) -> Result<(), Error> {
         return Err(Error::Unsafe(directory.into()));
     }
     Ok(())
+}
+
+/// Fills a fast link, and leaves a slow one to the terminal: what is typed
+/// waits behind at most one write. `took` is without the round trip, which
+/// anything typed needs as well.
+fn next_write(size: usize, sent: usize, took: Duration, largest: usize) -> usize {
+    if took > Duration::from_millis(300) {
+        (size / 2).max(WRITE)
+    } else if sent == size && took < Duration::from_millis(125) {
+        (size * 2).min(largest)
+    } else {
+        size
+    }
 }
 
 impl<C: Connector, L: Sources> Attachment<'_, C, L> {
@@ -178,11 +197,16 @@ impl<C: Connector, L: Sources> Attachment<'_, C, L> {
                 },
             })?;
         prepare(&*remote, &directory).await?;
+        let left = std::mem::take(&mut *self.left.lock().unwrap());
+        rollback(&*remote, &directory, left).await;
         let mut paths = Vec::new();
         for source in sources {
             if let Err(error) = self.one(&*remote, &directory, source, &mut paths).await {
                 if !matches!(error, Error::Unsafe(_)) {
-                    rollback(&*remote, &directory, paths).await;
+                    rollback(&*remote, &directory, paths.clone()).await;
+                    if !remote.alive() {
+                        *self.left.lock().unwrap() = paths;
+                    }
                 }
                 return Err(error);
             }
@@ -219,6 +243,7 @@ impl<C: Connector, L: Sources> Attachment<'_, C, L> {
             };
             // The file handle tells us the uploading account's uid. Never open
             // the source or unlink by name until this directory is trusted.
+            let asked = tokio::time::Instant::now();
             let verified = match (file.stat().await, remote.lstat(directory).await) {
                 (Ok(f), Ok(d)) => verified_uid(&f, &d),
                 _ => None,
@@ -227,8 +252,11 @@ impl<C: Connector, L: Sources> Attachment<'_, C, L> {
                 let _ = file.close().await;
                 return Err(Error::Unsafe(directory.into()));
             };
+            let trip = asked.elapsed() / 2;
             paths.push((path, uid));
-            let written = self.write(&source.uri, &file).await;
+            let written = self
+                .write(&source.uri, &file, remote.largest_write(), trip)
+                .await;
             let closed = file.close().await;
             written?;
             closed?;
@@ -237,7 +265,13 @@ impl<C: Connector, L: Sources> Attachment<'_, C, L> {
         Err(Error::NoName)
     }
 
-    async fn write(&self, uri: &str, file: &impl RemoteFile) -> Result<(), Error> {
+    async fn write(
+        &self,
+        uri: &str,
+        file: &impl RemoteFile,
+        largest: usize,
+        trip: Duration,
+    ) -> Result<(), Error> {
         self.check()?;
         let reservation = self.lane.reserve(&self.owner)?;
         let opened = tokio::select! {
@@ -252,7 +286,7 @@ impl<C: Connector, L: Sources> Attachment<'_, C, L> {
         };
         let mut descriptor = opened.descriptor;
         let mut offset = 0;
-        let mut buffer = vec![0; 32 * 1024];
+        let mut buffer = vec![0; WRITE];
         loop {
             self.check()?;
             let permit = self
@@ -280,9 +314,13 @@ impl<C: Connector, L: Sources> Attachment<'_, C, L> {
             descriptor = fd;
             buffer = bytes;
             self.check()?;
+            let sent = tokio::time::Instant::now();
             file.write_at(offset, &buffer[..n]).await?;
             offset += n as u64;
             self.progress.send_modify(|total| *total += n as u64);
+            let took = sent.elapsed().saturating_sub(trip);
+            let size = next_write(buffer.len(), n, took, largest);
+            buffer.resize(size, 0);
         }
         if opened.adapted {
             tokio::select! {
@@ -291,6 +329,56 @@ impl<C: Connector, L: Sources> Attachment<'_, C, L> {
                 result = self.local.finish(opened.resource) => result?,
             }
         }
+        Ok(())
+    }
+}
+
+/// Files this process may open itself, by path.
+pub struct LocalPaths {
+    pub lane: Lane,
+}
+impl Sources for LocalPaths {
+    async fn open(&self, uri: &str, reservation: Reservation) -> Result<Opened, FileError> {
+        let path = uri.to_owned();
+        // Opening can wait for a sleeping disk or a network share.
+        let opened = tokio::task::spawn_blocking(move || {
+            let file = std::fs::File::open(path)?;
+            let info = file.metadata()?;
+            if !info.is_file() {
+                return Err(std::io::ErrorKind::IsADirectory.into());
+            }
+            Ok((file, info.len()))
+        });
+        let (file, size) = opened
+            .await
+            .map_err(|_| FileError::Local {
+                kind: LocalRefusal::Other,
+            })?
+            .map_err(|error: std::io::Error| FileError::Local {
+                kind: match error.kind() {
+                    std::io::ErrorKind::NotFound => LocalRefusal::Missing,
+                    std::io::ErrorKind::PermissionDenied => LocalRefusal::Denied,
+                    _ => LocalRefusal::Unreadable,
+                },
+            })?;
+        Ok(Opened {
+            descriptor: super::local::Descriptor::adopt(
+                file.into(),
+                reservation,
+                self.lane.clone(),
+            ),
+            resource: 0,
+            uri: uri.to_owned(),
+            token: 0,
+            seekable: true,
+            syncable: false,
+            adapted: false,
+            actual_tree: None,
+            size: Some(size),
+            modified: None,
+        })
+    }
+    async fn finish(&self, _: u64) -> Result<(), FileError> {
         Ok(())
     }
 }
@@ -468,6 +556,7 @@ mod tests {
             lane,
             pools,
             progress: watch::Sender::new(0),
+            left: Left::default(),
         }
     }
 
@@ -543,6 +632,48 @@ mod tests {
         ] {
             assert_eq!(verified_uid(&file, &unsafe_dir), None);
         }
+    }
+
+    #[test]
+    fn a_write_grows_on_a_fast_link_and_leaves_a_slow_one_to_the_terminal() {
+        const K: usize = 1024;
+        let ms = Duration::from_millis;
+        for (size, sent, took, expected) in [
+            (32 * K, 32 * K, ms(20), 64 * K),
+            (512 * K, 512 * K, ms(20), 512 * K),
+            // The end of a file says nothing about the link.
+            (64 * K, K, ms(1), 64 * K),
+            (128 * K, 128 * K, ms(150), 128 * K),
+            (128 * K, 128 * K, ms(301), 64 * K),
+            (32 * K, 32 * K, ms(900), 32 * K),
+        ] {
+            assert_eq!(next_write(size, sent, took, 512 * K), expected);
+        }
+        assert_eq!(next_write(WRITE, WRITE, ms(1), WRITE), WRITE);
+    }
+
+    #[tokio::test]
+    async fn a_path_opens_only_as_a_readable_file() {
+        let pools = Pools::new(Handle::current(), 1, 1, 1);
+        let lane = Lane::new(pools.cleanup().clone());
+        let local = LocalPaths { lane: lane.clone() };
+        let dir = std::env::temp_dir().join(format!("moke-attach-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let file = dir.join("\u{56fe} a.png");
+        std::fs::write(&file, b"abc").unwrap();
+        let open = async |path: &std::path::Path| {
+            let reservation = lane.reserve(&Owner::default()).unwrap();
+            local.open(path.to_str().unwrap(), reservation).await
+        };
+        let opened = open(&file).await.unwrap();
+        assert_eq!(opened.size, Some(3));
+        opened.descriptor.close(false).unwrap();
+        let missing = open(&dir.join("gone")).await.err();
+        let kind = LocalRefusal::Missing;
+        assert_eq!(missing, Some(FileError::Local { kind }));
+        // Some systems refuse to open a directory at all.
+        assert!(matches!(open(&dir).await, Err(FileError::Local { .. })));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[tokio::test(start_paused = true)]
@@ -682,6 +813,7 @@ mod tests {
                     lane: job.lane,
                     pools: job.pools,
                     progress: job.progress,
+                    left: job.left,
                 };
                 let worker = tokio::spawn(async move {
                     job.upload("u", known("first"), vec![source("item")], pending())

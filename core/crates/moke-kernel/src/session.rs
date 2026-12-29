@@ -23,7 +23,7 @@ use crate::{
     rules::*,
     tmux::Lifecycle,
 };
-pub(crate) use borrow::Errand;
+pub(crate) use borrow::{Borrowed, Errand};
 pub use display::{Display, Input, Snapshot};
 use link::Closer;
 pub use link::{
@@ -278,6 +278,37 @@ impl Session {
         }
         result.await.unwrap_or(InputResult::Closed)
     }
+    /// Where text goes now. `None` while the terminal takes no input.
+    pub async fn place(&self) -> Option<InputPlace> {
+        self.turn(|d| d.place()).await.ok().flatten()
+    }
+    /// [`Self::attach_insert`] for a host that does not count the input: the
+    /// terminal has to be on show, and with a `place` nothing was typed or
+    /// pressed and no other pane was entered since.
+    pub async fn attach_at(
+        &self,
+        text: String,
+        place: Option<InputPlace>,
+        claim: Arc<AttachClaim>,
+    ) -> InputResult {
+        let (receipt, result) = oneshot::channel();
+        let input = moke_vt::engine::VtInput::Paste { text };
+        if self
+            .turn(move |d| {
+                let expected = d.context;
+                if place.is_some_and(|place| d.place() != Some(place)) {
+                    let _ = receipt.send(InputResult::Stale);
+                } else {
+                    d.insert_claimed(input, expected, receipt, claim);
+                }
+            })
+            .await
+            .is_err()
+        {
+            return InputResult::Closed;
+        }
+        result.await.unwrap_or(InputResult::Closed)
+    }
     pub async fn turn<T: Send + 'static>(
         &self,
         f: impl FnOnce(&mut Display) -> T + Send + 'static,
@@ -315,6 +346,22 @@ impl Session {
         // A stop is recorded before anything it ends. Without one this is a
         // fault, though the unwinding screen may not have recorded it yet.
         snapshot.map_err(|Closed| *self.end.get_or_init(|| Gone::Closed))
+    }
+}
+
+/// A point in what the user does in a terminal: the pane, and how much was
+/// put into it so far.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InputPlace {
+    pane: u64,
+    touched: u64,
+}
+impl Display {
+    fn place(&self) -> Option<InputPlace> {
+        (self.stage == Stage::Ready).then(|| InputPlace {
+            pane: *self.pane.lock().unwrap(),
+            touched: self.touched,
+        })
     }
 }
 

@@ -5,6 +5,8 @@
 //! Every dial has its own approval, progress and failure record.
 use super::fault::{Dialed, refused};
 use super::targets::UploadProof;
+#[cfg(feature = "vt")]
+use crate::session::{Borrowed, Hold, Session, Unreached};
 use crate::{
     control::OperationId,
     executor::{Owner, Phase},
@@ -84,11 +86,19 @@ pub trait Remote: Send + Sync + 'static {
     /// Standard output of a command that exits with status zero.
     fn exec(&self, command: &str) -> impl Future<Output = Option<String>> + Send;
     fn alive(&self) -> bool;
+    /// How much one write may put on the way at most. More fills a fast
+    /// link, and holds up whatever else is on the connection for longer.
+    fn largest_write(&self) -> usize {
+        WRITE
+    }
     /// The host keys this connection was verified with.
     fn host_keys(&self) -> HostKeys;
     /// Signals the route to end without waiting for it.
     fn abort(&self);
 }
+
+/// One write to a connection of its own.
+pub const WRITE: usize = 32 * 1024;
 
 /// An open remote file. Its handle closes on its own path when dropped.
 pub trait RemoteFile: Send + Sync + 'static {
@@ -449,7 +459,11 @@ impl Handshake for SshHandshake {
             _ = halted(halt) => Err(SshError::Cancelled),
         };
         match opened {
-            Ok(client) => Ok(Sftp { client, route }),
+            Ok(client) => Ok(Sftp {
+                client,
+                route,
+                borrowed: None,
+            }),
             Err(error) => {
                 route.close();
                 Err(error)
@@ -458,10 +472,19 @@ impl Handshake for SshHandshake {
     }
 }
 
-/// SFTP on its own secure shell route.
+/// What keeps the route of a session. Without sessions nothing is borrowed.
+#[cfg(feature = "vt")]
+type Kept = Option<Hold>;
+#[cfg(not(feature = "vt"))]
+type Kept = std::convert::Infallible;
+
+/// SFTP on its own secure shell route, or on one borrowed from a session.
 pub struct Sftp {
     client: SftpClient,
     route: Arc<SshSession>,
+    /// Keeps the borrowed route. It carries the terminal, so only the SFTP
+    /// channel ends here.
+    borrowed: Option<Kept>,
 }
 impl Remote for Sftp {
     type File = SftpFile;
@@ -547,9 +570,72 @@ impl Remote for Sftp {
     fn host_keys(&self) -> HostKeys {
         self.route.host_keys()
     }
+    fn largest_write(&self) -> usize {
+        if self.borrowed.is_some() {
+            16 * WRITE
+        } else {
+            WRITE
+        }
+    }
     fn abort(&self) {
+        if self.borrowed.is_some() {
+            self.client.close();
+            return;
+        }
         self.client.abort();
         self.route.close();
+    }
+}
+
+/// Files over the connection a terminal session already has, so that nobody
+/// signs in again. It ends no connection.
+#[cfg(feature = "vt")]
+pub struct Beside {
+    pub session: Session,
+}
+#[cfg(feature = "vt")]
+impl Connector for Beside {
+    type Remote = Sftp;
+    async fn connect(
+        &self,
+        owner: Owner,
+        stop: Stop,
+        server: Option<&HostKeys>,
+    ) -> Result<Sftp, Dialed> {
+        let failed = |error| Dialed {
+            error,
+            host: false,
+            dial: None,
+        };
+        let session = self.session.clone();
+        // A channel can still open after nobody waits for it. Let that end in
+        // a client which closes it.
+        let opening = tokio::spawn(async move {
+            let Borrowed { route, hold } =
+                session.borrow().await.map_err(|reason| match reason {
+                    Unreached::OtherServer => SshError::OtherHostKey,
+                    Unreached::Asks => SshError::AuthInput,
+                    Unreached::Failed | Unreached::Unfinished => SshError::Io {
+                        kind: moke_ssh::IoKind::Reset,
+                    },
+                })?;
+            let client = route.open_sftp().await?;
+            Ok(Sftp {
+                client,
+                route,
+                borrowed: Some(hold),
+            })
+        });
+        let remote = tokio::select! {
+            biased;
+            _ = owner.cancelled() => return Err(failed(SshError::Cancelled)),
+            _ = stop.wait() => return Err(failed(SshError::Cancelled)),
+            remote = opening => remote.map_err(|_| failed(SshError::Callback))?.map_err(failed)?,
+        };
+        if server.is_some_and(|server| *server != remote.host_keys()) {
+            return Err(failed(SshError::OtherHostKey));
+        }
+        Ok(remote)
     }
 }
 
