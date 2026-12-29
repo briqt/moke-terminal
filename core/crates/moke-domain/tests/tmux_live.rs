@@ -303,6 +303,8 @@ chmod 700 "$TMPDIR/wrapper/tmux""#,
         assert_eq!((pane.id.as_str(), pane.title.as_str()), (id.trim(), title));
         assert_eq!(pane.path, Some(format!("{}/a|b%7C é", place.dir)));
         assert!(pane.command.is_some() && !pane.in_mode && pane.window_panes == 1);
+        let asked = (pane.wants_mouse, pane.full_screen);
+        assert_eq!(asked, (Some(false), Some(false)));
         assert_eq!(doing(&seen, &target.id).as_deref(), Some(title));
     }
     // A session that no program gave a title tells where its shell is.
@@ -370,7 +372,7 @@ chmod 700 "$TMPDIR/wrapper/tmux""#,
             detach(&t),
             kill(&t, false),
             kill(&t, true),
-            scroll_setup(&t, &binding.client),
+            scroll_setup(&t, Some(&binding.client)),
         ] {
             let code = place.operate(guarded(command)).code;
             assert_eq!(code, TmuxWireCode::Stale, "{t:?}");
@@ -385,7 +387,7 @@ chmod 700 "$TMPDIR/wrapper/tmux""#,
     assert_eq!(place.operate(elsewhere).code, TmuxWireCode::Stale);
     assert_eq!(place.attached(TOKENS[0]).1.session, target);
 
-    let setup = place.operate(guarded(scroll_setup(&target, &binding.client)));
+    let setup = place.operate(guarded(scroll_setup(&target, Some(&binding.client))));
     assert_eq!(setup.code, TmuxWireCode::Ok, "{setup:?}");
     let mouse = format!("show-options -v -t '{}' mouse", target.id);
     assert_eq!(place.tmux(&mouse), "on\n");
@@ -420,6 +422,31 @@ chmod 700 "$TMPDIR/wrapper/tmux""#,
         assert!((0..100).any(key));
     } else {
         assert!(shows("#{pane_in_mode}", "1\n"));
+    }
+
+    // What a program asks of its terminal is told of its pane. Old versions
+    // read nothing of it as long as the pane shows its history.
+    if !bound {
+        place.tmux(&format!("send-keys -t '{}' -X cancel", target.id));
+    }
+    let asked = || {
+        let (seen, binding) = place.attached(TOKENS[0]);
+        let client = seen.clients.iter().find(|c| c.identity == binding.client);
+        let pane = client.unwrap().pane.as_ref().unwrap();
+        (pane.wants_mouse, pane.full_screen)
+    };
+    assert_eq!(asked(), (Some(false), Some(true)));
+    let tty = place.tmux(&format!(
+        "display-message -p -t '{}' '#{{pane_tty}}'",
+        target.id
+    ));
+    for (mode, expected) in [("1000h", true), ("1000l", false), ("1002h", true)] {
+        place.run(&format!("printf '\\033[?{mode}' > {tty}"));
+        assert!(shows(
+            "#{mouse_any_flag}",
+            &format!("{}\n", u8::from(expected))
+        ));
+        assert_eq!(asked(), (Some(expected), Some(true)));
     }
 
     let name = "新 #{y} ## $1";
@@ -523,7 +550,7 @@ chmod 700 "$TMPDIR/wrapper/tmux""#,
         detach(&last),
         kill(&last, false),
         kill(&last, true),
-        scroll_setup(&last, &binding.client),
+        scroll_setup(&last, Some(&binding.client)),
         open(&last, true, None, true),
         restore("other", None, None, true),
         restore("other", None, Some(&place.socket), false),

@@ -18,6 +18,7 @@ fn reg(id: &str) -> TmuxRegistration {
         persistent: false,
         uses_mosh: true,
         ssh_fallback: false,
+        desktop: false,
         ready: Some(TmuxReady {
             nonce: Some("a".repeat(32)),
             require_owner: true,
@@ -363,6 +364,54 @@ fn saturation_preserves_one_scroll_attempt_until_capacity_returns() {
     assert!(t.deferred_tracks.is_empty());
 }
 
+/// Another connection would have to authorize itself, which a host that keeps
+/// no password can only do by asking for it again.
+#[cfg(feature = "vt")]
+#[tokio::test(start_paused = true)]
+async fn the_wheel_of_a_desktop_is_set_up_on_its_own_connection() {
+    use crate::session::fake::{connector, open, port, seed};
+    for desktop in [false, true] {
+        let port = port();
+        let session = open(&port, op(1), connector(std::future::pending())).await;
+        let seed = seed();
+        let mut connection = reg(&seed.id);
+        connection.scope = seed.scope();
+        connection.desktop = desktop;
+        let scope = connection.scope.clone();
+        let mut t = Driver::new(1);
+        t.advance(Duration::from_nanos(10));
+        t.tick();
+        let link = Link::registered_link(&connection, None);
+        t.links.insert(seed.id.clone(), link);
+        let mut hub = t.hub.lock().unwrap();
+        let batch = hub.register_seeded(connection, &frame(1, "seed"), "seed");
+        drop(hub);
+        assert!(batch.accepted);
+        t.deliver(batch);
+        let executor = moke_ssh::runtime::SshExecutor::new(port.handle.clone());
+        t.attach(op(1), &seed, session.clone(), port.clone(), executor, true);
+        t.input(I::Request {
+            scope,
+            action: TmuxAction::Track { enabled: true },
+        });
+        let read = task(&t);
+        let execution = t.claim_current(read, None).unwrap();
+        assert!(complete(&mut t, read, execution, 6));
+        let write = task(&t);
+        let E::Operate { plan, .. } = &t.lookup(write).unwrap().task.effect else {
+            panic!("no write after the check")
+        };
+        let named = plan
+            .command()
+            .unwrap()
+            .contains("set-option -sF @moke_clients");
+        assert_eq!(named, !desktop);
+        let mut handed = t.out.iter().flat_map(|p| &p.delivery.tasks);
+        assert_eq!(handed.any(|task| task.id == write), !desktop);
+        session.stop();
+    }
+}
+
 #[test]
 fn stale_route_preserves_the_step_until_retried_or_failed() {
     for exhaust in [false, true] {
@@ -606,6 +655,8 @@ async fn attachment_key_edges_advance_the_pane_sample() {
                 command: None,
                 in_mode: false,
                 window_panes: 2,
+                wants_mouse: None,
+                full_screen: None,
             },
         };
         sample.binding.scope.connection_id = "other".into();

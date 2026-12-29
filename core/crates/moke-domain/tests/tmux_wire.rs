@@ -146,6 +146,28 @@ fn any_inconsistency_rejects_the_whole_frame() {
         (pane.command.as_deref(), pane.in_mode, pane.window_panes),
         (None, false, 2)
     );
+    // What the program asks of the terminal is told, or it is not known.
+    // A flag that cannot be read is never a no.
+    for (told, expected) in [
+        ("", (None, None)),
+        ("|0|0", (Some(false), Some(false))),
+        ("|1|0", (Some(true), Some(false))),
+        ("|0|1", (Some(false), Some(true))),
+        ("||", (None, None)),
+        ("|1|", (Some(true), None)),
+        ("||0", (None, Some(false))),
+    ] {
+        let row =
+            format!("CLIENT_PANE|301|1700000003|$0|1700000001|/dev/pts/5|%1|t|/x|0|sh|1{told}");
+        let o = observation(&mutate(6, &row)).expect(&row);
+        let pane = o.clients[1].pane.as_ref().unwrap();
+        assert_eq!((pane.wants_mouse, pane.full_screen), expected, "{row}");
+    }
+    for told in ["|0", "|2|0", "|0|on", "|0|0|0", "|-1|0"] {
+        let row =
+            format!("CLIENT_PANE|301|1700000003|$0|1700000001|/dev/pts/5|%1|t|/x|0|sh|1{told}");
+        assert!(observation(&mutate(6, &row)).is_none(), "{row}");
+    }
     // Unsafe optional pane text withdraws only the pane sample.
     let o = observation(&mutate(
         6,

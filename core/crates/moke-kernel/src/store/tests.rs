@@ -611,6 +611,7 @@ async fn check_remember(session: &str) {
         persistent: true,
         uses_mosh: false,
         ssh_fallback: false,
+        desktop: false,
     };
     assert!(
         hub.register_seeded(reg, seed["recorded"]["seed"].as_str().unwrap(), "seed")

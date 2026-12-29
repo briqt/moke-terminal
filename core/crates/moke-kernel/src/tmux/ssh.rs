@@ -5,7 +5,7 @@ use super::*;
 use crate::{
     identity::SessionNetworkEpoch,
     platform::{DialApproval, HostAnswer, HostRequest, Platform},
-    session::{self, Seed, Session, Unreached},
+    session::{self, Errand, Seed, Session, Unreached},
 };
 use moke_domain::EffectiveTarget;
 use moke_ssh::{ConnectOptions, SshConnect, SshError, hooks::Expecting, runtime::SshExecutor};
@@ -123,16 +123,31 @@ impl Driver {
     }
 }
 
+/// What needs no connection of its own.
+pub(super) fn errand(effect: &TmuxEffect) -> Option<(TmuxScope, Errand)> {
+    let (step, errand) = match effect {
+        E::Observe { step, plan, .. } => (step, Errand::Read(plan.clone())),
+        E::Operate { step, plan }
+            if matches!(plan.mutation, TmuxMutation::Scroll { desktop: true, .. }) =>
+        {
+            (step, Errand::Scroll(plan.clone()))
+        }
+        _ => return None,
+    };
+    Some((step.scope.clone(), errand))
+}
+
 impl Native {
-    pub(super) fn observe(
+    /// Runs on the connection of the terminal, without any worker of the host.
+    pub(super) fn run(
         self,
         id: OperationId,
         scope: TmuxScope,
-        plan: TmuxReadPlan,
-        observation: watch::Receiver<()>,
+        errand: Errand,
+        running: watch::Receiver<()>,
     ) {
         self.port.handle.clone().spawn(async move {
-            let _observation = observation;
+            let _running = running;
             self.session.await_review().await;
             let port = self.port.clone();
             let Some(execution) = port
@@ -154,7 +169,7 @@ impl Native {
             let session = self.port.session(self.op).await.ok().flatten();
             let output = if let Some(session) = session {
                 port.handle
-                    .spawn(async move { session.observe(scope, plan).await })
+                    .spawn(async move { session.errand(scope, errand).await })
                     .await
                     .unwrap_or(Err(Unreached::Failed))
             } else {

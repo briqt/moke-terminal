@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use super::*;
-use moke_domain::{TmuxScope, TmuxSystem, tmux_machine::TmuxReadPlan};
+use moke_domain::{
+    TmuxScope, TmuxSystem,
+    tmux_machine::{TmuxReadPlan, TmuxReady, TmuxWritePlan},
+};
 use tokio::sync::Semaphore;
 
 /// Observations of one terminal that may wait for their channel to open. An
@@ -19,14 +22,36 @@ pub(super) struct Access {
     /// What the probe of this very connection found.
     pub(super) system: Option<TmuxSystem>,
 }
+/// What may run beside the terminal, on its own connection.
+pub(crate) enum Errand {
+    Read(TmuxReadPlan),
+    /// How the wheel behaves for a desktop. Its host keeps no password that
+    /// could authorize another connection, and nobody is to be asked for one
+    /// because of the wheel.
+    Scroll(TmuxWritePlan),
+}
+impl Errand {
+    fn ready(&self) -> &TmuxReady {
+        match self {
+            Self::Read(plan) => &plan.ready,
+            Self::Scroll(plan) => &plan.ready,
+        }
+    }
+    fn command(&self, system: Option<TmuxSystem>) -> Option<String> {
+        match self {
+            Self::Read(plan) => plan.command(system),
+            Self::Scroll(plan) => plan.command(),
+        }
+    }
+}
 impl Session {
-    pub(crate) async fn observe(
+    pub(crate) async fn errand(
         &self,
         scope: TmuxScope,
-        plan: TmuxReadPlan,
+        errand: Errand,
     ) -> Result<String, Unreached> {
         let failed = Unreached::Failed;
-        let ready = plan.ready.clone();
+        let ready = errand.ready().clone();
         let (lender, openings, system) = self
             .turn(move |d| {
                 let access = d.access.as_ref()?;
@@ -45,7 +70,7 @@ impl Session {
             .ok()
             .flatten()
             .ok_or(failed)?;
-        let script = plan.command(system).ok_or(failed)?;
+        let script = errand.command(system).ok_or(failed)?;
         let route = match lender {
             Lender::Route(route) => route,
             Lender::Pool(pool) => {

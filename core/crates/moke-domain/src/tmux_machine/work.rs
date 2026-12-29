@@ -123,7 +123,7 @@ impl TmuxHub {
                 !c.terminated
                     && c.reg.ready.as_ref() == Some(&plan.ready)
                     && match &plan.mutation {
-                        Mutation::Scroll { binding } => {
+                        Mutation::Scroll { binding, .. } => {
                             c.view.verified().is_some()
                                 && c.view.current().is_some_and(|b| {
                                     b.owner == binding.owner
@@ -300,7 +300,8 @@ impl TmuxHub {
             if !valid {
                 return self.tracked(j, binding);
             }
-            return self.write(j, Mutation::Scroll { binding }, false);
+            let desktop = self.get(&key).unwrap().reg.desktop;
+            return self.write(j, Mutation::Scroll { binding, desktop }, false);
         }
         if !valid {
             return self.fail(j);
@@ -417,7 +418,7 @@ impl TmuxHub {
             Code::Failed => Problem::ActionFailed,
             _ => Problem::ResultUnknown,
         };
-        if let Mutation::Scroll { binding } = plan.mutation {
+        if let Mutation::Scroll { binding, .. } = plan.mutation {
             if code != Code::Ok && c.view.current() == Some(&binding) {
                 c.view.problem = Some(if code == Code::Exists {
                     Problem::ResultUnknown

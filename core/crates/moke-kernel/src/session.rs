@@ -23,6 +23,7 @@ use crate::{
     rules::*,
     tmux::Lifecycle,
 };
+pub(crate) use borrow::Errand;
 pub use display::{Display, Input, Snapshot};
 use link::Closer;
 pub use link::{
@@ -1117,6 +1118,7 @@ mod tests {
             persistent: false,
             uses_mosh: false,
             ssh_fallback: false,
+            desktop: false,
         };
         assert!(
             port.tmux_fact(moke_domain::tmux_machine::TmuxInput::Register { connection: reg })
