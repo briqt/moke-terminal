@@ -186,9 +186,9 @@ impl Hub {
                 .flatten()
                 .min();
             let mut changed = true;
-            let page = self
-                .index(self.active)
-                .filter(|&i| self.views[i].find.paging && self.views[i].size.visible());
+            let page = self.index(self.active).filter(|&i| {
+                self.views[i].find.paging && self.views[i].size.visible() && rx.is_empty()
+            });
             tokio::select! {
                 _=std::future::ready(()), if page.is_some()=>{
                     changed=false;
