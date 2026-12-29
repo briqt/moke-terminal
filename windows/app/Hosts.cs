@@ -169,6 +169,7 @@ public sealed partial class MainWindow
                 UpdateHostTargets();
                 if (!editingHost && savedHosts.Any(h => h.RouteNetwork != ""))
                     ReadNetworks(ok => { if (ok && browsing && !editingHost) DrawCards(); });
+                RememberDefaultName();
                 UpdateHostMenu(data);
                 if (previous == null || !previous.SequenceEqual(savedHosts) || !previousConfig.SequenceEqual(configuration)) UpdateDefault();
             }
@@ -312,7 +313,7 @@ public sealed partial class MainWindow
                     var label = NetworkName(target.RouteNetwork);
                     hint = hint == "" ? label : hint + " · " + label;
                 }
-                if (IsDefault(target)) hint = hint == "" ? Strings.Default : $"{Strings.Default} · {hint}";
+                if (defaultId.Names(target)) hint = hint == "" ? Strings.Default : $"{Strings.Default} · {hint}";
                 Cell(cells, HostCard(target.Id, target.Label, target.Target, hint, target),
                     i % span, offset + i / span);
                 ++i;
@@ -423,7 +424,7 @@ public sealed partial class MainWindow
             };
             actions.Items.Add(item);
         }
-        if (target is { CanConnect: true } && !IsDefault(target))
+        if (target is { CanConnect: true } && !defaultId.Names(target))
             ActionItem(Strings.SetDefault, () => SetDefault(OpenChoice.For(target)));
         if (target is { Config: true })
             ActionItem(Strings.Details, () => ShowDetails(target, open));

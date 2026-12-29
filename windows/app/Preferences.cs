@@ -421,6 +421,7 @@ public sealed partial class MainWindow
         tmuxScroll.IsOn = data.Field("tmuxScroll").ValueKind != JsonValueKind.False;
         folders.SelectedIndex = data.Flag("newTabAtHome") ? 1 : 0;
         defaultId = savedDefault = OpenChoice.Read(data.Field("defaultShell"));
+        defaultHostName = data.Str("defaultHostName");
         ApplyTheme();
         var bounds = data.Field("window");
         uint dpi = Native.GetDpiForWindow(hwnd);

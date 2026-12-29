@@ -326,6 +326,7 @@ impl Service {
                 let id = match &self.settings.shells.default {
                     Target::Auto => cat.automatic.as_ref(),
                     Target::Local(id) => Some(id),
+                    _ if args["defaultGone"] == true => cat.automatic.as_ref(),
                     _ => None,
                 };
                 id.is_some_and(|id| {
@@ -343,7 +344,7 @@ impl Service {
         }
         let cat = self.catalog.as_ref().unwrap();
         let default = &self.settings.shells.default;
-        let selection = cat.select(default, None, |_| args["hostDeleted"] != true);
+        let selection = cat.select(default, None, |_| args["defaultGone"] != true);
         if j.op == Op::Shells {
             let resolved = selection.map(|s| s.target).unwrap_or_default();
             let items = cat
@@ -513,6 +514,54 @@ mod tests {
                 .unwrap();
         });
     }
+    #[test]
+    fn a_default_host_that_is_gone_opens_the_automatic_shell() {
+        use moke_desktop::local_shell::Shell;
+        let root = std::env::temp_dir().join(format!("moke-default-gone-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        {
+            let mut service = Service {
+                storage: Some(Storage::open_profile(&root).unwrap()),
+                catalog: Some(Catalog {
+                    shells: vec![Shell {
+                        id: ShellId::Cmd,
+                        name: None,
+                        icon: String::new(),
+                        hidden: false,
+                        program: Some(std::env::var_os("ComSpec").unwrap().into()),
+                        raw_arguments: None,
+                        directory: None,
+                    }],
+                    automatic: Some(ShellId::Cmd),
+                }),
+                ..Default::default()
+            };
+            // Deleted from the saved hosts, and no longer named by the SSH configuration.
+            for default in [
+                Target::Host("deleted".into()),
+                Target::SshConfig("forge".into()),
+            ] {
+                service.settings.shells.default = default;
+                let open = |args| Job {
+                    id: 1,
+                    op: Op::Open,
+                    view: 1,
+                    args,
+                    cancel: Default::default(),
+                };
+                let Ok(Answer::Start(start)) = service.answer(&open(json!({"defaultGone":true})))
+                else {
+                    panic!("no shell for a default that is gone");
+                };
+                assert_eq!(start.item["id"], "cmd");
+                assert_eq!(start.missing, Some(json!({"host":true})));
+                // Nothing else may put a shell in place of a host.
+                assert!(matches!(service.answer(&open(json!({}))), Err("missing")));
+            }
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn unsupported_settings_root_is_reported_and_preserved() {
         let root = std::env::temp_dir().join(format!("moke-root-{}", std::process::id()));
