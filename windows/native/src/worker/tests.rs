@@ -11,12 +11,12 @@ pub(super) async fn exchange(
     text: Option<String>,
     _: Arc<AtomicBool>,
     _: u32,
-) -> Result<String> {
+) -> Result<moke_desktop::remote::InputText> {
     TEXT.with(|slot| {
         if let Some(text) = text {
             slot.replace(text);
         }
-        Ok(slot.borrow().clone())
+        Ok(slot.borrow().clone().into())
     })
 }
 
@@ -172,7 +172,10 @@ fn drag_copy_clears_selection_and_paste_reaches_shell() {
             view.finish_transfer(copied).await;
             assert_eq!(text(&view).await, "echo MOKE-OK");
             assert_eq!(
-                exchange(0, None, Default::default(), 1).await.unwrap(),
+                exchange(0, None, Default::default(), 1)
+                    .await
+                    .unwrap()
+                    .as_str(),
                 "echo MOKE-OK"
             );
             view.shared.auto_copy.store(false, Ordering::Release);
@@ -210,7 +213,10 @@ fn drag_copy_clears_selection_and_paste_reaches_shell() {
                 view.finish_transfer(result).await;
                 assert!(!view.shared.selected.load(Ordering::Acquire));
                 assert_eq!(
-                    exchange(0, None, Default::default(), 1).await.unwrap(),
+                    exchange(0, None, Default::default(), 1)
+                        .await
+                        .unwrap()
+                        .as_str(),
                     "echo MOKE-OK"
                 );
             }
@@ -550,3 +556,5 @@ fn releasing_enter_after_a_question_ends_is_not_another_answer() {
         .unwrap()
     })
 }
+
+mod answer;

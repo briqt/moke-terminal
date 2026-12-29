@@ -721,6 +721,16 @@ pub unsafe extern "C" fn moke_key(h: *mut Host, view: u64, key: *const Key) -> i
         })
     }
 }
+// Each UTF-16 unit needs at most three UTF-8 bytes, including replacements.
+// Avoid releasing partially decoded input during a buffer growth.
+fn input_text_lossy(units: &[u16]) -> moke_desktop::remote::InputText {
+    let mut text = moke_desktop::remote::InputText::new(String::with_capacity(units.len() * 3));
+    text.extend(
+        char::decode_utf16(units.iter().copied()).map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER)),
+    );
+    text
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn moke_text(h: *mut Host, view: u64, data: *const u16, units: usize) -> i32 {
     unsafe {
