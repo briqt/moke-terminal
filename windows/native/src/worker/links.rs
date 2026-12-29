@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use super::*;
+use crate::graphics::Presented;
 use moke_kernel::selection::{OpenLink, VtFrameCell, link_at};
-use std::sync::Weak;
 
 #[derive(Default)]
 pub(super) struct Hover {
@@ -25,13 +25,17 @@ enum Route {
 fn route(p: Pointer, pressed: bool) -> Route {
     match (p.action, p.button) {
         (5, _) => Route::Hover,
-        (1, 1) if p.modifiers & 8 != 0 => Route::CheckLink,
+        (1, 1) if p.modifiers & 28 == 8 => Route::CheckLink,
         (0 | 2 | 4, 1) if pressed => Route::FinishClick,
         _ => Route::Pass,
     }
 }
 
 impl View {
+    pub(super) fn crop_pixels(&self, frame: &Frame) -> i32 {
+        self.cropped * i32::from(frame.size.cell_height) / 120
+    }
+
     fn link_cell(&self, (x, y): (i32, i32)) -> Option<VtFrameCell> {
         let frame = self.frame.as_ref()?;
         let shell = self.shell.as_ref()?;
@@ -39,6 +43,7 @@ impl View {
         let x = x.checked_sub(self.size.padding())?;
         let y = y.checked_sub(self.size.px(10) as i32)?;
         let h = i32::from(g.cell_height);
+        let crop = self.crop_pixels(frame);
         let col = x / i32::from(g.cell_width);
         if shell.published == 0
             || x < 0
@@ -52,8 +57,8 @@ impl View {
             binding: crate::selection::BINDING,
             frame_id: shell.published,
             first_row: frame.first,
-            rows: i32::from(g.rows) + i32::from(self.cropped > 0),
-            row: frame.first + (y + self.cropped * h / 120) / h,
+            rows: i32::from(g.rows) + i32::from(crop > 0),
+            row: frame.first + (y + crop) / h,
             col,
         })
     }
@@ -77,7 +82,7 @@ impl View {
         &mut self,
         p: Pointer,
         sequence: u32,
-        drawn: Weak<Frame>,
+        drawn: Presented,
     ) -> Result<()> {
         match route(p, self.hover.pressed) {
             Route::Hover => {
@@ -86,7 +91,8 @@ impl View {
                     pos.and_then(|at| self.link_cell(at))
                         .map(|c| (c.row, c.col))
                 };
-                let changed = key(self.hover.point) != key(point);
+                let changed = key(self.hover.point) != key(point)
+                    || (point.is_none() && !self.hover.spans.is_empty());
                 self.hover.point = point;
                 if point.is_none() {
                     self.hover.spans = Arc::default();
@@ -99,11 +105,9 @@ impl View {
                 return Ok(());
             }
             Route::CheckLink => {
-                if self
-                    .frame
-                    .as_ref()
-                    .is_some_and(|f| drawn.ptr_eq(&Arc::downgrade(f)))
-                    && let Some(link) = self.link((p.x, p.y)).await
+                if self.frame.as_ref().is_some_and(|f| {
+                    drawn.matches(f, self.crop_pixels(f), self.size, self.generation)
+                }) && let Some(link) = self.link((p.x, p.y)).await
                     && !self.revoked.load(Ordering::Acquire)
                 {
                     self.hover.pressed = true;

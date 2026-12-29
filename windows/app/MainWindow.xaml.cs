@@ -632,6 +632,7 @@ public sealed partial class MainWindow : Window
         if (button == 0 || host.Closing) return;
         Native.moke_pointer(host.Handle, bound, Pointer(e, 2));
         button = 0;
+        TrackLink(Pointer(e, 5));
         edge.Stop();
         Terminal.ReleasePointerCapture(e.Pointer);
         e.Handled = true;

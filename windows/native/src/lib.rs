@@ -140,7 +140,7 @@ enum Message {
     Key(input::Stroke),
     Text(moke_desktop::remote::InputText),
     Compose(String),
-    Pointer(Pointer, u32, std::sync::Weak<moke_vt::Frame>),
+    Pointer(Pointer, u32, graphics::Presented),
     Command(u64, u64, Op, Arc<AtomicBool>, serde_json::Value),
     Cancel,
     Shutdown,
@@ -159,7 +159,7 @@ struct Shared {
     events: Events,
     chain: Mutex<Option<(u64, IDXGISwapChain1)>>,
     drawing: Mutex<Option<(u64, Arc<graphics::material::Drawing>)>>,
-    presented: Mutex<std::sync::Weak<moke_vt::Frame>>,
+    presented: Mutex<graphics::Presented>,
     cursor: AtomicU32,
     mouse: AtomicU32,
     selected: AtomicBool,
@@ -474,6 +474,7 @@ pub unsafe extern "C" fn moke_surface(
                 let _ = graphics::bind(&old, None);
             }
             h.shared.set_drawing(None);
+            h.shared.show_frame(None);
             h.view = view;
             h.size = Size::default();
             h.shared.mouse.store(0, Ordering::Release);
@@ -603,6 +604,7 @@ unsafe fn resize(
             };
             let changed = previous.as_ref().map(|(_, d)| d.as_ref()) != drawing.as_deref();
             if !s.visible() && h.size.visible() {
+                h.shared.show_frame(None);
                 h.revoked.store(true, Ordering::Release);
             }
             if changed {
@@ -767,7 +769,11 @@ pub unsafe extern "C" fn moke_pointer(h: *mut Host, view: u64, event: *const Poi
                 return PASS;
             }
             let drawn = if p.action == 1 && p.button == 1 {
-                h.shared.presented.lock().unwrap().clone()
+                h.shared
+                    .presented
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone()
             } else {
                 Default::default()
             };

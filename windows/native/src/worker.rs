@@ -868,7 +868,7 @@ impl View {
             self.shared.events.wake.signal()
         }
         self.draw.send_replace(Some(Scene {
-            crop: self.cropped * i32::from(frame.size.cell_height) / 120,
+            crop: self.crop_pixels(&frame),
             frame,
             selection: self.range(),
             highlights: self.find.marks.clone(),
@@ -1002,7 +1002,7 @@ impl View {
         let g = f.size;
         let x =
             ((p.x - self.size.padding()) / i32::from(g.cell_width)).clamp(0, i32::from(g.cols) - 1);
-        let crop = self.cropped * i32::from(g.cell_height) / 120;
+        let crop = self.crop_pixels(f);
         let y = ((p.y - self.size.px(10) as i32 + crop) / i32::from(g.cell_height))
             .clamp(0, i32::from(g.rows) - 1 + i32::from(crop > 0));
         let cell = (x, y + f.first);
