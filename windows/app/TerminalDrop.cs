@@ -10,6 +10,24 @@ namespace MokeTerminal;
 public sealed partial class MainWindow
 {
     private long dropRevision;
+    private TaskCompletionSource<bool>? dropFocus;
+
+    private void CancelDrop()
+    {
+        ++dropRevision;
+        dropFocus?.TrySetResult(false);
+        dropFocus = null;
+    }
+
+    private void RestoreAfterActivation()
+    {
+        if (active && dropFocus != null && DropTarget)
+        {
+            FocusTerminal();
+            if (focus) dropFocus?.TrySetResult(true);
+        }
+        else RestoreFocus();
+    }
 
     private bool DropTarget => CanType && current?.Remote == null && !host.Closing &&
         !offTerminal && !modal && !expandOnce && pendingPaste == null;
@@ -35,7 +53,8 @@ public sealed partial class MainWindow
     {
         var view = bound;
         var epoch = inputEpoch;
-        var revision = ++dropRevision;
+        CancelDrop();
+        var revision = dropRevision;
         bool Current() => revision == dropRevision && epoch == inputEpoch && bound == view && DropTarget;
         var items = await data.GetStorageItemsAsync();
         if (!Current() || items.Count == 0) return;
@@ -45,14 +64,22 @@ public sealed partial class MainWindow
             if (string.IsNullOrEmpty(item.Path)) return;
             paths.Add((JsonNode?)JsonValue.Create(item.Path));
         }
-        if (!active) Activate();
-        FocusTerminal();
-        void Submit()
+        // A drop can arrive before either window activation or keyboard
+        // focus. Wait for those transitions on the original binding only.
+        var ready = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        dropFocus = ready;
+        try
         {
+            if (!active) Activate();
+            if (active && Current()) RestoreAfterActivation();
+            if (!await ready.Task.WaitAsync(TimeSpan.FromSeconds(3))) return;
             if (Current() && active && focus)
                 host.Send("dropFiles", view, new() { ["paths"] = paths });
         }
-        if (active && focus) Submit();
-        else DispatcherQueue.TryEnqueue(Submit);
+        catch (TimeoutException) { }
+        finally
+        {
+            if (dropFocus == ready) dropFocus = null;
+        }
     }
 }
