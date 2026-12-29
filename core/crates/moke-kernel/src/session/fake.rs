@@ -2474,6 +2474,7 @@ async fn only_keys_show_early_and_all_input_counts_once_as_it_leaves() {
     };
     enum Way {
         User(VtInput),
+        Commit(&'static str),
         Scroll(VtInput),
         Submit,
         Attach { withdrawn: bool },
@@ -2492,6 +2493,9 @@ async fn only_keys_show_early_and_all_input_counts_once_as_it_leaves() {
             (Scroll(physical("DPAD_UP")), "a", "a", "ab", 3),
             (User(paste), "ab", "ab", "abxy", 2),
             (User(extra(macros())), "ab", "ab", "abxy", 2),
+            // A keyboard or an input method commits one character as a key.
+            (Commit("l"), "abl", "ablc", "abl", 1),
+            (Commit("xy"), "ab", "ab", "abxy", 2),
             (User(combo(macros())), "ab", "ab", "abgxy", 3),
             // Not typed: all is dropped.
             (Submit, "a", "a", "abls", 3),
@@ -2518,6 +2522,11 @@ async fn only_keys_show_early_and_all_input_counts_once_as_it_leaves() {
                     .unwrap();
                 match &way {
                     User(input) => intend(&session, input.clone(), Source::User).await,
+                    Commit(text) => {
+                        let input = Input::committed(text.to_string().into());
+                        let sent = session.turn(|d| d.input(input, Source::User));
+                        assert_eq!(sent.await.unwrap(), InputResult::Accepted);
+                    }
                     Scroll(input) => {
                         intend(&session, input.clone(), Source::Scroll(7, mode)).await;
                     }

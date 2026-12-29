@@ -929,6 +929,22 @@ pub enum Input {
     /// any other. The host's request is read here, in order with its output.
     Keys(Vec<ConsoleKey>, Option<VtInput>),
 }
+impl Input {
+    /// What a keyboard or an input method commits. A single character is a key, and only a key can show before the
+    /// peer answers. More than that is text put in as a whole.
+    pub fn committed(mut text: zeroize::Zeroizing<String>) -> Self {
+        let mut chars = text.chars();
+        if let (Some(only), None) = (chars.next(), chars.next()) {
+            let key = VtInput::Character {
+                scalar: only.into(),
+                physical: false,
+                modifiers: 0,
+            };
+            return Self::Encode(key, 1);
+        }
+        Self::Bytes(std::mem::take(&mut *text).into_bytes())
+    }
+}
 
 #[cfg(test)]
 mod tests {
