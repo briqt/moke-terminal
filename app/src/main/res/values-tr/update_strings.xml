@@ -2,8 +2,7 @@
 <resources>
     <string name="about_changelog">Değişiklik günlüğü</string>
     <string name="update_download_install">İndir ve yükle</string>
-    <string name="update_notes">Tüm sürüm notlarını görüntüle</string>
-    <string name="update_browser">Tarayıcıda indir</string>
+    <string name="update_browser">GitHub\'dan indir</string>
     <string name="update_downloading_title">%1$s indiriliyor</string>
     <string name="update_downloaded">%1$s / %2$s (%%%3$d)</string>
     <string name="update_downloaded_unknown">%1$s indirildi</string>

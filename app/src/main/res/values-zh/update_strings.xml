@@ -2,8 +2,7 @@
 <resources>
     <string name="about_changelog">更新日志</string>
     <string name="update_download_install">下载并安装</string>
-    <string name="update_notes">查看完整说明</string>
-    <string name="update_browser">在浏览器中下载</string>
+    <string name="update_browser">前往 GitHub 下载</string>
     <string name="update_downloading_title">正在下载 %1$s</string>
     <string name="update_downloaded">已下载 %1$s / %2$s（%3$d%%）</string>
     <string name="update_downloaded_unknown">已下载 %1$s</string>

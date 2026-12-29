@@ -11,7 +11,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -48,6 +50,7 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -207,9 +210,9 @@ internal fun UpdateSheet(
                 UpdateInstaller.State.NeedsPermission -> Unit
                 UpdateInstaller.State.Idle -> {
                     val offered = details?.hasPackage != false
-                    Notes(details, notes, inBrowser, if (offered) null else stringResource(R.string.update_no_package))
-                    if (offered) Primary(R.string.update_download_install) { installer.start(release) }
-                    else Primary(R.string.update_browser, inBrowser)
+                    Notes(details, notes, if (offered) null else stringResource(R.string.update_no_package))
+                    if (offered) DownloadActions(R.string.update_download_install, { installer.start(release) }, inBrowser)
+                    else PanelButton(R.string.update_browser, inBrowser)
                 }
                 is UpdateInstaller.State.Downloading -> {
                     MokeProgressBar(fraction = progressFraction(state.downloadedBytes, state.totalBytes))
@@ -222,15 +225,15 @@ internal fun UpdateSheet(
                             Text(stringResource(R.string.update_hide))
                         }
                     }
-                    Quiet(R.string.update_browser, inBrowser)
+                    PanelButton(R.string.update_browser, inBrowser, tonal = true)
                 }
                 UpdateInstaller.State.Verifying -> {
                     MokeProgressBar()
                     Note(R.string.update_verifying)
                 }
                 is UpdateInstaller.State.Ready -> {
-                    Notes(details, notes, inBrowser, if (state.replacesThisApp) interruption(work()) else null)
-                    Primary(R.string.update_install, installer::install)
+                    Notes(details, notes, if (state.replacesThisApp) interruption(work()) else null)
+                    PanelButton(R.string.update_install, installer::install)
                 }
                 is UpdateInstaller.State.Installing -> {
                     Note(R.string.update_confirming)
@@ -238,15 +241,19 @@ internal fun UpdateSheet(
                 }
                 UpdateInstaller.State.Installed -> {
                     Note(R.string.update_other_installed_text)
-                    Primary(R.string.update_open_other) { context.openOtherApp() }
+                    PanelButton(R.string.update_open_other, { context.openOtherApp() })
                     Quiet(R.string.action_close, installer::closePanel)
                 }
                 is UpdateInstaller.State.Failed -> {
                     val why = failureText(state)
                     val kept = if (state.reason.keepsDownload) "\n" + stringResource(R.string.update_kept) else ""
                     InfoNote(why + kept, error = true)
-                    Primary(R.string.action_retry) { installer.start(release) }
-                    TwoQuiet(R.string.action_close, installer::closePanel, R.string.update_browser, inBrowser)
+                    if (state.reason == UpdateInstaller.Failure.MISSING || details?.hasPackage == false) {
+                        PanelButton(R.string.update_browser, inBrowser)
+                    } else {
+                        DownloadActions(R.string.action_retry, { installer.start(release) }, inBrowser)
+                        Quiet(R.string.action_close, installer::closePanel)
+                    }
                 }
             }
         }
@@ -263,7 +270,7 @@ private fun interruption(work: WorkInUse): String? = when {
 
 @Composable
 private fun ColumnScope.Notes(
-    details: ReleaseDetails?, translations: Map<String, ReleaseNotes>?, inBrowser: () -> Unit, notice: String?,
+    details: ReleaseDetails?, translations: Map<String, ReleaseNotes>?, notice: String?,
 ) {
     val language = LocalConfiguration.current.locales[0]?.language
     val full = translations?.get(if (language == "zh") "zh" else "en")
@@ -271,7 +278,7 @@ private fun ColumnScope.Notes(
     val list: @Composable (String?) -> Unit = { inlineNotice ->
         LazyColumn(Modifier.fillMaxWidth(), state = scroll, verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (inlineNotice != null) item { InfoNote(inlineNotice) }
-            if (translations != null) releaseItems(full, details, inBrowser)
+            if (translations != null) releaseItems(full, details)
         }
     }
     Box(Modifier.weight(1f, fill = false).fillMaxWidth()) {
@@ -303,7 +310,7 @@ private fun NotesWithNotice(notice: String, list: @Composable (String?) -> Unit)
     }
 }
 
-private fun LazyListScope.releaseItems(full: ReleaseNotes?, details: ReleaseDetails?, inBrowser: () -> Unit) {
+private fun LazyListScope.releaseItems(full: ReleaseNotes?, details: ReleaseDetails?) {
     items(full?.highlights ?: details?.highlights.orEmpty()) { NoteItem(it, highlight = true) }
     full?.sections?.forEach { section ->
         item {
@@ -315,7 +322,6 @@ private fun LazyListScope.releaseItems(full: ReleaseNotes?, details: ReleaseDeta
         }
         items(section.items) { NoteItem(it, highlight = false) }
     }
-    if (full == null) item { Quiet(R.string.update_notes, inBrowser) }
 }
 
 @Composable
@@ -332,22 +338,25 @@ private fun Note(text: Int) =
     Text(stringResource(text), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
 @Composable
-private fun Primary(label: Int, onClick: () -> Unit) {
-    MokeButton(onClick = onClick, modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp)) { Text(stringResource(label)) }
+private fun PanelButton(label: Int, onClick: () -> Unit, modifier: Modifier = Modifier, tonal: Boolean = false) {
+    MokeButton(onClick = onClick, tonal = tonal, modifier = modifier.fillMaxWidth().heightIn(min = 44.dp)) {
+        Text(stringResource(label), textAlign = TextAlign.Center)
+    }
+}
+
+/** The longer label sets the height of both buttons when text wraps. */
+@Composable
+private fun DownloadActions(primary: Int, start: () -> Unit, inBrowser: () -> Unit) {
+    Column(Modifier.fillMaxWidth().height(IntrinsicSize.Min), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        PanelButton(primary, start, Modifier.weight(1f))
+        PanelButton(R.string.update_browser, inBrowser, Modifier.weight(1f), tonal = true)
+    }
 }
 
 @Composable
 private fun Quiet(label: Int, onClick: () -> Unit) {
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         TextButton(onClick = onClick) { Text(stringResource(label), color = MaterialTheme.colorScheme.onSurface) }
-    }
-}
-
-@Composable
-private fun TwoQuiet(first: Int, onFirst: () -> Unit, second: Int, onSecond: () -> Unit) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-        TextButton(onClick = onFirst) { Text(stringResource(first)) }
-        TextButton(onClick = onSecond) { Text(stringResource(second), color = MaterialTheme.colorScheme.onSurface) }
     }
 }
 
