@@ -214,3 +214,85 @@ pub fn session_close_hides_message(
 ) -> bool {
     domain::session_close_hides_message(&state, has_selection, unknown, observe_current)
 }
+
+#[derive(uniffi::Record)]
+pub struct SessionRowRequest {
+    pub label: String,
+    pub address: String,
+    pub user: String,
+    pub custom: String,
+    pub remote_session: String,
+    pub program_title: String,
+    pub directory: String,
+    pub home: String,
+    pub mosh: bool,
+    pub telnet: bool,
+    pub ungrouped: bool,
+}
+
+#[uniffi::remote(Record)]
+pub struct SessionRowText {
+    pub title: String,
+    pub before: String,
+    pub idle: String,
+    pub after: String,
+}
+
+#[uniffi::export]
+pub fn session_row(input: SessionRowRequest) -> SessionRowText {
+    domain::session_row(SessionRowInput {
+        label: &input.label,
+        address: &input.address,
+        user: &input.user,
+        custom: &input.custom,
+        remote_session: &input.remote_session,
+        program_title: &input.program_title,
+        directory: &input.directory,
+        home: &input.home,
+        mosh: input.mosh,
+        telnet: input.telnet,
+        ungrouped: input.ungrouped,
+    })
+}
+
+#[uniffi::export]
+pub fn session_row_directory(uri: String) -> Option<String> {
+    domain::session_row_directory(&uri)
+}
+
+#[derive(uniffi::Record)]
+pub struct SessionRowName {
+    pub opened: u64,
+    pub target: String,
+    pub title: String,
+}
+
+#[derive(uniffi::Object, Default)]
+pub struct SessionRowNumbers(std::sync::Mutex<SessionRowMarks>);
+
+#[uniffi::export]
+impl SessionRowNumbers {
+    #[uniffi::constructor]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Pass all live rows, including rows hidden by a collapsed group.
+    pub fn titles(&self, rows: Vec<SessionRowName>) -> Vec<String> {
+        let mut entries = rows
+            .into_iter()
+            .map(|row| {
+                (
+                    row.opened,
+                    row.target,
+                    SessionRowText {
+                        title: row.title,
+                        ..Default::default()
+                    },
+                )
+            })
+            .collect::<Vec<_>>();
+        self.0.lock().unwrap().apply(&mut entries);
+        entries.into_iter().map(|(_, _, text)| text.title).collect()
+    }
+}

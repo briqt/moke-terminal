@@ -526,3 +526,159 @@ pub fn session_should_poll_tmux(
 ) -> bool {
     observe_current || panel_open || close_unknown
 }
+
+/// All inputs are for display. A title must never become a working directory
+/// for a new process, a file operation or a remote command.
+#[derive(Default)]
+pub struct SessionRowInput<'a> {
+    pub label: &'a str,
+    pub address: &'a str,
+    pub user: &'a str,
+    pub custom: &'a str,
+    pub remote_session: &'a str,
+    /// The verified pane title inside tmux, the program or OSC title otherwise.
+    pub program_title: &'a str,
+    pub directory: &'a str,
+    pub home: &'a str,
+    pub mosh: bool,
+    pub telnet: bool,
+    pub ungrouped: bool,
+}
+
+#[derive(Default)]
+pub struct SessionRowText {
+    pub title: String,
+    /// Wrap the localized status (or idle text when absent) with these parts.
+    pub before: String,
+    pub idle: String,
+    pub after: String,
+}
+
+fn prompt_directory<'a>(title: &'a str, user: &str) -> Option<&'a str> {
+    let (host, path) = title
+        .strip_prefix(user)?
+        .strip_prefix('@')?
+        .split_once(':')?;
+    let path = trim(path);
+    (!user.is_empty()
+        && !host.is_empty()
+        && !host.contains(['@', '/'])
+        && !host.contains(whitespace)
+        && (path == "~" || path.starts_with("~/") || path.starts_with('/')))
+    .then_some(path)
+}
+
+/// OSC 7 carries a file URI. Read only the absolute path, for the row label.
+pub fn session_row_directory(uri: &str) -> Option<String> {
+    let rest = uri.strip_prefix("file://")?;
+    let mut bytes = rest[rest.find('/')?..].bytes();
+    let mut decoded = Vec::new();
+    while let Some(b) = bytes.next() {
+        decoded.push(if b == b'%' {
+            let mut digit = || (bytes.next()? as char).to_digit(16);
+            (digit()? * 16 + digit()?) as u8
+        } else {
+            b
+        });
+    }
+    let text = String::from_utf8(decoded).ok()?;
+    session_safe_text(&text, SESSION_TITLE_LIMIT).then_some(text)
+}
+
+pub fn session_row(input: SessionRowInput<'_>) -> SessionRowText {
+    let program = session_osc_title(input.mosh, input.program_title);
+    let prompt = prompt_directory(&program, input.user);
+    let directory = if input.directory.is_empty() {
+        prompt.unwrap_or_default()
+    } else {
+        input.directory
+    };
+    let path = directory.trim_end_matches(['/', '\\']);
+    let home = input.home.trim_end_matches(['/', '\\']);
+    let leaf = if !home.is_empty()
+        && (path == home || path.contains('\\') && path.eq_ignore_ascii_case(home))
+    {
+        "~"
+    } else if path.is_empty() || path.ends_with(':') && directory.ends_with('\\') {
+        directory
+    } else {
+        path.rsplit(['/', '\\']).next().unwrap_or_default()
+    };
+    let session = trim(input.remote_session);
+    let program = if prompt.is_some() { "" } else { &program };
+    let title =
+        session_user_value(Some(input.custom)).unwrap_or_else(|| match (session, program) {
+            ("", "") if !leaf.is_empty() => leaf.to_owned(),
+            ("", "") => input.label.to_owned(),
+            (name, "") | ("", name) => name.to_owned(),
+            (name, title) => format!("{name}{SEPARATOR}{title}"),
+        });
+    let idle = if !directory.is_empty() && title != directory {
+        directory.to_owned()
+    } else if input.address.is_empty() {
+        input.label.to_owned()
+    } else if input.user.is_empty() {
+        input.address.to_owned()
+    } else {
+        format!("{}@{}", input.user, input.address)
+    };
+    let before = if input.ungrouped && !input.label.is_empty() {
+        format!("{}{SEPARATOR}", input.label)
+    } else {
+        String::new()
+    };
+    let after = if input.mosh {
+        format!("{SEPARATOR}mosh")
+    } else if input.telnet {
+        format!("{SEPARATOR}Telnet")
+    } else {
+        String::new()
+    };
+    SessionRowText {
+        title,
+        before,
+        idle,
+        after,
+    }
+}
+
+/// A copy keeps its number for the lifetime of this name and target.
+/// Keys are opening sequence numbers, independent of display order.
+#[derive(Default)]
+pub struct SessionRowMarks(HashMap<u64, (String, String, String)>);
+impl SessionRowMarks {
+    pub fn apply(&mut self, rows: &mut [(u64, String, SessionRowText)]) {
+        let mut groups: HashMap<(&str, &str), Vec<u64>> = HashMap::new();
+        for (id, target, title) in rows.iter() {
+            groups.entry((target, &title.title)).or_default().push(*id);
+        }
+        let mut next = HashMap::new();
+        for ((target, title), mut group) in groups {
+            group.sort_unstable();
+            let mut used = Vec::new();
+            for &id in &group {
+                if let Some((t, n, mark)) = self.0.get(&id)
+                    && t == target
+                    && n == title
+                {
+                    used.push(mark.clone());
+                    next.insert(id, (t.clone(), n.clone(), mark.clone()));
+                }
+            }
+            for &id in group.iter().skip(1) {
+                next.entry(id).or_insert_with(|| {
+                    let mark = session_next_copy_mark(used.iter().map(|m| Some(m.as_str())));
+                    used.push(mark.clone());
+                    (target.to_owned(), title.to_owned(), mark)
+                });
+            }
+        }
+        for (id, _, title) in rows {
+            if let Some((_, _, mark)) = next.get(id) {
+                title.title.push(' ');
+                title.title.push_str(mark);
+            }
+        }
+        self.0 = next;
+    }
+}

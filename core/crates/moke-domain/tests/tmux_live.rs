@@ -286,7 +286,25 @@ chmod 700 "$TMPDIR/wrapper/tmux""#,
     assert_eq!(binding.session, target);
     let client = seen.clients.iter().find(|c| c.identity == binding.client);
     assert!(client.unwrap().pane.is_some());
-    // Its pane is told as tmux has it, whatever the fields look like.
+    for field in ["host", "host_short"] {
+        let title = place.tmux(&format!("display-message -p '#{{{field}}}'"));
+        let title = title.trim();
+        assert!(!title.is_empty());
+        place.tmux(&format!(
+            "select-pane -t '{}' -T {}",
+            target.id,
+            quote(title)
+        ));
+        let (seen, binding) = place.attached(TOKENS[0]);
+        let client = seen
+            .clients
+            .iter()
+            .find(|c| c.identity == binding.client)
+            .unwrap();
+        assert_eq!(client.pane.as_ref().unwrap().title, "", "{field}");
+        assert_ne!(doing(&seen, &target.id).as_deref(), Some(title));
+    }
+    // Preserve program titles verbatim, including wire delimiters.
     let id = place.tmux(&format!(
         "display-message -p -t '{}' '#{{pane_id}}'",
         target.id

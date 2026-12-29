@@ -151,6 +151,7 @@ fn client_formats() -> [String; 2] {
         "#{client_tty}",
     ];
     let client = row(&["CLIENT", pid, created, session, tty]);
+    let title = program_title("#{pane_title}");
     let pane = row(&[
         "CLIENT_PANE",
         pid,
@@ -159,7 +160,7 @@ fn client_formats() -> [String; 2] {
         "#{session_created}",
         tty,
         "#{pane_id}",
-        "#{pane_title}",
+        &title,
         "#{pane_current_path}",
         "#{?pane_in_mode,1,0}",
         "#{pane_current_command}",
@@ -180,11 +181,24 @@ fn safe_pane() -> String {
     format!("#{{==:#{{m:*[[:cntrl:]]*,{all}}},0}}")
 }
 
+// The attached client and the session manager read separate formats.
+// Both tmux's initial hostname and the short form used by shells are noise.
+fn program_title(value: &str) -> String {
+    format!(
+        "#{{?#{{==:#{{pane_title}},#{{host}}}},,#{{?#{{==:#{{pane_title}},#{{host_short}}}},,{value}}}}}"
+    )
+}
+
 /// Rows of all sessions with what their current pane is about. The title is
 /// left out unless a program gave it: until then it is the name of the host.
 fn doing_format() -> String {
-    let title = "#{?#{==:#{pane_title},#{host}},,#{=128:pane_title}}";
-    let pane = [title, "#{pane_current_path}", "#{pane_current_command}"].join("\t");
+    let title = program_title("#{=128:pane_title}");
+    let pane = [
+        title.as_str(),
+        "#{pane_current_path}",
+        "#{pane_current_command}",
+    ]
+    .join("\t");
     let pane = format!("#{{?{},{pane},\t\t}}", safe_pane());
     row(&["SESSION_PANE", "#{session_id}", "#{session_created}", &pane])
 }

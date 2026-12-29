@@ -1,0 +1,120 @@
+// Copyright (C) 2026 briqt
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use moke_domain::*;
+
+#[test]
+fn session_row_titles_and_idle_detail() {
+    for (custom, tmux, osc, path, title, detail) in [
+        ("", "", "", "", "Work", "dev@box"),
+        ("", "", "Editor", "/a", "Editor", "/a"),
+        ("", "", "dev@node: ~/src/api", "", "api", "~/src/api"),
+        ("", "", "dev@node: ~", "", "~", "dev@box"),
+        ("", "", "dev@node:/usr/bin", "/real/api", "api", "/real/api"),
+        ("", "", "me@node: /src", "", "me@node: /src", "dev@box"),
+        ("", "", "dev@node: Issue", "", "dev@node: Issue", "dev@box"),
+        ("", "", "dev@: /", "", "dev@: /", "dev@box"),
+        ("", "", "", "/", "/", "dev@box"),
+        ("", "", "", "/home/dev", "~", "/home/dev"),
+        ("", "tools", "", "/srv", "tools", "/srv"),
+        ("", "tools", "Editor", "/srv", "tools · Editor", "/srv"),
+        ("", "tools", "dev@node: ~/src", "", "tools", "~/src"),
+        (" Mine ", "tools", "Editor", "/srv", "Mine", "/srv"),
+        ("/srv", "tools", "Editor", "/srv", "/srv", "dev@box"),
+    ] {
+        let row = session_row(SessionRowInput {
+            custom,
+            remote_session: tmux,
+            program_title: osc,
+            directory: path,
+            home: "/home/dev",
+            user: "dev",
+            address: "box",
+            label: "Work",
+            ..Default::default()
+        });
+        assert_eq!(
+            (row.title.as_str(), row.idle.as_str()),
+            (title, detail),
+            "{osc}"
+        );
+    }
+    let local = session_row(SessionRowInput {
+        directory: r"C:\USERS\Dev\",
+        home: r"C:\Users\Dev",
+        label: "pwsh",
+        ..Default::default()
+    });
+    assert_eq!(local.title, "~");
+    assert_eq!(local.idle, r"C:\USERS\Dev\");
+    for (mosh, telnet, suffix) in [(true, false, " · mosh"), (false, true, " · Telnet")] {
+        let row = session_row(SessionRowInput {
+            mosh,
+            telnet,
+            ungrouped: true,
+            label: "Work",
+            program_title: if mosh { "[mosh] Editor" } else { "Editor" },
+            ..Default::default()
+        });
+        assert_eq!(row.title, "Editor");
+        assert_eq!(row.before, "Work · ");
+        assert_eq!(row.after, suffix);
+    }
+}
+
+#[test]
+fn session_row_numbers_follow_creation_not_position() {
+    let mut marks = SessionRowMarks::default();
+    let mut titles = |rows: &[(u64, &str, &str)]| {
+        let mut list = rows
+            .iter()
+            .map(|&(id, target, title)| {
+                (
+                    id,
+                    target.to_owned(),
+                    SessionRowText {
+                        title: title.to_owned(),
+                        ..Default::default()
+                    },
+                )
+            })
+            .collect::<Vec<_>>();
+        marks.apply(&mut list);
+        list.into_iter()
+            .map(|(_, _, t)| t.title)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        titles(&[
+            (4, "a", "ui"),
+            (1, "a", "ui"),
+            (2, "b", "ui"),
+            (3, "a", "ui")
+        ]),
+        ["ui (3)", "ui", "ui", "ui (2)"]
+    );
+    assert_eq!(titles(&[(4, "a", "ui")]), ["ui (3)"]);
+    assert_eq!(
+        titles(&[(5, "a", "ui"), (4, "a", "ui")]),
+        ["ui (2)", "ui (3)"]
+    );
+    assert_eq!(
+        titles(&[(5, "a", "other"), (4, "c", "ui")]),
+        ["other", "ui"]
+    );
+}
+
+#[test]
+fn session_row_directory_is_display_text() {
+    for (uri, expected) in [
+        ("file://node/a%20b/%E7%95%8C", Some("/a b/界")),
+        ("file:///src", Some("/src")),
+        ("file://node", None),
+        ("file:///a%00b", None),
+        ("file://host/%FF", None),
+        ("file://host/%", None),
+        ("https://node/dir", None),
+    ] {
+        assert_eq!(session_row_directory(uri).as_deref(), expected);
+    }
+}
