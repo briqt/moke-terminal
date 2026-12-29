@@ -9,6 +9,11 @@ pub mod find;
 pub mod remote;
 pub use moke_domain::local_shell;
 
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+mod device;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub mod unix;
+
 #[cfg(windows)]
 pub mod windows;
 #[cfg(windows)]

@@ -1392,6 +1392,7 @@ name = "moke-desktop"
 version = "0.1.0"
 dependencies = [
  "getrandom 0.2.17",
+ "libc",
  "moke-domain",
  "moke-kernel",
  "moke-pty",
