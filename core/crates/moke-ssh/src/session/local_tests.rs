@@ -51,9 +51,12 @@ struct Hooks {
     records: KnownHosts,
     jump: KnownHosts,
     files: Vec<PathBuf>,
+    defaults: bool,
     agent: Agent,
     answer: Option<&'static str>,
     changed: bool,
+    app_conflict: bool,
+    open_file: Option<Arc<crate::local::OpenFile>>,
     enabled: bool,
     waiting: Arc<Notify>,
     events: Arc<Mutex<Events>>,
@@ -65,9 +68,12 @@ impl Hooks {
             records: KnownHosts::default(),
             jump: KnownHosts::default(),
             files: vec![],
+            defaults: false,
             agent: Agent::Disabled,
             answer: Some("pw-test"),
             changed: false,
+            app_conflict: false,
+            open_file: None,
             enabled: true,
             waiting: Default::default(),
             events: Default::default(),
@@ -83,6 +89,18 @@ impl Hooks {
     }
 }
 impl AsyncHooks for Hooks {
+    fn configured_auth(&self, _: Hop) -> Option<crate::local::ConfiguredAuth> {
+        self.open_file
+            .is_some()
+            .then_some(crate::local::ConfiguredAuth {
+                public_key: true,
+                password: true,
+                ..Default::default()
+            })
+    }
+    fn configured_files(&self, _: Hop) -> Option<Arc<crate::local::OpenFile>> {
+        self.open_file.clone()
+    }
     fn local_ssh(&self, hop: Hop) -> Result<Option<LocalSsh>, SshError> {
         if !self.enabled {
             return Ok(None);
@@ -94,13 +112,16 @@ impl AsyncHooks for Hooks {
                 Hop::Jump => self.jump.clone(),
             },
             identities: Some(Identities {
-                files: Some(self.files.clone()),
+                files: (!self.defaults).then(|| self.files.clone()),
+                defaults: self.files.clone(),
                 agent: self.agent.clone(),
                 ..Default::default()
             }),
             report: Arc::new(move |event| {
                 let mut seen = events.lock().unwrap();
                 match event {
+                    LocalEvent::AgentUnavailable => seen.steps.push("unavailable"),
+                    LocalEvent::AgentEmpty => seen.steps.push("empty"),
                     LocalEvent::Host(status) => seen.lookups.push((hop, status.status)),
                     LocalEvent::File { problem, .. } => seen.problems.push(problem),
                     _ => (),
@@ -133,7 +154,14 @@ impl AsyncHooks for Hooks {
     }
     fn verify_host_key(&self, _: Hop, _: HostKeyInfo) -> Hook<HostKeyVerdict> {
         self.events.lock().unwrap().steps.push("verify");
-        Box::pin(async { Ok(HostKeyVerdict::Trust) })
+        let changed = self.app_conflict;
+        Box::pin(async move {
+            Ok(if changed {
+                HostKeyVerdict::Changed
+            } else {
+                HostKeyVerdict::Trust
+            })
+        })
     }
     fn credentials(&self, _: Hop, _: Box<dyn Fn() -> bool + Send>) -> Hook<Credential> {
         self.events.lock().unwrap().steps.push("credentials");
@@ -164,9 +192,16 @@ impl AsyncHooks for Hooks {
 }
 
 #[derive(Clone, Default)]
-struct Server(Arc<AtomicUsize>);
+struct Server(Arc<AtomicUsize>, bool);
 impl server::Handler for Server {
     type Error = russh::Error;
+    async fn auth_password(&mut self, _: &str, value: &str) -> Result<server::Auth, Self::Error> {
+        if self.1 && value == "pw-test" {
+            Ok(server::Auth::Accept)
+        } else {
+            Ok(server::Auth::reject())
+        }
+    }
     async fn auth_publickey(
         &mut self,
         _: &str,
@@ -272,6 +307,132 @@ fn relay_dials_the_literal_but_checks_the_original_name_before_secrets() {
             assert_eq!(events.lookups, [(Hop::Target, status)]);
             assert!(events.steps.is_empty() && events.problems.is_empty());
             assert!(socket.lock().unwrap().is_some());
+        }
+    })
+}
+
+#[test]
+fn a_configured_match_still_checks_the_application_fingerprint() {
+    run(async {
+        let dir = TestDir::new();
+        let mut hooks = Hooks::new();
+        hooks.app_conflict = true;
+        hooks.open_file = Some(Arc::new(|path| std::fs::File::open(path)));
+        hooks
+            .records
+            .files
+            .push(dir.write("known", format!("original {}", public(1))));
+        let hooks = Arc::new(hooks);
+        let result = login(&hooks.connect(), Hop::Target, Server::default(), None).await;
+        assert_eq!(result.err(), Some(SshError::HostKeyChanged));
+        let events = hooks.events.lock().unwrap();
+        assert_eq!(events.lookups, [(Hop::Target, HostStatus::Matches)]);
+        assert_eq!(events.steps, ["verify"]);
+    })
+}
+
+#[test]
+fn configured_files_use_only_the_handles_approved_for_the_attempt() {
+    run(async {
+        let dir = TestDir::new();
+        let trust = dir.write("approved-trust", format!("original {}", public(1)));
+        let key = dir.write("approved-key", ENCRYPTED);
+        let records = KnownHosts {
+            files: vec![trust.clone()],
+            alias: None,
+        };
+        let denied = |_: &std::path::Path| Err(std::io::ErrorKind::PermissionDenied.into());
+        assert!(
+            records
+                .read_with(&endpoint("original"), Some(&denied), || false)
+                .is_err()
+        );
+        for denied in [
+            None,
+            Some("identity"),
+            Some("identity-cert.pub"),
+            Some("identity.pub"),
+        ] {
+            let mut hooks = Hooks::new();
+            hooks.records.files.push(dir.0.join("trust"));
+            hooks.files.push(dir.0.join("identity"));
+            let seen = Arc::new(Mutex::new(vec![]));
+            let (seen_by_open, trust, key) = (seen.clone(), trust.clone(), key.clone());
+            hooks.open_file = Some(Arc::new(move |path| {
+                let name = path.file_name().unwrap().to_str().unwrap();
+                seen_by_open.lock().unwrap().push(name.to_owned());
+                if denied == Some(name) {
+                    return Err(std::io::ErrorKind::PermissionDenied.into());
+                }
+                match name {
+                    "trust" => std::fs::File::open(&trust),
+                    "identity" if denied == Some("identity.pub") => {
+                        Err(std::io::ErrorKind::NotFound.into())
+                    }
+                    "identity" => std::fs::File::open(&key),
+                    "identity-cert.pub" => Err(std::io::ErrorKind::NotFound.into()),
+                    _ => panic!("unexpected file"),
+                }
+            }));
+            let hooks = Arc::new(hooks);
+            let server = Server::default();
+            let result = login(&hooks.connect(), Hop::Target, server.clone(), None).await;
+            assert_eq!(result.is_ok(), denied.is_none());
+            assert_eq!(
+                server.0.load(Ordering::Relaxed),
+                usize::from(denied.is_none())
+            );
+            let mut expected = vec!["trust", "identity-cert.pub"];
+            if denied != Some("identity-cert.pub") {
+                expected.push("identity");
+            }
+            if denied == Some("identity.pub") {
+                expected.push("identity.pub");
+            }
+            assert_eq!(*seen.lock().unwrap(), expected);
+            if denied.is_some() {
+                assert!(!hooks.events.lock().unwrap().steps.contains(&"ask"));
+            }
+        }
+    })
+}
+
+#[test]
+#[cfg(unix)]
+fn a_shared_default_is_not_read_and_does_not_block_the_next_method() {
+    use std::{fs::File, io::Seek, os::unix::fs::PermissionsExt};
+    run(async {
+        let dir = TestDir::new();
+        let bad = dir.write("first", ENCRYPTED);
+        std::fs::set_permissions(&bad, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let good = dir.write(
+            "second",
+            include_str!("../../tests/fixtures/keys/corpus/ossh-ed25519-plain"),
+        );
+        for next_key in [true, false] {
+            let mut hooks = Hooks::new();
+            hooks.defaults = true;
+            hooks.files.push(bad.clone());
+            if next_key {
+                hooks.files.push(good.clone());
+            }
+            let mut original = File::open(&bad).unwrap();
+            let approved = original.try_clone().unwrap();
+            hooks.open_file = Some(Arc::new(move |path| {
+                match path.file_name().unwrap().to_str().unwrap() {
+                    "first" => approved.try_clone(),
+                    "second" | "first-cert.pub" | "second-cert.pub" => File::open(path),
+                    _ => panic!("must not use the shared key's companion"),
+                }
+            }));
+            let hooks = Arc::new(hooks);
+            let server = Server(Default::default(), true);
+            let result = login(&hooks.connect(), Hop::Target, server.clone(), None).await;
+            assert_eq!(original.stream_position().unwrap(), 0);
+            assert!(result.is_ok());
+            assert_eq!(server.0.load(Ordering::Relaxed), usize::from(next_key));
+            let events = hooks.events.lock().unwrap();
+            assert_eq!(events.steps.contains(&"ask"), !next_key);
         }
     })
 }
@@ -438,6 +599,40 @@ fn disconnect_ends_a_pending_passphrase() {
             hooks.events.lock().unwrap().steps,
             ["verify", "check", "ask"]
         );
+    })
+}
+
+#[test]
+fn agent_listing_distinguishes_a_broken_connection_from_an_empty_list() {
+    run(async {
+        for empty in [false, true] {
+            let (agent, mut fake) = tokio::io::duplex(4096);
+            let mut hooks = Hooks::new();
+            hooks.agent = Agent::Memory(Arc::new(Mutex::new(Some(agent))));
+            let hooks = Arc::new(hooks);
+            let serve = async move {
+                if empty {
+                    for kind in [27, 11] {
+                        let n = fake.read_u32().await.unwrap();
+                        assert!((1..4096).contains(&n));
+                        let mut frame = vec![0; n as usize];
+                        fake.read_exact(&mut frame).await.unwrap();
+                        assert_eq!(frame[0], kind);
+                        if kind == 27 {
+                            fake.write_all(&[0, 0, 0, 1, 5]).await.unwrap();
+                        } else {
+                            fake.write_all(&[0, 0, 0, 5, 12, 0, 0, 0, 0]).await.unwrap();
+                        }
+                    }
+                }
+            };
+            let connect = hooks.connect();
+            let (result, ()) =
+                tokio::join!(login(&connect, Hop::Target, Server::default(), None), serve);
+            assert_eq!(result.err(), Some(SshError::AuthFailed));
+            let expected = if empty { "empty" } else { "unavailable" };
+            assert_eq!(hooks.events.lock().unwrap().steps.last(), Some(&expected));
+        }
     })
 }
 

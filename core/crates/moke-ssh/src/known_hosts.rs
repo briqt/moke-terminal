@@ -69,6 +69,15 @@ impl KnownHosts {
         target: &Target,
         cancelled: impl Fn() -> bool,
     ) -> Result<Records, SshError> {
+        self.read_with(target, None, cancelled)
+    }
+
+    pub(crate) fn read_with(
+        &self,
+        target: &Target,
+        open: Option<&crate::local::OpenFile>,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<Records, SshError> {
         let name = self.name(target);
         let mut result = Records::default();
         for path in &self.files {
@@ -78,13 +87,18 @@ impl KnownHosts {
             if null_device(path) {
                 continue;
             }
-            // Do not open devices or wait for a writer on a named pipe.
-            match path.metadata() {
-                Ok(meta) if meta.is_file() => (),
-                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-                _ => return Err(SshError::protocol("cannot read known_hosts")),
-            }
-            let file = match File::open(path) {
+            let opened = if let Some(open) = open {
+                open(path)
+            } else {
+                // Do not open devices or wait for a writer on a named pipe.
+                match path.metadata() {
+                    Ok(meta) if meta.is_file() => (),
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                    _ => return Err(SshError::protocol("cannot read known_hosts")),
+                }
+                File::open(path)
+            };
+            let file = match opened {
                 Ok(file) if file.metadata()?.is_file() => file,
                 Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
                 _ => return Err(SshError::protocol("cannot read known_hosts")),

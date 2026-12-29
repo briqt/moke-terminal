@@ -7,7 +7,7 @@ mod files;
 mod sign;
 
 use super::*;
-use crate::local::{FileProblem as Problem, Identities, LocalEvent};
+use crate::local::{ConfiguredAuth, FileProblem as Problem, Identities, LocalEvent, OpenFile};
 use files::{FileKey, Material};
 use russh::keys::agent::AgentIdentity;
 use sign::{Failure, Source};
@@ -47,18 +47,30 @@ enum Next {
     Stop,
 }
 
-fn next(result: AuthResult) -> Next {
+fn next(result: &AuthResult, auth: Option<ConfiguredAuth>, keys_left: bool) -> Next {
     match result {
         AuthResult::Success => Next::Done,
         AuthResult::Failure {
             remaining_methods: more,
             partial_success,
         } => {
-            if partial_success && more.contains(&MethodKind::KeyboardInteractive) {
+            let key = keys_left
+                && auth.is_none_or(|a| a.public_key)
+                && more.contains(&MethodKind::PublicKey);
+            let continue_login = *partial_success || auth.is_some();
+            if key && !partial_success {
+                Next::Key
+            } else if continue_login
+                && auth.is_none_or(|a| a.keyboard_interactive)
+                && more.contains(&MethodKind::KeyboardInteractive)
+            {
                 Next::Interactive
-            } else if partial_success && more.contains(&MethodKind::Password) {
+            } else if continue_login
+                && auth.is_none_or(|a| a.password)
+                && more.contains(&MethodKind::Password)
+            {
                 Next::Password
-            } else if more.contains(&MethodKind::PublicKey) {
+            } else if key {
                 Next::Key
             } else {
                 Next::Stop
@@ -116,6 +128,7 @@ impl Authentication {
         &self,
         ids: &Identities,
         report: &Report,
+        open_file: Option<&Arc<OpenFile>>,
     ) -> Result<Vec<Certificate>, SshError> {
         let explicit = !ids.certificates.is_empty();
         let paths: Vec<PathBuf> = if explicit {
@@ -130,9 +143,19 @@ impl Authentication {
         };
         let mut certs = Vec::new();
         for (index, path) in paths.into_iter().enumerate() {
-            match self.read(move || files::certificate(&path)).await? {
+            let open = open_file.cloned();
+            match self
+                .read(move || files::certificate(&path, open.as_deref()))
+                .await?
+            {
                 Ok(cert) => certs.push(cert),
                 Err(Problem::Missing) if !explicit => (),
+                Err(problem @ (Problem::Permission | Problem::Unreadable))
+                    if open_file.is_some() =>
+                {
+                    report(LocalEvent::Certificate { index, problem });
+                    return Err(SshError::AuthFailed);
+                }
                 Err(problem) => report(LocalEvent::Certificate { index, problem }),
             }
         }
@@ -145,19 +168,32 @@ impl Authentication {
         peer: &Peer<'_>,
         ids: Identities,
         report: Report,
+        open_file: Option<Arc<OpenFile>>,
         mut left: Duration,
     ) -> Result<(), SshError> {
         self.jump_key = None;
         check_active(&self.stop, &self.disconnected)?;
-        let mut action = next(within(&mut left, handle.authenticate_none(peer.user)).await?);
+        let methods = peer.hooks.configured_auth(peer.hop);
+        let mut latest = within(&mut left, handle.authenticate_none(peer.user)).await?;
+        let mut action = next(&latest, methods, true);
         if action != Next::Key {
             return finish(action, handle, peer, &mut left, false).await;
         }
-        let certs = self.certificates(&ids, &report).await?;
+        let certs = self.certificates(&ids, &report, open_file.as_ref()).await?;
         let (mut client, agents) = match ids.agent.identities(handle.agent_session_binding()).await
         {
-            Some((client, agents)) => (Some(client), agents),
-            None => (None, Vec::new()),
+            Some((client, agents)) => {
+                if agents.is_empty() {
+                    report(LocalEvent::AgentEmpty);
+                }
+                (Some(client), agents)
+            }
+            None => {
+                if !matches!(ids.agent, crate::Agent::Disabled) {
+                    report(LocalEvent::AgentUnavailable);
+                }
+                (None, Vec::new())
+            }
         };
         let paths = ids.files.as_ref().unwrap_or(&ids.defaults);
         let mut tried = HashSet::new();
@@ -185,12 +221,27 @@ impl Authentication {
                 ),
                 Candidate::File(n) => {
                     let path = paths[n].clone();
-                    let loaded = self.read(move || files::load(&path)).await?;
+                    let open = open_file.clone();
+                    let loaded = self
+                        .read(move || files::load(&path, open.as_deref()))
+                        .await?;
                     let file = match loaded {
-                        Ok(file) => file,
+                        Ok(Some(file)) => file,
+                        Ok(None) => {
+                            report(LocalEvent::File {
+                                index: n,
+                                problem: Problem::Permission,
+                            });
+                            continue;
+                        }
                         Err(problem) => {
                             if problem != Problem::Missing || ids.files.is_some() {
                                 report(LocalEvent::File { index: n, problem });
+                            }
+                            if open_file.is_some()
+                                && matches!(problem, Problem::Permission | Problem::Unreadable)
+                            {
+                                return Err(SshError::AuthFailed);
                             }
                             continue;
                         }
@@ -245,7 +296,8 @@ impl Authentication {
                             fingerprint: fingerprint.to_string(),
                         });
                     }
-                    action = next(reply);
+                    latest = reply;
+                    action = next(&latest, methods, true);
                     if action != Next::Key {
                         break;
                     }
@@ -254,6 +306,11 @@ impl Authentication {
             }
         }
         check_active(&self.stop, &self.disconnected)?;
+        // No more identities. Only the most recent reply can authorize a
+        // different method, including when no key was available to offer.
+        if action == Next::Key && methods.is_some() {
+            action = next(&latest, methods, false);
+        }
         finish(action, handle, peer, &mut left, needs_input).await
     }
 }
@@ -268,7 +325,13 @@ async fn finish<H: Handler>(
     match action {
         Next::Done => Ok(()),
         Next::Password => give_password(handle, peer, None, left).await,
-        Next::Interactive => talk(handle, peer, None, false, left).await,
+        Next::Interactive => {
+            let untried = peer
+                .hooks
+                .configured_auth(peer.hop)
+                .is_some_and(|a| a.password);
+            talk(handle, peer, None, untried, left).await
+        }
         Next::Key if needs_input => Err(SshError::AuthInput),
         Next::Key | Next::Stop => Err(SshError::AuthFailed),
     }
@@ -344,16 +407,20 @@ mod tests {
 
     #[test]
     fn no_more_public_keys_after_the_server_withdraws_the_method() {
-        use MethodKind::*;
+        use MethodKind::{KeyboardInteractive, Password, PublicKey};
         let reply = |methods: &[MethodKind], partial_success| {
             let mut remaining_methods = MethodSet::empty();
             for m in methods {
                 remaining_methods.push(*m);
             }
-            next(AuthResult::Failure {
-                remaining_methods,
-                partial_success,
-            })
+            next(
+                &AuthResult::Failure {
+                    remaining_methods,
+                    partial_success,
+                },
+                None,
+                true,
+            )
         };
         assert_eq!(reply(&[], false), Next::Stop);
         assert_eq!(reply(&[Password], false), Next::Stop);
@@ -364,7 +431,70 @@ mod tests {
             reply(&[KeyboardInteractive, Password], true),
             Next::Interactive
         );
-        assert_eq!(next(AuthResult::Success), Next::Done);
+        assert_eq!(next(&AuthResult::Success, None, true), Next::Done);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn an_approved_handle_still_needs_private_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = crate::test_dir::TestDir::new();
+        let key = dir.write(
+            "key",
+            include_str!("../../tests/fixtures/keys/corpus/ossh-ed25519-plain"),
+        );
+        std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(matches!(files::load(&key, None), Err(Problem::Permission)));
+        let open = move |_: &std::path::Path| std::fs::File::open(&key);
+        assert!(matches!(
+            files::load(&dir.0.join("logical"), Some(&open)),
+            Ok(None)
+        ));
+        std::fs::set_permissions(dir.0.join("key"), std::fs::Permissions::from_mode(0o666))
+            .unwrap();
+        assert!(matches!(
+            files::load(&dir.0.join("logical"), Some(&open)),
+            Err(Problem::Permission)
+        ));
+    }
+
+    #[test]
+    fn configured_auth_uses_the_latest_offer_and_skips_disabled_keys() {
+        use MethodKind::{KeyboardInteractive, Password, PublicKey};
+        let only_password = ConfiguredAuth {
+            password: true,
+            ..Default::default()
+        };
+        let all = ConfiguredAuth {
+            public_key: true,
+            keyboard_interactive: true,
+            password: true,
+        };
+        let choose = |offered: &[MethodKind], methods, keys| {
+            next(
+                &AuthResult::Failure {
+                    remaining_methods: MethodSet::from(offered),
+                    partial_success: false,
+                },
+                Some(methods),
+                keys,
+            )
+        };
+        assert_eq!(
+            choose(&[PublicKey, Password], only_password, true),
+            Next::Password
+        );
+        assert_eq!(
+            choose(&[PublicKey, KeyboardInteractive], only_password, true),
+            Next::Stop
+        );
+        assert_eq!(choose(&[Password], all, true), Next::Password);
+        assert_eq!(choose(&[PublicKey, Password], all, true), Next::Key);
+        assert_eq!(choose(&[PublicKey], all, false), Next::Stop);
+        assert_eq!(
+            choose(&[Password, KeyboardInteractive], all, false),
+            Next::Interactive
+        );
     }
 
     #[test]

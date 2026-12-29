@@ -13,6 +13,19 @@ use std::{
     sync::Arc,
 };
 
+/// Open an approved local file for reading. Inspect the same handle that is
+/// returned. Only an absent file may be reported as `NotFound`.
+pub type OpenFile = dyn Fn(&Path) -> std::io::Result<std::fs::File> + Send + Sync;
+
+/// Permitted methods for a connection from a configuration file. A server
+/// must also offer each method. By default none are allowed.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct ConfiguredAuth {
+    pub public_key: bool,
+    pub keyboard_interactive: bool,
+    pub password: bool,
+}
+
 #[derive(Clone)]
 pub struct LocalSsh {
     pub known_hosts: KnownHosts,
@@ -60,6 +73,7 @@ pub enum LocalEvent {
     AgentUnavailable,
     Rejected { fingerprint: String },
     Disconnected(String),
+    AgentEmpty,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
