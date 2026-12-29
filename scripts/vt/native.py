@@ -20,9 +20,10 @@ LOCK = json.loads((HERE / "inputs.lock.json").read_text())
 CACHE = Path(os.environ.get("MOKE_VT_ROOT", HERE.parents[1] / "build/vt-inputs")).resolve()
 HOST = {("Windows", "AMD64"): "x86_64-windows-msvc",
         ("Darwin", "arm64"): "aarch64-macos",
+        ("Linux", "aarch64"): "aarch64-linux-gnu",
         ("Linux", "x86_64"): "x86_64-linux-gnu"}.get((platform.system(), platform.machine()))
 if not HOST:
-    sys.exit("Expected Windows x64, macOS arm64 or Linux x86_64")
+    sys.exit("Expected Windows x64, macOS arm64 or Linux x86_64/aarch64")
 WINDOWS = HOST == "x86_64-windows-msvc"
 MINI, ZIG = (LOCK[k] | LOCK[k][HOST] for k in ("minisign", "zig"))
 ZIG_DIR = Path(ZIG["url"]).name.removesuffix(".tar.xz").removesuffix(".zip")
@@ -99,7 +100,8 @@ def authenticate(work):
             verifier.write_bytes(z.read("minisign-win64/x86_64/minisign.exe" if WINDOWS else "minisign"))
     else:
         with tarfile.open(archive) as t:
-            verifier.write_bytes(t.extractfile("minisign-linux/x86_64/minisign").read())
+            arch = HOST.split("-", 1)[0]
+            verifier.write_bytes(t.extractfile(f"minisign-linux/{arch}/minisign").read())
     verify(verifier, MINI["binary_sha256"]).chmod(0o700)
     for entry in (MINI, ZIG, VT):
         files = entry["files"] if entry is VT else [Path(entry["url"]).name]
