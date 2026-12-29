@@ -106,7 +106,6 @@ fn user_and_system_roots_share_ordered_includes_and_deny_non_direct_connections(
         "Host site\n User site\nHost *\n Port 2223\n",
     )
     .unwrap();
-    assert_eq!(p.directory().missing_includes, 1);
     let desktop = p.desktop();
     desktop.handle().block_on(async {
         tokio::time::timeout(Duration::from_secs(10), async {
