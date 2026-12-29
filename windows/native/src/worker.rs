@@ -399,8 +399,9 @@ impl View {
             return;
         }
         timing::mark("snapshot");
+        let clipboard = osc52::sample(&snapshot.update.events);
         let _ = self.sync_visibility().await;
-        self.program_copy(&snapshot.update.events).await;
+        self.program_copy(clipboard).await;
         self.observe(&snapshot);
         if self
             .shell
