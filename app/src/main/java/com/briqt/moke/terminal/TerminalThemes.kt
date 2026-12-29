@@ -4,40 +4,31 @@ import com.briqt.moke.core.uniffi.terminalColorTable
 import com.briqt.moke.core.uniffi.terminalPalette
 import com.briqt.moke.core.uniffi.terminalSchemes
 import com.briqt.moke.ui.theme.Tone
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.filterNotNull
 
-/** The active terminal table, including the color cube, gray ramp and cursor. */
+/** What every terminal is drawn with, and what its programs are told when they ask. [TerminalColors] decides it. */
 object TerminalPalette {
     const val SIZE = 259
     const val FOREGROUND_INDEX = 256
     const val BACKGROUND_INDEX = 257
     const val CURSOR_INDEX = 258
 
-    private val defaultTable = terminalColorTable(TerminalThemes.DEFAULT_ID, "").toIntArray()
+    /** [colors] is the whole table, with the color cube, the grays and the cursor. High contrast is applied on drawing only, and programs are not told of it. */
+    data class Look(val colors: List<Int>, val highContrast: Boolean = false)
 
-    @Volatile
-    private var active: IntArray = defaultTable
+    private val state = MutableStateFlow<Look?>(null)
+    /** Starts with the first one that is known, not with a stand-in. */
+    val looks: Flow<Look> = state.filterNotNull()
+    val look: Look get() = state.value ?: Look(build(TerminalThemes.byId(TerminalThemes.DEFAULT_ID)))
 
-    @Volatile
-    var highContrast: Boolean = false
-
-    @JvmStatic
-    fun defaultColors(): IntArray = defaultTable.copyOf()
-
-    @JvmStatic
-    fun current(): IntArray = active.copyOf()
-
-    fun snapshot(): List<Int> = active.toList()
-
-    fun build(scheme: TermColorScheme): IntArray = terminalColorTable(scheme.id, scheme.tone).toIntArray()
-
-    fun apply(scheme: TermColorScheme) {
-        active = build(scheme)
+    fun show(look: Look) {
+        require(look.colors.size == SIZE)
+        state.value = look
     }
 
-    internal fun replaceForTest(colors: IntArray) {
-        require(colors.size == SIZE)
-        active = colors.copyOf()
-    }
+    fun build(scheme: TermColorScheme): List<Int> = terminalColorTable(scheme.id, scheme.tone)
 }
 
 /** A scheme for swatches and the file viewer. The kernel supplies the actual drawing table. */
@@ -50,11 +41,7 @@ data class TermColorScheme(
     val accent: String,
     val ansi: List<String>,
     val tone: String = "",
-) {
-    fun applyToTerminal() {
-        TerminalPalette.apply(this)
-    }
-}
+)
 
 object TerminalThemes {
     const val DEFAULT_ID = "default"

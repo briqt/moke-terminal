@@ -17,9 +17,7 @@ internal fun SettingsPage(app: AppPages, page: Screen, onBack: () -> Unit) {
         is Screen.Appearance -> {
             val themeMode by vm.themeMode.collectAsState()
             val tone by vm.tone.collectAsState()
-            val schemeId by vm.colorSchemeId.collectAsState()
-            val lightSchemeId by vm.lightColorSchemeId.collectAsState()
-            val schemeFollowsTheme by vm.schemeFollowsTheme.collectAsState()
+            val colors by vm.terminalColors.collectAsState()
             val effectiveSchemeId by vm.effectiveSchemeId.collectAsState()
             val primaryFontId by vm.primaryFontId.collectAsState()
             val fallbackFontId by vm.fallbackFontId.collectAsState()
@@ -35,9 +33,9 @@ internal fun SettingsPage(app: AppPages, page: Screen, onBack: () -> Unit) {
                 tone = tone,
                 onThemeMode = { vm.setThemeMode(it) },
                 onTone = { vm.setTone(it) },
-                schemeId = schemeId,
-                lightSchemeId = lightSchemeId,
-                schemeFollowsTheme = schemeFollowsTheme,
+                schemeId = colors.dark,
+                lightSchemeId = colors.light,
+                schemeFollowsTheme = colors.followsTheme,
                 effectiveSchemeId = effectiveSchemeId,
                 primaryFontId = primaryFontId,
                 fallbackFontId = fallbackFontId,

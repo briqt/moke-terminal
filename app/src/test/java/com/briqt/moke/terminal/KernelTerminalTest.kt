@@ -237,7 +237,8 @@ class KernelTerminalTest {
                 assertFalse(current.dispatch {})
                 screen.visibilityChanged()
                 next.updateSize(90, 24, 8, 16)
-                screen.resetPalette()
+                TerminalPalette.show(TerminalPalette.Look(TerminalPalette.build(TerminalThemes.byId("nord"))))
+                shadowOf(Looper.getMainLooper()).idle()
                 next.updateSize(92, 24, 8, 16)
             } finally {
                 resume.complete(Unit)
@@ -308,7 +309,7 @@ class KernelTerminalTest {
             assertFalse(screen.needsSearchRefresh())
             screen.clearSearch()
             next.updateSize(82, 25, 8, 16)
-            screen.resetPalette()
+            TerminalPalette.show(TerminalPalette.Look(TerminalPalette.build(TerminalThemes.byId("default"))))
             until("resize retained screen") {
                 screen.frame(2, 0, 0f)?.columns() == 82
             }

@@ -80,7 +80,7 @@ class FontSelectionMigrationTest {
         settings.setLineSpacing(1.25f)
         settings.setLetterSpacing(0.8f)
         settings.setCursorStyle(2)
-        settings.setColorScheme("custom_fixture")
+        settings.setTerminalScheme("custom_fixture")
         val before = store.data.first().asMap()
         // Effective values are valid even before the persistent repair finishes.
         assertEquals("jetbrains_mono", settings.primaryFontId.first())

@@ -64,8 +64,6 @@ class MainActivity : ComponentActivity() {
                 ThemeMode.LIGHT -> false
                 ThemeMode.DARK -> true
             }
-            // 把解析好的明暗回灌 VM：终端配色的「随明暗联动」据此选用哪一套。
-            LaunchedEffect(dark) { vm.setAppIsDark(dark) }
             // 系统栏图标明暗随主题：浅色主题下必须切 light 样式，否则白底上的白图标看不见。
             // 运行中切换系统深浅色时，系统处理配置变化会在我们之后再按窗口主题重置一次栏样式（时序竞争，
             // 实测时有时无），所以稍后再补设一次，以最后一次为准。

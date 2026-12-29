@@ -43,7 +43,7 @@ class StoreResilienceTest {
                 { CorruptionException("truncated proto") },
             )) {
                 val store = SettingsStore(tempDir, FailingPreferencesDataStore(err))
-                assertEquals(TerminalThemes.DEFAULT_ID, store.colorSchemeId.first())
+                assertEquals(TerminalThemes.DEFAULT_ID, store.terminalColors.first().dark)
                 assertEquals(FontCatalog.DEFAULT_ID, store.primaryFontId.first())
                 assertEquals(SettingsStore.DEFAULT_FONT_SIZE_SP, store.fontSizeSp.first())
                 assertEquals(false, store.autoTrustNewHostKey.first())
@@ -69,7 +69,7 @@ class StoreResilienceTest {
                 produceFile = { pbFile },
             )
             val store = SettingsStore(tempDir, dataStore)
-            assertEquals(TerminalThemes.DEFAULT_ID, store.colorSchemeId.first())
+            assertEquals(TerminalThemes.DEFAULT_ID, store.terminalColors.first().dark)
             store.setFontSize(14f)
             assertEquals(14f, store.fontSizeSp.first())
         } finally {

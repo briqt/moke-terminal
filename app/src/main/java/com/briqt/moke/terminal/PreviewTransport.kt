@@ -11,7 +11,7 @@ import com.briqt.moke.core.uniffi.TerminalText
 /**
  * 外观预览：内核本地链路把一段紧凑样张（提示符 + ls 彩色输出 + 代码行 + 0-15 色带）当作链路输出画出，
  * 每次终端尺寸变化后按新尺寸重画，所以字号、字距、字体改变列数时色带常在、内容顶格。不发起连接，也不结束
- * （预览不显示"会话结束"）。样张用**基础 0-15 号色**与默认前/背景，换配色后对预览屏调 `resetPalette()` 即可。
+ * （预览不显示"会话结束"）。样张用**基础 0-15 号色**与默认前/背景，随配色变。
  */
 internal open class PreviewTransport(context: Context, private val sample: ByteArray = SAMPLE.toByteArray()) :
     KernelTerminal(context) {

@@ -12,10 +12,12 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.briqt.moke.ui.theme.Tone
 import com.briqt.moke.terminal.FontCatalog
+import com.briqt.moke.terminal.TerminalColorChoice
 import com.briqt.moke.terminal.TerminalThemes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import org.json.JSONArray
@@ -65,9 +67,10 @@ class SettingsStore internal constructor(
     ) : this(context.filesDir, preferencesStore)
 
     private val colorSchemeKey = stringPreferencesKey("color_scheme_id")
-    // 配色随明暗联动：开关 + 浅色模式专用方案（深色模式沿用 colorSchemeKey，保持老数据语义不变）。
+    // 深浅两面各记一个编号：colorSchemeKey 是深色那面（最早只有它）。关过联动的旧用户两种主题都用它。
     private val lightColorSchemeKey = stringPreferencesKey("color_scheme_id_light")
     private val schemeFollowsThemeKey = booleanPreferencesKey("scheme_follows_theme")
+    private val highContrastKey = booleanPreferencesKey("high_contrast")
     private val primaryFontKey = stringPreferencesKey("primary_font_id")
     private val fallbackFontKey = stringPreferencesKey("fallback_font_id")
     private val fontSizeKeyInt = intPreferencesKey("font_size_sp")     // 旧键（Int），仅用于迁移读取
@@ -157,21 +160,16 @@ class SettingsStore internal constructor(
         false
     }
 
-    /** 终端配色（关闭联动时的唯一选择；开启联动后作为「深色模式用」那一套）。 */
-    val colorSchemeId: Flow<String> = safeData.map { prefs ->
-        prefs[colorSchemeKey] ?: TerminalThemes.DEFAULT_ID
-    }
-
-    /** 浅色模式专用终端配色（仅在联动开启时生效）。 */
-    val lightColorSchemeId: Flow<String> = safeData.map { prefs ->
-        prefs[lightColorSchemeKey] ?: TerminalThemes.DEFAULT_LIGHT_ID
-    }
-
-    /** 终端配色是否随应用明暗自动切换（默认关，老用户行为不变）。 */
-    val schemeFollowsTheme: Flow<Boolean> = safeData.map { prefs ->
-        // 默认联动：界面跟随系统明暗，终端也跟着走（手机浅色进来就是浅色终端）。用户显式关过的保留 false。
-        prefs[schemeFollowsThemeKey] ?: true
-    }
+    val terminalColors: Flow<TerminalColorChoice> = safeData.map { prefs ->
+        TerminalColorChoice(
+            dark = prefs[colorSchemeKey] ?: TerminalThemes.DEFAULT_ID,
+            light = prefs[lightColorSchemeKey] ?: TerminalThemes.DEFAULT_LIGHT_ID,
+            followsTheme = prefs[schemeFollowsThemeKey] ?: true,
+            highContrast = prefs[highContrastKey] ?: false,
+            theme = prefs.themeMode(),
+            tone = prefs.tone(),
+        )
+    }.distinctUntilChanged()
 
     private fun localFontExists(id: String): Boolean = File(fontsRoot, "fonts/$id.ttf").isFile
 
@@ -233,15 +231,15 @@ class SettingsStore internal constructor(
 
     /** 应用明暗主题（默认跟随系统）。 */
     val themeMode: Flow<ThemeMode> = safeData.map { prefs ->
-        ThemeMode.fromName(prefs[themeModeKey], ThemeMode.SYSTEM)
+        prefs.themeMode()
     }
+    private fun Preferences.themeMode() = ThemeMode.fromName(this[themeModeKey], ThemeMode.SYSTEM)
 
     /** 是否使用系统壁纸动态取色（Android 12+ 才生效；默认关，保留墨客品牌色）。 */
     val listKept: Flow<Boolean> = safeData.map { it[listKeptKey] ?: true }
 
-    val tone: Flow<String> = safeData.map { prefs ->
-        prefs[toneKey] ?: if (prefs[dynamicColorKey] == true) Tone.WALLPAPER else Tone.INK.id
-    }
+    val tone: Flow<String> = safeData.map { it.tone() }
+    private fun Preferences.tone() = this[toneKey] ?: if (this[dynamicColorKey] == true) Tone.WALLPAPER else Tone.INK.id
 
     /** 终端软键盘模式（默认字符模式，与历史行为一致）。 */
     val keyboardMode: Flow<KeyboardMode> = safeData.map { prefs ->
@@ -384,6 +382,22 @@ class SettingsStore internal constructor(
         preferencesStore.edit { it[schemeFollowsThemeKey] = on }
     }
 
+    /** [id] names a pair or one that only has a dark side. Both sides of a pair change, and follow the theme from then on. */
+    suspend fun setTerminalScheme(id: String) {
+        val light = TerminalThemes.schemes.pairs.firstOrNull { it.dark == id }?.light
+        preferencesStore.edit {
+            it[colorSchemeKey] = id
+            if (light != null) {
+                it[lightColorSchemeKey] = light
+                it[schemeFollowsThemeKey] = true
+            }
+        }
+    }
+
+    suspend fun setHighContrast(on: Boolean) {
+        preferencesStore.edit { it[highContrastKey] = on }
+    }
+
     suspend fun setPrimaryFont(id: String) {
         preferencesStore.edit { it[primaryFontKey] = id }
     }
@@ -497,6 +511,7 @@ class SettingsStore internal constructor(
             prefs[colorSchemeKey] = TerminalThemes.DEFAULT_ID
             prefs[lightColorSchemeKey] = TerminalThemes.DEFAULT_LIGHT_ID
             prefs[schemeFollowsThemeKey] = true
+            prefs[highContrastKey] = false
             prefs[primaryFontKey] = FontCatalog.DEFAULT_ID
             prefs[fallbackFontKey] = DEFAULT_FALLBACK_FONT_ID
             prefs[fontSizeKey] = DEFAULT_FONT_SIZE_SP
@@ -514,7 +529,7 @@ class SettingsStore internal constructor(
     private val syncableStrings = listOf(colorSchemeKey, lightColorSchemeKey, primaryFontKey, fallbackFontKey,
         sessionGroupByKey, sessionSortByKey, extraKeysLayoutKey, themeModeKey, toneKey, keyboardModeKey,
         remoteCloseActionKey, filesSortKey)
-    private val syncableBooleans = listOf(schemeFollowsThemeKey, cursorBlinkKey, extraKeysVisibleKey, dynamicColorKey,
+    private val syncableBooleans = listOf(schemeFollowsThemeKey, highContrastKey, cursorBlinkKey, extraKeysVisibleKey, dynamicColorKey,
         tmuxScrollSetupKey, confirmCloseKey, keepScreenOnKey, backgroundWakeLockKey, autoTrustNewHostKeyKey, terminalAlertsKey,
         includePrereleaseKey, filesShowHiddenKey)
     private val syncableFloats = listOf(fontSizeKey, lineSpacingKey, letterSpacingKey)

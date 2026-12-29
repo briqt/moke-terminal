@@ -17,6 +17,7 @@ import kotlin.math.floor
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 
 /** Main-thread projection. Native mutation, input encoding and replies belong to the session. */
 internal class KernelScreen(
@@ -300,7 +301,7 @@ internal class KernelScreen(
                     val extra = minOf(-first, row - first + (if (offset > 0f) 1 else 0) + more)
                     val shift = if (row == 0) null else topShift
                     val q = VtFrameRequest(id, owner, owner, first, shift, extra.toUInt(),
-                        old?.stamp?.frameId ?: 0L, 0L, 0u, highContrast = TerminalPalette.highContrast)
+                        old?.stamp?.frameId ?: 0L, 0L, 0u, highContrast = TerminalPalette.look.highContrast)
                     try {
                         val image = withContext(Dispatchers.Default) {
                             reader.read(q, old) { native.framePart(it) }.also { native.confirm(it.stamp) }
@@ -477,7 +478,21 @@ internal class KernelScreen(
         transport.control(kind) { it.control(mutation) }
     }
     fun setCursorStyle() = change(ScreenCommand.CURSOR, VtMutation.CursorStyle(cursor()))
-    fun resetPalette() = change(ScreenCommand.PALETTE, VtMutation.Palette(TerminalPalette.snapshot()))
+    private val firstColors = CompletableDeferred<List<Int>>(scope.coroutineContext[Job])
+    /** What the session has to start with, as soon as it is known. Whatever differs later is sent. Fails once this is closed. */
+    suspend fun startColors(): List<Int> = firstColors.await()
+    init {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            var last = TerminalPalette.looks.first()
+            firstColors.complete(last.colors)
+            TerminalPalette.looks.collect { look ->
+                val before = last
+                last = look
+                if (look.colors != before.colors) change(ScreenCommand.PALETTE, VtMutation.Palette(look.colors))
+                if (look.highContrast != before.highContrast) request()
+            }
+        }
+    }
     private var resizeSequence = 0L
     override fun getResizeSequence() = resizeSequence
     fun resize(columns: Int, rows: Int, cellWidth: Int, cellHeight: Int) {

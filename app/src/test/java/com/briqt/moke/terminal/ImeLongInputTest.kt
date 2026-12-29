@@ -361,9 +361,9 @@ class ImeLongInputTest {
 
             // A long commit while full is rejected as one write and warns once.
             assertTrue(connection.commitText("字".repeat(200), 1))
-            val screen = checkNotNull(session.emulator)
             session.updateSize(90, 24, 8, 16)
-            screen.resetPalette()
+            TerminalPalette.show(TerminalPalette.Look(TerminalPalette.look.colors.reversed()))
+            shadowOf(Looper.getMainLooper()).idle()
             session.updateSize(92, 24, 8, 16)
         } finally {
             release.complete(Unit)

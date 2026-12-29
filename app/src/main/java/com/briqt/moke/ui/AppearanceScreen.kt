@@ -435,7 +435,7 @@ private fun SchemeSwatches(s: TermColorScheme) {
 
 /**
  * 实时预览：真 TerminalView 渲染紧凑样张（Latin+中文+符号+0-15 色带），随外观设置即时变化。
- * 配色即时换：重新 applyToTerminal + 对预览屏 `resetPalette()`，内核按新调色板出新帧。
+ * 配色和高对比度由预览屏自己跟着换，与任何会话一样。
  */
 @Composable
 private fun AppearancePreview(
@@ -502,9 +502,6 @@ private fun AppearancePreview(
         view.setTerminalCursorBlinkerState(cursorBlink, false)
     }
     LaunchedEffect(schemeId) {
-        // 确保全局调色板=当前所选，再刷新预览 emulator 的调色板（顺序无关）。
-        TerminalThemes.byId(schemeId).applyToTerminal()
-        session.emulator?.resetPalette()
         // 与终端页同因：默认背景那片 renderer 不画，得由 View 自己铺，否则预览会露出应用底色。
         view.setBackgroundColor(background)
         view.onScreenUpdated()

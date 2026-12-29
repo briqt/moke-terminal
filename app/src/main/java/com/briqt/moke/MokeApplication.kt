@@ -30,6 +30,7 @@ import com.briqt.moke.terminal.HostKeyPrompt
 import com.briqt.moke.terminal.KernelHost
 import com.briqt.moke.terminal.KnownHosts
 import com.briqt.moke.terminal.SessionManager
+import com.briqt.moke.terminal.TerminalColors
 import com.briqt.moke.terminal.sftp.AttachmentSources
 import com.briqt.moke.terminal.sftp.FileHost
 import com.briqt.moke.terminal.sftp.KernelTransfers
@@ -115,6 +116,8 @@ class MokeApplication : Application() {
     /** Which of the two package names this build has. Only a test sets the other one. */
     internal var legacy = BuildConfig.LEGACY
 
+    internal val terminalColors by lazy { TerminalColors(this, settingsStore, appScope) }
+
     /** 网络（tailnet / 代理）运行时：第一次有连接走网络时才加载 Go。 */
     val networks: com.briqt.moke.net.NetworkManager by lazy { com.briqt.moke.net.NetworkManager(this) }
 
@@ -137,6 +140,8 @@ class MokeApplication : Application() {
         CoreBinding.prepare()
         if (BuildConfig.DEBUG) installDebugStrictMode()
         mirrorHostKeyPolicy()
+        // From here on it follows by itself.
+        terminalColors
         cleanLegacyTempKeys()
         appScope.launch(Dispatchers.IO) { com.briqt.moke.sync.BackupShares.start(this@MokeApplication) }
         com.briqt.moke.terminal.TerminalAlerts.cancelStale(this)

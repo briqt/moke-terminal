@@ -71,7 +71,7 @@ import com.briqt.moke.terminal.FontCatalog
 import com.briqt.moke.terminal.FontInstallState
 import com.briqt.moke.terminal.FontRepository
 import com.briqt.moke.terminal.FontSpec
-import com.briqt.moke.terminal.TerminalThemes
+import com.briqt.moke.terminal.TerminalColorChoice
 import com.briqt.moke.diag.CrashReport
 import com.briqt.moke.diag.CrashStorage
 import com.briqt.moke.diag.CrashUploader
@@ -235,35 +235,11 @@ class MokeViewModel(app: Application) : AndroidViewModel(app) {
     val credentialsUnreadable: StateFlow<Boolean> = hostsState.map { it is ListState.Unreadable }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
-    /** 用户选的配色：关闭联动时即最终生效者；开启联动后是「深色模式用」那一套。 */
-    val colorSchemeId: StateFlow<String> = settings.colorSchemeId
-        .stateIn(viewModelScope, SharingStarted.Eagerly, TerminalThemes.DEFAULT_ID)
-
-    /** 「浅色模式用」配色（仅联动开启时参与）。 */
-    val lightColorSchemeId: StateFlow<String> = settings.lightColorSchemeId
-        .stateIn(viewModelScope, SharingStarted.Eagerly, TerminalThemes.DEFAULT_LIGHT_ID)
-
-    /** 配色是否随应用明暗联动。 */
-    val schemeFollowsTheme: StateFlow<Boolean> = settings.schemeFollowsTheme
-        .stateIn(viewModelScope, SharingStarted.Eagerly, true)
-
-    /**
-     * 应用当前是否深色。由 UI 层（已把「跟随系统/浅色/深色」解析成布尔）回灌——
-     * `isSystemInDarkTheme()` 只能在 Compose 里读，故不在 VM 内自行判断。
-     */
-    private val _appIsDark = MutableStateFlow(true)
-    fun setAppIsDark(dark: Boolean) { _appIsDark.value = dark }
-
-    /**
-     * 最终生效的配色 id：联动开启且当前浅色 → 用浅色那套，否则用主选择。
-     * **全局终端调色板只在这里注入**（含启动首值），避免两处各写一遍打架。
-     */
-    val effectiveSchemeId: StateFlow<String> =
-        combine(settings.colorSchemeId, settings.lightColorSchemeId, settings.schemeFollowsTheme, _appIsDark, settings.tone) { dark, light, follows, isDark, tone ->
-            TerminalThemes.inTone(if (follows && !isDark) light else dark, tone)
-        }
-            .onEach { id -> TerminalThemes.byId(id).applyToTerminal() }
-            .stateIn(viewModelScope, SharingStarted.Eagerly, TerminalThemes.DEFAULT_ID)
+    /** What was chosen for the colors of terminals, which does not say what they have now. */
+    val terminalColors: StateFlow<TerminalColorChoice> = settings.terminalColors
+        .stateIn(viewModelScope, SharingStarted.Eagerly, TerminalColorChoice())
+    /** The scheme that terminals, the preview and the file viewer have now. */
+    val effectiveSchemeId: StateFlow<String> = application.terminalColors.schemeId
 
     val primaryFontId: StateFlow<String> = settings.primaryFontId
         .stateIn(viewModelScope, SharingStarted.Eagerly, FontCatalog.DEFAULT_ID)

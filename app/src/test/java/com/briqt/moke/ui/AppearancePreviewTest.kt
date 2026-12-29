@@ -4,13 +4,16 @@ import android.app.Activity
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.Looper
+import androidx.test.core.app.ApplicationProvider
 import com.briqt.moke.MokeApplication
 import com.briqt.moke.terminal.HostTerminalSession
 import com.briqt.moke.terminal.KernelScreen
 import com.briqt.moke.terminal.PreviewTransport
 import com.briqt.moke.terminal.TerminalController
 import com.briqt.moke.terminal.TerminalPalette
-import com.briqt.moke.terminal.VtFrame
+import com.briqt.moke.terminal.TerminalThemes
+import com.briqt.moke.terminal.backgrounds
+import com.briqt.moke.terminal.inks
 import com.termux.view.DrawSource
 import com.termux.view.TerminalView
 import kotlinx.coroutines.runBlocking
@@ -30,12 +33,8 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [36], application = MokeApplication::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class AppearancePreviewTest {
-    private val saved = TerminalPalette.current()
 
-    @After fun finishApplication() {
-        TerminalPalette.replaceForTest(saved)
-        finishTerminalApplication()
-    }
+    @After fun finishApplication() = finishTerminalApplication()
 
     private var detail: () -> String = { "" }
     private suspend fun until(label: String, condition: () -> Boolean) {
@@ -49,24 +48,11 @@ class AppearancePreviewTest {
 
     /** Sixteen colors that differ from each other and from the default background. */
     private fun palette(base: Int) {
-        val colors = TerminalPalette.current()
+        val colors = TerminalPalette.look.colors.toMutableList()
         for (i in 0..15) colors[i] = 0xFF000000.toInt() or (base + i * 0x0A0B0C)
         colors[TerminalPalette.BACKGROUND_INDEX] = 0xFF010203.toInt()
         colors[TerminalPalette.FOREGROUND_INDEX] = 0xFFFEFDFC.toInt()
-        TerminalPalette.replaceForTest(colors)
-    }
-
-    private fun backgrounds(frame: VtFrame, row: Int): List<Int> {
-        val cells = IntArray(17) { -1 }
-        frame.row(row).visitRuns(true, false, object : DrawSource.Sink {
-            override fun gridAligned(text: CharArray, start: Int, count: Int, width: Int, flags: Int) = true
-            override fun drawRun(row: DrawSource.Row, run: DrawSource.Run) {
-                for (column in run.column() until run.column() + run.columns())
-                    if (column < cells.size) cells[column] = run.background(false)
-            }
-        })
-        frame.close()
-        return cells.toList()
+        TerminalPalette.show(TerminalPalette.Look(colors))
     }
 
     /** The drawn frame shows the sample's text and both bands in the current palette, in its own width. */
@@ -76,10 +62,10 @@ class AppearancePreviewTest {
         val lines = screen.visibleText(0).lines()
         if (lines.take(5) != listOf("user@host:~/app\$ ls", "src  README.md  deploy.sh  笔记.md",
                 "if x >= 0 && x != n { }  你好 0O1lI", "", "")) return false
-        val colors = TerminalPalette.current()
+        val colors = TerminalPalette.look.colors
         val background = colors[TerminalPalette.BACKGROUND_INDEX]
         fun band(first: Int) = listOf(background) + (first until first + 8).flatMap { listOf(colors[it], colors[it]) }
-        return backgrounds(frame, 3) == band(0) && backgrounds(frame, 4) == band(8)
+        return backgrounds(frame, 3, 17) == band(0) && backgrounds(frame, 4, 17) == band(8)
     }
 
     @Test(timeout = 60_000)
@@ -91,6 +77,9 @@ class AppearancePreviewTest {
         val session = HostTerminalSession(preview, controller)
         val image = Bitmap.createBitmap(2400, 600, Bitmap.Config.ARGB_8888)
         fun draw() = view.draw(Canvas(image))
+        // Those of the settings are not to come later than the ones of the test.
+        val app = ApplicationProvider.getApplicationContext<MokeApplication>()
+        until("the colors of the settings") { TerminalPalette.look == TerminalPalette.Look(TerminalPalette.build(TerminalThemes.byId(app.terminalColors.schemeId.value))) }
         palette(0x102030)
         try {
             controller.view = view
@@ -113,8 +102,15 @@ class AppearancePreviewTest {
             assertNotEquals(columns, screen.columns)
 
             palette(0x405060)
-            screen.resetPalette()
             until("sample drawn in the new palette") { draw(); shown(screen) }
+
+            // The file names are in the usual color.
+            fun ink() = screen.drawn?.let { inks(it, 1, 6)[5] }
+            val gray = TerminalPalette.look.colors.toMutableList().also { it[TerminalPalette.FOREGROUND_INDEX] = 0xFF808080.toInt() }
+            TerminalPalette.show(TerminalPalette.Look(gray))
+            until("gray text") { draw(); ink() == gray[TerminalPalette.FOREGROUND_INDEX] }
+            TerminalPalette.show(TerminalPalette.Look(gray, highContrast = true))
+            until("the same text with high contrast") { draw(); ink()!! and 0xFF > 0xE0 }
 
             controller.cursorStyle = DrawSource.UNDERLINE
             screen.setCursorStyle()

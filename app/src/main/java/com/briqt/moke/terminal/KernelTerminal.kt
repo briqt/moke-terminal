@@ -133,7 +133,9 @@ internal abstract class KernelTerminal(context: Context) {
     /** Connects and serves [session] until this closes, reporting its end there. Only the first call counts. */
     open fun start(session: HostTerminalSession) {
         if (closed.get() || !started.compareAndSet(false, true)) return
-        val seed = KernelSeed(engine.id, text(), engine.size, engine.cursor(), TerminalPalette.snapshot())
+        val text = text()
+        val size = engine.size
+        val cursor = engine.cursor()
         bridge.scope.launch {
             var root: OperationId? = null
             var commandPump: Job? = null
@@ -143,6 +145,10 @@ internal abstract class KernelTerminal(context: Context) {
                     check(!it.isCancelled)
                     if (closed.get()) return@launch
                 }
+                // A program can ask for the colors at once, so these are never a stand-in.
+                val colors = engine.startColors()
+                if (closed.get()) return@launch
+                val seed = KernelSeed(engine.id, text, size, cursor, colors)
                 val terminal = admit { kernel, op ->
                     val decision = open(kernel, op, seed)
                     if (decision != Admission.ACCEPTED) throw NotAdmitted(decision)

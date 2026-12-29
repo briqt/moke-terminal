@@ -90,7 +90,7 @@ class AppLaunchSmokeTest {
             tag = "v9.9.9",
             url = "https://github.com/briqt/moke-terminal/releases/tag/v9.9.9",
         )
-        settings.setColorScheme("tokyo_night")
+        settings.setTerminalScheme("tokyo_night")
         settings.setFontSize(13.0f)
         // 确认 DataStore 内存缓存已处于预热状态（复现 MokeApplication.mirrorHostKeyPolicy 之后的真实时序）
         assertEquals("v9.9.9", settings.latestSeenTag.first())

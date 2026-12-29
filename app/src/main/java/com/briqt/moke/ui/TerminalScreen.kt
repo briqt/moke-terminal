@@ -648,9 +648,8 @@ fun TerminalScreen(
         controller.keyboardMode = keyboardMode
         controller.restartInput()
     }
-    // 配色热切换：全局调色板已由 VM 应用，这里刷新本会话 emulator 的调色板并重绘（不清屏）。
+    // 会话自己跟着换色，这里只换它周围的底色。
     LaunchedEffect(ts.id, schemeId) {
-        ts.session.emulator?.resetPalette()
         view.setBackgroundColor(schemeBgColor(schemeId))
         view.onScreenUpdated()
     }
