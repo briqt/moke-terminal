@@ -5,6 +5,27 @@ use super::*;
 use std::sync::atomic::AtomicU64;
 
 impl Hub {
+    pub(super) fn login_control(&self, job: Job) -> Result<()> {
+        let view = self
+            .views
+            .iter()
+            .find(|v| v.id == job.view && !v.removed && v.expires.is_none() && v.phase == "ready")
+            .ok_or("stale")?;
+        let login = view
+            .login
+            .as_ref()
+            .filter(|l| job.args["attempt"] == l.attempt && l.host.uses_mosh())
+            .ok_or("stale")?
+            .clone();
+        let session = view.shell.as_ref().ok_or("closed")?.session.clone();
+        let shared = self.shared.clone();
+        tokio::spawn(async move {
+            let result = login.login_control(&session, job.id, job.cancel).await;
+            shared.events.finish(job.id, result);
+        });
+        Ok(())
+    }
+
     pub(super) async fn transport(&mut self, kernel: &Kernel, job: &Job) -> Result<()> {
         if job.cancel.load(Ordering::Acquire) {
             return Err("cancelled");

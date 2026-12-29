@@ -55,7 +55,7 @@ public sealed partial class MainWindow
                 if (protocol.SelectedIndex < 0) return;
                 string previous = port.Text.Trim();
                 int next = Native.moke_switched_port(previous, (nuint)previous.Length, wasTelnet ? 1 : 0, Telnet ? 1 : 0);
-                if (next != 0) port.Text = next.ToString();
+                if (next > 0) port.Text = next.ToString();
                 wasTelnet = Telnet;
                 var ssh = Telnet ? Visibility.Collapsed : Visibility.Visible;
                 user.Visibility = credentials.Visibility = startup.Visibility = forwards.Visibility = ssh;
@@ -93,6 +93,31 @@ public sealed partial class MainWindow
     {
         if (host.Closing || !sessions.Any(r => r.Remote?.Target.Protocol == "mosh")) return;
         host.Send("transportEvent", args: new() { ["kind"] = kind });
+    }
+
+    private void LoginControl(SessionRow row, ulong attempt)
+    {
+        if (host.Closing || modal || offTerminal || current != row || row.Hidden ||
+            row.Remote is not { ControlRequired: true, Command: 0 } login || login.Attempt != attempt ||
+            login.Stage is not ("ready" or "selecting")) return;
+        if (!host.SendTracked("controlLogin", row.Id, new() { ["attempt"] = attempt }, result =>
+        {
+            bool cancelled = login.Cancelling;
+            login.EndControl(result.Ok());
+            if (!sessions.Contains(row) || row.Hidden || login.Attempt != attempt) return;
+            row.RefreshState();
+            UpdateHeader();
+            if (row.CloseAfterLogin)
+            {
+                row.CloseAfterLogin = false;
+                RequestClose(row);
+            }
+            else if (!result.Ok() && !cancelled && current == row && !offTerminal && !host.Closing &&
+                login.Stage != "disconnected" && result.Str("code") is not ("stale" or "cancelled"))
+                ShowError("ssh", Strings.HostError(result.Str("code")));
+        }, out var id)) return;
+        login.BeginControl(id);
+        UpdateHeader();
     }
 
     private readonly MenuFlyoutSubItem coding = new() { Text = Strings.Charset };

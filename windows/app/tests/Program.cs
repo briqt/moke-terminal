@@ -146,6 +146,27 @@ internal static unsafe class Program
             saved.SameEndpoint(saved with { Id = "b" }) || saved.SameEndpoint(saved with { User = "v" }) ||
             saved.SameEndpoint(saved with { Address = "other.invalid" }) || saved.SameEndpoint(saved with { Port = 2222 }))
             throw new Exception("Connected host mismatch");
+        var control = new Connection(saved with { Protocol = "mosh" });
+        control.Begin(1);
+        var ready = Parse("""{"host":"a","source":"saved","attempt":9,"stage":"ready"}""");
+        if (!control.Snapshot(ready)) throw new Exception("Missing mosh session");
+        control.Complete(Parse("""{"status":"ok"}"""));
+        if (control.RequireControl(8) || !control.RequireControl(9) || !control.AcceptsInput)
+            throw new Exception("Control login blocked a running terminal");
+        control.BeginControl(2);
+        var askControl = Parse("""{"command":2,"attempt":9,"ask":3,"kind":"password","address":"example.invalid","user":"u","port":22}""");
+        if (control.AcceptsInput || !control.Prompt(askControl) || !control.Snapshot(ready) ||
+            control.ActiveQuestion == null || control.Stage != "ready")
+            throw new Exception("Lost the control login question");
+        control.Cancel();
+        control.EndControl(false);
+        if (!control.AcceptsInput || !control.ControlRequired || control.Command != 0)
+            throw new Exception("Cancelling control login closed the terminal");
+        control.BeginControl(4);
+        if (control.Prompt(askControl)) throw new Exception("Reused a stale question");
+        control.EndControl(true);
+        if (!control.AcceptsInput || control.ControlRequired || control.Attempt != 9)
+            throw new Exception("Replaced the terminal during control login");
         var telnet = RemoteHost.Read(Parse("""
             {"source":"saved","id":"a","revision":"r2","protocol":"telnet","auth":"none","address":"::1","port":23,"user":"",
              "telnetCharset":"GB18030","telnetBackspace":"CTRL_H","loginCommand":"show"}

@@ -495,6 +495,11 @@ impl Hub {
                     shared.events.complete(id, result.map(Some));
                 });
             }
+            Message::Cancel => {
+                for login in self.views.iter().filter_map(|v| v.login.as_ref()) {
+                    login.cancel_control();
+                }
+            }
             Message::Answer {
                 view,
                 id,
@@ -508,8 +513,11 @@ impl Hub {
                 } else {
                     self.index(view)
                         .map(|i| &self.views[i])
-                        .filter(|v| v.expires.is_none() && v.phase == "starting")
-                        .and_then(|v| v.login.as_ref())
+                        .filter(|v| v.expires.is_none() && !v.removed)
+                        .and_then(|v| v.login.as_ref().filter(|login| {
+                            login.attempt == attempt
+                                && (v.phase == "starting" || v.phase == "ready" && login.controlling())
+                        }))
                         .or_else(|| self.management_login(view, attempt))
                         .ok_or("stale")
                         .and_then(|login| login.answer(attempt, ask, prompt))
@@ -583,6 +591,10 @@ impl Hub {
         let Job { id, view, op, .. } = job;
         let mut data = json!({});
         match op {
+            Op::ControlLogin => {
+                self.login_control(job)?;
+                return Ok(None);
+            }
             Op::TransportEvent | Op::TelnetCoding => self.transport(kernel, &job).await?,
             Op::Find | Op::FindStep | Op::FindClose => {
                 let i = self

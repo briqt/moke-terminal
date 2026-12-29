@@ -65,6 +65,8 @@ internal static partial class Strings
         "Telnet sends everything, including passwords, in plain text.";
     internal static string MoshJump => Zh ? "跳板机仅用于启动 mosh，之后本机直接与此主机通信。本机无法直接访问此主机时，请改用 SSH。" :
         "The jump host only starts mosh. After that, this device talks to the host directly. If this device can't reach the host directly, use SSH.";
+    internal static string ControlLogin => Zh ? "重新登录 SSH 以恢复远端会话列表和端口转发。mosh 终端可继续使用。" :
+        "Log in to SSH again to restore the remote session list and port forwarding. Your mosh terminal is still available.";
     internal static string UseSsh => Zh ? "本次改用 SSH" : "Use SSH this time";
     internal static string MoshWait(string code, int seconds) => code switch
     {
@@ -231,6 +233,9 @@ internal static partial class Strings
             "No UDP response from the mosh server. Check that its UDP ports (60000–61000 by default) are reachable.",
         "moshMissing" => Zh ? "远端未找到 mosh-server，请检查是否已安装，以及 PATH 是否包含它。" :
             "mosh-server wasn't found on the host. Check that it is installed and in PATH.",
+        "moshResolve" => Zh ? "本机无法解析目标主机名。mosh 需要直连目标主机，请改用 SSH。" :
+            "Couldn't resolve the destination hostname on this device. mosh needs a direct connection. Use SSH instead.",
+        "moshTimeout" => Zh ? "mosh-server 响应超时。" : "mosh-server timed out.",
         "moshFailed" => Zh ? "无法启动 mosh。" : "Couldn't start mosh.",
         "forwardPorts" => Zh ? "转发端口无效。" : "Invalid forward ports.",
         "user" => Zh ? "请填写用户名。" : "Enter a username.",

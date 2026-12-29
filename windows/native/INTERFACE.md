@@ -321,7 +321,7 @@ With `transports:1`, saved cards and `saveHost` carry `protocol` (`ssh`,
 An omitted protocol keeps the previous choice or defaults to SSH for a new
 host. Default ports are 22 for SSH and mosh and 23 for Telnet.
 `moke_switched_port(text, units, wasTelnet, telnet)` takes a UTF-16 field
-and two boolean flags. Replace the field only for a nonzero result.
+and two boolean flags. Replace the field only for a positive result.
 Telnet uses `auth:"none"`, an empty user and no multiplexer. It may use
 an SSH jump host. Only that hop can ask for credentials. SSH configuration
 entries always use SSH.
@@ -331,6 +331,17 @@ entries always use SSH.
 | `{"op":"telnetCoding","view":4,"attempt":5,"telnetCharset":"UTF_8","telnetBackspace":"DEL"}` | Change only this connection. Both values are required. Session events include the current pair. Reconnect restores the saved pair. |
 | `{"op":"transportEvent","kind":"path"}` | Ask active mosh sessions to refresh their UDP path. Use `resume` after wake to check each route before resuming. |
 | `{"op":"restart","view":4,"attempt":5,"useSsh":true}` | Retry this attempt over SSH once, only after `moshMissing` or `moshNoReply`. Leave the saved host unchanged. |
+
+When an SSH control connection for a running mosh session needs input,
+`controlRequired` names its view and attempt. Repeated reads and forwards
+pause dialing. Keep the terminal open and offer **Log in**. Only on user
+request send `{"op":"controlLogin","view":4,"attempt":5}`. A credential
+`ask` for this operation also has `command`, the command ID. Match all three
+identifiers before showing the question. Use the usual answer and cancel
+paths. Cancellation or failure keeps the original terminal and the login
+option. Success restores the control connection without restarting mosh.
+A saved password rejected by the server is skipped for that host for the
+rest of the process. The next login asks for a password.
 
 Telnet cards and edits use `telnetCharset` (`UTF_8` by default or `GB18030`)
 and `telnetBackspace` (`DEL` by default or `CTRL_H`). A mismatched attempt

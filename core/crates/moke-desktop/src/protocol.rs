@@ -90,6 +90,7 @@ pub enum Op {
     DropFiles,
     TransportEvent,
     TelnetCoding,
+    ControlLogin,
 }
 impl Op {
     pub fn is_preference_write(self) -> bool {
@@ -119,6 +120,7 @@ impl Op {
             {
                 Self::TransportEvent
             }
+            "controlLogin" if view != 0 && v["attempt"].is_u64() => Self::ControlLogin,
             "telnetCoding" if view != 0 && v["attempt"].is_u64() => Self::TelnetCoding,
             "hosts" if view == 0 => Self::Hosts,
             "crashNotice" if view == 0 => Self::CrashNotice,
@@ -356,7 +358,7 @@ impl<W: Wake> Events<W> {
         if s.stopped {
             return;
         }
-        if matches!(event, "ask" | "manageAsk") {
+        if matches!(event, "ask" | "manageAsk" | "controlRequired") {
             s.preserve_session(view);
         }
         if key.is_some() {

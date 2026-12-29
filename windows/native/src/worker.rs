@@ -344,6 +344,7 @@ impl View {
             sample: self.pane_sample(),
             question: self.shell.as_ref().map_or(0, |s| s.question),
             allowed: self.expires.is_none()
+                && !login.controlling()
                 && self.window != 0
                 && self.size.visible()
                 && (self.stage == "ready"

@@ -252,6 +252,9 @@ public sealed partial class MainWindow : Window
         if (kind == "pasteConfirm") { PasteEvent(id, value); return; }
         switch (kind)
         {
+            case "controlRequired":
+                if (row.Remote?.RequireControl(value.Number("attempt")) == true) UpdateHeader();
+                break;
             case "manageAsk":
             case "manageDismiss":
                 if (row.Remote?.ManageEvent(value, kind == "manageDismiss") == true)

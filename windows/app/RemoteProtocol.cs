@@ -315,7 +315,29 @@ internal sealed class Connection(RemoteHost target)
         !Cancelling && Management is { } auth && auth.Command == Command && auth.OwnerAttempt == Attempt &&
         auth.Receive(value, Target, dismiss);
 
-    internal bool Choosing => Management == null && Stage == "selecting" && Pending && !Cancelling && Question == null;
+    internal bool ControlRequired { get; private set; }
+    internal bool ControlPending { get; private set; }
+    internal bool RequireControl(ulong attempt)
+    {
+        if (attempt == 0 || attempt != Attempt || Target.Protocol != "mosh" || Stage == "disconnected") return false;
+        ControlRequired = true;
+        return true;
+    }
+    internal void BeginControl(ulong command)
+    {
+        Command = command;
+        ControlPending = true;
+    }
+    internal void EndControl(bool restored)
+    {
+        if (!ControlPending) return;
+        ControlPending = false;
+        Command = 0;
+        Question = null;
+        Cancelling = false;
+        if (restored) ControlRequired = false;
+    }
+    internal bool Choosing => Management == null && !ControlPending && Stage == "selecting" && Pending && !Cancelling && Question == null;
     // Only a native reuse result can confirm a changed card still has the same route.
     internal bool Reopens(RemoteHost host, bool confirmed = false) => !Deferred && Pending && host.Tmux &&
         host.SameEndpoint(Target) && (confirmed || Target.Revision == host.Revision);
@@ -325,7 +347,7 @@ internal sealed class Connection(RemoteHost target)
     internal bool HasList(ulong attempt) => CanRefresh(attempt) && Catalog.State == "known";
     internal ulong ServerQuestion { get; private set; }
     internal ulong PaneSample { get; private set; }
-    internal bool AcceptsInput => Management == null && !Cancelling && Question == null &&
+    internal bool AcceptsInput => Management == null && !ControlPending && !Cancelling && Question == null &&
         ((Stage == "ready" && !Pending) || (Stage == "asking" && ServerQuestion != 0));
 
     internal JsonObject PasteTarget() => new()
@@ -411,6 +433,7 @@ internal sealed class Connection(RemoteHost target)
         else if (Attempt != previous) return false;
         Management = null;
         Attempt = attempt;
+        ControlRequired = false;
         Question = null;
         return true;
     }
@@ -467,10 +490,11 @@ internal sealed class Connection(RemoteHost target)
         }
         if (stage == "disconnected")
         {
+            ControlRequired = false;
             if (value.Str("reason") is { Length: > 0 } reason) Error = reason;
             Question = null;
         }
-        else if (stage is "ready" or "asking" or "opening" or "selecting") Question = null;
+        else if (!ControlPending && stage is ("ready" or "asking" or "opening" or "selecting")) Question = null;
         PaneSample = value.Number("paneSample");
         ServerQuestion = stage == "asking" ? value.Number("question") : 0;
         Stage = stage;
@@ -480,9 +504,10 @@ internal sealed class Connection(RemoteHost target)
     internal bool Prompt(JsonElement value)
     {
         if (Command == 0 || Cancelling || Management != null || Attempt == previous || value.Number("attempt") != Attempt ||
-            Stage is "disconnected" or "ready" or "selecting" || LoginQuestion.Read(value, Target) is not { } question ||
-            !seenQuestions.Add(question.Ask)) return false;
-        Stage = question.Trust ? "trust" : "login";
+            Stage == "disconnected" || (ControlPending ? value.Number("command") != Command :
+                value.Number("command") != 0 || Stage is "ready" or "selecting") ||
+            LoginQuestion.Read(value, Target) is not { } question || !seenQuestions.Add(question.Ask)) return false;
+        if (!ControlPending) Stage = question.Trust ? "trust" : "login";
         ServerQuestion = 0;
         Question = question;
         return true;
