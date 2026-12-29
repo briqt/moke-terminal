@@ -241,6 +241,14 @@ and adds a separating space without sending Return. Image files live in
 a private subdirectory of the system temporary directory for seven days
 or until a later startup removes them.
 
+For manual profiles the executable determines quoting. An unknown shell
+accepts simple paths only. A batch requiring quotes fails with `path_quoting`.
+In interactive cmd, quotes protect spaces and operators but do not suppress
+`%NAME%` expansion or `!NAME!` with delayed expansion enabled. There is no
+general literal spelling for both modes and all receiving programs. Insert
+these paths quoted as supplied and leave execution to the user. Trailing
+backslashes go after the closing quote.
+
 ## Text paste
 
 Keyboard shortcuts, menu paste, direct right clicks and text commits containing

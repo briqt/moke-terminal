@@ -14,7 +14,7 @@ pub(super) async fn exchange(
     text: Option<String>,
     _: Arc<AtomicBool>,
     _: u32,
-    local: Option<moke_desktop::local_shell::ShellId>,
+    local: Option<moke_desktop::local_shell::PasteShell>,
 ) -> Result<moke_desktop::remote::InputText> {
     if text.is_none()
         && let Some(data) = FILES.take()
@@ -104,7 +104,7 @@ async fn shown(open: impl AsyncFnOnce(moke_vt::Size) -> Result<Shell>) -> View {
             break;
         }
     }
-    shell.local = Some(moke_desktop::local_shell::ShellId::Cmd);
+    shell.local = Some(moke_desktop::local_shell::PasteShell::Cmd);
     shell.visibility(true).await.unwrap();
     view.shell = Some(shell);
     view

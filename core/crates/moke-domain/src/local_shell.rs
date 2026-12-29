@@ -10,6 +10,7 @@ mod unix;
 pub use unix::*;
 mod paste;
 pub use launch::*;
+pub use paste::{PasteShell, PathError};
 
 pub const CONSOLE_ICON: &str = "window_console_20_regular";
 

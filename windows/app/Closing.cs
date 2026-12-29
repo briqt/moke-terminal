@@ -353,7 +353,7 @@ public sealed partial class MainWindow
 
     private void ShowError(string code, string message)
     {
-        bool transient = code is "no_text" or "clipboard" or "busy" or "changed" or "too_large" or "expired";
+        bool transient = code is "no_text" or "path_quoting" or "clipboard" or "busy" or "changed" or "too_large" or "expired";
         string key = transient ? "temporary" : code;
         ClearError(key);
         var bar = Bar(message, false, (Strings.Close, () =>

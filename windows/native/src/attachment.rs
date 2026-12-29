@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use crate::session::Result;
-use moke_desktop::{local_shell::ShellId, windows::storage::images};
+use moke_desktop::{local_shell::PasteShell, windows::storage::images};
 
 pub enum Attachment {
     Files(Vec<String>),
@@ -11,7 +11,7 @@ pub enum Attachment {
 
 impl Attachment {
     /// Called after releasing the clipboard. Image I/O stays on its worker.
-    pub fn arguments(self, local: Option<&ShellId>) -> Result<String> {
+    pub fn arguments(self, local: Option<&PasteShell>) -> Result<String> {
         let shell = local.ok_or("stale")?;
         let paths = match self {
             Self::Files(paths) => paths,
@@ -24,6 +24,9 @@ impl Attachment {
                 ]
             }
         };
-        shell.pasted_paths(&paths).ok_or("clipboard")
+        shell.pasted_paths(&paths).map_err(|e| match e {
+            moke_desktop::local_shell::PathError::UnknownShell => "path_quoting",
+            moke_desktop::local_shell::PathError::Invalid => "clipboard",
+        })
     }
 }

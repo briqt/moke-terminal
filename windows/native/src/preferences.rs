@@ -23,7 +23,7 @@ pub struct Job {
 }
 pub struct Prepared {
     pub launch: Launch,
-    pub local: ShellId,
+    pub local: moke_desktop::local_shell::PasteShell,
     pub item: Value,
     pub missing: Option<String>,
     pub home: String,
@@ -454,7 +454,7 @@ impl Service {
             windows::profile().unwrap_or_default()
         };
         Ok(Answer::Start(Box::new(Prepared {
-            local: shell.id.clone(),
+            local: shell.id.paste_shell(&launch.options.program.program),
             launch,
             item,
             missing,
