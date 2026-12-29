@@ -77,7 +77,7 @@ impl State {
     }
     fn send(&self, msg: Message) {
         let msg = if let Some(dest) = self.destination {
-            dest.bind(msg)
+            Message::Bound(dest, Box::new(msg))
         } else {
             msg
         };
