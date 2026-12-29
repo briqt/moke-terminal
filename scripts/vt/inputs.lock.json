@@ -12,6 +12,11 @@
       "url": "https://github.com/jedisct1/minisign/releases/download/2.0.1/minisign-2.0.1-linux.tar.gz",
       "sha256": "a6e6f0eb5affcd13b730fcd04acc0537c9260ef03eee0b510af2c35255c4273d",
       "binary_sha256": "6f3e974ca588f930b0619063f8d81b99541755c53589b6d81869e126f58e5b0b"
+    },
+    "x86_64-windows-msvc": {
+      "url": "https://github.com/jedisct1/minisign/releases/download/2.0.1/minisign-2.0.1-win64.zip",
+      "sha256": "c96dba875b7b8ad9c0e5f1341182ee1854f03f8b0315dfd7faa39a9770297bf9",
+      "binary_sha256": "6a77aa1044fcb96f507263baeca5e895193e41608de759ef8e8f7e6d210bf438"
     }
   },
   "zig": {
@@ -27,6 +32,11 @@
       "url": "https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz",
       "sha256": "3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a",
       "binary_sha256": "58959f01285c05a74276f09327b551d42ed6006bf325a78dc661a024e314987b"
+    },
+    "x86_64-windows-msvc": {
+      "url": "https://ziglang.org/download/0.17.1/zig-x86_64-windows-0.17.1.zip",
+      "sha256": "b03f477a1943673e02aca0f570e8030dffd536ce1f45cbc4d3326ec31159562e",
+      "binary_sha256": "8d6f248cdb0fc2ecd5e17c5282ef3f8a4b614beac12e6d27d12462cde59fe56b"
     }
   },
   "vt": {
