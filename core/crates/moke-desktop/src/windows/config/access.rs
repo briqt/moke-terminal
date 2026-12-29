@@ -113,3 +113,70 @@ pub(super) fn check(file: &File, directory: bool) -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn configuration_rejects_individual_untrusted_write_grants() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let file = File::options()
+        .write(true)
+        .create_new(true)
+        .access_mode(READ_CONTROL | WRITE_DAC | DELETE)
+        .custom_flags(FILE_FLAG_DELETE_ON_CLOSE)
+        .open(std::env::temp_dir().join(crate::new_id().unwrap()))
+        .unwrap();
+    // Only the null SID gets the test grant. No other account gains access.
+    for right in [
+        FILE_READ_DATA,
+        FILE_WRITE_DATA,
+        FILE_APPEND_DATA,
+        FILE_WRITE_EA,
+        FILE_WRITE_ATTRIBUTES,
+        DELETE,
+        WRITE_DAC,
+        WRITE_OWNER,
+        FILE_READ_DATA,
+    ] {
+        let sddl = wide(format!("D:P(A;;{right:#x};;;S-1-0-0)").as_ref());
+        let mut descriptor = null_mut();
+        let mut acl = null_mut();
+        let (mut present, mut defaulted) = (0, 0);
+        // SAFETY: the descriptor owns the DACL until SetSecurityInfo returns.
+        // Only the newly created, delete-on-close file is changed.
+        unsafe {
+            assert_ne!(
+                ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                    sddl.as_ptr(),
+                    SDDL_REVISION_1,
+                    &mut descriptor,
+                    null_mut()
+                ),
+                0
+            );
+            let sd = Local(descriptor);
+            assert_ne!(
+                GetSecurityDescriptorDacl(sd.0, &mut present, &mut acl, &mut defaulted),
+                0
+            );
+            assert!(present != 0 && !acl.is_null());
+            assert_eq!(
+                SetSecurityInfo(
+                    file.as_raw_handle(),
+                    SE_FILE_OBJECT,
+                    DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                    null_mut(),
+                    null_mut(),
+                    acl,
+                    null_mut()
+                ),
+                0
+            );
+        }
+        let expected = if right == FILE_READ_DATA {
+            Ok(())
+        } else {
+            Err("permission")
+        };
+        assert_eq!(check(&file, false), expected, "grant {right:#x}");
+    }
+}
