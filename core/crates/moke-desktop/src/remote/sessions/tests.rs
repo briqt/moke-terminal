@@ -434,6 +434,35 @@ fn display_edits_leave_the_route_live_but_disabling_persistence_revokes_it() {
 }
 
 #[test]
+fn a_live_mosh_picker_survives_disabling_multiplexing_for_future_logins() {
+    with_sessions(async |sessions| {
+        let mut original = host(true);
+        original.target.host.use_mosh = true;
+        original.card["protocol"] = "mosh".into();
+        let link = sessions.first(original).await.unwrap();
+        let mut edited = draft(
+            &json!({"address":"node","user":"test","protocol":"mosh","tmux":false}),
+            "saved".into(),
+            None,
+        )
+        .unwrap();
+        let mut directory = Directory::default();
+        for (port, changed) in [(22, false), (2222, true)] {
+            edited.record.port = port;
+            directory.remember(&edited);
+            sessions.directory_changed(&directory).await;
+            let current = sessions
+                .port
+                .tmux_snapshot(link.scope.clone())
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(current.target_changed, changed);
+        }
+    })
+}
+
+#[test]
 fn closing_before_the_first_layout_releases_the_registered_connection() {
     with_sessions(async |sessions| {
         let link = sessions.first(host(false)).await.unwrap();

@@ -395,8 +395,10 @@ impl Sessions {
             .values()
             .filter(|l| {
                 let host = &l.host.target.host;
+                // A running mosh session keeps its original multiplexing choice.
                 l.enabled
-                    && (!directory.persistent.contains(&host.id) || directory.changed(&l.host))
+                    && (directory.changed(&l.host)
+                        || !l.host.uses_mosh() && !directory.persistent.contains(&host.id))
             })
             .cloned()
             .collect::<Vec<_>>();
