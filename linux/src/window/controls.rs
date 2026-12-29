@@ -403,6 +403,8 @@ impl Window {
         keys.connect_key_pressed(glib::clone!(
             #[weak(rename_to=ui)]
             self,
+            #[weak]
+            menu,
             #[upgrade_or]
             Propagation::Proceed,
             move |_, key, _, state| {
@@ -412,7 +414,19 @@ impl Window {
                 }
                 let mods = state & (M::CONTROL_MASK | M::SHIFT_MASK | M::ALT_MASK);
                 let command = mods == M::CONTROL_MASK | M::SHIFT_MASK;
-                if command && key.to_lower() == Key::h {
+                if key == Key::F6 && mods == M::CONTROL_MASK && ui.screen.has_focus() {
+                    if ui.split.shows_sidebar() {
+                        ui.list.grab_focus();
+                    } else {
+                        menu.grab_focus();
+                    }
+                } else if key == Key::F6
+                    && mods.is_empty()
+                    && !ui.screen.has_focus()
+                    && ui.screen.focus().is_some()
+                {
+                    ui.screen.grab_focus();
+                } else if command && key.to_lower() == Key::h {
                     ui.show_form();
                 } else if command && key.to_lower() == Key::b {
                     let show = !ui.split.shows_sidebar();
@@ -441,7 +455,7 @@ impl Window {
                     ui.open_pane(None);
                 } else if command && key.to_lower() == Key::w {
                     ui.check_close(ui.focus.get().view);
-                } else if mods.contains(M::CONTROL_MASK)
+                } else if (mods == M::CONTROL_MASK || command)
                     && matches!(key, Key::Tab | Key::ISO_Left_Tab)
                 {
                     ui.cycle(mods.contains(M::SHIFT_MASK));
