@@ -11,7 +11,9 @@ pub use closing::CloseProof;
 pub mod projection;
 use super::{Catalog, Directory, Host, Result};
 pub use actions::{Answer, Request};
-use moke_domain::{TmuxIntent, TmuxScope, tmux_machine::*, tmux_plan, tmux_target_stamp};
+use moke_domain::{
+    TmuxIntent, TmuxScope, mouse::MousePane, tmux_machine::*, tmux_plan, tmux_target_stamp,
+};
 use moke_kernel::{
     control::OperationId,
     port::Port,
@@ -25,8 +27,21 @@ use std::{
         Arc, Mutex, OnceLock,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
+    time::{Duration, Instant},
 };
 use tokio::sync::watch;
+
+/// A read comes every five seconds and may take ten. What was told before
+/// that says nothing about now.
+const CURRENT: Duration = Duration::from_secs(15);
+
+/// What was told of the pane in front, and when.
+struct Front {
+    generation: i64,
+    sample: u64,
+    at: Instant,
+    pane: Option<MousePane>,
+}
 
 pub struct Link {
     pub scope: TmuxScope,
@@ -39,6 +54,10 @@ pub struct Link {
     server: OnceLock<HostKeys>,
     observed: Mutex<Option<Arc<TmuxView>>>,
     pane: Mutex<u64>,
+    front: Mutex<Option<Front>>,
+    /// Set up with the mouse of tmux on, once attached. Turning the setting
+    /// off later takes nothing back.
+    scrolls: AtomicBool,
     visible: Mutex<Option<(bool, bool)>>,
     read_at: AtomicU64,
     refresh_after_write: AtomicBool,
@@ -64,6 +83,49 @@ impl Link {
     /// Monotonic on a change of pane or binding, even on a return to the same pane.
     pub fn pane_sample(&self) -> u64 {
         *self.pane.lock().unwrap()
+    }
+    /// Whether it shows a remote session that was opened from here, and was
+    /// verified to be in it.
+    pub fn attached(&self) -> bool {
+        self.enabled
+            && self.confirmed.load(Ordering::Acquire)
+            && !self.plain.load(Ordering::Acquire)
+    }
+    /// What the pane that the terminal showed as `sample` does with the mouse.
+    /// None as long as that is not known, or no longer: a guess would send a
+    /// movement to the wrong side.
+    pub fn mouse_pane(&self, sample: u64, now: Instant) -> Option<MousePane> {
+        if !self.scrolls.load(Ordering::Acquire) {
+            return None;
+        }
+        let front = self.front.lock().unwrap();
+        let current = |front: &&Front| {
+            front.sample == sample && now.saturating_duration_since(front.at) < CURRENT
+        };
+        front.as_ref().filter(current)?.pane
+    }
+    fn tell(&self, state: &TmuxView, sample: u64) {
+        let mut front = self.front.lock().unwrap();
+        let Some(told) = &state.pane else {
+            *front = None;
+            return;
+        };
+        // The same report is published again with every other change.
+        if let Some(old) = front.as_mut()
+            && old.generation == told.generation
+        {
+            old.sample = sample;
+            return;
+        }
+        *front = Some(Front {
+            generation: told.generation,
+            sample,
+            at: Instant::now(),
+            pane: told.pane.wants_mouse.map(|wants_mouse| MousePane {
+                wants_mouse,
+                panes: told.pane.window_panes,
+            }),
+        });
     }
     pub fn state(&self) -> Option<Arc<TmuxView>> {
         self.observed.lock().unwrap().clone()
@@ -217,6 +279,8 @@ impl Sessions {
             server: Default::default(),
             observed: Default::default(),
             pane: Default::default(),
+            front: Default::default(),
+            scrolls: Default::default(),
             visible: Default::default(),
             read_at: Default::default(),
             refresh_after_write: Default::default(),
@@ -392,6 +456,7 @@ impl Sessions {
             if let Some(link) = data.links.get(&state.scope.connection_id)
                 && state.scope == link.scope
             {
+                link.tell(state, sample);
                 *link.pane.lock().unwrap() = sample;
             }
         }

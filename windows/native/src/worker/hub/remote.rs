@@ -190,6 +190,7 @@ impl Hub {
         v.preedit.clear();
         v.early.clear();
         v.mouse = 0;
+        v.click.cancel();
         v.typed = false;
         v.cropped = 0;
         let size = if v.size.visible() {

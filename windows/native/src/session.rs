@@ -100,6 +100,19 @@ impl Shell {
         )
         .await
     }
+    /// Shows the sample as if a program had drawn it. Nothing reads its input.
+    #[cfg(test)]
+    pub async fn sample(kernel: &Kernel, view: u64, size: Size, sample: Vec<u8>) -> Result<Self> {
+        let link = moke_kernel::session::Local::preview(sample).ok_or("invalid")?;
+        let (membership, connector) = link.link();
+        let op = OperationId {
+            instance: kernel.port.instance(),
+            serial: view,
+        };
+        let seed = seed(view, size);
+        let quiet = Default::default();
+        Self::start(&kernel.port, op, seed, membership, connector, quiet, None).await
+    }
     pub async fn launch(
         kernel: &Kernel,
         view: u64,
@@ -258,10 +271,18 @@ impl Shell {
         Ok(())
     }
     pub async fn write(&self, input: Input, follow: bool) -> Result<()> {
+        self.send([input], follow).await
+    }
+    /// Nothing else comes between the inputs.
+    pub async fn send<const N: usize>(&self, inputs: [Input; N], follow: bool) -> Result<()> {
         let question = self.question;
+        #[cfg(test)]
+        crate::worker::tests::record(&inputs);
         self.session
             .turn(move |d| {
-                if matches!(&input, Input::Encode(VtInput::Mouse { .. }, _))
+                if inputs
+                    .iter()
+                    .any(|input| matches!(input, Input::Encode(VtInput::Mouse { .. }, _)))
                     && !matches!(
                         d.terminal()
                             .current_scroll_route(moke_vt::engine::VtScrollMode::Smart),
@@ -273,12 +294,15 @@ impl Shell {
                 if follow {
                     let _ = d.terminal().read_from(None);
                 }
-                match d.typed(question, input, Source::User) {
-                    InputResult::Accepted => Ok(()),
-                    InputResult::Busy => Err("busy"),
-                    InputResult::TooLarge => Err("too_large"),
-                    _ => Err("input"),
+                for input in inputs {
+                    match d.typed(question, input, Source::User) {
+                        InputResult::Accepted => (),
+                        InputResult::Busy => return Err("busy"),
+                        InputResult::TooLarge => return Err("too_large"),
+                        _ => return Err("input"),
+                    }
                 }
+                Ok(())
             })
             .await
             .map_err(|_| "closed")?

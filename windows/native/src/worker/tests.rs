@@ -20,6 +20,25 @@ pub(super) async fn exchange(
     })
 }
 
+// What a view gives to its session, in the encoding of the mouse.
+thread_local! {static SENT: RefCell<Vec<(u8, i32, i32, bool, usize)>> = const {RefCell::new(vec![])};}
+pub(crate) fn record(inputs: &[Input]) {
+    for input in inputs {
+        if let Input::Encode(
+            VtInput::Mouse {
+                button,
+                x,
+                y,
+                pressed,
+            },
+            times,
+        ) = input
+        {
+            SENT.with_borrow_mut(|sent| sent.push((*button, *x, *y, *pressed, *times)));
+        }
+    }
+}
+
 async fn wait_for_line(view: &mut View, expected: &str) -> i32 {
     loop {
         let shell = view.shell.as_mut().unwrap();
@@ -39,6 +58,18 @@ async fn wait_for_line(view: &mut View, expected: &str) -> i32 {
 }
 
 async fn command_view(kernel: &Kernel) -> View {
+    let root = std::env::var_os("SystemRoot").unwrap();
+    let program = moke_pty::Program {
+        program: std::path::PathBuf::from(root)
+            .join("System32")
+            .join("cmd.exe"),
+        args: ["/d", "/q"].map(Into::into).into(),
+        ..Default::default()
+    };
+    shown(async |size| Shell::open(kernel, 1, size, program, "shell".into()).await).await
+}
+
+async fn shown(open: impl AsyncFnOnce(moke_vt::Size) -> Result<Shell>) -> View {
     let size = Size {
         width: 960,
         height: 580,
@@ -52,17 +83,7 @@ async fn command_view(kernel: &Kernel) -> View {
     view.id = 1;
     view.focus = true;
     view.phase = "ready";
-    let root = std::env::var_os("SystemRoot").unwrap();
-    let program = moke_pty::Program {
-        program: std::path::PathBuf::from(root)
-            .join("System32")
-            .join("cmd.exe"),
-        args: ["/d", "/q"].map(Into::into).into(),
-        ..Default::default()
-    };
-    let mut shell = Shell::open(kernel, 1, size.grid(), program, "shell".into())
-        .await
-        .unwrap();
+    let mut shell = open(size.grid()).await.unwrap();
     loop {
         let snapshot = session::next(Some(&shell)).await.unwrap();
         shell.through = snapshot.through;
@@ -217,6 +238,108 @@ fn drag_copy_clears_selection_and_paste_reaches_shell() {
             assert!(view.transfer.is_none());
             assert!(view.early.is_empty());
             view.close(&kernel).await;
+        })
+        .await
+        .unwrap()
+    })
+}
+
+// A multiplexer that asked for the mouse, with one pane or more. What it gets
+// is what counts, next to whether something is selected here.
+#[test]
+fn the_multiplexer_gets_clicks_and_the_wheel_but_no_selection() {
+    let kernel = Kernel::new();
+    kernel.handle().block_on(async {
+        tokio::time::timeout(Duration::from_secs(15), async {
+            let screen = b"\x1b[?1002h\x1b[?1006h\x1b[H\x1b[2Jone two three".to_vec();
+            let open = async |size| Shell::sample(&kernel, 1, size, screen).await;
+            let mut view = shown(open).await;
+            wait_for_line(&mut view, "one two three").await;
+            assert!(view.frame.as_ref().unwrap().modes.mouse);
+            let size = view.size;
+            let grid = size.grid();
+            let event = |action, col: i32| Pointer {
+                x: size.padding() + col * i32::from(grid.cell_width),
+                y: size.px(10) as i32 + 1,
+                delta: 0,
+                action,
+                button: 1,
+                clicks: 1,
+                modifiers: 0,
+            };
+            let pane = |wants_mouse, panes| Some(MousePane { wants_mouse, panes });
+            let quiet = pane(false, 1);
+            let at = |col, pressed| (0, col + 1, 1, pressed, 1);
+            let dragged = |col| (32, col + 1, 1, true, 1);
+            let whole = vec![at(1, true), dragged(4), at(4, false)];
+            for (name, told, clicks, modifiers, cols, sent, selected) in [
+                (
+                    "click",
+                    quiet,
+                    1,
+                    0,
+                    [2, 2],
+                    vec![at(2, true), at(2, false)],
+                    false,
+                ),
+                ("drag", quiet, 1, 0, [1, 4], vec![], true),
+                ("word", quiet, 2, 0, [1, 1], vec![], true),
+                ("line", quiet, 3, 0, [1, 1], vec![], true),
+                ("program", pane(true, 1), 1, 0, [1, 4], whole.clone(), false),
+                ("panes", pane(false, 2), 1, 0, [1, 4], whole.clone(), false),
+                ("unknown", None, 1, 0, [1, 4], whole.clone(), false),
+                (
+                    "shift",
+                    pane(true, 1),
+                    1,
+                    input::SHIFT,
+                    [1, 4],
+                    vec![],
+                    true,
+                ),
+            ] {
+                view.select(false);
+                SENT.take();
+                let [from, to] = cols;
+                for mut p in [event(1, from), event(0, to), event(2, to)] {
+                    p.modifiers = modifiers;
+                    p.clicks = if p.action == 1 { clicks } else { 0 };
+                    view.point(p, 0, told).await.unwrap();
+                }
+                assert_eq!(SENT.take(), sent, "{name}");
+                assert_eq!(view.end.is_some(), selected, "{name}");
+            }
+            // One step of the wheel is one event, also while selecting. Never a key.
+            view.select(false);
+            view.point(event(1, 1), 0, quiet).await.unwrap();
+            view.point(event(0, 4), 0, quiet).await.unwrap();
+            for (delta, button) in [(120, 64), (-240, 65)] {
+                let turn = Pointer {
+                    delta,
+                    ..event(3, 4)
+                };
+                view.point(turn, 0, quiet).await.unwrap();
+                let times = delta.unsigned_abs() as usize / 120;
+                assert_eq!(SENT.take(), [(button, 5, 1, true, times)]);
+            }
+            view.point(event(4, 4), 0, quiet).await.unwrap();
+            // What is under the button may be drawn again meanwhile.
+            view.point(event(1, 2), 0, quiet).await.unwrap();
+            view.select(false);
+            view.point(event(0, 2), 0, quiet).await.unwrap();
+            view.point(event(2, 2), 0, quiet).await.unwrap();
+            assert_eq!(SENT.take(), [at(2, true), at(2, false)]);
+            // Another pane came to the front with the button down.
+            view.point(event(1, 2), 0, quiet).await.unwrap();
+            view.click.cancel();
+            view.point(event(2, 2), 0, None).await.unwrap();
+            assert_eq!(SENT.take(), []);
+            // The program has gone with its connection: nothing is left to tell.
+            view.close(&kernel).await;
+            for p in [event(1, 2), event(2, 2), event(3, 2)] {
+                view.point(p, 0, None).await.unwrap();
+            }
+            assert_eq!(SENT.take(), []);
         })
         .await
         .unwrap()

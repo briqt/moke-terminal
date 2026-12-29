@@ -5,8 +5,8 @@ use super::super::{card, draft, json, route_host};
 use super::*;
 use moke_domain::{
     EffectiveTarget, SessionTmuxPresence, TmuxBinding, TmuxSessionRef, TmuxSnapshot,
-    TmuxWireClientId, TmuxWireKind, TmuxWireObservation, TmuxWireOwner, TmuxWireServer,
-    TmuxWireSession,
+    TmuxWireClientId, TmuxWireKind, TmuxWireObservation, TmuxWireOwner, TmuxWirePane,
+    TmuxWireServer, TmuxWireSession,
 };
 use moke_kernel::{Kernel, control::Notice};
 
@@ -72,6 +72,25 @@ fn observe(link: &Link, target: &TmuxSessionRef, revision: i64) {
         },
     });
     *link.observed.lock().unwrap() = Some(Arc::new(v));
+}
+
+fn binding(link: &Link, session: TmuxSessionRef) -> TmuxBinding {
+    TmuxBinding {
+        scope: link.scope.clone(),
+        owner: TmuxWireOwner {
+            nonce: "0".repeat(32),
+            pid: 8,
+            uid: 1,
+            started_ticks: 2,
+            tty: "/dev/pts/0".into(),
+        },
+        client: TmuxWireClientId {
+            pid: 9,
+            created: 7,
+            tty: "/dev/pts/0".into(),
+        },
+        session,
+    }
 }
 
 fn with_sessions<F: AsyncFnOnce(&Arc<Sessions>)>(run: F) {
@@ -218,22 +237,7 @@ fn reconnect_requires_the_same_object_and_a_verified_binding() {
         assert_eq!(link.ready_stage(), "opening");
         assert_eq!(link.attachment(), Ok(false));
         let mut v = (*link.state().unwrap()).clone();
-        let mut binding = TmuxBinding {
-            scope: link.scope.clone(),
-            owner: TmuxWireOwner {
-                nonce: "0".repeat(32),
-                pid: 8,
-                uid: 1,
-                started_ticks: 2,
-                tty: "/dev/pts/0".into(),
-            },
-            client: TmuxWireClientId {
-                pid: 9,
-                created: 7,
-                tty: "/dev/pts/0".into(),
-            },
-            session: target,
-        };
+        let mut binding = binding(&link, target);
         binding.session.created += 1;
         v.presence = SessionTmuxPresence::Attached {
             binding: binding.clone(),
@@ -268,6 +272,69 @@ fn reconnect_requires_the_same_object_and_a_verified_binding() {
         assert_eq!(retry.server.get(), link.server.get());
         assert_eq!(retry.ready_stage(), "opening");
         assert!(!proof.accepts(token, &retry));
+    });
+}
+
+#[test]
+fn what_a_pane_does_with_the_mouse_is_known_only_while_it_is_current() {
+    with_sessions(async |sessions| {
+        let link = sessions.first(host(true)).await.unwrap();
+        let scope = link.scope.clone();
+        let port = &sessions.port;
+        port.tmux_snapshot(scope.clone()).await.unwrap().unwrap();
+        observe(&link, &object(), 1);
+        let mut v = (*link.state().unwrap()).clone();
+        let mut show = |wants_mouse: Option<Option<bool>>, generation, sample| {
+            v.pane = wants_mouse.map(|wants_mouse| TmuxPaneSample {
+                binding: binding(&link, object()),
+                generation,
+                pane: TmuxWirePane {
+                    id: "%1".into(),
+                    title: String::new(),
+                    path: None,
+                    command: None,
+                    in_mode: false,
+                    window_panes: 1,
+                    wants_mouse,
+                    full_screen: Some(false),
+                },
+            });
+            link.tell(&v, sample);
+        };
+        show(Some(Some(false)), 3, 7);
+        let read = Instant::now();
+        let quiet = Some(MousePane {
+            wants_mouse: false,
+            panes: 1,
+        });
+        // It may be a session that the user went to from a plain shell.
+        sessions.track(&link, true).await;
+        assert_eq!(link.mouse_pane(7, read), None);
+        link.confirmed.store(true, Ordering::Release);
+        // With the setting off, the screen alone counts as anywhere else.
+        sessions.track(&link, false).await;
+        assert_eq!(link.mouse_pane(7, read), None);
+        sessions.track(&link, true).await;
+        assert_eq!(link.mouse_pane(7, read), quiet);
+        // Turned off later, tmux still has the mouse.
+        sessions.track(&link, false).await;
+        assert_eq!(link.mouse_pane(7, read), quiet);
+        // The terminal shows another pane than was read.
+        assert_eq!(link.mouse_pane(8, read), None);
+        // Reads have stopped, and publishing the last one again is no read.
+        show(Some(Some(false)), 3, 7);
+        assert_eq!(link.mouse_pane(7, read + CURRENT), None);
+        show(Some(Some(true)), 4, 7);
+        let program = link.mouse_pane(7, Instant::now()).unwrap();
+        assert!(program.wants_mouse);
+        // Not told is not a no.
+        show(Some(None), 5, 7);
+        assert_eq!(link.mouse_pane(7, Instant::now()), None);
+        show(Some(Some(false)), 6, 7);
+        assert_eq!(link.mouse_pane(7, Instant::now()), quiet);
+        // A failed read or the end of the connection withdraws the pane.
+        show(None, 6, 7);
+        assert_eq!(link.mouse_pane(7, Instant::now()), None);
     });
 }
 

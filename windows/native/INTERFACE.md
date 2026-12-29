@@ -41,6 +41,16 @@ Append uint32 clicks to MokePointer. Supply system click count on left DOWN.
 The native layer handles Shift extension, copy-on-select and direct right clicks.
 PASS on right DOWN opens the menu. Shift+right always opens it locally.
 
+A program that asked for the mouse gets the left button, drags and the
+wheel. With Shift they stay in the terminal. In a remote session opened here,
+drags, double and triple clicks also select in the terminal while the single
+pane of its window runs a program that did not ask for the mouse. A click
+that selected nothing goes to the session when the button is released. Without
+a current report on the pane, the mode of the terminal alone decides. The
+`tmuxScroll` setting (default true) turns on the mouse of remote sessions
+opened from then on, so the wheel reaches their history. Turning it off leaves
+the sessions already changed as they are.
+
 ## Optional drawing surface
 
 When settings reports `drawingSurface: true`, a UI thread may call
@@ -107,7 +117,7 @@ automatic or an opaque menu ID. UI applies transparency, theme, window and
 sidebar settings. Resize the visible surface with the resolved theme and font.
 
 ```json
-{"theme":"system","transparent":true,"font":21,"rightClickPaste":false,"copyOnSelect":false,"defaultShell":null,"newTabAtHome":false,"confirmClose":true,"sidebarWidth":248,"collapsed":false,"window":null}
+{"theme":"system","transparent":true,"font":21,"rightClickPaste":false,"copyOnSelect":false,"tmuxScroll":true,"defaultShell":null,"newTabAtHome":false,"confirmClose":true,"sidebarWidth":248,"collapsed":false,"window":null}
 {"window":{"x":80,"y":80,"width":1237,"height":610,"maximized":false}}
 ```
 

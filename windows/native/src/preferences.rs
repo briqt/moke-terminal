@@ -263,7 +263,7 @@ fn valid(key: &str, v: &Value) -> bool {
         "terminalTransparent" => v.is_boolean(),
         "sidebarWidth" => matches!(v.as_u64(), Some(200..=360)),
         "collapsed" | "transparent" | "newTabAtHome" | "confirmClose" | "copyOnSelect"
-        | "rightClickPaste" => v.is_boolean(),
+        | "rightClickPaste" | "tmuxScroll" => v.is_boolean(),
         "window" => {
             v.is_null()
                 || (["x", "y", "width", "height"]
@@ -284,7 +284,7 @@ fn read(s: &Settings) -> Value {
     } else {
         None
     };
-    let mut data = json!({"theme":"system","transparent":true,"font":21,"rightClickPaste":false,"copyOnSelect":false,"defaultShell":default,"newTabAtHome":s.terminal.new_tab_at_home,"confirmClose":s.terminal.confirm_close,"sidebarWidth":248,"collapsed":false,"window":null});
+    let mut data = json!({"theme":"system","transparent":true,"font":21,"rightClickPaste":false,"copyOnSelect":false,"tmuxScroll":true,"defaultShell":default,"newTabAtHome":s.terminal.new_tab_at_home,"confirmClose":s.terminal.confirm_close,"sidebarWidth":248,"collapsed":false,"window":null});
     data["drawingSurface"] = cfg!(debug_assertions).into();
     data["terminalTransparent"] = false.into();
     data["terminalOpacity"] = 30.into();
@@ -296,11 +296,12 @@ fn read(s: &Settings) -> Value {
         "font",
         "rightClickPaste",
         "copyOnSelect",
+        "tmuxScroll",
         "sidebarWidth",
         "collapsed",
         "window",
     ] {
-        let fields = if matches!(key, "copyOnSelect" | "rightClickPaste") {
+        let fields = if matches!(key, "copyOnSelect" | "rightClickPaste" | "tmuxScroll") {
             &s.terminal.extra
         } else {
             &s.appearance
@@ -388,7 +389,7 @@ impl Service {
                         "newTabAtHome" => settings.terminal.new_tab_at_home = v == true,
                         "confirmClose" => settings.terminal.confirm_close = v == true,
                         "defaultShell" => settings.shells.default = target.clone(),
-                        "copyOnSelect" | "rightClickPaste" => {
+                        "copyOnSelect" | "rightClickPaste" | "tmuxScroll" => {
                             settings.terminal.extra.insert(k.clone(), v.clone());
                         }
                         _ => {

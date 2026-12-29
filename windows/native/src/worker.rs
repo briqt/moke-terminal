@@ -7,6 +7,7 @@ use crate::{
     graphics::Scene,
     session::{Result, Shell},
 };
+use moke_domain::mouse::{self, LeftButton, MousePane, MouseScreen, Wheel};
 use moke_kernel::session::{Input, Snapshot};
 use moke_vt::{Frame, Point, engine::VtInput};
 use serde_json::json;
@@ -16,7 +17,7 @@ mod hub;
 mod probe;
 mod status;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod transfer;
 #[cfg(not(test))]
 use crate::clipboard::exchange;
@@ -152,6 +153,7 @@ struct View {
     held: Option<moke_kernel::selection::VtHeld>,
     serial: u64,
     drag: bool,
+    click: mouse::PendingClick,
     mouse_button: u32,
     wheel: i32,
     // Hidden part of the top row, measured in 120ths. Retain subpixel motion.
@@ -230,6 +232,7 @@ impl View {
             held: None,
             serial: 0,
             drag: false,
+            click: Default::default(),
             mouse_button: 0,
             wheel: 0,
             cropped: 0,
@@ -307,6 +310,7 @@ impl View {
         self.early.clear();
         self.preedit.clear();
         self.consumed.clear();
+        self.click.cancel();
         if let Some(shell) = &mut self.shell
             && shell.bind_pane(sample).await.is_ok()
         {
@@ -933,6 +937,14 @@ impl View {
         Ok(())
     }
     async fn pointer(&mut self, p: Pointer, sequence: u32) -> Result<()> {
+        let pane = self
+            .link
+            .as_ref()
+            .and_then(|link| link.mouse_pane(self.pane_sample(), std::time::Instant::now()));
+        self.point(p, sequence, pane).await
+    }
+    /// `pane` is what the multiplexer told of the pane shown now, if anything.
+    async fn point(&mut self, p: Pointer, sequence: u32, pane: Option<MousePane>) -> Result<()> {
         let Some(f) = self.frame.as_ref() else {
             return Ok(());
         };
@@ -942,15 +954,31 @@ impl View {
         let crop = self.cropped * i32::from(g.cell_height) / 120;
         let y = ((p.y - self.size.px(10) as i32 + crop) / i32::from(g.cell_height))
             .clamp(0, i32::from(g.rows) - 1 + i32::from(crop > 0));
+        let cell = (x, y + f.first);
         let shift = p.modifiers & input::SHIFT != 0;
-        let mouse = f.modes.mouse && (!shift || self.mouse_button != 0) && !self.drag;
+        let screen = MouseScreen {
+            reports: f.modes.mouse,
+            alternate: f.alternate,
+        };
         if !f.modes.mouse {
             self.mouse_button = 0;
+        }
+        let left = mouse::left_button(screen, shift, pane);
+        let turned = mouse::wheel(screen, shift);
+        let mouse = match p.action {
+            3 => turned == Wheel::Program,
+            1 if p.button == 1 => left == LeftButton::Program,
+            // Whoever got the press also gets what follows it.
+            _ if p.button == 1 => self.mouse_button != 0,
+            _ => f.modes.mouse && (!shift || self.mouse_button != 0) && !self.drag,
+        };
+        if p.action == 1 && p.button == 1 {
+            self.click.press(left, p.clicks, cell);
         }
         let mut steps = 1;
         if p.action == 3 {
             let factor = if mouse { 1 } else { input::wheel_lines(g.rows) };
-            if !mouse && (!f.alternate || shift) {
+            if turned == Wheel::History {
                 self.wheel = 0;
                 let (lines, cropped) = advance(
                     f.first,
@@ -978,20 +1006,17 @@ impl View {
                 return Ok(());
             }
             steps = lines.unsigned_abs() as usize;
-            if !mouse {
-                if f.alternate && !shift {
-                    let key = if lines > 0 { "DPAD_UP" } else { "DPAD_DOWN" };
-                    return self
-                        .write(Input::Encode(
-                            VtInput::Physical {
-                                key: key.into(),
-                                modifiers: 0,
-                            },
-                            steps,
-                        ))
-                        .await;
-                }
-                return self.scroll(lines).await;
+            if turned == Wheel::Arrows {
+                let key = if lines > 0 { "DPAD_UP" } else { "DPAD_DOWN" };
+                return self
+                    .write(Input::Encode(
+                        VtInput::Physical {
+                            key: key.into(),
+                            modifiers: 0,
+                        },
+                        steps,
+                    ))
+                    .await;
             }
         }
         if !mouse && p.button == 3 && p.action == 1 {
@@ -1007,6 +1032,19 @@ impl View {
                 )
                 .await;
         }
+        let modifiers =
+            if p.modifiers & 8 != 0 { 16 } else { 0 } | if p.modifiers & 16 != 0 { 8 } else { 0 };
+        let encode = |code: u32, pressed, steps| {
+            Input::Encode(
+                VtInput::Mouse {
+                    button: (code | modifiers) as u8,
+                    x: x + 1,
+                    y: y + 1,
+                    pressed,
+                },
+                steps,
+            )
+        };
         if mouse {
             let button = match p.action {
                 3 => {
@@ -1030,24 +1068,9 @@ impl View {
                 }
                 _ => return Ok(()),
             };
-            let code = button
-                | if p.modifiers & 8 != 0 { 16 } else { 0 }
-                | if p.modifiers & 16 != 0 { 8 } else { 0 };
             if let Some(shell) = &self.shell {
-                shell
-                    .write(
-                        Input::Encode(
-                            VtInput::Mouse {
-                                button: code as u8,
-                                x: x + 1,
-                                y: y + 1,
-                                pressed: !matches!(p.action, 2 | 4),
-                            },
-                            steps,
-                        ),
-                        false,
-                    )
-                    .await?;
+                let pressed = !matches!(p.action, 2 | 4);
+                shell.write(encode(button, pressed, steps), false).await?;
             }
             return Ok(());
         }
@@ -1062,9 +1085,16 @@ impl View {
                 (true, Some(h)) => Gesture::Shift { id: h.id },
                 _ => Gesture::Start(unit),
             };
-            self.gesture(Some((y + f.first, x, action))).await?;
+            self.gesture(Some((cell.1, x, action))).await?;
             self.drag = true;
-        } else if self.drag && p.action == 0 {
+            return Ok(());
+        }
+        match p.action {
+            0 => self.click.moved(cell),
+            4 => self.click.cancel(),
+            _ => (),
+        }
+        if self.drag && p.action == 0 {
             if p.y < 0 || p.y >= self.size.height as i32 {
                 self.scroll(if p.y < 0 { 1 } else { -1 }).await?;
             }
@@ -1083,9 +1113,14 @@ impl View {
             }
             self.gesture(Some((y + frame.first, x, Gesture::Drag { id: held.id })))
                 .await?;
-        } else if self.drag && matches!(p.action, 2 | 4) {
-            self.drag = false;
-            if p.action == 2 {
+        } else if matches!(p.action, 2 | 4) {
+            let dragged = std::mem::take(&mut self.drag);
+            if self.click.release(cell)
+                && let Some(shell) = &self.shell
+            {
+                let both = [true, false].map(|pressed| encode(0, pressed, 1));
+                shell.send(both, false).await?;
+            } else if dragged && p.action == 2 {
                 self.auto_copy().await?;
             }
         }

@@ -47,6 +47,8 @@ pub(super) struct Hub {
     high: u64,
     jobs: preferences::Jobs,
     remote_management: bool,
+    /// Whether sessions attached from now on let the wheel reach their history.
+    tmux_scroll: bool,
     warned_access: bool,
     warned_read: bool,
     answers: mpsc::UnboundedReceiver<Reply>,
@@ -111,6 +113,7 @@ impl Hub {
             draw,
             jobs,
             remote_management: false,
+            tmux_scroll: true,
             warned_access: false,
             warned_read: false,
             answers,
@@ -335,7 +338,7 @@ impl Hub {
                             v.attachment = None;
                             v.phase = "ready";
                             v.stage = link.ready_stage();
-                            kernel.sessions.track(link).await;
+                            kernel.sessions.track(link, self.tmux_scroll).await;
                             v.status.changed = true;
                             v.finish_open(Ok(()));
                             if let Some(picker) = v.answered.take()
@@ -429,6 +432,7 @@ impl Hub {
                     }
                     v.finish_transfer(Err("cancelled")).await;
                     v.drag = false;
+                    v.click.cancel();
                     v.mouse_button = 0;
                 }
                 self.active = if window == 0 { 0 } else { view };
@@ -939,6 +943,7 @@ impl Hub {
             self.shared.events.notify(0, "storage", json!(warning));
         }
         if !matches!(op, Op::Open | Op::Restart) {
+            let mut scroll = self.tmux_scroll;
             let data = answer.map(|a| {
                 let Answer::Data(value) = a else {
                     unreachable!()
@@ -957,9 +962,15 @@ impl Hub {
                     self.shared
                         .auto_copy
                         .store(value["copyOnSelect"] == true, Ordering::Release);
+                    scroll = value["tmuxScroll"] != false;
                 }
                 Some(value)
             });
+            if std::mem::replace(&mut self.tmux_scroll, scroll) != scroll {
+                for link in self.views.iter().filter_map(|v| v.link.as_ref()) {
+                    kernel.sessions.track(link, scroll).await;
+                }
+            }
             self.shared.events.complete(id, data);
             return;
         }

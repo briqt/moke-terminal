@@ -211,15 +211,20 @@ impl Sessions {
         }
         Ok(next)
     }
-    pub async fn track(&self, link: &Link) {
-        if !link.enabled || link.pending() {
+    /// Remembers the session of a link, and with `scroll` lets the wheel
+    /// reach its history.
+    pub async fn track(&self, link: &Link, scroll: bool) {
+        if !link.attached() {
             return;
+        }
+        if scroll {
+            link.scrolls.store(true, Ordering::Release);
         }
         let _ = self
             .port
             .tmux_fact(TmuxInput::Request {
                 scope: link.scope.clone(),
-                action: TmuxAction::Track { enabled: false },
+                action: TmuxAction::Track { enabled: scroll },
             })
             .await;
     }

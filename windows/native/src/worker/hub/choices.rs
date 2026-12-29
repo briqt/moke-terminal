@@ -438,7 +438,7 @@ impl Hub {
         link.reuse(c.target.as_ref().ok_or("stale")?)?;
         v.stage = "ready";
         v.status.changed = true;
-        kernel.sessions.track(link).await;
+        kernel.sessions.track(link, self.tmux_scroll).await;
         Ok(v.id)
     }
 }
