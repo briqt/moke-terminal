@@ -183,19 +183,8 @@ fn desktop_session() {
         .unwrap()
         .downcast::<adw::AlertDialog>()
         .unwrap();
-    // Being listed as visible precedes the dialog's opening transition.
-    // Exercise the same button as a user, without changing the dismiss action.
-    until("dialog focus", || {
-        dialog.focus().is_some_and(|w| w.has_focus())
-    });
     assert_eq!(dialog.close_response(), "cancel");
-    dialog.set_default_response(Some("close"));
-    let close = dialog
-        .default_widget()
-        .unwrap()
-        .downcast::<gtk::Button>()
-        .unwrap();
-    close.emit_clicked();
+    respond(&ui, &dialog, "close");
     assert!(ui.closing.get());
     assert!(c.password.text().is_empty());
     until("stopped", || ui.host.drained());
@@ -243,6 +232,28 @@ fn clipboard_sources(ui: &Rc<Window>) {
     settings.set_gtk_enable_primary_paste(enabled);
 }
 
+// A focusable preview can receive focus before the dialog opens.
+// Wait until the requested button is an actual hit target in the window.
+fn respond(ui: &Window, dialog: &adw::AlertDialog, action: &str) {
+    dialog.set_default_response(Some(action));
+    let button = dialog
+        .default_widget()
+        .unwrap()
+        .downcast::<gtk::Button>()
+        .unwrap();
+    until("dialog button", || {
+        let Some(rect) = button.compute_bounds(&ui.window) else {
+            return false;
+        };
+        let x = rect.x() + rect.width() / 2.;
+        let y = rect.y() + rect.height() / 2.;
+        ui.window
+            .pick(x.into(), y.into(), gtk::PickFlags::DEFAULT)
+            .is_some_and(|hit| hit == button || hit.is_ancestor(&button))
+    });
+    button.emit_clicked();
+}
+
 fn paste_preview(ui: &Rc<Window>) {
     enter(
         ui,
@@ -265,16 +276,7 @@ fn paste_preview(ui: &Rc<Window>) {
         .downcast::<gtk::Label>()
         .unwrap();
     assert_eq!(preview.text(), "echo first\necho 中文");
-    until("paste dialog focus", || {
-        dialog.focus().is_some_and(|w| w.has_focus())
-    });
-    dialog.set_default_response(Some("cancel"));
-    dialog
-        .default_widget()
-        .unwrap()
-        .downcast::<gtk::Button>()
-        .unwrap()
-        .emit_clicked();
+    respond(ui, &dialog, "cancel");
     until("paste dismissed", || ui.window.visible_dialog().is_none());
     until("paste focus restored", || ui.screen.context().is_some());
 }
