@@ -201,6 +201,7 @@ public sealed partial class MainWindow : Window
             Layout(Root.ActualWidth);
             Open();
             RememberBounds();
+            CheckCrashNotice();
         }
         catch (Exception e) { Native.OutputDebugString($"Terminal setup {e.HResult}\n"); ShowError("start"); }
     }

@@ -105,7 +105,7 @@ internal sealed class Host
         Action<JsonElement>? complete, out ulong id)
     {
         id = 0;
-        bool write = operation is "set" or "saveHost" or "deleteHost";
+        bool write = operation is "set" or "saveHost" or "deleteHost" or "deleteCrash";
         if (Closing && !(operation == "set" && Phase == ClosePhase.Preparing)) return false;
         args ??= new JsonObject();
         args["op"] = operation;

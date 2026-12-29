@@ -143,7 +143,7 @@ public sealed partial class MainWindow
     private void RestorePageFocus()
     {
         if (host.Closing || modal) return;
-        if (settings) (ReferenceEquals(options.Content, input) ? inputButton : appearanceButton).Focus(FocusState.Programmatic);
+        if (settings) CurrentSettingsButton.Focus(FocusState.Programmatic);
         else if (browsing) FocusHosts();
         else if (current is { } row) Switch(row);
         else Add.Focus(FocusState.Programmatic);
@@ -338,7 +338,7 @@ public sealed partial class MainWindow
             Notices.Children.Add(bar);
         }
         else if (row.Fallback is { } text)
-            Notices.Children.Add(Bar(text, false, (Strings.ChangeDefault, () => Settings(true)),
+            Notices.Children.Add(Bar(text, false, (Strings.ChangeDefault, () => Settings(input)),
                 (Strings.Close, () => { row.Fallback = null; UpdateNotice(); FocusTerminal(); })));
     }
 
