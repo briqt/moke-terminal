@@ -123,6 +123,15 @@ impl Terminal {
         }
     }
     #[cfg(test)]
+    pub fn has_colors(&self, id: &str, high: bool) -> bool {
+        let table = moke_desktop::colors::palette(id, "").table();
+        self.imp()
+            .image
+            .borrow()
+            .as_ref()
+            .is_some_and(|i| i.high_contrast == high && i.frame.colors == table)
+    }
+    #[cfg(test)]
     pub fn reading_clipboard(&self) -> bool {
         self.imp().paste.borrow().is_some()
     }

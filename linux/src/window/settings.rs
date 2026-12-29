@@ -17,12 +17,13 @@ enum Request {
 const THEMES: [&str; 3] = ["system", "light", "dark"];
 pub(super) struct Settings {
     pub dialog: adw::PreferencesDialog,
+    pub colors: colors::Colors,
     pub theme: adw::ComboRow,
     pub font: adw::SpinRow,
     shell: adw::ComboRow,
     shells: RefCell<Vec<Value>>,
     switches: Vec<(&'static str, adw::SwitchRow)>,
-    values: RefCell<Value>,
+    pub(super) values: RefCell<Value>,
     updating: Cell<bool>,
     pending: RefCell<HashMap<u64, Request>>,
 }
@@ -50,6 +51,7 @@ impl Settings {
         font.set_title(tr("Font size (pt)", "字号（磅）"));
         font.set_digits(1);
         appearance.add(&theme);
+        let colors = colors::Colors::new(&appearance);
         appearance.add(&font);
         page.add(&appearance);
         let sessions = adw::PreferencesGroup::builder()
@@ -102,6 +104,7 @@ impl Settings {
         }
         Self {
             dialog,
+            colors,
             theme,
             font,
             shell,
@@ -126,6 +129,7 @@ impl Settings {
     fn show_values(&self) {
         self.updating.set(true);
         let data = self.values.borrow();
+        self.colors.update(&data);
         self.theme
             .set_selected(THEMES.iter().position(|s| data["theme"] == *s).unwrap_or(0) as u32);
         self.font

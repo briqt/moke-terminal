@@ -96,7 +96,7 @@ impl Grid {
             (width, height),
             preedit,
             true,
-            (&marks, crop as f32),
+            (&marks, crop as f32, image.high_contrast),
         );
     }
 
@@ -107,7 +107,7 @@ impl Grid {
         (width, height): (i32, i32),
         preedit: &str,
         runs: bool,
-        (marks, crop): (&[u8], f32),
+        (marks, crop, high_contrast): (&[u8], f32, bool),
     ) {
         let paint = moke_vt::engine::grid_paint(frame);
         let channels = |argb: u32| {
@@ -215,6 +215,15 @@ impl Grid {
                 }
                 if flags & 8 != 0 {
                     continue;
+                }
+                if high_contrast {
+                    let color = |[r, g, b]: [u8; 3]| u32::from_be_bytes([255, r, g, b]);
+                    fg = channels(moke_vt::engine::high_contrast(
+                        style,
+                        &cell.text,
+                        color(fg),
+                        color(bg),
+                    ));
                 }
                 let ink = rgb(fg);
                 if !text.trim().is_empty() {

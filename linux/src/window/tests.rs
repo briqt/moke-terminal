@@ -68,6 +68,9 @@ fn desktop_session() {
     let fingerprint = fs::read_to_string(dir.join("fingerprint")).unwrap();
     let port = env::var("MOKE_TEST_PORT").unwrap().parse::<u16>().unwrap();
     adw::init().unwrap();
+    gtk::Settings::default()
+        .unwrap()
+        .set_gtk_enable_animations(false);
     let app = adw::Application::builder()
         .flags(gtk::gio::ApplicationFlags::NON_UNIQUE)
         .build();
@@ -535,7 +538,7 @@ fn measure(ui: &Window) {
             let frame = vt.read_rows(vt.version(), 0, 60).unwrap();
             let start = Instant::now();
             let snap = gtk::Snapshot::new();
-            grid.draw(&snap, &frame, (w, h), "", runs, (&[], 0.));
+            grid.draw(&snap, &frame, (w, h), "", runs, (&[], 0., false));
             let node = snap.to_node().unwrap();
             let build = start.elapsed();
             let texture = renderer.render_texture(&node, None);
@@ -564,6 +567,9 @@ fn multiplex_session() {
     let secret = fs::read_to_string(dir.join("password")).unwrap();
     let fingerprint = fs::read_to_string(dir.join("fingerprint")).unwrap();
     adw::init().unwrap();
+    gtk::Settings::default()
+        .unwrap()
+        .set_gtk_enable_animations(false);
     let app = adw::Application::builder()
         .flags(gio::ApplicationFlags::NON_UNIQUE)
         .build();
@@ -745,6 +751,30 @@ fn settings_and_directory(ui: &Rc<Window>, dir: &Path) {
             .is_some_and(|w| w == s.font || w.is_ancestor(&s.font))
     });
     capture(ui, dir, "settings.png");
+    s.colors.scheme.emit_by_name::<()>("activated", &[]);
+    capture(ui, dir, "schemes.png");
+    assert!(s.dialog.pop_subpage());
+    s.theme.set_selected(2);
+    s.colors.contrast.set_selected(2);
+    let catalog = moke_desktop::colors::schemes();
+    let pair = &catalog.pairs[1];
+    ui.patch(json!({"schemeDark":pair.dark,"schemeLight":pair.light}));
+    until("paired colors", || {
+        s.ready() && ui.screen.has_colors(&pair.dark, true)
+    });
+    let extra = &catalog.more[0];
+    ui.patch(json!({"schemeDark":extra.id}));
+    until("extra dark colors", || {
+        s.ready() && ui.screen.has_colors(&extra.id, true)
+    });
+    s.theme.set_selected(1);
+    s.colors.contrast.set_selected(1);
+    until("preserved light colors", || {
+        s.ready() && ui.screen.has_colors(&pair.light, false)
+    });
+    s.theme.set_selected(0);
+    s.colors.contrast.set_selected(0);
+    ui.patch(json!({"schemeDark":"default","schemeLight":"default_light"}));
     s.font.set_value(10.5);
     until("reset font", || {
         s.ready() && ui.screen.grid().font_size == 21 && ui.screen.fitted()

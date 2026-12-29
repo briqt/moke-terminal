@@ -1,6 +1,7 @@
 // Copyright (C) 2026 briqt
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+mod colors;
 mod controls;
 mod find;
 mod keys;
@@ -192,6 +193,7 @@ impl Window {
             closing: Cell::default(),
             confirming: Cell::default(),
         });
+        owner.install_colors();
         owner.setup();
         owner.screen.install(&owner);
         owner.install_pointer();
