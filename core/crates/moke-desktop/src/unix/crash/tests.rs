@@ -236,8 +236,23 @@ fn recovery_skips_live_records_and_discards_only_its_own_incomplete_files() {
     fs::write(dir.join(&name), [0; 47]).unwrap();
     assert_eq!(journal.crashes().unwrap()["reports"], json!([]));
     assert!(dir.join(&name).exists());
+    file.unlock().unwrap();
     drop(file);
     assert_eq!(journal.crashes().unwrap()["reports"], json!([]));
     assert!(!dir.join(name).exists());
     assert!(dir.join("fault_other.bin").exists());
+}
+
+// A concurrent fork can hold a copy of the open file description until
+// exec. Ending a journal operation must release its lock even then.
+#[test]
+fn journal_lock_ends_with_the_operation_even_with_an_inherited_descriptor() {
+    let temp = Temp::new();
+    let journal = temp.open();
+    let held = journal.lock().unwrap();
+    let inherited = held.0.try_clone().unwrap();
+    drop(held);
+    let result = journal.crashes();
+    drop(inherited);
+    assert_eq!(result, Ok(json!({"reports":[]})));
 }

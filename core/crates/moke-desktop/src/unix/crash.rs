@@ -126,6 +126,15 @@ impl Capture {
     }
 }
 
+// A fork may keep a duplicate open until exec. Do not rely on the last
+// close to unlock an operation that has already returned to its caller.
+struct JournalLock(File);
+impl Drop for JournalLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 pub struct Journal(Directory);
 impl Journal {
     pub fn open_directory(path: &Path) -> io::Result<Self> {
@@ -140,10 +149,10 @@ impl Journal {
         emergency::install(&self.0, build)
     }
 
-    fn lock(&self) -> io::Result<File> {
+    fn lock(&self) -> io::Result<JournalLock> {
         let file = self.0.file("store.lock", libc::O_RDWR | libc::O_CREAT)?;
         file.try_lock()?;
-        Ok(file)
+        Ok(JournalLock(file))
     }
 
     fn entries(&self) -> io::Result<Vec<Key>> {
