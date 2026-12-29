@@ -28,27 +28,12 @@ pub fn install(view: &Terminal) {
             let control = Mod::CONTROL_MASK;
             let shift = Mod::SHIFT_MASK;
             let Some(focus) = view.focus() else {
-                return Stop;
+                return Proceed;
             };
             if (mods == control | shift && key.to_lower() == Key::v)
                 || (mods == shift && key == Key::Insert)
             {
-                let clipboard = view.clipboard();
-                let source = view.context();
-                glib::spawn_future_local(glib::clone!(
-                    #[weak]
-                    view,
-                    async move {
-                        if let Ok(Some(text)) = clipboard.read_text_future().await
-                            && view.focus() == Some(focus)
-                            && source.is_some()
-                            && view.context() == source
-                            && let Some(win) = view.owner()
-                        {
-                            win.text(focus, &text, true);
-                        }
-                    }
-                ));
+                view.paste(None);
                 return Stop;
             }
             if mods == control | shift && key.to_lower() == Key::c {

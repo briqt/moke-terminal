@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use crate::{input, paint::Grid, window::Window};
-use gtk::{glib, prelude::*, subclass::prelude::*};
+use gtk::{gio, glib, prelude::*, subclass::prelude::*};
 use moke_desktop::unix::host::{Focus, Image};
 use std::{
     cell::{Cell, OnceCell, RefCell},
@@ -20,6 +20,7 @@ mod imp {
         pub(super) accepted: Cell<Option<Focus>>,
         pub(super) im: RefCell<Option<gtk::IMMulticontext>>,
         pub(super) preedit: RefCell<String>,
+        pub(super) paste: RefCell<Option<gio::Cancellable>>,
         pub(super) presented: Cell<Option<(u64, u64)>>,
     }
 
@@ -155,7 +156,68 @@ impl Terminal {
         self.cursor();
         self.queue_draw();
     }
+    pub fn presented(&self) -> Option<u64> {
+        let (binding, serial) = self.imp().presented.get()?;
+        (binding == self.focus()?.binding).then_some(serial)
+    }
+
+    // Only the host can authorize a primary paste, against a displayed frame.
+    pub fn paste(&self, primary: Option<u64>) {
+        let Some(focus) = self.focus() else {
+            return;
+        };
+        if !self.has_focus() {
+            return;
+        }
+        let clipboard = match primary {
+            None => self.clipboard(),
+            Some(_)
+                if primary == self.presented() && self.settings().is_gtk_enable_primary_paste() =>
+            {
+                self.primary_clipboard()
+            }
+            _ => return,
+        };
+        self.discard();
+        self.sync_im();
+        let Some(context) = self.context() else {
+            return;
+        };
+        let cancel = gio::Cancellable::new();
+        self.imp().paste.replace(Some(cancel.clone()));
+        let changed = clipboard.connect_changed(glib::clone!(
+            #[weak]
+            cancel,
+            move |_| cancel.cancel()
+        ));
+        let view = self.downgrade();
+        let source = clipboard.clone();
+        let request = cancel.clone();
+        clipboard.read_text_async(Some(&cancel), move |result| {
+            source.disconnect(changed);
+            let Some(view) = view.upgrade() else {
+                return;
+            };
+            if view.imp().paste.borrow().as_ref() != Some(&request) {
+                return;
+            }
+            view.imp().paste.take();
+            if !request.is_cancelled()
+                && view.focus() == Some(focus)
+                && view.context().as_ref() == Some(&context)
+                && (primary.is_none() || primary == view.presented())
+                && let Ok(Some(text)) = result
+                && let Some(window) = view.owner()
+            {
+                window.text(focus, &text, true);
+            }
+        });
+    }
+
     fn discard(&self) {
+        if let Some(cancel) = self.imp().paste.take() {
+            cancel.cancel();
+        }
         // A reset can synchronously commit. Retire the context before calling it.
         if let Some(im) = self.imp().im.take() {
             im.focus_out();
