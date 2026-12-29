@@ -4,6 +4,7 @@
 //! One adapter per kernel. Dispatch HostRequest::Storage on a blocking worker.
 //! Desktop preferences have no representation in the kernel's backup blocks.
 mod blocks;
+pub mod crashes;
 mod document;
 mod dpapi;
 mod private;

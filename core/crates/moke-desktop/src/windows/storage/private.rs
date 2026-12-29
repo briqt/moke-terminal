@@ -197,6 +197,11 @@ fn create(path: &Path, lock: bool) -> io::Result<File> {
 pub(super) fn stage(path: &Path) -> io::Result<File> {
     create(path, false)
 }
+pub(super) fn try_lock(path: &Path) -> io::Result<File> {
+    let file = create(path, true)?;
+    file.try_lock()?;
+    Ok(file)
+}
 pub(super) fn lock(path: &Path) -> io::Result<File> {
     let file = create(path, true)?;
     file.lock()?;
