@@ -150,6 +150,10 @@ pub fn prepare(
     display_name: String,
 ) -> io::Result<Launch> {
     let program = shell.program.clone().ok_or(io::ErrorKind::NotFound)?;
+    // The menu may have been cached before an installation was replaced.
+    if shell.id == ShellId::Msys2 {
+        config::check_launcher(Path::new(discover::MSYS), discover::MSYS_SCRIPT)?;
+    }
     let batch = matches!(shell.id, ShellId::Manual(_))
         && program
             .extension()

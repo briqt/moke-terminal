@@ -251,9 +251,28 @@ fn read_checked(path: &Path) -> io::Result<File> {
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
         .open(path)?;
     ordinary(&file)
-        .and_then(|_| access::check(&file))
+        .and_then(|_| access::check(&file, false))
         .map_err(|_| io::Error::from(io::ErrorKind::PermissionDenied))?;
     Ok(file)
+}
+
+/// Keep the install directory pinned while checking its launcher. Neither
+/// component may redirect discovery or be replaceable by another account.
+pub(super) fn check_launcher(directory: &Path, script: &str) -> io::Result<()> {
+    let dir = OpenOptions::new()
+        .access_mode(READ_CONTROL | FILE_READ_ATTRIBUTES)
+        .share_mode(FILE_SHARE_READ)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(directory)?;
+    let info = dir.metadata()?;
+    if !info.is_dir()
+        || info.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+        || access::check(&dir, true).is_err()
+    {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    read_checked(&directory.join(script))?;
+    Ok(())
 }
 
 /// A signalled handle stays signalled. The old generation can never become valid again.
