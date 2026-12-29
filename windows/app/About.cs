@@ -45,7 +45,12 @@ public sealed partial class MainWindow
             if (panel.Content != null) return;
             var body = new StackPanel { Spacing = 8 };
             panel.Content = body;
-            var text = new TextBox { IsReadOnly = true, TextWrapping = TextWrapping.Wrap, MaxHeight = 320 };
+            var text = new TextBox
+            {
+                IsReadOnly = true, AcceptsReturn = true,
+                TextWrapping = TextWrapping.Wrap, MaxHeight = 320
+            };
+            ScrollViewer.SetVerticalScrollBarVisibility(text, ScrollBarVisibility.Auto);
             AutomationProperties.SetName(text, label);
             body.Children.Add(text);
             string root = AppContext.BaseDirectory;
@@ -57,10 +62,28 @@ public sealed partial class MainWindow
                     return;
                 }
                 // Use the package's notices, including the separately staged console.
-                var files = await Task.Run(() => Directory.EnumerateFiles(Path.Combine(root, "licenses"), "*.txt")
-                    .Where(f => !Path.GetFileName(f).Equals("project.txt", StringComparison.OrdinalIgnoreCase))
-                    .OrderBy(f => f, StringComparer.OrdinalIgnoreCase)
-                    .Append(Path.Combine(root, "conpty", "LICENSE.txt")).ToArray());
+                var files = await Task.Run(() =>
+                {
+                    var paths = new List<string>();
+                    try
+                    {
+                        paths.AddRange(Directory.GetFiles(Path.Combine(root, "licenses"), "*.txt")
+                            .Where(f => !Path.GetFileName(f).Equals("project.txt", StringComparison.OrdinalIgnoreCase))
+                            .OrderBy(f => f, StringComparer.OrdinalIgnoreCase));
+                    }
+                    catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                    {
+                        // The console is staged separately from the other components.
+                    }
+                    string console = Path.Combine(root, "conpty", "LICENSE.txt");
+                    if (File.Exists(console)) paths.Add(console);
+                    return paths;
+                });
+                if (files.Count == 0)
+                {
+                    text.Text = Strings.LicenseError;
+                    return;
+                }
                 var choice = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
                 AutomationProperties.SetName(choice, label);
                 foreach (string file in files) choice.Items.Add(Path.GetRelativePath(root, file));
