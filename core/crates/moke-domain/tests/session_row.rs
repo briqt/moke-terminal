@@ -10,6 +10,7 @@ fn session_row_titles_and_idle_detail() {
         ("", "", "Editor", "/a", "Editor", "/a"),
         ("", "", "dev@node: ~/src/api", "", "api", "~/src/api"),
         ("", "", "dev@node: ~", "", "~", "dev@box"),
+        ("", "", "dev@node: ~", "/data/dev", "~", "/data/dev"),
         ("", "", "dev@node:/usr/bin", "/real/api", "api", "/real/api"),
         ("", "", "me@node: /src", "", "me@node: /src", "dev@box"),
         ("", "", "dev@node: Issue", "", "dev@node: Issue", "dev@box"),
@@ -39,14 +40,24 @@ fn session_row_titles_and_idle_detail() {
             "{osc}"
         );
     }
-    let local = session_row(SessionRowInput {
-        directory: r"C:\USERS\Dev\",
-        home: r"C:\Users\Dev",
-        label: "pwsh",
-        ..Default::default()
-    });
-    assert_eq!(local.title, "~");
-    assert_eq!(local.idle, r"C:\USERS\Dev\");
+    for (user, osc, path, title, detail) in [
+        ("", "", r"C:\USERS\Dev\", "pwsh", r"C:\USERS\Dev\"),
+        ("", "", r"C:\Users\Dev\api", "api", r"C:\Users\Dev\api"),
+        ("", "", "", "pwsh", "pwsh"),
+        ("dev", "dev@pc: ~", "", "pwsh", "~"),
+        ("dev", "dev@pc: ~/api", "", "api", "~/api"),
+        ("", "Editor", r"C:\Users\Dev", "Editor", r"C:\Users\Dev"),
+    ] {
+        let local = session_row(SessionRowInput {
+            program_title: osc,
+            directory: path,
+            home: r"C:\Users\Dev",
+            label: "pwsh",
+            user,
+            ..Default::default()
+        });
+        assert_eq!((local.title.as_str(), local.idle.as_str()), (title, detail));
+    }
     for (mosh, telnet, suffix) in [(true, false, " · mosh"), (false, true, " · Telnet")] {
         let row = session_row(SessionRowInput {
             mosh,
