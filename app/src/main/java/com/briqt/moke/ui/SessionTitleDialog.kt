@@ -38,7 +38,7 @@ internal fun SessionTitleDialog(session: TermSession, onDismiss: () -> Unit) {
     var draft by remember(session) {
         mutableStateOf(SessionTitleDraft(session.customPrefix.value.orEmpty(), session.customTitle.value.orEmpty()))
     }
-    val automatic = remember(input) { SessionTitlePolicy.row(input).title }
+    val automatic = remember(input) { SessionTitlePolicy.row(input) }
     val preview = remember(session, names, input, draft) {
         session.titles.preview(names, session.opened, draft.preview(input))
     }
@@ -72,14 +72,14 @@ internal fun SessionTitleDialog(session: TermSession, onDismiss: () -> Unit) {
                     value = draft.prefix,
                     onValueChange = { draft = draft.copy(prefix = it) },
                     label = stringResource(R.string.session_title_prefix),
-                    automaticValue = input.remoteSession.ifBlank { stringResource(R.string.session_title_no_prefix) },
+                    automaticValue = automatic.automaticPrefix.ifBlank { stringResource(R.string.session_title_no_prefix) },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                 )
                 SessionTitleField(
                     value = draft.title,
                     onValueChange = { draft = draft.copy(title = it) },
                     label = stringResource(R.string.session_title_hint),
-                    automaticValue = automatic,
+                    automaticValue = automatic.automaticTitle.ifBlank { stringResource(R.string.fallback_none) },
                     modifier = Modifier.focusRequester(focus),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),

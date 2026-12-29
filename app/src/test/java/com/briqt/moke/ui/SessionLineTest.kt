@@ -20,17 +20,20 @@ import org.robolectric.annotation.Config
 @Config(sdk = [36], application = android.app.Application::class)
 class SessionLineTest {
     @Test fun allGroupsKeepTheDetailAndTransportAroundLocalizedStatus() {
-        val input = SessionRowRequest("web-01", "box", "dev", "", "", "", "/srv/api", "", true, false, true)
-        fun line(mode: GroupBy, status: String? = null) = sessionLine(sessionRow(input), mode, input.label, status)
+        val input = SessionRowRequest("web-01", "box", "dev", "", "", "", "/srv/api", "", true, false, true, "")
+        fun line(mode: GroupBy, status: String? = null) = sessionLine(sessionRow(input), mode, status)
         assertEquals("web-01 · /srv/api · mosh", line(GroupBy.NONE))
         assertEquals("web-01 · Bell · mosh", line(GroupBy.CONNECTION, "Bell"))
         assertEquals("/srv/api · mosh", line(GroupBy.HOST))
-        assertEquals("web-01 · /srv/api · mosh", line(GroupBy.PROJECT))
+        assertEquals("/srv/api · mosh", line(GroupBy.PROJECT))
         val shell = input.copy(mosh = false, directory = "")
-        assertEquals("dev@box", sessionLine(sessionRow(shell), GroupBy.HOST, shell.label, " "))
+        assertEquals("dev@box", sessionLine(sessionRow(shell), GroupBy.HOST, " "))
         val telnet = sessionRow(shell.copy(label = "box", telnet = true, user = ""))
-        for (mode in GroupBy.entries) assertEquals("box · Telnet", sessionLine(telnet, mode, "box", null))
-        assertEquals("box · Bell · Telnet", sessionLine(telnet, GroupBy.PROJECT, "box", "Bell"))
+        for (mode in GroupBy.entries) assertEquals("box · Telnet", sessionLine(telnet, mode, null))
+        assertEquals("Bell · Telnet", sessionLine(telnet, GroupBy.PROJECT, "Bell"))
+        assertEquals("box · Bell · Telnet", sessionLine(telnet, GroupBy.CONNECTION, "Bell"))
+        val named = sessionRow(input.copy(label = "box", directory = ""))
+        assertEquals("dev@box · mosh", sessionLine(named, GroupBy.NONE, null))
     }
 
     @Test fun `a title that keeps changing is drawn once in a while and ends as it is`() = runBlocking {

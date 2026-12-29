@@ -8,7 +8,7 @@ import org.junit.Test
 class SessionTitlePolicyTest {
     private val policy = SessionTitlePolicy
 
-    private val input = SessionRowRequest("Work", "node", "dev", "", "", "", "", "", false, false, true)
+    private val input = SessionRowRequest("Work", "node", "dev", "", "", "", "", "", false, false, true, "")
 
     @Test fun `automatic prefix uses witnessed current or last ended identity but never an unrelated last binding`() {
         val scope = TmuxScope("target", "connection", 2)
