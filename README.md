@@ -2,107 +2,141 @@
 
 # Moke Terminal
 
-**A native Android terminal for reaching servers and looking after remote sessions from a phone or tablet, over SSH, mosh and Telnet.**
+**A native terminal for local shells, SSH, mosh and Telnet, with Tailscale built in.**<br/>
+One Rust core, and an interface written for each platform in its own toolkit.
+
+Android is released. Windows is in preview. macOS and Linux are in development.
 
 [![CI](https://github.com/briqt/moke-terminal/actions/workflows/ci.yml/badge.svg)](https://github.com/briqt/moke-terminal/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/briqt/moke-terminal?sort=semver)](https://github.com/briqt/moke-terminal/releases)
-[![Android](https://img.shields.io/badge/Android-11%2B-blue)](#install)
-[![Windows](https://img.shields.io/badge/Windows-preview-blue)](#windows-preview)
+[![Stable release](https://img.shields.io/github/v/release/briqt/moke-terminal?sort=semver&label=stable)](https://github.com/briqt/moke-terminal/releases/latest)
+[![Pre-release](https://img.shields.io/github/v/release/briqt/moke-terminal?include_prereleases&sort=semver&label=pre-release)](https://github.com/briqt/moke-terminal/releases?q=prerelease%3Atrue)
+[![License](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
+
+[Install](#install) · [Platforms](#platforms) · [Features](#features) · [Architecture](#architecture) · [Guides](#guides)
+
+**English** · [简体中文](README.zh-CN.md)
+
+<img src="docs/screenshot-connections.png" alt="Hosts" width="19%"/> <img src="docs/screenshot-terminal.png" alt="Terminal" width="19%"/> <img src="docs/screenshot-tmux.png" alt="Remote sessions" width="19%"/> <img src="docs/screenshot-files.png" alt="Remote files" width="19%"/> <img src="docs/screenshot-appearance.png" alt="Appearance, light theme" width="19%"/>
+<br/><sub>On Android: hosts, terminal, remote sessions, remote files and appearance</sub>
 
 </div>
 
-<p align="center"><b>English</b> · <a href="README.zh-CN.md">简体中文</a></p>
+## Platforms
 
-## Features
+| Platform | Status | Get it |
+|---|---|---|
+| Android phones and tablets<br/><sub>Android 11+, arm64-v8a</sub> | Released | [Latest release][stable] |
+| Windows<br/><sub>Windows 10 2004+, x64</sub> | Preview | [Pre-releases][pre] |
+| macOS | In development | |
+| Linux | In development | |
+| iPhone and iPad | Planned | |
+| HarmonyOS | Planned | |
 
-- **Connections**: SSH and mosh, with password, SSH key or Tailscale SSH login, host-key fingerprint confirmation, an SSH jump host, and a startup command per host. Hosts can be imported from an SSH config file or pasted text. Telnet, in `UTF-8` or `GB18030`, also works over proxies, built-in Tailscale and SSH jump hosts. It is unencrypted and has no file, port forwarding or tmux features.
-- **SSH keys**: generate Ed25519 or RSA 4096 keys on the device, or import OpenSSH, PEM, PKCS#8 and PPK keys. Several hosts can share one key.
-- **mosh**: the client is built in. A session carries on after a network change and says why when it cannot reach the server. On slow links, typed text can appear before the server echoes it.
-- **Built-in Tailscale**: pick a device in the app, or connect by Tailscale IP address or MagicDNS name, with the official or a self-hosted control server. It does not use the system VPN slot.
-- **Proxies**: HTTP, HTTPS, SOCKS4 and SOCKS5, selectable per host.
-- **Sessions and tmux**: multiple sessions stay connected in the background, grouped by host, with a mark on those that need you. Tap the title of a terminal to switch to another one. With **Terminal multiplexing** set to tmux in the host settings, you can also open or create tmux sessions there, and rename or end them in **Remote sessions on this host** under **More**. Port forwarding listens only on the device's loopback interface.
-- **Files**: browse over SFTP from the session's working directory, and create, rename or delete files and folders. Uploads and downloads can resume after checking the part already transferred. Preview code, Markdown, HTML, images and PDF.
-- **Text editing**: edit remote text files up to 5 MB. If the connection drops, reconnect in place and save without losing the draft.
-- **Terminal**: scrollback search, customizable shortcut keys and key combinations, input method support, a text box for longer input, clipboard and notification support, fonts and color schemes.
-- **Links and attachments**: open or copy web addresses and terminal hyperlinks (OSC 8), and preview remote files from their paths. Paste, share or pick images and files to upload them and insert their remote paths.
-- **Config backup**: upload end-to-end encrypted backups to a WebDAV server over HTTPS. Preview the changes, then merge or replace the categories you select.
-- **Interface**: light and dark themes in five tones, or in the colors of the wallpaper from Android 12. Wide screens can show hosts, the terminal and files side by side.
-- **Languages**: English, Simplified and Traditional Chinese, Japanese, Korean, Spanish, Portuguese, French, German, Italian, Russian, Polish, Turkish and Indonesian. All but English and Simplified Chinese are machine-translated and have not been checked by native speakers yet. [Corrections are welcome](CONTRIBUTING.md#translations).
-
-Saved passwords, SSH private keys, network credentials and the Tailscale login state are encrypted with a key held in the Android Keystore. Crash reports stay on the device unless you choose to send them.
-
-## Screenshots
-
-<div align="center">
-<img src="docs/screenshot-connections.png" alt="Hosts" width="160"/>&nbsp;<img src="docs/screenshot-terminal.png" alt="Terminal" width="160"/>&nbsp;<img src="docs/screenshot-tmux.png" alt="Remote sessions" width="160"/>&nbsp;<img src="docs/screenshot-files.png" alt="Remote files" width="160"/>&nbsp;<img src="docs/screenshot-appearance.png" alt="Appearance (light theme)" width="160"/>
-<br/><sub>Hosts · Terminal · Remote sessions · Remote files · Appearance (light theme)</sub>
-</div>
+In development means work has started and there is nothing to install yet. Planned platforms have no code. None of this comes with a date.
 
 ## Install
 
-### Android
+- **Android**: download `moke-terminal-<tag>.apk` from the [latest release][stable] and follow the installation prompts. If you have 0.3.0 or older installed, keep it and read [moving from the old app](docs/android.md#moving-from-the-old-app).
+- **Windows preview**: download `moke-terminal-<tag>-windows-x64-setup.exe` from the newest [pre-release][pre]. It installs for the current user, without administrator rights. The app is not signed yet, so Windows may warn about an unknown publisher, and PCs with Smart App Control turned on block the installer.
 
-Requires **Android 11 or newer** and an **arm64-v8a** device. Download the APK from [Releases](https://github.com/briqt/moke-terminal/releases) and follow the installation prompts. Starting with 0.3.1, the package name is `com.mokelabs.terminal`.
+Pre-releases carry files for both platforms. Android offers stable updates in the app, and pre-releases if you turn them on.
 
-**Moving from the old app?** Keep it installed. Install and open the new app, then tap **Start moving** or **Update old app and move**. The old app is disabled after the move. Check your data in the new app before tapping **Uninstall old app**.
+<details>
+<summary>Check where a download was built</summary>
 
-Update checks offer stable releases by default. You can enable pre-releases under **Settings → About**. This page describes the current source, so some features may only be in a pre-release.
-
-Release installers are published with a build provenance attestation, which you can check with the GitHub CLI:
+Release files are published with a build provenance attestation, which you can check with the GitHub CLI:
 
 ```bash
 gh attestation verify moke-terminal-<tag>.apk --repo briqt/moke-terminal
 ```
 
-Releases up to v0.3.0-rc.1 were built under the earlier repository name: the file is `moke-<tag>.apk` and the repository `briqt/moke`.
+From 0.3.1-rc.4 on, each release also lists SHA-256 checksums in `SHA256SUMS.txt`. Releases up to v0.3.0-rc.1 were built under the earlier repository name: the file is `moke-<tag>.apk` and the repository `briqt/moke`.
 
-### Windows (preview)
+</details>
 
-Requires **Windows 10 version 2004 or newer** on **x64**. Download `moke-terminal-<tag>-windows-x64-setup.exe` from a pre-release on [Releases](https://github.com/briqt/moke-terminal/releases). It installs for the current user, without administrator rights. The app is not signed yet, so Windows may warn about an unknown publisher, and PCs with Smart App Control turned on block the installer.
+## Features
 
-The preview covers local shells, SSH and tmux remote sessions. The feature list above describes the Android app. See the [changelog](CHANGELOG.md) for what the Windows preview has and lacks, and [windows/README.md](windows/README.md) for how to use it.
+| | Android | Windows preview |
+|---|---|---|
+| Local shells | – | PowerShell, Command Prompt, WSL, Git Bash |
+| SSH | Password, key or Tailscale SSH; jump host | Password, key or SSH agent; one jump host |
+| SSH config | Import from a file or pasted text | Lists your hosts and never changes the file |
+| SSH keys | Generate or import; shared between hosts | Generate or import; shared between hosts |
+| mosh | Built-in client | – |
+| Telnet | ✓ | – |
+| Tailscale and proxies | Built in, without the system VPN slot | – |
+| Remote sessions with tmux | Open, create, rename, end | Open, create, rename |
+| Session list | By host; marks and notifies when a program needs you | By host; marks sessions that need you |
+| Remote files over SFTP | Browse, transfer with resume, preview, edit | – |
+| Port forwarding | ✓ | – |
+| Find in scrollback | ✓ | ✓ |
+| Links and uploads | Open links, preview remote paths, paste or share files to upload | – |
+| Encrypted config backup | To a WebDAV server or a file | – |
+| In-app updates | ✓ | – |
+| Appearance | Light and dark in five tones, wallpaper colors, fonts, color schemes | Light and dark, transparency, font size |
+| Languages | 14, most of them machine-translated | English, Simplified Chinese |
 
-## Use built-in Tailscale
+This page describes the current source, so some of it may only be in a pre-release. The [changelog](CHANGELOG.md) says what each version has.
 
-1. Open **Settings → Network**, add Tailscale, choose the official or a self-hosted control server, and log in.
-2. Add or edit a host and tap the device icon in the **Host** field; the network is filled in with the device. You can also enter a Tailscale IP address or MagicDNS name and select the network under **Network**.
-
-If the target has Tailscale SSH enabled and its policy permits the requested system user, choose **Tailscale SSH** authentication without a password or private key. This requires a direct connection over the selected network on port 22, without a jump host. Ordinary SSH still uses the password or private key configured for the host.
-
-The built-in network is used only for connections of Moke Terminal; it does not provide network access for other apps.
-
-## Use mosh
-
-Install `mosh-server` on the remote host and make sure the device can reach its UDP ports, 60000–61000 by default. If `mosh-server` is missing or the first connection gets no response, you can switch to SSH for that session.
-
-- **Proxies**: mosh needs a SOCKS5 proxy that supports UDP forwarding. HTTP, HTTPS and SOCKS4 proxies cannot carry it.
-- **SSH jump hosts**: the jump host only carries the SSH connection that starts mosh. UDP traffic goes straight from the device to the target, which must be directly reachable.
-- **Scrollback**: mosh synchronizes the current screen, so output that scrolls by quickly may be missing from the local history. Use tmux on the remote host to keep the full history.
+Saved passwords and private keys are encrypted with a key that the system holds: the Android Keystore, or Windows data protection for the current user. No account is needed, and the apps collect no usage data. Crash reports stay on the device; on Android you can choose to send one.
 
 ## Know when a program is waiting
 
-When a program rings the terminal bell or sends a notification in a session you are not viewing, the app marks that session in the list and sends you a notification. Alerts are on by default. You can turn them off with **Alert notifications** under **Settings → Terminal & input**. Android also has to allow notifications from the app.
+When a program rings the terminal bell or sends a notification in a session you are not viewing, the session is marked in the list. On Android you also get a system notification.
 
-Programs that report their own status (OSC 7501) need no bell. The list shows whether they are working, waiting, finished or failed, and you get an alert for all but the first. mosh and tmux 3.8 or earlier do not pass these reports on, so the bell is still needed there.
+Many programs do not ring the bell by default. Choose the terminal bell in the program's own notification settings, then test it: run `sleep 5; printf '\a'` and switch to another session before it finishes. If no alert arrives on Android, see [what to check](docs/android.md#know-when-a-program-is-waiting).
 
-If a program is waiting and you get no alert:
+## Architecture
 
-- **Have the program ring the bell**: many programs do not do so by default. Look for the notification method in the program's own settings and choose the terminal bell. With default settings, tmux and mosh pass on the bell but drop other notifications.
-- **Test it**: run `sleep 5; printf '\a'` and switch to another session or app before it finishes. If you get an alert, the program is not ringing the bell.
-- **tmux options**: if you changed `bell-action` or `visual-bell`, set them back to the defaults, `any` and `off`.
-- **Connection**: no alert arrives while the session is disconnected. See the next section.
+```mermaid
+flowchart TB
+    android["<b>Android</b><br/>Kotlin · Compose"]
+    windows["<b>Windows</b><br/>C# · WinUI 3"]
+    later["<b>macOS · Linux</b><br/>in development"]:::pending
 
-## Stay connected in the background
+    desktop["<b>Desktop layer</b> · Rust<br/>local shells · SSH config"]
+    core["<b>Shared core</b> · Rust<br/>sessions and tmux<br/>files · storage rules<br/>terminal engine<br/>SSH · SFTP · mosh · Telnet"]
+    net["<b>Network module</b> · Go<br/>Tailscale · proxies"]
 
-How long a session lasts depends on the network and on Android background restrictions. If sessions drop in the background or with the screen off, make sure **Ignore battery optimizations** and **Keep awake in background** are on under **Settings → Terminal & input**.
+    android --->|UniFFI| core
+    windows -->|C interface| desktop
+    later -.-> desktop
+    desktop --> core
+    core --> net
 
-## How it is built
+    classDef pending stroke-dasharray: 5 5
+```
 
-The interface is written in Kotlin with Jetpack Compose. The terminal, the SSH, mosh and Telnet protocols, and file transfer run in a Rust core. The built-in network is written in Go. [CONTRIBUTING](CONTRIBUTING.md#repository-layout) describes the repository layout.
+Solid lines are in the code today. The Windows preview does not include the network module yet.
 
-## Build & feedback
+| Part | Built with |
+|---|---|
+| Android interface | Kotlin and Jetpack Compose. The terminal view draws on a Canvas |
+| Windows interface | C# and WinUI 3, compiled ahead of time. The terminal is drawn with Direct2D and DirectWrite |
+| macOS interface, in development | Swift and AppKit |
+| Linux interface, in development | Rust with GTK 4 and libadwaita |
+| Bindings | UniFFI for Kotlin, and a small C interface for Windows |
+| Core | Rust, with russh for SSH and SFTP, libghostty-vt for terminal emulation, and an independent mosh client |
+| Network module | Go, on Tailscale's tsnet |
+| Local shells on Windows | ConPTY |
 
-See [CONTRIBUTING](CONTRIBUTING.md) for build instructions. Report bugs and suggest changes in an [issue](https://github.com/briqt/moke-terminal/issues). Outside pull requests are not accepted.
+What this means for speed and feel:
+
+- Protocols, terminal emulation and file transfers run as compiled Rust, the same code on every platform.
+- The terminal and the interface around it are native. No web view or cross-platform UI kit draws them, so text input, scrolling and windows behave like the rest of the system. The file preview and editor on Android are the exception and use the system WebView.
+- The core hands over the screen a whole frame at a time and reuses the rows that did not change. On Windows a separate thread draws only when the visible screen changes, and sessions that are not shown are not drawn.
+
+[CONTRIBUTING](CONTRIBUTING.md#repository-layout) describes the repository layout and how to build each platform.
+
+## Guides
+
+- [Android](docs/android.md): moving from the old app, built-in Tailscale, mosh, alerts, staying connected in the background
+- [Windows](docs/windows.md): local shells, SSH hosts, remote sessions, shortcuts, copy and paste
+- [Changelog](CHANGELOG.md)
+
+## Feedback
+
+Report bugs and suggest changes in an [issue](https://github.com/briqt/moke-terminal/issues). Outside pull requests are not accepted; [CONTRIBUTING](CONTRIBUTING.md) explains why.
 
 ## Community
 
@@ -111,3 +145,6 @@ See [CONTRIBUTING](CONTRIBUTING.md) for build instructions. Report bugs and sugg
 ## License
 
 Moke Terminal is released under **GPL-3.0-or-later**; see [LICENSE](LICENSE). The vendored `terminal-view/` module is under Apache-2.0. [COPYRIGHT.md](COPYRIGHT.md) lists what applies to each directory, and [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES.md) lists third-party components, fonts and their licenses. Anyone distributing Moke Terminal must meet the applicable license and corresponding-source requirements.
+
+[stable]: https://github.com/briqt/moke-terminal/releases/latest
+[pre]: https://github.com/briqt/moke-terminal/releases?q=prerelease%3Atrue
