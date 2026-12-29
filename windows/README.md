@@ -1,11 +1,8 @@
 # Windows terminal
 
-The unpackaged x64 release ships with Windows App Runtime 2.7.2. Keep the full
-publish directory, including the language folders and XAML resources. It loads
-the native host next to the executable. The host owns local console sessions,
-composition surfaces and text services. Use a matching [ABI 3 host](native/INTERFACE.md).
-Extract each update into a new folder so the app and native host match.
-Mixing versions can leave SSH unavailable.
+The unsigned x64 installer installs the terminal and Windows App Runtime
+2.7.2 for the current user. Close the terminal before installing an update.
+Uninstalling leaves your settings and hosts in `.moke`.
 
 ## Local sessions
 
@@ -122,17 +119,38 @@ unexpected exit, open the notice or go to **Settings → About** to inspect
 a report. You can copy its JSON, save a file or delete the record. The app
 does not upload crash reports. A forced termination may leave no record.
 
+## Build on Windows x64
+
+Use a clean checkout with LF line endings. Install the C++ desktop workload
+and Windows SDK for Visual Studio 2022, Git, Python 3.11 or newer, rustup,
+the .NET SDK and PowerShell 7.4 or newer. From the repository root, run
+
+```powershell
+pwsh -NoProfile -File scripts/windows/build.ps1 -Test
+```
+
+The script selects the Rust toolchain from `core/rust-toolchain.toml` and
+uses .NET SDK 10.0.405, downloading a verified local copy if needed.
+It builds the terminal engine, the [native host](native/INTERFACE.md) and
+the Native AOT app, then stages the pinned console binaries and licenses.
+The installer compiler runs from a private build directory.
+
+The output is `build/windows/moke-terminal-v<version>-windows-x64-setup.exe`.
+To run without installing, keep the entire `build/windows/app` directory
+together and start `MokeTerminal.exe` there. Move or remove `build/windows`
+before building again.
+
 ## Checks
 
-Run `python3 scripts/windows/test-stage-conpty.py "$MOKE_CONPTY_PACKAGE"`
-to exercise both console architectures with the pinned archive offline.
+`-Test` runs the Rust and C# tests on Windows. The native integration
+tests use temporary profiles. The C# tests use the debug host and include
+an intentional worker panic to check error handling. Omit `-Test` to
+build only. Both modes check the x64 binaries, runtime imports and versions.
 
-Build the native debug library and run its tests with Cargo on Windows, or
-cross-compile the tests with `cargo test --locked --no-run --lib` and run the
-result on Windows. Build `app/tests/HostTests.csproj` and put the debug
-moke_win.dll alongside the test executable before running it. The panic
-test intentionally fails a worker and verifies that its request gets one
-error result and the process stays alive.
+On a disposable Windows runner, CI also runs
+`pwsh -NoProfile -File scripts/windows/test-installer.ps1`. It installs
+the app, verifies the files, opens and closes the window, repeats these
+checks after installing over the same version, then uninstalls the app.
 
 Run HostTests with `--protocol` to check the x64 interop layouts and
 protocol without loading the host library. The Windows desktop tests
