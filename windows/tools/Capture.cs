@@ -6,6 +6,8 @@ using System.Drawing;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 
+[assembly: DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+
 public static class TestWindow
 {
     [StructLayout(LayoutKind.Sequential)] struct LastInput { public uint size, tick; }

@@ -3,6 +3,8 @@
 
 using System.Runtime.InteropServices;
 
+[assembly: DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+
 namespace MokeTerminal;
 
 internal static unsafe partial class Native
@@ -20,22 +22,38 @@ internal static unsafe partial class Native
     [StructLayout(LayoutKind.Sequential)]
     internal struct Pointer { public int X, Y, Delta; public uint Action, Button, Modifiers, Clicks; }
 
+    [DefaultDllImportSearchPaths(DllImportSearchPath.ApplicationDirectory)]
     [LibraryImport(Dll)] internal static partial int moke_create(uint abi, nint wake, out nint host);
+    [DefaultDllImportSearchPaths(DllImportSearchPath.ApplicationDirectory)]
     [LibraryImport(Dll)] internal static partial int moke_surface(nint host, ulong view, nint window, nint panel);
+    [DefaultDllImportSearchPaths(DllImportSearchPath.ApplicationDirectory)]
     [LibraryImport(Dll)] internal static partial int moke_resize(nint host, ulong view, in Size size);
+    [DefaultDllImportSearchPaths(DllImportSearchPath.ApplicationDirectory)]
     [LibraryImport(Dll)] internal static partial int moke_material_device(out nint device);
+    [DefaultDllImportSearchPaths(DllImportSearchPath.ApplicationDirectory)]
     [LibraryImport(Dll)] internal static partial int moke_material_resize(nint host, ulong view, in Size size,
         nint surface, uint opacity, ulong token);
+    [DefaultDllImportSearchPaths(DllImportSearchPath.ApplicationDirectory)]
     [LibraryImport(Dll)] internal static partial int moke_focus(nint host, ulong view, nint input);
+    [DefaultDllImportSearchPaths(DllImportSearchPath.ApplicationDirectory)]
     [LibraryImport(Dll)] internal static partial int moke_shortcut(nint host, in Key key);
+    [DefaultDllImportSearchPaths(DllImportSearchPath.ApplicationDirectory)]
     [LibraryImport(Dll)] internal static partial int moke_key(nint host, ulong view, in Key key);
+    [DefaultDllImportSearchPaths(DllImportSearchPath.ApplicationDirectory)]
     [LibraryImport(Dll)] internal static partial int moke_text(nint host, ulong view, char* text, nuint units);
+    [DefaultDllImportSearchPaths(DllImportSearchPath.ApplicationDirectory)]
     [LibraryImport(Dll)] internal static partial int moke_pointer(nint host, ulong view, in Pointer pointer);
+    [DefaultDllImportSearchPaths(DllImportSearchPath.ApplicationDirectory)]
     [LibraryImport(Dll)] internal static partial int moke_command(nint host, ulong id, byte* json, nuint size);
+    [DefaultDllImportSearchPaths(DllImportSearchPath.ApplicationDirectory)]
     [LibraryImport(Dll)] internal static partial int moke_cancel(nint host, ulong id);
+    [DefaultDllImportSearchPaths(DllImportSearchPath.ApplicationDirectory)]
     [LibraryImport(Dll)] internal static partial int moke_poll(nint host, byte* buffer, nuint capacity, out nuint size);
+    [DefaultDllImportSearchPaths(DllImportSearchPath.ApplicationDirectory)]
     [LibraryImport(Dll)] internal static partial int moke_shutdown(nint host);
+    [DefaultDllImportSearchPaths(DllImportSearchPath.ApplicationDirectory)]
     [LibraryImport(Dll)] internal static partial int moke_destroy(nint host);
+    [DefaultDllImportSearchPaths(DllImportSearchPath.ApplicationDirectory)]
     [LibraryImport(Dll)] internal static partial int moke_measure(uint dpi, uint cols, uint rows, uint font, out Size result);
     [LibraryImport("kernel32", EntryPoint = "OutputDebugStringW", StringMarshalling = StringMarshalling.Utf16)]
     internal static partial void OutputDebugString(string message);
