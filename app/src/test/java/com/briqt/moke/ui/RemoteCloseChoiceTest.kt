@@ -18,12 +18,14 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Density
 import androidx.core.view.allViews
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.test.core.app.ApplicationProvider
+import com.briqt.moke.terminal.SessionResult
 import java.time.Duration
 import org.robolectric.shadows.ShadowDialog
 import com.briqt.moke.R
@@ -159,10 +161,79 @@ class RemoteCloseChoiceTest {
         }
     }
 
+    @Test fun nameFailureSurvivesAListRefreshUntilTheNameChangesOrTheUserRetries() {
+        val duplicate = app.getString(R.string.tmux_name_exists)
+        val changed = app.getString(R.string.tmux_session_changed)
+        var state by mutableStateOf(readyAlone())
+        var reason = duplicate
+        withUi({
+            MokeTheme {
+                TmuxNameDialog(
+                    initial = "other", originalName = "work", state = state,
+                    onDismiss = {}, onSuccess = { error("unexpected success") },
+                    onSubmit = {
+                        state = state.copy(message = reason, phase = TmuxPhase.ERROR, canManage = false)
+                        SessionResult.Failure(reason)
+                    },
+                )
+            }
+        }) { pump ->
+            fun submit() {
+                val button = nodesWithText(pump(), app.getString(R.string.action_rename)).single()
+                assertEquals(true, button.config[SemanticsActions.OnClick].action?.invoke())
+            }
+            submit()
+            assertEquals(1, nodesWithText(pump(), duplicate).size)
+            state = readyWithClients(generation = 2)
+            assertEquals(1, nodesWithText(pump(), duplicate).size)
+            reason = changed
+            submit()
+            val failed = pump()
+            assertEquals(0, nodesWithText(failed, duplicate).size)
+            assertEquals(1, nodesWithText(failed, changed).size)
+            val field = failed.single { SemanticsActions.SetText in it.config }
+            assertEquals(true, field.config[SemanticsActions.SetText].action?.invoke(AnnotatedString("new")))
+            val edited = pump()
+            assertEquals(0, nodesWithText(edited, changed).size)
+            assertEquals(0, nodesWithText(edited, app.getString(R.string.form_action_failed)).size)
+        }
+    }
+
+    @Test fun aRefreshBeforeTheCreateReplyCannotEraseItsReason() {
+        val duplicate = app.getString(R.string.tmux_name_exists)
+        var state by mutableStateOf(readyAlone())
+        val reply = CompletableDeferred<SessionResult<Unit>>()
+        try {
+            withUi({
+                MokeTheme {
+                    TmuxNameDialog(
+                        initial = "work", state = state,
+                        onDismiss = {}, onSuccess = { error("unexpected success") },
+                        onSubmit = {
+                            state = state.copy(message = duplicate, canCreate = false)
+                            withTimeout(5_000) { reply.await() }
+                        },
+                    )
+                }
+            }) { pump ->
+                val create = nodesWithText(pump(), app.getString(R.string.tmux_create_open)).single()
+                assertEquals(true, create.config[SemanticsActions.OnClick].action?.invoke())
+                pump()
+                assertEquals(duplicate, state.message)
+                state = readyWithClients(generation = 2)
+                pump()
+                reply.complete(SessionResult.Failure(duplicate))
+                assertEquals(1, nodesWithText(pump(), duplicate).size)
+            }
+        } finally {
+            reply.cancel()
+        }
+    }
+
     @Test fun autoEndEntersWorkingStateOnceAndClosesOnSuccess() {
         val state = readyAlone()
         val target = freezeSessionCloseTarget(state, "work", "SSH · dev@host", observeCurrent = true, autoEnd = true)
-        val gate = CompletableDeferred<Boolean>()
+        val gate = CompletableDeferred<SessionResult<Unit>>()
         var endCalls = 0
         var lastOnlyIfAlone: Boolean? = null
         var disconnected = 0
@@ -203,7 +274,7 @@ class RemoteCloseChoiceTest {
                 assertTrue(clicked != null || workingBtn.config.contains(SemanticsProperties.Disabled))
 
                 // Remote ACK arrives -> local session closes.
-                gate.complete(true)
+                gate.complete(SessionResult.Success(Unit))
                 pump()
                 assertEquals(1, endCalls)
                 assertEquals(1, disconnected)
@@ -217,7 +288,7 @@ class RemoteCloseChoiceTest {
     @Test fun autoEndFailureStaysInDialogWithMessageAndDoesNotSilentlyDisconnect() {
         val state = readyAlone()
         val target = freezeSessionCloseTarget(state, "work", "SSH · dev@host", observeCurrent = true, autoEnd = true)
-        val gate = CompletableDeferred<Boolean>()
+        val gate = CompletableDeferred<SessionResult<Unit>>()
         var endCalls = 0
         var disconnected = 0
         var dismissed = 0
@@ -242,7 +313,7 @@ class RemoteCloseChoiceTest {
                 assertEquals(1, endCalls)
 
                 // Remote end fails -> dialog stays open with failure message, no auto-retry, no silent disconnect.
-                gate.complete(false)
+                gate.complete(SessionResult.Failure())
                 val nodes = pump()
 
                 assertEquals(1, endCalls)
@@ -262,7 +333,7 @@ class RemoteCloseChoiceTest {
 
     @Test fun doubleTapOnSlowNetworkStartsRemoteEndOnlyOnce() {
         val state = readyAlone()
-        val gate = CompletableDeferred<Boolean>()
+        val gate = CompletableDeferred<SessionResult<Unit>>()
         var endCalls = 0
         var closeTarget by mutableStateOf<SessionCloseTarget?>(null)
         fun requestClose() {
@@ -299,7 +370,7 @@ class RemoteCloseChoiceTest {
                 pump()
 
                 assertEquals(1, endCalls)
-                gate.complete(true)
+                gate.complete(SessionResult.Success(Unit))
                 pump()
                 assertEquals(1, endCalls)
                 assertEquals(null, closeTarget)
@@ -389,7 +460,7 @@ class RemoteCloseChoiceTest {
     @Test fun manualEndButtonDoubleTapStartsRemoteEndOnlyOnce() {
         val state = readyAlone()
         val target = freezeSessionCloseTarget(state, "work", "SSH · dev@host", observeCurrent = true, autoEnd = false)
-        val gate = CompletableDeferred<Boolean>()
+        val gate = CompletableDeferred<SessionResult<Unit>>()
         var endCalls = 0
         val onlyIfAloneArgs = mutableListOf<Boolean>()
         var disconnected = 0
@@ -420,7 +491,7 @@ class RemoteCloseChoiceTest {
                 assertEquals(1, endCalls)
                 assertEquals(listOf(false), onlyIfAloneArgs)
                 assertEquals(0, disconnected)
-                gate.complete(true)
+                gate.complete(SessionResult.Success(Unit))
                 pump()
                 assertEquals(1, endCalls)
                 assertEquals(1, disconnected)
@@ -434,8 +505,8 @@ class RemoteCloseChoiceTest {
         val initial = readyWithClients(clients = 1, generation = 1L)
         var liveState by mutableStateOf(initial)
         val target = freezeSessionCloseTarget(initial, "work", "SSH · dev@host", observeCurrent = true, autoEnd = true)
-        val autoGate = CompletableDeferred<Boolean>()
-        val manualGate = CompletableDeferred<Boolean>()
+        val autoGate = CompletableDeferred<SessionResult<Unit>>()
+        val manualGate = CompletableDeferred<SessionResult<Unit>>()
         val calls = mutableListOf<Pair<String, Boolean>>()
         var disconnected = 0
 
@@ -459,7 +530,7 @@ class RemoteCloseChoiceTest {
 
                 // Kernel delivered fresh observation showing a second client before declining auto-end.
                 liveState = readyWithClients(clients = 2, generation = 2L)
-                autoGate.complete(false)
+                autoGate.complete(SessionResult.Failure())
                 val askNodes = pump()
 
                 assertEquals(0, disconnected)
@@ -500,7 +571,7 @@ class RemoteCloseChoiceTest {
                 pump()
                 assertEquals(listOf("$1" to true, "$1" to false), calls)
 
-                manualGate.complete(true)
+                manualGate.complete(SessionResult.Success(Unit))
                 pump()
                 assertEquals(1, disconnected)
             }
@@ -539,8 +610,8 @@ class RemoteCloseChoiceTest {
 
         var liveState by mutableStateOf(initial)
         val target = freezeSessionCloseTarget(initial, "work", "SSH · dev@host", observeCurrent = true, autoEnd = true)
-        val autoGate = CompletableDeferred<Boolean>()
-        val manualGate = CompletableDeferred<Boolean>()
+        val autoGate = CompletableDeferred<SessionResult<Unit>>()
+        val manualGate = CompletableDeferred<SessionResult<Unit>>()
         val endedTargets = mutableListOf<Pair<String, Boolean>>()
 
         try {
@@ -563,7 +634,7 @@ class RemoteCloseChoiceTest {
 
                 // Connection switches to "$2" ("deploy") before auto-end finishes.
                 liveState = switchedState
-                autoGate.complete(false)
+                autoGate.complete(SessionResult.Failure())
                 val nodes = pump()
 
                 // Dialog must keep displaying original frozen session "work", never "deploy",
@@ -580,7 +651,7 @@ class RemoteCloseChoiceTest {
                 assertEquals(true, endBtn.config[SemanticsActions.OnClick].action?.invoke())
                 pump()
                 assertEquals(listOf("$1:work" to true, "$1:work" to false), endedTargets)
-                manualGate.complete(false)
+                manualGate.complete(SessionResult.Failure())
                 pump()
             }
         } finally {
@@ -608,7 +679,7 @@ class RemoteCloseChoiceTest {
                     target = target,
                     state = liveState,
                     onDisconnect = {},
-                    onEnd = { _, _ -> false },
+                    onEnd = { _, _ -> SessionResult.Failure() },
                     onDismiss = {},
                     onRefresh = {
                         refreshes++
@@ -646,7 +717,7 @@ class RemoteCloseChoiceTest {
         val offlineMessage = app.getString(R.string.tmux_control_unavailable)
         var liveState by mutableStateOf(initial)
         val target = freezeSessionCloseTarget(initial, "work", "mosh · dev@host", observeCurrent = true, autoEnd = true)
-        val gate = CompletableDeferred<Boolean>()
+        val gate = CompletableDeferred<SessionResult<Unit>>()
         var refreshes = 0
 
         try {
@@ -672,9 +743,12 @@ class RemoteCloseChoiceTest {
 
                 // Auto-end fails because the device went offline.
                 liveState = initial.copy(phase = TmuxPhase.ERROR, busy = false, canManage = false, message = offlineMessage)
-                gate.complete(false)
+                gate.complete(SessionResult.Failure(offlineMessage))
                 val failedNodes = pump()
-                val refreshBtn = nodesWithText(failedNodes, app.getString(R.string.action_refresh)).singleOrNull()
+                assertEquals(1, nodesWithText(failedNodes, offlineMessage).size)
+                liveState = liveState.copy(message = null)
+                assertEquals(1, nodesWithText(pump(), offlineMessage).size)
+                val refreshBtn = nodesWithText(pump(), app.getString(R.string.action_refresh)).singleOrNull()
                 assertNotNull("expected Refresh after offline auto-end failure", refreshBtn)
                 assertTrue(nodesWithText(failedNodes, app.getString(R.string.tmux_kill)).single().config.contains(SemanticsProperties.Disabled))
 
@@ -697,7 +771,7 @@ class RemoteCloseChoiceTest {
         val healthyTarget = freezeSessionCloseTarget(healthy, "work", "SSH · dev@host", observeCurrent = true)
         withUi({
             MokeTheme {
-                SessionCloseDialog(healthyTarget, healthy, onDisconnect = {}, onEnd = { _, _ -> false }, onDismiss = {}, onRefresh = {})
+                SessionCloseDialog(healthyTarget, healthy, onDisconnect = {}, onEnd = { _, _ -> SessionResult.Failure() }, onDismiss = {}, onRefresh = {})
             }
         }) { pump ->
             assertEquals(0, nodesWithText(pump(), app.getString(R.string.action_refresh)).size)
@@ -706,7 +780,7 @@ class RemoteCloseChoiceTest {
         val plainTarget = SessionCloseTarget("host", "SSH · dev@host", selection = null, otherClients = 0, unknown = false)
         withUi({
             MokeTheme {
-                SessionCloseDialog(plainTarget, TmuxUiState(), onDisconnect = {}, onEnd = { _, _ -> false }, onDismiss = {}, onRefresh = {})
+                SessionCloseDialog(plainTarget, TmuxUiState(), onDisconnect = {}, onEnd = { _, _ -> SessionResult.Failure() }, onDismiss = {}, onRefresh = {})
             }
         }) { pump ->
             assertEquals(0, nodesWithText(pump(), app.getString(R.string.action_refresh)).size)
@@ -720,7 +794,7 @@ class RemoteCloseChoiceTest {
                     unknownTarget,
                     TmuxUiState(phase = TmuxPhase.ERROR, message = app.getString(R.string.tmux_control_unavailable)),
                     onDisconnect = {},
-                    onEnd = { _, _ -> false },
+                    onEnd = { _, _ -> SessionResult.Failure() },
                     onDismiss = {},
                     onRefresh = { unknownRefreshes++ },
                 )

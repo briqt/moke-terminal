@@ -444,23 +444,26 @@ impl TmuxHub {
             return;
         };
         let key = &j.step.scope;
+        let mut cause = None;
         if let Some(c) = self.get_mut(key) {
             match &j.stage {
                 Stage::Read(plan) => {
                     if c.live(plan) {
                         c.view.uncertain(Problem::ProbeUnavailable, false);
+                        cause = Some(Problem::ProbeUnavailable);
                     }
                     c.view.refreshing = false;
                     self.publish(key);
                 }
                 Stage::Write { .. } if j.claimed && !matches!(j.phase, Phase::Track(_)) => {
                     c.view.uncertain(Problem::ResultUnknown, false);
+                    cause = Some(Problem::ResultUnknown);
                     self.publish(key);
                 }
                 _ => {}
             }
         }
-        self.fail(j);
+        self.fail_with(j, cause);
     }
 
     fn start(&mut self, scope: TmuxScope, action: Action, user: bool) -> bool {
@@ -526,7 +529,7 @@ impl TmuxHub {
         if (opening && c.view.target_changed) || (manage && c.first_seen_off_route) {
             c.view.problem = Some(Problem::TargetChanged);
             self.publish(&scope);
-            self.fail(j);
+            self.fail_with(j, Some(Problem::TargetChanged));
             return true;
         }
         match &j.action {
@@ -582,16 +585,35 @@ impl TmuxHub {
         }
     }
     fn fail(&mut self, j: Job) {
+        self.fail_with(j, None);
+    }
+
+    // The caller can resume after a later observation. Return the problem
+    // from this step, not an unrelated message left on the connection.
+    fn fail_with(&mut self, j: Job, mut cause: Option<Problem>) {
         if let Some(temp) = &j.temp
             && let Some(problem) = self
                 .get(temp)
                 .map(|c| c.view.problem.unwrap_or(Problem::ProbeUnavailable))
             && let Some(source) = self.get_mut(&j.source)
         {
-            source.view.problem = Some(problem);
+            cause = cause.or(Some(problem));
+            source.view.problem = cause;
             self.publish(&j.source);
         }
-        let outcome = j.failure(self.get(&j.source));
+        let source = self.get(&j.source);
+        let outcome = match (&j.action, cause.filter(|_| source.is_some())) {
+            (
+                Action::Create { .. }
+                | Action::Select { .. }
+                | Action::Rename { .. }
+                | Action::Detach { .. }
+                | Action::Kill { .. }
+                | Action::EndCurrent { .. },
+                Some(problem),
+            ) => Outcome::Failed { problem },
+            _ => j.failure(source),
+        };
         self.finish(j, outcome);
     }
     fn finish(&mut self, mut j: Job, outcome: Outcome) {

@@ -229,6 +229,10 @@ impl Replay {
                         O::Pane { sample } => json!(sample.as_ref().map(pane)),
                         O::Tracked { binding: b } => json!(b.as_ref().map(binding)),
                         O::Session { connection_id } => json!(connection_id),
+                        O::Failed { .. } => match key.1.as_str() {
+                            "createRequested" | "select" => V::Null,
+                            _ => json!(false),
+                        },
                         O::Rejected => panic!("unexpected rejection {key:?}"),
                     };
                     self.actual.entry(key).or_default().push(value);

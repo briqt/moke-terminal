@@ -121,6 +121,7 @@ import com.briqt.moke.terminal.ModKind
 import com.briqt.moke.terminal.ModState
 import com.briqt.moke.terminal.Modifiers
 import com.briqt.moke.terminal.PortForwards
+import com.briqt.moke.terminal.SessionResult
 import com.briqt.moke.terminal.TermSession
 import com.briqt.moke.terminal.TerminalController
 import com.briqt.moke.terminal.TerminalDirectory
@@ -219,7 +220,7 @@ fun TerminalScreen(
     keyboardAway: Boolean = false,
     onKeyboardAway: (Boolean) -> Unit = {},
     onTmuxRefresh: () -> Unit,
-    onTmuxNew: suspend (String) -> Boolean,
+    onTmuxNew: suspend (String) -> SessionResult<Unit>,
     canPreviewPath: Boolean,
     /**
      * Absolute file and, for a relative spelling, the directory evidence it was resolved against with a check
@@ -230,7 +231,7 @@ fun TerminalScreen(
     previewTarget: String? = null,
     /** Working directory the session can vouch for without a remote probe, or null. */
     directoryEvidence: () -> com.briqt.moke.terminal.TerminalDirectory? = { null },
-    onEndTmux: suspend (TmuxSelection, Boolean) -> Boolean = { _, _ -> false },
+    onEndTmux: suspend (TmuxSelection, Boolean) -> SessionResult<Unit> = { _, _ -> SessionResult.Failure() },
     attachmentUploads: AttachmentUploads,
     onPickAttachments: (images: Boolean) -> Unit,
     onAlerts: (Boolean) -> Unit = {},

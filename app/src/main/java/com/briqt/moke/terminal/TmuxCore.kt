@@ -118,7 +118,7 @@ internal fun TmuxView.ui(context: Context, refusal: String? = null): TmuxUiState
     )
 }
 
-private fun Context.tmuxProblemText(problem: TmuxProblem): String = localized(when (problem) {
+internal fun Context.tmuxProblemText(problem: TmuxProblem): String = localized(when (problem) {
     TmuxProblem.REMEMBER_UNREADABLE -> R.string.store_failure_unreadable
     TmuxProblem.REMEMBER_ENCRYPTION -> R.string.store_failure_encryption
     TmuxProblem.REMEMBER_INVALID -> R.string.store_failure_invalid

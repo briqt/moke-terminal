@@ -13,6 +13,7 @@ import androidx.lifecycle.viewModelScope
 import com.briqt.moke.MokeApplication
 import com.briqt.moke.R
 import com.briqt.moke.localized
+import com.briqt.moke.terminal.SessionResult
 import com.briqt.moke.terminal.sftp.TransferTask
 import com.briqt.moke.data.HostSummary
 import com.briqt.moke.data.KeySummary
@@ -809,20 +810,20 @@ class MokeViewModel(app: Application) : AndroidViewModel(app) {
         sessions.sessions.value.viewers().toLookAt(ts.id).forEach { other -> sessions.get(other.id)?.let(::refreshTmux) }
     }
 
-    suspend fun tmuxRename(ts: TermSession, selection: TmuxSelection, name: String): Boolean =
+    suspend fun tmuxRename(ts: TermSession, selection: TmuxSelection, name: String): SessionResult<Unit> =
         sessions.tmux.rename(ts, selection, name)
 
-    suspend fun tmuxDetach(ts: TermSession, selection: TmuxSelection): Boolean = sessions.tmux.detach(ts, selection)
+    suspend fun tmuxDetach(ts: TermSession, selection: TmuxSelection): SessionResult<Unit> = sessions.tmux.detach(ts, selection)
 
-    suspend fun tmuxKill(ts: TermSession, selection: TmuxSelection): Boolean = sessions.tmux.kill(ts, selection)
+    suspend fun tmuxKill(ts: TermSession, selection: TmuxSelection): SessionResult<Unit> = sessions.tmux.kill(ts, selection)
 
-    suspend fun tmuxEndCurrent(ts: TermSession, selection: TmuxSelection, onlyIfAlone: Boolean = false): Boolean =
+    suspend fun tmuxEndCurrent(ts: TermSession, selection: TmuxSelection, onlyIfAlone: Boolean = false): SessionResult<Unit> =
         sessions.tmux.endCurrent(ts, selection, onlyIfAlone)
 
-    suspend fun openTmuxSession(source: TermSession, target: TmuxSelection, detachOthers: Boolean = false): String? =
+    suspend fun openTmuxSession(source: TermSession, target: TmuxSelection, detachOthers: Boolean = false): SessionResult<String> =
         sessions.choose(source, target, null, TerminalAlerts.visibleSessionId, false, detachOthers)
 
-    suspend fun tmuxNew(source: TermSession, name: String): String? = sessions.choose(source, null, name, TerminalAlerts.visibleSessionId, false, false)
+    suspend fun tmuxNew(source: TermSession, name: String): SessionResult<String> = sessions.choose(source, null, name, TerminalAlerts.visibleSessionId, false, false)
 
     /** [useSsh]: open this time over SSH because the server has no mosh-server; saved host settings stay as they are. */
     suspend fun reconnectSession(source: TermSession, useSsh: Boolean = false, missing: Boolean = false): String {

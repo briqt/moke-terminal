@@ -41,6 +41,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ShortNavigationBar
 import androidx.compose.material3.ShortNavigationBarItem
 import androidx.compose.material3.ShortNavigationBarItemDefaults
+import com.briqt.moke.terminal.SessionResult
 import com.briqt.moke.ui.theme.extra
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -168,7 +169,7 @@ internal fun HomeScreen(
     hostsState: ListState<HostSummary> = if (credentialsUnreadable) ListState.Unreadable else ListState.Ready(hosts),
     networkState: ListState<NetworkSummary> = ListState.Ready(networks),
     onRetryReads: () -> Unit = {},
-    onEndTmux: suspend (TermSession, TmuxSelection, Boolean) -> Boolean = { _, _, _ -> false },
+    onEndTmux: suspend (TermSession, TmuxSelection, Boolean) -> SessionResult<Unit> = { _, _, _ -> SessionResult.Failure() },
     onTmuxRefresh: (TermSession) -> Unit = {},
 ) {
     val closeRequest = rememberSessionCloser(sessions, confirmClose, remoteCloseAction, onCloseSession, onEndTmux, onTmuxRefresh)
@@ -329,7 +330,7 @@ internal fun HomeScreen(
 @Composable
 private fun rememberSessionCloser(
     sessions: List<TermSession>, confirmClose: Boolean, remoteCloseAction: RemoteCloseAction, onClose: (TermSession) -> Unit,
-    onEndTmux: suspend (TermSession, TmuxSelection, Boolean) -> Boolean, onTmuxRefresh: (TermSession) -> Unit,
+    onEndTmux: suspend (TermSession, TmuxSelection, Boolean) -> SessionResult<Unit>, onTmuxRefresh: (TermSession) -> Unit,
 ): (TermSession) -> Unit {
     // Capture the actual current client/session at the request, not a later title or selection.
     val resources = LocalResources.current

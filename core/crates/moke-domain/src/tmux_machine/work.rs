@@ -64,7 +64,7 @@ impl TmuxHub {
         {
             c.view.problem = Some(Problem::ObjectChanged);
             self.publish(&key);
-            return self.fail(j);
+            return self.fail_with(j, Some(Problem::ObjectChanged));
         }
         c.active = Some(j.step.op_id);
         let creating = matches!(j.phase, Phase::Creating);
@@ -253,6 +253,7 @@ impl TmuxHub {
             return self.finish(j, Outcome::Pane { sample });
         }
         if let Phase::Ready(index) = j.phase {
+            let problem = c.view.problem;
             let stop = c.view.phase == TmuxPhase::NotInstalled
                 || c.view.restore_missing
                 || c.view.target_changed;
@@ -261,7 +262,7 @@ impl TmuxHub {
                 j.phase = Phase::Creating;
                 self.save(j);
             } else if stop || index >= 4 {
-                self.fail(j);
+                self.fail_with(j, problem);
             } else {
                 j.phase = Phase::Ready(index + 1);
                 self.wait(j, (1 << index) * SECOND);
@@ -304,7 +305,7 @@ impl TmuxHub {
             return self.write(j, Mutation::Scroll { binding, desktop }, false);
         }
         if !valid {
-            return self.fail(j);
+            return self.fail_with(j, self.get(&key).unwrap().view.problem);
         }
         if let Action::EndCurrent {
             selection,
@@ -365,7 +366,7 @@ impl TmuxHub {
                 .view
                 .uncertain(Problem::ActionFailed, false);
             self.publish(&key);
-            return self.fail(j);
+            return self.fail_with(j, Some(Problem::ActionFailed));
         }
         let current = j.selection().0.is_some_and(|s| {
             c.view
@@ -434,7 +435,7 @@ impl TmuxHub {
         {
             c.view.uncertain(error, false);
             self.publish(&key);
-            return self.fail(j);
+            return self.fail_with(j, Some(error));
         }
         match plan.mutation {
             Mutation::Create {
@@ -451,7 +452,7 @@ impl TmuxHub {
                 }) else {
                     c.view.uncertain(Problem::ResultUnknown, false);
                     self.publish(&key);
-                    return self.fail(j);
+                    return self.fail_with(j, Some(Problem::ResultUnknown));
                 };
                 c.view.unverify();
                 c.view.problem = None;

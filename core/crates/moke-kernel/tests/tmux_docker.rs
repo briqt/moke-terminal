@@ -358,8 +358,8 @@ async fn exercise(kernel: &Kernel, base: u64, jump: bool) {
     for id in 6..=7 {
         assert!(matches!(
             port.tmux_result(op(id)).await.unwrap(),
-            Some(TmuxOutcome::Session {
-                connection_id: None
+            Some(TmuxOutcome::Failed {
+                problem: TmuxProblem::OtherServer
             })
         ));
     }

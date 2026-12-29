@@ -28,6 +28,7 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.briqt.moke.R
+import com.briqt.moke.terminal.SessionResult
 import com.briqt.moke.terminal.TmuxSelection
 import com.briqt.moke.terminal.TmuxUiState
 import com.briqt.moke.terminal.ref
@@ -50,7 +51,7 @@ internal fun SessionCloseDialog(
     target: SessionCloseTarget,
     state: TmuxUiState,
     onDisconnect: () -> Unit,
-    onEnd: suspend (TmuxSelection, Boolean) -> Boolean,
+    onEnd: suspend (TmuxSelection, Boolean) -> SessionResult<Unit>,
     onDismiss: () -> Unit,
     onRefresh: (() -> Unit)? = null,
 ) {
@@ -59,12 +60,16 @@ internal fun SessionCloseDialog(
     val startImmediately = target.autoEnd && selection != null
     var submitting by remember(target) { mutableStateOf(startImmediately) }
     var autoEndStopped by remember(target) { mutableStateOf(false) }
-    var manualFailed by remember(target) { mutableStateOf(false) }
+    var failure by remember(target) { mutableStateOf<String?>(null) }
+    val fallback = stringResource(R.string.tmux_action_failed)
     val cancelFocus = remember(target) { FocusRequester() }
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(target, autoEndStopped, otherClients) {
-        if (autoEndStopped && otherClients > 0) autoEndStopped = false
+        if (autoEndStopped && otherClients > 0) {
+            autoEndStopped = false
+            failure = null
+        }
     }
 
     suspend fun runEnd(selected: TmuxSelection, onlyIfAlone: Boolean) {
@@ -73,7 +78,8 @@ internal fun SessionCloseDialog(
                 action = { onEnd(selected, onlyIfAlone) },
                 onSuccess = onDisconnect,
                 onFailure = {
-                    if (onlyIfAlone) autoEndStopped = true else manualFailed = true
+                    autoEndStopped = onlyIfAlone
+                    failure = it ?: fallback
                 },
             )
         } finally {
@@ -109,8 +115,8 @@ internal fun SessionCloseDialog(
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            if (manualFailed || (autoEndStopped && otherClients == 0) || state.message != null) {
-                InfoNote(state.message ?: stringResource(R.string.tmux_action_failed), error = true, modifier = Modifier.padding(top = 4.dp))
+            (failure?.takeUnless { autoEndStopped && otherClients > 0 } ?: state.message)?.let {
+                InfoNote(it, error = true, modifier = Modifier.padding(top = 4.dp))
             }
         }
         DialogButtons {
@@ -124,7 +130,7 @@ internal fun SessionCloseDialog(
                 TextButton(
                     onClick = {
                         autoEndStopped = false
-                        manualFailed = false
+                        failure = null
                         onRefresh?.invoke()
                     },
                     enabled = onRefresh != null && !submitting && !state.busy && !state.refreshing,
@@ -139,7 +145,7 @@ internal fun SessionCloseDialog(
                     if (!submitting) {
                         submitting = true
                         autoEndStopped = false
-                        manualFailed = false
+                        failure = null
                         scope.launch { runEnd(selection, onlyIfAlone = false) }
                     }
                 },

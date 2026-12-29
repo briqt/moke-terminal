@@ -487,11 +487,11 @@ class SessionManager internal constructor(
         row != null && openings.values.any { it !== owner && (it.old === row || it.answer === row) }
 
     internal suspend fun choose(source: TermSession, target: TmuxSelection?, name: String?, front: String?,
-                                answering: Boolean, takeOver: Boolean): String? = scope.async {
+                                answering: Boolean, takeOver: Boolean): SessionResult<String> = scope.async {
         val rows = sessions.value
         val from = rows.indexOf(source)
-        if (from < 0 || source.scopeKey in openings || source.tmuxState.value.targetChanged) return@async null
-        if (answering && !source.undecided) return@async null
+        if (from < 0 || source.scopeKey in openings || source.tmuxState.value.targetChanged) return@async SessionResult.Failure()
+        if (answering && !source.undecided) return@async SessionResult.Failure()
         val key = target?.session?.listKey()
         val claim = source.host.id to (key ?: "create:$name")
         val landing = landing(rows.map { it.listing(null) }, from.toUInt(), key,
@@ -504,7 +504,7 @@ class SessionManager internal constructor(
             Landing.New -> null
         }
         val answer = source.takeIf { answering }
-        if (occupied(old) || occupied(answer) || !claims.add(claim)) return@async null
+        if (occupied(old) || occupied(answer) || !claims.add(claim)) return@async SessionResult.Failure()
         val plan = Handoff(source, old, answer)
         openings[source.scopeKey] = plan
         try {
@@ -513,28 +513,31 @@ class SessionManager internal constructor(
             if (old != null && old.alive.value && !old.dataReady.value && !old.transport.usable &&
                 !takeOver && target != null && (old.tmuxIntent as? TmuxIntent.Open)?.target?.sameInstance(target.session) == true) {
                 if (answer != null && answer !== old) close(answer)
-                return@async old.id
+                return@async SessionResult.Success(old.id)
             }
-            val id = tmux.submitChoice(source, target, name, takeOver) ?: return@async null
+            val id = when (val result = tmux.submitChoice(source, target, name, takeOver)) {
+                is SessionResult.Failure -> return@async result
+                is SessionResult.Success -> result.value
+            }
             val next = plan.staged
             if (next != null && next.connectionId == id) {
-                if (!plan.mayOpen || !plan.valid(this@SessionManager)) return@async null
+                if (!plan.mayOpen || !plan.valid(this@SessionManager)) return@async SessionResult.Failure()
                 publish(next, old, answer)
                 plan.staged = null
-                next.id
+                SessionResult.Success(next.id)
             } else {
-                val found = sessions.value.firstOrNull { it.connectionId == id } ?: return@async null
+                val found = sessions.value.firstOrNull { it.connectionId == id } ?: return@async SessionResult.Failure()
                 // The first candidate can have moved. Reusing a different one leaves it alone.
-                if (!plan.valid(this@SessionManager, requireOld = found === old)) return@async null
+                if (!plan.valid(this@SessionManager, requireOld = found === old)) return@async SessionResult.Failure()
                 val state = found.tmuxState.value
-                val binding = state.currentBinding ?: return@async null
+                val binding = state.currentBinding ?: return@async SessionResult.Failure()
                 if (!found.alive.value || state.targetChanged || state.snapshot?.verified != true ||
-                    target == null || !binding.session.sameInstance(target.session)) return@async null
+                    target == null || !binding.session.sameInstance(target.session)) return@async SessionResult.Failure()
                 if (found.undecided) {
-                    if (!settle(found, binding.session, plan)) return@async null
+                    if (!settle(found, binding.session, plan)) return@async SessionResult.Failure()
                 }
                 if (answer != null && answer !== found) close(answer)
-                found.id
+                SessionResult.Success(found.id)
             }
         } finally {
             openings.remove(source.scopeKey)

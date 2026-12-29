@@ -168,8 +168,13 @@ internal abstract class TmuxBackend(
         return request(link.key, action)
     }
 
-    private suspend fun manage(ts: TermSession, action: TmuxAction) =
-        (submit(ts, action) as? TmuxOutcome.Success)?.value == true
+    private fun failure(outcome: TmuxOutcome) =
+        SessionResult.Failure((outcome as? TmuxOutcome.Failed)?.problem?.let(context::tmuxProblemText))
+
+    private suspend fun manage(ts: TermSession, action: TmuxAction): SessionResult<Unit> {
+        val outcome = submit(ts, action)
+        return if (outcome is TmuxOutcome.Success && outcome.value) SessionResult.Success(Unit) else failure(outcome)
+    }
 
     suspend fun rename(ts: TermSession, selection: TmuxSelection, name: String) =
         manage(ts, TmuxAction.Rename(selection.core(), name))
@@ -189,8 +194,10 @@ internal abstract class TmuxBackend(
     suspend fun create(source: TermSession, name: String) =
         sessions.choose(source, null, name, null, answering = false, takeOver = false)
 
-    suspend fun submitChoice(source: TermSession, target: TmuxSelection?, name: String?, takeOver: Boolean): String? {
+    suspend fun submitChoice(source: TermSession, target: TmuxSelection?, name: String?, takeOver: Boolean): SessionResult<String> {
         val action = if (target == null) TmuxAction.Create(checkNotNull(name)) else TmuxAction.Select(target.core(), takeOver)
-        return (submit(source, action) as? TmuxOutcome.Session)?.connectionId
+        val outcome = submit(source, action)
+        val id = (outcome as? TmuxOutcome.Session)?.connectionId
+        return if (id != null) SessionResult.Success(id) else failure(outcome)
     }
 }

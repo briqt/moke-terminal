@@ -175,8 +175,8 @@ fn a_derived_connection_that_met_another_server_says_so_at_its_origin() {
     assert!(matches!(
         batch.effects.last(),
         Some(E::Done {
-            outcome: O::Session {
-                connection_id: None
+            outcome: O::Failed {
+                problem: TmuxProblem::OtherServer
             },
             ..
         })
@@ -898,7 +898,9 @@ fn first_observation_rechecks_an_earlier_route_edit() {
             assert!(matches!(
                 batch.effects.last(),
                 Some(E::Done {
-                    outcome: O::Success { value: false },
+                    outcome: O::Failed {
+                        problem: TmuxProblem::TargetChanged
+                    },
                     ..
                 })
             ));
@@ -1119,8 +1121,8 @@ fn creation_waits_for_connection_then_retries_only_observations() {
             assert!(matches!(
                 expired.effects.last(),
                 Some(E::Done {
-                    outcome: O::Session {
-                        connection_id: None
+                    outcome: O::Failed {
+                        problem: TmuxProblem::ProbeUnavailable
                     },
                     ..
                 })
@@ -1145,8 +1147,8 @@ fn creation_waits_for_connection_then_retries_only_observations() {
                 assert!(matches!(
                     reply.effects.last(),
                     Some(E::Done {
-                        outcome: O::Session {
-                            connection_id: None
+                        outcome: O::Failed {
+                            problem: TmuxProblem::ProbeUnavailable
                         },
                         ..
                     })

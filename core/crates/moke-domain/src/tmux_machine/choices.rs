@@ -97,13 +97,14 @@ impl TmuxHub {
             unreachable!()
         };
         if !self.route_live(&j.source) {
-            return self.fail(j);
+            return self.fail_with(j, Some(Problem::TargetChanged));
         }
         let target = selection.session.clone();
         let take = *take_over;
         if matches!(j.phase, Phase::Source) {
             if !valid {
-                return self.fail(j);
+                let problem = self.get(&j.source).and_then(|c| c.view.problem);
+                return self.fail_with(j, problem);
             }
             if take {
                 return self.open(j, target, true);
@@ -163,7 +164,7 @@ impl TmuxHub {
     }
     pub(super) fn open(&mut self, mut j: Job, target: TmuxSessionRef, take_over: bool) {
         if !self.route_live(&j.source) {
-            return self.fail(j);
+            return self.fail_with(j, Some(Problem::TargetChanged));
         }
         let ssh_fallback = self.get(&j.source).unwrap().reg.ssh_fallback;
         j.step.scope = j.source.clone();
@@ -510,7 +511,7 @@ impl TmuxHub {
                     c.view.problem = Some(Problem::ProbeUnavailable);
                     self.publish(&j.source);
                 }
-                self.fail(j);
+                self.fail_with(j, Some(Problem::ProbeUnavailable));
             }
         }
         for id in self.order.clone() {

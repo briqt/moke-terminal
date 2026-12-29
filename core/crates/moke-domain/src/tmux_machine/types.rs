@@ -300,6 +300,7 @@ pub enum TmuxOutcome {
     Session { connection_id: Option<String> },
     Tracked { binding: Option<TmuxBinding> },
     Rejected,
+    Failed { problem: TmuxProblem },
 }
 
 #[derive(Clone, Debug)]

@@ -15,6 +15,7 @@ import com.briqt.moke.localized
 import com.briqt.moke.terminal.KernelTerminal
 import com.briqt.moke.terminal.KernelScreen
 import com.briqt.moke.terminal.KnownHosts
+import com.briqt.moke.terminal.SessionResult
 import com.briqt.moke.terminal.TerminalAlerts
 import com.briqt.moke.terminal.TmuxPresence
 import com.briqt.moke.data.Host
@@ -271,7 +272,9 @@ class KernelAttachmentTest {
                 until("source ended") { !source.alive.value && source.tmuxState.value.presence is TmuxPresence.Ended }
                 val creating = async(Dispatchers.Default) { sessions.tmux.create(source, tag) }
                 until("new session") { creating.isCompleted }
-                val ts = checkNotNull(creating.await()?.let(sessions::get))
+                val result = creating.await()
+                check(result is SessionResult.Success)
+                val ts = checkNotNull(sessions.get(result.value))
                 val visit = Any()
                 ts.tmux.visibility(visit, true)
                 try {

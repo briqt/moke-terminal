@@ -49,6 +49,7 @@ import com.briqt.moke.core.uniffi.sessionList
 import com.briqt.moke.core.uniffi.tmuxCatalog
 import com.briqt.moke.data.GroupBy
 import com.briqt.moke.data.SortBy
+import com.briqt.moke.terminal.SessionResult
 import com.briqt.moke.terminal.sameInstance
 import com.briqt.moke.terminal.listKey
 import com.briqt.moke.core.uniffi.Destination
@@ -225,10 +226,11 @@ internal fun rememberRemoteActions(
  * that one is shown.
  */
 @Stable
-internal class RemoteOpener(private val scope: CoroutineScope, private val held: MutableState<Boolean>, private val request: suspend (id: String, session: TmuxSessionRef) -> Boolean) {
+internal class RemoteOpener(private val scope: CoroutineScope, private val held: MutableState<Boolean>, private val request: suspend (id: String, session: TmuxSessionRef) -> SessionResult<Unit>) {
     var opening by mutableStateOf<TmuxSessionRef?>(null)
         private set
-    var failed by mutableStateOf<TmuxSessionRef?>(null)
+    data class Failure(val target: TmuxSessionRef, val message: String?)
+    var failed by mutableStateOf<Failure?>(null)
         private set
 
     /** Opens [session] through the connection of [id], unless something is being opened already. */
@@ -239,7 +241,7 @@ internal class RemoteOpener(private val scope: CoroutineScope, private val held:
         held.value = true
         scope.launch {
             try {
-                completeTmuxUiAction({ request(id, session) }, {}, { failed = session })
+                completeTmuxUiAction({ request(id, session) }, {}, { failed = Failure(session, it) })
             } finally {
                 opening = null
                 held.value = false
@@ -335,12 +337,12 @@ internal fun RemoteLines(lines: List<HostLine>, named: Boolean, front: String?, 
 private fun RemoteOne(source: RemoteViewer?, session: TmuxSession, target: TmuxSessionRef, opener: RemoteOpener) {
     val working = stringResource(R.string.action_working)
     val opening = opener.opening == target
-    val failed = opener.failed == target
+    val failure = opener.failed?.takeIf { it.target == target }
     ListRow(
         mark = { if (opening) RemoteOpeningIndicator() else StateDot(false) },
         title = session.name,
-        subtitle = if (failed) AnnotatedString(source?.state?.message ?: stringResource(R.string.tmux_action_failed), SpanStyle(MaterialTheme.colorScheme.error)) else session.doing.orEmpty(),
-        kept = if (failed) emptyList() else remoteDetail(session),
+        subtitle = if (failure != null) AnnotatedString(failure.message ?: stringResource(R.string.tmux_action_failed), SpanStyle(MaterialTheme.colorScheme.error)) else session.doing.orEmpty(),
+        kept = if (failure != null) emptyList() else remoteDetail(session),
         cut = TextOverflow.MiddleEllipsis,
         enabled = source != null && (source.state.canManage || opening),
         faded = source == null,

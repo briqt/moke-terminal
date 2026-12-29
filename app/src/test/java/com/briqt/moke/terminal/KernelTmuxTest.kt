@@ -125,8 +125,9 @@ class KernelTmuxTest {
             val source = sessions.open(host.summary(), rememberEpoch = sessions.nextTmuxChoice(host.id), startupCommand = "exit 0", networkEpoch = 0, ephemeral = true)
             source.session.updateSize(80, 24, 8, 16)
             until("source ended") { !source.alive.value && source.tmuxState.value.presence is TmuxPresence.Ended }
-            val id = action("create") { sessions.tmux.create(source, name) }
-            val attached = checkNotNull(id?.let(sessions::get)) { "Missing destination: " + source.tmuxState.value.message }
+            val created = action("create") { sessions.tmux.create(source, name) }
+            check(created is SessionResult.Success)
+            val attached = checkNotNull(sessions.get(created.value))
             assertEquals(2, sessions.sessions.value.size)
             // Opening the shell can precede the remote client's attachment.
             // Keep the same observation lease as a visible terminal.
@@ -143,17 +144,19 @@ class KernelTmuxTest {
                 val state = attached.tmuxState.value
                 return checkNotNull(state.selectionFor(state.sessions.single { it.name == label }))
             }
-            assertEquals(id, action("reuse") { sessions.tmux.select(attached, selected(name), false) })
-            assertTrue(action("rename") { sessions.tmux.rename(attached, selected(name), name + "a") })
+            assertEquals(created, action("reuse") { sessions.tmux.select(attached, selected(name), false) })
+            assertEquals(SessionResult.Success(Unit), action("rename") { sessions.tmux.rename(attached, selected(name), name + "a") })
             remembered(name + "a")
-            assertTrue(action("end") { sessions.tmux.endCurrent(attached, selected(name + "a")) })
+            assertEquals(SessionResult.Success(Unit), action("end") { sessions.tmux.endCurrent(attached, selected(name + "a")) })
             until("end acknowledged") { !attached.alive.value }
 
             // The address leads to another server now, and the host trusts that one and can log in there.
             // Neither the ended terminal nor one that is still there has anything created or opened on it.
             val live = sessions.open(host.summary(), startupCommand = "while read line; do :; done", networkEpoch = 0, observeTmux = true)
             live.session.updateSize(80, 24, 8, 16)
-            val target = action("another session") { sessions.tmux.create(live, name + "b") }?.let(sessions::get)
+            val another = action("another session") { sessions.tmux.create(live, name + "b") }
+            check(another is SessionResult.Success)
+            val target = sessions.get(another.value)
             checkNotNull(target).session.updateSize(80, 24, 8, 16)
             action("listed") { while (live.tmux.refresh().sessions.none { it.name == name + "b" }) yield() }
             // A delivered open that no longer has an owner must not publish a row.
@@ -172,12 +175,14 @@ class KernelTmuxTest {
             })
             forget()
             val before = sessions.sessions.value.size
-            assertNull(action("create elsewhere") { sessions.tmux.create(source, name + "c") })
             val refused = app.localized(R.string.session_other_server)
+            assertEquals(SessionResult.Failure(refused), action("create elsewhere") { sessions.tmux.create(source, name + "c") })
             assertEquals(refused, source.tmuxState.value.message)
             assertEquals(before, sessions.sessions.value.size)
             val choice = live.tmuxState.value.let { state -> state.selectionFor(state.sessions.single { it.name == name + "b" }) }
-            val taken = action("take over elsewhere") { sessions.tmux.select(live, checkNotNull(choice), true) }?.let(sessions::get)
+            val takeover = action("take over elsewhere") { sessions.tmux.select(live, checkNotNull(choice), true) }
+            check(takeover is SessionResult.Success)
+            val taken = sessions.get(takeover.value)
             checkNotNull(taken).session.updateSize(80, 24, 8, 16)
             until("refused") { !taken.alive.value }
             assertTrue(taken.connectFailed.value && !taken.dataReady.value)
@@ -195,7 +200,7 @@ class KernelTmuxTest {
             assertTrue(live.alive.value)
             route.leads = servers[0]!!
             forget()
-            assertTrue(action("end the other") {
+            assertEquals(SessionResult.Success(Unit), action("end the other") {
                 val state = live.tmux.refresh()
                 sessions.tmux.kill(live, checkNotNull(state.selectionFor(state.sessions.single { it.name == name + "b" })))
             })

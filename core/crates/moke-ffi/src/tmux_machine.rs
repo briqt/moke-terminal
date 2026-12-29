@@ -289,6 +289,7 @@ pub enum TmuxOutcome {
     Session { connection_id: Option<String> },
     Tracked { binding: Option<TmuxBinding> },
     Rejected,
+    Failed { problem: TmuxProblem },
 }
 
 #[uniffi::remote(Enum)]

@@ -22,6 +22,7 @@ import com.briqt.moke.data.NetworkSummary
 import com.briqt.moke.data.summary
 import com.briqt.moke.net.NetworkRecovery
 import com.briqt.moke.net.RecoveryKind
+import com.briqt.moke.terminal.SessionResult
 import com.briqt.moke.terminal.TermSession
 import com.briqt.moke.terminal.TmuxSessionRef
 import com.briqt.moke.terminal.selectionFor
@@ -68,13 +69,13 @@ internal class AppPages(
     }
 
     /** Opens [session], which the connection of [id] knows, and shows it. Returns whether that worked. */
-    suspend fun openRemote(id: String, session: TmuxSessionRef, page: Screen): Boolean {
-        val source = vm.sessions.get(id) ?: return false
+    suspend fun openRemote(id: String, session: TmuxSessionRef, page: Screen): SessionResult<Unit> {
+        val source = vm.sessions.get(id) ?: return SessionResult.Failure()
         // The last look counts, not the one that is on show.
         val state = source.tmuxState.value
-        if (state.snapshot?.observation?.server != session.server) return false
+        if (state.snapshot?.observation?.server != session.server) return SessionResult.Failure()
         val choice = state.sessions.firstOrNull { it.id == session.id && it.created == session.created }?.let(state::selectionFor)
-            ?: return false
+            ?: return SessionResult.Failure()
         return requestSession("session:$id", page) { vm.openTmuxSession(source, choice) }
     }
 
@@ -95,20 +96,23 @@ internal class AppPages(
      * Opens a session and shows it, unless the user went on meanwhile. Returns whether there is one. A draft in [source]
      * is asked for before, and again if there is one by the time the session is there.
      */
-    suspend fun requestSession(key: String, source: Screen, show: (Screen) -> Unit = nav::go, open: suspend () -> String?): Boolean {
-        if (key in pending || nav.screen !== source) return false
+    suspend fun requestSession(key: String, source: Screen, show: (Screen) -> Unit = nav::go, open: suspend () -> SessionResult<String>): SessionResult<Unit> {
+        if (key in pending || nav.screen !== source) return SessionResult.Failure()
         val visit = nav.visit
         pending = pending + key
         return try {
             nav.clear()
-            if (nav.screen !== source || nav.visit !== visit) return false
-            val id = open()?.takeIf { it.isNotBlank() } ?: return false
+            if (nav.screen !== source || nav.visit !== visit) return SessionResult.Failure()
+            val id = when (val result = open()) {
+                is SessionResult.Failure -> return result
+                is SessionResult.Success -> result.value.takeIf { it.isNotBlank() } ?: return SessionResult.Failure()
+            }
             if (currentCoroutineContext().isActive && nav.screen === source && nav.visit === visit &&
                 lifecycle.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
                 nav.ask { if (nav.visit === visit && vm.sessions.get(id) != null) show(Screen.Terminal(id)) }
             }
             currentCoroutineContext().ensureActive()
-            true
+            SessionResult.Success(Unit)
         } finally {
             pending = pending - key
         }
@@ -122,7 +126,10 @@ internal class AppPages(
         }
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
-                if (!requestSession(key, source, show, open)) failed()
+                val result = requestSession(key, source, show) {
+                    open()?.let { SessionResult.Success(it) } ?: SessionResult.Failure()
+                }
+                if (result is SessionResult.Failure) failed()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {

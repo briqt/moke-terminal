@@ -4,6 +4,7 @@ import com.briqt.moke.R
 import com.briqt.moke.core.uniffi.SessionCloseAction
 import com.briqt.moke.data.RemoteCloseAction
 import com.briqt.moke.terminal.*
+import com.briqt.moke.terminal.SessionResult
 import org.junit.Assert.*
 import org.junit.Test
 import kotlin.coroutines.Continuation
@@ -377,15 +378,18 @@ class TmuxPresentationTest {
         })
     }
 
-    @Test fun `false and exceptional callbacks never fire the dismiss callback`() {
+    @Test fun `failed and exceptional callbacks never fire the dismiss callback`() {
         for (throws in listOf(false, true)) {
             var dismissed = false
             var failed = false
             val run = startAction {
                 completeTmuxUiAction(
-                    action = { if (throws) error("result unavailable") else false },
+                    action = { if (throws) error("result unavailable") else SessionResult.Failure("duplicate") },
                     onSuccess = { dismissed = true },
-                    onFailure = { failed = true },
+                    onFailure = { reason ->
+                        assertEquals(if (throws) null else "duplicate", reason)
+                        failed = true
+                    },
                 )
             }
             assertTrue(run.completed)
@@ -395,8 +399,8 @@ class TmuxPresentationTest {
         }
     }
 
-    @Test fun `no navigation occurs before async result and only true dismisses the choice`() {
-        var reply: Continuation<Boolean>? = null
+    @Test fun `no navigation occurs before async result and only success dismisses the choice`() {
+        var reply: Continuation<SessionResult<Unit>>? = null
         var dismissed = 0
         var failures = 0
         val run = startAction {
@@ -405,12 +409,12 @@ class TmuxPresentationTest {
         assertFalse(run.completed)
         assertEquals(0, dismissed)
         assertEquals(0, failures)
-        reply!!.resume(false)
+        reply!!.resume(SessionResult.Failure())
         assertTrue(run.completed)
         assertNull(run.error)
         assertEquals(0, dismissed)
         assertEquals(1, failures)
-        val confirmed = startAction { completeTmuxUiAction({ true }, { dismissed++ }, { failures++ }) }
+        val confirmed = startAction { completeTmuxUiAction({ SessionResult.Success(Unit) }, { dismissed++ }, { failures++ }) }
         assertTrue(confirmed.completed)
         assertEquals(1, dismissed)
         assertEquals(1, failures)

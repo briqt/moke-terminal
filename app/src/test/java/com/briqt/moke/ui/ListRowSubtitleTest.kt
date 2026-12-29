@@ -41,6 +41,7 @@ import com.briqt.moke.R
 import com.briqt.moke.core.uniffi.Destination
 import com.briqt.moke.core.uniffi.ListingState
 import com.briqt.moke.terminal.*
+import com.briqt.moke.terminal.SessionResult
 import com.briqt.moke.ui.theme.LocalRaised
 import com.briqt.moke.ui.theme.MokeTheme
 import java.time.Duration
@@ -182,7 +183,7 @@ class ListRowSubtitleTest {
                     }),
                     title = "Choose", targetLabel = "Target", defaultName = "New",
                     held = remember { mutableStateOf(false) },
-                    onOpen = { false }, onOpened = {}, onNew = { false }, onPlainShell = {},
+                    onOpen = { SessionResult.Failure() }, onOpened = {}, onNew = { SessionResult.Failure() }, onPlainShell = {},
                 )
             }
         }) { nodes ->
@@ -236,7 +237,7 @@ class ListRowSubtitleTest {
             Box(Modifier.wrapContentSize(Alignment.TopStart).width(320.dp).height(height.dp)) {
                 TmuxSessionList(
                     TmuxUiState(TmuxPhase.READY, rows), stringResource(R.string.tmux_select_session), "Target", "New",
-                    remember { mutableStateOf(false) }, onOpen = { false }, onOpened = {}, onNew = { false },
+                    remember { mutableStateOf(false) }, onOpen = { SessionResult.Failure() }, onOpened = {}, onNew = { SessionResult.Failure() },
                     onPlainShell = {}, onRefresh = {},
                 )
             }
@@ -261,8 +262,8 @@ class ListRowSubtitleTest {
             Box(Modifier.wrapContentSize(Alignment.TopStart).width(411.dp).height(480.dp)) {
                 TmuxSessionList(
                     TmuxUiState(TmuxPhase.READY, rows, snapshot = snapshot, canManage = true), "Choose", "Target", "New",
-                    remember { mutableStateOf(false) }, onOpen = { selected = it.session; false },
-                    onOpened = {}, onNew = { false }, onPlainShell = {},
+                    remember { mutableStateOf(false) }, onOpen = { selected = it.session; SessionResult.Failure() },
+                    onOpened = {}, onNew = { SessionResult.Failure() }, onPlainShell = {},
                 )
             }
         }) { nodes ->
@@ -293,7 +294,7 @@ class ListRowSubtitleTest {
                 TmuxObservation(TmuxProbeKind.READY, server = server.value, sessions = listOf(row)), verified = true)
             TmuxSessionList(
                 TmuxUiState(TmuxPhase.READY, listOf(row), snapshot = snapshot, canManage = true), "Choose", "Target", "New",
-                remember { mutableStateOf(false) }, onOpen = { false }, onOpened = {}, onNew = { false },
+                remember { mutableStateOf(false) }, onOpen = { SessionResult.Failure() }, onOpened = {}, onNew = { SessionResult.Failure() },
             )
         }) { nodes ->
             val texts = textNodes(nodes).toMap()
@@ -337,7 +338,7 @@ class ListRowSubtitleTest {
                 Box(Modifier.wrapContentSize(Alignment.TopStart).width(width.dp)) {
                     TmuxSessionList(
                         state.value, "Choose", "Target", "New", remember { mutableStateOf(false) },
-                        onOpen = { false }, onOpened = {}, onNew = { false }, onPlainShell = {}, onRefresh = {},
+                        onOpen = { SessionResult.Failure() }, onOpened = {}, onNew = { SessionResult.Failure() }, onPlainShell = {}, onRefresh = {},
                     )
                 }
             }) { nodes ->
@@ -362,7 +363,7 @@ class ListRowSubtitleTest {
             HostLine(host, host, host, ListingState.KNOWN, source, List(i) { TmuxSession("1", "work", 1, 0, 1) }, emptyList())
         }
         render(content = {
-            val opener = RemoteOpener(rememberCoroutineScope(), remember { mutableStateOf(false) }) { _, _ -> false }
+            val opener = RemoteOpener(rememberCoroutineScope(), remember { mutableStateOf(false) }) { _, _ -> SessionResult.Failure() }
             Column(Modifier.wrapContentSize(Alignment.TopStart).width(320.dp).sessionListViewport(4.dp, 12.dp)) {
                 RemoteLines(lines, false, "first", lines.first(), RemoteActions({}, {}, opener, {}))
             }
@@ -383,7 +384,7 @@ class ListRowSubtitleTest {
         val snapshot = TmuxSnapshot(TmuxScope("target", "source"), 1,
             TmuxObservation(TmuxProbeKind.READY, server = server, sessions = rows), verified = true)
         for (scale in listOf(1f, 1.8f)) {
-            val pending = CompletableDeferred<Boolean>()
+            val pending = CompletableDeferred<SessionResult<Unit>>()
             var original = emptyList<Rect>()
             fun positions(nodes: List<SemanticsNode>) = textNodes(nodes).filter { (text, _) ->
                 text == row.name || text == "next" || "windows" in text || text == row.doing
@@ -398,7 +399,7 @@ class ListRowSubtitleTest {
                         state = TmuxUiState(TmuxPhase.READY, rows, snapshot = snapshot, canManage = true),
                         title = "Choose", targetLabel = "Target", defaultName = "New",
                         held = remember { mutableStateOf(false) },
-                        onOpen = { withTimeout(5_000) { pending.await() } }, onOpened = {}, onNew = { false }, onPlainShell = {},
+                        onOpen = { withTimeout(5_000) { pending.await() } }, onOpened = {}, onNew = { SessionResult.Failure() }, onPlainShell = {},
                         place = { RemotePlace(elsewhere = it.clients) },
                         lastOpened = LastOpenedRemote(row.name, "target", "target"),
                     )

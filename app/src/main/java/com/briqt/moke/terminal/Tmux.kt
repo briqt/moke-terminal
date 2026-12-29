@@ -15,6 +15,12 @@ data class TmuxSession(
     val doing: String? = null,
 )
 
+/** An action can fail before there is a more specific reason to show. */
+sealed interface SessionResult<out T> {
+    data class Success<T>(val value: T) : SessionResult<T>
+    data class Failure(val message: String? = null) : SessionResult<Nothing>
+}
+
 enum class TmuxPhase {
     IDLE,
     CHECKING,

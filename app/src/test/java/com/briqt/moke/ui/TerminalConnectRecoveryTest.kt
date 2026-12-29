@@ -23,6 +23,7 @@ import com.briqt.moke.data.StoreResult.Saved
 import com.briqt.moke.data.summary
 import com.briqt.moke.net.NetworkRecovery
 import com.briqt.moke.net.RecoveryKind
+import com.briqt.moke.terminal.SessionResult
 import com.briqt.moke.terminal.TermSession
 import com.briqt.moke.ui.theme.MokeTheme
 import java.time.Duration
@@ -110,7 +111,7 @@ class TerminalConnectRecoveryTest {
                             onOpenPanel = {},
                             onOpenRemote = {},
                             onTmuxRefresh = {},
-                            onTmuxNew = { false },
+                            onTmuxNew = { SessionResult.Failure() },
                             canPreviewPath = false,
                             onPreviewPath = { _, _, _ -> },
                             attachmentUploads = app.sessions.attachmentUploads,

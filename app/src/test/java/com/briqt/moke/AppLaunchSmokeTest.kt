@@ -23,6 +23,7 @@ import com.briqt.moke.terminal.HostTerminalSession
 import com.briqt.moke.terminal.KernelScreen
 import com.briqt.moke.terminal.KernelSeed
 import com.briqt.moke.terminal.RefusedTransport
+import com.briqt.moke.terminal.SessionResult
 import com.briqt.moke.terminal.TerminalController
 import com.briqt.moke.terminal.TerminalStatusText
 import com.briqt.moke.ui.finishTerminalApplication
@@ -266,9 +267,9 @@ class AppLaunchSmokeTest {
             assertTrue(sessions.routeMatches(source, sessions.storedRouteOf(host.id)))
             assertNull(source.tmux.tracker)
             assertFalse(canCreateTmuxFromEndNotice(source.tmuxState.value))
-            assertNull(sessions.tmux.create(source, "work"))
+            assertTrue(sessions.tmux.create(source, "work") is SessionResult.Failure)
             sessions.close(source.id)
-            assertNull(sessions.tmux.create(source, "work"))
+            assertTrue(sessions.tmux.create(source, "work") is SessionResult.Failure)
         } finally {
             observer.cancel()
             sessions.close(source.id)

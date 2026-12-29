@@ -21,6 +21,7 @@ import com.briqt.moke.core.uniffi.TmuxTask
 import com.briqt.moke.data.GroupBy
 import com.briqt.moke.data.Host
 import com.briqt.moke.data.RemoteCloseAction
+import com.briqt.moke.terminal.SessionResult
 import com.briqt.moke.terminal.selectionFor
 import com.briqt.moke.data.HostProtocol
 import com.briqt.moke.data.SessionPersistence
@@ -248,7 +249,7 @@ class RemoteListTest {
         connect(pending, null)
         val view = active.tmuxState.value
         val current = checkNotNull(view.selectionFor(view.sessions.first { it.name == "agent" }))
-        assertEquals(active.id, meanwhile { vm.openTmuxSession(active, current) })
+        assertEquals(SessionResult.Success(active.id), meanwhile { vm.openTmuxSession(active, current) })
         assertEquals(listOf(active, pending), sessions)
         tap("agent")
         until { sessions == listOf(active) }
@@ -278,7 +279,7 @@ class RemoteListTest {
         val one = open(host, "api")
         val two = open(host, "agent")
         val gate = CompletableDeferred<Unit>().also { ServerWithSessions.gate = it }
-        suspend fun choose(row: TermSession): String? {
+        suspend fun choose(row: TermSession): SessionResult<String> {
             val state = row.tmuxState.value
             return vm.openTmuxSession(row, checkNotNull(state.selectionFor(state.sessions.first { it.name == "build" })))
         }
@@ -286,10 +287,10 @@ class RemoteListTest {
             val first = async { choose(one) }
             try {
                 until { app.sessions.openings[one.scopeKey]?.staged != null }
-                assertNull(choose(two))
+                assertTrue(choose(two) is SessionResult.Failure)
                 app.sessions.close(one.id)
             } finally { gate.complete(Unit) }
-            assertNull(first.await())
+            assertTrue(first.await() is SessionResult.Failure)
         }
         assertEquals(listOf(two), sessions)
     }
@@ -319,7 +320,7 @@ class RemoteListTest {
         connect(pending, "agent")
         val state = other.tmuxState.value
         val selected = checkNotNull(state.selectionFor(state.sessions.first { it.name == "agent" }))
-        assertEquals(pending.id, meanwhile { vm.openTmuxSession(other, selected) })
+        assertEquals(SessionResult.Success(pending.id), meanwhile { vm.openTmuxSession(other, selected) })
         assertFalse(pending.undecided)
         assertEquals(listOf(other, pending), sessions)
     }
@@ -570,8 +571,9 @@ class RemoteListTest {
         val source = open(host, "api")
         val state = source.tmuxState.value
         val target = checkNotNull(state.selectionFor(state.sessions.single { it.name == "agent" }))
-        val id = meanwhile { vm.openTmuxSession(source, target, detachOthers = true) }
-        val opened = checkNotNull(sessions.singleOrNull { it.id == id })
+        val result = meanwhile { vm.openTmuxSession(source, target, detachOthers = true) }
+        check(result is SessionResult.Success)
+        val opened = checkNotNull(sessions.singleOrNull { it.id == result.value })
         assertEquals(TmuxIntent.Open(target.session, takeOver = true), opened.tmuxIntent)
         assertTrue(active in sessions)
         assertFalse(active.isClosedByUser)

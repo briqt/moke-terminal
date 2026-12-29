@@ -129,8 +129,8 @@ fn missing_restore_cannot_create_on_the_old_connection_but_manual_attach_recover
         assert!(matches!(
             b.effects.last(),
             Some(E::Done {
-                outcome: TmuxOutcome::Session {
-                    connection_id: None
+                outcome: TmuxOutcome::Failed {
+                    problem: P::RemoteEnded
                 },
                 ..
             })
@@ -305,16 +305,44 @@ fn creation_requires_an_exact_receipt_and_never_retries_a_write() {
         assert!(matches!(
             b.effects.last(),
             Some(E::Done {
-                outcome: TmuxOutcome::Session {
-                    connection_id: None
-                },
+                outcome: TmuxOutcome::Failed { problem: reported },
                 ..
-            })
+            }) if *reported == problem
         ));
         assert!(!b.effects.iter().any(|e| matches!(
             e,
             E::Operate { .. } | E::OpenSession { .. } | E::Observe { .. }
         )));
+    }
+}
+
+#[test]
+fn a_list_refresh_does_not_change_a_completed_action_failure() {
+    for (code, expected) in [
+        ("EXISTS", P::NameExists),
+        ("STALE", P::ObjectChanged),
+        ("UNKNOWN", P::ResultUnknown),
+    ] {
+        let mut h = TmuxHub::new();
+        let s = register(&mut h, "a", TmuxIntent::None, true);
+        let rows = observation("READY", CLIENT);
+        let selection = selection(&refresh(&mut h, &s, &rows));
+        let action = match code {
+            "EXISTS" => A::Rename {
+                selection,
+                name: "second".into(),
+            },
+            "STALE" => A::Kill { selection },
+            _ => A::Detach { selection },
+        };
+        let b = request(&mut h, &s, action);
+        let b = read(&mut h, b, &s, &rows);
+        let b = write(&mut h, b, Some(&ack(code)));
+        assert_eq!(refresh(&mut h, &s, &rows).problem, None);
+        assert!(matches!(
+            b.effects.last(),
+            Some(E::Done { outcome: TmuxOutcome::Failed { problem }, .. }) if *problem == expected
+        ));
     }
 }
 

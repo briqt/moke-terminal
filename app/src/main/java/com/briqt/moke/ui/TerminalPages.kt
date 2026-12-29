@@ -28,6 +28,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.briqt.moke.R
 import com.briqt.moke.net.RecoveryKind
+import com.briqt.moke.terminal.SessionResult
 import com.briqt.moke.terminal.TermSession
 import com.briqt.moke.terminal.TerminalAlerts
 import com.briqt.moke.terminal.Tmux
@@ -230,10 +231,13 @@ internal fun RemoteSessionList(app: AppPages, ts: TermSession, held: MutableStat
     // A document in the place of its terminal is not where a choice of that session leads.
     val front = (page as? Screen.Terminal)?.sessionId
     val key = "session:${ts.id}"
-    val pick: suspend (TmuxSelection, Boolean) -> Boolean = { selection, alone ->
+    val pick: suspend (TmuxSelection, Boolean) -> SessionResult<Unit> = { selection, alone ->
         app.requestSession(key, page) { vm.openTmuxSession(ts, selection, detachOthers = alone) }
     }
-    val reveal: (Boolean) -> Boolean = { done -> done.also { if (shouldRevealTerminalAfterTmuxAction(it, ts.tmuxState.value)) onDone() } }
+    fun reveal(result: SessionResult<Unit>): SessionResult<Unit> {
+        if (shouldRevealTerminalAfterTmuxAction(result is SessionResult.Success, ts.tmuxState.value)) onDone()
+        return result
+    }
     val places = remember(viewers, ts.id, front) { viewers.places(ts.id, front) }
     TmuxSessionList(
         state = state,

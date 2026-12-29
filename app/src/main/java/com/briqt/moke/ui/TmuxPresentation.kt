@@ -8,6 +8,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import com.briqt.moke.terminal.SessionResult
 import com.briqt.moke.terminal.TermSession
 import com.briqt.moke.core.uniffi.SessionCloseAction
 import com.briqt.moke.core.uniffi.sessionCloseAction as coreSessionCloseAction
@@ -65,18 +66,21 @@ internal class TmuxRefreshFeedback(private val scope: CoroutineScope) {
 
 /** Only an acknowledged success may close a choice/editor; cancellation is not a failed reply. */
 internal suspend fun completeTmuxUiAction(
-    action: suspend () -> Boolean,
+    action: suspend () -> SessionResult<Unit>,
     onSuccess: () -> Unit,
-    onFailure: () -> Unit,
+    onFailure: (String?) -> Unit,
 ) {
-    val succeeded = try {
+    val result = try {
         action()
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (_: Exception) {
-        false
+        SessionResult.Failure()
     }
-    if (succeeded) onSuccess() else onFailure()
+    when (result) {
+        is SessionResult.Success -> onSuccess()
+        is SessionResult.Failure -> onFailure(result.message)
+    }
 }
 
 internal fun tmuxTargetLabel(protocol: String, username: String, host: String, port: Int, viaJump: String = ""): String = buildString {

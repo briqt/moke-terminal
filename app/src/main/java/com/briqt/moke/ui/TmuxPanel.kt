@@ -64,6 +64,7 @@ import com.briqt.moke.R
 import com.briqt.moke.core.uniffi.RemoteStatus
 import com.briqt.moke.core.uniffi.TmuxPhase as CorePhase
 import com.briqt.moke.core.uniffi.remoteListStatus
+import com.briqt.moke.terminal.SessionResult
 import com.briqt.moke.terminal.TmuxPhase
 import com.briqt.moke.terminal.TmuxPresence
 import com.briqt.moke.terminal.TmuxSelection
@@ -94,10 +95,10 @@ internal fun tmuxPanelFallback(state: TmuxUiState, status: RemoteStatus = state.
     status.label().takeUnless { state.message != null && (status == RemoteStatus.FAILED || status == RemoteStatus.NOT_INSTALLED) }
 
 internal data class TmuxManagement(
-    val takeOver: suspend (TmuxSelection) -> Boolean,
-    val rename: suspend (TmuxSelection, String) -> Boolean,
-    val detach: suspend (TmuxSelection) -> Boolean,
-    val kill: suspend (TmuxSelection) -> Boolean,
+    val takeOver: suspend (TmuxSelection) -> SessionResult<Unit>,
+    val rename: suspend (TmuxSelection, String) -> SessionResult<Unit>,
+    val detach: suspend (TmuxSelection) -> SessionResult<Unit>,
+    val kill: suspend (TmuxSelection) -> SessionResult<Unit>,
 )
 
 private enum class TmuxConfirmAction { TAKE_OVER, DETACH, END }
@@ -122,9 +123,9 @@ internal fun TmuxSessionList(
     /** Set while the sheet around it has to stay. */
     held: MutableState<Boolean>,
     onBack: (() -> Unit)? = null,
-    onOpen: suspend (TmuxSelection) -> Boolean,
+    onOpen: suspend (TmuxSelection) -> SessionResult<Unit>,
     onOpened: () -> Unit,
-    onNew: suspend (String) -> Boolean,
+    onNew: suspend (String) -> SessionResult<Unit>,
     onRefresh: (() -> Unit)? = null,
     onPlainShell: (() -> Unit)? = null,
     /** Its row is there either way, so that what is above it does not move under the finger. */
@@ -175,10 +176,10 @@ internal fun TmuxSessionList(
                 }
     }
     val status = state.listStatus()
-    fun showFailure(selected: TmuxSelection) {
+    fun showFailure(selected: TmuxSelection, reason: String?) {
         val live = latest
         if (live.targetChanged || live.snapshot?.let { it.scope != selected.scope } == true) return
-        val message = live.message ?: genericFailure
+        val message = reason ?: genericFailure
         if (live.rowFor(selected) != null && live.listStatus() == RemoteStatus.LIST) {
             failure = OpenFailure(selected, message)
         } else {
@@ -264,7 +265,7 @@ internal fun TmuxSessionList(
                             failure = null
                             scope.launch {
                                 try {
-                                    completeTmuxUiAction({ onOpen(selected) }, onOpened) { showFailure(selected) }
+                                    completeTmuxUiAction({ onOpen(selected) }, onOpened) { showFailure(selected, it) }
                                 } finally { openingKey = null }
                             }
                         }
@@ -292,7 +293,7 @@ internal fun TmuxSessionList(
             originalName = target.selection.session.name,
             state = state,
             onDismiss = { renameTarget = null },
-            onSubmit = { management?.rename?.invoke(target.selection, it) == true },
+            onSubmit = { management?.rename?.invoke(target.selection, it) ?: SessionResult.Failure() },
             onSuccess = { renameTarget = null },
         )
     }
@@ -325,7 +326,7 @@ internal fun TmuxSessionList(
                     TmuxConfirmAction.TAKE_OVER -> management?.takeOver?.invoke(target.selection)
                     TmuxConfirmAction.DETACH -> management?.detach?.invoke(target.selection)
                     TmuxConfirmAction.END -> management?.kill?.invoke(target.selection)
-                } == true
+                } ?: SessionResult.Failure()
             },
             onSuccess = { confirmation = null; if (action == TmuxConfirmAction.TAKE_OVER) onOpened() },
         )
@@ -571,7 +572,7 @@ internal fun TmuxNameDialog(
     initial: String,
     state: TmuxUiState,
     onDismiss: () -> Unit,
-    onSubmit: suspend (String) -> Boolean,
+    onSubmit: suspend (String) -> SessionResult<Unit>,
     onSuccess: () -> Unit,
     originalName: String? = null,
     fromEndNotice: Boolean = false,
@@ -579,7 +580,9 @@ internal fun TmuxNameDialog(
     val draft = remember { TmuxNameDraft(initial, selectAll = originalName == null) }
     var submitted by remember { mutableStateOf(false) }
     var submitting by remember { mutableStateOf(false) }
-    var failed by remember { mutableStateOf(false) }
+    // The reply belongs to this draft. The next list observation has its own status.
+    var failure by remember { mutableStateOf<String?>(null) }
+    val fallback = stringResource(R.string.form_action_failed)
     val scope = rememberCoroutineScope()
     val target = remember { EditorTarget() }
     LaunchedEffect(Unit) { target.reveal() }
@@ -594,10 +597,12 @@ internal fun TmuxNameDialog(
         submitted = true
         if (!validName) { scope.launch { target.reveal() }; return }
         submitting = true
-        failed = false
+        failure = null
         scope.launch {
             try {
-                completeTmuxUiAction({ onSubmit(draft.value.text.trim()) }, onSuccess, { failed = true })
+                completeTmuxUiAction({ onSubmit(draft.value.text.trim()) }, onSuccess) {
+                    failure = it ?: fallback
+                }
             } finally { submitting = false }
         }
     }
@@ -608,13 +613,16 @@ internal fun TmuxNameDialog(
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (originalName != null) Text(originalName, style = MaterialTheme.typography.bodyMedium)
                 FormTextField(
-                    value = draft.value, onValueChange = draft::update, label = stringResource(R.string.tmux_name_hint),
+                    value = draft.value, onValueChange = {
+                        if (it.text != draft.value.text) failure = null
+                        draft.update(it)
+                    }, label = stringResource(R.string.tmux_name_hint),
                     error = if (!validName) stringResource(R.string.tmux_name_invalid) else null, submitted = submitted,
                     enabled = !submitting && !state.busy,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = { submit() }), modifier = Modifier.editorTarget(target),
                 )
-                if (failed || state.message != null) InfoNote(state.message ?: stringResource(R.string.form_action_failed), error = true)
+                (failure ?: state.message?.takeUnless { submitted })?.let { InfoNote(it, error = true) }
             }
         },
         confirmButton = {
@@ -636,11 +644,12 @@ private fun AsyncTmuxConfirmDialog(
     state: TmuxUiState,
     destructive: Boolean,
     onDismiss: () -> Unit,
-    onConfirm: suspend () -> Boolean,
+    onConfirm: suspend () -> SessionResult<Unit>,
     onSuccess: () -> Unit,
 ) {
     var submitting by remember { mutableStateOf(false) }
-    var failed by remember { mutableStateOf(false) }
+    var failure by remember { mutableStateOf<String?>(null) }
+    val fallback = stringResource(R.string.tmux_action_failed)
     val scope = rememberCoroutineScope()
     MokeDialog(
         onDismissRequest = { if (!submitting) onDismiss() },
@@ -648,17 +657,17 @@ private fun AsyncTmuxConfirmDialog(
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(message)
-                if (failed || state.message != null) InfoNote(state.message ?: stringResource(R.string.tmux_action_failed), error = true)
+                if (!submitting) (failure ?: state.message)?.let { InfoNote(it, error = true) }
             }
         },
         confirmButton = {
             TextButton(enabled = !submitting && state.canManage, modifier = Modifier.heightIn(min = 48.dp), onClick = {
                 if (!submitting) {
                     submitting = true
-                    failed = false
+                    failure = null
                     scope.launch {
                         try {
-                            completeTmuxUiAction(onConfirm, onSuccess, { failed = true })
+                            completeTmuxUiAction(onConfirm, onSuccess) { failure = it ?: fallback }
                         } finally { submitting = false }
                     }
                 }
