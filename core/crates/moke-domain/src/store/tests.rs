@@ -332,3 +332,17 @@ fn what_an_import_remembers_travels_in_backups() {
     assert_eq!(result.label, "renamed");
     assert!(result.ssh_config == host.record.ssh_config);
 }
+
+#[test]
+fn host_edits_patch_only_an_explicit_agent_choice() {
+    let mut rows = vec![sample::<RestoreHost>(json!({"id":"h","extra":123}))];
+    for (choice, expected) in [(Some(true), true), (None, true), (Some(false), false)] {
+        let mut edit = sample(json!({"id":"h","extra":456}));
+        if let Some(value) = choice {
+            edit.extra.insert("useSshAgent".into(), value.into());
+        }
+        let saved = put_host(&mut rows, edit, true, None).unwrap();
+        assert_eq!(saved["extra"], 123);
+        assert_eq!(saved["useSshAgent"], expected);
+    }
+}

@@ -10,7 +10,7 @@ use super::SshConfigContext;
 use super::jump::{HopName, command_as_jump, parse_hops};
 use super::parse::{Keyword, any_of, expand, port};
 use super::program::{Op, Program, Step, Subject, Test};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// Settings that decide where a connection goes and as whom, or whether it can be made here.
 const DECISIVE: &[Keyword] = &[
@@ -56,6 +56,7 @@ pub(super) struct Resolved {
     name: String,
     values: HashMap<Keyword, String>,
     pub identities: Vec<String>,
+    pub options: BTreeMap<Keyword, Vec<String>>,
     pub forwards: Vec<String>,
     /// Settings of the user's files that apply, in the order they are met.
     pub set: Vec<Keyword>,
@@ -193,6 +194,7 @@ pub(super) fn resolve(
             name: name.to_owned(),
             values: values.collect(),
             identities: Vec::new(),
+            options: BTreeMap::new(),
             forwards: Vec::new(),
             set: Vec::new(),
             doubts: Vec::new(),
@@ -213,6 +215,7 @@ pub(super) fn resolve(
 impl Reader<'_> {
     fn run(&mut self, last: bool) {
         let mut active = Active::Yes;
+        let mut ignored: Option<String> = None;
         // The most an included file can be: what it was included in.
         let mut limit = Active::Yes;
         let mut outer = Vec::new();
@@ -226,7 +229,10 @@ impl Reader<'_> {
         while let Some(step) = self.program.steps.get(i) {
             i += 1;
             match &step.op {
-                Op::File => (active, limit) = (Active::Yes, Active::Yes),
+                Op::File => {
+                    ignored = None;
+                    (active, limit) = (Active::Yes, Active::Yes);
+                }
                 Op::Enter => {
                     outer.push((active, limit));
                     limit = active;
@@ -236,6 +242,12 @@ impl Reader<'_> {
                     let hit = any_of(patterns.iter().map(String::as_str), &name);
                     active = if hit { limit } else { Active::No };
                     if hit && self.out.declared.is_none() && patterns.contains(&self.out.name) {
+                        if self.program.directory
+                            && let Active::Open(condition) = limit
+                        {
+                            let doubt = self.condition(condition);
+                            self.out.doubts.push(doubt);
+                        }
                         self.out.declared = Some(step.at());
                     }
                     if !hit {
@@ -252,9 +264,35 @@ impl Reader<'_> {
                         None => Active::Open(i - 1),
                     }
                 }
-                Op::Set(keyword, value) => self.set(step, active, keyword, value),
+                Op::Set(keyword, value) => {
+                    if self.program.directory
+                        && *keyword == "IgnoreUnknown"
+                        && active == Active::Yes
+                        && ignored.is_none()
+                    {
+                        ignored = Some(value.to_ascii_lowercase());
+                    }
+                    self.set(step, active, keyword, value)
+                }
+                Op::Unknown(keyword) => {
+                    if active != Active::No
+                        && !ignored
+                            .as_ref()
+                            .is_some_and(|p| any_of(p.split(','), keyword))
+                    {
+                        self.out.doubts.push(Doubt::Line("Unknown", step.at()));
+                    }
+                }
+                Op::Paths(keyword, values) => {
+                    if active == Active::Yes && !self.out.taken(keyword) {
+                        self.out.options.insert(keyword, values.clone());
+                    }
+                    self.set(step, active, keyword, &values.join(" "))
+                }
                 Op::Bad(keyword) => {
-                    if DECISIVE.contains(keyword) && !self.out.taken(keyword) {
+                    if self.program.directory && active != Active::No
+                        || DECISIVE.contains(keyword) && !self.out.taken(keyword)
+                    {
                         self.out.doubts.push(Doubt::Line(keyword, step.at()));
                     }
                 }
@@ -263,15 +301,38 @@ impl Reader<'_> {
     }
 
     fn set(&mut self, step: &Step, active: Active, keyword: Keyword, value: &str) {
+        if self.program.directory && active == Active::No {
+            return;
+        }
         if let Active::Open(condition) = active {
-            if DECISIVE.contains(&keyword) && !self.out.taken(keyword) {
+            let first = !self.out.taken(keyword);
+            if DECISIVE.contains(&keyword) && first
+                || self.program.directory
+                    && (first || matches!(keyword, "IdentityFile" | "CertificateFile"))
+                    && super::directory::sensitive(keyword)
+            {
                 let doubt = self.condition(condition);
                 self.out.doubts.push(doubt);
             }
             return;
         }
-        if step.file < self.users && !self.out.set.contains(&keyword) {
+        if (step.file < self.users || self.program.directory && keyword == "LocalForward")
+            && !self.out.set.contains(&keyword)
+        {
             self.out.set.push(keyword);
+        }
+        if self.program.directory
+            && super::directory::sensitive(keyword)
+            && active == Active::Yes
+            && (!self.out.taken(keyword) || matches!(keyword, "IdentityFile" | "CertificateFile"))
+        {
+            let values = self.out.options.entry(keyword).or_default();
+            if values.is_empty()
+                || matches!(keyword, "IdentityFile" | "CertificateFile")
+                    && !values.iter().any(|v| v == value)
+            {
+                values.push(value.to_owned());
+            }
         }
         let list = match keyword {
             "IdentityFile" => &mut self.out.identities,
