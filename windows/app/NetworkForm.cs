@@ -27,6 +27,14 @@ public sealed partial class MainWindow
         var confirmation = new StackPanel { Spacing = 8 };
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         var secret = new PasswordBox { PasswordRevealMode = PasswordRevealMode.Hidden };
+        networkSecret = secret;
+        void ShowSecret(bool visible)
+        {
+            var next = visible ? Visibility.Visible : Visibility.Collapsed;
+            if (secret.Visibility == next) return;
+            secret.Visibility = next;
+            if (!visible) secret.Password = "";
+        }
         Func<bool, JsonObject?> draft = null!;
         Func<bool> sendSecret = null!;
         var save = NetworkAction(Strings.Save, () => Save(false), true);
@@ -65,11 +73,7 @@ public sealed partial class MainWindow
             device.TextChanged += (_, _) => UpdateSave();
             name.TextChanged += (_, _) => UpdateSave();
             UpdateSave();
-            method.SelectionChanged += (_, _) =>
-            {
-                if (method.SelectedIndex != 1) secret.Password = "";
-                secret.Visibility = method.SelectedIndex == 1 ? Visibility.Visible : Visibility.Collapsed;
-            };
+            method.SelectionChanged += (_, _) => ShowSecret(method.Visibility == Visibility.Visible && sendSecret());
             sendSecret = () => method.SelectedIndex == 1;
             draft = signingIn => new JsonObject
             {
@@ -99,13 +103,15 @@ public sealed partial class MainWindow
                 official.IsEnabled = control.IsEnabled = canEdit;
                 locked.Visibility = canEdit ? Visibility.Collapsed : Visibility.Visible;
                 login.Visibility = method.Visibility = canLogIn ? Visibility.Visible : Visibility.Collapsed;
-                secret.Visibility = canLogIn && sendSecret() ? Visibility.Visible : Visibility.Collapsed;
+                if (error.Length != 0) secret.Password = "";
+                ShowSecret(canLogIn && sendSecret());
                 save.IsEnabled = phase is not ("checking" or "connecting" or "waitingBrowser" or "waitingApproval");
                 status.Children.Clear();
                 if (existing) status.Children.Add(NetworkNote(state.Length != 0 ? state : Strings.Net("net_state_checking")));
                 if (error.Length != 0) status.Children.Add(Bar(Strings.NetworkError(error, row.Str("name")), false));
                 void Cancel()
                 {
+                    secret.Password = "";
                     if (!host.Send("networkCancel", args: new() { ["id"] = id, ["attempt"] = attempt },
                         complete: _ => RefreshNetworkState())) Error("busy");
                 }
@@ -172,7 +178,7 @@ public sealed partial class MainWindow
                 selected = next;
                 bool noPassword = selected == "SOCKS4";
                 keep.Visibility = !noPassword && row.Flag("hasPassword") ? Visibility.Visible : Visibility.Collapsed;
-                secret.Visibility = noPassword || keep.IsChecked == true ? Visibility.Collapsed : Visibility.Visible;
+                ShowSecret(!noPassword && keep.IsChecked != true);
                 username.Header = Strings.Net(noPassword ? "field_user_id_optional" : "field_proxy_username");
                 certificate.Visibility = selected == "HTTPS" ? Visibility.Visible : Visibility.Collapsed;
                 note.Text = Strings.Net(selected == "SOCKS5" ? "proxy_socks5_udp_note" : "proxy_no_udp_note");
@@ -190,13 +196,14 @@ public sealed partial class MainWindow
             {
                 if (!ushort.TryParse(port.Text.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out ushort number) || number == 0)
                 { Error("port"); return null; }
-                if (selected == "HTTPS" && !string.IsNullOrWhiteSpace(certificate.Text) && !ValidCertificate(certificate.Text))
+                string pem = selected == "HTTPS" ? certificate.Text.Trim().ReplaceLineEndings("\n") : "";
+                if (pem.Length != 0 && !ValidCertificate(pem))
                 { Error("ca"); return null; }
                 return new JsonObject
                 {
                     ["proxyType"] = selected, ["proxyHost"] = address.Text.Trim(), ["proxyPort"] = number,
                     ["username"] = username.Text, ["keepPassword"] = keep.IsChecked == true,
-                    ["extraCaPem"] = selected == "HTTPS" ? certificate.Text.Trim() : ""
+                    ["extraCaPem"] = pem
                 };
             };
         }
@@ -214,6 +221,7 @@ public sealed partial class MainWindow
 
         void Error(string code)
         {
+            secret.Password = "";
             errors.Children.Clear();
             errors.Children.Add(Bar(Strings.NetworkError(code, name.Text), false));
             errors.StartBringIntoView();
@@ -236,12 +244,12 @@ public sealed partial class MainWindow
             args["login"] = signingIn;
             Busy(true);
             string value = (!tail || signingIn) && sendSecret() ? secret.Password : "";
+            secret.Password = "";
             if (!host.SaveNetwork(args, value, result =>
             {
                 Busy(false);
                 if (ticket != networkPage) return;
                 if (!result.Ok()) { Error(result.Str("code")); return; }
-                secret.Password = "";
                 if (!signingIn) { NetworkList(); return; }
                 string saved = result.Field("data").Str("id");
                 ReadNetworks(ok =>
@@ -256,6 +264,7 @@ public sealed partial class MainWindow
 
         void Confirm(bool logout)
         {
+            secret.Password = "";
             confirmation.Children.Clear();
             string text = Strings.Net(logout ? "logout_title" : "network_delete_title", row.Str("name"));
             if (!logout && row.Field("hosts").ValueKind != JsonValueKind.Number) { Error("read"); return; }
@@ -269,7 +278,7 @@ public sealed partial class MainWindow
                 if (tail && Live(id).Str("phase") != "notLoggedIn") text += "\n" + Strings.Net("network_delete_tailnet");
                 text += "\n" + Strings.Net("network_delete_plain");
             }
-            confirmation.Children.Add(Bar(text, false, (Strings.Cancel, () => confirmation.Children.Clear()),
+            confirmation.Children.Add(Bar(text, false, (Strings.Cancel, () => { secret.Password = ""; confirmation.Children.Clear(); }),
                 (logout ? Strings.Net("action_logout") : Strings.Delete, () => Retire(logout))));
             confirmation.StartBringIntoView();
         }
@@ -277,6 +286,7 @@ public sealed partial class MainWindow
         void Retire(bool logout)
         {
             if (hostWrite || ticket != networkPage) return;
+            secret.Password = "";
             Busy(true);
             if (!host.Send(logout ? "networkLogout" : "networkDelete", args: new() { ["id"] = id, ["stamp"] = row.Str("stamp") },
                 complete: result =>
