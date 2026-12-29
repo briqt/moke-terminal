@@ -4,7 +4,9 @@
 //! From a preview to the records that are stored, and back again with the next version of the file.
 
 use super::*;
-use crate::store::{Error, Record, RestoreHost, RestoreNetwork, Stored, Value, encode, json, rows};
+use crate::store::{
+    Error, PASSWORD_ROUTE, Record, RestoreHost, RestoreNetwork, Stored, Value, encode, json, rows,
+};
 use std::cell::Cell;
 use {SshConfigAction as Action, SshConfigField as Field, SshConfigStatus as Status};
 
@@ -278,10 +280,19 @@ fn a_password_does_not_follow_a_host_that_leads_elsewhere() {
         device.accept(text);
         device.edit("a", |h| h.password = "secret".into());
         device.edit("gw", |h| h.password = "other".into());
+        // Each was noted with the way it is for.
+        for host in &mut device.hosts {
+            let way = host.record.label.clone().into();
+            host.extra.insert(PASSWORD_ROUTE.into(), way);
+        }
         let next = text.replace(from, to);
         assert_eq!(device.accept(&next).updated.len(), 1, "{to}");
-        assert_eq!(device.record("a")["password"], "", "{to}");
-        assert_eq!(device.record("gw")["password"], "other", "{to}");
+        let (a, gw) = (device.record("a"), device.record("gw"));
+        assert_eq!((&a["password"], a.get(PASSWORD_ROUTE)), (&json!(""), None));
+        assert_eq!(
+            (&gw["password"], &gw[PASSWORD_ROUTE]),
+            (&json!("other"), &json!("gw"))
+        );
         // Asked for again and saved, it stays as long as nothing changes.
         device.edit("a", |h| h.password = "new".into());
         device.accept(&next);
