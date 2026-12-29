@@ -1,9 +1,14 @@
-#requires -Version 7.4
+#requires -Version 5.1
 # Copyright (C) 2026 briqt
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Run only on a disposable Windows runner.
 $ErrorActionPreference = 'Stop'
-$PSNativeCommandUseErrorActionPreference = $true
+# Use the UI Automation assemblies included with Windows PowerShell.
+if ($PSVersionTable.PSEdition -eq 'Core') {
+    & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -File $PSCommandPath
+    exit $LASTEXITCODE
+}
+Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,System.Windows.Forms
 $out = (Resolve-Path "$PSScriptRoot\..\..\build\windows").Path
 $installer = @(Get-ChildItem "$out\*-windows-x64-setup.exe")
 if ($installer.Count -ne 1) { throw 'Expected one installer' }
@@ -20,32 +25,103 @@ function Invoke-Setup($Exe, $Phase) {
     if ($Phase -ne 'uninstall') { $argsForSetup += ' /SP-' }
     $process = Start-Process $Exe -PassThru -ArgumentList $argsForSetup
     if (!$process.WaitForExit(90000) -or $process.ExitCode) {
-        Get-Content $log -Tail 30
+        Get-Content $log -Tail 30 -ErrorAction SilentlyContinue
         throw "Failed to $Phase"
     }
     Write-Host "$Phase completed"
 }
 
-function Test-Window {
+function Find-Control($Window, $Id) {
+    $condition = [Windows.Automation.PropertyCondition]::new(
+        [Windows.Automation.AutomationElement]::AutomationIdProperty, $Id)
+    $Window.FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)
+}
+
+function Show-WindowState($Process) {
+    try {
+        $snapshot = Get-CimInstance Win32_Process -Property Name,ProcessId,ParentProcessId
+        $parents = @($Process.Id)
+        while ($parents.Count) {
+            $children = @($snapshot | Where-Object { $_.ParentProcessId -in $parents })
+            foreach ($child in $children) {
+                Write-Host "$($child.ParentProcessId) -> $($child.Name) $($child.ProcessId)"
+            }
+            $snapshot = @($snapshot | Where-Object { $_.ParentProcessId -notin $parents })
+            $parents = @($children | ForEach-Object { $_.ProcessId })
+        }
+    } catch { Write-Warning "Process diagnostics failed: $_" }
+    try {
+        $Process.Refresh()
+        $window = [Windows.Automation.AutomationElement]::FromHandle($Process.MainWindowHandle)
+        if (!$window -or $window.Current.ProcessId -ne $Process.Id) { throw 'No application window' }
+        $nodes = $window.FindAll([Windows.Automation.TreeScope]::Descendants,
+            [Windows.Automation.Condition]::TrueCondition)
+        foreach ($node in $nodes) {
+            $v = $node.Current
+            if ($v.ControlType -in [Windows.Automation.ControlType]::Button,[Windows.Automation.ControlType]::Text) {
+                Write-Host "$($v.ControlType.ProgrammaticName) [$($v.AutomationId)] $($v.Name)"
+            }
+        }
+    } catch { Write-Warning "Window diagnostics failed: $_" }
+}
+
+function Test-Window([bool]$Busy) {
     $process = Start-Process $app -PassThru
     try {
         $timer = [Diagnostics.Stopwatch]::StartNew()
         do {
-            if ($process.WaitForExit(200)) { throw "Early exit $($process.ExitCode)" }
+            if ($process.WaitForExit(100)) { throw "Early exit $($process.ExitCode)" }
             $process.Refresh()
             if ($timer.Elapsed.TotalSeconds -gt 45) { throw 'No main window' }
         } until ($process.MainWindowHandle -ne 0 -and $process.Responding)
-        Write-Host "Window ready after $($timer.ElapsedMilliseconds) ms"
-        if (!$process.CloseMainWindow() -or !$process.WaitForExit(30000) -or $process.ExitCode) {
-            throw 'Window did not close cleanly'
+        $window = [Windows.Automation.AutomationElement]::FromHandle($process.MainWindowHandle)
+        if (!$window -or $window.Current.ProcessId -ne $process.Id) { throw 'Unexpected window owner' }
+
+        # On a fresh profile PowerShell reports its directory at the first prompt.
+        do {
+            if ($process.WaitForExit(100)) { throw 'Exited before the first prompt' }
+            $location = Find-Control $window 'Location'
+            if ($timer.Elapsed.TotalSeconds -gt 45) { throw 'No shell directory' }
+        } until ($location -and $location.Current.Name -eq $env:USERPROFILE)
+        Write-Host "Shell ready after $($timer.ElapsedMilliseconds) ms"
+        if ($Busy) {
+            $shell = Get-CimInstance Win32_Process -Filter "ParentProcessId=$($process.Id) AND Name='pwsh.exe'"
+            if (!$shell -or [Windows.Automation.AutomationElement]::FocusedElement.Current.ProcessId -ne $process.Id) {
+                throw 'Expected the installed terminal to own keyboard focus'
+            }
+            [Windows.Forms.SendKeys]::SendWait('cmd{ENTER}')
+            do {
+                if ($process.WaitForExit(100)) { throw 'Exited before the foreground command' }
+                $command = Get-CimInstance Win32_Process -Filter "ParentProcessId=$($shell.ProcessId) AND Name='cmd.exe'"
+                if ($timer.Elapsed.TotalSeconds -gt 60) { throw 'No foreground command' }
+            } until ($command)
         }
+        if (!$process.CloseMainWindow()) { throw 'Could not request window closure' }
+        if ($Busy) {
+            $timer.Restart()
+            do {
+                if ($process.WaitForExit(100)) { throw 'Closed without asking about the foreground command' }
+                $confirm = Find-Control $window 'Confirm'
+                if ($timer.Elapsed.TotalSeconds -gt 15) { throw 'Missing close confirmation' }
+            } until ($confirm -and $confirm.Current.IsEnabled)
+            Write-Host "Confirming closure with a foreground command"
+            $confirm.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+        }
+        if (!$process.WaitForExit(30000) -or $process.ExitCode) { throw 'Window did not close cleanly' }
+        Write-Host "Window closed normally"
+    } catch {
+        Show-WindowState $process
+        throw
     } finally {
-        if (!$process.HasExited) { $process.Kill($true) }
+        try {
+            if (!$process.HasExited) { $process.Kill() }
+        } catch { Write-Warning "Process cleanup failed: $_" }
         $process.Dispose()
     }
 }
 
 if ((Test-Path $dir) -or (Test-Path $menu) -or (Test-Path $key)) { throw 'Expected a clean runner' }
+$failure = $null
 try {
     foreach ($phase in 'install', 'reinstall') {
         Invoke-Setup $installer[0].FullName $phase
@@ -53,16 +129,25 @@ try {
             throw 'Missing or incorrect per-user registration'
         }
         foreach ($file in Get-ChildItem "$out\app" -File -Recurse) {
-            $path = Join-Path $dir ([IO.Path]::GetRelativePath("$out\app", $file.FullName))
+            $path = Join-Path $dir ($file.FullName.Substring("$out\app\".Length))
             if ((Get-FileHash $file.FullName).Hash -ne (Get-FileHash $path).Hash) { throw "Mismatch in $path" }
         }
         # Include the uninstaller generated during setup.
         python -I "$PSScriptRoot\check-imports.py" $dir $installer[0].FullName
-        Test-Window
+        if ($LASTEXITCODE) { throw 'Installed import check failed' }
+        Test-Window ($phase -eq 'reinstall')
     }
+} catch {
+    $failure = $_
 } finally {
-    if (Test-Path $uninstall) { Invoke-Setup $uninstall uninstall }
+    try {
+        if (Test-Path $uninstall) { Invoke-Setup $uninstall uninstall }
+    } catch {
+        if (!$failure) { throw }
+        Write-Warning "Uninstall also failed: $_"
+    }
 }
+if ($failure) { throw $failure }
 $timer = [Diagnostics.Stopwatch]::StartNew()
 while ((Test-Path $dir) -or (Test-Path $key) -or (Test-Path $menu)) {
     if ($timer.Elapsed.TotalSeconds -gt 15) { throw 'Installation remains after uninstall' }
