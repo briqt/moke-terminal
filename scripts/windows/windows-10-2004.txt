@@ -1,4 +1,4 @@
-# System32 and SysWOW64 DLLs used by the x64 package and its API sets.
+# System32 and SysWOW64 modules used by the application and installer.
 # Windows 10 2004 BASE, System32 (0x8664) and SysWOW64 (0x14c), indexed by filename:
 # https://github.com/m417z/winbindex/tree/c9b8d6d47bcc4597ac96bf5e63668e4c8a6e24d7/data/by_filename_compressed
 advapi32.dll
@@ -8,6 +8,7 @@ bcrypt.dll
 bcryptprimitives.dll
 combase.dll
 comctl32.dll
+comdlg32.dll
 crypt32.dll
 d2d1.dll
 d3d11.dll
@@ -23,7 +24,10 @@ imm32.dll
 kernel.appcore.dll
 kernel32.dll
 kernelbase.dll
+mpr.dll
 mscms.dll
+msimg32.dll
+msvcrt.dll
 ninput.dll
 ntdll.dll
 ole32.dll
@@ -48,9 +52,12 @@ uxtheme.dll
 version.dll
 windows.storage.dll
 windowscodecs.dll
+winhttp.dll
 winmm.dll
+winspool.drv
 wintypes.dll
 ws2_32.dll
+wtsapi32.dll
 xmllite.dll
 
 # API set revisions and their hosts in the same release (apisetschema.dll 10.0.19041.1).

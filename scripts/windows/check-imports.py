@@ -73,6 +73,7 @@ def check(app, installer):
     if not files:
         raise ValueError("no application binaries")
     bundled = {(p.parent, p.name.lower()) for p in files}
+    unresolved = []
     for path in [*files, installer]:
         data = path.read_bytes()
         if path.name.lower() == "vcruntime140.dll":
@@ -91,8 +92,10 @@ def check(app, installer):
                     "6a1555727046f5b3b2507ebb3a5ce8b422bba0e72882fa2851b7c99ea0101970"):
                 print(f"::warning::{path.name} delay-loads {name}, absent on Windows 10 2004")
                 continue
-            raise ValueError(f"{path}: unresolved {'delay ' if delay else ''}import {name!r}")
+            unresolved.append(f"{path}: unresolved {'delay ' if delay else ''}import {name!r}")
         print(f"{path.name}: {len(dependencies)} imports, {sum(delay for _, delay in dependencies)} delayed")
+    if unresolved:
+        raise ValueError("\n".join(unresolved))
 
 
 if __name__ == "__main__":
