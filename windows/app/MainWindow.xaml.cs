@@ -1,0 +1,620 @@
+// Copyright (C) 2026 briqt
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.UI;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Windowing;
+using Windows.Foundation;
+using Windows.Graphics;
+using Windows.System;
+using WinRT;
+using WinRT.Interop;
+
+namespace MokeTerminal;
+
+public sealed partial class MainWindow : Window
+{
+    private readonly Host host;
+    private readonly nint hwnd;
+    private TerminalKeys? keys;
+    private bool active, focus;
+    private ulong bound, next;
+    private bool attached => bound != 0 && bound != Native.Preview;
+    private nint lastInput;
+    private readonly Windows.UI.ViewManagement.AccessibilitySettings accessibility = new();
+    private uint button;
+    private char high;
+    private Native.Size last;
+    private readonly MenuFlyout menu = new();
+    private readonly MenuFlyoutItem copy = new() { Text = Strings.Copy };
+    private readonly MenuFlyoutItem paste = new() { Text = Strings.Paste };
+    private readonly DispatcherTimer edge = new() { Interval = TimeSpan.FromMilliseconds(45) };
+    private Native.Pointer drag;
+    private readonly List<SessionRow> sessions = [];
+    private SessionRow? current;
+    private long navigationEpoch;
+    private readonly DispatcherTimer elapsed = new() { Interval = TimeSpan.FromSeconds(1) };
+    private bool settings => Preferences.Visibility == Visibility.Visible;
+    private bool modal => host.Phase == ClosePhase.Confirming;
+    private ulong menuView;
+    private string menuAction = "";
+    private long menuEpoch;
+    private JsonObject? pasteTarget;
+    private bool offTerminal => settings || browsing;
+
+    // Resource lookup may return an untyped WinRT wrapper in a native build.
+    private static Style StyleFor(string key) => Application.Current.Resources[key].As<Style>();
+
+    internal MainWindow(Host processHost)
+    {
+        InitializeComponent();
+        Frame.Language = Strings.Language == "zh" ? "zh-Hans-CN" : "en-US";
+        hwnd = WindowNative.GetWindowHandle(this);
+        host = processHost;
+        SessionsLabel.Text = Strings.Sessions;
+        SettingsLabel.Text = Strings.Settings;
+        ExtendsContentIntoTitleBar = true;
+        SetTitleBar(TitleRow);
+        AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Standard;
+        AutomationProperties.SetName(Terminal, Strings.Terminal);
+        AutomationProperties.SetName(Panel, Strings.Output);
+        WindowBounds.Attach(hwnd, () => DispatcherQueue.TryEnqueue(() =>
+        {
+            if (host.Closing) return;
+            CaptionColors();
+            UpdateBackdrop();
+            Layout(Root.ActualWidth);
+            Resize(true);
+        }));
+        host.Failed += ShowError;
+        host.Received += Receive;
+        host.PrepareShutdown = PrepareShutdown;
+        host.Stopped += Finish;
+        AppWindow.Closing += (_, e) =>
+        {
+            if (host.Phase == ClosePhase.Finished) return;
+            e.Cancel = true;
+            RequestClose(null);
+        };
+        Activated += (_, e) =>
+        {
+            active = e.WindowActivationState != WindowActivationState.Deactivated;
+            if (host.Closing) return;
+            if (backdropConfig != null) backdropConfig.IsInputActive = active;
+            if (active)
+            {
+                DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.High, RestoreFocus);
+                if (browsing) ConfigurationChanged();
+            }
+            else SetFocus(false);
+            if (paperSurface != null || (active && materialAvailable && terminalTransparent.IsOn &&
+                transparent.IsOn && !accessibility.HighContrast))
+            {
+                if (active) materialFailed = false;
+                Resize(true);
+            }
+        };
+        Terminal.LosingFocus += (_, _) => SetFocus(false);
+        Panel.SizeChanged += (_, _) => { Resize(); PositionPaste(); };
+        Root.ActualThemeChanged += (_, _) => { CaptionColors(); UpdateBackdrop(); Resize(); };
+        Root.SizeChanged += (_, e) => Layout(e.NewSize.Width);
+        Root.Loaded += Start;
+        AppWindow.Changed += (_, e) =>
+        {
+            if (e.DidPresenterChange) Layout(Root.ActualWidth);
+            Resize(e.DidPositionChange);
+            if (e.DidSizeChange || e.DidPositionChange || e.DidPresenterChange) RememberBounds();
+        };
+        var select = new MenuFlyoutItem { Text = Strings.SelectAll };
+        select.Click += (_, _) => menuAction = "selectAll";
+        copy.Click += (_, _) => menuAction = "copy";
+        paste.Click += (_, _) => menuAction = "paste";
+        menu.Items.Add(copy);
+        menu.Items.Add(paste);
+        menu.Items.Add(select);
+        SetupFind();
+        menu.Closed += (_, _) =>
+        {
+            var action = menuAction;
+            menuAction = "";
+            if (host.Closing || expandOnce || RemoteMenuOpen || modal || offTerminal || menuEpoch != inputEpoch || !CanType) return;
+            FocusTerminal();
+            if (action.Length == 0 || bound != menuView || current?.Id != menuView) return;
+            if (action == "find") OpenFind();
+            else if (action != "paste") host.Send(action, menuView);
+            else
+            {
+                // The flyout can close before the terminal regains keyboard focus.
+                long epoch = menuEpoch;
+                ulong view = menuView;
+                var target = pasteTarget;
+                void Submit()
+                {
+                    if (epoch != inputEpoch || view != bound || !active || !focus || !CanType ||
+                        expandOnce || RemoteMenuOpen || modal || offTerminal || menu.IsOpen || host.Closing) return;
+                    host.Send(action, view, target, result =>
+                    {
+                        if (epoch == inputEpoch && view == bound && focus && CanType && !offTerminal &&
+                            result.Str("status") == "error" && result.Str("code") is not ("stale" or "missing"))
+                            ShowError(result.Str("code"));
+                    });
+                }
+                if (focus) Submit();
+                else DispatcherQueue.TryEnqueue(Submit);
+            }
+        };
+        edge.Tick += (_, _) => { if (attached && !host.Closing) Native.moke_pointer(host.Handle, bound, drag); };
+        elapsed.Tick += (_, _) =>
+        {
+            foreach (var row in sessions)
+                if (!row.Hidden && row.Ticking) row.Tick();
+        };
+        LoginPane.KeyDown += (_, e) =>
+        {
+            if (!e.Handled && e.Key == VirtualKey.Escape && current?.Remote?.ActiveQuestion is { } question)
+            {
+                e.Handled = true;
+                Answer(current, question, false);
+            }
+        };
+        ChoosePane.SizeChanged += (_, e) =>
+        {
+            bool narrowPane = e.NewSize.Width < 520 || e.NewSize.Height < 340;
+            ChoosePane.Padding = narrowPane ? new Thickness(12) : new Thickness(28, 32, 28, 16);
+            ChooseBody.Width = Math.Min(480, Math.Max(1, e.NewSize.Width - (narrowPane ? 26 : 58)));
+        };
+        SetupHostPage();
+        SetupControls();
+        SetupPreferences();
+        SetupClosing();
+    }
+
+    internal void Launch()
+    {
+        void Begin(JsonElement result)
+        {
+            if (host.Closing) return;
+            if (!result.Ok()) ShowError("read");
+            Restore(result.Field("data"));
+            CheckRemoteSupport();
+            RefreshShells();
+            Activate();
+        }
+        if (!host.Send("settings", args: new() { ["language"] = Strings.Language }, complete: Begin))
+            Begin(default);
+    }
+
+    private async void Start(object sender, RoutedEventArgs args)
+    {
+        await System.Threading.Tasks.Task.Yield();
+        if (keys != null || host.Closing) return;
+        try
+        {
+            keys = new TerminalKeys(Root, RouteKey);
+            Root.XamlRoot.Changed += (_, _) => Layout(Root.ActualWidth);
+            CaptionColors();
+            UpdateBackdrop();
+            Layout(Root.ActualWidth);
+            Open();
+            RememberBounds();
+            CheckCrashNotice();
+        }
+        catch (Exception e) { Native.OutputDebugString($"Terminal setup {e.HResult}\n"); ShowError("start"); }
+    }
+
+    private void Receive(JsonElement msg)
+    {
+        var kind = msg.Str("event");
+        if (kind.Length == 0)
+        {
+            if (msg.Str("status") == "error") ShowError(msg.Str("code"));
+            return;
+        }
+        var value = msg.Field("value");
+        if (kind == "configChanged") { ConfigurationChanged(); return; }
+        if (kind is "surfaceReady" or "surfaceReleased" or "surfaceFallback")
+        {
+            if (value.ValueKind == JsonValueKind.Number && value.TryGetUInt64(out ulong token)) PaperEvent(kind, token);
+            return;
+        }
+        if (kind == "sections") { Sections(value); return; }
+        if (kind == "storage") { ShowError(value.GetString() ?? "read"); return; }
+        if (kind == "error") { ShowError(msg.Str("code")); return; }
+        if (kind == "recovered")
+        {
+            ClearError("render");
+            ClearError("surface");
+            return;
+        }
+        if (msg.Field("view") is not { ValueKind: JsonValueKind.Number } view || !view.TryGetUInt64(out ulong id)) return;
+        var row = sessions.Find(r => r.Id == id);
+        if (row == null) return;
+        if (kind == "find") { FindEvent(id, value); return; }
+        if (kind == "pasteConfirm") { PasteEvent(id, value); return; }
+        switch (kind)
+        {
+            case "manageAsk":
+            case "manageDismiss":
+                if (row.Remote?.ManageEvent(value, kind == "manageDismiss") == true)
+                {
+                    row.RefreshState();
+                    UpdateHeader();
+                }
+                break;
+            case "ask":
+                if (row.Remote?.Prompt(value) == true) UpdateHeader();
+                break;
+            case "dismiss":
+                if (row.Remote?.Dismiss(value.Number("attempt"), value.Number("ask")) == true) UpdateHeader();
+                break;
+            case "session":
+                if (row.Remote is { } remote)
+                {
+                    ulong sample = remote.PaneSample;
+                    if (!remote.Snapshot(value)) return;
+                    if (row == current && sample != remote.PaneSample) ResetTerminalInput();
+                }
+                row.Update(value);
+                UpdateHeader();
+                break;
+            case "selection": row.HasSelection = value.GetBoolean(); break;
+            case "fallback":
+                row.Fallback = Strings.Missing(value.Str("missing"), value.Str("opened"));
+                UpdateHeader();
+                break;
+            case "exit": Remove(row, false); break;
+        }
+    }
+
+    private void Open(string? shell = null, SessionRow? duplicate = null, RemoteHost? target = null)
+    {
+        if (host.Phase != ClosePhase.Ready || keys == null || target?.CanConnect == false) return;
+        if (duplicate != null && (duplicate.Remote != null || duplicate.Hidden || !sessions.Contains(duplicate) ||
+            duplicate.State.Str("shell").Length == 0))
+        {
+            ShowError("busy");
+            return;
+        }
+        if (target is { Tmux: true } && sessions.Find(r => !r.Hidden && r.Remote?.Reopens(target) == true) is { } pending)
+        {
+            if (Switch(pending) && pending.Remote is { Stage: "disconnected", Command: 0 })
+                StartConnection(pending);
+            return;
+        }
+        var args = new JsonObject();
+        if (current != null) args["after"] = current.Id;
+        if (shell != null) args["shell"] = shell;
+        if (duplicate != null) args["duplicate"] = duplicate.Id;
+        if (target != null) args["host"] = target.Reference();
+        var row = InsertRow(target);
+        if (!Switch(row, true) || !(target == null
+            ? host.Send("open", row.Id, args, result => LaunchResult(row, result, duplicate != null))
+            : StartConnection(row, args)))
+        {
+            Remove(row, false);
+            return;
+        }
+        FocusTerminal();
+    }
+
+    private SessionRow InsertRow(RemoteHost? target)
+    {
+        var row = new SessionRow(++next, target);
+        int index = current == null ? 0 : sessions.IndexOf(current) + 1;
+        sessions.Insert(index, row);
+
+        row.Selected += () => Switch(row);
+        row.EditCancelled += RestorePageFocus;
+        row.Duplicate += () => Open(duplicate: row);
+        row.CloseRequested += () => RequestClose(row);
+        row.Renamed += title => host.Send("rename", row.Id, new() { ["title"] = title });
+        row.BrowseRemote += () => BrowseRemotes(row.GroupId, row);
+        row.RenameRemote += item => BrowseRemotes(row.GroupId, row, row, item);
+        return row;
+    }
+
+    private bool Switch(SessionRow row, bool opening = false)
+    {
+        if (row.Hidden || host.Closing || modal || !sessions.Contains(row)) return false;
+        DismissSidebar();
+        if (offTerminal)
+        {
+            HostPage.Visibility = Visibility.Collapsed;
+            Terminal.Visibility = Visibility.Visible;
+            if (settings) SetSettingsVisible(false);
+            Root.UpdateLayout();
+        }
+        if (bound != row.Id && !Bind(row.Id, Panel)) return false;
+        current = row;
+        folded.Remove(row.GroupId);
+        UpdateHeader();
+        row.StartBringIntoView();
+        if (!opening) FocusTerminal();
+        return true;
+    }
+
+    private void UpdateHeader()
+    {
+        if (rejectedName is { } draft && (draft.Epoch != navigationEpoch || draft.Source.Hidden ||
+            !sessions.Contains(draft.Source) || !draft.Name.Matches(draft.Source.Remote!))) ClearRejectedName();
+        ArrangeRows();
+        foreach (var row in sessions) row.HighlightRow(!offTerminal && current == row);
+        HostsSelected.Visibility = browsing ? Visibility.Visible : Visibility.Collapsed;
+        if (browsing) UpdateCardStatus();
+        Heading.Visibility = offTerminal ? Visibility.Collapsed : Visibility.Visible;
+        Title = SessionTitle.Text = settings ? Strings.Settings : browsing ? Strings.Hosts : current?.Caption ?? "";
+        Location.Text = current?.Remote?.Target.Target ?? current?.State.Str("directory") ?? "";
+        if (sessions.Any(s => !s.Hidden && s.Ticking)) elapsed.Start();
+        else elapsed.Stop();
+        UpdateBadge();
+        UpdateNotice();
+        UpdateConnection();
+        UpdateFind();
+    }
+
+    private void FocusTerminal()
+    {
+        if (!attached || offTerminal || modal || host.Closing || expandOnce) return;
+        if (!CanType)
+        {
+            if (chooser != null) { chooser.FocusList(); return; }
+            paneFocus?.Focus(FocusState.Programmatic);
+            return;
+        }
+        Terminal.Focus(FocusState.Programmatic);
+        RestoreFocus();
+    }
+
+    private bool Bind(ulong id, SwapChainPanel? target)
+    {
+        if (host.Closing) return false;
+        if (button != 0)
+        {
+            CancelDrag();
+            Terminal.ReleasePointerCaptures();
+        }
+        SetFocus(false);
+        CloseFind(false);
+        if (bound == 0 && id == 0) return true;
+        int status = Native.moke_surface(host.Handle, id == 0 ? bound : id, target == null ? 0 : hwnd,
+            target == null ? 0 : ((IWinRTObject)target).NativeObject.ThisPtr);
+        GC.KeepAlive(target);
+        if (!host.Check(status)) return false;
+        RetirePaper();
+        if (id != bound) ++navigationEpoch;
+        bound = id;
+        ++inputEpoch;
+        focus = false;
+        high = default;
+        last = default;
+        clicks = 0;
+        Resize();
+        return true;
+    }
+
+    private void ShowMenu(Point point)
+    {
+        if (!CanType) return;
+        menuView = bound;
+        menuEpoch = inputEpoch;
+        pasteTarget = current?.Remote?.PasteTarget();
+        menuAction = "";
+        copy.IsEnabled = current?.HasSelection == true;
+        menu.ShowAt(Panel, point);
+    }
+    private void CaptionColors()
+    {
+        var caption = AppWindow.TitleBar;
+        if (accessibility.HighContrast)
+        {
+            caption.ButtonForegroundColor = caption.ButtonInactiveForegroundColor = null;
+            caption.ButtonHoverForegroundColor = caption.ButtonHoverBackgroundColor = null;
+            return;
+        }
+        bool light = Root.ActualTheme == ElementTheme.Light;
+        caption.ButtonForegroundColor = light ? Colors.Black : Colors.White;
+        caption.ButtonInactiveForegroundColor = light ? Colors.DimGray : Colors.LightGray;
+        caption.ButtonHoverForegroundColor = caption.ButtonForegroundColor;
+        caption.ButtonHoverBackgroundColor = light ? Colors.Gainsboro : Windows.UI.Color.FromArgb(255, 48, 48, 48);
+    }
+
+    private void Resize(bool moved = false)
+    {
+        if (bound == 0 || host.Closing || Root.XamlRoot == null || settings != (bound == Native.Preview)) return;
+        var panel = bound == Native.Preview ? preview : Panel;
+        double scale = Root.XamlRoot.RasterizationScale;
+        var org = panel.TransformToVisual(null).TransformPoint(new Point(0, 0));
+        bool show = Native.IsIconic(hwnd) == 0;
+        var size = new Native.Size
+        {
+            X = (int)Math.Round(org.X * scale),
+            Y = (int)Math.Round(org.Y * scale),
+            Width = show ? (uint)Math.Round(panel.ActualWidth * scale) : 0,
+            Height = show ? (uint)Math.Round(panel.ActualHeight * scale) : 0,
+            Dpi = (uint)Math.Round(scale * 96),
+            Font = (uint)font,
+            Light = accessibility.HighContrast ? 2u : Root.ActualTheme == ElementTheme.Light ? 1u : 0u
+        };
+        if (!moved && size.Equals(last)) return;
+        if (bound == Native.Preview && size.Width > 0)
+        {
+            MeasurePreview(scale);
+            // SizeChanged will submit the frame after the sample reflows.
+            if (size.Height != Math.Round(preview.Height * scale)) return;
+        }
+        int status = DrawSurface(size);
+        if (status == Native.Busy) DispatcherQueue.TryEnqueue(() => Resize(moved));
+        else if (host.Check(status)) last = size;
+    }
+    private ulong PrepareShutdown(bool flush)
+    {
+        var view = bound;
+        bound = 0;
+        focus = false;
+        edge.Stop();
+        dismiss.Stop();
+        elapsed.Stop();
+        placement.Stop();
+        undoDeadline.Stop();
+        ClearLogin();
+        ClearPaste();
+        StopMaterial(flush);
+        keys?.Dispose();
+        if (flush)
+        {
+            SaveFont();
+            SaveBounds();
+        }
+        else fontDelay.Stop();
+        return view;
+    }
+
+    private void Finish()
+    {
+        try
+        {
+            if (host.Destroyed) FinishMaterial();
+            mica?.Dispose();
+        }
+        finally { Close(); }
+    }
+
+    private void RestoreFocus()
+    {
+        if (active && CanType && !modal && !offTerminal && Terminal.FocusState != FocusState.Unfocused) SetFocus(true);
+    }
+
+    private void SetFocus(bool on)
+    {
+        if (!on) ClearPaste();
+        if (!attached || host.Closing || (on && (expandOnce || offTerminal || modal || !CanType))) return;
+        var input = Native.GetFocus();
+        if (on && input == 0 && Native.IsChild(hwnd, lastInput) != 0) input = lastInput;
+        if (on && (input == 0 || (input != hwnd && Native.IsChild(hwnd, input) == 0))) return;
+        if (on == focus && (!on || input == lastInput)) return;
+        int status = Native.moke_focus(host.Handle, bound, on ? input : 0);
+        if (status == Native.Busy)
+        {
+            DispatcherQueue.TryEnqueue(() => SetFocus(active && Terminal.FocusState != FocusState.Unfocused));
+            return;
+        }
+        if (!host.Check(status)) return;
+        if (on) lastInput = input;
+        else
+        {
+            remoteKeys.Clear();
+            if (current?.Remote != null) awaitingTextKey = true;
+        }
+        focus = on;
+        high = default;
+    }
+    private void GotTerminal(object sender, RoutedEventArgs args) => SetFocus(active);
+    private void LostTerminal(object sender, RoutedEventArgs args) => SetFocus(false);
+
+    private void Character(UIElement sender, CharacterReceivedRoutedEventArgs e)
+    {
+        if (!focus || host.Closing || !CanType || !active || modal || offTerminal) return;
+        if (pendingPaste != null || awaitingTextKey) { e.Handled = true; return; }
+        char c = e.Character;
+        if (char.IsControl(c)) return;
+        if (char.IsHighSurrogate(c)) { high = c; return; }
+        var value = char.IsLowSurrogate(c) ? high == 0 ? "" : new string([high, c]) : c.ToString();
+        high = default;
+        if (value.Length != 0) host.Text(bound, value);
+        e.Handled = true;
+    }
+    private Native.Pointer Pointer(PointerRoutedEventArgs e, uint action)
+    {
+        var p = e.GetCurrentPoint(Panel);
+        var m = e.KeyModifiers;
+        var scale = Root.XamlRoot.RasterizationScale;
+        return new Native.Pointer
+        {
+            X = (int)Math.Floor(p.Position.X * scale),
+            Y = (int)Math.Floor(p.Position.Y * scale),
+            Delta = p.Properties.MouseWheelDelta,
+            Action = action,
+            Button = button,
+            Modifiers = ((m & VirtualKeyModifiers.Shift) != 0 ? 4u : 0u) |
+                ((m & VirtualKeyModifiers.Control) != 0 ? 8u : 0u) | ((m & VirtualKeyModifiers.Menu) != 0 ? 16u : 0u)
+        };
+    }
+    private uint clicks;
+    private long lastDown;
+    private int downX, downY;
+
+    private void Pressed(object sender, PointerRoutedEventArgs e)
+    {
+        if (!attached || host.Closing || button != 0) return;
+        var p = e.GetCurrentPoint(Panel);
+        button = p.Properties.IsLeftButtonPressed ? 1u : p.Properties.IsMiddleButtonPressed ? 2u :
+            p.Properties.IsRightButtonPressed ? 3u : 0u;
+        if (button == 0) return;
+        e.Handled = true;
+        Terminal.Focus(FocusState.Pointer);
+        RestoreFocus();
+        var packet = Pointer(e, 1);
+        if (button == 1)
+        {
+            var now = Environment.TickCount64;
+            if (clicks >= 3 || now - lastDown > Native.GetDoubleClickTime() ||
+                Math.Abs(packet.X - downX) * 2 > Native.GetSystemMetricsForDpi(36, last.Dpi) ||
+                Math.Abs(packet.Y - downY) * 2 > Native.GetSystemMetricsForDpi(37, last.Dpi)) clicks = 0;
+            lastDown = now;
+            downX = packet.X;
+            downY = packet.Y;
+            packet.Clicks = ++clicks;
+        }
+        else clicks = 0;
+        if (Native.moke_pointer(host.Handle, bound, packet) == Native.Pass)
+        {
+            if (button == 3)
+            {
+                ShowMenu(p.Position);
+            }
+            button = 0;
+        }
+        else Terminal.CapturePointer(e.Pointer);
+    }
+    private void Moved(object sender, PointerRoutedEventArgs e)
+    {
+        if (!attached || host.Closing) return;
+        // The pointer stack can deliver a move after button-up but before capture loss.
+        if (button == 1 && !e.GetCurrentPoint(Panel).Properties.IsLeftButtonPressed)
+        {
+            edge.Stop();
+            return;
+        }
+        drag = Pointer(e, 0);
+        e.Handled = Native.moke_pointer(host.Handle, bound, drag) == 0;
+        if (button == 1 && (drag.Y < 0 || drag.Y >= last.Height)) edge.Start(); else edge.Stop();
+    }
+    private void Wheel(object sender, PointerRoutedEventArgs e)
+    {
+        if (attached && !host.Closing && !e.GetCurrentPoint(Panel).Properties.IsHorizontalMouseWheel)
+            e.Handled = Native.moke_pointer(host.Handle, bound, Pointer(e, 3)) == 0;
+    }
+    private void Released(object sender, PointerRoutedEventArgs e)
+    {
+        if (button == 0 || host.Closing) return;
+        Native.moke_pointer(host.Handle, bound, Pointer(e, 2));
+        button = 0;
+        edge.Stop();
+        Terminal.ReleasePointerCapture(e.Pointer);
+        e.Handled = true;
+    }
+    private void LostPointer(object sender, PointerRoutedEventArgs e) => CancelDrag();
+    private void CancelDrag()
+    {
+        if (button != 0 && attached && !host.Closing)
+            Native.moke_pointer(host.Handle, bound, new Native.Pointer { Action = 4, Button = button });
+        button = 0;
+        edge.Stop();
+    }
+}

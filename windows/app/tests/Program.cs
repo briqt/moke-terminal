@@ -1,0 +1,450 @@
+// Copyright (C) 2026 briqt
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+using System.Text;
+using System.Text.Json;
+using MokeTerminal;
+using System.Diagnostics;
+
+// Run beside the debug native library. No application window or shell is needed.
+internal static unsafe class Program
+{
+    private static void Expect(int actual, int expected = 0)
+    {
+        if (actual != expected) throw new Exception($"Expected {expected}, got {actual}");
+    }
+
+    private static int Send(nint host, ulong id, string operation)
+    {
+        var data = Encoding.UTF8.GetBytes(operation == "info" ? "{\"op\":\"info\",\"tmuxClose\":1}" : $"{{\"op\":\"{operation}\",\"view\":1}}");
+        fixed (byte* p = data) return Native.moke_command(host, id, p, (nuint)data.Length);
+    }
+
+    private static void Run(bool panic, bool immediate = false)
+    {
+        using var wake = new AutoResetEvent(false);
+        var signal = wake.SafeWaitHandle.DangerousGetHandle();
+        Expect(Native.moke_create(Native.Abi + 1, signal, out var host), -1);
+        if (host != 0) throw new Exception("Started incompatible host");
+        Expect(Native.moke_create(Native.Abi, signal, out host));
+        Expect(Native.moke_create(Native.Abi, signal, out _), -4);
+        Expect(Native.moke_destroy(host), -4);
+        Expect(Native.moke_cancel(host, 1000), -2);
+        Expect(Send(host, 1, "invalid"), -2);
+        Expect(Send(host, 0, "copy"), -2);
+        bool info = !panic && !immediate;
+        if (info)
+        {
+            Expect(Send(host, 1, "info"));
+            if (!wake.WaitOne(TimeSpan.FromSeconds(10))) throw new TimeoutException("Host info");
+        }
+        int count = panic ? 1 : 128;
+        for (ulong i = info ? 2UL : 1UL; i <= (ulong)count; i++)
+        {
+            Expect(Send(host, i, panic ? "debug.panic" : "copy"));
+            if (!panic)
+            {
+                int cancel = Native.moke_cancel(host, i);
+                if (cancel != 0 && cancel != -2) throw new Exception("Invalid cancellation status");
+            }
+        }
+        if (!panic)
+        {
+            Expect(Send(host, 1, "copy"), -2);
+            if (!immediate && !wake.WaitOne(TimeSpan.FromSeconds(10)))
+                throw new TimeoutException("No wake after cancellation");
+            Expect(Native.moke_shutdown(host));
+            Expect(Send(host, (ulong)count + 1, "copy"), -3);
+        }
+        var seen = new HashSet<ulong>();
+        var statuses = new Dictionary<string, int>();
+        var timer = Stopwatch.StartNew();
+        while (true)
+        {
+            if (timer.Elapsed > TimeSpan.FromSeconds(15)) throw new TimeoutException();
+            int status = Native.moke_poll(host, null, 0, out var len);
+            if (status == Native.Empty) { wake.WaitOne(100); continue; }
+            Expect(status, Native.More);
+            var data = new byte[checked((int)len)];
+            fixed (byte* p = data) Expect(Native.moke_poll(host, p, len, out len));
+            using var doc = JsonDocument.Parse(data);
+            var e = doc.RootElement;
+            if (e.TryGetProperty("event", out var ev))
+            {
+                if (ev.GetString() == "stopped") break;
+                continue;
+            }
+            var id = e.GetProperty("id").GetUInt64();
+            if (!seen.Add(id) || id == 0 || id > (ulong)count) throw new Exception("Unexpected result");
+            var value = e.GetProperty("status").GetString()!;
+            if (panic ? (value != "error" || e.GetProperty("code").GetString() != "panic")
+                      : value is not ("closed" or "cancelled" or "ok")) throw new Exception(value);
+            if (info && id == 1 && (value != "ok" || e.Field("data").Int("abi") != Native.Abi ||
+                e.Field("data").Int("remote") != 1 || e.Field("data").Int("tmuxClose") != 1))
+                throw new Exception("Host info mismatch");
+            statuses[value] = statuses.GetValueOrDefault(value) + 1;
+        }
+        Expect(seen.Count, count);
+        Expect(Native.moke_shutdown(host), Native.Closed);
+        Expect(Native.moke_destroy(host));
+        Console.WriteLine($"panic={panic}, results={count}, {string.Join(", ", statuses)}");
+    }
+    private static void CheckDetail()
+    {
+        static string Detail(string json)
+        {
+            using var doc = JsonDocument.Parse(json);
+            return Strings.Detail(doc.RootElement, 0);
+        }
+        if (Detail("""{"detail":"blocked","message":"Continue?"}""") != "Continue?" ||
+            Detail("""{"detail":"working","program":"build","percent":0}""") != "0%" ||
+            Detail("""{"detail":"working","program":"build","percent":null}""") != "build" ||
+            Detail("""{"detail":"output","directory":"D:/src"}""") != "D:/src" ||
+            !Detail("""{"detail":"failed","exitCode":4294967295}""").Contains("4294967295") ||
+            Detail("""{"detail":"failed","exitCode":null}""").Contains('0'))
+            throw new Exception("Session detail mismatch");
+    }
+
+    private static void CheckRemote()
+    {
+        static JsonElement Parse(string json)
+        {
+            using var doc = JsonDocument.Parse(json);
+            return doc.RootElement.Clone();
+        }
+        var saved = RemoteHost.Read(Parse("""
+            {"source":"saved","id":"a","revision":"r1","name":"","group":"","address":"example.invalid","user":"u","port":22,"auth":"password","last":0}
+            """)) ?? throw new Exception("Missing saved host");
+        if (RemoteHost.Read(Parse("""{"source":"config","id":"a"}""")) != null ||
+            RemoteHost.Draft(saved, "", "", "u", "example.invalid", "65535", out var edit) != null ||
+            (string)edit["revision"] != "r1" || (int)edit["port"] != 65535 || edit.Count != 8 ||
+            RemoteHost.Draft(null, "", "", "u", "::1", "22", out var create) != null || create.Count != 5 ||
+            RemoteHost.Draft(null, "", "", " ", "::1", "22", out _) != "user" ||
+            RemoteHost.Draft(null, "", "", "u", "u@host", "22", out _) != "address")
+            throw new Exception("Host draft mismatch");
+        if (!saved.SameEndpoint(saved with { Name = "New", Revision = "r2" }) ||
+            saved.SameEndpoint(saved with { Id = "b" }) || saved.SameEndpoint(saved with { User = "v" }) ||
+            saved.SameEndpoint(saved with { Address = "other.invalid" }) || saved.SameEndpoint(saved with { Port = 2222 }))
+            throw new Exception("Connected host mismatch");
+        var gateway = RemoteHost.Read(Parse("""
+            {"source":"saved","id":"a","revision":"r2","address":"example.invalid","user":"u","port":22,
+             "auth":"key","keyId":"one","startupCommand":"exec task","jumpHostId":"b","route":"via",
+             "jump":{"id":"b","address":"jump.invalid","port":2222,"user":"v","auth":"key"}}
+            """)) ?? throw new Exception("Missing saved route");
+        var unlock = Parse("""
+            {"attempt":3,"ask":2,"kind":"passphrase","jump":true,"address":"jump.invalid","port":2222,"user":"v"}
+            """);
+        if (gateway.KeyId != "one" || gateway.Startup != "exec task" || gateway.SameEndpoint(saved) ||
+            LoginQuestion.Read(unlock, gateway) is not { Jump: true, Passphrase: true, Target: "v@jump.invalid:2222" } ||
+            LoginQuestion.Read(unlock, saved) != null ||
+            LoginQuestion.Read(Parse("""
+                {"attempt":3,"ask":3,"kind":"password","jump":true,"address":"example.invalid","port":22,"user":"u"}
+                """), gateway) != null)
+            throw new Exception("A question crossed SSH hops");
+        var mux = RemoteHost.Read(Parse("""
+            {"source":"saved","id":"a","revision":"r1","name":"Original","address":"example.invalid","user":"u","port":22,"auth":"password","tmux":true}
+            """)) ?? throw new Exception("Missing host");
+        if (!mux.Tmux || saved.Tmux ||
+            RemoteHost.Draft(mux, "", "", "u", "::1", "22", out _) != "unsupported" ||
+            RemoteHost.Draft(mux, "", "", "u", "::1", "22", out var keep, true) != null || !(bool)keep["tmux"] ||
+            RemoteHost.Draft(mux, "", "", "u", "::1", "22", out var disable, false) != null || (bool)disable["tmux"])
+            throw new Exception("Multiplexer setting was lost");
+        var management = RemoteCatalog.Read(Parse("""
+            {"state":"known","generation":9,"canCreate":true,"landing":0,"defaultName":"work","ownToken":"a",
+             "items":[{"token":"a","name":"one","landing":3,"canManage":true},{"token":"b","name":"two","landing":4}]}
+            """));
+        if (!management.CanCreate || management.DefaultName != "work" || management.Managed(management.OwnToken)?.Name != "one" ||
+            management.Managed("b") != null || (management with { Busy = true }).Managed("a") != null ||
+            RemoteCatalog.Read(Parse("""{"state":"known","generation":1,"canCreate":true,"items":[]}""")).CanCreate)
+            throw new Exception("Missing or stale management permission");
+        var managed = new Connection(mux);
+        managed.BeginSelection(11, new ManagementLogin(11, 0, true, "work"));
+        var question = Parse("""
+            {"command":11,"ownerAttempt":0,"attempt":55,"ask":7,"kind":"password","user":"u","address":"example.invalid","port":22}
+            """);
+        if (managed.ManageEvent(Parse("""{"command":10,"ownerAttempt":0,"attempt":55,"ask":7,"kind":"password","user":"u","address":"example.invalid","port":22}"""), false) ||
+            managed.ManageEvent(Parse("""{"command":11,"attempt":55,"ask":7,"kind":"password","user":"u","address":"example.invalid","port":22}"""), false) ||
+            managed.ManageEvent(Parse("""{"command":11,"ownerAttempt":0,"attempt":55,"ask":7,"kind":"password","user":"other","address":"example.invalid","port":22}"""), false) ||
+            !managed.ManageEvent(question, false) || managed.Question != null || managed.ActiveQuestion?.Attempt != 55 ||
+            managed.AcceptsInput || managed.ManageEvent(question, false) ||
+            managed.ManageEvent(Parse("""{"command":11,"ownerAttempt":1,"attempt":55,"ask":7}"""), true) ||
+            !managed.ManageEvent(question, true) || managed.ManageEvent(question, false))
+            throw new Exception("Management login was not isolated");
+        managed.Cancel();
+        if (managed.ManageEvent(question, false) || managed.ActiveQuestion != null)
+            throw new Exception("Cancelled management prompt returned");
+        if (RemoteClose.Read(Parse("""{"action":"ask","unknown":true}"""), 1) != null ||
+            RemoteClose.Read(Parse("""{"closeToken":"t","action":"end","unknown":false}"""), 1) != null ||
+            RemoteClose.Read(Parse("""{"closeToken":"t","action":"ask","unknown":true}"""), 1) is not
+                { Token: "t", Attempt: 1, Ask: true, Unknown: true })
+            throw new Exception("Invalid disconnect ticket");
+        var ticket = new RemoteClose(5, "token", "", false, false);
+        var reversible = ticket.Arguments(true);
+        if ((ulong)reversible["attempt"] != 5 || (string)reversible["closeToken"] != "token" ||
+            !(bool)reversible["requireUndo"] || ticket.Arguments(false).ContainsKey("requireUndo"))
+            throw new Exception("Disconnect lost its target or undo requirement");
+        var unreadable = new Connection(mux);
+        unreadable.Begin(12);
+        if (!unreadable.Snapshot(Parse("""
+            {"host":"a","source":"saved","tmux":true,"destination":"remote","attempt":4,"stage":"ready",
+             "remoteList":{"state":"unreadable","canCreate":true,"landing":0}}
+            """)) || unreadable.HasList(4) || !unreadable.CanRefresh(4) || unreadable.CanRefresh(5) ||
+            unreadable.Catalog.CanCreate)
+            throw new Exception("A failed list must remain refreshable without authorizing any entry");
+        var pending = new Connection(mux);
+        pending.Begin(9);
+        var choice = Parse("""
+            {"host":"a","source":"saved","tmux":true,"destination":"pending","attempt":4,"stage":"selecting",
+             "remoteList":{"state":"known","generation":6,"shell":true,"items":[{"token":"t","name":"dev","landing":3}]}}
+            """);
+        if (!pending.Snapshot(choice) || pending.AcceptsInput || !pending.Choosing ||
+            !pending.Reopens(mux) || pending.Reopens(mux with { Revision = "r2" }) ||
+            !pending.Reopens(mux with { Revision = "r2", Group = "New" }, confirmed: true) ||
+            pending.Reopens(mux with { User = "other" }, confirmed: true) ||
+            pending.Reopens(mux with { Tmux = false }, confirmed: true) ||
+            pending.Catalog.Items.Single().Token != "t" || pending.Catalog.Generation != 6)
+            throw new Exception("Unanswered connection accepted input or lost its selection");
+        var names = new Dictionary<string, string> { ["b"] = "Other" };
+        if (pending.Target.GroupLabel(names) != mux.Label) throw new Exception("Wrong group fallback");
+        names[mux.Id] = "Renamed";
+        if (pending.Target.GroupLabel(names) != "Renamed" || pending.Target != mux ||
+            pending.Reopens(mux with { Name = "Renamed", Revision = "r2" }))
+            throw new Exception("A label edit missed the picker or changed its login");
+        pending.Complete(Parse("""{"status":"ok"}"""));
+        var rejected = Parse("""{"status":"error","code":"stale","notApplied":true}""");
+        var originalItem = pending.Catalog.Items.Single() with { CanManage = true };
+        if (RejectedName.Read(Parse("""{"status":"error","code":"stale"}"""), 4, null, "release") != null ||
+            RejectedName.Read(Parse("""{"status":"error","code":"unknown","notApplied":true}"""), 4, null, "release") != null ||
+            RejectedName.Read(rejected, 4, originalItem, "release") is not { Text: "release" } draft ||
+            draft.Matches(pending))
+            throw new Exception("An uncertain or unauthorized name was offered again");
+        if (!pending.Snapshot(Parse("""
+            {"host":"a","source":"saved","tmux":true,"destination":"pending","attempt":4,"stage":"selecting",
+             "remoteList":{"state":"known","generation":7,"canCreate":true,"landing":4,
+              "items":[{"token":"t","name":"dev","landing":3,"canManage":true}]}}
+            """)) || !draft.Matches(pending) || (draft with { Attempt = 5 }).Matches(pending) ||
+            (draft with { Item = originalItem with { Token = "other" } }).Matches(pending) ||
+            RejectedName.Read(rejected, 4, null, "work")?.Matches(pending) != true)
+            throw new Exception("A rejected name was associated with a different session");
+        pending.BeginSelection(10);
+        pending.FinishSelection(Parse("""{"status":"error","code":"stale"}"""));
+        if (!pending.Choosing || pending.Command != 0 || pending.AcceptsInput)
+            throw new Exception("Stale selection replaced the pending connection");
+        pending.BeginSelection(11);
+        if (!pending.Snapshot(Parse("""{"host":"a","source":"saved","tmux":true,"attempt":5,"stage":"login"}""")) ||
+            pending.Snapshot(choice) || pending.AcceptsInput || pending.Catalog.Items.Length != 0 ||
+            !pending.Prompt(Parse("""{"attempt":5,"ask":12,"kind":"password","address":"example.invalid","user":"u","port":22}""")))
+            throw new Exception("A new login used the old catalog or rejected its prompt");
+        pending.FinishSelection(Parse("""{"status":"error","code":"auth"}"""));
+        if (pending.Stage != "disconnected" || pending.Question != null || pending.AcceptsInput)
+            throw new Exception("Authentication failure restored an expired choice");
+        var regular = new Connection(mux);
+        regular.Begin(20);
+        if (!regular.Snapshot(choice)) throw new Exception("Missing choice");
+        regular.Complete(Parse("""{"status":"ok"}"""));
+        regular.BeginSelection(21);
+        if (!regular.Snapshot(Parse("""{"host":"a","source":"saved","tmux":true,"attempt":4,"stage":"ready","destination":"shell"}""")))
+            throw new Exception("Shell did not keep its connection");
+        regular.FinishSelection(Parse("""{"status":"ok"}"""));
+        if (!regular.AcceptsInput || regular.Pending || regular.Reopens(mux))
+            throw new Exception("Regular shell was treated as unanswered");
+        regular.BeginSelection(36, new ManagementLogin(36, regular.Attempt, false, "new"));
+        regular.Cancel();
+        if (!regular.Cancelling || regular.AcceptsInput || regular.Stage != "ready")
+            throw new Exception("Cancellation changed the live connection");
+        regular.FinishSelection(Parse("""{"status":"cancelled"}"""));
+        if (regular.Cancelling || !regular.AcceptsInput || regular.Attempt != 4)
+            throw new Exception("Cancellation left the terminal locked");
+        var beforeSwitch = regular.PasteTarget();
+        if (!regular.Snapshot(Parse("""{"host":"a","source":"saved","tmux":true,"attempt":4,"stage":"ready","destination":"remote","paneSample":3}""")) ||
+            (ulong)beforeSwitch["paneSample"] != 0 || (ulong)regular.PasteTarget()["paneSample"] != 3 ||
+            (ulong)regular.PasteTarget()["attempt"] != 4 || !regular.AcceptsInput)
+            throw new Exception("Paste target did not follow the observed pane");
+        if (!regular.ReuseOnly) throw new Exception("A live shell could be replaced");
+        regular.BeginSelection(22);
+        if (!regular.Snapshot(Parse("""{"host":"a","source":"saved","tmux":true,"attempt":7,"stage":"login","destination":"remote"}""")) ||
+            !regular.Prompt(Parse("""{"attempt":7,"ask":11,"kind":"password","address":"example.invalid","user":"u","port":22}""")))
+            throw new Exception("A login racing a disconnect could not present its question");
+        regular.Cancel();
+        regular.FinishSelection(Parse("""{"status":"cancelled"}"""));
+        if (regular.Snapshot(choice) ||
+            regular.Snapshot(Parse("""{"host":"a","source":"saved","tmux":true,"attempt":4,"rollbackFrom":6,"stage":"disconnected"}""")) ||
+            !regular.Snapshot(Parse("""{"host":"a","source":"saved","tmux":true,"attempt":4,"rollbackFrom":7,"stage":"disconnected","destination":"shell"}""")) ||
+            regular.Attempt != 4 || regular.Pending || regular.AcceptsInput || regular.ReuseOnly)
+            throw new Exception("Cancellation did not restore only its own disconnected predecessor");
+        var retry = new Connection(mux);
+        retry.Begin(32);
+        if (!retry.Snapshot(choice)) throw new Exception("Missing pending connection");
+        retry.Complete(Parse("""{"status":"ok"}"""));
+        var initial = retry.Catalog;
+        if (!retry.Snapshot(Parse("""
+            {"host":"a","source":"saved","tmux":true,"destination":"pending","attempt":4,"stage":"selecting",
+             "remoteList":{"state":"known","generation":7,"shell":true,"items":[{"token":"t","name":"dev","landing":3}]}}
+            """)) || retry.Catalog.Generation != 7 || !ReferenceEquals(retry.Catalog.Items, initial.Items) ||
+            !retry.HasList(4) || retry.HasList(5))
+            throw new Exception("An unchanged refresh discarded its rows or reused another attempt");
+        retry.BeginSelection(33);
+        if (!retry.Snapshot(Parse("""{"host":"a","source":"saved","tmux":true,"attempt":8,"stage":"login","destination":"remote"}""")))
+            throw new Exception("The candidate did not begin");
+        retry.Cancel();
+        if (!retry.Snapshot(Parse("""{"host":"a","source":"saved","tmux":true,"attempt":4,"rollbackFrom":8,"stage":"disconnected","destination":"pending"}""")))
+            throw new Exception("Rollback before command completion was lost");
+        retry.FinishSelection(Parse("""{"status":"cancelled"}"""));
+        if (!retry.Reopens(mux) || retry.Attempt != 4 || retry.AcceptsInput || retry.HasList(4))
+            throw new Exception("Reopening after cancellation lost the original pending row");
+        var ended = RemoteCatalog.Read(Parse("""
+            {"state":"known","generation":2,"ended":true,"items":[{"name":"dev","token":"replacement","landing":3,"selected":true}]}
+            """));
+        if (ended.Items.Single().Selected)
+            throw new Exception("A replacement session inherited the Enter shortcut");
+        var details = RemoteCatalog.Read(Parse("""
+            {"state":"known","generation":3,"items":[
+                {"token":"a","name":"a","landing":1,"elsewhere":1,"here":true,"front":true,"ownClientsExcluded":false},
+                {"token":"b","name":"b","landing":2,"elsewhere":2,"here":true},
+                {"token":"c","name":"c","landing":2,"elsewhere":1,"here":true,"ownClientsExcluded":true},
+                {"token":"d","name":"d","landing":3,"windows":2,"elsewhere":2,"here":true,"front":true,"ownClientsExcluded":true},
+                {"token":"e","name":"e","landing":4,"windows":2,"elsewhere":0,"ownClientsExcluded":true},
+                {"token":"f","name":"f","landing":0,"elsewhere":null},
+                {"token":"g","name":"g","landing":0,"windows":2,"elsewhere":2,"ownClientsExcluded":false}
+            ]}
+            """)).Items.Select(Strings.RemoteDetails);
+        string[] expected = Strings.Language == "zh"
+            ? ["已有 1 个连接", "已有 2 个连接", "另有 1 个连接", "2 个窗口 · 另有 2 个连接",
+                "2 个窗口", "", "2 个窗口 · 已有 2 个连接"]
+            : ["1 client", "2 clients", "1 other client", "2 windows · 2 other clients",
+                "2 windows", "", "2 windows · 2 clients"];
+        if (!details.SequenceEqual(expected)) throw new Exception("Remote client count mismatch");
+        if (RemoteCatalog.Read(Parse("""{"state":"known","generation":1}""")).State != "unreadable" ||
+            RemoteCatalog.Read(Parse("""{"state":"known","generation":1,"items":[]}""")).State != "known" ||
+            !RemoteCatalog.Read(Parse("""{"state":"notInstalled","shell":true}""")).Shell)
+            throw new Exception("Unavailable list was treated like an empty list");
+        foreach (string port in new[] { "", "0", "-1", "+1", "65536", "2.2" })
+            if (RemoteHost.Draft(null, "", "", "u", "::1", port, out _) != "port")
+                throw new Exception("Invalid port accepted");
+
+        var file = RemoteHost.Read(Parse("""
+            {"source":"config","id":"a","revision":"r1","name":"entry","user":"u","address":"example.invalid","port":22,
+             "file":"config","line":2,"mode":"native","route":"frozen","aliases":["other"],"unused":["ForwardAgent"]}
+            """)) ?? throw new Exception("Missing configured host");
+        if (!file.CanConnect || !file.Config || file.Aliases != "other" || file.Unused != "ForwardAgent" ||
+            file.SameEndpoint(saved) || file.SameEndpoint(file with { Route = "changed" }) ||
+            (file with { Mode = "local" }).CanConnect || (file with { Mode = "blocked" }).CanConnect ||
+            (string)file.Reference()["source"] != "config" || file.Reference().Count != 3 ||
+            RemoteHost.Draft(file, "", "", "u", "example.invalid", "22", out _) != "unsupported")
+            throw new Exception("Configuration changed identity or permitted a write");
+        var remote = new Connection(file);
+        remote.Begin(1);
+        if (remote.Snapshot(Parse("""{"source":"saved","host":"a","attempt":2,"stage":"ready"}""")) ||
+            remote.Snapshot(Parse("""{"source":"config","host":"a","attempt":2,"stage":"ready","route":"changed"}""")) ||
+            !remote.Snapshot(Parse("""{"source":"config","host":"a","attempt":2,"stage":"ready","route":"frozen"}""")))
+            throw new Exception("Configuration session identity mismatch");
+        var login = new Connection(saved);
+        var password = Parse("""
+            {"attempt":5,"ask":9,"kind":"password","address":"example.invalid","port":22,"user":"u"}
+            """);
+        login.Begin(13);
+        var trust = Parse("""
+            {"attempt":5,"ask":8,"kind":"trust","address":"example.invalid","port":22,"user":"u","algorithm":"key","fingerprint":"sample"}
+            """);
+        if (login.Prompt(password) ||
+            !login.Snapshot(Parse("""{"source":"saved","host":"a","attempt":5,"stage":"connecting"}""")) ||
+            login.AcceptsInput || !login.Prompt(trust) || !login.Question.Trust || !login.Dismiss(5, 8) ||
+            login.Prompt(trust) || !login.Prompt(password) || login.Dismiss(4, 9) || login.Dismiss(5, 8))
+            throw new Exception("Question mismatch");
+        var bytes = new System.Buffers.ArrayBufferWriter<byte>();
+        const string sample = " \u03BB\"\\ ";
+        login.Question.WritePassword(bytes, 7, sample);
+        using (var doc = JsonDocument.Parse(bytes.WrittenMemory))
+        {
+            var command = doc.RootElement;
+            if (command.Str("op") != "answer" || command.Number("view") != 7 ||
+                command.Number("attempt") != 5 || command.Number("ask") != 9 || command.Str("value") != sample)
+                throw new Exception("Answer mismatch");
+        }
+        bytes.GetSpan(1)[0] = 1;
+        LoginQuestion.Wipe(bytes);
+        if (bytes.WrittenCount != 0 || bytes.GetSpan().ContainsAnyExcept((byte)0))
+            throw new Exception("Password buffer was not fully erased");
+        login.Cancel();
+        if (login.Question != null || login.Prompt(password)) throw new Exception("Cancelled prompt returned");
+        login.Complete(Parse("""{"status":"cancelled"}"""));
+        login.Begin(14);
+        if (login.Prompt(password) || login.AcceptsInput ||
+            !login.Snapshot(Parse("""{"source":"saved","host":"a","attempt":6,"stage":"asking"}""")) ||
+            login.AcceptsInput ||
+            !login.Snapshot(Parse("""{"source":"saved","host":"a","attempt":6,"stage":"asking","question":17}""")) ||
+            !login.AcceptsInput || login.Prompt(password)) throw new Exception("Server question mismatch");
+        var firstPaste = login.PasteTarget();
+        if (!login.Snapshot(Parse("""{"source":"saved","host":"a","attempt":6,"stage":"asking","question":18}""")) ||
+            (ulong)firstPaste["question"] != 17 || (ulong)login.PasteTarget()["question"] != 18 ||
+            (ulong)firstPaste["attempt"] != 6 || !login.Snapshot(Parse("""{"source":"saved","host":"a","attempt":6,"stage":"opening"}""")) ||
+            login.AcceptsInput)
+            throw new Exception("Input carried across connection attempts");
+    }
+
+    private static void CheckSettingsKeys()
+    {
+        var keys = new WindowShortcuts();
+        foreach (var (vk, mods) in new (uint, uint)[] { (37, 16), (117, 0), (166, 0), (87, 8), (87, 12) })
+            if (!WindowShortcuts.SettingsBack(vk, mods)) throw new Exception("Missing settings back key");
+        if (WindowShortcuts.SettingsBack(37, 0) || WindowShortcuts.SettingsBack(87, 24) ||
+            WindowShortcuts.SettingsBack(115, 16) || WindowShortcuts.SettingsBack(9, 8))
+            throw new Exception("Settings intercepted navigation or window close");
+
+        // After returning to a session, the modifier can be released before the key.
+        foreach (uint vk in new uint[] { 27, 37, 87 })
+        {
+            keys.Claim(vk);
+            if (!keys.ConsumeRemainder(vk, true, true) || !keys.ConsumeRemainder(vk, false, true) ||
+                keys.ConsumeRemainder(vk, true, false))
+                throw new Exception("Back key crossed the page boundary");
+        }
+        keys.Claim(9);
+        if (keys.ConsumeRemainder(9, true, true)) throw new Exception("Held session switch stopped repeating");
+    }
+
+    public static void Main(string[] args)
+    {
+        foreach (var (last, settings, editing, close) in new[] {
+            (true, false, true, false), (true, false, false, true),
+            (true, true, false, false), (false, false, false, false)
+        })
+            if (WindowLayout.CloseOnExit(last, settings, editing) != close)
+                throw new Exception("Unexpected window close on session exit");
+        CheckSettingsKeys();
+        Expect(WindowLayout.CaptionPixels(0, 1.25), 40);
+        Expect(WindowLayout.CaptionPixels(49, 1.5), 49);
+        Expect(WindowLayout.SidebarLimit(917, 1, 668), 248);
+        Expect(WindowLayout.SidebarLimit(916, 1, 668), 247);
+        var add = WindowLayout.Hit(52, 2, 28, 28, 1.125);
+        var drop = WindowLayout.Hit(80, 2, 28, 28, 1.125);
+        Expect(add.X + add.Width, drop.X);
+        Expect(add.Y + add.Height, 34);
+        CheckDetail();
+        CheckRemote();
+        if (args is ["--protocol"])
+        {
+            Console.WriteLine("Session details, saved hosts and SSH input checks passed");
+            return;
+        }
+        Expect(Native.moke_measure(96, 120, 30, 21, out var normal));
+        Expect(Native.moke_measure(192, 120, 30, 21, out var large));
+        Expect((int)large.Width, (int)normal.Width * 2);
+        Expect((int)large.Height, (int)normal.Height * 2);
+        Expect(Native.moke_measure(0, 120, 30, 21, out _), -2);
+        Expect(sizeof(Native.Size), 28);
+        Expect(sizeof(Native.Pointer), 28);
+        Expect(Native.moke_measure(96, 120, 30, 0, out var automatic));
+        Expect((int)automatic.Width, (int)normal.Width);
+        Expect((int)automatic.Height, (int)normal.Height);
+        Expect(Native.moke_measure(96, 120, 30, 11, out _), -2);
+        Expect(Native.moke_measure(96, 120, 30, 73, out _), -2);
+        Expect(Native.moke_measure(96, 120, 30, 72, out var biggest));
+        if (biggest.Width <= normal.Width || biggest.Height <= normal.Height)
+            throw new Exception("Font size ignored");
+        Console.WriteLine("ABI layout, font metrics and session details passed");
+        Run(false);
+        Run(false, true);
+        Run(true);
+    }
+}

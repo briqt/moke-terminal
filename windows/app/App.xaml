@@ -1,0 +1,203 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Application
+    x:Class="MokeTerminal.App"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Application.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
+            </ResourceDictionary.MergedDictionaries>
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="HighContrast">
+                    <SolidColorBrush x:Key="Connected" Color="{ThemeResource SystemColorWindowTextColor}"/>
+                    <SolidColorBrush x:Key="Card" Color="{ThemeResource SystemColorWindowColor}"/>
+                    <SolidColorBrush x:Key="MenuSurface" Color="{ThemeResource SystemColorWindowColor}"/>
+                    <SolidColorBrush x:Key="Seal" Color="{ThemeResource SystemColorWindowTextColor}"/>
+                    <SolidColorBrush x:Key="ErrorInk" Color="{ThemeResource SystemColorWindowTextColor}"/>
+                    <SolidColorBrush x:Key="Paper" Color="{ThemeResource SystemColorWindowColor}"/>
+                    <SolidColorBrush x:Key="Selected" Color="{ThemeResource SystemColorWindowColor}"/>
+                    <SolidColorBrush x:Key="Edge" Color="{ThemeResource SystemColorWindowTextColor}"/>
+                    <SolidColorBrush x:Key="Ink" Color="{ThemeResource SystemColorWindowTextColor}"/>
+                    <SolidColorBrush x:Key="Muted" Color="{ThemeResource SystemColorWindowTextColor}"/>
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Light">
+                    <SolidColorBrush x:Key="Connected" Color="#207542"/>
+                    <SolidColorBrush x:Key="Card" Color="#B3FFFFFF"/>
+                    <SolidColorBrush x:Key="MenuSurface" Color="#FEFEFE"/>
+                    <SolidColorBrush x:Key="Seal" Color="#BC3D17"/>
+                    <SolidColorBrush x:Key="ErrorInk" Color="#A6244A"/>
+                    <SolidColorBrush x:Key="Paper" Color="#FCFCFC"/>
+                    <SolidColorBrush x:Key="Selected" Color="#10000000"/>
+                    <SolidColorBrush x:Key="Edge" Color="#24000000"/>
+                    <SolidColorBrush x:Key="Ink" Color="#1A1A1A"/>
+                    <SolidColorBrush x:Key="Muted" Color="#535353"/>
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Default">
+                    <SolidColorBrush x:Key="Connected" Color="#6EC28C"/>
+                    <SolidColorBrush x:Key="Card" Color="#0DEAEAEA"/>
+                    <SolidColorBrush x:Key="MenuSurface" Color="#232323"/>
+                    <SolidColorBrush x:Key="Seal" Color="#D9532C"/>
+                    <SolidColorBrush x:Key="ErrorInk" Color="#EB7697"/>
+                    <SolidColorBrush x:Key="Paper" Color="#000000"/>
+                    <SolidColorBrush x:Key="Selected" Color="#19FFFFFF"/>
+                    <SolidColorBrush x:Key="Edge" Color="#24FFFFFF"/>
+                    <SolidColorBrush x:Key="Ink" Color="#EAEAEA"/>
+                    <SolidColorBrush x:Key="Muted" Color="#ACADB0"/>
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+            <Style TargetType="Grid" x:Key="BarStyle">
+                <Setter Property="MinHeight" Value="48"/>
+                <Setter Property="Background" Value="{ThemeResource MenuSurface}"/>
+                <Setter Property="BorderBrush" Value="{ThemeResource Edge}"/>
+                <Setter Property="BorderThickness" Value="0,1,0,0"/>
+                <Setter Property="Padding" Value="14,6,6,6"/>
+            </Style>
+            <Style TargetType="Grid" x:Key="UndoStyle">
+                <Setter Property="MinHeight" Value="32"/>
+                <Setter Property="Background" Value="{ThemeResource Selected}"/>
+                <Setter Property="Padding" Value="12,0,4,0"/>
+                <Setter Property="CornerRadius" Value="4"/>
+                <Setter Property="Margin" Value="4,0,4,4"/>
+            </Style>
+            <Style TargetType="Button" x:Key="Quiet">
+                <Setter Property="Background" Value="Transparent"/>
+                <Setter Property="BorderThickness" Value="0"/>
+                <Setter Property="Padding" Value="0"/>
+                <Setter Property="HorizontalAlignment" Value="Stretch"/>
+                <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                <Setter Property="VerticalAlignment" Value="Stretch"/>
+                <Setter Property="VerticalContentAlignment" Value="Center"/>
+                <Setter Property="MinWidth" Value="0"/>
+                <Setter Property="MinHeight" Value="0"/>
+                <Setter Property="CornerRadius" Value="4"/>
+            </Style>
+            <Style TargetType="Button" BasedOn="{StaticResource Quiet}" x:Key="Tool">
+                <Setter Property="HorizontalContentAlignment" Value="Center"/>
+                <Setter Property="VerticalAlignment" Value="Center"/>
+                <Setter Property="Height" Value="28"/>
+                <Setter Property="Width" Value="28"/>
+            </Style>
+            <Style TargetType="TextBlock" x:Key="Subtle">
+                <Setter Property="FontSize" Value="12"/>
+                <Setter Property="VerticalAlignment" Value="Center"/>
+                <Setter Property="Foreground" Value="{ThemeResource Muted}"/>
+            </Style>
+            <Style TargetType="Border" x:Key="GroupStyle">
+                <Setter Property="CornerRadius" Value="6"/>
+                <Setter Property="Background" Value="{ThemeResource Card}"/>
+                <Setter Property="BorderBrush" Value="{ThemeResource Edge}"/>
+                <Setter Property="BorderThickness" Value="1"/>
+            </Style>
+            <Style TargetType="Grid" x:Key="PreferenceRowStyle">
+                <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}"/>
+                <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}"/>
+                <Setter Property="BorderThickness" Value="1"/>
+                <Setter Property="CornerRadius" Value="{ThemeResource OverlayCornerRadius}"/>
+                <Setter Property="Padding" Value="16,6"/>
+                <Setter Property="MinHeight" Value="56"/>
+            </Style>
+            <Style TargetType="TextBlock" x:Key="PreferenceNote" BasedOn="{StaticResource CaptionTextBlockStyle}">
+                <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}"/>
+            </Style>
+            <Style TargetType="Grid" x:Key="SettingStyle">
+                <Setter Property="BorderBrush" Value="{ThemeResource Edge}"/>
+                <Setter Property="Padding" Value="16,6,12,6"/>
+                <Setter Property="MinHeight" Value="56"/>
+            </Style>
+            <Style TargetType="Border" x:Key="SelectionIndicator">
+                <Setter Property="HorizontalAlignment" Value="Left"/>
+                <Setter Property="VerticalAlignment" Value="Center"/>
+                <Setter Property="Width" Value="3"/>
+                <Setter Property="Height" Value="16"/>
+                <Setter Property="CornerRadius" Value="1.5"/>
+                <Setter Property="Background" Value="{ThemeResource Ink}"/>
+            </Style>
+            <Style TargetType="Border" x:Key="ActivePage">
+                <Setter Property="Background" Value="{ThemeResource Selected}"/>
+                <Setter Property="CornerRadius" Value="4"/>
+            </Style>
+            <Style TargetType="Button" x:Key="SelectedPreferencePage" BasedOn="{StaticResource SubtleButtonStyle}">
+                <Setter Property="Background" Value="{ThemeResource Selected}"/>
+            </Style>
+            <Style TargetType="Border" x:Key="ConnectedMark">
+                <Setter Property="Background" Value="{ThemeResource Connected}"/>
+                <Setter Property="Width" Value="8"/>
+                <Setter Property="Height" Value="8"/>
+                <Setter Property="CornerRadius" Value="4"/>
+                <Setter Property="VerticalAlignment" Value="Center"/>
+            </Style>
+            <Style TargetType="Border" x:Key="AttentionMark" BasedOn="{StaticResource ConnectedMark}">
+                <Setter Property="Background" Value="{ThemeResource Seal}"/>
+                <Setter Property="CornerRadius" Value="2"/>
+            </Style>
+            <Style TargetType="Border" x:Key="DefaultBadge">
+                <Setter Property="BorderBrush" Value="{ThemeResource Edge}"/>
+                <Setter Property="BorderThickness" Value="1"/>
+                <Setter Property="CornerRadius" Value="3"/>
+                <Setter Property="Padding" Value="4,0"/>
+                <Setter Property="VerticalAlignment" Value="Center"/>
+            </Style>
+            <Style TargetType="ContentControl" x:Key="ThemeIcon">
+                <Setter Property="IsTabStop" Value="False"/>
+                <Setter Property="IsHitTestVisible" Value="False"/>
+                <Setter Property="VerticalAlignment" Value="Center"/>
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="ContentControl">
+                            <Viewbox>
+                                <Canvas Width="20" Height="20">
+                                    <Ellipse Width="15" Height="15" Canvas.Left="2.5" Canvas.Top="2.5"
+                                             Stroke="{ThemeResource Ink}" StrokeThickness="1"/>
+                                    <Path Fill="{ThemeResource Ink}" Data="M10,2.5 A7.5,7.5 0 0 0 10,17.5 Z"/>
+                                </Canvas>
+                            </Viewbox>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+            <Style TargetType="ContentControl" x:Key="HostIcon">
+                <Setter Property="IsTabStop" Value="False"/>
+                <Setter Property="IsHitTestVisible" Value="False"/>
+                <Setter Property="VerticalAlignment" Value="Center"/>
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="ContentControl">
+                            <Viewbox>
+                                <Canvas Width="20" Height="20">
+                                    <Path Stroke="{ThemeResource Muted}" StrokeThickness="1.2" StrokeLineJoin="Round"
+                                          Data="M3,3 H17 V8.5 H3 Z M3,11.5 H17 V17 H3 Z M5.5,5.75 H7 M5.5,14.25 H7"/>
+                                </Canvas>
+                            </Viewbox>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+            <Style TargetType="ContentControl" x:Key="ConsoleGlyph">
+                <Setter Property="IsTabStop" Value="False"/>
+                <Setter Property="IsHitTestVisible" Value="False"/>
+                <Setter Property="VerticalAlignment" Value="Center"/>
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="ContentControl">
+                            <Viewbox>
+                                <Canvas Width="20" Height="20" VerticalAlignment="Center">
+                                    <Path Stroke="{TemplateBinding Foreground}" StrokeThickness="1.1" StrokeLineJoin="Round"
+                                          Data="M5,3.5 H15 Q17,3.5 17,5.5 V14.5 Q17,16.5 15,16.5 H5 Q3,16.5 3,14.5 V5.5 Q3,3.5 5,3.5 M3,6.5 H17 M5.5,9 L8,11.5 L5.5,14 M10,14 H14" />
+                                </Canvas>
+                            </Viewbox>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+            <Style TargetType="ContentControl" x:Key="ConsoleIcon" BasedOn="{StaticResource ConsoleGlyph}">
+                <Setter Property="Foreground" Value="{ThemeResource Muted}"/>
+            </Style>
+            <Style TargetType="FlyoutPresenter" x:Key="PickerStyle">
+                <Setter Property="Background" Value="{ThemeResource MenuSurface}"/>
+                <Setter Property="Padding" Value="4"/>
+                <Setter Property="CornerRadius" Value="8"/>
+            </Style>
+        </ResourceDictionary>
+    </Application.Resources>
+</Application>
