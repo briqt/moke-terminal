@@ -120,12 +120,12 @@ public sealed partial class MainWindow
             var old = notices[at];
             notices[at] = notice;
             if (shown == old && shownText != null && old.Close == null == (close == null) && passes == old.Passing &&
-                old.Actions.Length == 0 && actions.Length == 0)
+                old.Actions.Select(a => a.Label).SequenceEqual(actions.Select(a => a.Label)))
             {
                 shown = notice;
                 shownText.Text = text;
-                // A wait which counts is read once, another failure is not the same.
-                if (text != old.Text && kind != NoticeKind.Status) Announce(shownText);
+                // What counts is read once, another failure is not the same.
+                if (text != old.Text && kind != NoticeKind.Status && actions.Length == 0) Announce(shownText);
                 Expire();
                 return;
             }
@@ -139,9 +139,9 @@ public sealed partial class MainWindow
         UpdateStrip();
     }
 
-    private void Withdraw(string key)
+    private void Withdraw(string key, SessionRow? row = null)
     {
-        if (notices.RemoveAll(n => n.Key == key) > 0) UpdateStrip();
+        if (notices.RemoveAll(n => n.Key == key && (row == null || n.Row == row)) > 0) UpdateStrip();
     }
 
     // A session shows its notices only while it is the one in front, and the
@@ -214,13 +214,16 @@ public sealed partial class MainWindow
             Text = notice.Text, Style = StyleFor("StripText")
         }, notice.Kind == NoticeKind.Status ? AutomationLiveSetting.Polite : AutomationLiveSetting.Assertive);
         Cell(shownText, new GridLength(1, GridUnitType.Star));
-        foreach (var (label, run) in notice.Actions)
+        // A later state of the same thing can take over the buttons.
+        for (int i = 0; i < notice.Actions.Length; ++i)
         {
+            int at = i;
+            string label = notice.Actions[i].Label;
             var action = new Button { Content = label, Tag = label, Style = StyleFor("StripButton"), AllowFocusOnInteraction = false };
-            action.Click += (_, _) => run();
+            action.Click += (_, _) => shown?.Actions.ElementAtOrDefault(at).Run?.Invoke();
             Cell(action, GridLength.Auto);
         }
-        if (notice.Close is { } close)
+        if (notice.Close != null)
         {
             var dismiss = new Button
             {
@@ -228,7 +231,7 @@ public sealed partial class MainWindow
                 Style = StyleFor("StripButton"), AllowFocusOnInteraction = false
             };
             Describe(dismiss, Strings.Close);
-            dismiss.Click += (_, _) => close();
+            dismiss.Click += (_, _) => shown?.Close?.Invoke();
             Cell(dismiss, GridLength.Auto);
         }
         Strip.Padding = new Thickness(14, 0, notice.Actions.Length > 0 || notice.Close != null ? 6 : 14, 0);

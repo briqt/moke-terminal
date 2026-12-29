@@ -12,7 +12,7 @@ pub(super) async fn copy_public_key(
     // The host editor has no terminal surface bound to its window.
     let window = args["window"].as_u64().ok_or("invalid")? as usize;
     let text = catalog.public_key(args).await?;
-    exchange(window, Some(text), cancel, 0, None).await?;
+    exchange(window, Some(text), cancel, 0, TEXT).await?;
     Ok(json!({}))
 }
 
@@ -46,10 +46,10 @@ fn copying_a_saved_public_key_uses_the_injected_clipboard() {
                 copy_public_key(&desktop.catalog, &args, Default::default()).await,
                 Err("keyChanged")
             );
-            let copied = exchange(1, None, Default::default(), 0, None)
+            let copied = exchange(1, None, Default::default(), 0, TEXT)
                 .await
                 .unwrap();
-            assert_eq!(copied.text.as_str(), "public");
+            assert_eq!(copied.text(), "public");
             desktop.catalog.finish().await;
         })
         .await

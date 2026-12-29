@@ -458,9 +458,9 @@ fn activation_round_trip_retires_background_clipboard_even_with_sidebar_focus() 
                 assert!(permit.load(Ordering::Acquire));
                 view.sync_window(foreground).await.unwrap();
                 assert!(view.on_show && owner.upgrade().is_none());
-                super::tests::TEXT.with(|t| t.replace("unchanged".into()));
+                super::tests::COPIED.with(|t| t.replace("unchanged".into()));
                 view.program_copy(osc52::sample(&events)).await;
-                super::tests::TEXT.with(|t| assert_eq!(t.borrow().as_str(), "unchanged"));
+                super::tests::COPIED.with(|t| assert_eq!(t.borrow().as_str(), "unchanged"));
             }
             view.close(&kernel).await;
         })

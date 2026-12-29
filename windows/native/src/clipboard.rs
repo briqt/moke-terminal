@@ -7,8 +7,7 @@ use crate::{
     session::Result,
 };
 use moke_desktop::{
-    local_shell::PasteShell,
-    paste::{Clipboard, Format, Sample, Writer, preferred},
+    paste::{Clipboard, Format, Sample, Target, Writer, preferred},
     remote::InputText,
 };
 use windows::Win32::{
@@ -42,7 +41,7 @@ pub async fn exchange(
     text: Option<String>,
     cancel: Arc<AtomicBool>,
     sequence: u32,
-    local: Option<PasteShell>,
+    target: Target,
 ) -> Result<Prepared> {
     let text = text.map(InputText::new);
     if window == 0 {
@@ -58,12 +57,12 @@ pub async fn exchange(
                 if let Some(text) = text {
                     write_text(&text, &current).map(|()| Attachment::Text(InputText::default()))
                 } else {
-                    read(sequence, local.is_some())
+                    read(sequence, &target)
                 }
             });
             drop(claim);
             let result = data.and_then(|data| {
-                data.prepare(local.as_ref(), || {
+                data.prepare(&target, || {
                     !tx.is_closed() && !cancel.load(Ordering::Acquire)
                 })
             });
@@ -173,17 +172,19 @@ fn write_text(text: &str, current: &dyn Fn() -> bool) -> Result<()> {
     }
 }
 
-fn read(sequence: u32, local: bool) -> Result<Attachment> {
+fn read(sequence: u32, target: &Target) -> Result<Attachment> {
     unsafe {
         // The owner may have changed while the open was waiting.
         if sequence == 0 || sequence != crate::clipboard_sequence() {
             return Err("cancelled");
         }
-        match preferred(local, files::available) {
-            Some(Format::Text) => {}
-            Some(Format::Files) => return files::paths().map(Attachment::Files),
-            Some(Format::Image) => return files::image().map(Attachment::Image),
-            None => return Err("no_text"),
+        match (preferred(files::available), target) {
+            (Some(Format::Text), _) => {}
+            // Leave alone what cannot go anywhere.
+            (Some(_), Target::Text(code)) => return Err(code),
+            (Some(Format::Files), _) => return files::paths().map(Attachment::Files),
+            (Some(Format::Image), _) => return files::image().map(Attachment::Image),
+            (None, _) => return Err("no_text"),
         }
         let mem = HGLOBAL(GetClipboardData(UNICODE).map_err(|_| "clipboard")?.0);
         let count = GlobalSize(mem) / 2;
@@ -203,3 +204,6 @@ fn read(sequence: u32, local: bool) -> Result<Attachment> {
         result
     }
 }
+
+#[cfg(test)]
+mod tests;

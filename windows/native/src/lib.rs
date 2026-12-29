@@ -20,6 +20,7 @@ fn clipboard_sequence() -> u32 {
 mod control;
 mod diagnostics;
 mod graphics;
+mod image;
 mod ime;
 mod input;
 mod preferences;

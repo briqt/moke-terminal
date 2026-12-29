@@ -51,7 +51,7 @@ macOS and Linux are in development. iOS, iPadOS and HarmonyOS are planned.
 | SSH and tmux remote sessions | ✓ | ✓ |
 | mosh, Telnet | ✓ | ✓ |
 | Tailscale, proxies, port forwarding | ✓ | Automatic port forwarding for saved SSH and mosh hosts |
-| Remote files | ✓ | — |
+| Remote files | ✓ | Upload by pasting or dropping into a terminal |
 | Find in scrollback | ✓ | ✓ |
 | [Session alerts](docs/android.md#session-alerts) | ✓ | ✓ |
 | Encrypted backup, in-app updates | ✓ | — |

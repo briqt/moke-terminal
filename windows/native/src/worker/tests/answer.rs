@@ -58,16 +58,16 @@ fn rejected_answer_is_erased_before_free() {
             WIPED.store(false, Ordering::Release);
             WATCH.store(text.as_mut_ptr(), Ordering::Release);
             let prepared = crate::attachment::Attachment::Text(text)
-                .prepare(None, || true)
+                .prepare(&TEXT, || true)
                 .unwrap();
             assert_eq!(
                 WATCH.load(Ordering::Acquire).cast_const(),
-                prepared.text.as_ptr()
+                prepared.text().as_ptr()
             );
             let target = view.shell.as_ref().unwrap().paste_target();
             let cancelled = Arc::new(AtomicBool::new(true));
             let result = target
-                .prepare(prepared.text, cancelled, Default::default(), None)
+                .prepare(prepared.into_text(), cancelled, Default::default(), None)
                 .await;
             assert!(matches!(result, Err("cancelled")));
             assert!(WIPED.load(Ordering::Acquire));

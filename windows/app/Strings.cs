@@ -18,6 +18,26 @@ internal static partial class Strings
         count == 1 ? "Paste 1 line of text?" : $"Paste {count} lines of text?";
     internal static string PasteWarning => Zh ? "当前程序会逐行执行粘贴的内容。" :
         "The current program will run the pasted text line by line.";
+    internal static string Upload => Zh ? "上传" : "Upload";
+    internal static string UploadTo(string host) => Zh ? $"上传到 {host}" : $"Upload to {host}";
+    internal static string AskUpload(string host) => UploadTo(host) + (Zh ? "？" : "?");
+    internal static string FileCount(int count, long bytes) => (Zh ? $"{count} 个文件，共 " : count == 1 ? "1 file, " : $"{count} files, ") + FileSize(bytes);
+    internal static string MoreFiles(int count) => Zh ? $"… 另有 {count} 个文件" : count == 1 ? "… 1 more file" : $"… {count} more files";
+    // The width stays while the number grows.
+    internal static string Uploading(int count, string name, int percent) =>
+        (Zh ? count == 1 ? $"正在上传 {name}" : $"正在上传 {count} 个文件" : count == 1 ? $"Uploading {name}" : $"Uploading {count} files") +
+        " · " + Math.Min(percent, 100).ToString().PadLeft(3, '\u2007') + "%";
+    internal static string Uploaded(int count) => Zh ? "已上传，未插入路径。" :
+        count == 1 ? "Uploaded. The path wasn't inserted." : "Uploaded. The paths weren't inserted.";
+    internal static string InsertPath(int count) => Zh ? "插入路径" : count == 1 ? "Insert path" : "Insert paths";
+    internal static string FileSize(long bytes)
+    {
+        string[] units = ["B", "KB", "MB", "GB", "TB"];
+        double size = bytes;
+        int unit = 0;
+        for (; size >= 1000 && unit < units.Length - 1; ++unit) size /= 1024;
+        return size.ToString(unit == 0 || size >= 100 ? "0" : "0.0", CultureInfo.CurrentCulture) + " " + units[unit];
+    }
     internal static string PasteMore(int count) => Zh ? $"… 另有 {count} 行" :
         count == 1 ? "… 1 more line" : $"… {count} more lines";
     internal static string SelectAll => Zh ? "全选" : "Select all";

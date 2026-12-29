@@ -8,6 +8,7 @@ mod remote;
 mod transport;
 mod window;
 use crate::preferences::{self, Answer, Job, Reply};
+use moke_desktop::remote::upload::Uploads;
 use std::{task::Poll, time::Duration};
 use tokio::time::Instant;
 
@@ -155,6 +156,18 @@ impl Hub {
             writer.finish().await;
         }
         self.cancel_choices(kernel, true).await;
+        let uploads: Vec<_> = self
+            .views
+            .iter_mut()
+            .filter_map(|v| v.uploads.take())
+            .collect();
+        uploads.iter().for_each(Uploads::stop);
+        let _ = tokio::time::timeout(Duration::from_secs(1), async {
+            for uploads in &uploads {
+                uploads.finish().await;
+            }
+        })
+        .await;
         for v in &self.views {
             if let Some(s) = &v.shell {
                 s.session.stop();
@@ -330,7 +343,7 @@ impl Hub {
                 v.finish_open(Err("conflict"));
                 v.close(kernel).await;
             } else if v.expires.is_some_and(|end| now >= end) {
-                v.close(kernel).await;
+                v.discard(kernel).await;
                 v.removed = true;
             }
             v.sync_pane().await;
@@ -905,7 +918,7 @@ impl Hub {
                 if undo {
                     v.expires = Some(Instant::now() + Duration::from_secs(5))
                 } else {
-                    v.close(kernel).await;
+                    v.discard(kernel).await;
                     v.removed = true;
                 }
                 data = json!({"undo":undo})

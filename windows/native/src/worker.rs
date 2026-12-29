@@ -31,6 +31,9 @@ use serde_json::Value;
 use tests::exchange;
 use transfer::Action;
 
+/// For a clipboard access that is about text alone.
+const TEXT: moke_desktop::paste::Target = moke_desktop::paste::Target::Text("no_text");
+
 pub fn run(shared: Arc<Shared>, rx: mpsc::UnboundedReceiver<Message>) {
     let _ = std::thread::Builder::new()
         .name("image cleanup".into())
@@ -158,6 +161,8 @@ struct View {
     created_opening: bool,
     previous: Option<Box<Previous>>,
     transfer: Option<transfer::Transfer>,
+    /// Files on their way to the server of this view, over any reconnect.
+    uploads: Option<moke_desktop::remote::upload::Uploads>,
     revoked: Arc<AtomicBool>,
     early: Vec<Message>,
     shift_enter: Option<input::Stroke>,
@@ -242,6 +247,7 @@ impl View {
             created_opening: false,
             previous: None,
             transfer: None,
+            uploads: None,
             revoked: Default::default(),
             early: Vec::new(),
             shift_enter: None,
@@ -380,6 +386,14 @@ impl View {
                 self.shared.events.finish(id, result)
             }
         }
+    }
+    /// Closes for good. A batch on its way is stopped before, as removing its
+    /// files needs the connection.
+    async fn discard(&mut self, kernel: &Kernel) {
+        if let Some(uploads) = self.uploads.take() {
+            uploads.finish().await;
+        }
+        self.close(kernel).await;
     }
     async fn close(&mut self, kernel: &Kernel) {
         self.close_find().await;
@@ -636,6 +650,13 @@ impl View {
                             self.decide_paste(
                                 args["token"].as_u64().unwrap(),
                                 args["accept"] == true,
+                            )
+                            .await
+                        }
+                        Op::Upload => {
+                            self.decide_upload(
+                                args["token"].as_u64().unwrap(),
+                                args["action"].as_str().unwrap(),
                             )
                             .await
                         }

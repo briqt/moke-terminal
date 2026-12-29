@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use super::*;
+use moke_desktop::{paste::Target, remote::upload::Goal};
 use moke_kernel::rules::InputResult;
 use std::sync::atomic::AtomicU64;
 use std::{cell::RefCell, pin::Pin, rc::Rc, time::Duration};
@@ -129,7 +130,30 @@ impl View {
         let bracket = Arc::new(AtomicBool::new(false));
         let open = bracket.clone();
         let work = shell.paste_target();
-        let local = shell.local.clone();
+        let target = match (&shell.local, &self.login) {
+            (Some(local), _) => Target::Local(local.clone()),
+            // A question of the server takes text alone.
+            (None, Some(login)) if shell.question == 0 => {
+                if login.host.target.host.telnet {
+                    Target::Text("telnet")
+                } else {
+                    Target::Remote
+                }
+            }
+            _ => Target::Text("no_text"),
+        };
+        // Whatever is typed from now on means that the user went on.
+        let upload = match (&target, &self.uploads, &self.login) {
+            (Target::Remote, Some(uploads), Some(login)) if selection.is_none() => Some((
+                uploads.clone(),
+                Goal {
+                    session: shell.session.clone(),
+                    user: login.host.target.host.endpoint.username.clone(),
+                    place: shell.session.place().await,
+                },
+            )),
+            _ => None,
+        };
         let opening = self.opening.as_ref().map(|(_, flag)| flag.clone());
         let flag = cancel.clone();
         let revoked = self.revoked.clone();
@@ -145,11 +169,9 @@ impl View {
         let prompt = reply.clone();
         let task = Box::pin(async move {
             use crate::attachment::{Attachment, Prepared};
-            let Prepared { text: value, image } = match action {
-                Action::Text(text) => Prepared { text, image: None },
-                Action::Files(paths) => {
-                    Attachment::Files(paths).prepare(local.as_ref(), || true)?
-                }
+            let prepared = match action {
+                Action::Text(text) => Prepared::Text { text, image: None },
+                Action::Files(paths) => Attachment::Files(paths).prepare(&target, || true)?,
                 _ => {
                     let sequence = match action {
                         Action::Paste(n) => n,
@@ -157,7 +179,7 @@ impl View {
                     };
                     tokio::time::timeout(
                         Duration::from_secs(2),
-                        exchange(window, text, flag.clone(), sequence, local),
+                        exchange(window, text, flag.clone(), sequence, target),
                     )
                     .await
                     .map_err(|_| {
@@ -169,6 +191,16 @@ impl View {
             if selection.is_some() {
                 return Ok(());
             }
+            let (value, image) = match prepared {
+                Prepared::Text { text, image } => (text, image),
+                Prepared::Upload(attachment) => {
+                    if revoked.load(Ordering::Acquire) || flag.load(Ordering::Acquire) {
+                        return Err("cancelled");
+                    }
+                    let (uploads, goal) = upload.ok_or("stale")?;
+                    return attachment.upload(&uploads, goal);
+                }
+            };
             if value.is_empty() || revoked.load(Ordering::Acquire) || flag.load(Ordering::Acquire) {
                 return Err("cancelled");
             }
@@ -225,6 +257,32 @@ impl View {
         });
         Ok(())
     }
+    /// What the user decided about a batch: to send it, to insert its paths
+    /// or to forget it.
+    pub(super) async fn decide_upload(&mut self, token: u64, action: &str) -> Result<()> {
+        let uploads = self.uploads.as_ref().ok_or("stale")?;
+        if action == "close" {
+            uploads.close(token);
+            return Ok(());
+        }
+        let shell = self.shell.as_ref().ok_or("closed")?;
+        let login = self.login.as_ref().ok_or("stale")?;
+        if self.stage != "ready" || self.phase != "ready" {
+            return Err("closed");
+        }
+        if action == "insert" {
+            return uploads.insert(token, &shell.session).await;
+        }
+        uploads.confirm(
+            token,
+            Goal {
+                session: shell.session.clone(),
+                user: login.host.target.host.endpoint.username.clone(),
+                place: shell.session.place().await,
+            },
+        )
+    }
+
     pub(super) async fn finish_transfer(&mut self, mut result: Result<()>) {
         let Some(t) = self.transfer.take() else {
             return;

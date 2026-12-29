@@ -62,7 +62,7 @@ impl Hub {
                     .is_some_and(|epoch| login.host.epoch < *epoch)
             {
                 view.removed = true;
-                view.close(kernel).await;
+                view.discard(kernel).await;
                 self.shared.retired().push(view.id);
                 self.shared.events.notify(view.id, "exit", Value::Null);
             }

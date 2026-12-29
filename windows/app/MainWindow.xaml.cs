@@ -257,6 +257,7 @@ public sealed partial class MainWindow : Window
         if (kind == "find") { FindEvent(id, value); return; }
         if (kind == "openLink") { OpenLink(id, value.GetString()); return; }
         if (kind == "pasteConfirm") { PasteEvent(id, value); return; }
+        if (kind == "upload") { UploadEvent(row, value); return; }
         switch (kind)
         {
             case "controlRequired":
