@@ -99,13 +99,42 @@ impl Window {
             .max_sidebar_width(248.)
             .sidebar_width_unit(adw::LengthUnit::Px)
             .build();
-        let narrow = adw::Breakpoint::new(adw::BreakpointCondition::new_length(
-            adw::BreakpointConditionLengthType::MaxWidth,
-            (248 + 80 * grid.width + 2 * PAD) as f64,
-            adw::LengthUnit::Px,
+        // A window breakpoint temporarily unmaps its content. Keep the
+        // terminal and its input context live throughout interactive resizing.
+        let threshold = 248 + 80 * grid.width + 2 * PAD;
+        window.connect_realize(glib::clone!(
+            #[weak]
+            screen,
+            #[weak]
+            split,
+            move |window| {
+                let Some(clock) = window.frame_clock() else {
+                    return;
+                };
+                let wide_sidebar = Cell::new(true);
+                clock.connect_after_paint(glib::clone!(
+                    #[weak]
+                    screen,
+                    #[weak]
+                    split,
+                    move |_| {
+                        let narrow = split.width() < threshold;
+                        if split.width() > 0 && narrow != split.is_collapsed() {
+                            if narrow {
+                                wide_sidebar.set(split.shows_sidebar());
+                            }
+                            split.set_collapsed(narrow);
+                            if !narrow && !wide_sidebar.get() {
+                                split.set_show_sidebar(false);
+                            }
+                        } else if screen.is_mapped() {
+                            // Only send the final grid after the sidebar has moved.
+                            screen.resize();
+                        }
+                    }
+                ));
+            }
         ));
-        narrow.add_setter(&split, "collapsed", Some(&true.to_value()));
-        window.add_breakpoint(narrow);
         let owner = Rc::new(Self {
             host,
             window,
