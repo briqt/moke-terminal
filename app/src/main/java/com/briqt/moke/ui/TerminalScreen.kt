@@ -1179,19 +1179,7 @@ fun TerminalScreen(
     }
 
     if (showTitleDialog) {
-        val prefix by ts.customPrefix.collectAsState()
-        val customTitle by ts.customTitle.collectAsState()
-        val automaticPrefix by ts.automaticPrefix.collectAsState()
-        val automaticTitle by ts.automaticTitle.collectAsState()
-        SessionTitleDialog(
-            initialPrefix = prefix.orEmpty(), initialTitle = customTitle.orEmpty(),
-            automaticPrefix = automaticPrefix, automaticTitle = automaticTitle,
-            onConfirm = { newPrefix, newTitle ->
-                ts.setTitleOverrides(newPrefix, newTitle)
-                showTitleDialog = false
-            },
-            onDismiss = { showTitleDialog = false },
-        )
+        SessionTitleDialog(ts, onDismiss = { showTitleDialog = false })
     }
 
     if (showInputDialog) {

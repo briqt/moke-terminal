@@ -44,6 +44,39 @@ class SessionAttentionTest {
     private fun open() = app.sessions.open(Host(label = "Box", host = "box.example", username = "u").summary(),
         refusal = "unavailable", networkEpoch = 0, ephemeral = true)
 
+    @Test fun rowNumbersSurviveReorderingClosingAndPreviewAndReachNotifications() {
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val host = Host(label = "Work", host = "box", username = "dev").summary()
+        fun copy(source: TermSession? = null) = app.sessions.open(host, networkEpoch = 0,
+            carryFrom = source, refusal = "unavailable", ephemeral = true)
+        val first = copy()
+        first.controller.onTitleChanged("dev@box: ~/api")
+        val second = copy(first)
+        second.controller.onTitleChanged("dev@box: ~/api")
+        val third = copy(first)
+        third.controller.onTitleChanged("Review")
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("api (2)", second.displayTitle.value)
+        assertEquals("~/api", second.row.value.idle)
+        assertNull(second.directory.value)
+        assertNull(second.oscFileHint.value)
+        app.sessions.reorder(listOf(third.id, second.id, first.id))
+        assertEquals("api (3)", third.titles.preview(third.titles.names.value, third.opened, "api"))
+        assertEquals("Review", third.displayTitle.value)
+        app.sessions.close(first.id)
+        second.controller.onBell()
+        assertEquals("api (2)", shownNotifications.single().extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+        second.onDirectory("file:///srv/tests")
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("tests", second.displayTitle.value)
+        assertEquals("/srv/tests", second.row.value.idle)
+        assertNull(second.directory.value)
+        third.controller.onSessionFinished(0)
+        third.setCustomTitle("Saved")
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("Saved", third.displayTitle.value)
+    }
+
     @Before fun inFront() {
         TerminalAlerts.resetVisibilityForTest()
         TerminalAlerts.onAppStarted()

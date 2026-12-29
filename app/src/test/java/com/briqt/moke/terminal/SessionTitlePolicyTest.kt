@@ -1,5 +1,6 @@
 package com.briqt.moke.terminal
 
+import com.briqt.moke.core.uniffi.SessionRowRequest
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -7,13 +8,7 @@ import org.junit.Test
 class SessionTitlePolicyTest {
     private val policy = SessionTitlePolicy
 
-    @Test fun `display maps custom and automatic prefix and title fields asymmetrically`() {
-        assertEquals("custom prefix · custom title", policy.display("custom prefix", "custom title", "auto prefix", "auto title"))
-        assertEquals("custom prefix · auto title", policy.display("custom prefix", null, "auto prefix", "auto title"))
-        assertEquals("auto prefix · custom title", policy.display(null, "custom title", "auto prefix", "auto title"))
-        assertEquals("auto prefix · auto title", policy.display(null, null, "auto prefix", "auto title"))
-        assertNull(policy.userValue(" \n\t"))
-    }
+    private val input = SessionRowRequest("Work", "node", "dev", "", "", "", "", "", false, false, true)
 
     @Test fun `automatic prefix uses witnessed current or last ended identity but never an unrelated last binding`() {
         val scope = TmuxScope("target", "connection", 2)
@@ -44,21 +39,6 @@ class SessionTitlePolicyTest {
         assertNull(ended.currentPane)
     }
 
-    @Test fun `current pane including default hostname wins over OSC without provenance guessing`() {
-        assertEquals("server-hostname", policy.automaticTitle(false, "server-hostname", "OSC task", "Work"))
-        assertEquals("[mosh] literal pane title", policy.automaticTitle(true, "[mosh] literal pane title", "OSC", "Work"))
-        assertEquals("Work", policy.automaticTitle(false, "", "old pane OSC", "Work"))
-        assertEquals("OSC task", policy.automaticTitle(true, null, "[mosh] OSC task", "Work"))
-        assertEquals("Work", policy.automaticTitle(true, null, "[mosh] ", "Work"))
-        assertEquals("Work", policy.automaticTitle(false, null, "bad\u001btitle", "Work"))
-    }
-
-    @Test fun `fallback uses only host when unavailable and corresponding reported target for a foreign path`() {
-        assertEquals("Work", policy.fallback("Work", null))
-        assertEquals("Work /full/project/path", policy.fallback("Work", SessionDirectory("/full/project/path", "key", "Work")))
-        assertEquals("nested.example /nested", policy.fallback("Work", SessionDirectory("/nested", "reported", "nested.example")))
-    }
-
     @Test fun `copy inherits each user field separately but never manufactures automatic state`() {
         val sourceScope = TmuxScope("same-account-route", "source", 4)
         val newScope = sourceScope.copy(connectionId = "copy")
@@ -67,8 +47,7 @@ class SessionTitlePolicyTest {
             SessionTitleOverrides(null, "title"), SessionTitleOverrides("prefix", "title"))) {
             val copied = policy.inherit(source, policy.sameTarget(sourceScope, newScope))
             assertEquals(source, copied)
-            assertEquals(policy.display(source.prefix, source.title, "", "new host"),
-                policy.display(copied.prefix, copied.title, "", policy.automaticTitle(false, null, "", "new host")))
+            assertEquals(policy.row(input, source.prefix, source.title), policy.row(input, copied.prefix, copied.title))
         }
         assertEquals(SessionTitleOverrides("prefix", null), policy.inherit(SessionTitleOverrides(" prefix ", "  "), true))
     }
@@ -85,24 +64,11 @@ class SessionTitlePolicyTest {
         assertEquals(SessionTitleOverrides(null, null), policy.inherit(null, false))
     }
 
-    @Test fun `copy marker decorates only colliding automatic main title never either user field`() {
-        assertEquals("tmux · work (2)", policy.display(null, null, "tmux", "work", "(2)", true))
-        assertEquals("user prefix · work (2)", policy.display("user prefix", null, "tmux", "work", "(2)", true))
-        assertEquals("tmux · work", policy.display(null, null, "tmux", "work", "(2)", false))
-        assertEquals("tmux · user title", policy.display(null, "user title", "tmux", "work", "(2)", true))
-        assertEquals("user prefix · user title", policy.display("user prefix", "user title", "tmux", "work", "(2)", true))
-    }
-
-    @Test fun `text that is not well-formed UTF-16 is never a safe title and never breaks display`() {
-        assertEquals("Work", policy.automaticTitle(false, "a\uD800", "OSC", "Work"))
-        assertEquals("Work", policy.automaticTitle(true, null, "[mosh] \uDC00", "Work"))
-        assertEquals("pane", policy.automaticTitle(true, "pane", "\uDC00", "Work"))
-        assertEquals("", policy.oscTitle(false, "\uD83D"))
+    @Test fun malformedInputCannotCrossTheNativeBoundaryWithUnpairedSurrogates() {
         assertFalse(safeSessionText("x\uD800", 10))
         assertTrue(safeSessionText("\uD83D\uDE00", 2))
         assertFalse(safeSessionText("\uD83D\uDE00", 1))
-        assertEquals("\uFFFD · x", policy.display("\uD800", "x", "", ""))
+        assertEquals("\uFFFD · x", policy.row(input, "\uD800", "x").title)
         assertEquals("a\uFFFDb\uD83D\uDE00\uFFFD", "a\uDC00b\uD83D\uDE00\uD83D".coreText())
     }
-
 }

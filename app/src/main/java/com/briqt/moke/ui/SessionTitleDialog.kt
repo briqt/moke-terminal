@@ -12,6 +12,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -26,26 +27,28 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.briqt.moke.R
+import com.briqt.moke.terminal.SessionTitlePolicy
+import com.briqt.moke.terminal.TermSession
 
 /** Shared title editor. Automatic updates never enter the draft or change the input selection. */
 @Composable
-fun SessionTitleDialog(
-    initialPrefix: String,
-    initialTitle: String,
-    automaticPrefix: String,
-    automaticTitle: String,
-    onConfirm: (String, String) -> Unit,
-    onDismiss: () -> Unit,
-    dialogTitle: String = stringResource(R.string.session_set_title),
-) {
-    var draft by remember { mutableStateOf(SessionTitleDraft(initialPrefix, initialTitle)) }
+internal fun SessionTitleDialog(session: TermSession, onDismiss: () -> Unit) {
+    val input by session.automaticRow.collectAsState()
+    val names by session.titles.names.collectAsState()
+    var draft by remember(session) {
+        mutableStateOf(SessionTitleDraft(session.customPrefix.value.orEmpty(), session.customTitle.value.orEmpty()))
+    }
+    val automatic = remember(input) { SessionTitlePolicy.row(input).title }
+    val preview = remember(session, names, input, draft) {
+        session.titles.preview(names, session.opened, draft.preview(input))
+    }
     val parent = LocalView.current
     val keepKeyboard = remember { parent.rootWindowInsets?.isVisible(android.view.WindowInsets.Type.ime()) == true }
     var finishInput by remember { mutableStateOf<() -> Unit>({}) }
     val dismiss = { finishInput(); onDismiss() }
     MokeDialog(
         onDismissRequest = dismiss,
-        title = { Text(dialogTitle) },
+        title = { Text(stringResource(R.string.session_set_title)) },
         text = {
             val focus = remember { FocusRequester() }
             val focusManager = LocalFocusManager.current
@@ -69,20 +72,20 @@ fun SessionTitleDialog(
                     value = draft.prefix,
                     onValueChange = { draft = draft.copy(prefix = it) },
                     label = stringResource(R.string.session_title_prefix),
-                    automaticValue = automaticPrefix.ifBlank { stringResource(R.string.session_title_no_prefix) },
+                    automaticValue = input.remoteSession.ifBlank { stringResource(R.string.session_title_no_prefix) },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                 )
                 SessionTitleField(
                     value = draft.title,
                     onValueChange = { draft = draft.copy(title = it) },
                     label = stringResource(R.string.session_title_hint),
-                    automaticValue = automaticTitle,
+                    automaticValue = automatic,
                     modifier = Modifier.focusRequester(focus),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
                 )
                 Text(
-                    stringResource(R.string.session_title_preview, draft.preview(automaticPrefix, automaticTitle)),
+                    stringResource(R.string.session_title_preview, preview),
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 Text(
@@ -95,7 +98,8 @@ fun SessionTitleDialog(
         confirmButton = {
             TextButton(onClick = {
                 finishInput()
-                onConfirm(draft.prefix, draft.title)
+                session.setTitleOverrides(draft.prefix, draft.title)
+                onDismiss()
             }, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) {
                 Text(stringResource(R.string.action_save))
             }
