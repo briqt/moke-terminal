@@ -514,3 +514,39 @@ fn inactive_direct_pastes_and_cancelled_cleanup_do_not_raise_errors() {
 }
 
 mod find;
+
+#[test]
+fn releasing_enter_after_a_question_ends_is_not_another_answer() {
+    let kernel = Kernel::new();
+    kernel.handle().block_on(async {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            let open = async |size| Shell::sample(&kernel, 1, size, b"ready".to_vec()).await;
+            let mut view = shown(open).await;
+            // The kernel has completed the question but its next snapshot
+            // has not reached the view yet.
+            view.shell.as_mut().unwrap().question = 1;
+            let mut keys = input::Keys::default();
+            let enter = Key {
+                message: 0x100,
+                vk: 13,
+                scan_flags: 1,
+                modifiers: 0,
+            };
+            let down = keys.claim(enter, false).unwrap();
+            let up = keys
+                .claim(
+                    Key {
+                        message: 0x101,
+                        ..enter
+                    },
+                    false,
+                )
+                .unwrap();
+            assert_eq!(view.key(up).await, Ok(()));
+            assert_eq!(view.key(down).await, Err("input"));
+            view.close(&kernel).await;
+        })
+        .await
+        .unwrap()
+    })
+}
