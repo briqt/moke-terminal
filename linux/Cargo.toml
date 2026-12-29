@@ -1,0 +1,14 @@
+[package]
+name = "moke-linux"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[dependencies]
+adw = { package = "libadwaita", version = "=0.9.2", features = ["v1_5"] }
+gtk = { package = "gtk4", version = "=0.11.5", features = ["v4_14"] }
+moke-desktop = { path = "../core/crates/moke-desktop" }
+moke-glyph = { path = "../core/crates/moke-glyph" }
+moke-vt = { path = "../core/crates/moke-vt" }
+serde_json = "=1.0.157"

@@ -1,0 +1,203 @@
+// Copyright (C) 2026 briqt
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Run inside an isolated Wayland session with a disposable loopback server.
+use super::*;
+use std::{
+    env, fs,
+    path::Path,
+    time::{Duration, Instant},
+};
+
+fn until(step: &str, mut done: impl FnMut() -> bool) {
+    let expired = Rc::new(Cell::new(false));
+    let flag = expired.clone();
+    let timeout = glib::timeout_add_local_once(Duration::from_secs(18), move || flag.set(true));
+    let context = glib::MainContext::default();
+    while !done() {
+        assert!(!expired.get(), "Timed out during {step}");
+        context.iteration(true);
+    }
+    timeout.remove();
+}
+
+fn enter(ui: &Window, command: &str) {
+    ui.screen
+        .context()
+        .unwrap()
+        .emit_by_name::<()>("commit", &[&command]);
+    ui.key(
+        ui.focus.get(),
+        VtInput::Physical {
+            key: "ENTER".into(),
+            modifiers: 0,
+        },
+    );
+}
+
+fn capture(ui: &Window, dir: &Path, name: &str) {
+    let paintable = gtk::WidgetPaintable::new(Some(&ui.window));
+    let renderer = ui.window.renderer().unwrap();
+    let (w, h) = (ui.window.width(), ui.window.height());
+    let mut node = None;
+    let drawn = Rc::new(Cell::new(false));
+    let flag = drawn.clone();
+    let clock = ui.window.frame_clock().unwrap();
+    let handler = clock.connect_after_paint(move |_| flag.set(true));
+    ui.window.queue_draw();
+    until("paint", || drawn.get());
+    clock.disconnect(handler);
+    until("snapshot", || {
+        let picture = gtk::Snapshot::new();
+        paintable.snapshot(&picture, w as f64, h as f64);
+        node = picture.to_node();
+        node.is_some()
+    });
+    renderer
+        .render_texture(node.unwrap(), None)
+        .save_to_png(dir.join(name))
+        .unwrap();
+}
+
+#[test]
+#[ignore = "requires a disposable account, compositor and SSH server"]
+fn desktop_session() {
+    let dir = PathBuf::from(env::var_os("MOKE_TEST_HOME").unwrap());
+    let user = env::var("MOKE_TEST_USER").unwrap();
+    let secret = fs::read_to_string(dir.join("password")).unwrap();
+    let fingerprint = fs::read_to_string(dir.join("fingerprint")).unwrap();
+    let port = env::var("MOKE_TEST_PORT").unwrap().parse::<u16>().unwrap();
+    adw::init().unwrap();
+    let app = adw::Application::builder()
+        .flags(gtk::gio::ApplicationFlags::NON_UNIQUE)
+        .build();
+    app.register(gtk::gio::Cancellable::NONE).unwrap();
+    let ui = Window::open(&app, Some(dir.clone())).unwrap();
+    let screen = &ui.screen;
+    until("login shell", || screen.focus().is_some());
+    until("local prompt", || !screen.output().trim().is_empty());
+    until("keyboard focus", || screen.context().is_some());
+    let local = ui.focus.get();
+    let old = screen.context().unwrap();
+    screen.preedit("zhong");
+    assert!(screen.composing());
+    enter(
+        &ui,
+        r#"printf '%s\n' "$$" >local.pid; printf '%s %s\n' '中文' '可用'; stty size"#,
+    );
+    until("Chinese text", || screen.output().contains("中文 可用"));
+    let pid = fs::read_to_string(dir.join("local.pid"))
+        .unwrap()
+        .trim()
+        .parse::<u32>()
+        .unwrap();
+    assert!(Path::new(&format!("/proc/{pid}")).exists());
+    capture(&ui, &dir, "shell.png");
+    screen.preedit("never sent");
+    ui.show_form();
+    assert!(!screen.composing());
+    let c = &ui.controls;
+    c.address
+        .set_text(&std::net::Ipv4Addr::LOCALHOST.to_string());
+    c.user.set_text(&user);
+    c.port.set_value(port.into());
+    c.connect.emit_clicked();
+    until("fingerprint", || {
+        c.question.get().is_some() && c.detail.is_visible()
+    });
+    assert!(c.detail.text().contains(fingerprint.trim()));
+    capture(&ui, &dir, "fingerprint.png");
+    c.answer.emit_clicked();
+    until("password", || {
+        c.password.is_visible() && c.answer.is_sensitive()
+    });
+    c.password.set_text(&secret);
+    c.answer.emit_clicked();
+    assert!(c.password.text().is_empty());
+    until("SSH prompt", || {
+        screen.context().is_some() && !screen.output().trim().is_empty()
+    });
+    let remote = ui.focus.get();
+    assert_ne!(remote.view, local.view);
+    old.emit_by_name::<()>("commit", &[&"stale"]);
+    enter(&ui, r#"printf '%s %s\n' 'SSH' '已连接'"#);
+    until("SSH output", || screen.output().contains("SSH 已连接"));
+    assert!(!screen.output().contains("stale"));
+    capture(&ui, &dir, "ssh.png");
+    screen.preedit("still composing");
+    let other = screen.context().unwrap();
+    ui.cycle(false);
+    until("return", || {
+        screen.context().is_some() && screen.output().contains("中文 可用")
+    });
+    assert!(!screen.composing());
+    assert_eq!(ui.focus.get().view, local.view);
+    assert!(ui.focus.get().binding > remote.binding);
+    other.emit_by_name::<()>("commit", &[&"stale"]);
+    enter(
+        &ui,
+        r#"printf '%s %s\n' '会话' '继续'; test "$$" = "$(cat local.pid)" && printf '%s %s\n' 'same' 'shell'"#,
+    );
+    until("same shell", || screen.output().contains("same shell"));
+    assert!(!screen.output().contains("stale"));
+    capture(&ui, &dir, "return.png");
+    if env::var_os("MOKE_TEST_PAINT").is_some() {
+        measure(&ui);
+    }
+    ui.window.close();
+    until("close confirmation", || {
+        ui.window.visible_dialog().is_some()
+    });
+    let dialog = ui
+        .window
+        .visible_dialog()
+        .unwrap()
+        .downcast::<adw::AlertDialog>()
+        .unwrap();
+    dialog.set_close_response("close");
+    dialog.close();
+    until("stopped", || ui.host.drained());
+    assert!(!Path::new(&format!("/proc/{pid}")).exists());
+    assert!(ui.closing.get());
+}
+
+fn measure(ui: &Window) {
+    let grid = ui.screen.grid();
+    let (w, h) = (grid.width * 200 + PAD * 2, grid.height * 60 + PAD * 2);
+    let size = grid.size(w, h, 1);
+    let renderer = ui.window.renderer().unwrap();
+    let mut vt = moke_vt::Terminal::new(size, 60).unwrap();
+    let mut pixels = vec![0; (w * h * 4) as usize];
+    for runs in [false, true] {
+        let mut nodes = Vec::new();
+        let mut total = Vec::new();
+        for i in 0..65 {
+            let mut contents = String::from("\x1b[H\x1b[?25l");
+            for n in 0..12000 {
+                contents.push((b'!' + ((n + i) % 90) as u8) as char);
+            }
+            vt.feed(contents.as_bytes()).unwrap();
+            let frame = vt.read_rows(vt.version(), 0, 60).unwrap();
+            let start = Instant::now();
+            let snap = gtk::Snapshot::new();
+            grid.draw(&snap, &frame, w, h, "", runs);
+            let node = snap.to_node().unwrap();
+            let build = start.elapsed();
+            let texture = renderer.render_texture(&node, None);
+            texture.download(&mut pixels, w as usize * 4);
+            if i >= 5 {
+                nodes.push(build);
+                total.push(start.elapsed());
+            }
+        }
+        for (kind, mut samples) in [("nodes", nodes), ("readback", total)] {
+            samples.sort();
+            println!(
+                "{} {w}x{h} runs={runs} {kind} n=60 median={:?} p95={:?}",
+                renderer.type_(),
+                samples[29],
+                samples[56]
+            );
+        }
+    }
+}
