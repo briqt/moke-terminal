@@ -279,20 +279,53 @@ impl SessionRowNumbers {
 
     /// Pass all live rows, including rows hidden by a collapsed group.
     pub fn titles(&self, rows: Vec<SessionRowName>) -> Vec<String> {
-        let mut entries = rows
-            .into_iter()
-            .map(|row| {
-                (
-                    row.opened,
-                    row.target,
-                    SessionRowText {
-                        title: row.title,
-                        ..Default::default()
-                    },
-                )
-            })
-            .collect::<Vec<_>>();
-        self.0.lock().unwrap().apply(&mut entries);
-        entries.into_iter().map(|(_, _, text)| text.title).collect()
+        numbered_titles(&mut self.0.lock().unwrap(), rows)
+    }
+
+    /// Resolve an edit against the current assignments without reserving a number.
+    pub fn preview(&self, rows: Vec<SessionRowName>) -> Vec<String> {
+        let mut draft = self.0.lock().unwrap().clone();
+        numbered_titles(&mut draft, rows)
+    }
+}
+
+fn numbered_titles(marks: &mut SessionRowMarks, rows: Vec<SessionRowName>) -> Vec<String> {
+    let mut entries = rows
+        .into_iter()
+        .map(|row| {
+            (
+                row.opened,
+                row.target,
+                SessionRowText {
+                    title: row.title,
+                    ..Default::default()
+                },
+            )
+        })
+        .collect::<Vec<_>>();
+    marks.apply(&mut entries);
+    entries.into_iter().map(|(_, _, text)| text.title).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preview_uses_retained_numbers_without_changing_them() {
+        let numbers = SessionRowNumbers::new();
+        let row = |opened, title: &str| SessionRowName {
+            opened,
+            target: "same".into(),
+            title: title.into(),
+        };
+        numbers.titles(vec![row(1, "api"), row(2, "api"), row(3, "api")]);
+        assert_eq!(numbers.titles(vec![row(3, "api")]), ["api (3)"]);
+        assert_eq!(
+            numbers.preview(vec![row(3, "api"), row(4, "api")]),
+            ["api (3)", "api (2)"]
+        );
+        assert_eq!(numbers.preview(vec![row(3, "db")]), ["db"]);
+        assert_eq!(numbers.titles(vec![row(3, "api")]), ["api (3)"]);
     }
 }

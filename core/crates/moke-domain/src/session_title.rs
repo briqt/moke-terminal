@@ -582,19 +582,37 @@ pub fn session_row_directory(uri: &str) -> Option<String> {
         });
     }
     let text = String::from_utf8(decoded).ok()?;
-    session_safe_text(&text, SESSION_TITLE_LIMIT).then_some(text)
+    safe_row_text(&text).then_some(text)
+}
+
+// A field from the terminal cannot insert a second line or change the
+// direction of the surrounding label, separator, or copy number.
+fn safe_row_text(text: &str) -> bool {
+    session_safe_text(text, SESSION_TITLE_LIMIT)
+        && !text.chars().any(|c| matches!(c,
+            '\u{061c}' | '\u{200e}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
+}
+
+fn row_field(text: &str) -> &str {
+    let text = trim(text);
+    if safe_row_text(text) { text } else { "" }
 }
 
 pub fn session_row(input: SessionRowInput<'_>) -> SessionRowText {
-    let program = session_osc_title(input.mosh, input.program_title);
-    let prompt = prompt_directory(&program, input.user);
-    let directory = if input.directory.is_empty() {
-        prompt.unwrap_or_default()
-    } else {
-        input.directory
+    let address = row_field(input.address);
+    let user = row_field(input.user);
+    let label = match row_field(input.label) {
+        "" => address,
+        label => label,
+    };
+    let program = session_osc_title(input.mosh, row_field(input.program_title));
+    let prompt = prompt_directory(&program, user);
+    let directory = match row_field(input.directory) {
+        "" => prompt.unwrap_or_default(),
+        path => path,
     };
     let path = directory.trim_end_matches(['/', '\\']);
-    let home = input.home.trim_end_matches(['/', '\\']);
+    let home = row_field(input.home).trim_end_matches(['/', '\\']);
     let leaf = if !home.is_empty()
         && (path == home || path.contains('\\') && path.eq_ignore_ascii_case(home))
     {
@@ -604,26 +622,27 @@ pub fn session_row(input: SessionRowInput<'_>) -> SessionRowText {
     } else {
         path.rsplit(['/', '\\']).next().unwrap_or_default()
     };
-    let session = trim(input.remote_session);
+    let session = row_field(input.remote_session);
     let program = if prompt.is_some() { "" } else { &program };
-    let title =
-        session_user_value(Some(input.custom)).unwrap_or_else(|| match (session, program) {
+    let title = session_user_value(Some(row_field(input.custom))).unwrap_or_else(|| {
+        match (session, program) {
             ("", "") if !leaf.is_empty() => leaf.to_owned(),
-            ("", "") => input.label.to_owned(),
+            ("", "") => label.to_owned(),
             (name, "") | ("", name) => name.to_owned(),
             (name, title) => format!("{name}{SEPARATOR}{title}"),
-        });
-    let idle = if !directory.is_empty() && title != directory {
+        }
+    });
+    let idle = if !directory.is_empty() && title != directory && !(title == "~" && path == "~") {
         directory.to_owned()
-    } else if input.address.is_empty() {
-        input.label.to_owned()
-    } else if input.user.is_empty() {
-        input.address.to_owned()
+    } else if address.is_empty() {
+        label.to_owned()
+    } else if user.is_empty() {
+        address.to_owned()
     } else {
-        format!("{}@{}", input.user, input.address)
+        format!("{user}@{address}")
     };
-    let before = if input.ungrouped && !input.label.is_empty() {
-        format!("{}{SEPARATOR}", input.label)
+    let before = if input.ungrouped && !label.is_empty() {
+        format!("{label}{SEPARATOR}")
     } else {
         String::new()
     };
@@ -644,7 +663,7 @@ pub fn session_row(input: SessionRowInput<'_>) -> SessionRowText {
 
 /// A copy keeps its number for the lifetime of this name and target.
 /// Keys are opening sequence numbers, independent of display order.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct SessionRowMarks(HashMap<u64, (String, String, String)>);
 impl SessionRowMarks {
     pub fn apply(&mut self, rows: &mut [(u64, String, SessionRowText)]) {
