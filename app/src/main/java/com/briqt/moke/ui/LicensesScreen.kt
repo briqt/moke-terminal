@@ -103,7 +103,9 @@ fun LicensesScreen(onBack: () -> Unit) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { TopBarTitle(selected?.names ?: stringResource(R.string.licenses_header)) },
+                title = {
+                    TopBarTitle(selected?.names ?: stringResource(R.string.licenses_header), wrap = selected == null && largeText())
+                },
                 navigationIcon = {
                     IconButton(onClick = { if (selected != null) selected = null else onBack() }) {
                         Icon(MokeIcons.ArrowBack, contentDescription = stringResource(R.string.action_back))

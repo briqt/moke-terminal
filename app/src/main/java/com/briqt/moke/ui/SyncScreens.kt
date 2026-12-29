@@ -152,12 +152,13 @@ private fun SyncTopBar(
     title: String,
     onBack: (() -> Unit)?,
     subtitle: String? = null,
+    scrollTitle: Boolean = false,
     actions: @Composable () -> Unit = {},
 ) {
     TopAppBar(
         title = {
             Column {
-                Text(
+                if (!scrollTitle) TopBarTitle(title, wrap = true) else Text(
                     title,
                     style = if (subtitle != null) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
                     maxLines = 1,
@@ -212,6 +213,16 @@ private sealed interface Listing {
     data class Ready(val items: List<RemoteBackup>) : Listing
     data class Failed(val error: SyncError) : Listing
 }
+
+/** Both the action and its explanation need to be readable before a tap. */
+@Composable
+internal fun BackupActionRow(
+    mark: @Composable () -> Unit,
+    title: String,
+    subtitle: String? = null,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) = ListRow(mark, title, subtitle, onClick, enabled = enabled, maxLines = Int.MAX_VALUE)
 
 /** A saved server and its backups stay together. File operations need no server. */
 @Composable
@@ -296,10 +307,9 @@ internal fun SyncScreen(
                         enabled = !usingFile && !uploading,
                         onClick = onSetup,
                     )
-                    ListRow(
+                    BackupActionRow(
                         mark = { if (uploading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else RowGlyph(MokeIcons.Upload) },
                         title = stringResource(if (uploading) R.string.sync_uploading else R.string.sync_upload),
-                        maxLines = Int.MAX_VALUE,
                         subtitle = lastBackupSubtitle,
                         enabled = !usingFile && !uploading && listing !is Listing.Loading,
                         onClick = ::upload,
@@ -375,8 +385,10 @@ internal fun SyncScreen(
                     if (!state.damaged) TextButton(onClick = onRetryConfig) { Text(stringResource(R.string.action_retry)) }
                 }
                 SettingsGroup {
-                    ListRow(mark = { RowGlyph(MokeIcons.CloudSync) }, title = stringResource(R.string.sync_setup_webdav),
-                        subtitle = null, enabled = !usingFile, onClick = onSetup)
+                    BackupActionRow(
+                        mark = { RowGlyph(MokeIcons.CloudSync) }, title = stringResource(R.string.sync_setup_webdav),
+                        enabled = !usingFile, onClick = onSetup,
+                    )
                 }
             }
         }
@@ -589,8 +601,10 @@ fun BackupScreen(
 
     val remote = current
     val meta = (detail as? Detail.Ready)?.bundle?.meta ?: remote?.parsed
-    val title = meta?.device?.takeIf { it.isNotBlank() } ?: remote?.name ?: stringResource(R.string.sync_file_restore)
-    Scaffold(topBar = { SyncTopBar(title, onBack, subtitle = backupSubtitle(meta)) }) { padding ->
+    val name = meta?.device?.takeIf { it.isNotBlank() } ?: remote?.name
+    Scaffold(topBar = {
+        SyncTopBar(name ?: stringResource(R.string.sync_file_restore), onBack, subtitle = backupSubtitle(meta), scrollTitle = name != null)
+    }) { padding ->
         CenteredScrollColumn(
             contentPadding = padding,
             innerPadding = RowsPadding,
