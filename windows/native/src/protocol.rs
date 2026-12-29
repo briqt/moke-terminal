@@ -53,6 +53,8 @@ pub enum Op {
     CrashNotice,
     Crashes,
     DeleteCrash,
+    CopyPublicKey,
+    DeleteKey,
 }
 impl Op {
     pub fn is_preference_write(self) -> bool {
@@ -72,6 +74,10 @@ impl Op {
             "shells" if view == 0 => Self::Shells,
             "keys" if view == 0 => Self::Keys,
             "saveKey" if view == 0 => Self::SaveKey,
+            "copyPublicKey" if view == 0 && v["window"].as_u64().is_some_and(|h| h != 0) => {
+                Self::CopyPublicKey
+            }
+            "deleteKey" if view == 0 => Self::DeleteKey,
             "hosts" if view == 0 => Self::Hosts,
             "crashNotice" if view == 0 => Self::CrashNotice,
             "crashes" if view == 0 => Self::Crashes,

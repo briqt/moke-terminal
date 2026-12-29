@@ -504,3 +504,35 @@ fn settings_survive_a_second_process_repeatedly_denying_delete_sharing() {
     }
     assert_eq!(store.load().unwrap().settings.extra["counter"], TIMES);
 }
+
+#[test]
+fn a_concurrent_host_binding_and_key_removal_cannot_both_commit() {
+    for (first, second) in [(Block::Hosts, Block::Keys), (Block::Keys, Block::Hosts)] {
+        let root = Root::new("binding");
+        let a = root.open();
+        let b = root.open();
+        for store in [&a, &b] {
+            for name in [Block::Keys, Block::Hosts] {
+                assert!(matches!(
+                    store
+                        .answer(StoreCall::Read { name, round: 1 }, |_| false)
+                        .reply,
+                    Missing { version: 0 }
+                ));
+            }
+        }
+        let write = |name| StoreCall::Write {
+            name,
+            round: 1,
+            commit: 1,
+            expected: 0,
+            bytes: Some(b"[]".to_vec().into()),
+            waiter: None,
+        };
+        assert!(matches!(
+            a.answer(write(first), |_| false).reply,
+            Durable { .. }
+        ));
+        assert!(matches!(b.answer(write(second), |_| false).reply, Conflict));
+    }
+}

@@ -120,6 +120,54 @@ impl Catalog {
         let rows = self.stored_keys(&guard).await?;
         Ok(json!({"keys":rows.iter().map(|row| summary(&row.record)).collect::<Vec<_>>()}))
     }
+    async fn selected_key(&self, guard: &MutexGuard<'_, u64>, args: &Value) -> Result<RestoreKey> {
+        let id = args["id"].as_str().ok_or("invalid")?;
+        let key = self
+            .stored_keys(guard)
+            .await?
+            .into_iter()
+            .find(|row| row.record.id == id)
+            .ok_or("keyMissing")?
+            .record;
+        if args["fingerprint"] != key.fingerprint || args["name"] != key.name {
+            return Err("keyChanged");
+        }
+        Ok(key)
+    }
+
+    pub async fn public_key(&self, args: &Value) -> Result<String> {
+        let guard = self.writes.lock().await;
+        let key = self.selected_key(&guard, args).await?;
+        if key.public_key.is_empty() || key.public_key.chars().any(char::is_control) {
+            return Err("invalidKey");
+        }
+        Ok(key.public_key)
+    }
+
+    /// Repeat both reads on confirmation. A newly bound host blocks
+    /// deletion even if the preview had no users.
+    pub async fn delete_key(&self, args: &Value, cancel: &AtomicBool) -> Result<Value> {
+        let mut guard = self.writes.lock().await;
+        let id = self.selected_key(&guard, args).await?.id;
+        let (rows, _) = self.hosts(&guard).await?;
+        let profiles = rows
+            .iter()
+            .map(|r| route_host(&r.record))
+            .collect::<Vec<_>>();
+        let users = moke_domain::key_user_indices(&id, &profiles)
+            .map(|index| {
+                let h = &rows[index].record;
+                json!({"name":h.label,"user":h.username,"address":h.host,"port":h.port})
+            })
+            .collect::<Vec<_>>();
+        let delete = users.is_empty() && args["confirm"] == true;
+        if delete {
+            self.submit(&mut guard, StoreEdit::KeyRemove { id }, cancel)
+                .await?;
+        }
+        Ok(json!({"deleted":delete, "users":users}))
+    }
+
     pub async fn save_key(&self, input: KeyInput, cancel: &AtomicBool) -> Result<Value> {
         if cancel.load(Ordering::Acquire) {
             return Err("cancelled");

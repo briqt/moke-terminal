@@ -253,6 +253,15 @@ The startup command is retained but inactive with tmux.
 | `{"op":"keys"}` | A keys array of public summaries with id, name, algorithm, fingerprint and publicKey. |
 | `{"op":"saveKey","name":"…","method":"ed25519","remember":false}` | Generate and save a key. Returns one public summary. Also accepts rsa4096, file with path, or import with pem. |
 
+Pass the displayed id, name and fingerprint for key operations.
+`copyPublicKey` also takes the owner HWND as a positive integer named
+`window`. It copies only the public line through the native clipboard.
+`deleteKey` returns `{"deleted":false,"users":[]}` for a preview. Each
+user has name, user, address and port, including indirect users via a
+jump host. Submit `confirm:true` only after confirmation. The command
+checks the key and references again. Only deleted true means removal.
+A changed selection returns keyChanged, a missing one returns keyMissing.
+
 Key input is limited to 256 KiB. The optional passphrase unlocks an
 import or protects a generated key. Save it only for remember true.
 Never log saveKey or answer. No saved secret is returned to the caller.

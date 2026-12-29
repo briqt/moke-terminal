@@ -252,3 +252,48 @@ fn clear_only_the_record_shown_for_the_rejected_hop() {
         .unwrap()
     })
 }
+
+#[test]
+fn deleting_a_key_rechecks_users_including_hosts_behind_a_jump() {
+    let d = desktop(json!({}));
+    d.handle().block_on(async {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let cat = &d.catalog;
+            let flag = AtomicBool::new(false);
+            let input = KeyInput::take(&mut json!({"method":"ed25519","name":"one"})).unwrap();
+            let mut key = cat.save_key(input, &flag).await.unwrap();
+            let preview = cat.delete_key(&key, &flag).await.unwrap();
+            assert_eq!(preview, json!({"deleted":false,"users":[]}));
+            let jump = cat
+                .save(
+                    &json!({"user":"u","address":"outer","auth":"key","keyId":key["id"]}),
+                    &flag,
+                )
+                .await
+                .unwrap();
+            let inner = cat
+                .save(
+                    &json!({"user":"u","address":"inner","jumpHostId":jump["id"]}),
+                    &flag,
+                )
+                .await
+                .unwrap();
+            key["confirm"] = true.into();
+            let reply = cat.delete_key(&key, &flag).await.unwrap();
+            assert_eq!(reply["deleted"], false);
+            assert_eq!(reply["users"][0]["address"], "outer");
+            assert_eq!(reply["users"][1]["address"], "inner");
+            assert!(cat.resolve(&inner).await.is_ok());
+            cat.delete(&inner, &flag).await.unwrap();
+            cat.delete(&jump, &flag).await.unwrap();
+            let mut stale = key.clone();
+            stale["fingerprint"] = "another".into();
+            assert_eq!(cat.delete_key(&stale, &flag).await, Err("keyChanged"));
+            assert_eq!(cat.delete_key(&key, &flag).await.unwrap()["deleted"], true);
+            assert_eq!(cat.list_keys().await.unwrap()["keys"], json!([]));
+            cat.finish().await;
+        })
+        .await
+        .unwrap()
+    });
+}

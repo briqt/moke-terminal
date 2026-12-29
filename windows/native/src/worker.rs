@@ -15,6 +15,8 @@ use tokio::sync::watch;
 
 mod find;
 mod hub;
+mod public_key;
+use public_key::copy_public_key;
 mod probe;
 mod status;
 #[cfg(test)]

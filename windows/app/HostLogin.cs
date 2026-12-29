@@ -14,6 +14,8 @@ public sealed partial class MainWindow
     private Action? cancelKey;
     private sealed record KeyChoice(string Id, string Name, string Algorithm, string Fingerprint, string PublicKey)
     {
+        internal JsonObject Reference() => new() { ["id"] = Id, ["name"] = Name, ["fingerprint"] = Fingerprint };
+
         internal static KeyChoice Read(JsonElement row) => new(row.Str("id"), row.Str("name"),
             row.Str("algorithm"), row.Str("fingerprint"), row.Str("publicKey"));
     }
@@ -48,7 +50,11 @@ public sealed partial class MainWindow
         var summary = new TextBlock { Style = StyleFor("Subtle"), TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
         keys.Children.Add(summary);
         var copy = new Button { Content = Strings.CopyPublicKey, Visibility = Visibility.Collapsed };
-        keys.Children.Add(copy);
+        var remove = new Button { Content = Strings.DeleteKey, Visibility = Visibility.Collapsed };
+        var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        tools.Children.Add(copy);
+        tools.Children.Add(remove);
+        keys.Children.Add(tools);
         var errors = new StackPanel();
         keys.Children.Add(errors);
 
@@ -60,29 +66,77 @@ public sealed partial class MainWindow
         list.SelectionChanged += (_, _) =>
         {
             var key = Selected();
+            errors.Children.Clear();
             if (key != null) keyId = key.Id;
+            remove.Visibility = key != null ? Visibility.Visible : Visibility.Collapsed;
             summary.Text = key == null ? "" : $"{key.Algorithm}  {key.Fingerprint}";
             copy.Visibility = key?.PublicKey.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         };
-        copy.Click += async (_, _) =>
+        copy.Click += (_, _) =>
         {
             if (Selected() is not { } key) return;
             errors.Children.Clear();
-            try
+            var args = key.Reference();
+            args["window"] = (ulong)hwnd;
+            void Complete(JsonElement result)
             {
-                await Task.Run(() =>
-                {
-                    var package = new Windows.ApplicationModel.DataTransfer.DataPackage();
-                    package.SetText(key.PublicKey);
-                    Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(package);
-                });
+                if (page != editPage || Selected() != key || result.Ok()) return;
+                string code = result.Str("code");
+                errors.Children.Add(Bar(code == "clipboard" ? Strings.Error(code) : Strings.HostError(code), false));
             }
-            catch
-            {
-                if (page == editPage && Selected() == key)
-                    errors.Children.Add(Bar(Strings.Error("clipboard"), false));
-            }
+            host.Send("copyPublicKey", args: args, complete: Complete);
         };
+        remove.Click += (_, _) =>
+        {
+            if (Selected() is { } key) Delete(key, false);
+        };
+        void Delete(KeyChoice key, bool confirm)
+        {
+            if (hostWrite || host.Closing || page != editPage || Selected() != key || cancelKey != null) return;
+            int ticket = ++version;
+            errors.Children.Clear();
+            var args = key.Reference();
+            args["confirm"] = confirm;
+            void Complete(JsonElement result)
+            {
+                hostWrite = false;
+                HostEditor.IsEnabled = true;
+                if (page != editPage || ticket != version || Selected() != key) return;
+                var data = result.Field("data");
+                if (!result.Ok() || data.Field("users") is not { ValueKind: JsonValueKind.Array } users)
+                {
+                    string code = result.Str("code");
+                    errors.Children.Add(Bar(Strings.HostError(code == "" ? "busy" : code), false, (Strings.Refresh, LoadKeys)));
+                }
+                else if (users.GetArrayLength() != 0)
+                {
+                    errors.Children.Add(new TextBlock { Text = Strings.KeyInUse, TextWrapping = TextWrapping.Wrap });
+                    foreach (var item in users.EnumerateArray())
+                    {
+                        var target = RemoteHost.Endpoint(item.Str("user"), item.Str("address"), item.Int("port"), false);
+                        string name = item.Str("name");
+                        errors.Children.Add(new TextBlock { Text = name == "" ? target : $"{name}  ·  {target}",
+                            TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true });
+                    }
+                }
+                else if (!confirm)
+                    errors.Children.Add(Bar(Strings.DeleteKeyConfirm(key.Name), false,
+                        (Strings.Cancel, () => errors.Children.Clear()), (Strings.Delete, () => Delete(key, true))));
+                else if (data.Flag("deleted"))
+                {
+                    keyId = "";
+                    list.SelectedIndex = -1;
+                    available.Remove(key);
+                    list.Items.Remove(key.Name);
+                    LoadKeys();
+                }
+                else errors.Children.Add(Bar(Strings.HostError("write"), false));
+                if (errors.Children.Count > 0) errors.StartBringIntoView();
+            }
+            hostWrite = true;
+            HostEditor.IsEnabled = false;
+            if (!host.Send("deleteKey", args: args, complete: Complete)) Complete(default);
+        }
         void LoadKeys()
         {
             int ticket = ++version;

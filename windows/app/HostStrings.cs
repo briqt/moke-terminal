@@ -62,6 +62,11 @@ internal static partial class Strings
         "agent" => Zh ? "密钥代理" : "SSH agent",
         _ => Password
     };
+    internal static string DeleteKey => Zh ? "删除密钥" : "Delete key";
+    internal static string DeleteKeyConfirm(string name) => Zh ? $"删除密钥「{name}」？此操作无法撤销。" :
+        $"Delete the key “{name}”? This can't be undone.";
+    internal static string KeyInUse => Zh ? "以下主机正在使用此密钥，无法删除。" :
+        "This key cannot be deleted while these hosts use it.";
     internal static string AddKey => Zh ? "添加密钥" : "Add key";
     internal static string SelectKey => Zh ? "选择密钥" : "Select a key";
     internal static string KeyMissing => Zh ? "密钥已删除" : "Key deleted";
@@ -213,6 +218,7 @@ internal static partial class Strings
         "jumpUnsupported" => Zh ? "不支持此跳板机的连接设置。" : "This jump host’s connection settings are unsupported.",
         "jumpKeyMissing" => Zh ? "未找到跳板机的私钥。" : "The jump host’s private key is missing.",
         "selectKey" => Zh ? "请选择私钥。" : "Select a private key.",
+        "keyChanged" => Zh ? "密钥已变更。请重新选择。" : "The key has changed. Select it again.",
         "keyMissing" => Zh ? "未找到私钥。请重新选择。" : "Private key not found. Select another key.",
         "keyFile" => Zh ? "无法读取私钥文件。" : "Could not read the private key file.",
         "keyRead" => Zh ? "无法读取已保存的密钥。" : "Could not read saved keys.",
