@@ -6,6 +6,7 @@ import android.view.inspector.WindowInspector
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.ui.node.RootForTest
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -14,20 +15,24 @@ import androidx.test.core.app.ApplicationProvider
 import com.briqt.moke.R
 import com.briqt.moke.ui.theme.MokeTheme
 import com.briqt.moke.update.ReleaseDetails
+import com.briqt.moke.update.ReleaseNotes
 import com.briqt.moke.update.UpdateInstaller
 import com.briqt.moke.update.UpdateRelease
 import com.briqt.moke.update.WorkInUse
+import java.time.Duration
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
@@ -47,21 +52,60 @@ class UpdatePanelTest {
     /** The texts of the panel in [state], where [details] is what was read of the release. */
     private fun panel(
         work: WorkInUse, details: ReleaseDetails?, state: UpdateInstaller.State = UpdateInstaller.State.Idle,
+        notes: Map<String, ReleaseNotes> = emptyMap(),
+        inspect: (() -> List<SemanticsNode>) -> Unit = {},
     ): List<String> {
         val window = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         try {
             val installer = UpdateInstaller(app, scope, interrupts = { false }, otherInstalled = { false })
-            window.get().setContent { MokeTheme { UpdateSheet(installer, release, state, { work }, details) } }
+            window.get().setContent { MokeTheme { UpdateSheet(installer, release, state, { work }, details, notes) } }
             shadowOf(Looper.getMainLooper()).idle()
             fun all(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::all)
-            val shown = WindowInspector.getGlobalWindowViews().flatMap { it.allViews.filterIsInstance<RootForTest>() }
+            fun nodes() = WindowInspector.getGlobalWindowViews().flatMap { it.allViews.filterIsInstance<RootForTest>() }
                 .flatMap { all(it.semanticsOwner.unmergedRootSemanticsNode) }
-                .flatMap { node -> node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } }
+            inspect(::nodes)
+            val shown = nodes().flatMap { node -> node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } }
             assertTrue("the panel is not there: $shown", text(R.string.new_version, release.tag) in shown || state is UpdateInstaller.State.Failed)
             return shown
         } finally {
             window.pause().stop().destroy()
             shadowOf(Looper.getMainLooper()).idle()
+        }
+    }
+
+    @Test fun longNotesScrollWithoutMovingTheHeadingOrTheAction() {
+        val items = List(36) { "Change $it" }
+        val group = ReleaseNotes.Section("Group", items)
+        val notes = mapOf(
+            "zh" to ReleaseNotes(listOf("Chinese"), listOf(group)),
+            "en" to ReleaseNotes(listOf("English"), listOf(group)),
+        )
+        val idle = UpdateInstaller.State.Idle
+        val ready = UpdateInstaller.State.Ready(replacesThisApp = true)
+        for ((size, state, highlight) in listOf(
+            Triple("zh-rTW-w360dp-h800dp-port", idle, "Chinese"),
+            Triple("de-w800dp-h360dp-land", ready, "English"),
+        )) {
+            RuntimeEnvironment.setQualifiers(size)
+            RuntimeEnvironment.setFontScale(2f)
+            val title = text(R.string.new_version, release.tag)
+            val action = text(if (state == idle) R.string.update_download_install else R.string.update_install)
+            panel(WorkInUse(0, 0), ReleaseDetails(listOf("Legacy"), 28_000_000), state, notes) { nodes ->
+                fun visible(label: String) = nodes().single {
+                    it.config.getOrNull(SemanticsProperties.Text)?.singleOrNull()?.text == label
+                }.boundsInRoot.also { assertFalse("$size $label", it.isEmpty) }
+                fun settle() = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+                settle()
+                visible(highlight)
+                val top = visible(title)
+                val bottom = visible(action)
+                val scroll = nodes().single { SemanticsActions.ScrollToIndex in it.config }
+                assertTrue(scroll.config[SemanticsActions.ScrollToIndex].action!!.invoke(items.size + 1))
+                settle()
+                visible(items.last())
+                assertEquals(top, visible(title))
+                assertEquals(bottom, visible(action))
+            }
         }
     }
 

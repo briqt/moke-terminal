@@ -9,11 +9,15 @@ import android.provider.Settings
 import android.text.format.Formatter
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -31,18 +35,22 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.SubcomposeLayout
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.briqt.moke.R
 import com.briqt.moke.update.ReleaseDetails
+import com.briqt.moke.update.ReleaseNotes
 import com.briqt.moke.update.UpdateChecker
 import com.briqt.moke.update.UpdateInstaller
 import com.briqt.moke.update.UpdateRelease
@@ -87,10 +95,15 @@ internal fun AppUpdate(installer: UpdateInstaller, work: () -> WorkInUse) {
     val release by installer.panel.collectAsState()
 
     AtTheFront(installer, state, panelOpen = release != null)
-    release?.let {
-        var details by remember(it.tag) { mutableStateOf<ReleaseDetails?>(null) }
-        LaunchedEffect(it.tag) { details = UpdateChecker.details(it.tag) }
-        UpdateSheet(installer, it, state, work, details)
+    release?.let { update ->
+        var details by remember(update.tag) { mutableStateOf<ReleaseDetails?>(null) }
+        var notes by remember(update.tag) { mutableStateOf<Map<String, ReleaseNotes>?>(null) }
+        LaunchedEffect(update.tag) {
+            val page = UpdateChecker.details(update.tag)
+            details = page
+            notes = UpdateChecker.notes(update.tag, page)
+        }
+        UpdateSheet(installer, update, state, work, details, notes)
     }
 }
 
@@ -119,6 +132,7 @@ internal fun UpdateSheet(
     state: UpdateInstaller.State,
     work: () -> WorkInUse,
     details: ReleaseDetails?,
+    notes: Map<String, ReleaseNotes>? = emptyMap(),
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -160,9 +174,10 @@ internal fun UpdateSheet(
     }
 
     MokeSheet(onDismissRequest = installer::closePanel) {
+        val reading = state == UpdateInstaller.State.Idle || state is UpdateInstaller.State.Ready
         Column(
             Modifier.heightIn(max = LocalWindowInfo.current.containerDpSize.height * 0.85f)
-                .verticalScroll(rememberScrollState())
+                .then(if (reading) Modifier else Modifier.verticalScroll(rememberScrollState()))
                 .navigationBarsPadding()
                 .padding(start = 20.dp, end = 20.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -186,12 +201,10 @@ internal fun UpdateSheet(
             when (state) {
                 UpdateInstaller.State.NeedsPermission -> Unit
                 UpdateInstaller.State.Idle -> {
-                    Highlights(details)
                     val offered = details?.hasPackage != false
-                    if (!offered) InfoNote(stringResource(R.string.update_no_package))
+                    Notes(details, notes, inBrowser, if (offered) null else stringResource(R.string.update_no_package))
                     if (offered) Primary(R.string.update_download_install) { installer.start(release) }
                     else Primary(R.string.update_browser, inBrowser)
-                    Quiet(R.string.update_notes, inBrowser)
                 }
                 is UpdateInstaller.State.Downloading -> {
                     MokeProgressBar(fraction = progressFraction(state.downloadedBytes, state.totalBytes))
@@ -211,10 +224,8 @@ internal fun UpdateSheet(
                     Note(R.string.update_verifying)
                 }
                 is UpdateInstaller.State.Ready -> {
-                    Highlights(details)
-                    if (state.replacesThisApp) Interruption(work())
+                    Notes(details, notes, inBrowser, if (state.replacesThisApp) interruption(work()) else null)
                     Primary(R.string.update_install, installer::install)
-                    Quiet(R.string.update_notes, inBrowser)
                 }
                 is UpdateInstaller.State.Installing -> {
                     Note(R.string.update_confirming)
@@ -239,25 +250,61 @@ internal fun UpdateSheet(
 
 /** Said before installing: it ends the process, and with it what is in use. */
 @Composable
-private fun Interruption(work: WorkInUse) {
-    if (!work.any) return
-    InfoNote(
-        if (work.sessions > 0) pluralStringResource(R.plurals.update_interrupts_sessions, work.sessions, work.sessions)
-        else stringResource(R.string.update_interrupts_transfers),
-    )
+private fun interruption(work: WorkInUse): String? = when {
+    work.sessions > 0 -> pluralStringResource(R.plurals.update_interrupts_sessions, work.sessions, work.sessions)
+    work.any -> stringResource(R.string.update_interrupts_transfers)
+    else -> null
 }
 
 @Composable
-private fun Highlights(details: ReleaseDetails?) {
-    val items = details?.highlights.orEmpty()
-    if (items.isEmpty()) return
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        items.forEach {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("•", style = MaterialTheme.typography.bodyMedium)
-                Text(it, style = MaterialTheme.typography.bodyMedium)
+private fun ColumnScope.Notes(
+    details: ReleaseDetails?, translations: Map<String, ReleaseNotes>?, inBrowser: () -> Unit, notice: String?,
+) {
+    val language = LocalConfiguration.current.locales[0].language
+    val full = translations?.get(if (language == "zh") "zh" else "en")
+    val line = MaterialTheme.typography.bodyMedium.lineHeight
+    SubcomposeLayout(Modifier.weight(1f, fill = false).fillMaxWidth()) { constraints ->
+        // Keep the warning next to the action unless it would leave less than two lines to read.
+        val natural = Constraints.fixedWidth(constraints.maxWidth)
+        val warning = notice?.let { subcompose("notice") { InfoNote(it) }.single().measure(natural) }
+        val gap = 12.dp.roundToPx()
+        val pinned = warning != null && warning.height + gap + 2 * line.roundToPx() <= constraints.maxHeight
+        val below = if (pinned) warning.height + gap else 0
+        val list = subcompose("notes") {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (!pinned && notice != null) item { InfoNote(notice) }
+                if (translations != null) releaseItems(full, details, inBrowser)
             }
+        }.single().measure(natural.copy(maxHeight = constraints.maxHeight - below))
+        val height = list.height + if (pinned && list.height == 0) warning.height else below
+        layout(constraints.maxWidth, height) {
+            list.placeRelative(0, 0)
+            if (pinned) warning.placeRelative(0, height - warning.height)
         }
+    }
+}
+
+private fun LazyListScope.releaseItems(full: ReleaseNotes?, details: ReleaseDetails?, inBrowser: () -> Unit) {
+    items(full?.highlights ?: details?.highlights.orEmpty()) { NoteItem(it, highlight = true) }
+    full?.sections?.forEach { section ->
+        item {
+            Text(
+                section.title,
+                modifier = Modifier.padding(top = 8.dp).semantics { heading() },
+                style = MaterialTheme.typography.titleSmall,
+            )
+        }
+        items(section.items) { NoteItem(it, highlight = false) }
+    }
+    if (full == null) item { Quiet(R.string.update_notes, inBrowser) }
+}
+
+@Composable
+private fun NoteItem(text: String, highlight: Boolean) {
+    val color = if (highlight) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("•", style = MaterialTheme.typography.bodyMedium, color = color)
+        Text(text, style = MaterialTheme.typography.bodyMedium, color = color)
     }
 }
 
