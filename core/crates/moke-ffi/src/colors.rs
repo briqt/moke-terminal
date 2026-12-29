@@ -54,6 +54,21 @@ pub fn terminal_color_table(id: String, tone: String) -> Vec<i32> {
         .collect()
 }
 
+/// What high contrast makes of `ink` on `paper`, both 0xRRGGBB, outside of a
+/// terminal. Running text in the usual color goes further than any other.
+#[cfg(feature = "vt")]
+#[uniffi::export]
+pub fn high_contrast_ink(ink: u32, paper: u32, usual: bool) -> u32 {
+    let style = moke_vt::Style {
+        fg: if usual { -1 } else { 0 },
+        bg: -1,
+        underline: -1,
+        flags: 0,
+        protected: false,
+    };
+    moke_vt::engine::high_contrast(style, "A", ink, paper)
+}
+
 #[cfg(all(test, feature = "vt"))]
 mod tests {
     use super::*;

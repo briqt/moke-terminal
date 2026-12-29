@@ -236,7 +236,11 @@
     <string name="line_spacing">Line spacing</string>
     <string name="letter_spacing">Letter spacing</string>
     <string name="color_scheme">Color scheme</string>
-    <string name="scheme_default">Default</string>
+    <string name="scheme_more">More (dark only)</string>
+    <string name="scheme_light_uses">The light theme uses %1$s.</string>
+    <string name="scheme_side">%1$s (%2$s)</string>
+    <string name="high_contrast">High contrast</string>
+    <string name="high_contrast_system">High contrast is on in the system settings.</string>
     <string name="cursor_block">Block</string>
     <string name="cursor_underline">Underline</string>
     <string name="cursor_bar">Bar</string>
@@ -413,7 +417,6 @@
     <string name="theme_system">Follow system</string>
     <string name="theme_light">Light</string>
     <string name="theme_dark">Dark</string>
-    <string name="tag_light_scheme">Light</string>
 
     <!-- 终端软键盘模式 -->
     <string name="keyboard_mode">Keyboard mode</string>
@@ -435,11 +438,6 @@
     <!-- 凭据显隐 -->
     <string name="action_reveal">Show</string>
     <string name="action_hide">Hide</string>
-
-    <!-- 终端配色随明暗联动 -->
-    <string name="scheme_follows_theme">Follow app theme</string>
-    <string name="color_scheme_dark">Color scheme · dark mode</string>
-    <string name="color_scheme_light">Color scheme · light mode</string>
 
     <!-- 设置分组 -->
     <string name="menu_terminal_input">Terminal &amp; input</string>

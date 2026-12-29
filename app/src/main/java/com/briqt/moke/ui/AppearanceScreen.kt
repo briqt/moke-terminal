@@ -51,6 +51,7 @@ import com.briqt.moke.terminal.PreviewTransport
 import com.briqt.moke.terminal.TermColorScheme
 import com.briqt.moke.terminal.TerminalController
 import com.briqt.moke.terminal.TerminalGlyphs
+import com.briqt.moke.terminal.TerminalColorChoice
 import com.briqt.moke.terminal.TerminalThemes
 import com.briqt.moke.ui.theme.MokeDimens
 import com.briqt.moke.ui.theme.MokeIcons
@@ -70,10 +71,9 @@ fun AppearanceScreen(
     tone: String,
     onThemeMode: (com.briqt.moke.data.ThemeMode) -> Unit,
     onTone: (String) -> Unit,
-    schemeId: String,
-    lightSchemeId: String,
-    schemeFollowsTheme: Boolean,
-    /** 当前实际生效的配色（联动开启时可能是 [lightSchemeId]）——预览与终端都用它。 */
+    colors: TerminalColorChoice,
+    systemHighContrast: Boolean,
+    /** 当前实际生效的配色，预览与终端都用它。 */
     effectiveSchemeId: String,
     primaryFontId: String,
     fallbackFontId: String,
@@ -85,9 +85,9 @@ fun AppearanceScreen(
     cursorStyle: Int,
     cursorBlink: Boolean,
     resolveTypeface: (String, String) -> Typeface,
+    /** The dark side of a pair, or one that only has that. */
     onSelectScheme: (String) -> Unit,
-    onSelectLightScheme: (String) -> Unit,
-    onSchemeFollowsTheme: (Boolean) -> Unit,
+    onHighContrast: (Boolean) -> Unit,
     onSelectPrimary: (String) -> Unit,
     onSelectFallback: (String) -> Unit,
     onFontSize: (Float) -> Unit,
@@ -104,8 +104,6 @@ fun AppearanceScreen(
     val tagLocal = stringResource(R.string.tag_local)
     val tagCjk = stringResource(R.string.tag_cjk)
     val tagLigature = stringResource(R.string.tag_ligature)
-    val tagLight = stringResource(R.string.tag_light_scheme)
-    val defaultSchemeTitle = stringResource(R.string.scheme_default)
     // 标签配色在 @Composable 作用域先取好（下方 capTags 等在普通 map 中构造 BadgeSpec）。
     // 能力标签一律中性：标签只说明事实，不抢可点元素的注意力。
     val cTertiary = MaterialTheme.colorScheme.onSurfaceVariant
@@ -134,14 +132,19 @@ fun AppearanceScreen(
                 tags = if (spec.userUploaded) listOf(BadgeSpec(tagLocal, cTertiary)) else listOf(BadgeSpec(tagCjk, cPrimary)),
             )
         }
-    // 配色列表：浅色方案打「浅色」标，便于在以暗色为主的列表里一眼分辨。
-    val schemeOptions = TerminalThemes.all.map { s ->
-        DropdownOption(
-            id = s.id,
-            title = if (s.id == TerminalThemes.DEFAULT_ID || s.id == TerminalThemes.DEFAULT_LIGHT_ID) defaultSchemeTitle else s.name,
-            tags = if (!s.isDark) listOf(BadgeSpec(tagLight, cSecondary)) else emptyList(),
-            leading = { SchemeSwatches(s) },
-        )
+    val moreSchemes = stringResource(R.string.scheme_more)
+    val schemeOptions = remember(moreSchemes) {
+        TerminalThemes.schemes.pairs.map { pair ->
+            DropdownOption(pair.dark, pair.name, leading = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    SchemeSwatches(TerminalThemes.byId(pair.dark))
+                    SchemeSwatches(TerminalThemes.byId(pair.light))
+                }
+            })
+        } + TerminalThemes.schemes.more.mapIndexed { i, extra ->
+            DropdownOption(extra.id, extra.name, leading = { SchemeSwatches(TerminalThemes.byId(extra.id)) },
+                heading = moreSchemes.takeIf { i == 0 })
+        }
     }
 
     val snackbarState = remember { SnackbarHostState() }
@@ -296,30 +299,26 @@ fun AppearanceScreen(
                 }
 
                 SectionHeader(stringResource(R.string.section_colors))
-                // 联动开启后拆成两套（深色用 / 浅色用），关闭时只有一套——避免平时多摆一个用不上的选项。
+                val light = colors.scheme(inDark = false)
+                val paired = TerminalThemes.schemes.pairs.any { it.dark == colors.dark && it.light == light }
                 SettingsGroup {
-                    SwitchRow(
-                        icon = MokeIcons.Contrast,
-                        title = stringResource(R.string.scheme_follows_theme),
-                        checked = schemeFollowsTheme,
-                        onCheckedChange = onSchemeFollowsTheme,
-                    )
                     DropdownSettingRow(
-                        icon = if (schemeFollowsTheme) MokeIcons.DarkMode else MokeIcons.Palette,
-                        title = stringResource(if (schemeFollowsTheme) R.string.color_scheme_dark else R.string.color_scheme),
+                        icon = MokeIcons.Palette,
+                        title = stringResource(R.string.color_scheme),
+                        // Earlier versions let each theme have any scheme.
+                        subtitle = if (paired) "" else stringResource(R.string.scheme_light_uses, schemeName(light, inDark = false)),
                         options = schemeOptions,
-                        selectedId = schemeId,
+                        selectedId = colors.dark,
+                        missingTitle = schemeName(colors.dark, inDark = true),
                         onSelect = onSelectScheme,
                     )
-                    if (schemeFollowsTheme) {
-                        DropdownSettingRow(
-                            icon = MokeIcons.LightMode,
-                            title = stringResource(R.string.color_scheme_light),
-                            options = schemeOptions,
-                            selectedId = lightSchemeId,
-                            onSelect = onSelectLightScheme,
-                        )
-                    }
+                    SwitchRow(
+                        icon = MokeIcons.Contrast,
+                        title = stringResource(R.string.high_contrast),
+                        subtitle = if (systemHighContrast && !colors.highContrast) stringResource(R.string.high_contrast_system) else "",
+                        checked = colors.highContrast,
+                        onCheckedChange = onHighContrast,
+                    )
                 }
 
                 SectionHeader(stringResource(R.string.section_cursor))
@@ -353,7 +352,6 @@ fun AppearanceScreen(
                     modifier = Modifier.fillMaxHeight().widthIn(max = 1080.dp).fillMaxWidth(),
                 ) {
                     AppearancePreview(
-                        // 预览必须跟"眼下真正生效"的那套一致，否则联动开启时改一个下拉、预览却不动。
                         schemeId = effectiveSchemeId,
                         primaryFontId = primaryFontId,
                         fallbackFontId = fallbackFontId,
@@ -379,7 +377,6 @@ fun AppearanceScreen(
                 val previewHeight = (fontSizeSp * lineSpacing * 1.6f * 5 + 40).dp.coerceAtMost(200.dp)
                 // 顶部固定实时预览：字体/字号/配色/光标任一改动都即时反映
                 AppearancePreview(
-                    // 预览必须跟"眼下真正生效"的那套一致，否则联动开启时改一个下拉、预览却不动。
                     schemeId = effectiveSchemeId,
                     primaryFontId = primaryFontId,
                     fallbackFontId = fallbackFontId,
@@ -420,11 +417,19 @@ private fun ToneSample(color: Color) {
     Box(Modifier.size(24.dp).background(color, androidx.compose.foundation.shape.CircleShape))
 }
 
-/** 配色前导：5 个小色块（背景 / 红 / 绿 / 蓝 / 前景）。 */
+/** The name of a scheme, and which side of it if that is not the one of the theme. */
+@Composable
+private fun schemeName(id: String, inDark: Boolean): String {
+    val scheme = TerminalThemes.byId(id)
+    if (scheme.isDark == inDark) return scheme.name
+    return stringResource(R.string.scheme_side, scheme.name, stringResource(if (scheme.isDark) R.string.theme_dark else R.string.theme_light))
+}
+
+/** 配色前导：5 个小色块（背景 / 红 / 绿 / 蓝 / 前景）。描边让底色与菜单相近的那面也看得出边界。 */
 @Composable
 private fun SchemeSwatches(s: TermColorScheme) {
     Row(
-        modifier = Modifier.clip(MokeShapes.xs),
+        modifier = Modifier.clip(MokeShapes.xs).border(1.dp, MaterialTheme.colorScheme.outlineVariant, MokeShapes.xs),
         horizontalArrangement = Arrangement.spacedBy(0.dp),
     ) {
         listOf(s.bg, s.ansi[1], s.ansi[2], s.ansi[4], s.fg).forEach { c ->

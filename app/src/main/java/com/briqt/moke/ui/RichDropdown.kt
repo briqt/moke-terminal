@@ -33,6 +33,8 @@ data class DropdownOption(
     val tags: List<BadgeSpec> = emptyList(),
     val status: String? = null,
     val leading: (@Composable () -> Unit)? = null,
+    /** Names the group that begins with this option. */
+    val heading: String? = null,
 )
 
 /**

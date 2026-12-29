@@ -153,6 +153,7 @@ internal fun DocumentPage(app: AppPages, page: Screen.FileViewer) {
     val primaryFontId by vm.primaryFontId.collectAsState()
     val fallbackFontId by vm.fallbackFontId.collectAsState()
     val schemeId by vm.effectiveSchemeId.collectAsState()
+    val highContrast by vm.highContrast.collectAsState()
     val scope = rememberCoroutineScope()
     var recovering by remember(page) { mutableStateOf(false) }
     DisposableEffect(page) { onDispose { app.networkOver = null } }
@@ -190,6 +191,7 @@ internal fun DocumentPage(app: AppPages, page: Screen.FileViewer) {
         primaryFontId = vm.fonts.effectivePrimaryId(primaryFontId),
         fallbackFontId = vm.fonts.effectiveFallbackId(fallbackFontId),
         schemeId = schemeId,
+        highContrast = highContrast,
         openFontStream = vm.fonts::openFontStream,
         onRetry = {
             once {

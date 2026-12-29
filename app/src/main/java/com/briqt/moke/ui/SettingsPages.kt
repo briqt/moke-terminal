@@ -18,6 +18,7 @@ internal fun SettingsPage(app: AppPages, page: Screen, onBack: () -> Unit) {
             val themeMode by vm.themeMode.collectAsState()
             val tone by vm.tone.collectAsState()
             val colors by vm.terminalColors.collectAsState()
+            val systemHighContrast by vm.systemHighContrast.collectAsState()
             val effectiveSchemeId by vm.effectiveSchemeId.collectAsState()
             val primaryFontId by vm.primaryFontId.collectAsState()
             val fallbackFontId by vm.fallbackFontId.collectAsState()
@@ -33,9 +34,8 @@ internal fun SettingsPage(app: AppPages, page: Screen, onBack: () -> Unit) {
                 tone = tone,
                 onThemeMode = { vm.setThemeMode(it) },
                 onTone = { vm.setTone(it) },
-                schemeId = colors.dark,
-                lightSchemeId = colors.light,
-                schemeFollowsTheme = colors.followsTheme,
+                colors = colors,
+                systemHighContrast = systemHighContrast,
                 effectiveSchemeId = effectiveSchemeId,
                 primaryFontId = primaryFontId,
                 fallbackFontId = fallbackFontId,
@@ -47,9 +47,8 @@ internal fun SettingsPage(app: AppPages, page: Screen, onBack: () -> Unit) {
                 cursorStyle = cursorStyle,
                 cursorBlink = cursorBlink,
                 resolveTypeface = vm.fonts::resolveTypeface,
-                onSelectScheme = { vm.setColorScheme(it) },
-                onSelectLightScheme = { vm.setLightColorScheme(it) },
-                onSchemeFollowsTheme = { vm.setSchemeFollowsTheme(it) },
+                onSelectScheme = { vm.setTerminalScheme(it) },
+                onHighContrast = { vm.setHighContrast(it) },
                 onSelectPrimary = { vm.setPrimaryFont(it) },
                 onSelectFallback = { vm.setFallbackFont(it) },
                 onFontSize = { vm.setFontSize(it) },

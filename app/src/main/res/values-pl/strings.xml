@@ -225,7 +225,11 @@
     <string name="line_spacing">Interlinia</string>
     <string name="letter_spacing">Odstęp między znakami</string>
     <string name="color_scheme">Schemat kolorów</string>
-    <string name="scheme_default">Domyślny</string>
+    <string name="scheme_more">Więcej (tylko ciemne)</string>
+    <string name="scheme_light_uses">Jasny motyw używa schematu %1$s.</string>
+    <string name="scheme_side">%1$s (%2$s)</string>
+    <string name="high_contrast">Wysoki kontrast</string>
+    <string name="high_contrast_system">Wysoki kontrast jest włączony w ustawieniach systemu.</string>
     <string name="cursor_block">Blok</string>
     <string name="cursor_underline">Podkreślenie</string>
     <string name="cursor_bar">Kreska</string>
@@ -382,7 +386,6 @@
     <string name="theme_system">Systemowy</string>
     <string name="theme_light">Jasny</string>
     <string name="theme_dark">Ciemny</string>
-    <string name="tag_light_scheme">Jasny</string>
     <string name="keyboard_mode">Tryb klawiatury</string>
     <string name="kbmode_secure">Znaki</string>
     <string name="kbmode_secure_desc">Bez podpowiedzi i autokorekty</string>
@@ -398,9 +401,6 @@
     <string name="remote_close_end_warning">Zatrzymuje programy w zdalnej sesji bez pytania. Tej operacji nie można cofnąć.</string>
     <string name="action_reveal">Pokaż</string>
     <string name="action_hide">Ukryj</string>
-    <string name="scheme_follows_theme">Zgodnie z motywem aplikacji</string>
-    <string name="color_scheme_dark">Schemat kolorów · tryb ciemny</string>
-    <string name="color_scheme_light">Schemat kolorów · tryb jasny</string>
     <string name="menu_terminal_input">Terminal i wprowadzanie</string>
     <string name="ignore_battery_optimizations">Ignoruj optymalizację baterii</string>
     <string name="ignore_battery_optimizations_desc">Ogranicza rozłączenia w tle i przy wyłączonym ekranie.</string>

@@ -204,7 +204,11 @@
     <string name="line_spacing">Spasi baris</string>
     <string name="letter_spacing">Spasi huruf</string>
     <string name="color_scheme">Skema warna</string>
-    <string name="scheme_default">Default</string>
+    <string name="scheme_more">Lainnya (hanya gelap)</string>
+    <string name="scheme_light_uses">Tema terang menggunakan %1$s.</string>
+    <string name="scheme_side">%1$s (%2$s)</string>
+    <string name="high_contrast">Kontras tinggi</string>
+    <string name="high_contrast_system">Kontras tinggi aktif di setelan sistem.</string>
     <string name="cursor_block">Blok</string>
     <string name="cursor_underline">Garis bawah</string>
     <string name="cursor_bar">Batang</string>
@@ -361,7 +365,6 @@
     <string name="theme_system">Ikuti sistem</string>
     <string name="theme_light">Terang</string>
     <string name="theme_dark">Gelap</string>
-    <string name="tag_light_scheme">Terang</string>
     <string name="keyboard_mode">Mode keyboard</string>
     <string name="kbmode_secure">Karakter</string>
     <string name="kbmode_secure_desc">Tanpa saran atau koreksi</string>
@@ -377,9 +380,6 @@
     <string name="remote_close_end_warning">Menghentikan program di sesi jarak jauh tanpa bertanya. Tindakan ini tidak dapat dibatalkan.</string>
     <string name="action_reveal">Tampilkan</string>
     <string name="action_hide">Sembunyikan</string>
-    <string name="scheme_follows_theme">Ikuti tema aplikasi</string>
-    <string name="color_scheme_dark">Skema warna · mode gelap</string>
-    <string name="color_scheme_light">Skema warna · mode terang</string>
     <string name="menu_terminal_input">Terminal &amp; input</string>
     <string name="ignore_battery_optimizations">Abaikan pengoptimalan baterai</string>
     <string name="ignore_battery_optimizations_desc">Mengurangi putus koneksi di latar belakang atau saat layar mati.</string>

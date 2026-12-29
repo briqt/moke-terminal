@@ -204,7 +204,11 @@
     <string name="line_spacing">줄 간격</string>
     <string name="letter_spacing">글자 간격</string>
     <string name="color_scheme">색상표</string>
-    <string name="scheme_default">기본값</string>
+    <string name="scheme_more">더보기(다크 전용)</string>
+    <string name="scheme_light_uses">라이트 테마에는 %1$s 색상표가 적용됩니다.</string>
+    <string name="scheme_side">%1$s(%2$s)</string>
+    <string name="high_contrast">고대비</string>
+    <string name="high_contrast_system">시스템 설정에서 고대비가 켜져 있습니다.</string>
     <string name="cursor_block">블록</string>
     <string name="cursor_underline">밑줄</string>
     <string name="cursor_bar">세로선</string>
@@ -361,7 +365,6 @@
     <string name="theme_system">시스템 설정</string>
     <string name="theme_light">라이트</string>
     <string name="theme_dark">다크</string>
-    <string name="tag_light_scheme">라이트</string>
     <string name="keyboard_mode">키보드 모드</string>
     <string name="kbmode_secure">문자</string>
     <string name="kbmode_secure_desc">추천 및 자동 수정 없음</string>
@@ -377,9 +380,6 @@
     <string name="remote_close_end_warning">묻지 않고 원격 세션의 프로그램을 즉시 중지합니다. 이 작업은 되돌릴 수 없습니다.</string>
     <string name="action_reveal">표시</string>
     <string name="action_hide">숨기기</string>
-    <string name="scheme_follows_theme">앱 테마 따르기</string>
-    <string name="color_scheme_dark">색상표 · 다크 모드</string>
-    <string name="color_scheme_light">색상표 · 라이트 모드</string>
     <string name="menu_terminal_input">터미널 및 입력</string>
     <string name="ignore_battery_optimizations">배터리 최적화 무시</string>
     <string name="ignore_battery_optimizations_desc">백그라운드나 화면이 꺼진 동안 연결 끊김을 줄입니다.</string>

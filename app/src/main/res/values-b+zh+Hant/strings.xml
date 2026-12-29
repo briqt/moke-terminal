@@ -204,7 +204,11 @@
     <string name="line_spacing">行距</string>
     <string name="letter_spacing">字距</string>
     <string name="color_scheme">配色方案</string>
-    <string name="scheme_default">預設</string>
+    <string name="scheme_more">更多（僅深色）</string>
+    <string name="scheme_light_uses">淺色主題使用 %1$s。</string>
+    <string name="scheme_side">%1$s（%2$s）</string>
+    <string name="high_contrast">高對比</string>
+    <string name="high_contrast_system">系統已開啟高對比。</string>
     <string name="cursor_block">方塊</string>
     <string name="cursor_underline">底線</string>
     <string name="cursor_bar">直線</string>
@@ -361,7 +365,6 @@
     <string name="theme_system">依系統設定</string>
     <string name="theme_light">淺色</string>
     <string name="theme_dark">深色</string>
-    <string name="tag_light_scheme">淺色</string>
     <string name="keyboard_mode">鍵盤模式</string>
     <string name="kbmode_secure">字元</string>
     <string name="kbmode_secure_desc">不聯想、不自動校正</string>
@@ -377,9 +380,6 @@
     <string name="remote_close_end_warning">不詢問，直接停止遠端工作階段中的程式。此操作無法復原。</string>
     <string name="action_reveal">顯示</string>
     <string name="action_hide">隱藏</string>
-    <string name="scheme_follows_theme">跟隨應用程式主題</string>
-    <string name="color_scheme_dark">配色方案 · 深色模式</string>
-    <string name="color_scheme_light">配色方案 · 淺色模式</string>
     <string name="menu_terminal_input">終端機與輸入</string>
     <string name="ignore_battery_optimizations">忽略電池最佳化</string>
     <string name="ignore_battery_optimizations_desc">減少應用程式在背景或螢幕關閉時斷線。</string>

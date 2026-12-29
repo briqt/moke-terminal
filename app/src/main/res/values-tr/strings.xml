@@ -211,7 +211,11 @@
     <string name="line_spacing">Satır aralığı</string>
     <string name="letter_spacing">Harf aralığı</string>
     <string name="color_scheme">Renk düzeni</string>
-    <string name="scheme_default">Varsayılan</string>
+    <string name="scheme_more">Daha fazla (yalnızca koyu)</string>
+    <string name="scheme_light_uses">Açık tema %1$s düzenini kullanır.</string>
+    <string name="scheme_side">%1$s (%2$s)</string>
+    <string name="high_contrast">Yüksek kontrast</string>
+    <string name="high_contrast_system">Yüksek kontrast sistem ayarlarında açık.</string>
     <string name="cursor_block">Blok</string>
     <string name="cursor_underline">Alt çizgi</string>
     <string name="cursor_bar">Çubuk</string>
@@ -368,7 +372,6 @@
     <string name="theme_system">Sistem</string>
     <string name="theme_light">Açık</string>
     <string name="theme_dark">Koyu</string>
-    <string name="tag_light_scheme">Açık</string>
     <string name="keyboard_mode">Klavye modu</string>
     <string name="kbmode_secure">Karakter</string>
     <string name="kbmode_secure_desc">Öneri ve otomatik düzeltme yok</string>
@@ -384,9 +387,6 @@
     <string name="remote_close_end_warning">Uzak oturumdaki programları sormadan durdurur. Bu işlem geri alınamaz.</string>
     <string name="action_reveal">Göster</string>
     <string name="action_hide">Gizle</string>
-    <string name="scheme_follows_theme">Uygulama temasını izle</string>
-    <string name="color_scheme_dark">Renk düzeni · koyu mod</string>
-    <string name="color_scheme_light">Renk düzeni · açık mod</string>
     <string name="menu_terminal_input">Terminal ve giriş</string>
     <string name="ignore_battery_optimizations">Pil optimizasyonunu yoksay</string>
     <string name="ignore_battery_optimizations_desc">Arka planda veya ekran kapalıyken kopmaları azaltır.</string>

@@ -225,7 +225,11 @@
     <string name="line_spacing">Межстрочный интервал</string>
     <string name="letter_spacing">Межбуквенный интервал</string>
     <string name="color_scheme">Цветовая схема</string>
-    <string name="scheme_default">По умолчанию</string>
+    <string name="scheme_more">Ещё (только тёмные)</string>
+    <string name="scheme_light_uses">В светлой теме используется %1$s.</string>
+    <string name="scheme_side">%1$s (%2$s)</string>
+    <string name="high_contrast">Высокая контрастность</string>
+    <string name="high_contrast_system">Высокая контрастность включена в настройках системы.</string>
     <string name="cursor_block">Блок</string>
     <string name="cursor_underline">Подчёркивание</string>
     <string name="cursor_bar">Линия</string>
@@ -382,7 +386,6 @@
     <string name="theme_system">Системная</string>
     <string name="theme_light">Светлая</string>
     <string name="theme_dark">Тёмная</string>
-    <string name="tag_light_scheme">Светлая</string>
     <string name="keyboard_mode">Режим клавиатуры</string>
     <string name="kbmode_secure">Символы</string>
     <string name="kbmode_secure_desc">Без подсказок и автоисправления</string>
@@ -398,9 +401,6 @@
     <string name="remote_close_end_warning">Останавливает программы в удалённой сессии без подтверждения. Это действие нельзя отменить.</string>
     <string name="action_reveal">Показать</string>
     <string name="action_hide">Скрыть</string>
-    <string name="scheme_follows_theme">Как у темы приложения</string>
-    <string name="color_scheme_dark">Цветовая схема · тёмная</string>
-    <string name="color_scheme_light">Цветовая схема · светлая</string>
     <string name="menu_terminal_input">Терминал и ввод</string>
     <string name="ignore_battery_optimizations">Без оптимизации батареи</string>
     <string name="ignore_battery_optimizations_desc">Уменьшает обрывы в фоне и при выключенном экране.</string>

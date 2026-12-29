@@ -211,7 +211,11 @@
     <string name="line_spacing">Zeilenabstand</string>
     <string name="letter_spacing">Zeichenabstand</string>
     <string name="color_scheme">Farbschema</string>
-    <string name="scheme_default">Standard</string>
+    <string name="scheme_more">Weitere (nur dunkel)</string>
+    <string name="scheme_light_uses">Das helle Design verwendet %1$s.</string>
+    <string name="scheme_side">%1$s (%2$s)</string>
+    <string name="high_contrast">Hoher Kontrast</string>
+    <string name="high_contrast_system">Hoher Kontrast ist in den Systemeinstellungen aktiviert.</string>
     <string name="cursor_block">Block</string>
     <string name="cursor_underline">Unterstrich</string>
     <string name="cursor_bar">Strich</string>
@@ -368,7 +372,6 @@
     <string name="theme_system">System folgen</string>
     <string name="theme_light">Hell</string>
     <string name="theme_dark">Dunkel</string>
-    <string name="tag_light_scheme">Hell</string>
     <string name="keyboard_mode">Tastaturmodus</string>
     <string name="kbmode_secure">Zeichen</string>
     <string name="kbmode_secure_desc">Keine Vorschläge oder Korrekturen</string>
@@ -384,9 +387,6 @@
     <string name="remote_close_end_warning">Stoppt Programme in der entfernten Sitzung ohne Rückfrage. Dies kann nicht rückgängig gemacht werden.</string>
     <string name="action_reveal">Anzeigen</string>
     <string name="action_hide">Ausblenden</string>
-    <string name="scheme_follows_theme">App-Design folgen</string>
-    <string name="color_scheme_dark">Farbschema · Dunkelmodus</string>
-    <string name="color_scheme_light">Farbschema · Hellmodus</string>
     <string name="menu_terminal_input">Terminal und Eingabe</string>
     <string name="ignore_battery_optimizations">Akkuoptimierung ignorieren</string>
     <string name="ignore_battery_optimizations_desc">Verringert Abbrüche im Hintergrund oder bei Bildschirm aus.</string>

@@ -218,7 +218,11 @@
     <string name="line_spacing">Interlineado</string>
     <string name="letter_spacing">Espaciado entre letras</string>
     <string name="color_scheme">Esquema de colores</string>
-    <string name="scheme_default">Predeterminado</string>
+    <string name="scheme_more">Más (solo oscuros)</string>
+    <string name="scheme_light_uses">El tema claro usa %1$s.</string>
+    <string name="scheme_side">%1$s (%2$s)</string>
+    <string name="high_contrast">Alto contraste</string>
+    <string name="high_contrast_system">El alto contraste está activado en los ajustes del sistema.</string>
     <string name="cursor_block">Bloque</string>
     <string name="cursor_underline">Subrayado</string>
     <string name="cursor_bar">Barra</string>
@@ -375,7 +379,6 @@
     <string name="theme_system">Según el sistema</string>
     <string name="theme_light">Claro</string>
     <string name="theme_dark">Oscuro</string>
-    <string name="tag_light_scheme">Claro</string>
     <string name="keyboard_mode">Modo de teclado</string>
     <string name="kbmode_secure">Carácter</string>
     <string name="kbmode_secure_desc">Sin sugerencias ni correcciones</string>
@@ -391,9 +394,6 @@
     <string name="remote_close_end_warning">Detiene los programas de la sesión remota sin preguntar. Esta acción no se puede deshacer.</string>
     <string name="action_reveal">Mostrar</string>
     <string name="action_hide">Ocultar</string>
-    <string name="scheme_follows_theme">Seguir tema de la app</string>
-    <string name="color_scheme_dark">Esquema de colores · modo oscuro</string>
-    <string name="color_scheme_light">Esquema de colores · modo claro</string>
     <string name="menu_terminal_input">Terminal y entrada</string>
     <string name="ignore_battery_optimizations">Ignorar optimización de batería</string>
     <string name="ignore_battery_optimizations_desc">Reduce desconexiones en segundo plano o con la pantalla apagada.</string>

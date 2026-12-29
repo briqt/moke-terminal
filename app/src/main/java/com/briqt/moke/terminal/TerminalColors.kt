@@ -30,7 +30,7 @@ import kotlinx.coroutines.launch
 data class TerminalColorChoice(
     val dark: String = TerminalThemes.DEFAULT_ID,
     val light: String = TerminalThemes.DEFAULT_LIGHT_ID,
-    /** Whether the light theme has [light]. Otherwise it has [dark] as well. */
+    /** Off for those who once chose [dark] for both themes. The settings only turn it on now. */
     val followsTheme: Boolean = true,
     val highContrast: Boolean = false,
     val theme: ThemeMode = ThemeMode.SYSTEM,

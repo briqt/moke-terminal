@@ -204,7 +204,11 @@
     <string name="line_spacing">行間</string>
     <string name="letter_spacing">文字間隔</string>
     <string name="color_scheme">配色</string>
-    <string name="scheme_default">デフォルト</string>
+    <string name="scheme_more">その他（ダークのみ）</string>
+    <string name="scheme_light_uses">ライトテーマでは %1$s を使用します。</string>
+    <string name="scheme_side">%1$s（%2$s）</string>
+    <string name="high_contrast">ハイコントラスト</string>
+    <string name="high_contrast_system">システム設定でハイコントラストが有効です。</string>
     <string name="cursor_block">ブロック</string>
     <string name="cursor_underline">下線</string>
     <string name="cursor_bar">縦棒</string>
@@ -361,7 +365,6 @@
     <string name="theme_system">システム設定</string>
     <string name="theme_light">ライト</string>
     <string name="theme_dark">ダーク</string>
-    <string name="tag_light_scheme">ライト</string>
     <string name="keyboard_mode">キーボードモード</string>
     <string name="kbmode_secure">文字</string>
     <string name="kbmode_secure_desc">予測変換・自動修正なし</string>
@@ -377,9 +380,6 @@
     <string name="remote_close_end_warning">確認せずにリモートセッション内のプログラムを停止します。この操作は取り消せません。</string>
     <string name="action_reveal">表示</string>
     <string name="action_hide">非表示</string>
-    <string name="scheme_follows_theme">アプリのテーマに合わせる</string>
-    <string name="color_scheme_dark">配色 · ダークモード</string>
-    <string name="color_scheme_light">配色 · ライトモード</string>
     <string name="menu_terminal_input">ターミナルと入力</string>
     <string name="ignore_battery_optimizations">バッテリーの最適化を無視</string>
     <string name="ignore_battery_optimizations_desc">バックグラウンドや画面消灯中の切断を減らします。</string>

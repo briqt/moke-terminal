@@ -229,7 +229,11 @@
     <string name="line_spacing">行距</string>
     <string name="letter_spacing">字间距</string>
     <string name="color_scheme">配色方案</string>
-    <string name="scheme_default">默认</string>
+    <string name="scheme_more">更多（仅深色）</string>
+    <string name="scheme_light_uses">浅色主题使用 %1$s。</string>
+    <string name="scheme_side">%1$s（%2$s）</string>
+    <string name="high_contrast">高对比度</string>
+    <string name="high_contrast_system">系统已开启高对比度。</string>
     <string name="cursor_block">方块</string>
     <string name="cursor_underline">下划线</string>
     <string name="cursor_bar">竖线</string>
@@ -406,7 +410,6 @@
     <string name="theme_system">跟随系统</string>
     <string name="theme_light">浅色</string>
     <string name="theme_dark">深色</string>
-    <string name="tag_light_scheme">浅色</string>
 
     <!-- 终端软键盘模式 -->
     <string name="keyboard_mode">键盘模式</string>
@@ -428,11 +431,6 @@
     <!-- 凭据显隐 -->
     <string name="action_reveal">显示</string>
     <string name="action_hide">隐藏</string>
-
-    <!-- 终端配色随明暗联动 -->
-    <string name="scheme_follows_theme">随主题自动切换</string>
-    <string name="color_scheme_dark">配色方案 · 深色模式</string>
-    <string name="color_scheme_light">配色方案 · 浅色模式</string>
 
     <!-- 设置分组 -->
     <string name="menu_terminal_input">终端与输入</string>

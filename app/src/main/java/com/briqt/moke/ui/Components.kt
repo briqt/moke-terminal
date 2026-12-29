@@ -972,6 +972,7 @@ fun DropdownSettingRow(
             }
             MokeDropdownMenu(expanded = open, onDismissRequest = { open = false }) {
                 options.forEach { opt ->
+                    opt.heading?.let { MenuSectionLabel(it) }
                     MenuChoice(opt.id == selectedId, onClick = { onSelect(opt.id); open = false }, optionIcon) { OptionRow(opt, selected = opt.id == selectedId) }
                 }
                 footer?.invoke { open = false }

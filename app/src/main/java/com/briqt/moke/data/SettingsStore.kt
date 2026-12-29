@@ -370,18 +370,6 @@ class SettingsStore internal constructor(
         preferencesStore.edit { it[key] = v.coerceIn(SPACING_RANGE) }
     }
 
-    suspend fun setColorScheme(id: String) {
-        preferencesStore.edit { it[colorSchemeKey] = id }
-    }
-
-    suspend fun setLightColorScheme(id: String) {
-        preferencesStore.edit { it[lightColorSchemeKey] = id }
-    }
-
-    suspend fun setSchemeFollowsTheme(on: Boolean) {
-        preferencesStore.edit { it[schemeFollowsThemeKey] = on }
-    }
-
     /** [id] names a pair or one that only has a dark side. Both sides of a pair change, and follow the theme from then on. */
     suspend fun setTerminalScheme(id: String) {
         val light = TerminalThemes.schemes.pairs.firstOrNull { it.dark == id }?.light

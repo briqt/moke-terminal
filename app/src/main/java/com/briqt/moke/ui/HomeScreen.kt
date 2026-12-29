@@ -577,7 +577,7 @@ private fun SessionListMenu(
 }
 
 @Composable
-private fun MenuSectionLabel(text: String) {
+internal fun MenuSectionLabel(text: String) {
     Text(
         text,
         style = MaterialTheme.typography.titleSmall,

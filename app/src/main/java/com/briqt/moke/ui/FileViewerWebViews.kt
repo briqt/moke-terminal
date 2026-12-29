@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.net.toUri
 import com.briqt.moke.core.uniffi.PageImage
+import com.briqt.moke.core.uniffi.highContrastInk
 import com.briqt.moke.R
 import com.briqt.moke.terminal.FontCatalog
 import com.briqt.moke.terminal.TerminalThemes
@@ -312,11 +313,39 @@ internal fun resolveViewerCodePalette(schemeId: String?): ViewerCodePalette? {
     )
 }
 
+/** The syntax colours that viewer.css has by itself, which it shows without a palette or for a name that one lacks. */
+internal fun viewerSyntaxColors(dark: Boolean): Map<String, String> =
+    if (dark) mapOf("keyword" to "#D6B88C", "string" to "#72C48F", "number" to "#D89B7B", "type" to "#9EC2D6", "func" to "#C9C3E6", "inserted" to "#6EC28C", "deleted" to "#EB7697")
+    else mapOf("keyword" to "#7A4B16", "string" to "#2A7449", "number" to "#8F3E19", "type" to "#1F5B78", "func" to "#4E3B7A", "inserted" to "#206A40", "deleted" to "#A6244A")
+
+/** The colours of code with the contrast that terminals have, each on the ground it really lies on. */
+private fun raisedCodePalette(schemeId: String, ground: ViewerGround): JSONObject {
+    val palette = resolveViewerCodePalette(schemeId)
+        ?: return JSONObject(viewerSyntaxColors(ground.dark).mapValues { (_, hex) -> ground.raised(hex) })
+    fun raise(hex: String, usual: Boolean = false) = raisedInk(hex, palette.bg, usual)
+    return palette.copy(
+        fg = raise(palette.fg, usual = true), gutter = raise(palette.gutter), comment = raise(palette.comment),
+        keyword = raise(palette.keyword), string = raise(palette.string), number = raise(palette.number),
+        type = raise(palette.type), func = raise(palette.func), inserted = raise(palette.inserted), deleted = raise(palette.deleted),
+    ).toJson()
+}
+
+private fun raisedInk(hex: String, paper: String, usual: Boolean): String {
+    fun rgb(value: String) = (parseArgbHex(value) and 0xFFFFFF).toUInt()
+    return String.format(Locale.US, "#%06X", highContrastInk(rgb(hex), rgb(paper), usual).toInt() and 0xFFFFFF)
+}
+
 /** The page a document lies on. */
 internal data class ViewerGround(val dark: Boolean, private val colors: Map<String, String>) {
     val background: Int get() = colors["bg"]?.let(::parseArgbHex) ?: if (dark) 0xFF0D0D0D.toInt() else 0xFFF2F2F2.toInt()
     val backgroundHex: String get() = String.format(Locale.US, "#%06X", background and 0xFFFFFF)
     fun toJson(): JSONObject = JSONObject(colors)
+    /** Readable on the page and on the blocks that stand out from it. */
+    internal fun raised(hex: String, usual: Boolean = false): String =
+        raisedInk(raisedInk(hex, backgroundHex, usual), colors["surface"] ?: backgroundHex, usual)
+    internal fun raised() = copy(colors = colors.mapValues { (name, hex) ->
+        if (name in setOf("ink", "muted", "outline")) raised(hex, usual = name == "ink") else hex
+    })
 }
 
 @Composable
@@ -336,14 +365,15 @@ internal fun buildAppearanceJson(
     primaryFontId: String,
     fallbackFontId: String,
     schemeId: String,
+    highContrast: Boolean,
 ): JSONObject {
-    val palette = resolveViewerCodePalette(schemeId)
+    val palette = if (highContrast) raisedCodePalette(schemeId, ground) else resolveViewerCodePalette(schemeId)?.toJson()
     return JSONObject()
         .put("theme", if (ground.dark) "dark" else "light")
-        .put("ground", ground.toJson())
+        .put("ground", (if (highContrast) ground.raised() else ground).toJson())
         .put("primaryFontId", primaryFontId.ifBlank { FontCatalog.DEFAULT_ID })
         .put("fallbackFontId", fallbackFontId)
-        .put("palette", palette?.toJson() ?: JSONObject.NULL)
+        .put("palette", palette ?: JSONObject.NULL)
 }
 
 private fun buildInitOptionsJson(
@@ -407,6 +437,7 @@ internal fun TrustedCodeViewerWebView(
     primaryFontId: String = FontCatalog.DEFAULT_ID,
     fallbackFontId: String = "",
     schemeId: String = TerminalThemes.DEFAULT_ID,
+    highContrast: Boolean,
     openFontStream: (String) -> InputStream? = { null },
     searchQuery: String,
     onEditorState: (savedCount: Int, dirty: Boolean, canUndo: Boolean, canRedo: Boolean) -> Unit,
@@ -444,6 +475,7 @@ internal fun TrustedCodeViewerWebView(
     val latestPrimaryFontId by rememberUpdatedState(primaryFontId)
     val latestFallbackFontId by rememberUpdatedState(fallbackFontId)
     val latestSchemeId by rememberUpdatedState(schemeId)
+    val latestHighContrast by rememberUpdatedState(highContrast)
     val latestOpenFontStream by rememberUpdatedState(openFontStream)
     val latestSearch by rememberUpdatedState(searchQuery)
 
@@ -624,10 +656,11 @@ internal fun TrustedCodeViewerWebView(
                     val initPrimary = latestPrimaryFontId
                     val initFallback = latestFallbackFontId
                     val initScheme = latestSchemeId
+                    val initHighContrast = latestHighContrast
                     val initMode = latestJsMode
                     val initWrap = latestWrap
                     val initSearch = latestSearch
-                    val appearance = buildAppearanceJson(initDark, initPrimary, initFallback, initScheme)
+                    val appearance = buildAppearanceJson(initDark, initPrimary, initFallback, initScheme, initHighContrast)
                     val opts = buildInitOptionsJson(
                         appearance = appearance,
                         fileName = latestFileName,
@@ -643,7 +676,7 @@ internal fun TrustedCodeViewerWebView(
                     initializedSavedCount = latestSavedCount
                     appliedJsMode = initMode
                     appliedWrap = initWrap
-                    appliedAppearanceKey = appearanceKey(initDark, initPrimary, initFallback, initScheme)
+                    appliedAppearanceKey = appearanceKey(initDark, initPrimary, initFallback, initScheme, initHighContrast)
                     appliedSearch = initSearch
                     view.setBackgroundColor(viewerCanvasBackgroundColor(initDark, initMode, initScheme))
                     view.evaluateJavascript(
@@ -681,7 +714,7 @@ internal fun TrustedCodeViewerWebView(
         }
     }
 
-    val currentAppearanceKey = appearanceKey(ground, primaryFontId, fallbackFontId, schemeId)
+    val currentAppearanceKey = appearanceKey(ground, primaryFontId, fallbackFontId, schemeId, highContrast)
 
     LaunchedEffect(pageLoadedTick, documentRevision) {
         if (!handle.pageReady || initializedRevision == documentRevision) return@LaunchedEffect
@@ -692,7 +725,7 @@ internal fun TrustedCodeViewerWebView(
         appliedAppearanceKey = currentAppearanceKey
         bridge.documentText = documentText
         webView.setBackgroundColor(viewerCanvasBackgroundColor(ground, jsMode, schemeId))
-        val appearance = buildAppearanceJson(ground, primaryFontId, fallbackFontId, schemeId)
+        val appearance = buildAppearanceJson(ground, primaryFontId, fallbackFontId, schemeId, highContrast)
         val opts = buildInitOptionsJson(
             appearance, fileName, jsMode, wrapLines, editableAllowed, savedCount,
             docUrl = documentFile?.let { largeDocumentUrl(bridgeToken, documentRevision) },
@@ -725,7 +758,7 @@ internal fun TrustedCodeViewerWebView(
         webView.setBackgroundColor(viewerCanvasBackgroundColor(ground, jsMode, schemeId))
         if (!handle.pageReady || appliedAppearanceKey == currentAppearanceKey) return@LaunchedEffect
         appliedAppearanceKey = currentAppearanceKey
-        val appearance = buildAppearanceJson(ground, primaryFontId, fallbackFontId, schemeId)
+        val appearance = buildAppearanceJson(ground, primaryFontId, fallbackFontId, schemeId, highContrast)
         handle.eval("window.MokeViewer && window.MokeViewer.setAppearance($appearance);")
     }
 
@@ -742,8 +775,8 @@ internal fun TrustedCodeViewerWebView(
 }
 
 /** Tells whether the page already has what it is to look like. */
-private fun appearanceKey(ground: ViewerGround, primaryFontId: String, fallbackFontId: String, schemeId: String) =
-    "${ground.hashCode()}|$primaryFontId|$fallbackFontId|$schemeId"
+private fun appearanceKey(ground: ViewerGround, primaryFontId: String, fallbackFontId: String, schemeId: String, highContrast: Boolean) =
+    "${ground.hashCode()}|$primaryFontId|$fallbackFontId|$schemeId|$highContrast"
 
 internal enum class SandboxRequestKind { DOCUMENT, LOCAL, NETWORK, FORBIDDEN }
 

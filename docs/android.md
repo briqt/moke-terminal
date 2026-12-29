@@ -32,6 +32,7 @@ Install `mosh-server` on the remote host and make sure the device can reach its 
 - **Proxies**: mosh needs a SOCKS5 proxy that supports UDP forwarding. HTTP, HTTPS and SOCKS4 proxies cannot carry it.
 - **SSH jump hosts**: the jump host only carries the SSH connection that starts mosh. UDP traffic goes straight from the device to the target, which must be directly reachable.
 - **Scrollback**: mosh synchronizes the current screen, so output that scrolls by quickly may be missing from the local history. Use tmux on the remote host to keep the full history.
+- **Terminal colors**: mosh does not tell programs the colors of the terminal, so they may choose ones that are meant for a dark background.
 
 ## Session alerts
 
@@ -57,4 +58,5 @@ How long a session lasts depends on the network and on Android background restri
 - **Port forwarding** listens only on the device's loopback interface.
 - **SSH keys** can be generated as Ed25519 or RSA 4096, or imported in OpenSSH, PEM, PKCS#8 and PPK formats.
 - **Text editing** handles remote text files up to 5 MB. If the connection drops, reconnect in place and save without losing the draft.
+- **Color schemes** have a dark and a light side and follow the theme. Those under **More** only change the dark one. With **High contrast** on, text that is hard to tell from its background is made lighter or darker. Some programs that are already running keep their earlier colors until they are restarted.
 - **Languages** other than English and Simplified Chinese are machine-translated. [Corrections are welcome](../CONTRIBUTING.md#translations).

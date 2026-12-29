@@ -238,8 +238,10 @@ class MokeViewModel(app: Application) : AndroidViewModel(app) {
     /** What was chosen for the colors of terminals, which does not say what they have now. */
     val terminalColors: StateFlow<TerminalColorChoice> = settings.terminalColors
         .stateIn(viewModelScope, SharingStarted.Eagerly, TerminalColorChoice())
-    /** The scheme that terminals, the preview and the file viewer have now. */
+    /** The scheme that terminals, the preview and the file viewer have now, and whether its text is raised. */
     val effectiveSchemeId: StateFlow<String> = application.terminalColors.schemeId
+    val highContrast: StateFlow<Boolean> = application.terminalColors.highContrast
+    val systemHighContrast: StateFlow<Boolean> = application.terminalColors.systemHighContrast
 
     val primaryFontId: StateFlow<String> = settings.primaryFontId
         .stateIn(viewModelScope, SharingStarted.Eagerly, FontCatalog.DEFAULT_ID)
@@ -1022,11 +1024,9 @@ class MokeViewModel(app: Application) : AndroidViewModel(app) {
         return true
     }
 
-    fun setColorScheme(id: String) = viewModelScope.launch { settings.setColorScheme(id) }
+    fun setTerminalScheme(id: String) = viewModelScope.launch { settings.setTerminalScheme(id) }
 
-    fun setLightColorScheme(id: String) = viewModelScope.launch { settings.setLightColorScheme(id) }
-
-    fun setSchemeFollowsTheme(on: Boolean) = viewModelScope.launch { settings.setSchemeFollowsTheme(on) }
+    fun setHighContrast(on: Boolean) = viewModelScope.launch { settings.setHighContrast(on) }
 
     fun setPrimaryFont(id: String) = viewModelScope.launch { settings.setPrimaryFont(id) }
 
