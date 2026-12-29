@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use super::Platform;
 
-const LIMIT: usize = 128 * 1024;
+pub(super) const LIMIT: usize = 128 * 1024;
 const MAX_SUMMARY: usize = 3;
 
 /// What one release changes on one platform, in one language.

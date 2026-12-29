@@ -47,7 +47,6 @@ pub struct ReleaseFiles {
     /// File name of the package.
     pub package: String,
     pub package_url: String,
-    pub notes_url: String,
 }
 
 /// What the releases API lists for a release.
@@ -74,12 +73,20 @@ pub fn release_files(tag: &str, target: PackageTarget) -> Option<ReleaseFiles> {
         _ => return None,
     };
     let package = format!("moke-terminal-{tag}{suffix}");
-    let folder = format!("{REPOSITORY}/releases/download/{tag}");
     Some(ReleaseFiles {
-        package_url: format!("{folder}/{package}"),
-        notes_url: format!("{folder}/{NOTES}"),
+        package_url: address(tag, &package),
         package,
     })
+}
+
+/// Where the notes of the release `tag` are, if it has any. None if the tag is not a version.
+pub(super) fn notes_url(tag: &str) -> Option<String> {
+    version::of_tag(tag)?;
+    Some(address(tag, NOTES))
+}
+
+fn address(tag: &str, file: &str) -> String {
+    format!("{REPOSITORY}/releases/download/{tag}/{file}")
 }
 
 /// Reads the API's JSON of the release `tag`. None if it is not a release, or too long.

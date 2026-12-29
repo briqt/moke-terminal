@@ -7,6 +7,7 @@ use moke_domain::update::*;
 use serde_json::{Value, json};
 
 const RELEASES: &str = "https://github.com/briqt/moke-terminal/releases";
+const API: &str = "https://api.github.com/repos/briqt/moke-terminal/releases";
 const TAG: &str = "v1.2.0-rc.2";
 
 fn page(tag: &str) -> String {
@@ -382,12 +383,163 @@ const APK: PackageTarget = PackageTarget {
 fn addresses_are_only_made_for_versions() {
     let files = release_files("v0.3.0", APK).unwrap();
     assert_eq!(files.package, "moke-terminal-v0.3.0.apk");
+    let contents = contents_request("v0.3.0").unwrap();
+    assert_eq!(contents.url, format!("{API}/tags/v0.3.0"));
+    assert_eq!((contents.limit, contents.follow), (4 * 1024 * 1024, true));
+    let notes = notes_request("v0.3.0", None).unwrap();
     assert_eq!(
-        files.notes_url,
+        notes.url,
         format!("{RELEASES}/download/v0.3.0/release-notes.json")
     );
+    assert_eq!((notes.limit, notes.follow), (128 * 1024, true));
     for tag in ["", "nightly", "0.3.0", "v0.3.0/../v0.2.0", "v0.3.0?a"] {
         assert_eq!(release_files(tag, APK), None, "{tag}");
+        assert_eq!(contents_request(tag), None, "{tag}");
+        assert_eq!(notes_request(tag, None), None, "{tag}");
+    }
+}
+
+#[test]
+fn notes_are_not_asked_for_where_there_are_none() {
+    let asked = |has_notes| {
+        let contents = ReleaseContents {
+            package_bytes: None,
+            has_notes,
+        };
+        notes_request(TAG, Some(contents))
+    };
+    assert_eq!(asked(false), None);
+    assert_eq!(asked(true), notes_request(TAG, None));
+}
+
+fn answer(status: u16, text: impl Into<String>) -> UpdateReply {
+    UpdateReply::Answer {
+        status,
+        text: text.into(),
+    }
+}
+
+fn asks(previews: bool, replies: &[UpdateReply]) -> UpdateRequest {
+    match check_step("1.0.0", previews, replies) {
+        CheckStep::Ask { request } => request,
+        done => panic!("{done:?}"),
+    }
+}
+
+fn outcome(previews: bool, replies: &[UpdateReply]) -> CheckOutcome {
+    match check_step("1.0.0", previews, replies) {
+        CheckStep::Done { outcome } => outcome,
+        ask => panic!("{ask:?}"),
+    }
+}
+
+fn failed(reason: CheckFailure) -> CheckOutcome {
+    CheckOutcome::Failed { reason }
+}
+
+fn offered(tag: &str) -> CheckOutcome {
+    CheckOutcome::Newer {
+        release: Release {
+            tag: tag.into(),
+            page: page(tag),
+        },
+    }
+}
+
+#[test]
+fn a_check_asks_the_interface_first() {
+    let accept = Some("application/vnd.github+json".into());
+    for (previews, path) in [(false, "/latest"), (true, "?per_page=20")] {
+        let request = asks(previews, &[]);
+        assert_eq!(request.url, format!("{API}{path}"));
+        assert_eq!((request.limit, request.follow), (4 * 1024 * 1024, true));
+        assert_eq!(
+            (request.user_agent.as_str(), &request.accept),
+            ("moke-terminal", &accept)
+        );
+        let list = json!([entry("v1.1.0"), entry("v1.2.0-rc.1")]).to_string();
+        let newest = if previews { "v1.2.0-rc.1" } else { "v1.1.0" };
+        assert_eq!(outcome(previews, &[answer(200, list)]), offered(newest));
+        // Time can run out just after the answer has come.
+        let late = UpdateReply::Missing {
+            reason: NoAnswer::Timeout,
+        };
+        let list = entry("v1.1.0").to_string();
+        assert_eq!(
+            outcome(previews, &[answer(200, list), late]),
+            offered("v1.1.0")
+        );
+        let same = entry("v1.0.0").to_string();
+        assert_eq!(
+            outcome(previews, &[answer(200, same)]),
+            CheckOutcome::Current
+        );
+    }
+}
+
+#[test]
+fn only_a_refusal_goes_on_to_the_website() {
+    for status in [403, 429] {
+        let refused = answer(status, "");
+        let feed = asks(true, std::slice::from_ref(&refused));
+        assert_eq!(feed.url, format!("{RELEASES}.atom"));
+        assert_eq!((feed.limit, feed.follow), (4 * 1024 * 1024, true));
+        let latest = asks(false, std::slice::from_ref(&refused));
+        assert_eq!(latest.url, format!("{RELEASES}/latest"));
+        assert!(!latest.follow);
+        assert_eq!((feed.accept, latest.accept), (None, None));
+
+        let xml = atom(&atom_entry("v1.2.0-rc.2", "Moke Terminal v1.2.0-rc.2"));
+        let both = |second| [refused.clone(), second];
+        assert_eq!(
+            outcome(true, &both(answer(200, xml.clone()))),
+            offered("v1.2.0-rc.2")
+        );
+        assert_eq!(
+            outcome(false, &both(answer(302, page("v1.1.0")))),
+            offered("v1.1.0")
+        );
+        // The refusal is what there is to say when that does not help either.
+        let missing = |reason| UpdateReply::Missing { reason };
+        for (previews, second) in [
+            (true, answer(503, xml.clone())),
+            (true, answer(200, "<html/>")),
+            (true, missing(NoAnswer::Timeout)),
+            (false, answer(200, page("v1.1.0"))),
+            (false, answer(302, "")),
+            (false, answer(302, page("nightly"))),
+            (false, missing(NoAnswer::Network)),
+        ] {
+            assert_eq!(
+                outcome(previews, &both(second.clone())),
+                failed(CheckFailure::Server { status }),
+                "{second:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_failed_check_says_why() {
+    for (reply, reason) in [
+        (answer(404, ""), CheckFailure::NoReleases),
+        (answer(500, ""), CheckFailure::Server { status: 500 }),
+        (answer(304, ""), CheckFailure::Server { status: 304 }),
+        // Also what is too long to be read.
+        (answer(200, ""), CheckFailure::Unreadable),
+    ] {
+        assert_eq!(outcome(true, &[reply]), failed(reason));
+    }
+    for (reason, failure) in [
+        (NoAnswer::Timeout, CheckFailure::Timeout),
+        (NoAnswer::Certificate, CheckFailure::Certificate),
+        (NoAnswer::Network, CheckFailure::Network),
+        (NoAnswer::Other, CheckFailure::Unreadable),
+    ] {
+        assert_eq!(
+            outcome(false, &[UpdateReply::Missing { reason }]),
+            failed(failure)
+        );
     }
 }
 

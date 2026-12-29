@@ -11,31 +11,62 @@ const TARGET: PackageTarget = PackageTarget {
     kind: PackageKind::Apk,
 };
 
-#[uniffi::remote(Enum)]
-pub enum ReleaseSource {
-    Api,
-    Feed,
-    Redirect,
-}
-
 #[uniffi::remote(Record)]
 pub struct Release {
     pub tag: String,
     pub page: String,
 }
 
+#[uniffi::remote(Record)]
+pub struct UpdateRequest {
+    pub url: String,
+    pub user_agent: String,
+    pub accept: Option<String>,
+    pub limit: u64,
+    pub follow: bool,
+}
+
 #[uniffi::remote(Enum)]
-pub enum UpdateCheck {
+pub enum UpdateReply {
+    Answer { status: u16, text: String },
+    Missing { reason: NoAnswer },
+}
+
+#[uniffi::remote(Enum)]
+pub enum NoAnswer {
+    Timeout,
+    Certificate,
+    Network,
+    Other,
+}
+
+#[uniffi::remote(Enum)]
+pub enum CheckStep {
+    Ask { request: UpdateRequest },
+    Done { outcome: CheckOutcome },
+}
+
+#[uniffi::remote(Enum)]
+pub enum CheckOutcome {
     Current,
     Newer { release: Release },
+    Failed { reason: CheckFailure },
+}
+
+#[uniffi::remote(Enum)]
+pub enum CheckFailure {
+    NoReleases,
+    Server { status: u16 },
     Unreadable,
+    Timeout,
+    Certificate,
+    Network,
 }
 
 #[uniffi::remote(Record)]
 pub struct ReleaseFiles {
     pub package: String,
     pub package_url: String,
-    pub notes_url: String,
 }
 
 #[uniffi::remote(Record)]
@@ -62,13 +93,18 @@ pub fn is_version_newer(candidate: String, current: String) -> bool {
 }
 
 #[uniffi::export]
-pub fn check_releases(
-    source: ReleaseSource,
-    text: String,
-    current: String,
-    previews: bool,
-) -> UpdateCheck {
-    domain::check_releases(source, &text, &current, previews)
+pub fn check_step(current: String, previews: bool, replies: Vec<UpdateReply>) -> CheckStep {
+    domain::check_step(&current, previews, &replies)
+}
+
+#[uniffi::export]
+pub fn contents_request(tag: String) -> Option<UpdateRequest> {
+    domain::contents_request(&tag)
+}
+
+#[uniffi::export]
+pub fn notes_request(tag: String, contents: Option<ReleaseContents>) -> Option<UpdateRequest> {
+    domain::notes_request(&tag, contents)
 }
 
 #[uniffi::export]

@@ -1,18 +1,20 @@
 // Copyright (C) 2026 briqt
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Update checks without I/O: which release to offer, where its files are and what its notes say.
-//! The apps make the requests and hand over what came back.
+//! Update checks without I/O: what to ask, which release to offer, where its files are and what its
+//! notes say. The apps make the requests and hand over what came back.
 
 mod feed;
 mod files;
 mod notes;
+mod requests;
 mod version;
 
 use serde_json::Value;
 
 pub use files::*;
 pub use notes::*;
+pub use requests::*;
 pub use version::is_version_newer;
 
 /// Where releases are published. Every address given out starts with it.
