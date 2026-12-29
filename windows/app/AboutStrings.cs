@@ -17,8 +17,6 @@ internal static partial class Strings
     internal static string NoReports => Zh ? "暂无记录" : "No reports";
     internal static string ReadReportsError => Zh ? "无法读取崩溃记录。" : "Couldn't read crash reports.";
     internal static string DeleteReport => Zh ? "删除此记录？" : "Delete this report?";
-    internal static string DeleteReportError => Zh ? "无法删除记录。" : "Couldn't delete the report.";
-    internal static string SaveReportError => Zh ? "无法保存记录。" : "Couldn't save the report.";
     internal static string ReportSaved => Zh ? "已保存" : "Saved";
     internal static string ReportCopied => Zh ? "已复制" : "Copied";
 }

@@ -41,7 +41,7 @@ public sealed partial class MainWindow
                         host.Send("restart", row.Id, complete: result => LaunchResult(row, result));
                 }
             }
-            else ShowError("read");
+            else Report("layout", result.Str("code") is "" or "busy" or "closed" or "cancelled" ? "" : "read");
             RefreshShells();
             bool maximize = maximized;
             Activate();

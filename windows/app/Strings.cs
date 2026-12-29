@@ -65,6 +65,8 @@ internal static partial class Strings
         "denied" or "blocked" => Zh ? "请检查程序的运行权限。" : "Check permission to run the program.",
         _ => Zh ? "暂无其他错误信息。" : "No additional error information is available."
     };
+    internal static string Concerning(string subject, string message) => Zh ? $"{subject}：{message}" : $"{subject}: {message}";
+    internal static string HideDetails => Zh ? "收起" : "Hide details";
     internal static string ErrorNumber(string code) => Zh ? $"系统错误 {code}" : $"System error {code}";
     internal static string Settings => Zh ? "设置" : "Settings";
     internal static string Appearance => Zh ? "外观" : "Appearance";
@@ -104,26 +106,18 @@ internal static partial class Strings
     internal static string On => Zh ? "开" : "On";
     internal static string Off => Zh ? "关" : "Off";
 
-    internal static string Error(string code) => code switch
+    // For a code without a text of its own.
+    internal static string OperationFailed => Zh ? "操作失败。" : "Operation failed.";
+    internal static string Notice(string place, string code) => HostError(place + "." + code);
+    internal static string CheckAccess
     {
-        "ime" => Zh ? "输入法不可用。" : "Text input is unavailable.",
-        "path_quoting" => Zh ? "无法确定此 Shell 的路径引号规则，未插入文件路径。" :
-            "Unknown quoting rules for this shell. No paths were inserted.",
-        "no_text" => Zh ? "剪贴板中没有文本。" : "The clipboard contains no text.",
-        "clipboard" => Zh ? "剪贴板不可用。" : "The clipboard is unavailable.",
-        "render" or "surface" => Zh ? "无法显示终端。" : "Couldn't display the terminal.",
-        "start" => Zh ? "无法启动 Shell。" : "Couldn't start the shell.",
-        "changed" => Zh ? "选中的文本已变化。" : "The selection changed.",
-        "busy" => Zh ? "终端正忙，请重试。" : "The terminal is busy. Try again.",
-        "too_large" => Zh ? "粘贴内容过大。" : "The content is too large to paste.",
-        "expired" => Zh ? "已过撤销时间。" : "The undo period has ended.",
-        "tooBroad" => Zh ? "其他用户也能访问设置目录。" : "Other users have access to the settings folder.",
-        "unverified" => Zh ? "无法确认设置目录的权限。" : "Couldn't verify permissions on the settings folder.",
-        "recovered" => Zh ? "已从备份恢复设置。" : "Restored settings from a backup.",
-        "read" => Zh ? "无法读取设置。" : "Couldn't read settings.",
-        "write" => Zh ? "无法保存设置。" : "Couldn't save settings.",
-        _ => Zh ? "操作失败。" : "Operation failed."
-    };
+        get
+        {
+            string folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".moke");
+            return Zh ? $"请在目录属性的「安全」中检查可访问的用户：{folder}" :
+                $"Check who has access under Security in the folder properties: {folder}";
+        }
+    }
 
     internal static string Detail(JsonElement state, int elapsed)
     {

@@ -86,7 +86,7 @@ impl Hub {
         self.workspace.writer = Some(Recorder::new(
             crate::SESSION_END.clone(),
             move |data, current| file.save(data, current),
-            move || shared.events.notify(0, "storage", json!("write")),
+            move || shared.events.notify(0, "storage", json!("layoutWrite")),
         ));
         Ok(json!({"tabs":entries,"active":active}))
     }

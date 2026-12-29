@@ -30,7 +30,7 @@ public sealed partial class MainWindow
             licenses.Children.Add(LicensePanel(false));
             licenses.Children.Add(LicensePanel(true));
         }
-        ClearError("crash");
+        Withdraw("crash");
         LoadReports(reportId);
     }
 

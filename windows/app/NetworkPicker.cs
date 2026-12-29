@@ -134,7 +134,7 @@ public sealed partial class MainWindow
                         if (ticket != networkPage || !browsing) return;
                         if (!ok || networkEntries.GetValueOrDefault(id).Str("stamp") != entry.Str("stamp"))
                         {
-                            ShowError("network", Strings.Net("tailnet_devices_stale"));
+                            Report("network", "tailnet_devices_stale", message: Strings.Net("tailnet_devices_stale"));
                             return;
                         }
                         LeaveNetworks();

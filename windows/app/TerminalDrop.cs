@@ -75,10 +75,7 @@ public sealed partial class MainWindow
             if (!await ready.Task.WaitAsync(TimeSpan.FromSeconds(3))) return;
             if (Current() && active && focus)
                 host.Send("dropFiles", view, new() { ["paths"] = paths }, result =>
-                {
-                    if (Current() && active && focus && result.FileDropError() is { } code)
-                        ShowError(code);
-                });
+                    Report("drop", result.Str("code"), attached: Current() && active && focus));
         }
         catch (TimeoutException) { }
         finally

@@ -203,8 +203,8 @@ login, bell, notification, done, finished, failed, output, disconnected or ended
 Show message first if nonempty. Otherwise working uses percent if present,
 then program. running uses program and seconds, fullScreen just program,
 done uses seconds, failed uses exitCode when present, output uses directory.
-Storage warnings are tooBroad, unverified, recovered, read or write. Failed
-writes also return status error with code write. Surface these to the user.
+Storage warnings are tooBroad, unverified, recovered, read, write or
+layoutWrite. Failed writes also return status error with code write.
 
 A result is `{"id":1,"status":"ok"}` or `{"id":1,"status":"error","code":"start"}`.
 Cancellation and shutdown use status `cancelled` and `closed`. Cancellation
@@ -249,6 +249,26 @@ Some codes mean something else in one place. Prefix them with `config.` for
 `configError` and `manage.` for creating, renaming or closing a remote
 session. Without a text of its own the prefixed code gets the common one. An
 empty code is a plain disconnect.
+
+## Notices
+
+`moke_notice(place, len, code, len, attached)` decides whether a failure is
+shown and where: 0 nowhere, 1 beside the session, form or list it is about,
+2 over the page. Pass the operation as `place`, its original error code, and
+whether what it belongs to is still there. An empty code means that the
+request was not accepted. The text is `moke_message` of `place.code`. The
+places are `window`, `start`, `settings`, `storage`, `layout`, `paste`, `drop`,
+`copy`, `terminal`, `launch`, `duplicate`, `close`, `disconnect`, `undo`,
+`login`, `answer`, `control`, `manage`, `hosts`, `shells` and `report`.
+An `error` event without a place in its code belongs to `terminal`. A failed
+copy or paste without a command arrives as `copy.` or `paste.` and the code.
+
+No notice changes the size of the panel. One strip lies over its top. Ask
+`moke_strip(host, view, reach, was)` before showing it, with the physical
+pixels it reaches into the panel from its edge, margin included, and -1 for
+`was`. A result of 1 puts it at the bottom, because the cursor or the last
+output is under its place at the top. While it is shown ask again after each
+wake with its present place, 0 or 1. Only the cursor moves it then.
 
 ## Program clipboard writes
 

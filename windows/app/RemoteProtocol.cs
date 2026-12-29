@@ -336,6 +336,8 @@ internal sealed class Connection(RemoteHost target)
     internal bool ControlRequired { get; private set; }
     internal bool ControlChallenge { get; private set; }
     internal bool ControlPending { get; private set; }
+    // Why the last attempt to log in again failed.
+    internal string ControlIssue { get; private set; } = "";
     internal bool RequireControl(ulong attempt, bool challenge = false)
     {
         if (attempt == 0 || attempt != Attempt || Target.Protocol != "mosh" || Stage == "disconnected") return false;
@@ -347,10 +349,12 @@ internal sealed class Connection(RemoteHost target)
     {
         Command = command;
         ControlPending = true;
+        ControlIssue = "";
     }
-    internal void EndControl(bool restored)
+    internal void EndControl(bool restored, string issue = "")
     {
         if (!ControlPending) return;
+        ControlIssue = restored ? "" : issue;
         ControlPending = false;
         Command = 0;
         Question = null;
@@ -459,6 +463,7 @@ internal sealed class Connection(RemoteHost target)
         Management = null;
         Attempt = attempt;
         ControlRequired = ControlChallenge = false;
+        ControlIssue = "";
         Question = null;
         return true;
     }

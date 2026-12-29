@@ -343,6 +343,7 @@ public sealed partial class MainWindow
         // The window or font may have changed while the terminal was hidden.
         if (!show) Root.UpdateLayout();
         Layout(Root.ActualWidth);
+        UpdateStrip();
     }
 
     private void BackFromSettings()
@@ -372,7 +373,7 @@ public sealed partial class MainWindow
         if (loading || (host.Closing && host.Phase != ClosePhase.Preparing)) return;
         if (!host.Send("set", args: new() { ["patch"] = new JsonObject { [key] = value } }, complete: result =>
         {
-            if (!result.Ok()) ShowError("write");
+            Report("settings", result.Ok() ? "" : result.Str("code") is "busy" or "closed" ? "" : "write");
             complete?.Invoke(result.Ok());
         })) complete?.Invoke(false);
     }

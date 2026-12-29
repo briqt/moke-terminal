@@ -114,7 +114,14 @@ impl View {
         };
         let shell = self.shell.as_ref().ok_or("closed")?;
         let text = if selection.is_some() {
-            Some(shell.selected(self.held.ok_or("changed")?).await?)
+            match shell.selected(self.held.ok_or("changed")?).await {
+                // Without a command to answer, name what was too large.
+                Err("too_large") if id == 0 => {
+                    self.error("copy.too_large");
+                    return Ok(());
+                }
+                text => Some(text?),
+            }
         } else {
             None
         };
@@ -264,7 +271,12 @@ impl View {
             && !matches!(code, "closed" | "cancelled")
             && (t.selection.is_some() || self.can_paste() && self.input() == t.destination)
         {
-            self.error(code)
+            let place = if t.selection.is_some() {
+                "copy"
+            } else {
+                "paste"
+            };
+            self.error(&format!("{place}.{code}"))
         }
     }
     pub(super) fn pasting(&self) -> bool {

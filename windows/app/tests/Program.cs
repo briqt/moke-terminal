@@ -4,6 +4,7 @@
 #nullable enable annotations
 using System.Text;
 using System.Text.Json;
+using System.Xml.Linq;
 using MokeTerminal;
 using System.Diagnostics;
 
@@ -91,22 +92,38 @@ internal static unsafe class Program
         Expect(Native.moke_destroy(host));
         Console.WriteLine($"panic={panic}, results={count}, {string.Join(", ", statuses)}");
     }
-    private static void CheckFileDrop()
+    // Anything that shares a row or a panel with the terminal changes its size,
+    // and a full screen program then draws everything again.
+    private static void CheckTerminalRoom()
     {
-        static string? Error(string json)
+        XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
+        using var source = typeof(Program).Assembly.GetManifestResourceStream("MainWindow.xaml")!;
+        var page = XDocument.Load(source);
+        var around = page.Descendants().Single(e => (string?)e.Attribute(x + "Name") == "Panel").Ancestors().ToList();
+        if (around.Count < 6 || around.Any(e => e.Name.LocalName == "StackPanel"))
+            throw new Exception("The terminal shares a stack");
+        foreach (var size in around.Where(e => e.Name.LocalName == "Grid")
+            .SelectMany(g => g.Elements().Where(e => e.Name.LocalName is "Grid.RowDefinitions" or "Grid.ColumnDefinitions"))
+            .SelectMany(d => d.Elements()))
+            if (((string?)size.Attribute("Height") ?? (string?)size.Attribute("Width")) is "Auto")
+                throw new Exception("The terminal shares its room with content of varying size");
+        var strip = page.Descendants().Single(e => (string?)e.Attribute(x + "Name") == "Strip");
+        if ((string?)strip.Attribute("Canvas.ZIndex") != "1" || (string?)strip.Attribute("VerticalAlignment") != "Top" ||
+            (string?)strip.Parent!.Attribute(x + "Name") != "Root") throw new Exception("Notices are no overlay");
+    }
+
+    private static void CheckNotices()
+    {
+        foreach (var (place, code, attached, route) in new[]
         {
-            using var doc = JsonDocument.Parse(json);
-            return doc.RootElement.FileDropError();
-        }
-        if (Error("""{"status":"ok"}""") != null ||
-            Error("""{"status":"cancelled"}""") != null ||
-            Error("""{"status":"closed"}""") != null ||
-            Error("""{"status":"error","code":"stale"}""") != null ||
-            Error("""{"status":"error","code":"missing"}""") != null ||
-            Error("""{"status":"error","code":"path_quoting"}""") != "path_quoting" ||
-            Error("""{"status":"error","code":"too_large"}""") != "too_large" ||
-            Error("""{"status":"error","code":"busy"}""") != "busy")
-            throw new Exception("Unexpected file drop error");
+            ("paste", "no_text", true, NoticeRoute.Silent), ("paste", "", true, NoticeRoute.Silent),
+            ("paste", "too_large", true, NoticeRoute.Float), ("paste", "too_large", false, NoticeRoute.Silent),
+            ("login", "changed", true, NoticeRoute.InPlace), ("login", "changed", false, NoticeRoute.Float),
+            ("无", "unheard", false, NoticeRoute.Float)
+        })
+            if (Native.Notice(place, code, attached) != route) throw new Exception($"Wrong place for {place} {code}");
+        if (Strings.Notice("paste", "too_large") == Strings.HostError("too_large") ||
+            Strings.Notice("undo", "unheard") != Strings.OperationFailed) throw new Exception("Wrong notice text");
     }
 
     private static void CheckDetail()
@@ -583,7 +600,7 @@ internal static unsafe class Program
         var drop = WindowLayout.Hit(80, 2, 28, 28, 1.125);
         Expect(add.X + add.Width, drop.X);
         Expect(add.Y + add.Height, 34);
-        CheckFileDrop();
+        CheckTerminalRoom();
         CheckDetail();
         CheckRemote();
         Expect(sizeof(Native.Size), 28);
@@ -603,6 +620,7 @@ internal static unsafe class Program
             Native.Message("hostRefused", true) != "目标主机拒绝连接。" || Native.Message("no such code", false) != null ||
             Strings.HostError("config.permission") != Strings.HostError("permission"))
             throw new Exception("Wrong error text");
+        CheckNotices();
         Expect(Native.moke_measure(96, 120, 30, 21, out var normal));
         Expect(Native.moke_measure(192, 120, 30, 21, out var large));
         Expect((int)large.Width, (int)normal.Width * 2);

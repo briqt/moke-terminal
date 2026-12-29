@@ -780,3 +780,23 @@ fn a_link_click_cannot_follow_a_pending_fractional_scroll_or_steal_shift() {
         .unwrap();
     });
 }
+
+#[test]
+fn the_shown_picture_tells_which_rows_somebody_follows() {
+    let kernel = Kernel::new();
+    kernel.handle().block_on(async {
+        tokio::time::timeout(Duration::from_secs(15), async {
+            // An editor, with its status in the last row and the cursor above.
+            let open = async |size: moke_vt::Size| {
+                let text = format!("\x1b[{}Hstatus\x1b[3;5H", size.rows);
+                Shell::sample(&kernel, 1, size, text.into_bytes()).await
+            };
+            let mut v = shown(open).await;
+            let last = wait_for_line(&mut v, "status").await as u32;
+            assert_eq!(v.shared.followed.load(Ordering::Acquire), 2 << 16 | last);
+            v.close(&kernel).await;
+        })
+        .await
+        .unwrap();
+    });
+}

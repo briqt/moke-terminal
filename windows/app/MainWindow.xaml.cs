@@ -79,7 +79,7 @@ public sealed partial class MainWindow : Window
         }), EndingSession,
             // A window that is checking whether it may close can be gone a moment later.
             () => !host.Closing && !(host.Phase == ClosePhase.Checking && closeTarget == null));
-        host.Failed += ShowError;
+        host.Failed += code => Report("window", code);
         host.Received += Receive;
         host.PrepareShutdown = PrepareShutdown;
         host.Stopped += Finish;
@@ -139,10 +139,12 @@ public sealed partial class MainWindow : Window
             if (action.Length == 0 || bound != menuView || current?.Id != menuView) return;
             if (action == "find") OpenFind();
             else if (action == "openLink") OpenLink(menuView, menuLink);
-            else if (action == "copyLink")
-                host.Send("copyLink", menuView, new() { ["url"] = menuLink },
-                    result => { if (result.Str("status") == "error") ShowError(result.Str("code")); });
-            else if (action != "paste") host.Send(action, menuView);
+            else if (action != "paste")
+            {
+                var row = current;
+                host.Send(action, menuView, action == "copyLink" ? new() { ["url"] = menuLink } : null, result =>
+                    Report(action is "copy" or "copyLink" ? "copy" : "terminal", result.Str("code"), row));
+            }
             else
             {
                 // The flyout can close before the terminal regains keyboard focus.
@@ -153,12 +155,9 @@ public sealed partial class MainWindow : Window
                 {
                     if (epoch != inputEpoch || view != bound || !active || !focus || !CanType ||
                         expandOnce || RemoteMenuOpen || modal || offTerminal || menu.IsOpen || host.Closing) return;
-                    host.Send(action, view, target, result =>
-                    {
-                        if (epoch == inputEpoch && view == bound && focus && CanType && !offTerminal &&
-                            result.Str("status") == "error" && result.Str("code") is not ("stale" or "missing"))
-                            ShowError(result.Str("code"));
-                    });
+                    var source = current;
+                    host.Send(action, view, target, result => Report("paste", result.Str("code"), source,
+                        attached: epoch == inputEpoch && view == bound && focus && CanType && !offTerminal));
                 }
                 if (focus) Submit();
                 else DispatcherQueue.TryEnqueue(Submit);
@@ -172,7 +171,12 @@ public sealed partial class MainWindow : Window
         };
         LoginPane.KeyDown += (_, e) =>
         {
-            if (!e.Handled && e.Key == VirtualKey.Escape && current?.Remote?.ActiveQuestion is { } question)
+            if (!e.Handled && e.Key == VirtualKey.Escape && closeComparison != null)
+            {
+                e.Handled = true;
+                closeComparison();
+            }
+            else if (!e.Handled && e.Key == VirtualKey.Escape && current?.Remote?.ActiveQuestion is { } question)
             {
                 e.Handled = true;
                 Answer(current, question, false);
@@ -188,6 +192,7 @@ public sealed partial class MainWindow : Window
         SetupControls();
         SetupPreferences();
         SetupClosing();
+        SetupNotices();
     }
 
     internal void Launch()
@@ -195,7 +200,7 @@ public sealed partial class MainWindow : Window
         void Begin(JsonElement result)
         {
             if (host.Closing) return;
-            if (!result.Ok()) ShowError("read");
+            Report("settings", result.Str("code") is "" or "busy" or "closed" ? "" : "read");
             Restore(result.Field("data"));
             CheckRemoteSupport();
             LoadWindow();
@@ -224,7 +229,7 @@ public sealed partial class MainWindow : Window
             RememberBounds();
             CheckCrashNotice();
         }
-        catch (Exception e) { Native.OutputDebugString($"Terminal setup {e.HResult}\n"); ShowError("start"); }
+        catch (Exception e) { Native.OutputDebugString($"Terminal setup {e.HResult}\n"); Notify(NoticeKind.Session, "start", Strings.Notice("start", "terminal")); }
     }
 
     private void Receive(JsonElement msg)
@@ -232,7 +237,7 @@ public sealed partial class MainWindow : Window
         var kind = msg.Str("event");
         if (kind.Length == 0)
         {
-            if (msg.Str("status") == "error") ShowError(msg.Str("code"));
+            if (msg.Str("status") == "error") Report("window", msg.Str("code"));
             return;
         }
         var value = msg.Field("value");
@@ -243,12 +248,12 @@ public sealed partial class MainWindow : Window
             return;
         }
         if (kind == "sections") { Sections(value); return; }
-        if (kind == "storage") { ShowError(value.GetString() ?? "read"); return; }
-        if (kind == "error") { ShowError(msg.Str("code")); return; }
+        if (kind == "storage") { StorageNotice(value.GetString() ?? "read"); return; }
+        if (kind == "error") { TerminalNotice(msg.Number("view"), msg.Str("code")); return; }
         if (kind == "recovered")
         {
-            ClearError("render");
-            ClearError("surface");
+            Withdraw("terminal.render");
+            Withdraw("terminal.surface");
             return;
         }
         if (msg.Field("view") is not { ValueKind: JsonValueKind.Number } view || !view.TryGetUInt64(out ulong id)) return;
@@ -266,7 +271,7 @@ public sealed partial class MainWindow : Window
                 if (row.Remote is { } login && login.TrustNotice(value))
                 {
                     bool jump = value.Flag("jump");
-                    ShowError($"trustNotSaved-{id}-{jump}", Strings.TrustNotSaved(login.Target.Destination(jump)));
+                    Report("trust", jump ? "jumpNotSaved" : "notSaved", row, Strings.TrustNotSaved(login.Target.Destination(jump)));
                 }
                 break;
             case "manageAsk":
@@ -306,11 +311,7 @@ public sealed partial class MainWindow : Window
     {
         if (host.Phase != ClosePhase.Ready || keys == null || target?.CanConnect == false) return;
         if (duplicate != null && (duplicate.Remote != null || duplicate.Hidden || !sessions.Contains(duplicate) ||
-            duplicate.State.Str("shell").Length == 0))
-        {
-            ShowError("busy");
-            return;
-        }
+            duplicate.State.Str("shell").Length == 0)) return;
         if (target != null && target.RouteNetwork != "" && !networkReady)
         {
             var origin = navigationEpoch;
@@ -411,6 +412,7 @@ public sealed partial class MainWindow : Window
         UpdateNotice();
         UpdateConnection();
         UpdateFind();
+        UpdateStrip();
     }
 
     private void FocusTerminal()
@@ -419,7 +421,7 @@ public sealed partial class MainWindow : Window
         if (!CanType)
         {
             if (chooser != null) { chooser.FocusList(); return; }
-            paneFocus?.Focus(FocusState.Programmatic);
+            (paneFocus ?? StripButton)?.Focus(FocusState.Programmatic);
             return;
         }
         Terminal.Focus(FocusState.Programmatic);
@@ -515,7 +517,7 @@ public sealed partial class MainWindow : Window
         bound = 0;
         focus = false;
         edge.Stop();
-        dismiss.Stop();
+        passing.Stop();
         elapsed.Stop();
         placement.Stop();
         undoDeadline.Stop();

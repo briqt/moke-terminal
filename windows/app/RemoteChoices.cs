@@ -156,7 +156,7 @@ public sealed partial class MainWindow
         {
             if (catalog == null || waiting != null || catalog.Busy)
             {
-                Error(Strings.Error("busy"));
+                Error(Strings.HostError("busy"));
                 return;
             }
             if (original == null ? !window.allowCreate || !catalog.CanCreate :

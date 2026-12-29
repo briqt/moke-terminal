@@ -20,6 +20,8 @@
                     <SolidColorBrush x:Key="Edge" Color="{ThemeResource SystemColorWindowTextColor}"/>
                     <SolidColorBrush x:Key="Ink" Color="{ThemeResource SystemColorWindowTextColor}"/>
                     <SolidColorBrush x:Key="Muted" Color="{ThemeResource SystemColorWindowTextColor}"/>
+                    <SolidColorBrush x:Key="StripSurface" Color="{ThemeResource SystemColorHighlightColor}"/>
+                    <SolidColorBrush x:Key="StripInk" Color="{ThemeResource SystemColorHighlightTextColor}"/>
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Light">
                     <SolidColorBrush x:Key="Connected" Color="#207542"/>
@@ -32,6 +34,8 @@
                     <SolidColorBrush x:Key="Edge" Color="#24000000"/>
                     <SolidColorBrush x:Key="Ink" Color="#1A1A1A"/>
                     <SolidColorBrush x:Key="Muted" Color="#535353"/>
+                    <SolidColorBrush x:Key="StripSurface" Color="#EBF0F0F0"/>
+                    <SolidColorBrush x:Key="StripInk" Color="#1A1A1A"/>
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Default">
                     <SolidColorBrush x:Key="Connected" Color="#6EC28C"/>
@@ -44,6 +48,8 @@
                     <SolidColorBrush x:Key="Edge" Color="#24FFFFFF"/>
                     <SolidColorBrush x:Key="Ink" Color="#EAEAEA"/>
                     <SolidColorBrush x:Key="Muted" Color="#ACADB0"/>
+                    <SolidColorBrush x:Key="StripSurface" Color="#EB2F3033"/>
+                    <SolidColorBrush x:Key="StripInk" Color="#F2F2F2"/>
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
             <Style TargetType="Grid" x:Key="BarStyle">
@@ -52,6 +58,20 @@
                 <Setter Property="BorderBrush" Value="{ThemeResource Edge}"/>
                 <Setter Property="BorderThickness" Value="0,1,0,0"/>
                 <Setter Property="Padding" Value="14,6,6,6"/>
+            </Style>
+            <Style TargetType="TextBlock" x:Key="StripText">
+                <Setter Property="Foreground" Value="{ThemeResource StripInk}"/>
+                <Setter Property="TextWrapping" Value="Wrap"/>
+                <Setter Property="VerticalAlignment" Value="Center"/>
+                <Setter Property="Margin" Value="0,7,0,7"/>
+            </Style>
+            <Style TargetType="Button" x:Key="StripButton" BasedOn="{StaticResource SubtleButtonStyle}">
+                <Setter Property="FontWeight" Value="SemiBold"/>
+                <Setter Property="MinWidth" Value="0"/>
+                <Setter Property="MinHeight" Value="26"/>
+                <Setter Property="Padding" Value="10,3,10,3"/>
+                <Setter Property="Foreground" Value="{ThemeResource StripInk}"/>
+                <Setter Property="VerticalAlignment" Value="Center"/>
             </Style>
             <Style TargetType="Grid" x:Key="UndoStyle">
                 <Setter Property="MinHeight" Value="32"/>

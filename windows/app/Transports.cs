@@ -103,7 +103,10 @@ public sealed partial class MainWindow
         if (!host.SendTracked("controlLogin", row.Id, new() { ["attempt"] = attempt }, result =>
         {
             bool cancelled = login.Cancelling;
-            login.EndControl(result.Ok());
+            string code = result.Str("code"), issue = "";
+            if (!result.Ok() && !cancelled && !login.ControlChallenge)
+                Report("control", code, row, Strings.HostError(code), message => issue = message);
+            login.EndControl(result.Ok(), issue);
             if (!sessions.Contains(row) || row.Hidden || login.Attempt != attempt) return;
             row.RefreshState();
             UpdateHeader();
@@ -112,9 +115,6 @@ public sealed partial class MainWindow
                 row.CloseAfterLogin = false;
                 RequestClose(row);
             }
-            else if (!result.Ok() && !cancelled && current == row && !offTerminal && !host.Closing &&
-                !login.ControlChallenge && login.Stage != "disconnected" && result.Str("code") is not ("stale" or "cancelled" or "controlChallenge"))
-                ShowError("ssh", Strings.HostError(result.Str("code")));
         }, out var id)) return;
         login.BeginControl(id);
         UpdateHeader();

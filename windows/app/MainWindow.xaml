@@ -9,10 +9,9 @@
             <Grid.RowDefinitions>
                 <RowDefinition x:Name="TitleHeight" Height="32"/>
                 <RowDefinition Height="*"/>
-                <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
 
-            <Border x:Name="Chrome" Grid.RowSpan="3" Background="{ThemeResource SolidBackgroundFillColorBaseBrush}" />
+            <Border x:Name="Chrome" Grid.RowSpan="2" Background="{ThemeResource SolidBackgroundFillColorBaseBrush}" />
             <Grid x:Name="TitleRow" Background="Transparent">
                 <Grid x:Name="Heading" Margin="262,0,0,0" ColumnSpacing="8"
                       VerticalAlignment="Center" IsHitTestVisible="False">
@@ -70,6 +69,11 @@
                                TextTrimming="CharacterEllipsis"/>
                 </Grid>
             </Button>
+            <!-- Notices lie over the page. Nothing here may take room from the terminal.
+                 Tab reaches their actions before entering the terminal. -->
+            <Grid x:Name="Strip" Grid.Row="1" Canvas.ZIndex="1" MaxWidth="760" Visibility="Collapsed"
+                  HorizontalAlignment="Center" VerticalAlignment="Top" MinHeight="34" ColumnSpacing="4"
+                  Background="{ThemeResource StripSurface}" CornerRadius="10"/>
             <SplitView x:Name="Workspace" Grid.Row="1" DisplayMode="Inline"
                        PaneBackground="Transparent" IsPaneOpen="True" OpenPaneLength="248">
                 <SplitView.Pane>
@@ -116,11 +120,6 @@
                     </Grid>
                 </SplitView.Pane>
                 <Grid x:Name="PageContent">
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="*"/>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="Auto"/>
-                    </Grid.RowDefinitions>
                     <Grid x:Name="HostPage" Visibility="Collapsed">
                         <ScrollViewer x:Name="HostList" HorizontalScrollMode="Disabled" IsTabStop="False">
                             <StackPanel x:Name="HostBody" Padding="28,16,28,24">
@@ -151,12 +150,6 @@
                         <ScrollViewer x:Name="NetworkPanel" Canvas.ZIndex="1" HorizontalContentAlignment="Stretch" HorizontalScrollMode="Disabled" IsTabStop="False" Visibility="Collapsed"/>
                         <ScrollViewer x:Name="HostEditor" Background="Transparent" HorizontalContentAlignment="Stretch" HorizontalScrollMode="Disabled" IsTabStop="False" Visibility="Collapsed"/>
                     </Grid>
-                    <StackPanel Grid.Row="1">
-                        <StackPanel x:Name="PaneUndo"/>
-                        <StackPanel x:Name="ConnectionBar"/>
-                    </StackPanel>
-                    <StackPanel x:Name="Notices" Grid.Row="2"/>
-                    <!-- Tab reaches pane actions before entering the terminal. -->
                     <ContentControl x:Name="Terminal"
                         IsTabStop="True" UseSystemFocusVisuals="False"
                         HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
@@ -272,8 +265,7 @@
                                   HorizontalContentAlignment="Stretch" VerticalContentAlignment="Top"/>
                 </Border>
             </Grid>
-            <StackPanel x:Name="Errors" Grid.Row="2"/>
-            <Grid x:Name="Shield" Grid.RowSpan="3" Visibility="Collapsed" Background="#50000000"
+            <Grid x:Name="Shield" Grid.RowSpan="2" Canvas.ZIndex="2" Visibility="Collapsed" Background="#50000000"
                   TabFocusNavigation="Cycle">
                 <Border MaxWidth="480" Margin="20" Background="{ThemeResource MenuSurface}" BorderBrush="{ThemeResource Edge}"
                         BorderThickness="1" CornerRadius="8" VerticalAlignment="Center">

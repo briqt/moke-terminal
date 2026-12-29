@@ -73,7 +73,8 @@ public sealed partial class MainWindow
             var info = result.Field("data");
             if (!result.Ok() || info.Int("abi") != Native.Abi || info.Int("remote") != 1 || info.Int("tmuxClose") != 1 || info.Int("savedLogin") != 1 || info.Int("transports") != 1)
             {
-                ShowError("remote", Strings.Incompatible);
+                // Without the matching component there is no page to say it on.
+                if (result.Ok()) Notify(NoticeKind.Offer, "hosts", Strings.Incompatible, close: () => Withdraw("hosts"));
                 return;
             }
             findSupported = info.Int("find") == 1;
@@ -114,6 +115,7 @@ public sealed partial class MainWindow
         Root.UpdateLayout();
         if (!editingHost)
         {
+            if (entering) hostIssue = "";
             DrawCards();
             ReadHosts();
             RefreshShells();
@@ -194,6 +196,13 @@ public sealed partial class MainWindow
         return grid;
     }
 
+    private string hostIssue = "";
+    private void ShowHostIssue(string message)
+    {
+        hostIssue = message;
+        DrawCards();
+    }
+
     private void DrawCards()
     {
         if (!browsing || cardColumns == 0) return;
@@ -211,6 +220,7 @@ public sealed partial class MainWindow
             Cards.Children.Add(listError == "unsupported" ? Bar(message, false) :
                 Bar(message, false, (Strings.Refresh, () => ReadHosts())));
         }
+        if (hostIssue.Length != 0) Cards.Children.Add(Bar(hostIssue, false, (Strings.Close, () => ShowHostIssue(""))));
         var local = Columns(cardColumns);
         int n = 0;
         if (catalog.Field("items") is { ValueKind: JsonValueKind.Array } items)

@@ -311,7 +311,7 @@ public sealed partial class MainWindow
                         return;
                     }
                     if (tail && result.Field("data").Flag("offline"))
-                        ShowError("network", Strings.Net("network_logout_offline", row.Str("name")));
+                        Report("network", "network_logout_offline", message: Strings.Net("network_logout_offline", row.Str("name")));
                     NetworkList();
                 })) { Busy(false); Error("busy"); }
         }
@@ -343,7 +343,7 @@ public sealed partial class MainWindow
                     try { if (await Launcher.LaunchUriAsync(target)) return; }
                     catch (Exception) { }
                 }
-                ShowError("network", Strings.Net("tailnet_ssh_browser_unavailable"));
+                Report("network", "tailnet_ssh_browser_unavailable", message: Strings.Net("tailnet_ssh_browser_unavailable"));
             });
     }
 }

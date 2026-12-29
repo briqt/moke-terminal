@@ -5,6 +5,7 @@ using System.Text.Json;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
@@ -293,7 +294,12 @@ public sealed partial class MainWindow
     {
         host.Send("shells", args: new() { ["refresh"] = true }, complete: result =>
         {
-            if (!result.Ok()) { ShowError(result.Str("code")); return; }
+            if (!result.Ok())
+            {
+                string code = result.Str("code") is "" or "busy" or "closed" or "cancelled" ? "" : "read";
+                Report("shells", code, attached: shellMenu.IsOpen, inPlace: message => FillMenu(message));
+                return;
+            }
             var data = result.Field("data");
             if (catalog.ValueKind != JsonValueKind.Undefined && JsonElement.DeepEquals(data, catalog)) return;
             catalog = data.Clone();
@@ -313,7 +319,7 @@ public sealed partial class MainWindow
         RefreshShells();
     }
 
-    private void FillMenu()
+    private void FillMenu(string issue = "")
     {
         choices.Children.Clear();
         foreach (var (id, name) in shells)
@@ -347,6 +353,11 @@ public sealed partial class MainWindow
             entry.ContextFlyout = context;
             choices.Children.Add(entry);
         }
+        // The last known list stays usable.
+        if (issue.Length != 0) choices.Children.Add(Announced(new TextBlock
+        {
+            Text = issue, Style = StyleFor("Subtle"), TextWrapping = TextWrapping.Wrap, MaxWidth = 260, Margin = new Thickness(11, 4, 11, 4)
+        }, AutomationLiveSetting.Polite));
     }
 
     private readonly WindowShortcuts shortcuts = new();
