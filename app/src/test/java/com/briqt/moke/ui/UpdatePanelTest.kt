@@ -97,10 +97,10 @@ class UpdatePanelTest {
             inspect(::nodes)
             val shown = nodes().flatMap { node -> node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } }
             assertTrue("the panel is not there: $shown", when (state) {
-                is UpdateInstaller.State.Downloading -> text(R.string.update_downloading_title, release.tag) in shown
+                is UpdateInstaller.State.Downloading -> text(R.string.update_downloading_title, release.version) in shown
                 is UpdateInstaller.State.Failed -> true
                 UpdateInstaller.State.NeedsPermission -> text(R.string.update_permission_title) in shown
-                else -> text(R.string.new_version, release.tag) in shown
+                else -> text(R.string.new_version, release.version) in shown
             })
             return shown
         } finally {
@@ -120,7 +120,7 @@ class UpdatePanelTest {
         )) {
             RuntimeEnvironment.setQualifiers(size)
             RuntimeEnvironment.setFontScale(2f)
-            val title = text(R.string.new_version, release.tag)
+            val title = text(R.string.new_version, release.version)
             val action = text(if (state == idle) R.string.update_download_install else R.string.update_install)
             panel(WorkInUse(0, 0), packaged, state, notes) { nodes ->
                 fun visible(label: String) = nodes().saying(label).boundsInRoot.also { assertFalse("$size $label", it.isEmpty) }

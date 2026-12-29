@@ -340,7 +340,7 @@ fun DiagnosticsScreen(
                         ListRow(
                             mark = { RowGlyph(MokeIcons.BugReport) },
                             title = crashKindLabel(report.kind),
-                            subtitle = "${report.createdAt} · v${report.appVersion}",
+                            subtitle = "${report.createdAt} · ${report.appVersion}",
                             onClick = { selectedId = report.reportId },
                             trailing = {
                                 if (report.uploaded) {

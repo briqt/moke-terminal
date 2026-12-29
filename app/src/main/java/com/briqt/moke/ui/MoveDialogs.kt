@@ -374,7 +374,7 @@ internal fun UpdateOldDialog(
                     failed.installing -> R.string.update_install_failed_title
                     else -> R.string.update_download_failed_title
                 },
-                lastLegacyRelease.tag,
+                lastLegacyRelease.version,
             ))
         },
         text = {

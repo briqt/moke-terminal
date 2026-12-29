@@ -118,7 +118,7 @@ fun AboutScreen(
                 ListRow(
                     mark = { RowGlyph(MokeIcons.Info) },
                     title = stringResource(R.string.label_version),
-                    subtitle = "v$version",
+                    subtitle = version,
                     onClick = { if (update != UpdateStatus.Checking) check() },
                     trailing = {
                         when (val u = update) {
@@ -126,8 +126,11 @@ fun AboutScreen(
                             UpdateStatus.Checking -> CircularProgressIndicator(modifier = Modifier.padding(end = 12.dp).size(20.dp), strokeWidth = 2.dp)
                             is UpdateStatus.UpToDate -> Text(stringResource(R.string.up_to_date), color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(end = 12.dp))
-                            is UpdateStatus.Available -> MokeButton(onClick = { onUpdate(UpdateRelease(u.latest, u.url)) }) {
-                                Text(updateStep(u.latest) ?: stringResource(R.string.new_version, u.latest))
+                            is UpdateStatus.Available -> {
+                                val release = UpdateRelease(u.latest, u.url)
+                                MokeButton(onClick = { onUpdate(release) }) {
+                                    Text(updateStep(release.tag) ?: stringResource(R.string.new_version, release.version))
+                                }
                             }
                             is UpdateStatus.Failed -> TextButton(onClick = ::check) { Text(stringResource(R.string.action_retry)) }
                         }

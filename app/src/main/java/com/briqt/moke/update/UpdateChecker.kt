@@ -43,7 +43,9 @@ sealed interface UpdateStatus {
 }
 
 /** 静默检查发现的新版：tag + 该发布自己的页面地址（rc 与正式版各不相同，须一起记住）。 */
-data class UpdateInfo(val tag: String, val url: String)
+data class UpdateInfo(val tag: String, val url: String) {
+    val version: String get() = UpdateRelease(tag, url).version
+}
 
 /** Makes the requests about releases. What to ask, and what the answers mean, is up to the core, `moke-domain::update`. */
 object UpdateChecker {

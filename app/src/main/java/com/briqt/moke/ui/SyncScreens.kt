@@ -196,7 +196,7 @@ private fun platformLabel(platform: String): String = when (platform.lowercase()
     else -> platform
 }
 
-/** 「2026年11月15日 14:30 · Android · v0.2.2」（随应用语言）。名字解析不了时为 null：标题已经是文件名。 */
+/** 「2026年11月15日 14:30 · Android · 0.2.2」（随应用语言）。名字解析不了时为 null：标题已经是文件名。 */
 @Composable
 fun backupSubtitle(b: RemoteBackup): String? = backupSubtitle(b.parsed)
 
@@ -205,7 +205,7 @@ private fun backupSubtitle(p: BackupName.Parsed?): String? {
     val locale = LocalConfiguration.current.locales[0]
     if (p == null) return null
     val time = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT).withLocale(locale).format(p.time)
-    return listOfNotNull(time, platformLabel(p.platform).ifBlank { null }, p.version.takeIf { it.isNotBlank() }?.let { "v$it" }).joinToString(" · ")
+    return listOfNotNull(time, platformLabel(p.platform).ifBlank { null }, p.version.ifBlank { null }).joinToString(" · ")
 }
 
 private sealed interface Listing {

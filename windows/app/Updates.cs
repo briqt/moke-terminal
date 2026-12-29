@@ -102,6 +102,8 @@ public sealed partial class MainWindow
         ShowUpdateState(updatePage.Length > 0 ? UpdateState.Newer : updateAt > 0 ? UpdateState.Current : UpdateState.Unknown);
     }
 
+    private static string VersionOf(string tag) => tag.TrimStart('v');
+
     private JsonElement RememberedUpdate() => Native.Update(new JsonObject
     {
         ["ask"] = "remembered", ["current"] = AppVersion, ["previews"] = chosenPreviews, ["tag"] = updateTag, ["at"] = updateAt,
@@ -172,7 +174,7 @@ public sealed partial class MainWindow
         {
             UpdateState.Checking => Strings.CheckingUpdates,
             UpdateState.Current => Strings.UpToDate(DateTimeOffset.FromUnixTimeSeconds(updateAt).LocalDateTime.ToString("g")),
-            UpdateState.Newer => Strings.NewVersion(updateTag),
+            UpdateState.Newer => Strings.NewVersion(VersionOf(updateTag)),
             UpdateState.Failed => updateIssue,
             _ => ""
         });
@@ -185,7 +187,7 @@ public sealed partial class MainWindow
         // Without automatic checks there is nothing to be told of either.
         bool news = updateState == UpdateState.Newer && autoCheck.IsOn;
         SettingsMark.Visibility = aboutMark.Visibility = news ? Visibility.Visible : Visibility.Collapsed;
-        string found = news ? ", " + Strings.NewVersion(updateTag) : "";
+        string found = news ? ", " + Strings.NewVersion(VersionOf(updateTag)) : "";
         AutomationProperties.SetName(SettingsButton, Strings.Settings + found);
         AutomationProperties.SetName(aboutButton, Strings.About + found);
     }
@@ -220,7 +222,7 @@ public sealed partial class MainWindow
         }
         var dialog = updatePanel = new ContentDialog
         {
-            XamlRoot = Root.XamlRoot, RequestedTheme = Root.ActualTheme, Title = Strings.UpdateTitle(tag), Content = content
+            XamlRoot = Root.XamlRoot, RequestedTheme = Root.ActualTheme, Title = Strings.UpdateTitle(VersionOf(tag)), Content = content
         };
         AutomationProperties.SetAutomationId(dialog, "UpdatePanel");
         // The buttons stay in sight. Only what is between them and the title scrolls. The width does
@@ -270,7 +272,7 @@ public sealed partial class MainWindow
     private void FillUpdate(TextBlock line, StackPanel text, ScrollViewer body, string tag, string page, JsonElement known, bool done)
     {
         long bytes = (long)known.Number("bytes");
-        line.Text = $"v{AppVersion} → {tag}" + (bytes > 0 ? " · " + Strings.FileSize(bytes) : "");
+        line.Text = $"{AppVersion} → {VersionOf(tag)}" + (bytes > 0 ? " · " + Strings.FileSize(bytes) : "");
         text.Children.Clear();
         if (known.Field("package").ValueKind == JsonValueKind.False)
             text.Children.Add(new TextBlock

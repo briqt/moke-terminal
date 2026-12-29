@@ -159,7 +159,7 @@ internal fun UpdateSheet(
     }
     val noPackage = contents != null && contents.packageBytes == null
     val size = contents?.packageBytes?.takeIf { it > 0 }?.let { Formatter.formatShortFileSize(context, it) }
-    val versions = listOfNotNull("v$current → ${release.tag}", size).joinToString(" · ")
+    val versions = listOfNotNull("$current → ${release.version}", size).joinToString(" · ")
 
     if (state == UpdateInstaller.State.NeedsPermission) {
         MokeDialog(
@@ -209,11 +209,11 @@ internal fun UpdateSheet(
             }
             val detail = when (state) {
                 is UpdateInstaller.State.Downloading -> downloaded(context, state)
-                UpdateInstaller.State.Installed -> release.tag
+                UpdateInstaller.State.Installed -> release.version
                 else -> versions
             }
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(stringResource(title, release.tag), style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+                Text(stringResource(title, release.version), style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
                 Text(detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             when (state) {

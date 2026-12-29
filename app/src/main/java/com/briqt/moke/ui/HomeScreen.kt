@@ -394,7 +394,7 @@ internal fun navEntries(sessions: List<TermSession>, update: UpdateInfo?): List<
         news = if (sessions.wantAttention()) stringResource(R.string.sessions_need_you) else null),
     // 有新版时给「设置」点一枚墨点（顺着分组一路指到「关于」）。
     NavEntry(HomeTab.Settings, MokeIcons.Settings, stringResource(R.string.nav_settings),
-        news = update?.let { stringResource(R.string.update_found, it.tag) }),
+        news = update?.let { stringResource(R.string.update_found, it.version) }),
 )
 
 /** The label under the icon names it, so that a screen reader does not say it twice. */
@@ -1092,7 +1092,7 @@ private fun SettingsMenuContent(
                 MokeIcons.Info,
                 stringResource(R.string.menu_about),
                 current = entry == Screen.About,
-                subtitle = updateInfo?.let { stringResource(R.string.update_found, it.tag) }.orEmpty(),
+                subtitle = updateInfo?.let { stringResource(R.string.update_found, it.version) }.orEmpty(),
                 onClick = onOpenAbout,
                 showDot = updateInfo != null,
             )
