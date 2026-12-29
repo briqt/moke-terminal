@@ -108,13 +108,13 @@ fn paired_frames() {
     ))
     .unwrap();
     assert!(!pairs.is_empty());
-    let store = Identities(Mutex::new(Box::<Memory>::default()));
+    let store = Identities(Mutex::new(Some(Box::<Memory>::default())));
     for pair in pairs {
         let input = &pair["in"];
         let output = &pair["out"];
         if output.get("state_id").is_some() {
             if input["ok"] == false {
-                *store.0.lock().unwrap() = Box::new(Memory(Some(Zeroizing::new(vec![]))));
+                *store.0.lock().unwrap() = Some(Box::new(Memory(Some(Zeroizing::new(vec![])))));
             }
             assert_eq!(store.callback(output.clone()).unwrap(), *input);
             continue;
@@ -175,7 +175,7 @@ fn reject_incomplete_or_misdirected_frames() {
 #[test]
 fn retirement_and_login_are_distinct_from_node_data() {
     use NetCall::*;
-    let store = Identities(Mutex::new(Box::<Memory>::default()));
+    let store = Identities(Mutex::new(Some(Box::<Memory>::default())));
     let id = || "node".to_owned();
     let call = |call| store.local(&call).unwrap();
     assert_eq!(call(MarkerRead { network: id() }), NetReply::Exists(false));
@@ -253,7 +253,9 @@ fn opening_and_expired_calls_do_not_start_a_process() {
             assert_eq!(n.status().await.unwrap()["state"], "idle");
             let _ = n.answer(root, NetCall::SweepTickets, u64::MAX).await;
             assert_eq!(n.status().await.unwrap()["state"], "failed");
-            n.close().await.unwrap();
+            n.close(tokio::time::Instant::now() + Duration::from_secs(6))
+                .await
+                .unwrap();
             n.open(open).await.unwrap();
             assert!(matches!(
                 n.answer(root, NetCall::SweepTickets, u64::MAX).await,
@@ -262,7 +264,9 @@ fn opening_and_expired_calls_do_not_start_a_process() {
                 }
             ));
             assert_eq!(n.status().await.unwrap()["state"], "idle");
-            n.close().await.unwrap();
+            n.close(tokio::time::Instant::now() + Duration::from_secs(6))
+                .await
+                .unwrap();
             assert_eq!(n.status().await.unwrap()["state"], "closed");
             d.catalog.finish().await;
         })
@@ -390,7 +394,10 @@ fn desktop_tailnet() {
             while !d.networks.file_dials_drained(90).await.unwrap() {
                 poll.tick().await;
             }
-            d.networks.close().await.unwrap();
+            d.networks
+                .close(tokio::time::Instant::now() + Duration::from_secs(6))
+                .await
+                .unwrap();
             assert_eq!(d.networks.status().await.unwrap()["state"], "closed");
             d.catalog.finish().await;
         })
@@ -458,7 +465,9 @@ fn windows_bridge_host() {
             u64::MAX,
         )
         .await;
-        n.close().await.unwrap();
+        n.close(tokio::time::Instant::now() + Duration::from_secs(6))
+            .await
+            .unwrap();
         d.catalog.finish().await;
     });
 }
@@ -491,12 +500,12 @@ read -r third
             instance: kernel.port.instance(),
             serial: 11,
         },
-        store: Arc::new(Identities(Mutex::new(Box::<Memory>::default()))),
+        store: Arc::new(Identities(Mutex::new(Some(Box::<Memory>::default())))),
         executable: path,
         temp: dir.clone(),
-        pipe: OnceLock::new(),
+        lifecycle: Mutex::default(),
+        started: Condvar::new(),
         lost: Arc::new(AtomicBool::new(false)),
-        closing: AtomicBool::new(false),
     };
     let sweep = || Request::new(&NetCall::SweepTickets, 1).unwrap();
     assert!(host.submit(sweep(), Some((&kernel.port, 0))).is_none());

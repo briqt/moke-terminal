@@ -141,6 +141,13 @@ impl Hub {
         }
     }
     pub async fn close(&mut self, kernel: &Kernel) {
+        let deadline = self.shared.deadline();
+        kernel.networks.seal();
+        if tokio::time::timeout_at(deadline, self.drain(kernel, deadline)).await.is_err() {
+            kernel.networks.terminate();
+        }
+    }
+    async fn drain(&mut self, kernel: &Kernel, deadline: Instant) {
         if let Some(writer) = self.workspace.writer.take() {
             writer.finish().await;
         }
@@ -158,9 +165,10 @@ impl Hub {
         if !kernel.sessions.finish().await {
             self.shared.events.notify(0, "error", json!("closed"));
         }
-        kernel.networks.seal();
-        let _ = tokio::time::timeout(Duration::from_secs(2), kernel.catalog.finish()).await;
-        let _ = kernel.networks.close().await;
+        kernel.catalog.finish().await;
+        if kernel.networks.close(deadline).await.is_err() {
+            kernel.networks.terminate();
+        }
     }
     fn index(&self, id: u64) -> Option<usize> {
         self.views.iter().position(|v| v.id == id)

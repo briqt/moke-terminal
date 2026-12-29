@@ -25,6 +25,7 @@ internal sealed class Host
     private nint handle;
     private bool polling;
     private readonly DispatcherQueueTimer shutdownTimer;
+    private readonly uint shutdownBudget = Native.moke_shutdown_budget_ms();
     private long started;
     private ulong detachView;
     private int writes;
@@ -277,12 +278,13 @@ internal sealed class Host
         }
         if (Phase == ClosePhase.Stopping)
         {
-            int status = Native.moke_shutdown(handle);
+            elapsed = Environment.TickCount64 - started;
+            int status = Native.moke_shutdown_for(handle, (uint)Math.Max(0L, shutdownBudget - elapsed));
             if (status != Native.Busy) Phase = ClosePhase.Draining;
             if (status is not (0 or Native.Closed or Native.Busy))
                 Native.OutputDebugString($"Terminal shutdown failed ({status})\n");
         }
-        if (elapsed >= 5000) Finish(drained: false);
+        if (elapsed >= shutdownBudget) Finish(drained: false);
     }
 
     private void Finish(bool drained)

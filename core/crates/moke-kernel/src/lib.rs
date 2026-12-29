@@ -77,6 +77,11 @@ impl Kernel {
     pub fn handle(&self) -> &tokio::runtime::Handle {
         self.runtime.handle()
     }
+    /// Consume the runtime outside its worker threads. Blocking host work
+    /// already in progress may finish after the caller's deadline.
+    pub fn shutdown_timeout(self, remaining: std::time::Duration) {
+        self.runtime.shutdown_timeout(remaining);
+    }
     #[cfg(test)]
     fn shutdown(self) {
         self.runtime

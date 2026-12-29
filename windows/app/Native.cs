@@ -38,6 +38,8 @@ internal static unsafe partial class Native
     [LibraryImport(Dll)] internal static partial int moke_cancel(nint host, ulong id);
     [LibraryImport(Dll)] internal static partial int moke_poll(nint host, byte* buffer, nuint capacity, out nuint size);
     [LibraryImport(Dll)] internal static partial void moke_session_ending(int ending);
+    [LibraryImport(Dll)] internal static partial uint moke_shutdown_budget_ms();
+    [LibraryImport(Dll)] internal static partial int moke_shutdown_for(nint host, uint remainingMs);
     [LibraryImport(Dll)] internal static partial int moke_shutdown(nint host);
     [LibraryImport(Dll)] internal static partial int moke_destroy(nint host);
     [LibraryImport(Dll, StringMarshalling = StringMarshalling.Utf16)]

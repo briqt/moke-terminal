@@ -53,13 +53,13 @@ impl Routes {
 }
 
 pub struct Desktop {
+    reader: Reader,
     pub kernel: Kernel,
     pub networks: Arc<Networks>,
     pub catalog: Arc<Catalog>,
     pub sessions: Arc<Sessions>,
     routes: Arc<Mutex<Routes>>,
     progress: watch::Receiver<u64>,
-    reader: tokio::task::JoinHandle<()>,
 }
 impl Desktop {
     /// Bind one catalog and one lazy storage adapter to this kernel.
@@ -94,13 +94,16 @@ impl Desktop {
             sessions.clone(),
         ));
         Self {
+            reader: Reader {
+                task: reader,
+                networks: networks.clone(),
+            },
             kernel,
             networks,
             catalog,
             sessions,
             routes,
             progress,
-            reader,
         }
     }
     pub async fn finish_guards(&self) {
@@ -122,6 +125,12 @@ impl Desktop {
             }
         };
         let _ = tokio::time::timeout(Duration::from_secs(2), drain).await;
+    }
+
+    pub fn shutdown(self, deadline: tokio::time::Instant) {
+        drop(self.reader);
+        self.kernel
+            .shutdown_timeout(deadline.saturating_duration_since(tokio::time::Instant::now()));
     }
     pub fn register(&self, login: Arc<Login>) {
         self.routes
@@ -197,10 +206,14 @@ impl std::ops::Deref for Desktop {
         &self.kernel
     }
 }
-impl Drop for Desktop {
+struct Reader {
+    task: tokio::task::JoinHandle<()>,
+    networks: Arc<Networks>,
+}
+impl Drop for Reader {
     fn drop(&mut self) {
         self.networks.terminate();
-        self.reader.abort();
+        self.task.abort();
     }
 }
 

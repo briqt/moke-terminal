@@ -23,7 +23,7 @@ impl Hub {
                         })
                         .await
                         .map(|()| json!({})),
-                    Op::NetworkClose => networks.close().await.map(|()| json!({})),
+                    Op::NetworkClose => networks.close(shared.deadline()).await.map(|()| json!({})),
                     Op::NetworkStatus => networks.status().await,
                     _ => unreachable!(),
                 }

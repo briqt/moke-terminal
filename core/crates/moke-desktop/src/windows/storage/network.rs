@@ -68,7 +68,9 @@ fn cleanup(root: &Path) -> io::Result<()> {
             continue;
         }
         let path = entry.path();
-        let guard = private::directory(&path)?;
+        let Ok(guard) = private::directory(&path) else {
+            continue;
+        };
         for child in fs::read_dir(&path)? {
             let child = child?;
             if child.file_type()?.is_dir()

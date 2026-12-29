@@ -55,10 +55,14 @@ pub fn run(shared: Arc<Shared>, rx: mpsc::UnboundedReceiver<Message>) {
                 }
             })
             .expect("renderer");
-        let mut hub = hub::Hub::new(shared, draw);
+        let mut hub = hub::Hub::new(shared.clone(), draw);
         let outcome = catch_unwind(AssertUnwindSafe(|| {
             kernel.handle().block_on(async {
                 tokio::select! {
+                    _ = shared.expired() => {
+                        kernel.networks.seal();
+                        kernel.networks.terminate();
+                    }
                     _ = hub.run(&kernel, rx) => {}
                     _ = fault => {
                         hub.shared.events.notify(0,"error",json!("render"));
@@ -78,6 +82,7 @@ pub fn run(shared: Arc<Shared>, rx: mpsc::UnboundedReceiver<Message>) {
             std::panic::resume_unwind(panic)
         }
     });
+    kernel.shutdown(shared.deadline());
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]

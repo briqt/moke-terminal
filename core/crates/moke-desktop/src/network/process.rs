@@ -20,7 +20,6 @@ use std::{
         mpsc,
     },
     thread,
-    time::{Duration, Instant},
 };
 use tokio::sync::oneshot;
 use zeroize::{Zeroize, Zeroizing};
@@ -86,6 +85,7 @@ struct Pending {
 
 pub(super) struct Pipe {
     child: Mutex<Option<Process>>,
+    reader: Mutex<Option<thread::JoinHandle<()>>>,
     writer: Mutex<Writer>,
     pending: Mutex<HashMap<u64, Pending>>,
     lost: Arc<AtomicBool>,
@@ -108,6 +108,7 @@ impl Pipe {
         let input = child.child.stdin.take().ok_or(io::ErrorKind::BrokenPipe)?;
         let pipe = Arc::new(Self {
             child: Mutex::new(Some(child)),
+            reader: Mutex::default(),
             writer: Mutex::new(Writer {
                 input: Some(input),
                 last: 0,
@@ -119,7 +120,7 @@ impl Pipe {
         let (tx, rx) = mpsc::sync_channel(128);
         let weak = Arc::downgrade(&pipe);
         let store = Arc::downgrade(&store);
-        thread::Builder::new()
+        let state = thread::Builder::new()
             .name("network-state".into())
             .spawn(move || {
                 while let Ok(request) = rx.recv() {
@@ -129,13 +130,13 @@ impl Pipe {
                     }
                     let Some(store) = store.upgrade() else { break };
                     if !pipe.state(&store, request) {
-                        pipe.stop(false);
+                        pipe.abort();
                         break;
                     }
                 }
             })?;
         let reader = Arc::downgrade(&pipe);
-        thread::Builder::new()
+        let worker = thread::Builder::new()
             .name("network-reader".into())
             .spawn(move || {
                 let mut stdout = BufReader::new(stdout);
@@ -168,10 +169,27 @@ impl Pipe {
                     }
                 }
                 if let Some(pipe) = reader.upgrade() {
-                    pipe.stop(false);
+                    if !pipe.closed.load(Ordering::Acquire) {
+                        pipe.abort();
+                    }
+                    if pipe.lost.load(Ordering::Acquire) {
+                        let process = pipe.child.lock().unwrap().take();
+                        drop(process);
+                    }
                 }
+                // The reader owns the state worker. Close its queue first,
+                // then wait for any durable write it already started.
+                drop(tx);
+                state.join().expect("network state worker failed");
             })?;
+        *pipe.reader.lock().unwrap() = Some(worker);
         Ok(pipe)
+    }
+
+    #[cfg(all(test, unix))]
+    pub(super) fn hold_process(&self, ready: impl FnOnce()) {
+        let _guard = self.child.lock().unwrap();
+        ready()
     }
 
     fn deliver(&self, frame: Value) -> bool {
@@ -192,12 +210,13 @@ impl Pipe {
         let Some(mut reply) = store.callback(frame) else {
             return false;
         };
-        let Ok(line) = serde_json::to_vec(&reply) else {
-            return false;
-        };
+        let line = serde_json::to_vec(&reply);
         if let Value::String(s) = &mut reply["value"] {
             s.zeroize();
         }
+        let Ok(line) = line else {
+            return false;
+        };
         let mut line = Zeroizing::new(line);
         line.push(b'\n');
         line.len() <= wire::LIMIT
@@ -242,34 +261,49 @@ impl Pipe {
         let result = w.input.as_mut().unwrap().write_all(&line);
         drop(w);
         if result.is_err() {
-            self.stop(false);
+            self.abort();
         }
         Some(rx)
     }
 
-    pub fn stop(&self, graceful: bool) {
-        if self.closed.swap(true, Ordering::AcqRel) {
-            return;
+    fn disconnect(&self) {
+        if !self.closed.swap(true, Ordering::AcqRel) {
+            self.pending.lock().unwrap().clear();
         }
-        if !graceful {
-            self.lost.store(true, Ordering::Release);
+        // A callback may briefly own the writer. Check again on every
+        // drain pass, never wait behind a blocked pipe during termination.
+        if let Ok(mut writer) = self.writer.try_lock() {
+            writer.input.take();
         }
-        // Dropping the response senders settles all submitted calls as failed.
-        self.pending.lock().unwrap().clear();
-        if let Ok(mut w) = self.writer.try_lock() {
-            w.input.take();
+    }
+
+    pub fn abort(&self) {
+        self.lost.store(true, Ordering::Release);
+        self.disconnect();
+        if let Some(process) = self.child.lock().unwrap().as_mut() {
+            let _ = process.child.kill();
         }
-        let Some(mut process) = self.child.lock().unwrap().take() else {
-            return;
+    }
+
+    pub fn try_finish(&self) -> bool {
+        self.disconnect();
+        let Ok(mut child) = self.child.try_lock() else {
+            return false;
         };
-        if graceful {
-            let end = Instant::now() + Duration::from_secs(1);
-            while Instant::now() < end {
-                if !matches!(process.child.try_wait(), Ok(None)) {
-                    break;
-                }
-                thread::park_timeout(Duration::from_millis(5));
+        if let Some(process) = child.as_mut() {
+            if !matches!(process.child.try_wait(), Ok(Some(_))) {
+                return false;
             }
+            child.take();
         }
+        drop(child);
+        let mut reader = self.reader.lock().unwrap();
+        if reader.as_ref().is_some_and(|r| !r.is_finished()) {
+            return false;
+        }
+        if let Some(worker) = reader.take() {
+            let _ = worker.join();
+        }
+        true
     }
 }
