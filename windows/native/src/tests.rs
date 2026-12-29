@@ -398,7 +398,10 @@ fn empty_prompt_and_process_directory() {
         let options = &mut launch.options.program;
         options.directory = Some(home.clone());
         let init = options.args.last().unwrap().to_string_lossy();
-        let init = format!("Set-StrictMode -Version Latest; function global:prompt {{}}; {init}");
+        // Isolate command discovery from the runner's installed modules.
+        let init = format!(
+            r#"$env:PSModulePath="$PSHOME\Modules"; Set-StrictMode -Version Latest; function global:prompt {{}}; {init}"#
+        );
         options.args = ["-NoLogo", "-NoProfile", "-NoExit", "-Command", &init]
             .map(Into::into)
             .into();
@@ -415,9 +418,15 @@ fn empty_prompt_and_process_directory() {
                 .push((key.into(), home.clone().into_os_string()));
         }
         kernel.handle().block_on(async {
+            let started = std::time::Instant::now();
+            let mut waiting_for = "session launch";
+            let mut last_update = Duration::ZERO;
+            let mut echoed = false;
+            let mut control = None;
+            let mut foreground = None;
             let scenario = async {
                 let size = moke_vt::Size {
-                    cols: 120,
+                    cols: 160,
                     rows: 30,
                     cell_width: 8,
                     cell_height: 18,
@@ -425,6 +434,13 @@ fn empty_prompt_and_process_directory() {
                 let mut shell = session::Shell::launch(&kernel, n as u64 + 1, size, launch)
                     .await
                     .unwrap();
+                waiting_for = "empty prompt";
+                // Change the runspace directory directly. Resolving the cd alias
+                // can trigger module discovery before the child even starts.
+                let command = concat!(
+                    "[void]$ExecutionContext.SessionState.Path.SetLocation('child folder'); ",
+                    "& $env:ComSpec /d /q /k echo PROCESS-^READY"
+                );
                 let mut sent = false;
                 loop {
                     let snapshot = session::next(Some(&shell)).await.unwrap();
@@ -433,49 +449,79 @@ fn empty_prompt_and_process_directory() {
                     if !session::ready(&snapshot) {
                         continue;
                     }
+                    if control.is_none() {
+                        control = Some(
+                            shell
+                                .session
+                                .extension()
+                                .await
+                                .unwrap()
+                                .downcast::<moke_pty::Control>()
+                                .unwrap(),
+                        );
+                    }
                     let text = shell
                         .session
                         .turn(|d| d.terminal().transcript_text().unwrap())
                         .await
                         .unwrap();
+                    last_update = started.elapsed();
                     assert!(text.lines().count() < 120);
                     if !sent && text.lines().any(|line| line.trim() == "PS>") {
                         assert!(text.lines().filter(|line| !line.trim().is_empty()).count() <= 2);
+                        println!("{id:?} prompt after {last_update:?}");
+                        waiting_for = "command write";
                         shell
-                            .write(
-                                Input::Bytes(
-                                    b"cd 'child folder'; cmd.exe /d /q /k echo PROCESS-^READY\r"
-                                        .to_vec(),
-                                ),
-                                true,
-                            )
+                            .write(Input::Bytes(command.as_bytes().to_vec()), true)
                             .await
                             .unwrap();
                         sent = true;
+                        waiting_for = "line editor echo";
+                    } else if sent && !echoed && text.contains(command) {
+                        // Submit only after the line editor has received the complete command.
+                        echoed = true;
+                        waiting_for = "child output";
+                        shell.write(Input::Bytes(vec![b'\r']), true).await.unwrap();
                     }
                     if text.lines().any(|line| line.trim() == "PROCESS-READY") {
-                        let control = shell
-                            .session
-                            .extension()
-                            .await
-                            .unwrap()
-                            .downcast::<moke_pty::Control>()
-                            .unwrap();
-                        let current = shell::inspect(&control, "powerShell", true);
+                        waiting_for = "foreground process";
+                        let control = control.as_deref().unwrap();
+                        // A transient second child makes the sample inconclusive.
+                        // Its exit need not produce any more terminal output.
+                        let mut poll = tokio::time::interval(Duration::from_millis(50));
+                        let current = loop {
+                            poll.tick().await;
+                            let sample = shell::inspect(control, "powerShell", true);
+                            if !sample.unknown {
+                                break sample;
+                            }
+                            foreground = Some(sample);
+                        };
                         assert_eq!(current.program.to_lowercase(), "cmd");
                         assert_eq!(
                             current.directory.as_deref().map(std::path::PathBuf::from),
                             Some(folder.clone())
                         );
-                        println!("{id:?} empty prompt, running child and directory verified");
+                        println!("{id:?} child and directory verified after {last_update:?}");
                         break;
                     }
                 }
+                waiting_for = "session shutdown";
                 shell.close(&kernel).await;
             };
-            tokio::time::timeout(Duration::from_secs(15), scenario)
+            if tokio::time::timeout(Duration::from_secs(15), scenario)
                 .await
-                .unwrap();
+                .is_err()
+            {
+                let children = control.as_deref().map(shell::child_names);
+                let current = control
+                    .as_deref()
+                    .map(|c| shell::inspect(c, "powerShell", true));
+                panic!(
+                    "{id:?} timed out waiting for {waiting_for}, last update at {last_update:?}, \
+                     last uncertain sample={foreground:?}, current={current:?}, children={children:?}"
+                );
+            }
         });
     }
 }

@@ -99,6 +99,12 @@ fn children(parent: u32) -> Result<(String, Vec<Child>), ()> {
     }
 }
 
+#[cfg(test)]
+pub(crate) fn child_names(control: &moke_pty::Control) -> Result<Vec<String>, ()> {
+    let (_, direct) = children(control.process_id())?;
+    Ok(direct.into_iter().map(|child| child.name).collect())
+}
+
 fn visible(pid: u32) -> Result<bool, ()> {
     struct Check {
         pid: u32,
