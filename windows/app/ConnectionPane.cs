@@ -86,6 +86,25 @@ public sealed partial class MainWindow
                 });
                 return;
             }
+            if (login is { Attempt: 0, Target.Lookup: { } lookup } && !result.Ok() && current == row)
+            {
+                if (lookup.Source == "saved" && login.Error == "missing")
+                {
+                    // Keep one session open so that removing this one leaves the window alone.
+                    Open(hostDeleted: true);
+                    if (current != row)
+                    {
+                        host.Send("close", row.Id, complete: _ => Remove(row, false));
+                        return;
+                    }
+                }
+                // Only the resolved host says that it needs the built-in network.
+                if (login.Error == "NOT_INITIALIZED" && !networkReady)
+                    EnsureNetwork(ok =>
+                    {
+                        if (ok && current == row && login is { Attempt: 0, Command: 0 }) StartConnection(row);
+                    });
+            }
             row.RefreshState();
             UpdateHeader();
             if (row.CloseAfterLogin)

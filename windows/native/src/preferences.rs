@@ -25,7 +25,8 @@ pub struct Prepared {
     pub launch: Launch,
     pub local: moke_desktop::local_shell::PasteShell,
     pub item: Value,
-    pub missing: Option<String>,
+    /// What the opened shell replaces, for the fallback event.
+    pub missing: Option<Value>,
     pub home: String,
 }
 pub enum Answer {
@@ -342,7 +343,7 @@ impl Service {
         }
         let cat = self.catalog.as_ref().unwrap();
         let default = &self.settings.shells.default;
-        let selection = cat.select(default, None, |_| true);
+        let selection = cat.select(default, None, |_| args["hostDeleted"] != true);
         if j.op == Op::Shells {
             let resolved = selection.map(|s| s.target).unwrap_or_default();
             let items = cat
@@ -375,20 +376,23 @@ impl Service {
                     if args["restored"] != true {
                         return None;
                     }
-                    missing = Some(missing_item(key)["name"].as_str()?.to_owned());
+                    missing = Some(json!({"missing":missing_item(key)["name"]}));
                     cat.available(cat.automatic.as_ref()?)
                 })
         } else {
             let selection = selection.ok_or("missing")?;
-            if let Some(Target::Local(id)) = selection.missing {
-                missing = Some(
-                    cat.shells
+            missing = selection.missing.map(|target| match target {
+                Target::Local(id) => {
+                    let name = cat
+                        .shells
                         .iter()
                         .find(|s| s.id == id)
-                        .and_then(|s| s.name.clone())
-                        .unwrap_or_else(|| name(&id, self.chinese).into()),
-                );
-            }
+                        .and_then(|s| s.name.as_deref())
+                        .unwrap_or_else(|| name(&id, self.chinese));
+                    json!({"missing":name})
+                }
+                _ => json!({"host":true}),
+            });
             let Target::Local(id) = selection.target else {
                 return Err("missing");
             };
