@@ -525,7 +525,7 @@ impl StoreEdit {
         };
         let result = StoreResult {
             status: StoreStatus::Saved,
-            value: value.map(|v: Value| v.to_string().into_bytes().into()),
+            value: value.map(|v: Value| json_bytes(v).into()),
             ..StoreStatus::Saved.into()
         };
         if data == raw {

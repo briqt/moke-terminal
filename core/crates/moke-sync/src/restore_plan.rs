@@ -5,7 +5,7 @@
 
 use crate::restore_apply::blocked_in_preview;
 use std::collections::{HashMap, HashSet};
-use zeroize::Zeroize;
+pub use zeroize::Zeroize;
 
 impl std::fmt::Debug for RestoreKey {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -118,6 +118,14 @@ pub struct RestoreHost {
     pub telnet_charset: RestoreTelnetCharset,
     pub telnet_backspace: RestoreTelnetBackspace,
     pub ssh_config: Option<ConfigOrigin>,
+}
+/// A copy may hold what only the encrypted store should keep.
+impl Drop for RestoreHost {
+    fn drop(&mut self) {
+        self.password.zeroize();
+        self.private_key_pem.zeroize();
+        self.passphrase.zeroize();
+    }
 }
 
 #[derive(Clone, PartialEq, Eq)]

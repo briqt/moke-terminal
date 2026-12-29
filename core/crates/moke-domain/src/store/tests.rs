@@ -363,6 +363,29 @@ fn the_route_of_a_password_only_changes_with_an_editor_that_notes_it() {
         let saved = put_host(&mut rows, edit, true, None).unwrap();
         assert_eq!(saved["passwordRoute"], expected);
     }
+    // Another password without a note, from an editor or from another device.
+    let mut restored = vec![
+        sample::<RestoreHost>(json!({"id":"h","password":"theirs"})),
+        sample::<RestoreHost>(json!({"id":"h","password":"p"})),
+    ];
+    for row in &mut restored {
+        preserve(&rows, std::slice::from_mut(row));
+    }
+    assert!(!restored[0].extra.contains_key(PASSWORD_ROUTE));
+    assert_eq!(restored[1].extra[PASSWORD_ROUTE], "second");
+    let edit = sample(json!({"id":"h","password":"theirs"}));
+    let saved = put_host(&mut rows, edit, true, None).unwrap();
+    assert_eq!(saved["passwordRoute"], json!(null));
+
+    // An editor that knew another password than the one that is there by now.
+    let base = sample::<RestoreHost>(json!({"id":"h","password":"p"}));
+    for password in ["p", "new"] {
+        let mut edit = sample::<RestoreHost>(json!({"id":"h","password":password}));
+        edit.extra.insert(PASSWORD_ROUTE.into(), "third".into());
+        let saved = put_host(&mut rows, edit, true, Some(base.record.clone()));
+        assert!(matches!(saved, Err(Error::Conflict)));
+    }
+
     let mut edit = sample::<RestoreHost>(json!({"id":"h"}));
     edit.extra.insert(PASSWORD_ROUTE.into(), 1.into());
     assert!(matches!(

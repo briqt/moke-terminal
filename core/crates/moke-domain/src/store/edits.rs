@@ -8,10 +8,11 @@ use crate::{
 use std::collections::HashMap;
 
 pub fn preserve<T: Record>(old: &[Stored<T>], next: &mut [Stored<T>]) {
-    let index: HashMap<_, _> = old.iter().map(|v| (v.record.id(), &v.extra)).collect();
+    let index: HashMap<_, _> = old.iter().map(|v| (v.record.id(), v)).collect();
     for row in next {
-        if let Some(extra) = index.get(row.record.id()) {
-            row.extra.clone_from(extra);
+        if let Some(old) = index.get(row.record.id()) {
+            row.extra.clone_from(&old.extra);
+            row.extra.retain(|k, _| row.record.retains(&old.record, k));
         }
     }
 }
@@ -30,16 +31,18 @@ fn check_edit<T: Record>(
         (index, _) => Ok(index),
     }
 }
-fn put<T: Record>(rows: &mut Vec<Stored<T>>, index: Option<usize>, mut next: Stored<T>) -> Value {
-    let row = if let Some(i) = index {
+/// Returns where it is.
+fn put<T: Record>(rows: &mut Vec<Stored<T>>, index: Option<usize>, mut next: Stored<T>) -> usize {
+    if let Some(i) = index {
         next.extra = std::mem::take(&mut rows[i].extra);
+        next.extra
+            .retain(|k, _| next.record.retains(&rows[i].record, k));
         rows[i] = next;
-        &rows[i]
+        i
     } else {
         rows.push(next);
-        rows.last().unwrap()
-    };
-    row.value()
+        rows.len() - 1
+    }
 }
 fn auth_matches(a: &RestoreHost, b: &RestoreHost) -> bool {
     a.host_protocol == b.host_protocol
@@ -141,11 +144,16 @@ pub fn put_host(
     editing: bool,
     base: Option<RestoreHost>,
 ) -> Result<Value, Error> {
+    let mut noted = None;
     let draft = &mut next.record;
     let index = check_edit(rows, &draft.id, editing)?;
     if let Some(i) = index {
         let live = &rows[i].record;
         if let Some(base) = base {
+            // The note of a route is for one password only.
+            if next.extra.contains_key(PASSWORD_ROUTE) && live.password != base.password {
+                return Err(Error::Conflict);
+            }
             merge_credentials(&base, draft, live)?
         }
         draft.last_connected_at = live.last_connected_at;
@@ -166,14 +174,19 @@ pub fn put_host(
             let enabled = choice.as_bool().ok_or(Error::Invalid)?;
             rows[i].extra.insert(USE_SSH_AGENT.into(), enabled.into());
         }
-        if let Some(route) = next.extra.get(PASSWORD_ROUTE) {
-            let route = route.as_str().ok_or(Error::Invalid)?;
-            rows[i].extra.insert(PASSWORD_ROUTE.into(), route.into());
+        noted = next.extra.remove(PASSWORD_ROUTE);
+        if noted.as_ref().is_some_and(|route| !route.is_string()) {
+            return Err(Error::Invalid);
         }
     } else if draft.persistence != RestoreSessionPersistence::Tmux {
         clear_memory(draft)
     }
-    Ok(put(rows, index, next))
+    let i = put(rows, index, next);
+    // The note of the editor belongs to the password it came with.
+    if let Some(route) = noted {
+        rows[i].extra.insert(PASSWORD_ROUTE.into(), route);
+    }
+    Ok(rows[i].value())
 }
 pub fn forget(rows: &mut [Stored<RestoreHost>], network: &str) -> Result<(), Error> {
     if blank(network) {
@@ -244,7 +257,8 @@ pub fn put_network(
                 .ok_or(Error::Invalid)?
         }
     };
-    Ok(put(rows, index, next))
+    let i = put(rows, index, next);
+    Ok(rows[i].value())
 }
 pub fn put_key(
     rows: &mut Vec<Stored<RestoreKey>>,
@@ -284,7 +298,8 @@ pub fn put_key(
     {
         return Err(Error::DuplicateName);
     }
-    Ok(put(rows, index, next))
+    let i = put(rows, index, next);
+    Ok(rows[i].value())
 }
 
 /// Where backups go unless the user names another directory.

@@ -21,6 +21,11 @@ pub trait Record: Sized {
     fn id(&self) -> &str;
     fn decode(o: &mut Object, key_id: KeyId, new_id: NewId) -> Result<Self, Error>;
     fn encode(&self, o: &mut Object);
+    /// Whether an additional field of this device that belongs to `old` still
+    /// holds for this record in its place.
+    fn retains(&self, _old: &Self, _field: &str) -> bool {
+        true
+    }
 }
 impl<T: Record> Stored<T> {
     pub fn value(&self) -> Value {
@@ -61,9 +66,39 @@ pub fn keys(raw: &[u8], key_id: KeyId, new_id: NewId) -> Result<Vec<Stored<Resto
     Ok(records)
 }
 pub fn encode<T: Record>(rows: &[Stored<T>]) -> Vec<u8> {
-    Value::Array(rows.iter().map(Stored::value).collect())
-        .to_string()
-        .into_bytes()
+    json_bytes(Value::Array(rows.iter().map(Stored::value).collect()))
+}
+
+/// `value` as JSON, for a caller that wipes the result. Leaves no other copy of
+/// a secret in it behind: the buffer never grows, and the strings are wiped.
+pub fn json_bytes(mut value: Value) -> Vec<u8> {
+    struct Length(usize);
+    impl std::io::Write for Length {
+        fn write(&mut self, part: &[u8]) -> std::io::Result<usize> {
+            self.0 += part.len();
+            Ok(part.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut length = Length(0);
+    let mut out = match serde_json::to_writer(&mut length, &value) {
+        Ok(()) => Vec::with_capacity(length.0),
+        Err(_) => unreachable!("a JSON value has a text"),
+    };
+    let written = serde_json::to_writer(&mut out, &value);
+    debug_assert!(written.is_ok() && out.len() == length.0);
+    wipe(&mut value);
+    out
+}
+fn wipe(value: &mut Value) {
+    match value {
+        Value::String(text) => text.zeroize(),
+        Value::Array(items) => items.iter_mut().for_each(wipe),
+        Value::Object(fields) => fields.values_mut().for_each(wipe),
+        _ => (),
+    }
 }
 
 pub fn pem(s: &str) -> String {
@@ -182,6 +217,9 @@ fn origin(o: &mut Object) -> Option<ConfigOrigin> {
 impl Record for RestoreHost {
     fn id(&self) -> &str {
         &self.id
+    }
+    fn retains(&self, old: &Self, field: &str) -> bool {
+        field != PASSWORD_ROUTE || self.password == old.password
     }
     fn decode(o: &mut Object, _: KeyId, new: NewId) -> Result<Self, Error> {
         let host_protocol = RestoreHostProtocol::read(&text(o, "hostProtocol"));
