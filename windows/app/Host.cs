@@ -106,7 +106,7 @@ internal sealed class Host
         Action<JsonElement>? complete, out ulong id)
     {
         id = 0;
-        bool write = operation is "set" or "saveHost" or "deleteHost" or "clearFingerprint" or "deleteCrash" or "deleteKey";
+        bool write = operation is "set" or "saveHost" or "deleteHost" or "clearFingerprint" or "deleteCrash" or "deleteKey" or "networkDelete" or "networkLogout";
         if (Closing && !(operation == "set" && Phase == ClosePhase.Preparing)) return false;
         args ??= new JsonObject();
         args["op"] = operation;
@@ -137,6 +137,29 @@ internal sealed class Host
             return Submit(bytes.WrittenSpan, true, complete, out _);
         }
         finally { LoginQuestion.Wipe(bytes); }
+    }
+
+    internal bool SaveNetwork(JsonObject args, ReadOnlySpan<char> credential, Action<JsonElement> complete)
+    {
+        if (Closing) return false;
+        var buffer = new ArrayBufferWriter<byte>(checked(512 + 6 * (args.ToJsonString().Length + credential.Length)));
+        try
+        {
+            using var writer = new Utf8JsonWriter(buffer);
+            writer.WriteStartObject();
+            writer.WriteString("op", "networkSave");
+            foreach (var field in args)
+            {
+                writer.WritePropertyName(field.Key);
+                if (field.Value == null) writer.WriteNullValue();
+                else field.Value.WriteTo(writer);
+            }
+            writer.WriteString("value", credential);
+            writer.WriteEndObject();
+            writer.Flush();
+            return Submit(buffer.WrittenSpan, true, complete, out _);
+        }
+        finally { LoginQuestion.Wipe(buffer); }
     }
 
     internal bool SendPassword(ulong view, LoginQuestion question, ReadOnlySpan<char> password, Action<JsonElement> complete)
@@ -204,6 +227,16 @@ internal sealed class Host
                 if (message.Str("event") == "pasteConfirm")
                 {
                     try { if (!Closing) Received?.Invoke(message); }
+                    finally { buffer.AsSpan(0, (int)length).Clear(); }
+                    continue;
+                }
+                if (message.Field("data").Field("url").ValueKind == JsonValueKind.String)
+                {
+                    try
+                    {
+                        if (pending.Remove(message.Number("id"), out var authorization) && !Closing)
+                            authorization.Complete?.Invoke(message);
+                    }
                     finally { buffer.AsSpan(0, (int)length).Clear(); }
                     continue;
                 }

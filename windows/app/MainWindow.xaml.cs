@@ -304,6 +304,15 @@ public sealed partial class MainWindow : Window
             ShowError("busy");
             return;
         }
+        if (target != null && target.RouteNetwork != "" && !networkReady)
+        {
+            var origin = navigationEpoch;
+            EnsureNetwork(ok =>
+            {
+                if (ok && navigationEpoch == origin && !host.Closing) Open(target: target);
+            });
+            return;
+        }
         if (target is { Tmux: true } && sessions.Find(r => !r.Hidden && r.Remote?.Reopens(target) == true) is { } pending)
         {
             if (Switch(pending) && pending.Remote is { Stage: "disconnected", Command: 0 })
@@ -350,6 +359,7 @@ public sealed partial class MainWindow : Window
         if (offTerminal)
         {
             HostPage.Visibility = Visibility.Collapsed;
+            WatchNetworks();
             Terminal.Visibility = Visibility.Visible;
             if (settings) SetSettingsVisible(false);
             Root.UpdateLayout();

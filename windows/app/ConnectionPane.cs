@@ -24,8 +24,10 @@ public sealed partial class MainWindow
     private (SessionRow? Row, ulong Attempt, ulong ServerQuestion, string Stage, LoginQuestion? Prompt,
         bool Pending, bool Cancelling, string Error, string OldKey, string NewKey, bool Jump, string Wait, bool Control, bool Challenge) pane;
 
-    private static string LoginError(Connection login, bool jump)
+    private string LoginError(Connection login, bool jump)
     {
+        if (login.Target.RouteNetwork.Length != 0 && IsNetworkError(login.Error))
+            return Strings.NetworkError(login.Error, NetworkName(login.Target.RouteNetwork));
         string message = Strings.HostError(login.Error);
         if (login.Target.Config || login.Target.Address == "" || login.Error is "" or "cancelled") return message;
         bool via = jump || login.Error is "jumpKeyMissing" or "jumpUnsupported" or "jumpChain" or "jumpCycle";
@@ -36,6 +38,17 @@ public sealed partial class MainWindow
     private bool StartConnection(SessionRow row, JsonObject? open = null, bool useSsh = false)
     {
         long origin = navigationEpoch;
+        // Restored tabs start on selection and do not pass through Open.
+        if (!networkReady && row.Remote is { Deferred: true, Target.RouteNetwork.Length: > 0 } restored)
+        {
+            EnsureNetwork(ok =>
+            {
+                if (ok && origin == navigationEpoch && current == row && !row.Hidden &&
+                    host.Phase == ClosePhase.Ready && restored.Deferred && restored.Command == 0)
+                    StartConnection(row);
+            });
+            return true;
+        }
         var args = useSsh ? new JsonObject { ["useSsh"] = true, ["attempt"] = row.Remote!.Attempt } : open;
         if (!host.SendTracked(open == null ? "restart" : "open", row.Id, args, result =>
         {

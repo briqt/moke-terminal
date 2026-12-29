@@ -754,7 +754,8 @@ Passwords and registration keys are absent from the listing.
   retirement. An `offline` result means local cleanup completed without
   confirmed server logout. On `unconfirmed`, reload the saved state.
 
-Saved hosts and jump records carry `networkId`. An empty ID selects a direct
-first hop. With a jump host its network determines the first hop. An invalid
+Saved SSH, mosh and Telnet hosts and jump records carry `networkId`.
+Open the network root before starting a routed connection, including a
+restored tab when first selected. An empty ID selects a direct first hop. With a jump host its network determines the first hop. An invalid
 or missing reference prevents the connection. A changed network revision
 or identity invalidates the previous connection and remote-session references.
