@@ -577,6 +577,27 @@ impl Terminal {
         }))
     }
 
+    /// Sample a displayed cell without admitting a gesture or changing selection.
+    /// Zero is never admitted as a gesture serial.
+    pub fn inspect_cell(&self, binding: i64, at: FrameCell) -> Result<Outcome<Probe>> {
+        self.engine()?;
+        if !self.frames.bound(binding) {
+            return Ok(Outcome::Rejected(Reject::Gone));
+        }
+        self.sample(binding, 0, at)
+    }
+
+    /// A read-only hit may be used only on the same grid, after classification.
+    pub fn inspection_current(&self, probe: &Probe) -> bool {
+        let f = &self.frames;
+        probe.serial == 0
+            && f.bound(probe.binding)
+            && f.session.as_deref() == Some(&probe.session)
+            && self.basis() == probe.basis
+            && f.layout_epoch == probe.layout_epoch
+            && f.text_version == probe.version
+    }
+
     /// Accept a press, revoke any earlier selection and sample the touch.
     pub fn probe_cell(
         &mut self,
@@ -604,7 +625,7 @@ impl Terminal {
         if !self.frames.bound(probe.binding) {
             return Ok(Outcome::Rejected(Reject::Gone));
         }
-        if s.serial != probe.serial || s.resampled == Some(probe.serial) {
+        if probe.serial == 0 || s.serial != probe.serial || s.resampled == Some(probe.serial) {
             return Ok(Outcome::Rejected(Reject::Superseded));
         }
         self.frames.selections.resampled = Some(probe.serial);
@@ -622,7 +643,7 @@ impl Terminal {
         if !f.bound(probe.binding) {
             return Ok(Rejected(Reject::Gone));
         }
-        if f.selections.serial != probe.serial {
+        if probe.serial == 0 || f.selections.serial != probe.serial {
             return Ok(Rejected(Reject::Superseded));
         }
         let basis = self.basis();
