@@ -10,10 +10,10 @@ use serde::de::DeserializeOwned;
 use std::io;
 
 #[derive(Default)]
-pub(super) struct Opaque {
+pub(crate) struct Opaque {
     fields: Vec<(String, Value)>,
     entries: Vec<(&'static str, usize, Value)>,
-    pub(super) unsupported_root: bool,
+    pub(crate) unsupported_root: bool,
 }
 
 impl Opaque {
@@ -48,7 +48,7 @@ impl Opaque {
         }
     }
 
-    pub(super) fn decode(mut doc: Value) -> (Settings, Self) {
+    pub(crate) fn decode(mut doc: Value) -> (Settings, Self) {
         let mut opaque = Self::default();
         if doc.is_object()
             && let Ok(s) = Settings::deserialize(&doc)
@@ -74,7 +74,15 @@ impl Opaque {
         )
     }
 
-    pub(super) fn encode(&self, settings: &Settings) -> io::Result<Vec<u8>> {
+    /// Replacing even a default-valued field is an explicit edit.
+    pub(super) fn edited(&mut self, keys: &Map<String, Value>) {
+        self.fields.retain(|(path,_)| {
+            !matches!(path.as_str(), "/terminal/confirmClose" if keys.contains_key("confirmClose"))
+                && !matches!(path.as_str(), "/terminal/newTabAtHome" if keys.contains_key("newTabAtHome"))
+        });
+    }
+
+    pub(crate) fn encode(&self, settings: &Settings) -> io::Result<Vec<u8>> {
         if self.unsupported_root {
             return Err(io::ErrorKind::InvalidData.into());
         }

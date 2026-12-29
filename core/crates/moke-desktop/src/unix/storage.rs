@@ -33,7 +33,7 @@ pub struct Storage {
     waiting: Option<tokio::sync::mpsc::UnboundedSender<std::thread::ThreadId>>,
 }
 
-fn at(dir: &File, name: &CStr, flags: i32) -> io::Result<File> {
+pub(super) fn at(dir: &File, name: &CStr, flags: i32) -> io::Result<File> {
     // SAFETY: name is terminated and relative to the live directory.
     let fd = unsafe {
         libc::openat(
@@ -50,7 +50,7 @@ fn at(dir: &File, name: &CStr, flags: i32) -> io::Result<File> {
     Ok(unsafe { File::from_raw_fd(fd) })
 }
 
-fn check(file: &File, directory: bool) -> io::Result<()> {
+pub(super) fn check(file: &File, directory: bool) -> io::Result<()> {
     let meta = file.metadata()?;
     // SAFETY: geteuid takes no arguments.
     if meta.uid() != unsafe { libc::geteuid() }
