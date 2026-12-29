@@ -7,8 +7,7 @@ using System.Text.Json;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
-using Windows.Storage;
-using Windows.Storage.Pickers;
+using Microsoft.Windows.Storage.Pickers;
 
 namespace MokeTerminal;
 
@@ -118,12 +117,15 @@ public sealed partial class MainWindow
             save.IsEnabled = false;
             try
             {
-                var picker = new FileSavePicker { SuggestedFileName = $"moke-crash-{id}" };
-                WinRT.Interop.InitializeWithWindow.Initialize(picker, hwnd);
+                var picker = new FileSavePicker(AppWindow.Id)
+                {
+                    SuggestedFileName = $"moke-crash-{id}",
+                    DefaultFileExtension = ".json"
+                };
                 picker.FileTypeChoices.Add("JSON", new List<string> { ".json" });
                 if (await picker.PickSaveFileAsync() is { } file)
                 {
-                    await FileIO.WriteTextAsync(file, text);
+                    await System.IO.File.WriteAllTextAsync(file.Path, text);
                     save.Content = Strings.ReportSaved;
                 }
             }
