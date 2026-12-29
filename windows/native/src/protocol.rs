@@ -49,6 +49,10 @@ pub enum Op {
     DeleteCrash,
 }
 impl Op {
+    pub fn is_preference_write(self) -> bool {
+        matches!(self, Self::Set | Self::DeleteCrash)
+    }
+
     pub fn parse(json: &[u8]) -> Option<(Self, u64, Value)> {
         let v: Value = serde_json::from_slice(json).ok()?;
         let view = match v.get("view") {
