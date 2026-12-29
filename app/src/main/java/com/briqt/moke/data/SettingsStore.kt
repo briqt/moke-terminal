@@ -276,7 +276,7 @@ class SettingsStore internal constructor(
         prefs[keepScreenOnKey] ?: true
     }
 
-    /** 退到后台后持有唤醒锁（默认关；开启会增加耗电）。 */
+    /** 退到后台后持有唤醒锁（默认开；会增加耗电）。 */
     val backgroundWakeLock: Flow<Boolean> = safeData.map { prefs ->
         prefs[backgroundWakeLockKey] ?: DEFAULT_BACKGROUND_WAKE_LOCK
     }
