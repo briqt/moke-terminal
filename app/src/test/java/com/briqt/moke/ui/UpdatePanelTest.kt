@@ -21,10 +21,15 @@ import com.briqt.moke.update.UpdateInstaller
 import com.briqt.moke.update.UpdateRelease
 import com.briqt.moke.update.WorkInUse
 import java.time.Duration
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.job
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -46,7 +51,7 @@ class UpdatePanelTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val release = UpdateRelease("v0.3.0", "https://example.invalid/releases/tag/v0.3.0")
 
-    @After fun finish() = scope.cancel()
+    @After fun finish() = runBlocking { withTimeout(10_000) { scope.coroutineContext.job.cancelAndJoin() } }
 
     private fun text(id: Int, vararg parts: Any) = app.getString(id, *parts)
 
@@ -54,11 +59,11 @@ class UpdatePanelTest {
     private fun panel(
         work: WorkInUse, details: ReleaseDetails?, state: UpdateInstaller.State = UpdateInstaller.State.Idle,
         notes: Map<String, ReleaseNotes> = emptyMap(),
+        installer: UpdateInstaller = UpdateInstaller(app, scope, interrupts = { false }, otherInstalled = { false }),
         inspect: (() -> List<SemanticsNode>) -> Unit = {},
     ): List<String> {
         val window = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         try {
-            val installer = UpdateInstaller(app, scope, interrupts = { false }, otherInstalled = { false })
             window.get().setContent { MokeTheme { UpdateSheet(installer, release, state, { work }, details, notes) } }
             shadowOf(Looper.getMainLooper()).idle()
             fun all(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::all)
@@ -159,30 +164,53 @@ class UpdatePanelTest {
         }
     }
 
-    @Test fun githubOpensTheOfferedReleaseFromTheDownloadAndRetryPanels() {
+    @Test(timeout = 40_000) fun githubOpensTheOfferedReleaseFromTheDownloadAndRetryPanels() {
         val details = ReleaseDetails(emptyList(), 1_000_000)
         val browser = text(R.string.update_browser)
         val work = WorkInUse(0, 0)
-        for (state in listOf(UpdateInstaller.State.Idle, UpdateInstaller.State.Downloading(2100, 1_000_000),
-            UpdateInstaller.State.Failed(UpdateInstaller.Failure.NETWORK))) {
-            val shown = panel(work, details, state) { nodes ->
-                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
-                val label = nodes().single { node ->
-                    node.config.getOrNull(SemanticsProperties.Text)?.singleOrNull()?.text == browser
+        val resume = CountDownLatch(1)
+        val installer = UpdateInstaller(app, scope, interrupts = { false }, otherInstalled = { false },
+            canInstallPackages = { true }, downloadUrl = {
+                check(resume.await(15, TimeUnit.SECONDS))
+                throw java.io.IOException("Download held for the panel test")
+            })
+        try {
+            installer.openPanel(release)
+            installer.start(release)
+            val downloading = installer.state.value
+            assertTrue(downloading is UpdateInstaller.State.Downloading)
+            // Use determinate progress for the view so the animation clock can idle. The real
+            // request stays at the URL provider until after the click and return to the foreground.
+            for (state in listOf(UpdateInstaller.State.Idle, UpdateInstaller.State.Downloading(2100, 1_000_000),
+                UpdateInstaller.State.Failed(UpdateInstaller.Failure.NETWORK))) {
+                val shown = panel(work, details, state, installer = installer) { nodes ->
+                    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+                    val label = nodes().single { node ->
+                        node.config.getOrNull(SemanticsProperties.Text)?.singleOrNull()?.text == browser
+                    }
+                    val button = generateSequence(label) { it.parent }.first { SemanticsActions.OnClick in it.config }
+                    assertTrue(button.config[SemanticsActions.OnClick].action!!.invoke())
+                    val intent = shadowOf(app).nextStartedActivity
+                    assertEquals(Intent.ACTION_VIEW, intent.action)
+                    assertEquals(release.pageUrl, intent.dataString)
+                    if (state is UpdateInstaller.State.Downloading) {
+                        assertEquals(downloading, installer.state.value)
+                        installer.onForeground()
+                        assertEquals(downloading, installer.state.value)
+                        assertEquals(release, installer.panel.value)
+                    }
                 }
-                val button = generateSequence(label) { it.parent }.first { SemanticsActions.OnClick in it.config }
-                assertTrue(button.config[SemanticsActions.OnClick].action!!.invoke())
-                val intent = shadowOf(app).nextStartedActivity
-                assertEquals(Intent.ACTION_VIEW, intent.action)
-                assertEquals(release.pageUrl, intent.dataString)
+                assertEquals(1, shown.count { it == browser })
+                if (state is UpdateInstaller.State.Downloading) {
+                    assertTrue(text(R.string.action_cancel) in shown && text(R.string.update_hide) in shown)
+                }
+                if (state is UpdateInstaller.State.Failed) {
+                    assertTrue(text(R.string.action_retry) in shown && text(R.string.action_close) in shown)
+                }
             }
-            assertEquals(1, shown.count { it == browser })
-            if (state is UpdateInstaller.State.Downloading) {
-                assertTrue(text(R.string.action_cancel) in shown && text(R.string.update_hide) in shown)
-            }
-            if (state is UpdateInstaller.State.Failed) {
-                assertTrue(text(R.string.action_retry) in shown && text(R.string.action_close) in shown)
-            }
+        } finally {
+            installer.cancel()
+            resume.countDown()
         }
         val missing = panel(work, null, UpdateInstaller.State.Failed(UpdateInstaller.Failure.MISSING))
         assertTrue(browser in missing && text(R.string.action_retry) !in missing)

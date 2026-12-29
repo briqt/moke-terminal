@@ -217,13 +217,9 @@ internal fun UpdateSheet(
                 is UpdateInstaller.State.Downloading -> {
                     MokeProgressBar(fraction = progressFraction(state.downloadedBytes, state.totalBytes))
                     Note(R.string.update_background_note)
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        MokeButton(tonal = true, onClick = installer::cancel, modifier = Modifier.weight(1f).heightIn(min = 44.dp)) {
-                            Text(stringResource(R.string.action_cancel))
-                        }
-                        MokeButton(onClick = installer::closePanel, modifier = Modifier.weight(1f).heightIn(min = 44.dp)) {
-                            Text(stringResource(R.string.update_hide))
-                        }
+                    ActionPair(10.dp) {
+                        PanelButton(R.string.action_cancel, installer::cancel, tonal = true)
+                        PanelButton(R.string.update_hide, installer::closePanel)
                     }
                     PanelButton(R.string.update_browser, inBrowser, tonal = true)
                 }
