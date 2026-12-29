@@ -143,6 +143,10 @@ open class TerminalController(
         callback?.let { TerminalAlerts.observeVisibility(it, true) }
     }
 
+    private val _ground = MutableStateFlow<Int?>(null)
+    /** The ground of the frame that is drawn, or null without one. */
+    internal val ground = _ground.asStateFlow()
+    internal fun groundShown(color: Int?) { _ground.value = color }
     private val _engineFailed = MutableStateFlow(false)
     internal val engineFailed = _engineFailed.asStateFlow()
     private val _staticNotice = MutableStateFlow<String?>(null)
@@ -152,6 +156,7 @@ open class TerminalController(
 
     internal fun onEngineFailure() {
         _engineFailed.value = true
+        groundShown(null)
         view?.mokeCancelScroll()
         toast(R.string.terminal_engine_error)
     }

@@ -1933,6 +1933,8 @@ public final class TerminalView extends View {
                     mEmulator.fit(frame, renderer.rows(getHeight()));
                 }
                 mInstalledFrame = frame;
+                // The renderer leaves cells on the usual ground out. A program can have set another one than the scheme's.
+                canvas.drawColor(frame.ground());
                 updateSearchOverlayTranslation();
                 int visH = mMokeVisibleHeightPx;
                 int imeShiftPx = (visH > 0 && visH < getHeight() && !frame.alternate() && mTopRow == 0)

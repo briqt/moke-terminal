@@ -70,6 +70,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.Layout
@@ -549,9 +550,7 @@ fun TerminalScreen(
                 ts.attachmentInputTracker.setBlocked(false)
             }
         }
-        // 终端底色必须由 View 自己铺：vendored TerminalRenderer 只在"单元格背景 ≠ 调色板默认背景"时
-        // 才画矩形，默认背景那片区域完全不画 → 露出的是 View/窗口背景。此前应用恒深色才碰巧看着对，
-        // 一旦浅色主题（或选了 Nord 这类非纯黑方案）就会串色。
+        // 每一帧自己铺底色；这里的只在第一帧到来之前看得见。
         view.setBackgroundColor(schemeBgColor(schemeId))
         // 注意顺序：先 setTextSize 创建 renderer，再 setTypeface（其读取 mRenderer 不判空）。
         val px = Math.round(fontSizeSp * density)
@@ -879,10 +878,13 @@ fun TerminalScreen(
             minimumTerminalHeight = { view.getHeightForTerminalRows(4) },
             onBudget = { inputBudget = it },
         ) {
+            // The margins go with what is drawn between them. Read on drawing only, so that output composes nothing.
+            val drawnGround = controller.ground.collectAsState()
+            val usualGround = schemeBgColor(schemeId)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Color(schemeBgColor(schemeId))),
+                    .drawBehind { drawRect(Color(drawnGround.value ?: usualGround)) },
             ) {
                 val attachment by ts.attachments.collectAsState()
                 val hasAttachment = attachment != null

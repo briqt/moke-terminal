@@ -38,6 +38,7 @@ import kotlinx.coroutines.yield
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -106,7 +107,8 @@ class TerminalColorsTest {
     }
 
     /** The grounds of the first three cells as they are drawn first, after all the output is there. */
-    private suspend fun firstFrame(activity: Activity, controller: TerminalController, session: HostTerminalSession): List<Int> {
+    private suspend fun firstFrame(activity: Activity, controller: TerminalController, session: HostTerminalSession,
+                                   image: Bitmap = Bitmap.createBitmap(800, 600, Bitmap.Config.ARGB_8888)): List<Int> {
         until("written") { session.emulator?.contentVersion?.let { it > 0 } == true }
         val view = TerminalView(activity, null)
         controller.view = view
@@ -114,10 +116,31 @@ class TerminalColorsTest {
         view.setTextSize(16)
         view.layout(0, 0, 800, 600)
         view.attachSession(session)
-        val image = Bitmap.createBitmap(800, 600, Bitmap.Config.ARGB_8888)
         val screen = session.emulator as KernelScreen
         until("drawn") { view.draw(Canvas(image)); screen.drawn != null }
         return backgrounds(screen.drawn!!, 0, 3)
+    }
+
+    /** The colors of a program reach the whole screen, and reset gives the usual ones back. */
+    @Test(timeout = 60_000) fun aBackgroundSetByAProgramIsDrawn(): Unit = runBlocking {
+        shows("default_light")
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val usual = TerminalPalette.look.colors[TerminalPalette.BACKGROUND_INDEX]
+        for ((sample, ground) in listOf("" to usual, "\u001b]11;#203050\u0007" to 0xFF203050.toInt(), "\u001b]11;#203050\u0007\u001bc" to usual)) {
+            val controller = TerminalController(activity)
+            val session = HostTerminalSession(PreviewTransport(activity, "$sample.".toByteArray()), controller)
+            try {
+                val image = Bitmap.createBitmap(800, 600, Bitmap.Config.ARGB_8888)
+                session.updateSize(80, 24, 8, 16)
+                firstFrame(activity, controller, session, image)
+                assertEquals(listOf(ground, ground), listOf(image.getPixel(799, 0), image.getPixel(400, 599)))
+                // The margins of the page take it from here.
+                assertEquals(ground, controller.ground.value)
+            } finally {
+                session.dispose()
+            }
+            assertNull(controller.ground.value)
+        }
     }
 
     /** As before the settings are read for the first time. */

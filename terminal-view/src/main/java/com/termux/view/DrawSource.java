@@ -40,6 +40,8 @@ public interface DrawSource extends AutoCloseable {
     float fraction();
     boolean reverse();
     int palette(int index);
+    /** What lies behind all cells: the color of the scheme or of the program. */
+    default int ground() { return palette(reverse() ? 256 : 257); }
     boolean cursorEnabled();
     int cursorShape();
     int cursorRow();

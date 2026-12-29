@@ -50,6 +50,10 @@ internal class KernelScreen(
     private var cramped = false
     private var base: VtFrame? = null
     private var shown: VtFrame? = null
+        set(value) {
+            field = value
+            controller.groundShown(value?.ground())
+        }
     private var dirty = false
     private var full = true
     private var fetching = false

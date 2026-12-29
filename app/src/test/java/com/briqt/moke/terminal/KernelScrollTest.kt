@@ -1032,9 +1032,11 @@ class KernelScrollTest {
             bitmap.eraseColor(0)
             view.draw(Canvas(bitmap))
             val line = IntArray(bitmap.width)
+            // Beside and below the view there is nothing but the ground.
+            val ground = bitmap.getPixel(bitmap.width - 1, bitmap.height - 1)
             fun ink(y: Int): Boolean {
                 bitmap.getPixels(line, 0, line.size, 0, y, line.size, 1)
-                return line.any { it != 0 }
+                return line.any { it != ground }
             }
             return (0 until hand.screen.rows).filter { row ->
                 (view.framePointY(0.0, row) + 3 until view.framePointY(0.0, row + 1) - 3).any(::ink)
