@@ -223,6 +223,7 @@ fn desktop_session() {
     until("same shell", || screen.output().contains("same shell"));
     assert!(!screen.output().contains("stale"));
     capture(&ui, &dir, "return.png");
+    background_trust_notice(&ui, &dir, remote.view);
     // Crossing the sidebar threshold must not unmap the input client.
     let input = screen.context().unwrap();
     let unmapped = Rc::new(Cell::new(false));
@@ -1011,4 +1012,60 @@ fn hint_geometry(ui: &Rc<Window>, dir: &Path) {
     hint.update(&json!({"stage":"ready"}), None, true);
     assert!(!hint.bar.is_visible());
     assert_eq!(bounds(), before);
+}
+
+fn background_trust_notice(ui: &Rc<Window>, dir: &Path, view: u64) {
+    let active = ui.focus.get();
+    let size = ui.size.get();
+    let attempt = ui
+        .panes
+        .borrow()
+        .iter()
+        .find(|p| p.view == view)
+        .unwrap()
+        .session["attempt"]
+        .as_u64()
+        .unwrap();
+    for (jump, host, port) in [
+        (false, "target.invalid", 22),
+        (true, "gateway.invalid", 2222),
+    ] {
+        let prompt =
+            json!({"kind":"trust","attempt":attempt,"jump":jump,"address":host,"port":port});
+        ui.panes
+            .borrow_mut()
+            .iter_mut()
+            .find(|p| p.view == view)
+            .unwrap()
+            .trust = Trust::from_prompt(&prompt);
+        let event = |n: u64, j: bool| json!({"event":"trustNotSaved","view":view,"value":{"attempt":n,"jump":j}});
+        ui.receive(event(attempt + 1, jump));
+        ui.receive(event(attempt, !jump));
+        assert!(ui.messages.borrow().iter().all(|w| w.upgrade().is_none()));
+        ui.receive(event(attempt, jump));
+        let toast = ui.messages.borrow().last().unwrap().upgrade().unwrap();
+        let text = toast.title().unwrap();
+        assert!(text.contains(host) && text.contains(&port.to_string()));
+        assert!(text.contains(if jump {
+            tr("Jump host", "跳板机")
+        } else {
+            tr("Host", "主机")
+        }));
+        capture(
+            ui,
+            dir,
+            if jump {
+                "jump-notice.png"
+            } else {
+                "host-notice.png"
+            },
+        );
+        assert_eq!(active, ui.focus.get());
+        assert_eq!(size, ui.size.get());
+        toast.dismiss();
+        drop(toast);
+        until("cleared notice", || {
+            ui.messages.borrow().iter().all(|w| w.upgrade().is_none())
+        });
+    }
 }

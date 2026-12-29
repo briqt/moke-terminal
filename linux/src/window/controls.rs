@@ -844,7 +844,13 @@ impl Window {
             self.secret_command(command, &[("value", &secret)])
         } else {
             command["accept"] = true.into();
-            self.request(command)
+            let request = self.request(command);
+            if request.is_some()
+                && let Some(pane) = self.panes.borrow_mut().iter_mut().find(|p| p.view == view)
+            {
+                pane.trust = pane.prompt.as_ref().and_then(Trust::from_prompt);
+            }
+            request
         };
         c.answer.set_sensitive(accepted.is_none());
     }

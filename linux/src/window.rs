@@ -55,8 +55,60 @@ struct Pane {
     edit_attempt: Cell<Option<u64>>,
     session: Value,
     prompt: Option<Value>,
+    trust: Option<Trust>,
     opening: u64,
     failure: Option<&'static str>,
+}
+
+// The question can be dismissed before the storage result arrives.
+// Keep only the endpoint the user approved, even for a provisional pane.
+struct Trust {
+    attempt: u64,
+    command: Option<u64>,
+    owner: Option<u64>,
+    jump: bool,
+    address: String,
+    port: u64,
+}
+
+impl Trust {
+    fn from_prompt(q: &Value) -> Option<Self> {
+        if q["kind"] != "trust" {
+            return None;
+        }
+        Some(Self {
+            attempt: q["attempt"].as_u64()?,
+            command: q["command"].as_u64(),
+            owner: q["ownerAttempt"].as_u64(),
+            jump: q["jump"].as_bool()?,
+            address: q["address"].as_str()?.to_owned(),
+            port: q["port"].as_u64()?,
+        })
+    }
+
+    fn matches(&self, data: &Value) -> bool {
+        data["attempt"] == self.attempt
+            && data["jump"] == self.jump
+            && data["command"].as_u64() == self.command
+            && data["ownerAttempt"].as_u64() == self.owner
+    }
+
+    fn notice(&self) -> String {
+        let label = if self.jump {
+            tr("Jump host", "跳板机")
+        } else {
+            tr("Host", "主机")
+        };
+        format!(
+            "{label} {} · {} — {}",
+            self.address,
+            self.port,
+            tr(
+                "Host fingerprint not saved. This key is trusted for this connection only.",
+                "主机指纹未保存，仅本次连接信任此密钥。",
+            )
+        )
+    }
 }
 
 pub struct Window {
@@ -410,6 +462,7 @@ impl Window {
                     edit_attempt: Cell::default(),
                     session: Value::Null,
                     prompt: None,
+                    trust: None,
                     opening: 0,
                     failure: None,
                 },
@@ -637,6 +690,7 @@ impl Window {
             "session" => {
                 if p.session["attempt"] != data["attempt"] {
                     p.failure = None;
+                    p.trust = None;
                     p.prompt = None;
                     if self.focus.get().view == view {
                         self.screen.accept(None);
@@ -648,12 +702,22 @@ impl Window {
                     p.prompt = None;
                 }
             }
-            "trustNotSaved" if data["attempt"].is_u64() && data["attempt"] == p.session["attempt"] => {
+            "trustNotSaved" => {
+                let Some(trust) = p.trust.as_ref().filter(|t| t.matches(data)) else {
+                    return;
+                };
+                let current = if trust.command.is_some() {
+                    self.management_prompt(view, data)
+                        && trust.owner == Some(p.session["attempt"].as_u64().unwrap_or(0))
+                } else {
+                    trust.owner.is_none() && p.session["attempt"] == trust.attempt
+                };
+                if !current {
+                    return;
+                }
+                let trust = p.trust.take().unwrap();
                 drop(panes);
-                self.error(tr(
-                    "Host fingerprint not saved. This key is trusted for this connection only.",
-                    "主机指纹未保存，仅本次连接信任此密钥。",
-                ));
+                self.error(&trust.notice());
                 return;
             }
             "ask" if data["attempt"].is_u64() && data["attempt"] == p.session["attempt"] => {
@@ -676,7 +740,9 @@ impl Window {
                 p.prompt = None
             }
             "error" if !matches!(event["code"].as_str(), Some("busy" | "stale" | "cancelled")) => {
-                self.error(tr("Unable to update session.", "无法更新会话。"))
+                drop(panes);
+                self.error(tr("Unable to update session.", "无法更新会话。"));
+                return;
             }
             _ => return,
         }
