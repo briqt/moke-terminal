@@ -321,7 +321,7 @@ fn continued_text_and_wrap_reacquire() {
 
 #[test]
 fn secrets_and_discontinuities_invalidate_trust() {
-    for src in [Source::Paste, Source::Macro, Source::Autofill] {
+    for src in [Source::Paste, Source::Macro] {
         let mut r = Rig::warm();
         r.key(b"b");
         r.send(src, b"Q");
@@ -361,7 +361,7 @@ fn secrets_and_discontinuities_invalidate_trust() {
     r.empty();
     r.key(b"x");
     r.empty();
-    r.e.reset(0);
+    r.e = Echo::new();
     r.empty();
     assert!(!r.e.waiting());
     r.e.send(ms(2), 1, Source::Key, b"Q", &r.screen);

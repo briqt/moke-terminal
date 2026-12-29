@@ -103,9 +103,8 @@ fn check(e: &Echo<u32>, raw: &dyn Screen<Style = u32>, now: Duration) {
 #[test]
 fn arbitrary_grids_and_writes() {
     let mut r = Random(0xb53d_4a8e_1079_5291);
-    let mut e = Echo::new();
     for n in 0..10000 {
-        e.reset(0);
+        let mut e = Echo::new();
         let mut now = Duration::from_nanos(r.next());
         e.link(
             now,
@@ -162,10 +161,9 @@ fn arbitrary_grids_and_writes() {
 #[test]
 fn active_edits_with_delayed_reports_and_screen_replacement() {
     let mut r = Random(4591);
-    let mut e = Echo::new();
     for _ in 0..1000 {
         let mut s = Plain(b"$ ".to_vec());
-        e.reset(0);
+        let mut e = Echo::new();
         let mut now = Duration::ZERO;
         e.link(
             now,
