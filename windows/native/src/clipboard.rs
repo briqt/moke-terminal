@@ -9,8 +9,8 @@ use crate::{
 use moke_desktop::{
     local_shell::PasteShell,
     paste::{Clipboard, Format, preferred},
+    remote::InputText,
 };
-use moke_desktop::remote::InputText;
 use windows::Win32::{
     Foundation::*,
     System::{DataExchange::*, Memory::*},

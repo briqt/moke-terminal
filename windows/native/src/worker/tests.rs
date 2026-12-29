@@ -25,7 +25,8 @@ pub(super) async fn exchange(
         if let Some(text) = text {
             slot.replace(text);
         }
-        crate::attachment::Attachment::Text(slot.borrow().clone().into()).prepare(local.as_ref(), || true)
+        crate::attachment::Attachment::Text(slot.borrow().clone().into())
+            .prepare(local.as_ref(), || true)
     })
 }
 
@@ -185,7 +186,8 @@ fn drag_copy_clears_selection_and_paste_reaches_shell() {
                 exchange(0, None, Default::default(), 1, None)
                     .await
                     .unwrap()
-                    .text.as_str(),
+                    .text
+                    .as_str(),
                 "echo MOKE-OK"
             );
             view.shared.auto_copy.store(false, Ordering::Release);
@@ -226,7 +228,8 @@ fn drag_copy_clears_selection_and_paste_reaches_shell() {
                     exchange(0, None, Default::default(), 1, None)
                         .await
                         .unwrap()
-                        .text.as_str(),
+                        .text
+                        .as_str(),
                     "echo MOKE-OK"
                 );
             }

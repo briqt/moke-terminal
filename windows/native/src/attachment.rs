@@ -49,7 +49,10 @@ impl Attachment {
                 PathError::UnknownShell => "path_quoting",
                 PathError::Invalid => "clipboard",
             })?;
-        Ok(Prepared { text: text.into(), image })
+        Ok(Prepared {
+            text: text.into(),
+            image,
+        })
     }
 }
 
