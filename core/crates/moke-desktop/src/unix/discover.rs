@@ -28,19 +28,16 @@ fn executable(path: &Path) -> Option<(String, u128)> {
 }
 
 pub(super) fn profile() -> io::Result<Account> {
-    let mut account = moke_pty::account().or_else(|e| {
-        let home = env::var_os("HOME")
+    let mut account = moke_pty::account().unwrap_or_else(|_| Account {
+        home: PathBuf::new(),
+        shell: PathBuf::new(),
+        name: Default::default(),
+    });
+    if !account.home.is_absolute() {
+        account.home = env::var_os("HOME")
             .map(PathBuf::from)
             .filter(|p| p.is_absolute())
-            .ok_or(e)?;
-        Ok::<_, io::Error>(Account {
-            home,
-            shell: PathBuf::new(),
-            name: Default::default(),
-        })
-    })?;
-    if !account.home.is_absolute() {
-        return Err(io::ErrorKind::InvalidData.into());
+            .ok_or(io::ErrorKind::InvalidData)?;
     }
     account.shell = [
         account.shell,

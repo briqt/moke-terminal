@@ -54,7 +54,10 @@ pub fn unix_environment(
         .any(|k| env.contains_key(std::ffi::OsStr::new(k)));
     if packaged {
         env.remove(std::ffi::OsStr::new("LD_LIBRARY_PATH"));
-        if let Some(value) = env.remove(std::ffi::OsStr::new("LD_LIBRARY_PATH_ORIG")) {
+        if let Some(value) = env
+            .remove(std::ffi::OsStr::new("LD_LIBRARY_PATH_ORIG"))
+            .filter(|value| !value.is_empty())
+        {
             env.insert("LD_LIBRARY_PATH".into(), value);
         }
     }
@@ -67,6 +70,7 @@ pub fn unix_environment(
                 | "STY"
                 | "VTE_VERSION"
                 | "TERMINFO"
+                | "TERMINFO_DIRS"
                 | "TERM_SESSION_ID"
                 | "DESKTOP_STARTUP_ID"
                 | "XDG_ACTIVATION_TOKEN"
@@ -75,6 +79,7 @@ pub fn unix_environment(
                 | "ARGV0"
                 | "OWD"
         ) && ![
+            "MOKE_",
             "KITTY_",
             "GHOSTTY_",
             "ITERM_",
@@ -122,6 +127,8 @@ mod tests {
                 ("LANG", "original"),
                 ("TMUX", "old"),
                 ("KITTY_PID", "42"),
+                ("TERMINFO_DIRS", "stale"),
+                ("MOKE_TEST_HOME", "/old"),
                 ("APPIMAGE", "app"),
                 ("LD_LIBRARY_PATH", "wrapped"),
                 ("LD_LIBRARY_PATH_ORIG", "user"),
@@ -136,6 +143,19 @@ mod tests {
         assert_eq!(get("LANG"), Some("original"));
         assert_eq!(get("TMUX"), None);
         assert_eq!(get("KITTY_PID"), None);
+        assert_eq!(get("TERMINFO_DIRS"), None);
+        assert_eq!(get("MOKE_TEST_HOME"), None);
         assert_eq!(get("LD_LIBRARY_PATH"), Some("user"));
+        let empty = unix_environment(
+            [
+                ("APPIMAGE".into(), "app".into()),
+                ("LD_LIBRARY_PATH_ORIG".into(), "".into()),
+            ],
+            Path::new("/bin/sh"),
+            Path::new("/dir"),
+            "1",
+            None,
+        );
+        assert!(!empty.contains_key(std::ffi::OsStr::new("LD_LIBRARY_PATH")));
     }
 }
