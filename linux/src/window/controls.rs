@@ -14,6 +14,10 @@ pub(super) struct Controls {
     pub reconnect: adw::Banner,
     pub editing: RefCell<Option<Value>>,
     pub cards: RefCell<Vec<Value>>,
+    pub configured: RefCell<Vec<Value>>,
+    sources: gtk::ListBox,
+    filter: gtk::SearchEntry,
+    config_status: gtk::Label,
     pub port: adw::SpinRow,
     pub connect: gtk::Button,
     saved: gtk::ListBox,
@@ -83,8 +87,24 @@ impl Controls {
             .selection_mode(gtk::SelectionMode::None)
             .css_classes(["boxed-list"])
             .build();
+        let sources = gtk::ListBox::builder()
+            .selection_mode(gtk::SelectionMode::None)
+            .css_classes(["boxed-list"])
+            .build();
+        let filter = gtk::SearchEntry::builder()
+            .placeholder_text(tr("Search hosts", "搜索主机"))
+            .visible(false)
+            .build();
+        let config_status = line();
+        config_status.set_xalign(0.);
+        config_status.add_css_class("heading");
+        let groups = gtk::Box::new(Vertical, 8);
+        groups.append(&saved);
+        groups.append(&config_status);
+        groups.append(&sources);
+        form.append(&filter);
         let section = gtk::ScrolledWindow::builder()
-            .child(&saved)
+            .child(&groups)
             .hscrollbar_policy(gtk::PolicyType::Never)
             .max_content_height(168)
             .propagate_natural_height(true)
@@ -114,6 +134,10 @@ impl Controls {
             name,
             editing: RefCell::default(),
             cards: RefCell::default(),
+            configured: RefCell::default(),
+            sources,
+            filter,
+            config_status,
             save: gtk::Button::with_label(tr("Save", "保存")),
             reconnect: adw::Banner::builder()
                 .title(tr("Session ended.", "会话已结束。"))
@@ -140,6 +164,11 @@ impl Controls {
 impl Window {
     pub(super) fn setup(self: &Rc<Self>) {
         self.install_keys();
+        self.controls.filter.connect_search_changed(glib::clone!(
+            #[weak(rename_to=ui)]
+            self,
+            move |_| ui.filter_hosts()
+        ));
         let side = adw::ToolbarView::new();
         let header = adw::HeaderBar::new();
         header.set_title_widget(Some(&adw::WindowTitle::new(tr("Sessions", "会话"), "")));
@@ -375,6 +404,104 @@ impl Window {
             self.listing.set(self.request(json!({"op":"hosts"})));
         }
     }
+    pub(super) fn reload_sources(&self) {
+        if self.controls.form.is_visible() && self.saving.get().is_none() && !self.closing.get() {
+            if let Some(id) = self.listing.take() {
+                self.retire(id);
+            }
+            self.listing.set(self.request(json!({"op":"hosts"})));
+        }
+    }
+
+    fn filter_hosts(&self) {
+        let c = &self.controls;
+        let needle = c.filter.text().trim().to_lowercase();
+        for (list, cards) in [(&c.saved, &c.cards), (&c.sources, &c.configured)] {
+            for (i, card) in cards.borrow().iter().enumerate() {
+                let visible = if needle.is_empty() {
+                    card["hidden"] != true
+                } else {
+                    ["name", "group", "address", "user"]
+                        .into_iter()
+                        .map(|k| &card[k])
+                        .chain(card["aliases"].as_array().into_iter().flatten())
+                        .filter_map(Value::as_str)
+                        .any(|s| s.to_lowercase().contains(&needle))
+                };
+                if let Some(row) = list.row_at_index(i as i32) {
+                    row.set_visible(visible);
+                }
+            }
+        }
+    }
+
+    fn configured_hosts(self: &Rc<Self>, data: &Value) {
+        let c = &self.controls;
+        while let Some(row) = c.sources.row_at_index(0) {
+            c.sources.remove(&row);
+        }
+        let error = data["configError"].as_str().is_some();
+        let cards = data["config"]
+            .as_array()
+            .filter(|_| !error)
+            .cloned()
+            .unwrap_or_default();
+        c.config_status.set_label(if error {
+            tr("Can't read SSH configuration.", "无法读取 SSH 配置。")
+        } else {
+            tr("SSH configuration", "SSH 配置")
+        });
+        c.config_status.set_visible(error || !cards.is_empty());
+        c.sources.set_visible(!cards.is_empty());
+        for card in &cards {
+            let mode = card["mode"].as_str().unwrap_or_default();
+            let subtitle = match mode {
+                "native" => format!(
+                    "{}@{} · {}",
+                    card["user"].as_str().unwrap_or_default(),
+                    card["address"].as_str().unwrap_or_default(),
+                    card["port"]
+                ),
+                _ => format!(
+                    "{} · {}",
+                    if mode == "local" {
+                        tr("Requires local SSH", "需使用本机 SSH")
+                    } else {
+                        tr("Unavailable", "不可用")
+                    },
+                    card["reason"].as_str().unwrap_or_default()
+                ),
+            };
+            let row = adw::ActionRow::builder()
+                .use_markup(false)
+                .title_lines(1)
+                .subtitle_lines(1)
+                .title(card["name"].as_str().unwrap_or_default())
+                .subtitle(subtitle)
+                .activatable(mode == "native")
+                .build();
+            row.set_tooltip_text(Some(&format!(
+                "{} · {}",
+                card["file"].as_str().unwrap_or_default(),
+                card["line"]
+            )));
+            if mode == "native" {
+                let reference = card.clone();
+                row.connect_activated(glib::clone!(
+                    #[weak(rename_to=ui)]
+                    self,
+                    move |_| ui.open_pane(Some(reference.clone()))
+                ));
+            }
+            c.sources.append(&row);
+        }
+        let total = cards.len() + c.cards.borrow().len();
+        c.filter.set_visible(total > 0);
+        c.section.set_visible(total > 0 || error);
+        c.configured.replace(cards);
+        self.filter_hosts();
+    }
+
     fn set_temporary(&self, temporary: bool) {
         let c = &self.controls;
         c.notice.set_text(tr(
@@ -414,15 +541,13 @@ impl Window {
             self.profile.is_none()
                 || self.profile.as_ref().and_then(Profile::status) == Some(State::Temporary),
         );
+        let jump = c.keys.jump.selected();
+        let selected = jump
+            .checked_sub(1)
+            .and_then(|n| c.cards.borrow().get(n as usize).map(|h| h["id"].clone()))
+            .unwrap_or_default();
         c.cards.replace(cards.clone());
-        c.keys.jumps(
-            cards,
-            &c.editing
-                .borrow()
-                .as_ref()
-                .map(|h| h["jumpHostId"].clone())
-                .unwrap_or_default(),
-        );
+        c.keys.jumps(cards, &selected);
         for card in cards {
             let label = card["name"]
                 .as_str()
@@ -476,7 +601,10 @@ impl Window {
             ));
             c.saved.append(&row);
         }
-        c.section.set_visible(!cards.is_empty());
+        c.saved.set_visible(!cards.is_empty());
+        if let Some(data) = data {
+            self.configured_hosts(data);
+        }
         c.connect.set_sensitive(true);
         c.save.set_sensitive(true);
     }

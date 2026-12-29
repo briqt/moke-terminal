@@ -72,6 +72,14 @@ fn desktop_session() {
         .flags(gtk::gio::ApplicationFlags::NON_UNIQUE)
         .build();
     app.register(gtk::gio::Cancellable::NONE).unwrap();
+    let ssh = dir.join(".ssh");
+    fs::create_dir(&ssh).unwrap();
+    let config = ssh.join("config");
+    fs::write(
+        &config,
+        "Host sample\n  IdentityFile none\nHost via\n  ProxyJump sample\n",
+    )
+    .unwrap();
     let ui = Window::open(&app, Some(dir.clone())).unwrap();
     let screen = &ui.screen;
     until("login shell", || screen.focus().is_some());
@@ -105,6 +113,28 @@ fn desktop_session() {
     c.user.set_text(&user);
     c.port.set_value(port.into());
     until("host list", || c.connect.is_sensitive());
+    assert!(
+        c.configured
+            .borrow()
+            .iter()
+            .any(|h| h["name"] == "sample" && h["mode"] == "native")
+    );
+    assert!(
+        c.configured
+            .borrow()
+            .iter()
+            .any(|h| h["name"] == "via" && h["mode"] == "local")
+    );
+    fs::write(
+        ssh.join("replacement"),
+        "Host changed\n  IdentityFile none\n",
+    )
+    .unwrap();
+    fs::rename(ssh.join("replacement"), &config).unwrap();
+    until("configuration replacement", || {
+        c.configured.borrow().iter().any(|h| h["name"] == "changed")
+    });
+    assert_eq!(c.user.text(), user.as_str());
     c.connect.emit_clicked();
     until("fingerprint", || {
         c.question.get().is_some() && c.detail.is_visible()

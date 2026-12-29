@@ -175,7 +175,12 @@ impl Window {
         owner.window.connect_is_active_notify(glib::clone!(
             #[weak]
             owner,
-            move |_| owner.screen.sync_im()
+            move |window| {
+                owner.screen.sync_im();
+                if window.is_active() {
+                    owner.reload_sources();
+                }
+            }
         ));
         owner.window.connect_close_request(glib::clone!(
             #[weak]
@@ -329,7 +334,11 @@ impl Window {
         self.list.insert(&row, index as i32);
         let mut command = json!({"op":"open","view":view});
         if let Some(card) = card {
-            command["host"] = card;
+            command["host"] = if card["source"] == "config" {
+                json!({"id":card["id"],"source":"config","revision":card["revision"]})
+            } else {
+                card
+            };
         }
         if self.select(view)
             && let Some(id) = self.request(command)
@@ -503,6 +512,10 @@ impl Window {
         };
         let data = &event["value"];
         let kind = event["event"].as_str().unwrap_or_default();
+        if kind == "configChanged" {
+            self.reload_sources();
+            return;
+        }
         if kind == "exit" {
             self.remove(view);
             return;
