@@ -9,7 +9,7 @@ trap 'rm -rf -- "$FIXTURE"' EXIT
 mkdir -p "$FIXTURE"/{scripts/vt,app/src/main/assets/build,core/crates/moke-telnet/src,app/libs/rust-core-artifacts}
 cp "$SOURCE_ROOT/scripts/verify-rust-core.sh" "$FIXTURE/scripts/verify-rust-core.sh"
 cp "$SOURCE_ROOT/scripts/build-rust-core.sh" "$FIXTURE/scripts/build-rust-core.sh"
-cp "$SOURCE_ROOT/scripts/notices.py" "$FIXTURE/scripts/notices.py"
+cp "$SOURCE_ROOT/scripts/"{notices,rust-notices}.py "$FIXTURE/scripts/"
 cp -R "$SOURCE_ROOT/scripts/fixtures" "$FIXTURE/scripts/fixtures"
 printf '[workspace]\n' > "$FIXTURE/core/Cargo.toml"
 printf 'version = 4\n' > "$FIXTURE/core/Cargo.lock"
@@ -76,7 +76,7 @@ printf 'elf-host\n' > "$STAGE/host/libmoke_core.$host"
 bash "$CHECK" check
 
 for file in "$FIXTURE/scripts/vt/"{inputs.lock.json,native.py,*.patch,base64ct-MIT.txt} \
-    "$FIXTURE/scripts/notices.py" "$STAGE/assets/notices/rust.txt" \
+    "$FIXTURE/scripts/"{notices,rust-notices}.py "$STAGE/assets/notices/rust.txt" \
     "$STAGE/native/"{host/libghostty-vt.a,android/libghostty-vt.a,include/ghostty/vt.h,NOTICES.txt}; do
   cp -p "$file" "$FIXTURE/saved"
   echo modified >> "$file"
