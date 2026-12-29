@@ -131,8 +131,25 @@ internal static partial class Strings
     internal static string ConfirmDisconnect => Zh ? "断开连接？" : "Disconnect?";
     internal static string DisconnectNote(string host, string name, bool unknown) =>
         unknown ? (Zh ? "无法确认远端会话状态。仅断开本机连接。" : "The remote session state is unknown. Only this connection will close.") :
-        name.Length == 0 ? (Zh ? $"将断开与「{host}」的连接。" : $"The connection to {host} will close.") :
+        name.Length == 0 ? DisconnectEnds([host]) :
         Zh ? $"断开连接后，{host} 上的「{name}」仍会运行。" : $"“{name}” on {host} will keep running.";
+    // Hosts by name while they fit on a line.
+    private static string HostList(IReadOnlyList<string> names)
+    {
+        if (Zh) return string.Concat(names.Take(3).Select(n => $"「{n}」")) + (names.Count > 3 ? $"等 {names.Count} 台主机" : "");
+        string shown = string.Join(", ", names.Take(3));
+        if (names.Count > 3) return $"{shown} and {names.Count - 3} more";
+        int last = shown.Length - names[^1].Length - 2;
+        return names.Count == 1 ? shown : $"{shown[..last]} and {names[^1]}";
+    }
+    internal static string DisconnectEnds(IReadOnlyList<string> hosts) =>
+        Zh ? $"将断开与{HostList(hosts)}的连接，其中的程序会被终止。" :
+        hosts.Count == 1 ? $"The connection to {hosts[0]} will close and its programs will be terminated." :
+            $"The connections to {HostList(hosts)} will close and their programs will be terminated.";
+    internal static string DisconnectKeeps(IReadOnlyList<string> hosts) =>
+        Zh ? $"将断开与{HostList(hosts)}的连接，远端会话仍会运行。" :
+        hosts.Count == 1 ? $"The connection to {hosts[0]} will close. Its remote sessions will keep running." :
+            $"The connections to {HostList(hosts)} will close. Their remote sessions will keep running.";
     internal static string RemoteChange(bool create, string name) =>
         create ? (Zh ? $"新建远端会话「{name}」" : $"Create remote session “{name}”") :
             Zh ? $"将远端会话重命名为「{name}」" : $"Rename remote session to “{name}”";

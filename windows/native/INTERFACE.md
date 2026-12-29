@@ -103,7 +103,7 @@ optional fields use the defaults below. Global commands omit view.
 | `{"op":"restart","view":2,"clean":true}` | Retry a failed or ended session in place. Default clean false. |
 | `{"op":"rename","view":2,"title":"api"}` | Empty resets the title. |
 | `{"op":"foreground","view":2}` | `{"state":"running","program":"vim"}`, state idle/running/unknown. |
-| `{"op":"foreground"}` | Window summary `{"running":2,"unknown":0}` counting live sessions including pending closes. |
+| `{"op":"foreground"}` | Window summary `{"running":2,"unknown":0}` counting live local sessions including pending closes. Connections are left out: nothing can tell what runs on a server. |
 | `{"op":"close","view":2}` | UI confirms first. Immediately hide the row, return `{"undo":true}`. The last visible session closes without undo and returns false. |
 | `{"op":"undo","view":2}` | Within 5000 ms restore in place. Rebind and focus on success. Error expired otherwise. |
 | `{"op":"copy","view":2}`, `paste`, `selectAll` | Clipboard or selection operation on this view. |
