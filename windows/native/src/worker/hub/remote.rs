@@ -56,7 +56,7 @@ impl Hub {
                         Op::Keys => catalog.list_keys().await,
                         Op::CopyPublicKey => copy_public_key(&catalog, &job.args, job.cancel).await,
                         Op::DeleteKey => catalog.delete_key(&job.args, &job.cancel).await,
-                        Op::Hosts => catalog.list().await,
+                        Op::Hosts => recent::list(&catalog).await,
                         Op::SaveHost => catalog.save(&job.args, &job.cancel).await,
                         Op::DeleteHost => catalog
                             .delete(&job.args, &job.cancel)
