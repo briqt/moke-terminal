@@ -150,6 +150,8 @@ struct View {
     directory: String,
     home: String,
     custom: String,
+    // The group and title that this row is numbered by.
+    numbered: Option<(String, String)>,
     status: status::Status,
     detail_code: Option<i32>,
     last: Value,
@@ -234,6 +236,7 @@ impl View {
             directory: String::new(),
             home: String::new(),
             custom: String::new(),
+            numbered: None,
             status: Default::default(),
             detail_code: None,
             last: Value::Null,

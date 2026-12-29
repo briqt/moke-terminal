@@ -11,7 +11,7 @@ use moke_desktop::remote::{
 };
 use moke_domain::{
     Destination as Choice, Landing, ListedSession, ListingState, SessionGrouping, SessionListRow,
-    SessionSort, landing, remote_places, session_list, tmux_catalog,
+    SessionRowText, SessionSort, landing, remote_places, session_list, tmux_catalog,
 };
 
 pub(super) struct Start {
@@ -294,11 +294,32 @@ impl Hub {
         }
     }
 
+    /// A session whose close can still be undone keeps its number.
+    fn number(&mut self, rows: &mut [(u64, SessionRowText)]) {
+        let held = self.views.iter().filter(|v| !v.removed);
+        let mut titles: Vec<_> = held
+            .filter_map(|v| {
+                let (group, title) = v.numbered.clone()?;
+                let text = SessionRowText {
+                    title,
+                    ..Default::default()
+                };
+                Some((v.id, group, text))
+            })
+            .collect();
+        self.marks.apply(&mut titles);
+        for (id, _, numbered) in titles {
+            if let Some((_, text)) = rows.iter_mut().find(|(row, _)| *row == id) {
+                text.title = numbered.title;
+            }
+        }
+    }
+
     pub(super) fn publish_groups(&mut self) {
         let mut views = vec![];
         let mut projections = vec![];
         let mut all = vec![];
-        let mut titles = Vec::new();
+        let mut rows = Vec::new();
         for v in self
             .views
             .iter_mut()
@@ -451,17 +472,15 @@ impl Hub {
                 v.remote_name.clear();
             }
             let pane = projections[n].as_ref().and_then(|p| p.pane.as_ref());
-            let label = v.row_text(pane);
-            let key = &all[n].row.target_key;
-            let target = if key.is_empty() {
-                v.item["id"].as_str().unwrap_or_default()
-            } else {
-                key
-            };
-            titles.push((v.id, target.to_owned(), label));
+            let text = v.row_text(pane);
+            // Rows are numbered within their section, connected or not. One that still asks for the
+            // remote session has no title of its own yet.
+            v.numbered = (!matches!(all[n].destination, Choice::Undecided))
+                .then(|| (all[n].host.clone(), text.title.clone()));
+            rows.push((v.id, text));
         }
-        self.marks.apply(&mut titles);
-        for (id, _, text) in titles {
+        self.number(&mut rows);
+        for (id, text) in rows {
             let i = self.index(id).unwrap();
             self.views[i].publish(text);
         }
@@ -484,3 +503,6 @@ impl Hub {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
