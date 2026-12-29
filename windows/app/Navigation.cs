@@ -186,6 +186,7 @@ public sealed partial class MainWindow
         SessionTitle.MaxWidth = Math.Max(32, (width - left - Tools.Width - right - 46) * 0.65);
         ScheduleCaptionHits();
         if (before != compact) UpdateUndo();
+        UpdateStrip();
         UpdateBadge();
         Resize();
         if (widened) ReturnToPage();

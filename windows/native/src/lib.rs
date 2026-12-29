@@ -826,7 +826,8 @@ unsafe fn resize(
         })
     }
 }
-/// Whether a notice over the panel goes to its bottom, 1, or its top, 0.
+/// Whether a notice over the panel goes to its bottom, 1, or its top, 0. BUSY
+/// before a picture of this view tells.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn moke_strip(h: *mut Host, view: u64, reach: u32, was: i32) -> i32 {
     unsafe {
@@ -836,6 +837,9 @@ pub unsafe extern "C" fn moke_strip(h: *mut Host, view: u64, reach: u32, was: i3
             }
             use moke_desktop::notice::{Rows, Watched, below};
             let followed = h.shared.followed.load(Ordering::Acquire);
+            if followed == u32::MAX {
+                return BUSY;
+            }
             let row = |n: u32| Some(n as u16).filter(|n| *n != ABSENT);
             let rows = Rows {
                 height: h.size.height as i32,
