@@ -97,7 +97,7 @@ internal static partial class Strings
         Zh ? $"自动（{name}）" : $"Automatic ({name})";
     internal static string Unavailable => Zh ? "未找到" : "Not found";
     internal static string StartAt => Zh ? "新会话的起始目录" : "Starting folder for new sessions";
-    internal static string[] Folders => Zh ? ["当前会话的目录", "主目录"] : ["Current session’s folder", "Home folder"];
+    internal static string[] Folders => Zh ? ["当前会话的目录", "主目录"] : ["Current session's folder", "Home folder"];
     internal static string RestoreWindow => Zh ? "恢复上次的窗口" : "Restore previous window";
     internal static string NotConnected => Zh ? "未连接" : "Not connected";
     internal static string UnavailableHost => Zh ? "主机不可用" : "Unavailable host";

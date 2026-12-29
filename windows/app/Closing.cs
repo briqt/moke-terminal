@@ -283,17 +283,34 @@ public sealed partial class MainWindow
         }
     }
 
-    private void LaunchResult(SessionRow row, JsonElement result, bool duplicate = false)
+    // With `again` the command was to create the session.
+    private void LaunchResult(SessionRow row, JsonElement result, bool duplicate = false, Action? again = null)
     {
         if (result.Ok() || !Alive(row)) return;
         var code = result.Str("code");
         void Settle()
         {
             if (host.Closing || !Alive(row)) return;
-            // A session that was created shows at the bottom why it did not start.
-            bool created = row.State.ValueKind != JsonValueKind.Undefined;
-            if (!created && duplicate && code is ("busy" or "missing")) Remove(row, false);
-            Report(duplicate ? "duplicate" : "launch", code, inPlace: _ => { }, attached: created);
+            // A session which failed to start says so itself, but a refused
+            // command changes no session.
+            string place = duplicate ? "duplicate" : "launch";
+            if (again == null || row.State.ValueKind != JsonValueKind.Undefined)
+            {
+                Report(place, code, inPlace: _ => { }, attached: row.State.Str("phase") == "failed");
+                return;
+            }
+            // Nothing was created. The window closes with its last session, so
+            // that one stays and offers another try.
+            if (sessions.Any(s => s != row && !s.Hidden))
+            {
+                Remove(row, false);
+                Report(place, code, attached: false);
+            }
+            else NotifySession(row, Strings.Notice(place, code), (Strings.Retry, () =>
+            {
+                again();
+                if (current != row) Remove(row, false);
+            }));
         }
         // Allow queued state to arrive first.
         if (row.State.ValueKind == JsonValueKind.Undefined) DispatcherQueue.TryEnqueue(Settle);

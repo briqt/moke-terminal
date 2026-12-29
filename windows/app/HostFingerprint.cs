@@ -4,6 +4,7 @@
 using System.Text.Json;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 
@@ -12,17 +13,22 @@ namespace MokeTerminal;
 public sealed partial class MainWindow
 {
     private Action? closeComparison;
+    // Why clearing failed, when another page had taken the place of the form.
+    private (SessionRow Row, ulong Attempt, string Text)? clearIssue;
 
     // The strip only says that the key differs. Comparing and clearing takes
     // the pane, like the question about a new key.
     private void OfferFingerprintClear(SessionRow row, Connection login, string message, Action restart)
     {
         var shown = pane;
+        if (clearIssue is { } issue && issue.Row == row && issue.Attempt == shown.Attempt) message = issue.Text;
         string endpoint = login.Target.Destination(shown.Jump);
         string hop = shown.Jump ? Strings.JumpHost : Strings.TargetHost;
-        string target = $"{hop}  {endpoint}";
-        bool Active() => pane == shown && current == row && !row.Hidden && !offTerminal &&
+        string target = $"{hop} {endpoint}";
+        // The settings can cover the form, which then has to go on after them.
+        bool Current() => pane == shown && current == row && !row.Hidden &&
             login.Stage == "disconnected" && login.Command == 0 && host.Phase == ClosePhase.Ready;
+        bool Active() => Current() && !offTerminal;
 
         void Offer() => NotifySession(row, message, (Strings.CompareKeys, () => Compare()),
             (Strings.ClosePane, () => { if (Active()) RequestClose(row); }));
@@ -38,7 +44,7 @@ public sealed partial class MainWindow
             FocusTerminal();
         }
 
-        void Form(string title, string text, (string Name, string Key)[] keys, string note, params (string Label, Action Run)[] choices)
+        void Form(string title, string text, (string Name, string Key)[] keys, string note, string problem, params (string Label, Action Run)[] choices)
         {
             Withdraw("session");
             LoginFields.Children.Clear();
@@ -56,6 +62,7 @@ public sealed partial class MainWindow
                 });
             }
             Add(new Border { Style = StyleFor("GroupStyle"), Padding = new Thickness(12, 8, 12, 8), Child = lines });
+            if (problem.Length != 0) Add(Announced(new TextBlock { Text = problem, TextWrapping = TextWrapping.Wrap }, AutomationLiveSetting.Assertive));
             if (note.Length != 0) Add(new TextBlock { Text = note, TextWrapping = TextWrapping.Wrap });
             var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
             foreach (var (label, run) in choices)
@@ -69,20 +76,21 @@ public sealed partial class MainWindow
             Root.UpdateLayout();
             // The harmless choice comes first and takes the keyboard.
             paneFocus = (Button)actions.Children[0];
-            paneFocus.Focus(FocusState.Programmatic);
+            if (!offTerminal) paneFocus.Focus(FocusState.Programmatic);
+            UpdateStrip();
         }
 
-        void Compare(string note = "")
+        void Compare(string problem = "")
         {
-            if (!Active()) return;
+            if (!Current()) return;
             closeComparison = Close;
             Form(Strings.CompareKeys, target,
                 [(Strings.PreviousKey, shown.OldKey), (Strings.NewKey, shown.NewKey)],
-                note.Length == 0 ? Strings.CheckKey : note,
+                Strings.CheckKey, problem,
                 (Strings.Cancel, Close), (Strings.Reconnect, restart), (Strings.ClearSavedKey, Confirm));
         }
 
-        void Confirm() => Form(Strings.ClearSavedKey, Strings.ClearKeyConfirm(shown.Jump ? target : endpoint), [(Strings.PreviousKey, shown.OldKey)], "",
+        void Confirm() => Form(Strings.ClearSavedKey, Strings.ClearKeyConfirm(shown.Jump ? target : endpoint), [(Strings.PreviousKey, shown.OldKey)], "", "",
             (Strings.Cancel, () => Compare()), (Strings.ClearKey, Clear));
 
         void Clear()
@@ -91,13 +99,16 @@ public sealed partial class MainWindow
             void Complete(JsonElement result)
             {
                 if (result.Ok()) login.ClearedFingerprint = shown.Attempt;
-                if (pane != shown || current != row || login.Attempt != shown.Attempt) return;
-                if (result.Ok())
+                if (login.Attempt != shown.Attempt) return;
+                string problem = result.Ok() ? "" : result.Str("code") == "conflict" ? Strings.KeyRecordChanged : Strings.ClearKeyFailed;
+                clearIssue = null;
+                if (pane == shown && current == row)
                 {
+                    if (problem.Length != 0) { Compare(problem); return; }
                     pane = default;
                     UpdateConnection();
                 }
-                else Compare(result.Str("code") == "conflict" ? Strings.KeyRecordChanged : Strings.ClearKeyFailed);
+                else if (problem.Length != 0) clearIssue = (row, shown.Attempt, problem);
             }
             if (!host.Send("clearFingerprint", row.Id, new()
                 { ["attempt"] = shown.Attempt, ["jump"] = shown.Jump, ["saved"] = shown.OldKey }, Complete))
