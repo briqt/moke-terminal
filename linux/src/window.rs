@@ -476,6 +476,18 @@ impl Window {
             self.remove(view);
             return;
         }
+        if kind == "primaryPaste" {
+            let focus = self.focus.get();
+            if view == focus.view
+                && data["binding"] == focus.binding
+                && data["attempt"] == focus.attempt
+                && data["question"] == focus.question
+                && let Some(serial) = data["serial"].as_u64()
+            {
+                self.screen.paste(Some(serial));
+            }
+            return;
+        }
         if kind == "pasteConfirm" {
             self.ask_paste(view, data);
             return;

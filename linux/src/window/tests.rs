@@ -78,6 +78,7 @@ fn desktop_session() {
     until("local prompt", || !screen.output().trim().is_empty());
     until("keyboard focus", || screen.context().is_some());
     let local = ui.focus.get();
+    clipboard_sources(&ui);
     paste_preview(&ui);
     exit_during_close_check(&ui);
     let old = screen.context().unwrap();
@@ -199,6 +200,47 @@ fn desktop_session() {
     assert!(c.password.text().is_empty());
     until("stopped", || ui.host.drained());
     assert!(!Path::new(&format!("/proc/{pid}")).exists());
+}
+
+fn clipboard_sources(ui: &Rc<Window>) {
+    let screen = &ui.screen;
+    let f = ui.focus.get();
+    until("displayed shell", || screen.presented().is_some());
+    let serial = screen.presented().unwrap();
+    let settings = screen.settings();
+    let enabled = settings.is_gtk_enable_primary_paste();
+    let primary = screen.primary_clipboard();
+    let standard = screen.clipboard();
+    primary.set_text("primary");
+    standard.set_text("regular");
+    let middle = json!({"view":f.view,"event":"primaryPaste","value":{"attempt":f.attempt,
+         "binding":f.binding,"question":f.question,"serial":serial}});
+    settings.set_gtk_enable_primary_paste(false);
+    screen.preedit("pending");
+    ui.receive(middle.clone());
+    assert!(screen.composing());
+    settings.set_gtk_enable_primary_paste(true);
+    let mut other = middle.clone();
+    other["value"]["binding"] = (f.binding + 1).into();
+    ui.receive(other);
+    assert!(screen.composing());
+    ui.receive(middle);
+    assert!(!screen.composing());
+    until("primary", || screen.output().contains("primary"));
+    screen.paste(None);
+    until("clipboard", || screen.output().contains("primaryregular"));
+    ui.key(
+        f,
+        VtInput::Character {
+            scalar: 'u' as u32,
+            physical: true,
+            modifiers: 4,
+        },
+    );
+    until("discard pasted text", || {
+        !screen.output().contains("primaryregular")
+    });
+    settings.set_gtk_enable_primary_paste(enabled);
 }
 
 fn paste_preview(ui: &Rc<Window>) {
