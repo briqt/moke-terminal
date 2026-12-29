@@ -29,6 +29,7 @@ pub struct Shell {
     pub directory_token: Option<String>,
     pub control: Option<Arc<moke_pty::Control>>,
     pub(crate) op: OperationId,
+    inbox: moke_desktop::control::Inbox,
     pub(crate) published: i64,
     pub through: u64,
     size: Size,
@@ -111,7 +112,16 @@ impl Shell {
         };
         let seed = seed(view, size);
         let quiet = Default::default();
-        Self::start(&kernel.port, op, seed, membership, connector, quiet, None).await
+        Self::start(
+            &kernel.port,
+            kernel.listen(op).ok_or("rejected")?,
+            seed,
+            membership,
+            connector,
+            quiet,
+            None,
+        )
+        .await
     }
     pub async fn launch(
         kernel: &Kernel,
@@ -130,7 +140,7 @@ impl Shell {
         let (membership, connector) = launch.link_diagnosed(diagnostic.clone());
         Self::start(
             port,
-            op,
+            kernel.listen(op).ok_or("rejected")?,
             seed(view, size),
             membership,
             connector,
@@ -154,10 +164,11 @@ impl Shell {
         spec.id = link.scope.connection_id.clone();
         let (membership, connector) = link.options()?.link(kernel.ssh.clone());
         let port = login.port()?;
+        let inbox = kernel.listen(op).ok_or("rejected")?;
         kernel.register(login);
         let result = Self::start(
             &port,
-            op,
+            inbox,
             spec,
             membership,
             connector,
@@ -172,13 +183,14 @@ impl Shell {
     }
     async fn start(
         port: &moke_kernel::port::Port,
-        op: OperationId,
+        inbox: moke_desktop::control::Inbox,
         spec: Seed,
         membership: moke_kernel::session::Membership,
         connector: moke_kernel::session::Connector,
         diagnostic: Arc<std::sync::OnceLock<i32>>,
         directory_token: Option<String>,
     ) -> Result<Self> {
+        let op = inbox.owner();
         let size = spec.size;
         let id = spec.id.clone();
         if port
@@ -205,6 +217,7 @@ impl Shell {
             directory_token,
             control: None,
             op,
+            inbox,
             through: 0,
             size,
             history_generation: 0,
@@ -217,7 +230,7 @@ impl Shell {
         self.session.stop();
         let port = &kernel.port;
         let _ = tokio::time::timeout(Duration::from_secs(3), async {
-            while let Some(item) = kernel.next(self.op).await {
+            while let Some(item) = self.inbox.next().await {
                 if matches!(item, Notice::Terminal {op,..} if op==self.op) {
                     break;
                 }
@@ -504,7 +517,7 @@ fn closing_a_session_preserves_another_sessions_request() {
             );
             first.close(&kernel).await;
             let id = loop {
-                match kernel.next(second.op).await {
+                match second.inbox.next().await {
                     Some(Notice::Result { op: root, .. }) if root == second.op => continue,
                     Some(Notice::Request { id, .. }) => break id,
                     other => panic!("unexpected delivery {other:?}"),
@@ -520,7 +533,7 @@ fn closing_a_session_preserves_another_sessions_request() {
                 Decision::Accepted
             );
             loop {
-                let item = kernel.next(second.op).await.expect("dispatcher stopped");
+                let item = second.inbox.next().await.expect("dispatcher stopped");
                 if matches!(item,Notice::Terminal{op:owner,..} if owner==op) {
                     break;
                 }

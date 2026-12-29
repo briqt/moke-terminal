@@ -31,7 +31,9 @@ impl Routes {
         let serial = match item {
             Notice::Tmux { .. } => 0,
             Notice::Request { id, source } => {
-                self.parent.insert(id.owner, source);
+                if self.mail.contains_key(&source) {
+                    self.parent.insert(id.owner, source);
+                }
                 source
             }
             Notice::Interrupt { id } | Notice::Handoff { id, .. } | Notice::Release { id, .. } => {
@@ -43,7 +45,9 @@ impl Routes {
             Notice::Result { op, .. } => self.parent.get(&op).copied().unwrap_or(op.serial),
             Notice::Terminal { op, .. } => self.parent.remove(&op).unwrap_or(op.serial),
         };
-        self.mail.entry(serial).or_default().push_back(item);
+        if let Some(mail) = self.mail.get_mut(&serial) {
+            mail.push_back(item);
+        }
     }
 }
 
@@ -103,26 +107,60 @@ impl Desktop {
             login.stop()
         }
     }
-    pub async fn next(&self, owner: OperationId) -> Option<Notice> {
+    /// Subscribe before opening a session so even an immediate exit is observed.
+    pub fn listen(&self, owner: OperationId) -> Option<Inbox> {
         if owner.instance != self.port.instance() {
             return None;
         }
+        let mut routes = self.routes.lock().unwrap();
+        let std::collections::hash_map::Entry::Vacant(slot) = routes.mail.entry(owner.serial)
+        else {
+            return None;
+        };
+        slot.insert(VecDeque::new());
+        Some(Inbox {
+            owner,
+            routes: self.routes.clone(),
+            progress: self.progress.clone(),
+        })
+    }
+}
+
+/// The shell owns its subscription through the last close notification.
+pub struct Inbox {
+    owner: OperationId,
+    routes: Arc<Mutex<Routes>>,
+    progress: watch::Receiver<u64>,
+}
+impl Inbox {
+    pub fn owner(&self) -> OperationId {
+        self.owner
+    }
+    pub async fn next(&self) -> Option<Notice> {
         let mut changed = self.progress.clone();
         loop {
             changed.borrow_and_update();
+            if let Some(item) = self
+                .routes
+                .lock()
+                .unwrap()
+                .mail
+                .get_mut(&self.owner.serial)?
+                .pop_front()
             {
-                let mut routes = self.routes.lock().unwrap();
-                if let Some(inbox) = routes.mail.get_mut(&owner.serial)
-                    && let Some(item) = inbox.pop_front()
-                {
-                    if inbox.is_empty() {
-                        routes.mail.remove(&owner.serial);
-                    }
-                    return Some(item);
-                }
+                return Some(item);
             }
             changed.changed().await.ok()?;
         }
+    }
+}
+impl Drop for Inbox {
+    fn drop(&mut self) {
+        let mut routes = self.routes.lock().unwrap_or_else(|e| e.into_inner());
+        routes.mail.remove(&self.owner.serial);
+        routes
+            .parent
+            .retain(|_, source| *source != self.owner.serial);
     }
 }
 impl std::ops::Deref for Desktop {
@@ -301,4 +339,44 @@ fn a_failed_open_can_retry_and_then_reuses_the_same_store() {
         .unwrap();
     });
     assert_eq!(opens.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn only_live_shells_receive_control_mail() {
+    use moke_kernel::control::{Outcome, ReplyKind};
+    let desktop = Desktop::new(Catalog::open, || None);
+    let op = OperationId {
+        instance: desktop.port.instance(),
+        serial: 7,
+    };
+    let child = OperationId { serial: 8, ..op };
+    let request = Notice::Request {
+        id: RequestId {
+            owner: child,
+            generation: 1,
+            expected: ReplyKind::Permission,
+        },
+        source: op.serial,
+    };
+    let done = |op| Notice::Terminal {
+        op,
+        outcome: Outcome::Succeeded,
+    };
+    let inbox = desktop.listen(op).unwrap();
+    {
+        let mut routes = desktop.routes.lock().unwrap();
+        routes.deliver(done(OperationId {
+            serial: 1 << 62,
+            ..op
+        }));
+        routes.deliver(done(OperationId { serial: 9, ..op }));
+        routes.deliver(request);
+        assert_eq!(routes.mail.len(), 1);
+        assert_eq!(routes.mail[&7].front(), Some(&request));
+    }
+    drop(inbox);
+    let mut routes = desktop.routes.lock().unwrap();
+    routes.deliver(done(child));
+    routes.deliver(done(op));
+    assert!(routes.mail.is_empty() && routes.parent.is_empty());
 }
