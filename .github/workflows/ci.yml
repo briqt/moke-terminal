@@ -71,6 +71,14 @@ jobs:
       - name: Network bridge build checks
         run: bash scripts/test-verify-netbridge.sh
 
+      - name: Compile desktop network helpers
+        run: |
+          for os in darwin linux windows; do
+            for arch in amd64 arm64; do
+              bash scripts/build-netbridge-host.sh "$os" "$arch"
+            done
+          done
+
       - name: Build netbridge AAR
         run: |
           ANDROID_NDK_HOME="$ANDROID_HOME/ndk/30.0.16248370" bash scripts/build-netbridge.sh
