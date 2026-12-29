@@ -64,6 +64,8 @@ class CompositionOrderTest {
         fun confirm() { connection.commitText(word, 1); word = "" }
         /** Its own Enter. The word is still open then, and it has not forgotten it. */
         fun enter() { connection.performEditorAction(EditorInfo.IME_ACTION_UNSPECIFIED) }
+        fun commit(text: String) { connection.commitText(text, 1); word = "" }
+        fun finish() { connection.finishComposingText(); word = "" }
         fun key(code: Int, action: Int = KeyEvent.ACTION_DOWN) { connection.sendKeyEvent(KeyEvent(action, code)) }
         fun deleteBefore(count: Int) { connection.deleteSurroundingText(count, 0) }
         fun correct(count: Int, text: String) { deleteBefore(count); connection.commitText(text, 1) }
@@ -89,7 +91,11 @@ class CompositionOrderTest {
         view = TerminalView(activity, null)
         controller.view = view
         // Key codes have no names in these tests, and the engine is sent the name.
-        val names = mapOf(KeyEvent.KEYCODE_ENTER to "ENTER", KeyEvent.KEYCODE_DEL to "DEL")
+        val names = mapOf(
+            KeyEvent.KEYCODE_ENTER to "ENTER",
+            KeyEvent.KEYCODE_NUMPAD_ENTER to "NUMPAD_ENTER",
+            KeyEvent.KEYCODE_DEL to "DEL",
+        )
         view.setTerminalViewClient(object : TerminalViewClient by controller {
             override fun onKeyDown(keyCode: Int, e: KeyEvent, session: TerminalSession): Boolean {
                 keys += keyCode
@@ -207,6 +213,41 @@ class CompositionOrderTest {
         keyboard.type("ls")
         controller.pasteFromMenu(session, expectedUpload = false)
         assertEquals("ls[paste pwd]", sent())
+    }
+
+    @Test fun enterDeliveredByTheWindowIncludesTheOpenWordExactlyOnce() {
+        for (code in listOf(KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER)) {
+            keyboard.commit("echo ")
+            keyboard.type("ok")
+            view.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
+            view.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
+            val name = if (code == KeyEvent.KEYCODE_ENTER) "ENTER" else "NUMPAD_ENTER"
+            assertEquals("echo ok<$name>", sent())
+            keyboard.finish()
+            keyboard.type("x")
+            keyboard.confirm()
+            assertEquals("x", sent())
+        }
+        assertEquals(2, keyboard.restarts)
+    }
+
+    @Test fun aCommittedNewlineReplacesCompositionButFollowsAFinishedWord() {
+        keyboard.type("ok")
+        keyboard.commit("\n")
+        assertEquals("^m", sent())
+        keyboard.type("ok")
+        keyboard.finish()
+        keyboard.commit("\n")
+        assertEquals("ok^m", sent())
+        assertEquals(0, keyboard.restarts)
+    }
+
+    @Test fun enterAfterReconnectionDoesNotRepeatTheWordFinishedOnClose() {
+        keyboard.type("ok")
+        keyboard.restart()
+        view.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
+        assertEquals("ok<ENTER>", sent())
+        assertEquals(1, keyboard.restarts)
     }
 
     @Test fun aKeyOfTheInputMethodLandsAfterItsText() {

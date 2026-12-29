@@ -2,9 +2,11 @@
 package com.termux.view
 
 import android.graphics.Typeface
+import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.briqt.moke.core.uniffi.VtInput
 import com.briqt.moke.data.KeyboardMode
 import com.briqt.moke.terminal.HostTerminalSession
 import com.briqt.moke.terminal.TerminalController
@@ -148,6 +150,51 @@ class TerminalInputConnectionContractTest {
         } finally { f.close() }
     }
 
+    @Test fun enterAndCompositionOrder() = main {
+        val f = MemoryView()
+        try {
+            val v = f.view
+            fun connect() = checkNotNull(v.onCreateInputConnection(EditorInfo()))
+            fun open() = connect().apply {
+                commitText("echo ", 1)
+                setComposingText("o", 1)
+                setComposingText("ok", 1)
+            }
+            fun sent(): String = f.terminal.sent.joinToString("") {
+                when (it) {
+                    is VtInput.Physical -> "<${it.key}>"
+                    is VtInput.Character -> {
+                        val prefix = if (it.modifiers.toInt() and 4 != 0) "^" else ""
+                        prefix + String(Character.toChars(it.scalar.toInt()))
+                    }
+                    else -> error(it.toString())
+                }
+            }.also { f.terminal.sent.clear() }
+            val event = KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER)
+            open().performEditorAction(EditorInfo.IME_ACTION_UNSPECIFIED)
+            assertEquals("echo ok<ENTER>", sent())
+            open().sendKeyEvent(event)
+            assertEquals("echo ok<ENTER>", sent())
+            open().commitText("\n", 1)
+            assertEquals("echo ^m", sent())
+            open().apply { finishComposingText(); commitText("\n", 1) }
+            assertEquals("echo ok^m", sent())
+            open().apply { connect(); closeConnection() }
+            v.dispatchKeyEvent(event)
+            assertEquals("echo ok<ENTER>", sent())
+            f.terminal.usable = false
+            val early = open()
+            v.dispatchKeyEvent(event)
+            assertEquals("", sent())
+            f.terminal.usable = true
+            early.finishComposingText()
+            assertEquals("ok", sent())
+            open()
+            v.dispatchKeyEvent(event)
+            assertEquals("echo ok<ENTER>", sent())
+        } finally { f.close() }
+    }
+
     private class ReporterFixture {
         val view = TerminalView(InstrumentationRegistry.getInstrumentation().targetContext, null)
         val reports = mutableListOf<List<Int>>()
@@ -160,7 +207,7 @@ class TerminalInputConnectionContractTest {
 /** A view on a terminal that records what typing sends instead of reaching the kernel. */
 private class MemoryView {
     val controller = TerminalController(InstrumentationRegistry.getInstrumentation().targetContext).apply { keyboardMode = KeyboardMode.IME; cursorBlink = false }
-    private val terminal = RecordingTerminal(InstrumentationRegistry.getInstrumentation().targetContext)
+    val terminal = RecordingTerminal(InstrumentationRegistry.getInstrumentation().targetContext)
     val typed: String get() = terminal.typed
     private val session: HostTerminalSession = HostTerminalSession(terminal, controller).apply { updateSize(80, 24, 8, 16) }
     val view = TerminalView(InstrumentationRegistry.getInstrumentation().targetContext, null).apply {
