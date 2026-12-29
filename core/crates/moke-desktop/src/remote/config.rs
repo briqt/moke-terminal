@@ -268,6 +268,7 @@ impl Source {
             return Err("conflict");
         }
         Ok(Host {
+            restoring: false,
             remembered: None,
             card,
             target,

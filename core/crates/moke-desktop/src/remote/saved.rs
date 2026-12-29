@@ -255,6 +255,7 @@ impl Catalog {
                 == moke_domain::tmux_target_stamp(&target.host, target.jump.as_ref(), None))
         .then(|| h.tmux_session_name.clone());
         let host = Host {
+            restoring: previous.is_some_and(|h| h.restoring),
             card: fields,
             target,
             lineage,

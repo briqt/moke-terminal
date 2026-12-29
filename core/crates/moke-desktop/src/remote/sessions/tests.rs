@@ -18,6 +18,7 @@ fn host(enabled: bool) -> Host {
     )
     .unwrap();
     Host {
+            restoring: false,
         target: EffectiveTarget {
             host: route_host(&saved.record),
             jump: None,

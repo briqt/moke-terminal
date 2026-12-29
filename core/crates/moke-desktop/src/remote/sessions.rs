@@ -230,7 +230,7 @@ impl Sessions {
         self.register(host, TmuxIntent::None, None, None, false)
             .await
     }
-    async fn register(
+    pub(crate) async fn register(
         &self,
         host: Host,
         intent: TmuxIntent,
