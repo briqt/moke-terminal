@@ -56,6 +56,7 @@ pub(crate) mod input;
 pub use input::*;
 mod overlay;
 mod paint;
+pub use paint::{Borrow, symbol};
 mod shadow;
 pub use shadow::{Shadow, ShadowCell};
 mod symbols;
