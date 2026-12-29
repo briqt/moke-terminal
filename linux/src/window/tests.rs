@@ -268,10 +268,15 @@ fn paste_preview(ui: &Rc<Window>) {
     until("paste dialog focus", || {
         dialog.focus().is_some_and(|w| w.has_focus())
     });
-    dialog.close();
-    until("paste dismissed", || {
-        ui.window.visible_dialog().is_none() && ui.screen.context().is_some()
-    });
+    dialog.set_default_response(Some("cancel"));
+    dialog
+        .default_widget()
+        .unwrap()
+        .downcast::<gtk::Button>()
+        .unwrap()
+        .emit_clicked();
+    until("paste dismissed", || ui.window.visible_dialog().is_none());
+    until("paste focus restored", || ui.screen.context().is_some());
 }
 
 fn exit_during_close_check(ui: &Rc<Window>) {
