@@ -47,7 +47,6 @@ REQUIRED = {
     "github.com/klauspost/compress": [("LICENSE", "Klaus Post"), ("zstd/internal/xxhash/LICENSE.txt", "Caleb Spare")],
     "github.com/tailscale/wireguard-go": [("tun/tun.go", "WireGuard LLC"), ("tun/tun.go", "Tailscale Inc & contributors")],
     "go4.org/mem": [("mem.go", "The Go4 AUTHORS")],
-    "golang.zx2c4.com/wintun": [("wintun.go", "WireGuard LLC")],
     "gvisor.dev/gvisor": [("pkg/sync/gate_unsafe.go", "The gVisor Authors")],
     # Web viewer
     "dompurify": [("dist/purify.es.mjs", "Cure53 and other contributors")],
