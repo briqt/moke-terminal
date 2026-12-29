@@ -102,6 +102,8 @@ pub enum Op {
     NetworkWatch,
     NetworkLoginUrl,
     NetworkCancel,
+    Link,
+    CopyLink,
 }
 impl Op {
     pub fn is_preference_write(self) -> bool {
@@ -208,6 +210,14 @@ impl Op {
             "findStep" if v["query"].is_u64() && v["newer"].is_boolean() => Self::FindStep,
             "findClose" if v["query"].is_u64() => Self::FindClose,
             "copy" => Self::Copy,
+            "link"
+                if ["x", "y"]
+                    .iter()
+                    .all(|k| i32::try_from(v[*k].as_i64().unwrap_or(i64::MAX)).is_ok()) =>
+            {
+                Self::Link
+            }
+            "copyLink" if v["url"].is_string() => Self::CopyLink,
             "paste" => Self::Paste,
             "dropFiles"
                 if v["paths"]

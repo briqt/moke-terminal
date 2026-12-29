@@ -142,6 +142,12 @@ enum Message {
     Compose(String),
     Pointer(Pointer, u32, graphics::Presented),
     Command(u64, u64, Op, Arc<AtomicBool>, serde_json::Value),
+    Link {
+        view: u64,
+        id: u64,
+        point: (i32, i32),
+        drawn: graphics::Presented,
+    },
     Cancel,
     Shutdown,
     SaveKey(u64, Box<moke_desktop::remote::KeyInput>, Arc<AtomicBool>),
@@ -216,6 +222,13 @@ impl Shared {
         #[cfg(not(test))]
         crate::clipboard::discard_revoked();
         true
+    }
+
+    fn presented(&self) -> graphics::Presented {
+        self.presented
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     fn drawing(&self) -> Option<(u64, Arc<graphics::material::Drawing>)> {
@@ -438,6 +451,15 @@ impl Host {
                 ask: args["ask"].as_u64().unwrap(),
                 prompt,
                 cancel: flag,
+            },
+            None if op == Op::Link => Message::Link {
+                view,
+                id,
+                point: (
+                    args["x"].as_i64().unwrap() as i32,
+                    args["y"].as_i64().unwrap() as i32,
+                ),
+                drawn: self.shared.presented(),
             },
             None => match key {
                 Some(input) => Message::SaveKey(id, input, flag),
@@ -881,11 +903,7 @@ pub unsafe extern "C" fn moke_pointer(h: *mut Host, view: u64, event: *const Poi
                 return PASS;
             }
             let drawn = if p.action == 1 && p.button == 1 {
-                h.shared
-                    .presented
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .clone()
+                h.shared.presented()
             } else {
                 Default::default()
             };

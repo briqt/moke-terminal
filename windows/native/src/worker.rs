@@ -800,6 +800,7 @@ impl View {
             }
             Message::NetworkSave(..)
             | Message::SaveKey(..)
+            | Message::Link { .. }
             | Message::Answer { .. }
             | Message::Bound(..)
             | Message::Shutdown
