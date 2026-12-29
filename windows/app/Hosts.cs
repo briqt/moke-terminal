@@ -70,6 +70,8 @@ public sealed partial class MainWindow
                 ShowError("remote", Strings.Incompatible);
                 return;
             }
+            findSupported = info.Int("find") == 1;
+            UpdateFind();
             configEnabled = info.Int("config") == 1;
             tmuxEnabled = info.Int("tmux") == 1;
             allowCreate = tmuxEnabled && info.Int("tmuxCreate") == 1;

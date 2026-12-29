@@ -118,6 +118,7 @@ public sealed partial class MainWindow : Window
         menu.Items.Add(copy);
         menu.Items.Add(paste);
         menu.Items.Add(select);
+        SetupFind();
         menu.Closed += (_, _) =>
         {
             var action = menuAction;
@@ -125,7 +126,8 @@ public sealed partial class MainWindow : Window
             if (host.Closing || expandOnce || RemoteMenuOpen || modal || offTerminal || menuEpoch != inputEpoch || !CanType) return;
             FocusTerminal();
             if (action.Length == 0 || bound != menuView || current?.Id != menuView) return;
-            if (action != "paste") host.Send(action, menuView);
+            if (action == "find") OpenFind();
+            else if (action != "paste") host.Send(action, menuView);
             else
             {
                 // The flyout can close before the terminal regains keyboard focus.
@@ -232,6 +234,7 @@ public sealed partial class MainWindow : Window
         if (msg.Field("view") is not { ValueKind: JsonValueKind.Number } view || !view.TryGetUInt64(out ulong id)) return;
         var row = sessions.Find(r => r.Id == id);
         if (row == null) return;
+        if (kind == "find") { FindEvent(id, value); return; }
         if (kind == "pasteConfirm") { PasteEvent(id, value); return; }
         switch (kind)
         {
@@ -351,6 +354,7 @@ public sealed partial class MainWindow : Window
         UpdateBadge();
         UpdateNotice();
         UpdateConnection();
+        UpdateFind();
     }
 
     private void FocusTerminal()
@@ -375,6 +379,7 @@ public sealed partial class MainWindow : Window
             Terminal.ReleasePointerCaptures();
         }
         SetFocus(false);
+        CloseFind(false);
         if (bound == 0 && id == 0) return true;
         if (!host.Check(Native.moke_surface(host.Handle, id == 0 ? bound : id, target == null ? 0 : hwnd,
                 target == null ? 0 : ((IWinRTObject)target).NativeObject.ThisPtr))) return false;

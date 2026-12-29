@@ -102,6 +102,7 @@ public sealed partial class MainWindow
 
     private void ResetTerminalInput()
     {
+        CloseFind(false);
         ++inputEpoch;
         remoteKeys.Clear();
         awaitingTextKey = true;

@@ -178,7 +178,8 @@ public sealed partial class MainWindow
         Tools.Margin = new Thickness(left, 0, 0, 0);
         Tools.Width = docked ? sidebarWidth : 116;
         SettingsBack.Margin = new Thickness(left + 8, 0, right + 8, 0);
-        Heading.Margin = new Thickness(left + Tools.Width + 14, 0, right, 0);
+        FindButton.Margin = new Thickness(0, 0, right + 8, 0);
+        Heading.Margin = new Thickness(left + Tools.Width + 14, 0, right + 44, 0);
         SessionTitle.MaxWidth = Math.Max(32, (width - left - Tools.Width - right - 46) * 0.65);
         ScheduleCaptionHits();
         if (before != compact) UpdateUndo();
@@ -212,6 +213,8 @@ public sealed partial class MainWindow
             return new RectInt32(r.X, r.Y, r.Width, r.Height);
         }
         RectInt32[] hits = settings ? [Hit(SettingsBack)] : [Hit(Toggle), Hit(Add), Hit(Drop)];
+        if (!settings && FindButton.Visibility == Visibility.Visible && FindButton.ActualWidth > 0)
+            hits = [.. hits, Hit(FindButton)];
         InputNonClientPointerSource.GetForWindowId(AppWindow.Id).SetRegionRects(NonClientRegionKind.Passthrough, hits);
     }
 
@@ -422,6 +425,8 @@ public sealed partial class MainWindow
             DispatcherQueue.TryEnqueue(() => { if (focus && epoch == inputEpoch && !host.Closing) ShowMenu(new Point(16, 12)); });
         },
         (8, 9) or (12, 9) => () => Cycle(mods == 8 ? 1 : -1),
+        (12, 0x46) when CanFind && !expandOnce && pendingPaste == null && (focus || Finding) => OpenFind,
+        (0, 27) when focus && Finding => () => CloseFind(true),
         (12, 0x48) when remoteEnabled => ShowHosts,
         (12, 0x54) => () => Open(),
         (12, 0x57) when !offTerminal => () => { if (current != null) RequestClose(current); },
