@@ -234,11 +234,12 @@ pub(super) fn reply(mut frame: Value, expected: &str) -> Option<NetReply> {
             let Value::String(password) = v.get_mut("password")?.take() else {
                 return None;
             };
+            let password = Secret::new(password);
             Dial {
                 host,
                 port: port(&v["port"])?,
                 username: v["username"].as_str()?.to_owned(),
-                password: Secret::new(password),
+                password,
             }
         }
         "Error" if v.as_object()?.len() == 2 && v["code"].is_string() && v["detail"] == "" => {

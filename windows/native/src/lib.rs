@@ -156,7 +156,13 @@ pub extern "C" fn moke_session_ending(ending: i32) {
     SESSION_END.ending(ending != 0);
 }
 
+// The managed host includes saving, surface detachment and final event
+// delivery in this budget. It passes the remaining time back at shutdown.
+const SHUTDOWN_MS: u32 = 5_000;
+const DRAIN_MARGIN_MS: u32 = 250;
+
 struct Shared {
+    shutdown: tokio::sync::watch::Sender<Option<tokio::time::Instant>>,
     events: Events,
     chain: Mutex<Option<(u64, IDXGISwapChain1)>>,
     drawing: Mutex<Option<(u64, Arc<graphics::material::Drawing>)>>,
@@ -170,6 +176,17 @@ struct Shared {
     retired: Mutex<Vec<u64>>,
 }
 impl Shared {
+    fn deadline(&self) -> tokio::time::Instant {
+        self.shutdown.borrow().unwrap_or_else(|| {
+            tokio::time::Instant::now() + std::time::Duration::from_millis(SHUTDOWN_MS.into())
+        })
+    }
+    async fn expired(&self) {
+        let mut changed = self.shutdown.subscribe();
+        let deadline = *changed.wait_for(Option::is_some).await.unwrap();
+        tokio::time::sleep_until(deadline.unwrap()).await;
+    }
+
     fn retired(&self) -> std::sync::MutexGuard<'_, Vec<u64>> {
         self.retired.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -209,6 +226,7 @@ impl Shared {
     }
     fn new(wake: Wake) -> Arc<Self> {
         Arc::new(Shared {
+            shutdown: tokio::sync::watch::channel(None).0,
             events: Events::new(wake),
             chain: Mutex::new(None),
             drawing: Mutex::new(None),
@@ -405,10 +423,16 @@ impl Host {
         OK
     }
     fn shutdown(&mut self) -> i32 {
+        self.shutdown_for(SHUTDOWN_MS)
+    }
+    fn shutdown_for(&mut self, remaining_ms: u32) -> i32 {
         if self.shared.events.closing.swap(true, Ordering::AcqRel) {
             return CLOSED;
         }
         self.shared.renew_window(Some(false));
+        let remaining = remaining_ms.min(SHUTDOWN_MS).saturating_sub(DRAIN_MARGIN_MS);
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(remaining.into());
+        self.shared.shutdown.send_replace(Some(deadline));
         self.blur();
         self.shared.set_drawing(None);
         if let Some(panel) = self.panel.take() {
@@ -944,6 +968,14 @@ pub unsafe extern "C" fn moke_poll(
             result
         })
     }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn moke_shutdown_budget_ms() -> u32 {
+    SHUTDOWN_MS
+}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn moke_shutdown_for(h: *mut Host, remaining_ms: u32) -> i32 {
+    unsafe { enter(h, |h| h.shutdown_for(remaining_ms)) }
 }
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn moke_shutdown(h: *mut Host) -> i32 {

@@ -63,6 +63,8 @@ int32_t moke_command(Moke *, uint64_t id, const uint8_t *json, size_t bytes);
 int32_t moke_cancel(Moke *, uint64_t id);
 int32_t moke_poll(Moke *, uint8_t *buffer, size_t capacity, size_t *bytes);
 void moke_session_ending(int32_t ending);
+uint32_t moke_shutdown_budget_ms(void);
+int32_t moke_shutdown_for(Moke *, uint32_t remaining_ms);
 int32_t moke_shutdown(Moke *);
 int32_t moke_destroy(Moke *);
 

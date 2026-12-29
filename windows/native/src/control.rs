@@ -6,6 +6,9 @@ use moke_desktop::{control, remote::Catalog, windows::storage::Storage};
 pub struct Desktop(control::Desktop);
 
 impl Desktop {
+    pub fn shutdown(self, deadline: tokio::time::Instant) {
+        self.0.shutdown(deadline);
+    }
     pub fn new() -> Self {
         Self(control::Desktop::new(
             |kernel| Catalog::open_with_profile(kernel, crate::preferences::test_home()),

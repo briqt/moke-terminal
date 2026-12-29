@@ -19,7 +19,7 @@ pub trait Vault: Send {
 }
 
 type Records = BTreeMap<String, BTreeMap<String, String>>;
-pub(super) struct Identities(pub Mutex<Box<dyn Vault>>);
+pub(super) struct Identities(pub Mutex<Option<Box<dyn Vault>>>);
 
 const LOGIN: &str = "login";
 const RETIRE: &str = "retire";
@@ -36,12 +36,23 @@ fn valid_value(value: &str) -> bool {
 }
 
 impl Identities {
+    // A successful close drops the profile lock even when someone still
+    // holds a snapshot of the old host. No queued edit can reopen it.
+    pub fn release(&self) -> bool {
+        let Ok(mut slot) = self.0.try_lock() else {
+            return false;
+        };
+        slot.take();
+        true
+    }
+
     pub fn check(&self) -> io::Result<()> {
         self.edit(|_| (false, ()))
     }
 
     fn edit<R>(&self, action: impl FnOnce(&mut Records) -> (bool, R)) -> io::Result<R> {
-        let mut vault = self.0.lock().map_err(|_| io::ErrorKind::Other)?;
+        let mut slot = self.0.lock().map_err(|_| io::ErrorKind::Other)?;
+        let vault = slot.as_mut().ok_or(io::ErrorKind::NotConnected)?;
         let mut records: Records = match vault.load()? {
             None => Records::new(),
             Some(data) => serde_json::from_slice(&data).map_err(|_| io::ErrorKind::InvalidData)?,

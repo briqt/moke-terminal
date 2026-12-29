@@ -26,7 +26,7 @@ use std::{
     io,
     path::PathBuf,
     sync::{
-        Arc, Mutex, OnceLock,
+        Arc, Condvar, Mutex,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
@@ -43,14 +43,21 @@ pub struct Options {
     pub vault: Box<dyn Vault>,
 }
 
+#[derive(Default)]
+struct Lifecycle {
+    starting: bool,
+    closing: bool,
+    pipe: Option<Arc<Pipe>>,
+}
+
 struct Host {
     root: OperationId,
     store: Arc<Identities>,
     executable: PathBuf,
     temp: PathBuf,
-    pipe: OnceLock<Option<Arc<Pipe>>>,
+    lifecycle: Mutex<Lifecycle>,
+    started: Condvar,
     lost: Arc<AtomicBool>,
-    closing: AtomicBool,
 }
 
 impl Host {
@@ -59,21 +66,73 @@ impl Host {
         request: Request,
         deadline: Option<(&Port, u64)>,
     ) -> Option<tokio::sync::oneshot::Receiver<HostAnswer>> {
-        let pipe = self.pipe.get_or_init(|| {
-            match Pipe::start(
-                &self.executable,
-                &self.temp,
-                self.store.clone(),
-                self.lost.clone(),
-            ) {
-                Ok(pipe) => Some(pipe),
-                Err(_) => {
-                    self.lost.store(true, Ordering::Release);
-                    None
-                }
-            }
-        });
-        pipe.as_ref()?.submit(request, deadline)
+        self.submit_with(request, deadline, || {})
+    }
+    fn submit_with(
+        &self,
+        request: Request,
+        deadline: Option<(&Port, u64)>,
+        before_launch: impl FnOnce(),
+    ) -> Option<tokio::sync::oneshot::Receiver<HostAnswer>> {
+        let mut state = self.lifecycle.lock().unwrap();
+        while state.starting && !state.closing {
+            state = self.started.wait(state).unwrap();
+        }
+        if let Some(pipe) = state.pipe.clone() {
+            drop(state);
+            // Existing instances still receive the kernel's cleanup calls.
+            return pipe.submit(request, deadline);
+        }
+        if state.closing || self.lost.load(Ordering::Acquire) {
+            return None;
+        }
+        state.starting = true;
+        drop(state);
+        before_launch();
+        let created = Pipe::start(
+            &self.executable,
+            &self.temp,
+            self.store.clone(),
+            self.lost.clone(),
+        );
+        let mut state = self.lifecycle.lock().unwrap();
+        state.starting = false;
+        self.started.notify_all();
+        let Ok(pipe) = created else {
+            self.lost.store(true, Ordering::Release);
+            return None;
+        };
+        state.pipe = Some(pipe.clone());
+        if state.closing {
+            drop(state);
+            pipe.abort();
+            return None;
+        }
+        drop(state);
+        pipe.submit(request, deadline)
+    }
+
+    fn begin_close(&self) {
+        self.lifecycle.lock().unwrap().closing = true;
+        self.started.notify_all();
+    }
+
+    fn abort(&self) {
+        self.begin_close();
+        let pipe = self.lifecycle.lock().unwrap().pipe.clone();
+        if let Some(p) = pipe {
+            p.abort();
+        }
+    }
+
+    fn try_finish(&self) -> bool {
+        let state = self.lifecycle.lock().unwrap();
+        if state.starting || !state.closing {
+            return false;
+        }
+        let pipe = state.pipe.clone();
+        drop(state);
+        pipe.is_none_or(|pipe| pipe.try_finish()) && self.store.release()
     }
 
     async fn execute(self: Arc<Self>, call: NetCall, port: Port, until: u64) -> HostAnswer {
@@ -99,17 +158,11 @@ impl Host {
             Err(_) => HostAnswer::Failed,
         }
     }
-
-    fn stop(&self, graceful: bool) {
-        if let Some(Some(pipe)) = self.pipe.get() {
-            pipe.stop(graceful);
-        }
-    }
 }
 
 impl Drop for Host {
     fn drop(&mut self) {
-        self.stop(false);
+        self.abort();
     }
 }
 
@@ -164,7 +217,7 @@ impl Networks {
                 temp,
                 vault,
             } = setup()?;
-            let store = Arc::new(Identities(Mutex::new(vault)));
+            let store = Arc::new(Identities(Mutex::new(Some(vault))));
             store.check()?;
             Ok::<_, io::Error>((executable, temp, store))
         })
@@ -186,9 +239,9 @@ impl Networks {
             store,
             executable,
             temp,
-            pipe: OnceLock::new(),
+            lifecycle: Mutex::default(),
+            started: Condvar::new(),
             lost: Arc::new(AtomicBool::new(false)),
-            closing: AtomicBool::new(false),
         });
         // Publish under the same lock used to route the first identity listing.
         if self
@@ -213,11 +266,16 @@ impl Networks {
     /// process that had issued tickets is reported as an unknown result.
     pub async fn file_dials_drained(&self, root: u64) -> Option<bool> {
         let host = self.current()?;
-        let pipe = host.pipe.get();
-        let Some(pipe) = pipe else {
-            return Some(true);
+        let pipe = {
+            let state = host.lifecycle.lock().unwrap();
+            if state.starting || state.closing || host.lost.load(Ordering::Acquire) {
+                return None;
+            }
+            let Some(pipe) = state.pipe.clone() else {
+                return Some(true);
+            };
+            pipe
         };
-        let pipe = pipe.as_ref()?.clone();
         let request = Request::drained(self.port.instance(), root);
         let rx = spawn_blocking(move || pipe.submit(request, None))
             .await
@@ -234,30 +292,41 @@ impl Networks {
         let mut binding = self.binding.lock().unwrap();
         binding.shutdown = true;
         if let Some(host) = &binding.host {
+            host.begin_close();
             self.network.seal(host.root);
         }
     }
 
-    pub async fn close(&self) -> Result<()> {
+    pub async fn close(&self, deadline: tokio::time::Instant) -> Result<()> {
+        match tokio::time::timeout_at(deadline, self.drain()).await {
+            Ok(result) => result,
+            Err(_) => {
+                self.terminate();
+                Err("busy")
+            }
+        }
+    }
+
+    async fn drain(&self) -> Result<()> {
         let _operation = self.lifecycle.lock().await;
         let Some(host) = self.current() else {
             return Ok(());
         };
-        host.closing.store(true, Ordering::Release);
+        host.begin_close();
         self.network.seal(host.root);
         if !self.network.finish(host.root).await {
             return Err("busy");
         }
-        spawn_blocking(move || host.stop(true))
-            .await
-            .map_err(|_| "closed")?;
+        while !host.try_finish() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
         self.binding.lock().unwrap().host.take();
         Ok(())
     }
 
-    pub(crate) fn terminate(&self) {
+    pub fn terminate(&self) {
         if let Some(host) = self.current() {
-            host.stop(false);
+            host.abort();
         }
     }
 
@@ -265,6 +334,12 @@ impl Networks {
         let Some(host) = self.current() else {
             return Ok(json!({"state":"closed"}));
         };
+        if host.lost.load(Ordering::Acquire) {
+            return Ok(json!({"state":"failed"}));
+        }
+        if host.lifecycle.lock().unwrap().closing {
+            return Ok(json!({"state":"closing"}));
+        }
         // Reading the kernel projection also triggers its own unread marker probes.
         let view = tokio::time::timeout(Duration::from_secs(2), self.network.changes(0)).await;
         let binding = self.binding.lock().unwrap();
@@ -278,7 +353,7 @@ impl Networks {
         if host.lost.load(Ordering::Acquire) {
             return Ok(json!({"state":"failed"}));
         }
-        if host.closing.load(Ordering::Acquire) {
+        if host.lifecycle.lock().unwrap().closing {
             return Ok(json!({"state":"closing"}));
         }
         let view = view.map_err(|_| "read")?;
@@ -292,7 +367,7 @@ impl Networks {
             })
             .collect::<Vec<_>>();
         Ok(
-            json!({"state":if host.pipe.get().is_some(){"running"}else{"idle"},
+            json!({"state":if host.lifecycle.lock().unwrap().pipe.is_some(){"running"}else{"idle"},
             "version":view.version,"networks":entries}),
         )
     }
@@ -327,7 +402,8 @@ fn login(view: LoginView) -> Value {
             };
             "failed"
         }
-        _ => "busy",
+        (Flow::Failed, None) => "failed",
+        (Flow::Busy, _) => "busy",
     }
     .into();
     result
@@ -348,3 +424,6 @@ fn phase(value: TailnetPhase) -> &'static str {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(all(test, unix))]
+mod close_tests;

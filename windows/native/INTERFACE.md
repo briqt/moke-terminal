@@ -220,6 +220,12 @@ clipboard or too_large. Ctrl+C interrupts a pending paste.
 Session state and `{"event":"selection","view":1,"value":true}` replace any unread state
 of the same kind and view. Never merge or reorder results or exit notices.
 Call shutdown once, reject new work, drain through stopped, then destroy.
+Call `moke_shutdown_budget_ms()` for the total shutdown allowance. Include
+time spent flushing and detaching when passing the remaining milliseconds to
+`moke_shutdown_for`. The original `moke_shutdown` uses the full allowance.
+The worker reserves time for final event delivery. At the deadline it forces
+the network helper to exit. An unacknowledged change may be lost.
+
 Destroy returns BUSY until drained. Handle command and worker panics as
 errors. Never retry an accepted command with the same ID.
 
@@ -692,7 +698,7 @@ helper must be installed next to the application as `moke-netbridge.exe`.
 | Command | Result |
 | --- | --- |
 | `{"op":"networkOpen"}` | Bind the kernel network root and its encrypted identity store. Opening returns before the initial identity scan completes. The first bridge call starts the helper. A duplicate open returns `busy`. |
-| `{"op":"networkClose"}` | Seal the root and drain its work. Success releases the process and storage. Closing a closed root succeeds. `busy` leaves the root sealed while cleanup is incomplete. |
+| `{"op":"networkClose"}` | Seal the root and drain its work. Success confirms process exit, completion of both pipe workers and release of the profile lock. Closing a closed root succeeds. `busy` leaves the root sealed while cleanup is incomplete. |
 | `{"op":"networkStatus"}` | Read the current root and the kernel's network snapshot. This does not open a root. |
 
 The `data` of a successful status result has a `state`. For `closed`, `closing`
