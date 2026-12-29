@@ -166,7 +166,9 @@ automatic, a local menu ID, `{"host":"saved ID"}` or `{"sshConfig":"alias"}`.
 For a remote default use `open` with `host.default` set to that object,
 and source, id and name as provisional labels. The worker resolves a fresh
 card and includes it in the session event before questions. On a lookup
-failure retain the pane and retry with `restart`. Once connected the normal
+failure retain the pane and retry with `restart`. When a saved default host
+was deleted, use `open` with `hostDeleted:true` and no `host` instead. It
+opens the automatic shell and reports `host` in the fallback event. Once connected the normal
 route checks apply. UI applies transparency, theme, window and
 sidebar settings. Resize the visible surface with the resolved theme and font.
 
@@ -199,6 +201,7 @@ instead of leaving the session visible. Discard late events for removed views.
 ```json
 {"event":"session","view":2,"value":{"shell":"cmd","name":"Command Prompt","icon":"window_console_20_regular","clean":false,"title":"api (2)","userTitle":"","directory":"D:/api","phase":"ready","reason":"","detailCode":null,"mark":"none","bold":false,"detail":"directory","program":"","message":"","percent":null,"seconds":0,"exitCode":null}}
 {"event":"fallback","view":2,"value":{"missing":"PowerShell","opened":"Windows PowerShell"}}
+{"event":"fallback","view":3,"value":{"host":true,"opened":"PowerShell"}}
 {"event":"storage","view":0,"value":"tooBroad"}
 ```
 

@@ -1146,12 +1146,9 @@ impl Hub {
             .as_ref()
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_default();
-        if let Some(missing) = missing {
-            self.shared.events.notify(
-                view,
-                "fallback",
-                json!({"missing":missing,"opened":v.item["name"]}),
-            );
+        if let Some(mut missing) = missing {
+            missing["opened"] = v.item["name"].clone();
+            self.shared.events.notify(view, "fallback", missing);
         }
         self.serial += 1;
         let size = if v.size.visible() {
