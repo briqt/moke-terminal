@@ -26,6 +26,28 @@ pub struct Build {
     pub debug: bool,
 }
 
+impl Build {
+    pub fn from_packed(version: u64, os: u64, debug: bool, arch: Architecture) -> Self {
+        Self {
+            version: [
+                (version >> 48) as u16,
+                (version >> 32) as u16,
+                (version >> 16) as u16,
+                version as u16,
+            ],
+            os: [(os >> 32) as u16, (os >> 16) as u16, os as u16],
+            debug,
+            arch,
+        }
+    }
+
+    pub fn version_code(self) -> u64 {
+        self.version
+            .into_iter()
+            .fold(0, |n, v| n << 16 | u64::from(v))
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize)]
 pub enum ManagedClass {
     Exception,
@@ -139,11 +161,7 @@ impl Capture {
             arch,
             debug,
         } = self.build;
-        let version_code = self
-            .build
-            .version
-            .iter()
-            .fold(0u64, |n, v| n << 16 | u64::from(*v));
+        let version_code = self.build.version_code();
         let abi = match arch {
             Architecture::X64 => "x64",
             Architecture::Arm64 => "arm64",

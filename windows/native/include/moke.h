@@ -35,7 +35,7 @@ typedef struct {
     uint32_t clicks;              // left DOWN only, 0/1 single, 2 word, 3 line
 } MokePointer;
 
-// Process lifetime. Install once before UI initialization. The failure
+// Process lifetime. Install once off the UI thread at startup. The failure
 // callback can run on any thread, with at most 32 borrowed image offsets.
 int32_t moke_diagnostics_start(uint32_t abi, uint64_t version, uint64_t os, uint32_t debug);
 int32_t moke_managed_failure(uint32_t kind, uint32_t code, const uint32_t *frames, size_t count);

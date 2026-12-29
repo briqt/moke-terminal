@@ -518,12 +518,14 @@ memory. The renderer takes highlights from the confirmed frame.
 
 ## Local diagnostics
 
-The app installs diagnostics once before initializing its window. The library
-must stay loaded until process exit. These exports do not borrow a host.
+Start diagnostics once on a background thread during application startup.
+The library must stay loaded until process exit. These exports do not borrow
+a host. Wait for initialization before requesting the startup notice.
 
 - `moke_diagnostics_start(abi, version, os, debug)` checks ABI 3. Pack the four
   unsigned 16-bit assembly version components most significant first. Pack
   OS major, minor and build in the low three words. Set debug to 0 or 1.
+  Initialization opens a private, exclusive emergency file for this process.
   A missing or failed installation must not prevent a normal launch.
 - `moke_managed_failure(kind, code, frames, count)` accepts a 32-bit HRESULT
   and up to 32 relative instruction offsets in the app image. A null pointer
@@ -537,7 +539,11 @@ must stay loaded until process exit. These exports do not borrow a host.
 Rust panic handling still unwinds to the existing isolation boundary. The
 last-chance exception filter preserves the previous filter. The writer runs
 independently of the terminal and UI. Fault callbacks wait at most three
-seconds for it. Reporting is best effort, including during process teardown.
+seconds for their own write. The worker releases waiters even on unwind.
+Native faults and out-of-memory exceptions only write and flush a fixed
+48-byte numeric record. A subsequent launch imports a complete record into
+the journal under the same ID. Reporting is best effort, including during
+initialization and process teardown.
 No exception messages, paths, absolute addresses or terminal data are inputs.
 
 All three JSON commands omit view and use the normal asynchronous result path.
@@ -548,7 +554,8 @@ All three JSON commands omit view and use the normal asynchronous result path.
 | crashes | none | reports, newest first, each with id and report |
 | deleteCrash | reportId | empty object, missing if already gone |
 
-A null report indicates an unreadable body. A list failure returns read,
+Shutdown drains accepted deletions with settings writes under the same
+deadline. A null report indicates an unreadable body. A list failure returns read,
 never a successful empty list. Only display, copy or save the validated
 report object. The private numeric capture fields stay on disk. Reports use
 `moke-crash-report/v1` with platform windows and no Android device fields.

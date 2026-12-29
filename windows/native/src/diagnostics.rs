@@ -7,7 +7,7 @@ use crate::{ABI, BUSY, FAILED, INVALID, OK, VERSION, guard, preferences::test_ho
 use moke_desktop::windows::crash::{
     Architecture, Build, Capture, Fault, MAX_FRAMES, ManagedClass, source_key,
 };
-use moke_desktop::windows::storage::Storage;
+use moke_desktop::windows::storage::{Storage, crashes::Emergency};
 use std::{
     ffi::c_void,
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
@@ -30,13 +30,19 @@ unsafe extern "system" {
         name: *const u16,
     ) -> *mut c_void;
     fn SetEvent(event: *mut c_void) -> i32;
-    fn ResetEvent(event: *mut c_void) -> i32;
+    fn GetTickCount64() -> u64;
     fn WaitForSingleObject(handle: *mut c_void, millis: u32) -> u32;
 }
 
-fn event(manual: bool) -> Option<OwnedHandle> {
+#[link(name = "synchronization")]
+unsafe extern "system" {
+    fn WaitOnAddress(address: *const u32, compare: *const u32, size: usize, millis: u32) -> i32;
+    fn WakeByAddressAll(address: *const u32);
+}
+
+fn event() -> Option<OwnedHandle> {
     // SAFETY: unnamed event, owned until process exit.
-    let raw = unsafe { CreateEventW(ptr::null(), manual.into(), 0, ptr::null()) };
+    let raw = unsafe { CreateEventW(ptr::null(), 0, 0, ptr::null()) };
     (!raw.is_null()).then(|| unsafe { OwnedHandle::from_raw_handle(raw) })
 }
 
@@ -48,45 +54,100 @@ static WRITER: OnceLock<Writer> = OnceLock::new();
 
 struct Writer {
     ready: OwnedHandle,
-    done: OwnedHandle,
-    busy: AtomicBool,
+    // Low bits: idle, writing panic, writing fatal or fatal complete.
+    // Each completed panic moves to the next generation of the idle state.
+    state: AtomicU32,
     kind: AtomicU32,
     code: AtomicU32,
     source: AtomicU64,
     offsets: [AtomicU32; MAX_FRAMES],
 }
 
-fn signal(kind: u32, code: u32, source: u64, frames: &[u32]) {
-    let Some(w) = WRITER.get() else { return };
-    if w.busy.swap(true, AcqRel) {
-        // A second fatal callback must not tear down the process under the
-        // writer. A recursive panic on the writer itself must never wait.
-        if kind != PANIC {
+const IDLE: u32 = 0;
+const WRITING_PANIC: u32 = 1;
+const WRITING_FATAL: u32 = 2;
+const FINISHED: u32 = 3;
+
+impl Writer {
+    fn wait(&self, ticket: u32, start: u64) -> bool {
+        // The OS compares the same word that admits a writer. Check again
+        // after each wake, including a spurious or previous-round wake.
+        while self.state.load(Acquire) == ticket {
+            let elapsed = unsafe { GetTickCount64() }.wrapping_sub(start);
+            if elapsed >= 3000 {
+                return false;
+            }
+            // SAFETY: a process-lifetime atomic and a live comparison word.
             unsafe {
-                WaitForSingleObject(w.done.as_raw_handle(), 3000);
+                WaitOnAddress(
+                    self.state.as_ptr(),
+                    &ticket,
+                    size_of::<u32>(),
+                    3000 - elapsed as u32,
+                );
             }
         }
+        true
+    }
+
+    fn claim(&self, panic: bool, start: u64) -> Option<u32> {
+        loop {
+            let state = self.state.load(Acquire);
+            match state & 3 {
+                IDLE => {
+                    let ticket = state | if panic { WRITING_PANIC } else { WRITING_FATAL };
+                    if self
+                        .state
+                        .compare_exchange(state, ticket, AcqRel, Acquire)
+                        .is_ok()
+                    {
+                        return Some(ticket);
+                    }
+                }
+                // A recursive panic on the writer must never wait for itself.
+                FINISHED => return None,
+                _ if panic => return None,
+                _ if !self.wait(state, start) => return None,
+                _ => (),
+            }
+        }
+    }
+}
+
+struct Completion(&'static Writer, u32);
+impl Drop for Completion {
+    fn drop(&mut self) {
+        let next = if self.1 & 3 == WRITING_PANIC {
+            self.1.wrapping_add(3)
+        } else {
+            FINISHED
+        };
+        self.0.state.store(next, Release);
+        unsafe {
+            WakeByAddressAll(self.0.state.as_ptr());
+        }
+    }
+}
+
+fn signal(kind: u32, code: u32, source: u64, frames: &[u32]) {
+    let Some(w) = WRITER.get() else { return };
+    let start = unsafe { GetTickCount64() };
+    let Some(ticket) = w.claim(kind == PANIC, start) else {
         return;
-    }
-    unsafe {
-        ResetEvent(w.done.as_raw_handle());
-    }
+    };
     w.code.store(code, Relaxed);
     w.source.store(source, Relaxed);
     for (slot, value) in w.offsets.iter().zip(frames) {
         slot.store(*value, Relaxed);
     }
     w.kind.store(kind, Release);
-    // SAFETY: both events live in static storage. On timeout leave the
-    // channel closed so that a late completion cannot acknowledge a new fault.
-    unsafe {
-        if SetEvent(w.ready.as_raw_handle()) != 0
-            && WaitForSingleObject(w.done.as_raw_handle(), 3000) == 0
-            && kind == PANIC
-        {
-            w.busy.store(false, Release);
-        }
+    if unsafe { SetEvent(w.ready.as_raw_handle()) } == 0 {
+        drop(Completion(w, ticket));
+        return;
     }
+    // The worker retains ownership after a timeout and returns the slot
+    // only when the write has really ended.
+    w.wait(ticket, start);
 }
 
 unsafe extern "system" fn unhandled(info: *const *const u32) -> i32 {
@@ -100,45 +161,49 @@ unsafe extern "system" fn unhandled(info: *const *const u32) -> i32 {
     }
 }
 
-fn write_loop(build: Build) {
+fn write_loop(build: Build, store: Option<Storage>, mut pending: Option<Emergency>) {
     let Some(w) = WRITER.get() else { return };
-    // SAFETY: only this worker consumes ready. Process exit closes both events.
+    // SAFETY: only this worker consumes ready. Process exit closes the event.
     while unsafe { WaitForSingleObject(w.ready.as_raw_handle(), u32::MAX) } == 0 {
-        let kind = w.kind.load(Acquire);
-        let code = w.code.load(Relaxed);
-        let source = w.source.load(Relaxed);
-        let fault = match kind {
-            NATIVE => Fault::Native { code },
-            PANIC => Fault::Panic { source, line: code },
-            _ => Fault::Managed {
-                code,
-                exception: match kind - MANAGED {
-                    1 => ManagedClass::OutOfMemoryException,
-                    2 => ManagedClass::InvalidOperationException,
-                    3 => ManagedClass::NullReferenceException,
-                    4 => ManagedClass::IndexOutOfRangeException,
-                    5 => ManagedClass::ArgumentException,
-                    6 => ManagedClass::IOException,
-                    _ => ManagedClass::Exception,
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _complete = Completion(w, w.state.load(Acquire));
+            #[cfg(all(test, debug_assertions))]
+            if tests::FAIL_NEXT.swap(false, AcqRel) {
+                panic!("writer failure");
+            }
+            let kind = w.kind.load(Acquire);
+            let code = w.code.load(Relaxed);
+            if kind == NATIVE || kind == MANAGED + 1 {
+                if let Some(file) = &mut pending {
+                    file.record(code, kind != NATIVE);
+                }
+                return;
+            }
+            let source = w.source.load(Relaxed);
+            let fault = match kind {
+                PANIC => Fault::Panic { source, line: code },
+                _ => Fault::Managed {
+                    code,
+                    exception: match kind - MANAGED {
+                        2 => ManagedClass::InvalidOperationException,
+                        3 => ManagedClass::NullReferenceException,
+                        4 => ManagedClass::IndexOutOfRangeException,
+                        5 => ManagedClass::ArgumentException,
+                        6 => ManagedClass::IOException,
+                        _ => ManagedClass::Exception,
+                    },
+                    offsets: w
+                        .offsets
+                        .iter()
+                        .take(source as usize)
+                        .map(|v| v.load(Relaxed))
+                        .collect(),
                 },
-                offsets: w
-                    .offsets
-                    .iter()
-                    .take(source as usize)
-                    .map(|v| v.load(Relaxed))
-                    .collect(),
-            },
-        };
-        let storage = match test_home() {
-            Some(home) => Storage::open_profile(&home),
-            None => Storage::open(),
-        };
-        if let Ok(store) = storage {
-            let _ = store.record_crash(&Capture { build, fault });
-        }
-        unsafe {
-            SetEvent(w.done.as_raw_handle());
-        }
+            };
+            if let Some(store) = &store {
+                let _ = store.record_crash(&Capture { build, fault });
+            }
+        }));
     }
 }
 
@@ -148,39 +213,35 @@ pub extern "C" fn moke_diagnostics_start(abi: u32, version: u64, os: u64, debug:
         return VERSION;
     }
     guard(|| {
-        let (Some(ready), Some(done)) = (event(false), event(true)) else {
+        let Some(ready) = event() else {
             return FAILED;
         };
         let writer = Writer {
             ready,
-            done,
-            busy: false.into(),
+            state: 0.into(),
             kind: 0.into(),
             code: 0.into(),
             source: 0.into(),
             offsets: [const { AtomicU32::new(0) }; MAX_FRAMES],
         };
+        let arch = if cfg!(target_arch = "aarch64") {
+            Architecture::Arm64
+        } else {
+            Architecture::X64
+        };
+        let build = Build::from_packed(version, os, debug != 0, arch);
+        let store = match test_home() {
+            Some(home) => Storage::open_profile(&home),
+            None => Storage::open(),
+        }
+        .ok();
+        let pending = store.as_ref().and_then(|s| s.prepare_emergency(build).ok());
         if WRITER.set(writer).is_err() {
             return BUSY;
         }
-        let build = Build {
-            version: [
-                (version >> 48) as u16,
-                (version >> 32) as u16,
-                (version >> 16) as u16,
-                version as u16,
-            ],
-            os: [(os >> 32) as u16, (os >> 16) as u16, os as u16],
-            arch: if cfg!(target_arch = "aarch64") {
-                Architecture::Arm64
-            } else {
-                Architecture::X64
-            },
-            debug: debug != 0,
-        };
         if std::thread::Builder::new()
             .name("diagnostics".into())
-            .spawn(move || write_loop(build))
+            .spawn(move || write_loop(build, store, pending))
             .is_err()
         {
             return FAILED;
@@ -269,3 +330,6 @@ pub unsafe extern "C" fn moke_copy_report(window: usize, bytes: *const u8, len: 
         }
     })
 }
+
+#[cfg(all(test, debug_assertions))]
+mod tests;
