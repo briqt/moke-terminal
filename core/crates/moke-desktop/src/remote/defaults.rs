@@ -17,6 +17,10 @@ pub fn remote_default(value: &Value) -> Option<Target> {
 }
 
 fn default_card<'a>(list: &'a Value, target: &Target) -> Result<&'a Value> {
+    let named = |item: &Value, alias: &str| {
+        let aliases = item["aliases"].as_array();
+        aliases.is_some_and(|names| names.iter().any(|name| name == alias))
+    };
     let key = match target {
         Target::Host(_) => "hosts",
         Target::SshConfig(_) if list["configError"].is_string() => return Err("read"),
@@ -29,15 +33,17 @@ fn default_card<'a>(list: &'a Value, target: &Target) -> Result<&'a Value> {
         .iter()
         .filter(|item| match target {
             Target::Host(id) => item["id"] == *id,
-            Target::SshConfig(alias) => {
-                item["name"] == *alias
-                    || item["aliases"]
-                        .as_array()
-                        .is_some_and(|names| names.iter().any(|name| name == alias))
-            }
+            Target::SshConfig(alias) => item["name"] == *alias || named(item, alias),
             _ => false,
         });
-    let card = found.next().ok_or("missing")?;
+    let Some(card) = found.next() else {
+        // A saved host that leads to the same place is listed instead of the alias.
+        let mut saved = list["hosts"].as_array().into_iter().flatten();
+        return match target {
+            Target::SshConfig(alias) => saved.find(|h| named(h, alias)).ok_or("missing"),
+            _ => Err("missing"),
+        };
+    };
     if found.next().is_some() {
         return Err("conflict");
     }
@@ -75,6 +81,9 @@ fn remote_default_uses_only_its_own_source_and_fails_closed() {
     );
     list["config"][0]["aliases"] = json!([]);
     assert_eq!(default_card(&list, &target), Err("missing"));
+    list["hosts"][0]["aliases"] = json!(["build"]);
+    assert_eq!(default_card(&list, &target).unwrap()["id"], "saved");
+    list["hosts"][0]["aliases"] = json!([]);
     list["config"][0]["name"] = "build".into();
     list["config"][0]["mode"] = "local".into();
     assert_eq!(default_card(&list, &target), Err("unsupported"));

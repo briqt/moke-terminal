@@ -322,7 +322,7 @@ public sealed partial class MainWindow
                     var label = NetworkName(target.RouteNetwork);
                     hint = hint == "" ? label : hint + " · " + label;
                 }
-                if (OpenChoice.For(target) == defaultId) hint = hint == "" ? Strings.Default : $"{Strings.Default} · {hint}";
+                if (IsDefault(target)) hint = hint == "" ? Strings.Default : $"{Strings.Default} · {hint}";
                 Cell(cells, HostCard(target.Id, target.Label, target.Target, hint, target),
                     i % span, offset + i / span);
                 ++i;
@@ -433,7 +433,7 @@ public sealed partial class MainWindow
             };
             actions.Items.Add(item);
         }
-        if (target is { CanConnect: true } && OpenChoice.For(target) != defaultId)
+        if (target is { CanConnect: true } && !IsDefault(target))
             ActionItem(Strings.SetDefault, () => SetDefault(OpenChoice.For(target)));
         if (target is { Config: true })
             ActionItem(Strings.Details, () => ShowDetails(target, open));
