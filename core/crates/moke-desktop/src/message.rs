@@ -393,6 +393,63 @@ const TEXTS: &[Entry] = &[
         "Unknown quoting rules for this shell. No paths were inserted.",
     ),
     Entry(
+        &["paste.telnet", "drop.telnet"],
+        "Telnet 会话无法上传文件和图片。",
+        "Files and images can't be uploaded in a Telnet session.",
+    ),
+    Entry(
+        &["paste.uploading", "drop.uploading"],
+        "正在上传，请在完成后重试。",
+        "An upload is in progress. Try again when it finishes.",
+    ),
+    // Files sent to a remote terminal.
+    Entry(
+        &["upload.folder"],
+        "目录无法上传，未上传任何文件。",
+        "Folders can't be uploaded. No files were uploaded.",
+    ),
+    Entry(
+        &["upload.source"],
+        "无法读取要上传的文件。",
+        "Couldn't read the files to upload.",
+    ),
+    Entry(
+        &["upload.clipboard"],
+        "无法读取剪贴板中的图片。",
+        "Couldn't read the image on the clipboard.",
+    ),
+    Entry(
+        &["upload.too_large"],
+        "图片过大，未上传。",
+        "The image is too large. Nothing was uploaded.",
+    ),
+    Entry(
+        &["upload.unsafe"],
+        "服务器上的临时目录归属或权限异常，未上传。",
+        "The temporary folder on the server has an unexpected owner or permissions. Nothing was uploaded.",
+    ),
+    Entry(
+        &["upload.write"],
+        "服务器无法写入 /tmp，未上传。请检查可用空间和权限。",
+        "The server couldn't write to /tmp. Nothing was uploaded. Check its free space and permissions.",
+    ),
+    Entry(
+        &["upload.noSftp"],
+        "此服务器无法使用文件传输（SFTP）。",
+        "File transfer (SFTP) is unavailable on this server.",
+    ),
+    Entry(
+        &["upload.login"],
+        "重新登录 SSH 后才能上传。",
+        "Log in to SSH again to upload.",
+    ),
+    Entry(
+        &["upload.disconnected"],
+        "连接已断开，未上传。",
+        "Disconnected. Nothing was uploaded.",
+    ),
+    Entry(&["upload.failed"], "上传失败。", "Upload failed."),
+    Entry(
         &["copy.clipboard"],
         "剪贴板不可用，未复制。",
         "The clipboard is unavailable. Nothing was copied.",

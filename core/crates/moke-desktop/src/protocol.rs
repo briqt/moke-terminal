@@ -69,6 +69,7 @@ pub enum Op {
     Copy,
     Paste,
     PasteDecision,
+    Upload,
     #[cfg(debug_assertions)]
     ResetDevice,
     #[cfg(debug_assertions)]
@@ -216,6 +217,12 @@ impl Op {
             {
                 Self::DropFiles
             }
+            "upload"
+                if v["token"].as_u64().is_some_and(|n| n > 0)
+                    && matches!(v["action"].as_str(), Some("confirm" | "insert" | "close")) =>
+            {
+                Self::Upload
+            }
             "pasteDecision"
                 if v["token"].as_u64().is_some_and(|n| n > 0) && v["accept"].is_boolean() =>
             {
@@ -359,6 +366,7 @@ impl<W: Wake> Events<W> {
                 | "sections"
                 | "configChanged"
                 | "pasteConfirm"
+                | "upload"
         )
         .then_some((view, event));
         let destination = (event == "session"

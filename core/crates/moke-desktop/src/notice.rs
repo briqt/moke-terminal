@@ -28,7 +28,7 @@ pub fn route(place: &str, code: &str, attached: bool) -> Route {
     }
     match place {
         // An empty clipboard or a target that moved on inserts nothing.
-        "paste" | "drop" if gone || !attached => Silent,
+        "paste" | "drop" | "upload" if gone || !attached => Silent,
         "paste" | "drop" | "copy" if matches!(code, "no_text" | "changed") => Silent,
         "copy" | "undo" if gone => Silent,
         // The original session is gone, so there is nothing to duplicate.
@@ -169,15 +169,41 @@ mod tests {
         ),
         (
             "paste",
-            &["clipboard", "too_large", "path_quoting"],
+            &[
+                "clipboard",
+                "too_large",
+                "path_quoting",
+                "telnet",
+                "uploading",
+            ],
             Float,
             Silent,
         ),
         ("drop", &["stale", "missing", "busy"], Silent, Silent),
         (
             "drop",
-            &["clipboard", "too_large", "path_quoting"],
+            &[
+                "clipboard",
+                "too_large",
+                "path_quoting",
+                "telnet",
+                "uploading",
+            ],
             Float,
+            Silent,
+        ),
+        // What the user asked to send, unless its session is gone.
+        (
+            "upload",
+            &["folder", "source", "too_large", "clipboard"],
+            Float,
+            Silent,
+        ),
+        // Its offer is still there to press again.
+        (
+            "upload",
+            &["busy", "stale", "closed", "cancelled", "missing"],
+            Silent,
             Silent,
         ),
         // Whoever copied believes that it worked, also after switching away.

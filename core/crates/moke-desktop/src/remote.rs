@@ -28,6 +28,7 @@ mod networks;
 pub(crate) use networks::DEFAULT_CONTROL;
 mod saved;
 mod transport;
+pub mod upload;
 use saved::*;
 pub use transport::mosh_wait;
 pub mod sessions;
