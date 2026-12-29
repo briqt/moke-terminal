@@ -11,7 +11,10 @@ use tokio::sync::oneshot;
 static NEXT_TOKEN: AtomicU64 = AtomicU64::new(1);
 
 pub(super) enum Action {
-    Copy,
+    /// One that comes with the selection keeps it. One that is asked for ends it.
+    Copy {
+        automatic: bool,
+    },
     Paste(u32),
     Text(moke_desktop::remote::InputText),
     Files(Vec<String>),
@@ -23,7 +26,7 @@ pub(super) struct Transfer {
     reply: Rc<RefCell<Option<oneshot::Sender<()>>>>,
     pub(super) revision: i64,
     destination: Option<Destination>,
-    pub(super) keep_selection: bool,
+    keep_selection: bool,
     pub(super) cancel: Arc<AtomicBool>,
     selection: Option<(Mark, Mark)>,
     bracket: Arc<AtomicBool>,
@@ -101,13 +104,14 @@ impl View {
     ) -> Result<()> {
         // An unbound direct click or keystroke has no caller to notify.
         // The menu command still needs one final result.
-        if !matches!(action, Action::Copy) && !self.can_paste() {
+        if !matches!(action, Action::Copy { .. }) && !self.can_paste() {
             return if id == 0 { Ok(()) } else { Err("stale") };
         }
         if self.transfer.is_some() || self.shift_enter.is_some() {
             return Err("busy");
         }
-        let selection = if matches!(action, Action::Copy) {
+        let keep_selection = matches!(action, Action::Copy { automatic: true });
+        let selection = if matches!(action, Action::Copy { .. }) {
             Some(self.anchor.zip(self.end).ok_or("changed")?)
         } else {
             None
@@ -118,6 +122,14 @@ impl View {
                 // Without a command to answer, name what was too large.
                 Err("too_large") if id == 0 => {
                     self.error("copy.too_large");
+                    return Ok(());
+                }
+                // Blank cells must not take the place of what was copied before.
+                Ok(text) if text.is_empty() => {
+                    if !keep_selection {
+                        self.select(false);
+                        self.paint();
+                    }
                     return Ok(());
                 }
                 text => Some(text?),
@@ -211,7 +223,7 @@ impl View {
             }
         });
         self.transfer = Some(Transfer {
-            keep_selection: false,
+            keep_selection,
             id,
             token,
             reply,

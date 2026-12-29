@@ -639,7 +639,7 @@ impl View {
                         }
                         Op::Copy | Op::Paste | Op::DropFiles => {
                             let action = if op == Op::Copy {
-                                Action::Copy
+                                Action::Copy { automatic: false }
                             } else if op == Op::DropFiles {
                                 Action::Files(
                                     serde_json::from_value(args["paths"].clone())
@@ -649,8 +649,9 @@ impl View {
                                 Action::Paste(args["sequence"].as_u64().unwrap_or_default() as u32)
                             };
                             match self.start_transfer(action, id, cancel).await {
-                                Ok(()) => return Ok(()),
-                                Err(code) => Err(code),
+                                // The transfer answers, unless there was nothing to copy.
+                                Ok(()) if self.transfer.is_some() => return Ok(()),
+                                result => result,
                             }
                         }
                         #[cfg(debug_assertions)]
@@ -966,7 +967,7 @@ impl View {
             self.consumed.insert(k.vk);
             let action = match local {
                 input::Local::Copy if self.end.is_none() => return Ok(()),
-                input::Local::Copy => Action::Copy,
+                input::Local::Copy => Action::Copy { automatic: false },
                 input::Local::Paste(sequence) => Action::Paste(sequence),
                 input::Local::Pages(pages) => {
                     let rows = i32::from(self.size.grid().rows) - 1;
@@ -1084,7 +1085,7 @@ impl View {
             return self
                 .start_transfer(
                     if self.end.is_some() && !self.shared.auto_copy.load(Ordering::Acquire) {
-                        Action::Copy
+                        Action::Copy { automatic: false }
                     } else {
                         Action::Paste(sequence)
                     },
@@ -1225,11 +1226,8 @@ impl View {
     }
     async fn auto_copy(&mut self) -> Result<()> {
         if self.end.is_some() && self.shared.auto_copy.load(Ordering::Acquire) {
-            self.start_transfer(Action::Copy, 0, Default::default())
-                .await?;
-            if let Some(t) = &mut self.transfer {
-                t.keep_selection = true;
-            }
+            let action = Action::Copy { automatic: true };
+            self.start_transfer(action, 0, Default::default()).await?;
         }
         Ok(())
     }

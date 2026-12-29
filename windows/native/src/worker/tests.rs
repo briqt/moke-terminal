@@ -190,6 +190,37 @@ fn drag_copy_clears_selection_and_paste_reaches_shell() {
                     .as_str(),
                 "echo MOKE-OK"
             );
+            // Nor does a blank that is double-clicked replace it.
+            for action in [1, 2] {
+                let blank = Pointer {
+                    clicks: 2,
+                    ..pointer(action, 60)
+                };
+                view.pointer(blank, 0).await.unwrap();
+            }
+            assert!(view.end.is_some() && view.transfer.is_none());
+            assert_eq!(text(&view).await, "");
+            // Asked for, it ends the selection, so that the next Ctrl+C
+            // interrupts the program. A command is answered all the same.
+            view.shared.events.accept(7).unwrap();
+            view.action(
+                &kernel,
+                Message::Command(view.id, 7, Op::Copy, Default::default(), Value::Null),
+            )
+            .await
+            .unwrap();
+            assert!(view.end.is_none() && view.transfer.is_none());
+            assert!(!view.shared.selected.load(Ordering::Acquire));
+            let answered = json!({"id":7,"status":"ok"});
+            assert!(crate::tests::drain(&view.shared.events).contains(&answered));
+            assert_eq!(
+                exchange(0, None, Default::default(), 1, None)
+                    .await
+                    .unwrap()
+                    .text
+                    .as_str(),
+                "echo MOKE-OK"
+            );
             view.shared.auto_copy.store(false, Ordering::Release);
             view.gesture(None).await.unwrap();
             assert!(text(&view).await.contains("echo MOKE-OK"));
