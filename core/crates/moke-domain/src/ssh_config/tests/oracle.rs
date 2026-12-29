@@ -65,6 +65,15 @@ impl Case {
     /// Writes the files below `home`. Those of the system are included at the end of the first:
     /// ssh does not read its own when it is given a file.
     fn write(files: &[(&str, &str)], home: &str, user: &str) -> Self {
+        // A verbatim Windows path cannot be extended with the slash-separated
+        // names used in Include directives. Give ssh and the fixture the same path.
+        #[cfg(windows)]
+        let home = home
+            .strip_prefix(r"\\?\")
+            .unwrap_or(home)
+            .replace('\\', "/");
+        #[cfg(windows)]
+        let home = home.as_str();
         let place = |name: &str| match name.strip_prefix("~/") {
             Some(rest) => format!("{home}/{rest}"),
             None => format!("{home}/system{name}"),
