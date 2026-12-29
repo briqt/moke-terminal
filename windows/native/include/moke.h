@@ -52,6 +52,11 @@ int32_t moke_managed_failure(uint32_t kind, uint32_t code, const uint32_t *frame
 // Blocking clipboard write on a background thread, with borrowed UTF-8.
 int32_t moke_copy_report(uintptr_t window, const uint8_t *bytes, size_t len);
 
+// The shared text for an error code, on any thread and without a host. Returns
+// its length in UTF-16 units and copies it when the buffer holds all of it.
+// Zero means that the code has no text.
+int32_t moke_message(const uint8_t *code, size_t len, int32_t chinese, uint16_t *out, size_t units);
+
 // All calls on the creating UI thread. See INTERFACE.md for the lifetime protocol.
 int32_t moke_create(uint32_t abi, void *wake_event, Moke **out);
 int32_t moke_surface(Moke *, uint64_t view, void *window, void *panel);
