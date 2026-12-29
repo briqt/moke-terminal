@@ -68,6 +68,7 @@ impl Open {
             base_id: 0,
             pending_id: 0,
             part: 0,
+            high_contrast: false,
         };
         let frame = self.term.freeze_frame(request, usize::MAX).unwrap();
         let mut parts = vec![];

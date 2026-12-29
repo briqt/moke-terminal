@@ -1991,3 +1991,38 @@ fn a_hit_on_a_covered_wide_glyph_marks_both_of_its_columns() {
         .unwrap();
     assert!(!t.shadowed());
 }
+
+#[test]
+fn contrast_switch_repaints_unchanged_rows_without_mutating_the_palette() {
+    let mut t = terminal(20, 3);
+    let mut palette = t.read_rows(t.version(), 0, 0).unwrap().colors;
+    palette[256] = [112; 3];
+    palette[257] = [0; 3];
+    palette[244] = [112; 3];
+    t.set_palette(palette).unwrap();
+    t.feed(b"prompt\r\n").unwrap();
+    t.feed(
+        "a\x1b[38;5;244mb\x1b[38;2;112;112;112mc\x1b[2md\x1b[0;8me\x1b[0m█─⠃\u{e0b0}\x1b[7mf"
+            .as_bytes(),
+    )
+    .unwrap();
+    let plain = draw(&mut t, None);
+    let mut q = request(plain.stamp.frame_id);
+    q.high_contrast = true;
+    let high = receive(&mut t, q.clone(), Some(&plain), |_| {}).unwrap();
+    assert_eq!(high.reused, 0);
+    assert_eq!(high.meta.palette, plain.meta.palette);
+    let cells = &high.rows[1].cells;
+    assert_eq!(cells[0].colors[0], 0xffeeeeee);
+    assert_eq!(cells[1].colors[0], 0xff959595);
+    assert_eq!(cells[2].colors[0], 0xff959595);
+    assert_eq!(cells[3].colors[0], 0xff757575);
+    assert_eq!(&cells[4..9], &plain.rows[1].cells[4..9]);
+    assert_eq!(cells[9].colors[..2], [0xffffffff, 0xff707070]);
+    q.base_id = high.stamp.frame_id;
+    let repeat = receive(&mut t, q, Some(&high), |_| {}).unwrap();
+    assert_eq!(repeat.reused, 3);
+    let normal = draw(&mut t, Some(&repeat));
+    assert_eq!(normal.reused, 0);
+    assert_eq!(normal.rows, plain.rows);
+}

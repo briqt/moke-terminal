@@ -1000,6 +1000,7 @@ mod tests {
                 base_id: 0,
                 pending_id: 0,
                 part: 0,
+                high_contrast: false,
             })?;
             let bytes = frame.retained_bytes();
             d.confirm(frame.stamp().clone()).map(|()| bytes)
@@ -1052,6 +1053,7 @@ mod tests {
             base_id: 0,
             pending_id: 0,
             part: 0,
+            high_contrast: false,
         };
         let free = |d: &Display| d.port.frame_budget.available_permits();
         // The view left before the request it had sent was served.
@@ -1104,6 +1106,7 @@ mod tests {
             base_id: 0,
             pending_id: 0,
             part: 0,
+            high_contrast: false,
         };
         let frame = d.frame(request).unwrap();
         assert!(!d.terminal.shadowed() && d.predictor.is_none());

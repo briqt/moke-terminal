@@ -1227,6 +1227,7 @@ fn final_screen_precedes_eof_under_backpressure() {
                             base_id: 0,
                             pending_id: 0,
                             part: 0,
+                            high_contrast: false,
                         })
                         .unwrap();
                     let stamp = frame.stamp().clone();

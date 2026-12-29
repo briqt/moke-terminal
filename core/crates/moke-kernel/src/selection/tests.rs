@@ -48,6 +48,7 @@ impl Local {
             base_id: 0,
             pending_id: 0,
             part: 0,
+            high_contrast: false,
         };
         let frame = t.freeze_frame(q, 64 << 20).unwrap();
         t.confirm_frame(frame.stamp()).unwrap();

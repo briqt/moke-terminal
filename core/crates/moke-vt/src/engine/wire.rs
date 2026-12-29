@@ -163,7 +163,7 @@ type Visit<'a> = dyn FnMut(u16, Width, Style, Option<usize>, &[u32]) -> Result<(
 impl Writer {
     /// Only drawing sees the shadow. The digest, the edges of the marks and
     /// the text are those of the terminal's own row.
-    pub(super) fn row(
+    pub(super) fn row<const HIGH: bool>(
         &mut self,
         native: &Native,
         y: u32,
@@ -176,7 +176,7 @@ impl Writer {
         self.digest.reset();
         let mut links = Links::default();
         if shadow.is_empty() {
-            let (bytes, digest) = self.encode(cols, brush, overlays, true, |visit| {
+            let (bytes, digest) = self.encode::<HIGH>(cols, brush, overlays, true, |visit| {
                 let wrap = native.visit_row(y, cols, &mut { MAX_PART }, Some(&mut links), visit)?;
                 Ok((wrap, links.finish()))
             })?;
@@ -201,7 +201,7 @@ impl Writer {
             return Err(Error::Native);
         }
         let mut chars = Vec::new();
-        let (mut bytes, digest) = self.encode(cols, brush, &marks, false, |visit| {
+        let (mut bytes, digest) = self.encode::<HIGH>(cols, brush, &marks, false, |visit| {
             for cell in &row.cells {
                 chars.clear();
                 chars.extend(cell.text.chars().map(u32::from));
@@ -229,7 +229,7 @@ impl Writer {
         }
     }
 
-    fn encode(
+    fn encode<const HIGH: bool>(
         &mut self,
         cols: u16,
         brush: &Brush<'_>,
@@ -302,13 +302,17 @@ impl Writer {
             let cursor = brush
                 .cursor
                 .filter(|c| (i32::from(x)..i32::from(x + w)).contains(&c.col));
-            let p = brush.resolve(
+            let block = cursor.is_some_and(|c| c.shape == 0);
+            let mut p = brush.resolve(
                 style,
                 mark & 9 != 0,
                 mark & 4 != 0,
-                cursor.is_some_and(|c| c.shape == 0),
+                block,
                 link.map_or(-1, |n| n as i32),
             );
+            if HIGH && contrast::eligible(style, chars.iter().copied()) {
+                p.enhance(style, mark, block.then_some(brush.palette[258]));
+            }
             if p.underline > 5 {
                 return Err(Error::Native);
             }
