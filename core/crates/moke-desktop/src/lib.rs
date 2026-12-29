@@ -8,6 +8,7 @@ pub mod control;
 pub mod find;
 pub mod message;
 pub mod network;
+pub mod notice;
 pub mod paste;
 pub mod protocol;
 pub mod remote;
