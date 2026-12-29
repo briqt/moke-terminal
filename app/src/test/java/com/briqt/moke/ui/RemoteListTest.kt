@@ -90,6 +90,8 @@ internal class ServerWithSessions {
         @Volatile var names = listOf<String>()
         /** By connection. One that is not here is in a plain shell. */
         val inside = ConcurrentHashMap<String, String>()
+        /** Connections that are gone. Nothing can be learned over them, not even that the user left the session. */
+        val lost: MutableSet<String> = ConcurrentHashMap.newKeySet()
         val windows = ConcurrentHashMap<String, Int>()
         /** Holds back the answer that a session was opened, which is there by then. */
         @Volatile var gate: CompletableDeferred<Unit>? = null
@@ -132,7 +134,9 @@ internal class ServerWithSessions {
     @Implementation
     fun execute(kernel: Kernel?, task: TmuxTask?, next: Continuation<Unit>): Any? =
         observeSession(real, kernel, task, next, looking) { look ->
-            if (failReads) null else answer(look.plan.requestId, look.step.scope.connectionId)
+            val connection = look.step.scope.connectionId
+            // Asked last: the connection may go while the answer is put together.
+            answer(look.plan.requestId, connection).takeUnless { failReads || connection in lost }
         }
 }
 
@@ -149,6 +153,7 @@ class RemoteListTest {
     @Before fun prepare(): Unit = runBlocking {
         ServerWithSessions.names = listOf("api", "agent", "build")
         ServerWithSessions.inside.clear()
+        ServerWithSessions.lost.clear()
         ServerWithSessions.windows.clear()
         ServerWithSessions.gate = null
         ServerWithSessions.looking = null
@@ -178,7 +183,8 @@ class RemoteListTest {
                 val shell = "shell on ${ts.host.label}"
                 if (ts.undecided) ts.controller.onTitleChanged(shell) else ts.setCustomTitle(shell)
             }
-            until { ts.displayTitle.value.startsWith(name ?: "shell") }
+            // A session may be called like its host, which is the title until more is known.
+            until { ts.displayTitle.value.let { it.startsWith(name ?: "shell") && it != ts.host.label } }
         }
         suspend fun look(ts: TermSession) {
             val asked = vm.refreshTmux(ts)
@@ -188,6 +194,7 @@ class RemoteListTest {
         }
         suspend fun open(host: Host, name: String?) = app.sessions.open(host.summary(), networkEpoch = 0, observeTmux = true).also { connect(it, name) }
         suspend fun lose(ts: TermSession) {
+            ServerWithSessions.lost += ts.connectionId
             ServerWithSessions.inside -= ts.connectionId
             meanwhile { app.sessions.tmux.fact(TmuxInput.Eof(ts.scopeKey.core())) }
             ts.controller.onSessionFinished(255)
@@ -202,6 +209,7 @@ class RemoteListTest {
         suspend fun toSessions() {
             if (TerminalAlerts.visibleSessionId != null) back()
             tap(text(R.string.nav_sessions))
+            settle()
         }
         suspend fun toSession(ts: TermSession) { toSessions(); tap(ts.displayTitle.value); inFront(ts) }
         suspend fun switcher() = tap(text(R.string.session_switch))
@@ -449,6 +457,7 @@ class RemoteListTest {
                 assertTrue(it.transport is RefusedTransport)
                 assertEquals(TmuxIntent.None, it.tmuxIntent)
                 assertEquals(ts.id, it.id)
+                assertTrue(it.destination.value is Destination.Remote)
                 assertEquals(ts.destination.value, it.destination.value)
                 it.controller.onSessionFinished(-1)
                 see(text(R.string.session_connect_failed))

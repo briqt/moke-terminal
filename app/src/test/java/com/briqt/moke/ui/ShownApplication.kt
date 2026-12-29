@@ -76,6 +76,11 @@ internal open class ShownApplication(private val activity: ComponentActivity, va
         until("an answer") { job.isCompleted }
         job.await()
     }
+    /** Lets a change of pages come to its end. What is on its way out can be found and tapped until then. */
+    fun settle() {
+        Snapshot.sendApplyNotifications()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(320))
+    }
     fun back() = activity.onBackPressedDispatcher.onBackPressed()
     suspend fun tap(text: String) {
         until("$text to tap") { open(text) }
