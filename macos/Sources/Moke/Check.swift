@@ -36,6 +36,7 @@ import Network
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: false,
                                                  attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: home) }
+        try Host.checkOwnership(home: home.path)
         guard let host = Host(isolatedHome: home.path), GridPainter.shared != nil else { throw Failure.failed("startup") }
         var stopped = false
         let workspace = Workspace(host: host) { stopped = true }
@@ -121,6 +122,7 @@ import Network
         workspace.terminal.updateSize()
         try wait("wide") { !workspace.side.isCollapsed && (workspace.terminal.image?.frame.cols ?? 0) >= 80 }
         log("Switch, late commit and return passed")
+        try checkPasswordDismissal(workspace, original)
         command("sh -c 'printf \"foreground %s\\n\" running; exec cat'")
         try wait("foreground") { text.contains("foreground running") }
         workspace.closeCurrent()
@@ -131,16 +133,75 @@ import Network
         command("printf 'interrupt %s\\n' ok")
         try wait("interrupt") { text.contains("interrupt ok") }
         log("Running asks, cancellation and Control-C passed")
+        try checkExitDuringClose(workspace) { text.contains("closing running") }
+        workspace.select(original)
         workspace.closeCurrent()
         try wait("idle closes") { workspace.rows.count == 1 }
-        workspace.requestClose()
         if args.count == 6 {
+            workspace.requestClose()
             try wait("unknown asks") { workspace.awaitingConfirmation }
             workspace.respond(true)
+        } else {
+            let (field, editor) = try editPassword(workspace)
+            workspace.requestClose()
+            host.event?(["event":"exit", "view":workspace.current?.id ?? 0])
+            try require(workspace.rows.isEmpty && field.stringValue.isEmpty && editor.string.isEmpty,
+                        "last exit clears login")
         }
         try wait("stopped") { stopped }
         try require(!workspace.window.isVisible && !NSApp.isActive && errors.isEmpty, "invisible drain")
         log("Idle close, drain and destroy passed")
+    }
+
+    private static func editPassword(_ workspace: Workspace) throws -> (NSSecureTextField, NSText) {
+        guard let row = workspace.current else { throw Failure.failed("login session") }
+        let question: Payload = ["attempt":row.id, "ask":1, "kind":"password"]
+        workspace.host.event?(["event":"ask", "view":row.id, "value":question])
+        guard let editor = workspace.window.firstResponder as? NSText,
+              let field = editor.delegate as? NSSecureTextField else { throw Failure.failed("password editor") }
+        field.stringValue = "saved"
+        editor.string = "editing"
+        return (field, editor)
+    }
+
+    private static func checkPasswordDismissal(_ workspace: Workspace, _ row: SessionRow) throws {
+        for switching in [true, false] {
+            let (field, editor) = try editPassword(workspace)
+            if switching { workspace.nextSession() }
+            else { workspace.host.event?(["event":"dismiss", "view":row.id, "value":["attempt":row.id,"ask":1]]) }
+            try require(field.stringValue.isEmpty && editor.string.isEmpty, "discard password")
+            if switching { workspace.select(row) }
+        }
+        try require(workspace.terminal.acceptsInput, "return from login")
+    }
+
+    private static func checkExitDuringClose(_ workspace: Workspace, running: () -> Bool) throws {
+        let host = workspace.host
+        guard let previous = workspace.rows.last else { throw Failure.failed("remaining session") }
+        defer { workspace.cancelledQuit = nil }
+        for confirming in [true, false] {
+            workspace.newShell()
+            try wait("extra shell") { workspace.current?.stage == "ready" && workspace.terminal.image != nil }
+            guard let row = workspace.current, row !== previous else { throw Failure.failed("close target") }
+            var cancelled = false
+            workspace.cancelledQuit = { cancelled = true }
+            if confirming {
+                workspace.terminal.sendText?("sh -c 'printf \"closing %s\\n\" running; exec cat'", false)
+                workspace.terminal.sendKey?(36, 13, 0)
+                try wait("busy shell", until: running)
+                workspace.requestClose()
+                try wait("confirm window close") { workspace.awaitingConfirmation }
+            } else {
+                // Deliver the exit on this UI turn, before the queued inspection result.
+                workspace.requestClose()
+                host.event?(["event":"exit","view":row.id])
+            }
+            var closed = false
+            host.send(["op":"close","view":row.id]) { closed = $0.ok }
+            try wait("exit during close") { closed }
+            try require(cancelled && workspace.current === previous && workspace.terminal.acceptsInput &&
+                        !workspace.awaitingConfirmation, "exit releases confirmation")
+        }
     }
 
     private static func capture(_ workspace: Workspace, _ url: URL) throws {
