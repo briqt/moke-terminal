@@ -9,6 +9,7 @@ trap 'rm -rf -- "$FIXTURE"' EXIT
 mkdir -p "$FIXTURE"/{scripts,netbridge,app/libs,tools,ndk}
 cp "$BUILDER" "$FIXTURE/scripts/build-netbridge.sh"
 cp "$SOURCE_ROOT/scripts/verify-netbridge.sh" "$FIXTURE/scripts/verify-netbridge.sh"
+cp "$SOURCE_ROOT/scripts/netbridge-licenses.py" "$FIXTURE/scripts/netbridge-licenses.py"
 cp "$SOURCE_ROOT/scripts/notices.py" "$FIXTURE/scripts/notices.py"
 printf 'Copyright 2009 The Go Authors.\n' > "$FIXTURE/tools/LICENSE"
 printf 'module fixture\n\ngo 1.27.0\ntoolchain go1.27.2\n' > "$FIXTURE/netbridge/go.mod"
@@ -130,7 +131,7 @@ cp "$FIXTURE/previous.aar" "$AAR"
 current
 
 # Fingerprints follow contents, not timestamps, for every non-Go build input too.
-for path in netbridge/go.mod netbridge/go.sum scripts/build-netbridge.sh scripts/notices.py scripts/verify-netbridge.sh; do
+for path in netbridge/go.mod netbridge/go.sum scripts/build-netbridge.sh scripts/netbridge-licenses.py scripts/notices.py scripts/verify-netbridge.sh; do
   cp -p "$FIXTURE/$path" "$FIXTURE/input.saved"
   printf '\n# changed\n' >> "$FIXTURE/$path"
   touch -r "$FIXTURE/input.saved" "$FIXTURE/$path"
