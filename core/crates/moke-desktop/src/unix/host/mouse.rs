@@ -85,6 +85,9 @@ pub(super) struct Mouse {
 }
 
 impl Mouse {
+    pub(super) fn has_base(&self) -> bool {
+        self.shown.is_some()
+    }
     pub fn reset(&mut self) {
         *self = Self {
             gesture: self.gesture,
@@ -164,6 +167,7 @@ impl Mouse {
                 crop,
                 selection,
                 highlights,
+                find_query: None,
             },
             drawn,
         )
@@ -243,6 +247,7 @@ impl Pane {
             self.dirty = true;
             return;
         }
+        self.dirty |= self.find.publish(events, self.view);
         let mouse = &mut self.mouse;
         if mouse.shown.as_ref().is_some_and(|s| {
             s.generation != screen.generation
@@ -350,17 +355,25 @@ impl Pane {
 
 impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
     pub(super) async fn next_work(&self, rx: &mut mpsc::Receiver<Work>) -> Option<Work> {
-        let edge = self.panes.get(&self.active.view).and_then(|p| p.mouse.edge);
-        if let Some(edge) = edge
-            && self.pending.is_none()
-        {
-            tokio::select! {
-                biased;
-                work=rx.recv()=>work,
-                _=tokio::time::sleep_until(edge.due)=>Some(Work::DragTick),
-            }
-        } else {
-            rx.recv().await
+        let Some(p) = self
+            .panes
+            .get(&self.active.view)
+            .filter(|_| self.pending.is_none())
+        else {
+            return rx.recv().await;
+        };
+        let edge = p.mouse.edge;
+        let retry = p.find_retry;
+        let wait = async |at: Option<Instant>| match at {
+            Some(due) => tokio::time::sleep_until(due).await,
+            None => std::future::pending().await,
+        };
+        tokio::select! {
+            biased;
+            work=rx.recv()=>work,
+            _=wait(edge.map(|edge|edge.due))=>Some(Work::DragTick),
+            _=wait(retry)=>Some(Work::FindPage),
+            _=tokio::task::yield_now(), if p.find.paging=>Some(Work::FindPage),
         }
     }
 

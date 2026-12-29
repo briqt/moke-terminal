@@ -444,7 +444,7 @@ impl Hub {
                     }
                     v.finish_transfer(Err("cancelled")).await;
                     v.hover = Default::default();
-                    v.motion = Motion::default();
+                    v.motion.cancel_buttons();
                 }
                 self.active = if window == 0 { 0 } else { view };
                 if window != 0 && view != PREVIEW {

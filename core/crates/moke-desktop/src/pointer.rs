@@ -210,7 +210,6 @@ pub struct Motion {
     click: mouse::PendingClick,
     button: u8,
     wheel: i32,
-    route: Option<Wheel>,
 }
 
 impl Motion {
@@ -219,6 +218,13 @@ impl Motion {
     }
     pub fn cancel_drag(&mut self) {
         self.drag = false;
+    }
+    /// Detaching a surface ends button gestures, but a partial wheel
+    /// step belongs to the terminal that received it.
+    pub fn cancel_buttons(&mut self) {
+        self.cancel_drag();
+        self.cancel_click();
+        self.button = 0;
     }
     pub fn dragging(&self) -> bool {
         self.drag
@@ -265,10 +271,8 @@ impl Motion {
                 .lines
                 .saturating_mul(if p.action == Smooth { 1 } else { 120 })
                 .saturating_mul(factor);
-            if self.route.replace(route) != Some(route) {
-                self.wheel = 0;
-            }
             if route == Wheel::History {
+                self.wheel = 0;
                 return Dispatch::History(units);
             }
             self.wheel = self.wheel.saturating_add(units);

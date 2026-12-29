@@ -31,6 +31,10 @@ pub(super) struct Pane {
     pub question: u64,
     pub dirty: bool,
     pub mouse: mouse::Mouse,
+    pub find: crate::find::Finder,
+    pub find_retry: Option<tokio::time::Instant>,
+    pub find_covered: i32,
+    pub find_epoch: u64,
     size: Size,
     last: Value,
     pub list: Value,
@@ -188,6 +192,10 @@ impl Pane {
             size: w.size,
             dirty: false,
             mouse: Default::default(),
+            find: Default::default(),
+            find_retry: None,
+            find_covered: 0,
+            find_epoch: 0,
             question: 0,
             last: Value::Null,
             list: Value::Null,
@@ -298,49 +306,51 @@ impl Pane {
     pub async fn capture(&mut self, binding: u64, serial: u64) -> Result<(Image, Drawn)> {
         let id = self.id.clone();
         let size = self.size;
-        let cropped = self.mouse.cropped;
-        let (frame, frozen, crop) = self
+        let mut crop = crate::pointer::crop_pixels(self.mouse.cropped, size.cell_height);
+        let query = self.find.request(self.find_covered);
+        let has_base = self.mouse.has_base();
+        self.find_retry = None;
+        let result = self
             .session
             .turn(move |d| {
-                let t = d.terminal();
-                let first = t.reading().map_or(0, |r| r.row.min(0));
-                let mut crop = crate::pointer::crop_pixels(cropped, size.cell_height);
-                // The extra row must fit in the same capture budget.
-                if first == 0 || (usize::from(size.rows) + 1) * usize::from(size.cols) > 1_048_576 {
-                    crop = 0;
-                }
-                let rows = usize::from(size.rows) + usize::from(crop > 0);
-                let batch = 256.min(65536 / usize::from(size.cols));
-                let mut frame = t.read_rows(t.version(), first, rows.min(batch))?;
-                while frame.rows.len() < rows {
-                    let n = frame.rows.len();
-                    let mut more =
-                        t.read_rows(frame.version, first + n as i32, batch.min(rows - n))?;
-                    for row in &mut more.rows {
-                        for cell in &mut row.cells {
-                            if let Some(index) = &mut cell.link_index {
-                                *index += frame.links.len();
-                            }
-                        }
-                    }
-                    frame.rows.extend(more.rows);
-                    frame.links.extend(more.links);
-                }
-                let frozen = d.frame(crate::pointer::request(id, binding as i64, &frame))?;
-                Ok::<_, moke_vt::Error>((frame, frozen, crop))
+                crate::find::read_frame(d, id, binding as i64, size, has_base, query, crop > 0)
             })
             .await
-            .map_err(|_| "closed")?
-            .map_err(|_| "frame")?;
+            .map_err(|_| "closed")?;
+        let crate::find::Candidate {
+            frame,
+            frozen,
+            update,
+        } = result.map_err(|_| "frame")?;
+        self.find_epoch = frame.epoch;
+        let query_id = update.as_ref().map(|u| u.query.id as u64);
+        if let Some(update) = update {
+            if update.align_top {
+                self.mouse.cropped = 0;
+                crop = 0;
+            }
+            self.find.stage(update);
+        }
+        let frozen = frozen.map_err(|e| {
+            self.find.unconfirmed(e);
+            "frame"
+        })?;
+        if frame.rows.len() <= usize::from(frame.size.rows) {
+            crop = 0;
+        }
         let focus = Focus {
             view: self.view,
             binding,
             attempt: self.attempt,
             question: self.question,
         };
-        Ok(self
-            .mouse
-            .image(focus, self.context.sample, serial, frame, frozen, crop))
+        let (mut image, drawn) =
+            self.mouse
+                .image(focus, self.context.sample, serial, frame, frozen, crop);
+        if let Some(query) = query_id {
+            image.add_matches(query, &self.find.marks);
+        }
+        Ok((image, drawn))
     }
 
     pub async fn write(

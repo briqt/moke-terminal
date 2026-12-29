@@ -90,4 +90,15 @@ fn a_wheel_fraction_and_a_deferred_click_stay_on_their_original_route() {
             1
         ))
     ));
+    assert!(matches!(step(p), Dispatch::Begin(_)));
+    motion.cancel_buttons();
+    assert!(matches!(
+        motion.route(grid, Pointer { action: Up, ..p }, pane, None, || 3),
+        Dispatch::Ignore
+    ));
+    // Forty units left on the same terminal complete its next wheel step.
+    assert!(matches!(
+        motion.route(grid, fine, pane, None, || 3),
+        Dispatch::Report(Input::Encode(VtInput::Mouse { button: 64, .. }, 1))
+    ));
 }

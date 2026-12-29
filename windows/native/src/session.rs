@@ -387,67 +387,37 @@ impl Shell {
     ) -> Result<(Frame, Option<find::Update>)> {
         let has_base = self.published != 0;
         let session_id = self.id.clone();
-        let count = self.size.rows as usize;
-        let batch = (65536 / self.size.cols as usize).min(256);
+        let size = self.size;
         let (frame, published, found) = self
             .session
             .turn(move |d| {
-                let t = d.terminal();
-                let mut found = query.map(|(q, covered)| {
-                    find::capture(
-                        t,
-                        q,
-                        crate::selection::BINDING,
-                        has_base,
-                        count as i32,
-                        covered,
-                    )
-                });
-                let first = t.reading().map_or(0, |r| r.row.min(0));
-                // Keep the lower edge available for a partially visible row.
-                let count = count + usize::from(first < 0);
-                let mut f = t.read_rows(t.version(), first, count.min(batch))?;
-                while f.rows.len() < count {
-                    let offset = f.rows.len();
-                    let mut part = t.read_rows(
-                        f.version,
-                        first + offset as i32,
-                        (count - offset).min(batch),
-                    )?;
-                    for row in &mut part.rows {
-                        for c in &mut row.cells {
-                            if let Some(index) = &mut c.link_index {
-                                *index += f.links.len()
-                            }
-                        }
-                    }
-                    f.rows.extend(part.rows);
-                    f.links.extend(part.links);
-                }
-                // Register the exact rows read above before any other turn
-                // can change the screen. Never suppress display on a budget
-                // miss: disable gestures until the next successful frame.
-                let request = crate::selection::request(session_id, &f);
-                let published = d
-                    .frame(request)
+                let find::Candidate {
+                    frame,
+                    frozen,
+                    mut update,
+                } = find::read_frame(
+                    d,
+                    session_id,
+                    crate::selection::BINDING,
+                    size,
+                    has_base,
+                    query,
+                    true,
+                )?;
+                let published = frozen
                     .and_then(|snapshot| {
                         let stamp = snapshot.stamp().clone();
                         let id = stamp.frame_id;
                         d.confirm(stamp)?;
-                        if let Some(update) = &mut found
-                            && matches!(update.report.status, find::Status::Found(..))
-                        {
-                            update.marks = snapshot.find_highlights().into();
-                        }
                         Ok(id)
                     })
                     .unwrap_or_else(|error| {
-                        if let Some(update) = &mut found {
-                            update.unconfirmed(error);
+                        if let Some(u) = &mut update {
+                            u.unconfirmed(error);
                         }
                         0
                     });
-                Ok::<_, moke_vt::Error>((f, published, found))
+                Ok::<_, moke_vt::Error>((frame, published, update))
             })
             .await
             .map_err(|_| "closed")?

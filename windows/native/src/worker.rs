@@ -836,7 +836,11 @@ impl View {
             return Ok(());
         };
         timing::mark("frame.begin");
-        let (frame, update) = shell.frame(self.find.request(self.size)).await?;
+        let covered = self
+            .size
+            .px(44)
+            .div_ceil(self.size.grid().cell_height.into());
+        let (frame, update) = shell.frame(self.find.request(covered as i32)).await?;
         let frame = Arc::new(frame);
         timing::mark("frame.end");
         let changed = self

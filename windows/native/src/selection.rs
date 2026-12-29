@@ -5,13 +5,9 @@
 use crate::session::{Result, Shell};
 use moke_desktop::pointer::{self, Grid, Range};
 use moke_kernel::selection::{Pointer, VtHeld};
-use moke_vt::{Frame, engine::VtFrameRequest};
+use moke_vt::Frame;
 
 pub(crate) const BINDING: i64 = 1;
-
-pub fn request(session_id: String, frame: &Frame) -> VtFrameRequest {
-    pointer::request(session_id, BINDING, frame)
-}
 
 impl Shell {
     pub async fn gesture(

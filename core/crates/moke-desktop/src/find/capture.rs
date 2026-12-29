@@ -35,6 +35,14 @@ pub struct Report {
     pub status: Status,
 }
 
+impl Report {
+    pub(super) fn unconfirmed(&mut self, error: VtError) {
+        if !matches!(self.status, Status::Limit | Status::Failed) {
+            self.status = error.into();
+        }
+    }
+}
+
 pub struct Update {
     pub query: Search,
     pub report: Report,
@@ -47,9 +55,8 @@ impl Update {
     /// The step may already have moved the viewport. Retain that progress
     /// but never announce a count for a frame that could not carry its marks.
     pub fn unconfirmed(&mut self, error: VtError) {
-        if !matches!(self.report.status, Status::Limit | Status::Failed) {
-            self.report.status = error.into();
-        }
+        self.marks = Default::default();
+        self.report.unconfirmed(error);
     }
 
     fn scan(

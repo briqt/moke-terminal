@@ -286,3 +286,150 @@ fn only_a_copy_receipt_for_the_drawn_revision_releases_a_selection() {
     receive("stopped", 0, |_| false);
     assert!(host.drained());
 }
+
+#[test]
+fn a_queued_find_step_uses_the_confirmed_page_and_preserves_the_grid() {
+    let home = std::env::temp_dir().join(crate::new_id().unwrap());
+    std::fs::create_dir(&home).unwrap();
+    struct Temporary(PathBuf);
+    impl Drop for Temporary {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let _temporary = Temporary(home.clone());
+    let (tx, rx) = channel::sync_channel(1);
+    let host = Host::new(Bell(tx), String::new(), Some(home)).unwrap();
+    let f = Focus {
+        view: 1,
+        binding: 1,
+        attempt: 1,
+        question: 0,
+    };
+    let size = Size {
+        cols: 80,
+        rows: 24,
+        cell_width: 8,
+        cell_height: 18,
+    };
+    let send = |id, body| assert_eq!(host.command(id, &serde_json::to_vec(&body).unwrap()), OK);
+    assert_eq!(host.surface(f, size), OK);
+    send(1, json!({"op":"open","view":1}));
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let mut ready = false;
+    let mut entered = false;
+    let mut query = false;
+    let mut held = None;
+    let mut stepped = false;
+    let mut old = false;
+    let mut closing = false;
+    let mut closed = false;
+    let mut dismissed = false;
+    let mut shutdown = false;
+    while !host.drained() {
+        rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .unwrap();
+        loop {
+            let mut buf = [0u8; 4096];
+            let mut n = 0;
+            match host.poll(&mut buf, &mut n) {
+                EMPTY => break,
+                OK => (),
+                _ => panic!("unexpected message size {n}"),
+            }
+            let value: Value = serde_json::from_slice(&buf[..n]).unwrap();
+            assert_ne!(value["event"], "error", "{value}");
+            if let Some(id) = value["id"].as_u64() {
+                assert_eq!(value["status"], "ok", "{value}");
+                if id == 1 {
+                    ready = true;
+                }
+                if id == 4 || id == 5 {
+                    // A command issued after capturing the image is a fence.
+                    // Neither the pending page nor the final hit can publish
+                    // a count until after the corresponding acknowledgement.
+                    let serial = held.take().unwrap();
+                    host.presented(1, serial);
+                    if id == 4 {
+                        stepped = true;
+                    } else {
+                        old = true;
+                    }
+                }
+            }
+            if value["event"] == "find" {
+                let report = &value["value"];
+                assert_eq!(report["query"], 2);
+                if report["closed"] == true {
+                    closed = true;
+                } else if report["pending"] != true {
+                    assert!(stepped && old, "a count preceded the actual frame");
+                    assert_eq!(report["current"], 1);
+                    assert_eq!(report["total"], 2);
+                    assert_eq!(report["screenOnly"], false);
+                    if !closing {
+                        send(6, json!({"op":"findClose","view":1,"query":2}));
+                        closing = true;
+                    }
+                }
+            }
+        }
+        if let Some(image) = host.take_frame() {
+            assert_eq!(image.frame.size, size);
+            let text = image
+                .frame
+                .rows
+                .iter()
+                .flat_map(|r| &r.cells)
+                .map(|c| c.text.as_str())
+                .collect::<String>();
+            if image.find_query == Some(2) && !stepped {
+                assert!(held.replace(image.serial).is_none());
+                send(3, json!({"op":"findStep","view":1,"query":2,"newer":false}));
+                send(4, json!({"op":"foreground","view":1}));
+            } else if !old
+                && image.find_query == Some(2)
+                && image.frame.first < 0
+                && image.crop == 0
+                && image
+                    .highlights
+                    .iter()
+                    .any(|h| h.kind == 3 && h.end - h.start == 4)
+            {
+                assert!(held.replace(image.serial).is_none());
+                send(5, json!({"op":"foreground","view":1}));
+            } else {
+                dismissed |= closing && image.find_query.is_none() && image.highlights.is_empty();
+                host.presented(image.binding, image.serial);
+            }
+            if ready && !entered && !text.trim().is_empty() {
+                let line = "printf '中%s\\n' 文; for i in {1..150}; do echo row; done; printf '中%s finished\\n' 文; exec cat";
+                assert_eq!(host.text(f, line, false), OK);
+                assert_eq!(
+                    host.key(
+                        f,
+                        VtInput::Physical {
+                            key: "ENTER".into(),
+                            modifiers: 0
+                        }
+                    ),
+                    OK
+                );
+                entered = true;
+            }
+            if !query && text.contains("中文 finished") && image.frame.history > 100 {
+                send(
+                    2,
+                    json!({"op":"find","view":1,"binding":1,"attempt":1,"paneSample":0,"coveredRows":3,"text":"中文"}),
+                );
+                query = true;
+            }
+        }
+        if closed && dismissed && !shutdown {
+            host.shutdown();
+            shutdown = true;
+        }
+        assert!(Instant::now() < deadline);
+    }
+    assert!(shutdown);
+}

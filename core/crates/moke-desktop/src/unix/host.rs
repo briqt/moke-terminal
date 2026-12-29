@@ -4,6 +4,7 @@
 //! Single-window host. Kernel turns and process inspection run off the UI thread.
 //! A binding is fresh even when switching back to the same connection.
 mod choices;
+mod find;
 mod mouse;
 mod pane;
 use super::{Foreground, Launch};
@@ -60,6 +61,8 @@ pub struct Image {
     pub crop: u16,
     pub selection: Option<(u64, u64)>,
     pub highlights: Vec<Highlight>,
+    /// Match highlights must be ignored after an edit or close.
+    pub find_query: Option<u64>,
 }
 
 struct Shared<W> {
@@ -82,6 +85,7 @@ enum Work {
     Surface(Focus, Size),
     Pointer(Focus, u64, Pointer),
     DragTick,
+    FindPage,
     Presented(u64, u64),
     Key(Focus, VtInput),
     Text(Focus, InputText, bool),
@@ -390,6 +394,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                         return;
                     }
                     if let Some(p) = self.panes.get_mut(&self.active.view) {
+                        p.close_find(self.active.binding, events).await;
                         p.show(false, self.active.binding, self.size).await;
                     }
                     self.paste = None;
@@ -420,6 +425,11 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                 }
             }
             Work::DragTick => self.drag_tick().await,
+            Work::FindPage => {
+                if let Some(p) = self.panes.get_mut(&self.active.view) {
+                    p.find_page(self.active.binding, events).await;
+                }
+            }
             Work::Command(c) => {
                 let (id, op, view) = (c.id, c.op, c.view);
                 let reference = c.args.get("host").cloned().unwrap_or_default();
@@ -476,6 +486,11 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         let view = pane.view;
         self.failed.remove(&view);
         if self.active.view == view {
+            if let Some(previous) = self.panes.get_mut(&view) {
+                previous
+                    .close_find(self.active.binding, &self.shared.events)
+                    .await;
+            }
             self.pending = None;
             self.paste = None;
             self.shared.image.lock().unwrap().take();
@@ -599,6 +614,23 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                     c.args["ask"].as_u64().ok_or("invalid")?,
                     c.prompt.ok_or("invalid")?,
                 )?;
+                Ok(None)
+            }
+            Op::Find | Op::FindStep | Op::FindClose => {
+                if view != self.active.view {
+                    return Err("stale");
+                }
+                if c.op == Op::Find {
+                    self.target(Focus {
+                        view,
+                        binding: self.active.binding,
+                        attempt: c.args["attempt"].as_u64().ok_or("invalid")?,
+                        question: 0,
+                    })?;
+                }
+                let p = self.panes.get_mut(&view).ok_or("stale")?;
+                p.find_command(self.active.binding, &self.shared.events, &c)
+                    .await?;
                 Ok(None)
             }
             Op::SelectAll | Op::Copy | Op::CopyDone => self.copy_command(&c).await,
@@ -759,6 +791,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             self.pending = None;
             self.shared.image.lock().unwrap().take();
         }
+        p.sync_find(active.binding, &self.shared.events).await;
         let ack = self.shared.presented.lock().unwrap().take();
         if let Some(screen) = self.pending.as_ref()
             && ack == Some((active.binding, screen.serial))
@@ -768,6 +801,8 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             if matches!(p.session.turn(move |d| d.confirm(stamp)).await, Ok(Ok(()))) {
                 p.present(screen, &self.shared.events).await;
             } else {
+                p.find.unconfirmed(moke_vt::Error::Stale);
+                p.find.publish(&self.shared.events, p.view);
                 p.mouse.reset();
                 p.dirty = true;
             }
@@ -792,7 +827,13 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                 *self.shared.image.lock().unwrap() = Some(image);
                 self.shared.events.wake.signal();
             }
-            Err(code) => self.shared.events.notify(p.view, "error", json!(code)),
+            Err(code) => {
+                if p.find.publish(&self.shared.events, p.view) {
+                    p.find_retry = Some(tokio::time::Instant::now() + Duration::from_millis(16));
+                } else {
+                    self.shared.events.notify(p.view, "error", json!(code));
+                }
+            }
         }
     }
     async fn remove(&mut self, view: u64, why: &str) -> Result<()> {
@@ -801,9 +842,10 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             self.shared.events.notify(view, "exit", Value::Null);
             return Ok(());
         }
-        let pane = self.panes.remove(&view).ok_or("missing")?;
+        let mut pane = self.panes.remove(&view).ok_or("missing")?;
         let events = &self.shared.events;
         if self.active.view == view {
+            pane.close_find(self.active.binding, events).await;
             self.paste = None;
             self.pending = None;
             self.shared.image.lock().unwrap().take();
