@@ -501,31 +501,25 @@ impl Display {
     pub(super) fn hand_over(&mut self, bytes: &[u8], source: Source) {
         self.handed += bytes.len() as u64;
         self.follow_pane();
-        match source {
-            Source::Key => {
-                let end = self.handed;
-                self.predict(self.size.rows, |p, now, screen| {
-                    p.typed(bytes, end, now, screen);
-                });
+        let end = self.handed;
+        let rows = match source {
+            Source::Key | Source::User | Source::PasteEnd { .. } => self.size.rows,
+            _ => 0,
+        };
+        self.predict(rows, |p, now, screen| {
+            match source {
+                Source::Key => p.typed(bytes, end, now, screen),
+                Source::User | Source::PasteEnd { .. } => p.pasted(bytes, end, now, screen),
+                Source::Mouse
+                | Source::Scroll(..)
+                | Source::Focus
+                | Source::Submit
+                | Source::Login
+                | Source::Reply
+                | Source::Attachment(_) => p.opaque(bytes, end, now, screen),
             }
-            Source::Mouse | Source::Scroll(..) => {
-                if let Some(predictor) = &mut self.predictor {
-                    predictor.part();
-                    self.cast(None);
-                }
-            }
-            Source::User => {
-                let end = self.handed;
-                self.predict(self.size.rows, |p, now, screen| {
-                    p.pasted(bytes, end, now, screen);
-                });
-            }
-            Source::Focus | Source::PasteEnd { .. } => {}
-            Source::Submit
-            | Source::Login
-            | Source::Reply
-            | Source::Attachment(_) => self.forget_predictions(),
-        }
+            debug_assert_eq!(p.sent(), end);
+        });
     }
 
     /// The link has taken all input it was handed. Positions mean nothing
@@ -573,10 +567,8 @@ impl Display {
     /// Another pane may hold another program.
     fn follow_pane(&mut self) {
         let pane = *self.pane.lock().unwrap();
-        if std::mem::replace(&mut self.followed, pane) != pane
-            && let Some(predictor) = &mut self.predictor
-        {
-            predictor.part();
+        if std::mem::replace(&mut self.followed, pane) != pane {
+            self.forget_predictions();
         }
     }
 
@@ -942,6 +934,110 @@ pub enum Input {
 mod tests {
     use super::*;
     use moke_vt::engine::ShadowCell;
+    fn prompt() -> Display {
+        let mut d = Display::new(
+            &super::fake::seed(),
+            super::fake::port(),
+            watch::channel(0).0,
+        )
+        .unwrap();
+        d.predictor = Some(Predictor::default());
+        echo(&mut d, b"\x1b[H\x1b[2J$ ");
+        d.hand_over(b"a", Source::Key);
+        echo(&mut d, b"a");
+        d.hand_over(b"b", Source::Key);
+        assert!(d.terminal.shadowed());
+        d
+    }
+
+    fn echo(d: &mut Display, bytes: &[u8]) {
+        d.render(bytes.to_vec(), None).unwrap();
+        let through = d.handed;
+        d.predict(d.size.rows, |p, now, screen| {
+            p.shown(through, 90, now, screen)
+        });
+    }
+
+    #[tokio::test]
+    async fn every_write_advances_the_same_echo_stream() {
+        let mut d = prompt();
+        for source in [
+            Source::Key,
+            Source::User,
+            Source::Mouse,
+            Source::Scroll(1, 2),
+            Source::Focus,
+            Source::Reply,
+            Source::Login,
+            Source::Submit,
+            Source::Attachment(Context::default()),
+            Source::PasteEnd {
+                sample: 1,
+                request: 2,
+            },
+        ] {
+            for bytes in [b"z".as_slice(), b"\x1b[6;2R", "界".as_bytes()] {
+                let before = d.handed;
+                d.hand_over(bytes, source);
+                assert_eq!(d.handed, before + bytes.len() as u64);
+                assert_eq!(d.predictor.as_ref().unwrap().sent(), d.handed, "{source:?}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_pane_change_with_no_new_frame_removes_the_old_shadow() {
+        let mut d = prompt();
+        *d.pane.lock().unwrap() = 9;
+        d.follow_pane();
+        assert!(!d.terminal.shadowed());
+        assert!(d.prediction_due().is_none());
+    }
+
+    #[tokio::test]
+    async fn first_echo_after_an_interruption_proves_the_new_edit() {
+        for source in [Source::Mouse, Source::Reply, Source::Focus] {
+            let mut d = prompt();
+            d.hand_over(b"\x1b[I", source);
+            assert!(!d.terminal.shadowed(), "{source:?}");
+            echo(&mut d, b"b");
+            d.hand_over(b"c", Source::Key);
+            assert!(d.predictor.as_ref().unwrap().waits(), "{source:?}");
+            echo(&mut d, b"c");
+            d.hand_over(b"d", Source::Key);
+            assert!(d.terminal.shadowed(), "{source:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_reply_without_new_output_keeps_the_link_active() {
+        let mut d = prompt();
+        d.hand_over(b"\x1b[1;3R", Source::Reply);
+        d.hand_over(b"c", Source::Key);
+        assert!(d.predictor.as_ref().unwrap().waits());
+        assert!(!d.terminal.shadowed());
+    }
+
+    #[tokio::test]
+    async fn a_resize_or_reset_discards_cells_but_keeps_the_byte_offset() {
+        for resize in [true, false] {
+            let mut d = prompt();
+            let size = moke_vt::Size { cols: 72, ..d.size };
+            let change = if resize {
+                Mutation::Resize { size, anchor: None }
+            } else {
+                Mutation::Reset
+            };
+            d.control(change).unwrap();
+            assert!(!d.terminal.shadowed());
+            echo(&mut d, b"\x1b[H\x1b[2J$ ab");
+            d.hand_over(b"c", Source::Key);
+            echo(&mut d, b"c");
+            d.hand_over(b"d", Source::Key);
+            assert!(d.terminal.shadowed(), "resize={resize}");
+        }
+    }
+
     #[test]
     fn a_single_key_is_not_copied() {
         let key = b"x".to_vec();

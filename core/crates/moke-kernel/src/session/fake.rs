@@ -2585,6 +2585,25 @@ async fn only_keys_show_early_and_all_input_counts_once_as_it_leaves() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn the_first_focus_report_in_another_pane_clears_pending_text() {
+    bounded(async {
+        let port = port();
+        let (fake, session, _) = proven(&port, 1, 90).await;
+        assert!(shows(&session, "ab").await);
+        session.publish_pane(9);
+        session
+            .turn(|d| d.hand_over(b"\x1b[I", Source::Focus))
+            .await
+            .unwrap();
+        assert!(shows(&session, "a").await);
+        fake.end(None);
+        until(&port, op(1), terminal(op(1))).await;
+        finish(&port, op(1), &session).await;
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn only_a_presented_screen_settles_guesses_and_another_pane_has_to_prove_itself() {
     bounded(async {
         let port = port();
@@ -2898,7 +2917,7 @@ async fn only_a_program_that_asked_hears_that_the_user_left_and_came_back() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_focus_report_waits_for_all_else_and_does_not_predict_across_a_byte_gap() {
+async fn a_focus_report_waits_for_all_else_and_keeps_the_byte_offset() {
     let focus = || Write::Data(b"\x1b[O".to_vec(), Source::Focus);
     bounded(async {
         let port = port();
@@ -2949,14 +2968,15 @@ async fn a_focus_report_waits_for_all_else_and_does_not_predict_across_a_byte_ga
         assert!(peer.draw((&fake, &session), asks, Some((Some(2), 90))).await);
         let writes = fake.wait_writes(5).await;
         assert_eq!(writes[4], focus());
-        assert!(shows(&session, "abc").await);
-        // The focus bytes count on the wire. An edit across the gap
-        // needs new evidence and cannot append to a stale prediction.
-        type_key(&fake, &session, 'd').await;
         assert!(shows(&session, "ab").await);
-        assert!(peer.draw((&fake, &session), b"cd", Some((Some(7), 90))).await);
+        // The report covers the three letters and three focus bytes.
+        // One new echo is enough to display the next key immediately.
+        assert!(peer.draw((&fake, &session), b"c", Some((Some(6), 90))).await);
+        type_key(&fake, &session, 'd').await;
+        assert!(shows(&session, "abc").await);
+        assert!(peer.draw((&fake, &session), b"d", Some((Some(7), 90))).await);
         type_key(&fake, &session, 'e').await;
-        assert!(shows(&session, "abcd").await);
+        assert!(shows(&session, "abcde").await);
         fake.end(None);
         until(&port, op(2), terminal(op(2))).await;
         finish(&port, op(2), &session).await;

@@ -8,7 +8,7 @@ fn ms(n: u64) -> T {
     T::from_millis(n)
 }
 
-struct ScreenRow {
+pub(super) struct ScreenRow {
     text: String,
     col: u16,
     row: u16,
@@ -16,7 +16,7 @@ struct ScreenRow {
     pen: u8,
 }
 impl ScreenRow {
-    fn new(s: &str) -> Self {
+    pub(super) fn new(s: &str) -> Self {
         Self {
             text: s.into(),
             col: s.chars().count() as u16,
