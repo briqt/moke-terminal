@@ -3,6 +3,7 @@
 
 //! One worker owns the master and child until reaped. A separate wake socket
 //! keeps cancellation independent of the bounded input and output queues.
+mod descriptors;
 mod launch;
 mod process;
 use super::{Control, Program, Size};

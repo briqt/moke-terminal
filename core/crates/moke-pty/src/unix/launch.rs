@@ -90,38 +90,6 @@ fn lookup() -> io::Result<Account> {
     }
 }
 
-// The current soft limit may have been lowered after a descriptor opened.
-#[cfg(target_os = "macos")]
-fn descriptor_limit() -> io::Result<i32> {
-    let mut mib = [libc::CTL_KERN, libc::KERN_MAXFILESPERPROC];
-    let mut limit = 0i32;
-    let mut len = std::mem::size_of_val(&limit);
-    // SAFETY: read a single integer from the kernel, with no new value.
-    unsafe {
-        check(libc::sysctl(
-            mib.as_mut_ptr(),
-            2,
-            std::ptr::addr_of_mut!(limit).cast(),
-            &mut len,
-            std::ptr::null_mut(),
-            0,
-        ))?;
-    }
-    Ok(limit)
-}
-
-#[cfg(target_os = "linux")]
-fn descriptor_limit() -> io::Result<i32> {
-    // Only used on kernels without close_range(CLOEXEC).
-    let mut limit = std::mem::MaybeUninit::uninit();
-    // SAFETY: a successful getrlimit initializes the supplied structure.
-    let hard = unsafe {
-        check(libc::getrlimit(libc::RLIMIT_NOFILE, limit.as_mut_ptr()))?;
-        limit.assume_init().rlim_max
-    };
-    i32::try_from(hard).map_err(|_| io::ErrorKind::InvalidData.into())
-}
-
 pub(super) fn prepare(program: &Program, size: Size, login: bool) -> io::Result<(File, Command)> {
     let name = program
         .program
@@ -173,12 +141,11 @@ pub(super) fn prepare(program: &Program, size: Size, login: bool) -> io::Result<
     if let Some(path) = &program.directory {
         command.current_dir(path);
     }
-    // Compute limits in the parent. After fork only use signal-safe calls.
+    // Query the signal range in the parent. After fork only use signal-safe calls.
     #[cfg(target_os = "linux")]
     let last_signal = libc::SIGRTMAX();
     #[cfg(target_os = "macos")]
     let last_signal = 31;
-    let limit = descriptor_limit()?;
     // SAFETY: no shared state or allocation between fork and exec. Mark
     // extra descriptors close-on-exec so the exec error pipe still works.
     unsafe {
@@ -197,25 +164,7 @@ pub(super) fn prepare(program: &Program, size: Size, login: bool) -> io::Result<
                 &action.sa_mask,
                 std::ptr::null_mut(),
             ))?;
-            #[cfg(target_os = "linux")]
-            if libc::syscall(
-                libc::SYS_close_range,
-                3u32,
-                u32::MAX,
-                libc::CLOSE_RANGE_CLOEXEC,
-            ) == 0
-            {
-                return Ok(());
-            }
-            for fd in 3..limit {
-                if libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) < 0 {
-                    let error = io::Error::last_os_error();
-                    if error.raw_os_error() != Some(libc::EBADF) {
-                        return Err(error);
-                    }
-                }
-            }
-            Ok(())
+            super::descriptors::protect()
         });
     }
     Ok((master, command))
