@@ -882,10 +882,10 @@ fn programs_are_told_the_colors_on_the_screen_and_when_they_change() {
     );
 
     // Both resets end what a lost program left behind.
-    let given = "^]4;1;rgb:c0c0/2020/1010\x07^]10;rgb:2020/2020/2020\x07\
+    let given = "^]4;1;rgb:c0c0/2020/1010\x07^]4;200;rgb:0707/0707/0707\x07^]10;rgb:2020/2020/2020\x07\
                  ^]11;rgb:fbfb/fbfb/fbfb\x07^]12;rgb:2020/2020/2020\x07^[?2031;2$y";
-    let change = "\x1b[?2031h\x1b]4;1;#405060\x07\x1b]10;#010101;#020202;#030303\x07";
-    let asked = "\x1b]4;1;?\x07\x1b]10;?;?;?\x07\x1b[?2031$p";
+    let change = "\x1b[?2031h\x1b]4;1;#405060;200;#405060\x07\x1b]10;#010101;#020202;#030303\x07";
+    let asked = "\x1b]4;1;?;200;?\x07\x1b]10;?;?;?\x07\x1b[?2031$p";
     for local in [true, false] {
         ask(&mut t, change);
         if local {
