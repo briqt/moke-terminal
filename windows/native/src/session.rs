@@ -161,27 +161,18 @@ impl Shell {
             instance: kernel.port.instance(),
             serial: login.attempt,
         };
-        let mut spec = seed(op.serial, size);
-        spec.target = login.host.target.clone();
-        spec.id = link.scope.connection_id.clone();
-        let (membership, connector) = link.options()?.link(kernel.ssh.clone());
-        let port = login.port()?;
         let inbox = kernel.listen(op).ok_or("rejected")?;
-        kernel.register(login);
-        let result = Self::start(
-            &port,
+        let session = kernel
+            .open_remote(login, link, seed(op.serial, size))
+            .await?;
+        Ok(Self::bound(
+            session,
+            link.scope.connection_id.clone(),
             inbox,
-            spec,
-            membership,
-            connector,
+            size,
             Default::default(),
             None,
-        )
-        .await;
-        if result.is_err() {
-            kernel.unregister(op.serial)
-        }
-        result
+        ))
     }
     async fn start(
         port: &moke_kernel::port::Port,
@@ -208,7 +199,24 @@ impl Shell {
             .await
             .map_err(|_| "closed")?
             .ok_or("start")?;
-        Ok(Self {
+        Ok(Self::bound(
+            session,
+            id,
+            inbox,
+            size,
+            diagnostic,
+            directory_token,
+        ))
+    }
+    fn bound(
+        session: Session,
+        id: String,
+        inbox: moke_desktop::control::Inbox,
+        size: Size,
+        diagnostic: Arc<std::sync::OnceLock<i32>>,
+        directory_token: Option<String>,
+    ) -> Self {
+        Self {
             local: None,
             session,
             id,
@@ -219,7 +227,7 @@ impl Shell {
 
             directory_token,
             control: None,
-            op,
+            op: inbox.owner(),
             inbox,
             through: 0,
             size,
@@ -227,7 +235,7 @@ impl Shell {
             encoding_revision: 0,
             context: Context::default(),
             visibility_owner: Default::default(),
-        })
+        }
     }
     pub async fn close(self, kernel: &Kernel) {
         drop(self.visibility_owner);

@@ -4,6 +4,7 @@
 use super::*;
 mod choices;
 mod remote;
+mod transport;
 mod window;
 use crate::preferences::{self, Answer, Job, Reply};
 use std::{task::Poll, time::Duration};
@@ -152,6 +153,7 @@ impl Hub {
             v.close(kernel).await;
         }
         self.views.clear();
+        kernel.finish_guards().await;
         if !kernel.sessions.finish().await {
             self.shared.events.notify(0, "error", json!("closed"));
         }
@@ -426,6 +428,7 @@ impl Hub {
                         .iter()
                         .chain(v.previous.iter().filter_map(|p| p.link.as_ref()))
                 })
+                .filter(|l| !l.host.target.host.telnet)
                 .map(|l| l.scope.connection_id.clone())
                 .collect();
             kernel.sessions.order(ids).await;
@@ -580,6 +583,7 @@ impl Hub {
         let Job { id, view, op, .. } = job;
         let mut data = json!({});
         match op {
+            Op::TransportEvent | Op::TelnetCoding => return self.transport(kernel, &job).await,
             Op::Find | Op::FindStep | Op::FindClose => {
                 let i = self
                     .index(view)
@@ -592,7 +596,7 @@ impl Hub {
                 if job.args["tmuxClose"] == 1 {
                     self.remote_management = true;
                     data = json!({"abi":ABI,"remote":1,"config":1,"tmux":1,
-                        "tmuxCreate":1,"tmuxManage":1,"tmuxClose":1,"find":1,"savedLogin":1});
+                        "tmuxCreate":1,"tmuxManage":1,"tmuxClose":1,"find":1,"savedLogin":1,"transports":1});
                 } else {
                     data = json!({"abi":ABI,"remote":0});
                 }
@@ -609,8 +613,13 @@ impl Hub {
             | Op::RemoteSelect => {
                 return self.choose(kernel, job).await;
             }
-            Op::Hosts | Op::DeleteHost | Op::SaveHost | Op::Keys | Op::ClearFingerprint
-            | Op::CopyPublicKey | Op::DeleteKey => {
+            Op::Hosts
+            | Op::DeleteHost
+            | Op::SaveHost
+            | Op::Keys
+            | Op::ClearFingerprint
+            | Op::CopyPublicKey
+            | Op::DeleteKey => {
                 return self.request(kernel, job);
             }
             Op::Open if job.args.get("host").is_some() => return self.request(kernel, job),
@@ -1135,7 +1144,7 @@ mod tests {
             assert_eq!(
                 info,
                 json!({"abi":ABI,"remote":1,"config":1,"tmux":1,
-                "tmuxCreate":1,"tmuxManage":1,"tmuxClose":1,"find":1,"savedLogin":1})
+                "tmuxCreate":1,"tmuxManage":1,"tmuxClose":1,"find":1,"savedLogin":1,"transports":1})
             );
             for op in [Op::RemoteCreate, Op::RemoteRename, Op::RemoteCloseCheck] {
                 assert_eq!(

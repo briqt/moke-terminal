@@ -49,7 +49,12 @@ impl Hub {
                     shared.events.finish(job.id, result);
                 });
             }
-            Op::Hosts | Op::SaveHost | Op::DeleteHost | Op::Keys | Op::CopyPublicKey | Op::DeleteKey => {
+            Op::Hosts
+            | Op::SaveHost
+            | Op::DeleteHost
+            | Op::Keys
+            | Op::CopyPublicKey
+            | Op::DeleteKey => {
                 let shared = self.shared.clone();
                 tokio::spawn(async move {
                     let result = match job.op {
@@ -70,7 +75,11 @@ impl Hub {
             Op::Open | Op::Restart => {
                 let view = job.view;
                 let id = job.id;
+                let fallback = job.args["useSsh"] == true;
                 let (i, reference) = if job.op == Op::Open {
+                    if fallback {
+                        return Err("invalid");
+                    }
                     if view <= self.high {
                         return Err("already_open");
                     }
@@ -92,6 +101,14 @@ impl Hub {
                     {
                         return Err("busy");
                     }
+                    if fallback
+                        && (!matches!(v.reason, "moshMissing" | "moshNoReply")
+                            || !v.login.as_ref().is_some_and(|l| {
+                                l.host.uses_mosh() && job.args["attempt"] == l.attempt
+                            }))
+                    {
+                        return Err("stale");
+                    }
                     v.save_previous();
                     (i, v.item.clone())
                 };
@@ -108,7 +125,12 @@ impl Hub {
                     .map(|l| l.host.clone());
                 tokio::spawn(async move {
                     let result = if let Some(host) = previous {
-                        catalog.reconnect(&host).await
+                        catalog.reconnect(&host).await.map(|mut next| {
+                            if fallback {
+                                next.card["sshFallback"] = true.into();
+                            }
+                            next
+                        })
                     } else if let Some(remote) = restored {
                         remote.resolve(&catalog).await
                     } else {
@@ -138,9 +160,10 @@ impl Hub {
                 other.id != start.view
                     && !other.removed
                     && other.expires.is_none()
-                    && other.link.as_ref().is_some_and(|l| {
-                        l.pending() && !l.changed() && l.host.same_route(host)
-                    })
+                    && other
+                        .link
+                        .as_ref()
+                        .is_some_and(|l| l.pending() && !l.changed() && l.host.same_route(host))
             })
         {
             let actual = existing.id;
@@ -204,6 +227,9 @@ impl Hub {
             flag.clone(),
             move |event, body| shared.events.notify(view, event, body),
         );
+        if login.host.uses_mosh() {
+            self.serial += 1; // The guard is admitted together with this login.
+        }
         v.item = login.host.card.clone();
         if v.restore.is_some()
             && let Some(fields) = v.item.as_object_mut()

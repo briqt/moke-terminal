@@ -28,6 +28,7 @@ pub(super) struct Status {
     percent: Option<u8>,
     pub changed: bool,
     shell_title: String,
+    mosh_wait: Option<(&'static str, u64)>,
 }
 impl Status {
     pub fn invalidate(&mut self) {
@@ -184,6 +185,11 @@ impl View {
             self.changed_io();
         }
         let s = &mut self.status;
+        let wait = moke_desktop::remote::mosh_wait(snapshot.mosh);
+        if s.mosh_wait != wait {
+            s.mosh_wait = wait;
+            s.changed = true;
+        }
         if s.report != snapshot.program || s.percent != snapshot.percent {
             if s.report.as_ref().map(|p| p.since) != snapshot.program.as_ref().map(|p| p.since) {
                 s.since = Some(Instant::now())
@@ -322,6 +328,17 @@ impl View {
             value["port"] = e.port.into();
             value["user"] = e.username.clone().into();
             value["stage"] = self.stage.into();
+            if login.host.target.host.telnet {
+                value["protocol"] = "telnet".into();
+                value["telnetCharset"] = self.item["telnetCharset"].clone();
+                value["telnetBackspace"] = self.item["telnetBackspace"].clone();
+            } else if login.host.uses_mosh() {
+                value["protocol"] = "mosh".into();
+                if let Some((code, age)) = s.mosh_wait {
+                    value["moshWait"] = code.into();
+                    value["moshSeconds"] = age.into();
+                }
+            }
             value["jump"] = login.on_jump().into();
             value["question"] = self.shell.as_ref().map_or(0, |s| s.question).into();
             if let Some((old, new)) = login.change() {

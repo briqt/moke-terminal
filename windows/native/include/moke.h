@@ -46,6 +46,7 @@ int32_t moke_copy_report(uintptr_t window, const uint8_t *bytes, size_t len);
 // All calls on the creating UI thread. See INTERFACE.md for the lifetime protocol.
 int32_t moke_create(uint32_t abi, void *wake_event, Moke **out);
 int32_t moke_surface(Moke *, uint64_t view, void *window, void *panel);
+int32_t moke_switched_port(const uint16_t *port, size_t units, int32_t was_telnet, int32_t telnet);
 int32_t moke_measure(uint32_t dpi, uint32_t cols, uint32_t rows, uint32_t font, MokeSize *out);
 int32_t moke_resize(Moke *, uint64_t view, const MokeSize *);
 // Optional composition path. The caller owns the returned ID2D1Device reference.

@@ -515,6 +515,24 @@ pub unsafe extern "C" fn moke_surface(
         })
     }
 }
+/// Return the replacement port, or zero to keep the field as entered.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn moke_switched_port(
+    data: *const u16,
+    units: usize,
+    from: i32,
+    to: i32,
+) -> i32 {
+    guard(|| {
+        if data.is_null() || units != 2 {
+            return 0;
+        }
+        let Ok(text) = String::from_utf16(unsafe { slice::from_raw_parts(data, units) }) else {
+            return 0;
+        };
+        moke_domain::switched_host_port(&text, from != 0, to != 0).map_or(0, i32::from)
+    })
+}
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn moke_measure(
     dpi: u32,

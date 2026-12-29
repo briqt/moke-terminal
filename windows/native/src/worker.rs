@@ -532,7 +532,7 @@ impl View {
                 let failed = self.opening.is_some();
                 self.phase = if failed { "failed" } else { "ended" };
                 self.reason = if failed {
-                    login.failure(snapshot.failure.as_ref())
+                    login.open_failure(&snapshot.failure_key, snapshot.failure.as_ref())
                 } else {
                     ""
                 };

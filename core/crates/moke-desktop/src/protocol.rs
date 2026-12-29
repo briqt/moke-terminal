@@ -88,6 +88,8 @@ pub enum Op {
     DeleteKey,
     RestoreWindow,
     DropFiles,
+    TransportEvent,
+    TelnetCoding,
 }
 impl Op {
     pub fn is_preference_write(self) -> bool {
@@ -112,6 +114,12 @@ impl Op {
                 Self::CopyPublicKey
             }
             "deleteKey" if view == 0 => Self::DeleteKey,
+            "transportEvent"
+                if view == 0 && matches!(v["kind"].as_str(), Some("path" | "resume")) =>
+            {
+                Self::TransportEvent
+            }
+            "telnetCoding" if view != 0 && v["attempt"].is_u64() => Self::TelnetCoding,
             "hosts" if view == 0 => Self::Hosts,
             "crashNotice" if view == 0 => Self::CrashNotice,
             "crashes" if view == 0 => Self::Crashes,
