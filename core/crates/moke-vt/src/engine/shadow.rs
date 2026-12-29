@@ -5,7 +5,9 @@
 //! frame. The terminal never holds it, so nothing that reads the terminal,
 //! such as history, search, selection or spoken text, can see it.
 
-use crate::{Cell, Point, Row, Style, Width};
+use crate::{
+    Cell, Error, Frame, Point, Result, Row, Size, Style, Terminal, WINDOW_CELLS, WINDOW_ROWS, Width,
+};
 
 /// More than anyone types ahead. What is larger is not shown at all.
 const CELLS: usize = 256;
@@ -31,6 +33,15 @@ pub struct Shadow {
 impl Shadow {
     pub(super) fn bounded(&self) -> bool {
         self.cells.len() <= CELLS
+    }
+
+    /// Nothing of it is shown unless all of it can be.
+    fn fits(&self, size: Size) -> bool {
+        let inside =
+            |row: i32, col: u16| (0..i32::from(size.rows)).contains(&row) && col < size.cols;
+        let drawable =
+            |c: &ShadowCell| inside(c.row.into(), c.col) && !c.text.is_some_and(char::is_control);
+        self.cursor.is_none_or(|p| inside(p.row, p.col)) && self.cells.iter().all(drawable)
     }
 
     /// History has negative rows, so nothing ever scrolls into it from here.
@@ -64,4 +75,32 @@ pub(super) fn lay(row: &mut Row, cells: &[ShadowCell]) -> bool {
         cell.link_index = None;
     }
     true
+}
+
+impl Terminal {
+    /// The rows to draw on a desktop, with the shadow over them and its cursor. Whatever reads the terminal's text
+    /// takes [`Terminal::read_rows`] instead. Any number of rows can be asked for.
+    pub fn draw_rows(&mut self, first: i32, count: usize) -> Result<Frame> {
+        let batch = (WINDOW_CELLS / usize::from(self.size.cols)).min(WINDOW_ROWS);
+        let mut frame = self.read_rows(self.version, first, count.min(batch))?;
+        while frame.rows.len() < count {
+            let done = frame.rows.len();
+            let next = first + i32::try_from(done).map_err(|_| Error::Bounds)?;
+            let mut more = self.read_rows(self.version, next, (count - done).min(batch))?;
+            for cell in more.rows.iter_mut().flat_map(|row| &mut row.cells) {
+                if let Some(index) = &mut cell.link_index {
+                    *index += frame.links.len();
+                }
+            }
+            frame.rows.append(&mut more.rows);
+            frame.links.append(&mut more.links);
+        }
+        if let Some(shadow) = self.shadow().filter(|s| s.fits(self.size)) {
+            frame.cursor = shadow.cursor.unwrap_or(frame.cursor);
+            for (y, row) in (first..).zip(&mut frame.rows) {
+                lay(row, &shadow.row(y));
+            }
+        }
+        Ok(frame)
+    }
 }

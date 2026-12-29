@@ -179,6 +179,10 @@ pub struct Frame {
     pub links: Vec<Vec<u8>>,
 }
 
+/// The most that one read of the screen or its history returns.
+const WINDOW_ROWS: usize = 256;
+const WINDOW_CELLS: usize = 65536;
+
 pub struct Terminal {
     native: Option<Native>,
     // Raw depth and active screen at the last successful mutation.
@@ -638,7 +642,7 @@ impl Terminal {
         self.check(version)?;
         let (raw, alternate) = self.screen;
         let history = self.depth(raw, alternate);
-        if count > 256 || count * usize::from(self.size.cols) > 65536 {
+        if count > WINDOW_ROWS || count * usize::from(self.size.cols) > WINDOW_CELLS {
             return Err(Error::Limit);
         }
         if first < -(history as i32) || i64::from(first) + count as i64 > i64::from(self.size.rows)

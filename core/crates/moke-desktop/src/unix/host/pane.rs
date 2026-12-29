@@ -261,22 +261,7 @@ impl Pane {
                 let t = d.terminal();
                 let first = t.reading().map_or(0, |r| r.row.min(0));
                 let rows = usize::from(size.rows);
-                let batch = 256.min(65536 / usize::from(size.cols));
-                let mut frame = t.read_rows(t.version(), first, rows.min(batch))?;
-                while frame.rows.len() < rows {
-                    let n = frame.rows.len();
-                    let mut more =
-                        t.read_rows(frame.version, first + n as i32, batch.min(rows - n))?;
-                    for row in &mut more.rows {
-                        for cell in &mut row.cells {
-                            if let Some(index) = &mut cell.link_index {
-                                *index += frame.links.len();
-                            }
-                        }
-                    }
-                    frame.rows.extend(more.rows);
-                    frame.links.extend(more.links);
-                }
+                let frame = t.draw_rows(first, rows)?;
                 let stamp = d
                     .frame(VtFrameRequest {
                         session_id: id,
@@ -310,14 +295,13 @@ impl Pane {
                 let input = match (key, text) {
                     (Some(key), None) => Input::Encode(key, 1),
                     (None, Some(mut text)) => {
-                        let text = std::mem::take(&mut *text);
                         if question != 0 {
                             return d
-                                .paste_answer(question, text)
+                                .paste_answer(question, std::mem::take(&mut *text))
                                 .map(|_| ())
                                 .map_err(|_| "stale");
                         }
-                        Input::Bytes(text.into_bytes())
+                        Input::committed(text)
                     }
                     _ => return Err("invalid"),
                 };

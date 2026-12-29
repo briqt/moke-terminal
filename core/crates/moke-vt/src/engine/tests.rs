@@ -1960,6 +1960,95 @@ fn a_shadow_is_drawn_and_nothing_that_reads_the_terminal_sees_it() {
 }
 
 #[test]
+fn a_desktop_draws_the_shadow_with_the_same_rules_and_reads_without_it() {
+    let line = |f: &crate::Frame, y: usize| -> String {
+        let cells = f.rows[y]
+            .cells
+            .iter()
+            .filter(|c| c.width != crate::Width::Tail);
+        let text = cells.map(|c| if c.text.is_empty() { " " } else { &c.text });
+        text.collect::<String>().trim_end().into()
+    };
+    let mut t = terminal(10, 3);
+    t.feed("old\r\ntop\r\n$ \x1b]8;;http://a\x07ab\x1b]8;;\x07界c\r\n$ ".as_bytes())
+        .unwrap();
+    let style = crate::Style {
+        flags: 1 << 8,
+        ..t.pen().unwrap()
+    };
+    let cell = |row, col, text| ShadowCell {
+        row,
+        col,
+        text,
+        style,
+    };
+    let cells = [
+        cell(1, 3, Some('X')),
+        cell(1, 4, Some('Y')),
+        cell(2, 2, Some('l')),
+    ];
+    let cursor = Some(point(2, 3));
+    let cast = |t: &mut Terminal, cursor, cells: &[ShadowCell]| {
+        let shadow = Shadow {
+            cursor,
+            cells: cells.into(),
+        };
+        t.apply_mutation("test".into(), Mutation::Shadow(Some(shadow)))
+            .unwrap();
+    };
+    let plain = t.draw_rows(0, 3).unwrap();
+    cast(&mut t, cursor, &cells);
+    let drawn = t.draw_rows(0, 3).unwrap();
+    assert_eq!(drawn.rows[0], plain.rows[0]);
+    assert_eq!(
+        (line(&drawn, 1), line(&drawn, 2)),
+        ("$ aXY c".into(), "$ l".into())
+    );
+    assert!(drawn.rows[1].cells[2].link_index.is_some());
+    assert!(drawn.rows[1].cells[3].link_index.is_none());
+    assert_eq!((drawn.cursor, plain.cursor), (point(2, 3), point(2, 2)));
+    // Scrolled back, the same cells are one row further down.
+    let back = t.draw_rows(-1, 4).unwrap();
+    assert_eq!(
+        (line(&back, 0), back.rows[3] == drawn.rows[2]),
+        ("old".into(), true)
+    );
+    let read = t.read_rows(t.version(), 0, 3).unwrap();
+    assert_eq!((read.rows, read.cursor), (plain.rows, plain.cursor));
+
+    // None of it is shown if some of it has no place.
+    for (cursor, bad) in [
+        (Some(point(2, 10)), cells[0]),
+        (cursor, cell(1, 10, Some('X'))),
+        (cursor, cell(3, 0, Some('X'))),
+        (cursor, cell(1, 0, Some('\u{7}'))),
+    ] {
+        cast(&mut t, cursor, &[cells[0], bad]);
+        let drawn = t.draw_rows(0, 3).unwrap();
+        assert_eq!(
+            (line(&drawn, 1), drawn.cursor),
+            ("$ ab界c".into(), point(2, 2))
+        );
+    }
+}
+
+#[test]
+fn a_tall_view_is_drawn_whole_with_its_links() {
+    let mut t = terminal(300, 300);
+    for y in 0..300 {
+        t.feed(format!("\x1b[{};1H\x1b]8;;http://{y}\x07{y}\x1b]8;;\x07", y + 1).as_bytes())
+            .unwrap();
+    }
+    let frame = t.draw_rows(0, 300).unwrap();
+    assert_eq!(frame.rows.len(), 300);
+    for y in [0, 217, 218, 299] {
+        let cell = &frame.rows[y].cells[0];
+        let link = &frame.links[cell.link_index.unwrap()];
+        assert_eq!(link, format!("http://{y}").as_bytes());
+    }
+}
+
+#[test]
 fn a_hit_on_a_covered_wide_glyph_marks_both_of_its_columns() {
     let mut t = terminal(6, 2);
     t.feed("\u{e100}ab\x1b[2;1H".as_bytes()).unwrap();

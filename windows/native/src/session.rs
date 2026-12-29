@@ -312,9 +312,7 @@ impl Shell {
     pub async fn text(&self, mut text: moke_desktop::remote::InputText) -> Result<()> {
         let question = self.question;
         if question == 0 {
-            return self
-                .write(Input::Bytes(std::mem::take(&mut *text).into_bytes()), true)
-                .await;
+            return self.write(Input::committed(text), true).await;
         }
         // Plain commits contain no editing keys or line endings. Keep the
         // wiping owner in the turn until the kernel takes the answer, even
@@ -389,7 +387,6 @@ impl Shell {
         let has_base = self.published != 0;
         let session_id = self.id.clone();
         let count = self.size.rows as usize;
-        let batch = (65536 / self.size.cols as usize).min(256);
         let (frame, published, found) = self
             .session
             .turn(move |d| {
@@ -407,24 +404,7 @@ impl Shell {
                 let first = t.reading().map_or(0, |r| r.row.min(0));
                 // Keep the lower edge available for a partially visible row.
                 let count = count + usize::from(first < 0);
-                let mut f = t.read_rows(t.version(), first, count.min(batch))?;
-                while f.rows.len() < count {
-                    let offset = f.rows.len();
-                    let mut part = t.read_rows(
-                        f.version,
-                        first + offset as i32,
-                        (count - offset).min(batch),
-                    )?;
-                    for row in &mut part.rows {
-                        for c in &mut row.cells {
-                            if let Some(index) = &mut c.link_index {
-                                *index += f.links.len()
-                            }
-                        }
-                    }
-                    f.rows.extend(part.rows);
-                    f.links.extend(part.links);
-                }
+                let f = t.draw_rows(first, count)?;
                 // Register the exact rows read above before any other turn
                 // can change the screen. Never suppress display on a budget
                 // miss: disable gestures until the next successful frame.
