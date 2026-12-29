@@ -44,6 +44,8 @@ pub enum Op {
     FailDevice,
     #[cfg(debug_assertions)]
     Panic,
+    Keys,
+    SaveKey,
 }
 impl Op {
     pub fn parse(json: &[u8]) -> Option<(Self, u64, Value)> {
@@ -57,6 +59,8 @@ impl Op {
             "settings" if view == 0 => Self::Settings,
             "set" if view == 0 && v["patch"].is_object() => Self::Set,
             "shells" if view == 0 => Self::Shells,
+            "keys" if view == 0 => Self::Keys,
+            "saveKey" if view == 0 => Self::SaveKey,
             "hosts" if view == 0 => Self::Hosts,
             "saveHost" if view == 0 => Self::SaveHost,
             "deleteHost" if view == 0 => Self::DeleteHost,

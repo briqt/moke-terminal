@@ -82,7 +82,7 @@ optional fields use the defaults below. Global commands omit view.
 
 | Request | Result data and effect |
 | --- | --- |
-| `{"op":"info","tmuxClose":1}` | `{"abi":3,"remote":1,"config":1,"tmux":1,"tmuxCreate":1,"tmuxManage":1,"tmuxClose":1}` |
+| `{"op":"info","tmuxClose":1}` | `{"abi":3,"remote":1,"config":1,"tmux":1,"tmuxCreate":1,"tmuxManage":1,"tmuxClose":1,"savedLogin":1}` |
 | `{"op":"settings","language":"zh"}` | Read preferences. Optional language zh or en sets built-in shell names in this process. Send first on startup. |
 | `{"op":"set","patch":{"font":16}}` | Merge changed fields only, persist, return full preferences. |
 | `{"op":"shells","refresh":true}` | Discover and merge shells, return menu. False or omitted reads cache, scanning if empty. Keep the last menu visible while refreshing. |
@@ -224,7 +224,7 @@ cannot be recalled.
 
 ## Saved SSH hosts
 
-Check `info.data.remote == 1` before showing SSH controls. Hosts are saved
+Check `info.data.remote == 1` and `savedLogin == 1` before showing SSH controls. Hosts are saved
 separately from window preferences. The host list returns public fields only.
 Each entry carries an opaque revision string. Preserve it when editing,
 deleting or connecting, including the connection after a save. Refer to
@@ -233,12 +233,40 @@ hosts by source, id and revision, never by their display names.
 | Request | Result data and effect |
 | --- | --- |
 | `{"op":"hosts"}` | `{"hosts":[{"source":"saved","id":"…","revision":"…","name":"…","group":"","user":"…","address":"…","port":22,"auth":"password","last":0}]}` |
-| `{"op":"saveHost","name":"…","group":"","address":"…","port":22,"user":"…"}` | Create a direct SSH host. Returns the saved entry. For an edit include source, id and revision at the top level. |
+| `{"op":"saveHost","name":"…","group":"","address":"…","port":22,"user":"…"}` | Create a saved SSH host. Returns the saved entry. For an edit include source, id and revision at the top level. |
 | `{"op":"deleteHost","source":"saved","id":"…","revision":"…"}` | Delete after confirmation. Does not retarget any open sessions. |
 | `{"op":"open","view":4,"after":2,"host":{"source":"saved","id":"…","revision":"…"}}` | Open a saved host. Do not include shell, directory, clean or duplicate. Completes when the session is ready. |
 | `{"op":"restart","view":4}` | Reconnect in place using the original host reference. Keep the old screen on failure or cancellation. |
 | `{"op":"answer","view":4,"attempt":5,"ask":8,"accept":true}` | Trust the displayed fingerprint. False rejects it. |
-| `{"op":"answer","view":4,"attempt":5,"ask":9,"value":"…"}` | Supply a password for this connection only. Never store this command or log its contents. |
+| `{"op":"answer","view":4,"attempt":5,"ask":9,"value":"…"}` | Supply a password or passphrase for this question only. Never store this command or log its contents. |
+
+Pass `auth` (password, key or agent), `keyId`, `startupCommand` and
+`jumpHostId` in saveHost. An empty jump ID means direct. When choosing a
+jump host, send its `jumpRevision` too. A saved card includes these fields
+except jumpRevision. Its optional `jump` carries the frozen id, address,
+port, user, auth and key reference. Check the opaque `route` as part of
+endpoint identity when present. A missing jump never implies direct access.
+The startup command is retained but inactive with tmux.
+
+| Request | Result data and effect |
+| --- | --- |
+| `{"op":"keys"}` | A keys array of public summaries with id, name, algorithm, fingerprint and publicKey. |
+| `{"op":"saveKey","name":"…","method":"ed25519","remember":false}` | Generate and save a key. Returns one public summary. Also accepts rsa4096, file with path, or import with pem. |
+
+Key input is limited to 256 KiB. The optional passphrase unlocks an
+import or protects a generated key. Save it only for remember true.
+Never log saveKey or answer. No saved secret is returned to the caller.
+A key write is independent of editing the host. Reload keys after success.
+
+A session and each question carry a boolean `jump`. True selects the
+frozen jump endpoint for a failure or question. Match its address, user
+and port with that hop. Answer `kind:"passphrase"` like a password.
+Route errors include jumpMissing, jumpCycle, jumpChain, jumpUnsupported,
+keyMissing and jumpKeyMissing. Distinguish keyRead from a missing key.
+Key input errors include keyName, keyExists, keyFile, keySize, invalidKey,
+generate, selectKey, passphraseRequired and wrongPassphrase. The server
+can return keyRejected. Agent errors include agentLogin, agentUnavailable
+and agentRefused. Failure after authentication can return opening.
 
 The last connection time (`last`) is in Unix milliseconds. Zero means
 there is no recorded connection time. On failure before the first session
@@ -329,7 +357,7 @@ Terminal questions still belong to their original attempt and question.
 
 ## Remote sessions
 
-When `info.data.tmux == 1`, saved direct SSH hosts support a boolean
+When `info.data.tmux == 1`, saved SSH hosts support a boolean
 `tmux` in their cards and in `saveHost`. New hosts default to false. Return
 the setting on edit. Configuration sources remain read-only. An open
 that finds a pending pane returns its existing `data.view`.
@@ -386,7 +414,7 @@ retains the original destination and never creates a replacement session.
 Send `tmuxClose:1` with the info request before exposing SSH connections.
 A client without that handshake receives `remote:0`. Require both `remote`
 and `tmuxClose` in the response. This only negotiates the interface.
-Only saved direct password connections with multiplexing enabled are
+Only saved SSH connections with multiplexing enabled are
 eligible. Check `info.data.tmuxCreate`,
 `info.data.tmuxManage` and `info.data.tmuxClose` independently. The choices
 list supplies `canCreate`, `defaultName` and a suggested `landing`.

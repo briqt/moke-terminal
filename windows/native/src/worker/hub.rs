@@ -554,7 +554,7 @@ impl Hub {
                 if job.args["tmuxClose"] == 1 {
                     self.remote_management = true;
                     data = json!({"abi":ABI,"remote":1,"config":1,"tmux":1,
-                        "tmuxCreate":1,"tmuxManage":1,"tmuxClose":1});
+                        "tmuxCreate":1,"tmuxManage":1,"tmuxClose":1,"savedLogin":1});
                 } else {
                     data = json!({"abi":ABI,"remote":0});
                 }
@@ -571,7 +571,7 @@ impl Hub {
             | Op::RemoteSelect => {
                 return self.choose(kernel, job).await;
             }
-            Op::Hosts | Op::DeleteHost | Op::SaveHost => {
+            Op::Hosts | Op::DeleteHost | Op::SaveHost | Op::Keys | Op::SaveKey => {
                 return self.request(kernel, job);
             }
             Op::Open if job.args.get("host").is_some() => return self.request(kernel, job),
@@ -1091,7 +1091,7 @@ mod tests {
             assert_eq!(
                 info,
                 json!({"abi":ABI,"remote":1,"config":1,"tmux":1,
-                "tmuxCreate":1,"tmuxManage":1,"tmuxClose":1})
+                "tmuxCreate":1,"tmuxManage":1,"tmuxClose":1,"savedLogin":1})
             );
             for op in [Op::RemoteCreate, Op::RemoteRename, Op::RemoteCloseCheck] {
                 assert_eq!(

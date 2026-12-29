@@ -24,10 +24,12 @@ impl Hub {
     pub(super) fn request(&mut self, kernel: &Kernel, mut job: Job) -> Result<Option<Value>> {
         let catalog = kernel.catalog.clone();
         match job.op {
-            Op::Hosts | Op::SaveHost | Op::DeleteHost => {
+            Op::Hosts | Op::SaveHost | Op::DeleteHost | Op::Keys | Op::SaveKey => {
                 let shared = self.shared.clone();
                 tokio::spawn(async move {
                     let result = match job.op {
+                        Op::Keys => catalog.list_keys().await,
+                        Op::SaveKey => catalog.save_key(job.args, &job.cancel).await,
                         Op::Hosts => catalog.list().await,
                         Op::SaveHost => catalog.save(&job.args, &job.cancel).await,
                         Op::DeleteHost => catalog
@@ -108,7 +110,7 @@ impl Hub {
                     && !other.removed
                     && other.expires.is_none()
                     && other.link.as_ref().is_some_and(|l| {
-                        l.pending() && !l.changed() && l.host.target == host.target
+                        l.pending() && !l.changed() && l.host.same_route(host)
                     })
             })
         {
@@ -235,7 +237,8 @@ impl Hub {
             let (host, name, target_key, changed) = match &v.login {
                 Some(login) => {
                     let target = &login.host.target;
-                    let (label, changed) = self.directory.group(&target.host);
+                    let (label, _) = self.directory.group(&target.host);
+                    let changed = self.directory.changed(&login.host);
                     let name = label
                         .or_else(|| v.item["name"].as_str())
                         .unwrap_or_default();

@@ -311,6 +311,7 @@ impl View {
             value["port"] = e.port.into();
             value["user"] = e.username.clone().into();
             value["stage"] = self.stage.into();
+            value["jump"] = login.on_jump().into();
             value["question"] = self.shell.as_ref().map_or(0, |s| s.question).into();
             if let Some((old, new)) = login.change() {
                 value["oldFingerprint"] = old.into();
