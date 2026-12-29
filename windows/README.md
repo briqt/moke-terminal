@@ -19,8 +19,9 @@ version and file digests. It selects the Rust toolchain from `core/rust-toolchai
 downloads and verifies .NET SDK 10.0.405 and Inno Setup 6.7.4.
 It builds the terminal engine, the native host and the Native AOT app, then
 stages the pinned console binaries and licenses: the repository `LICENSE`,
-component notices in `licenses/*.txt` (including `rust.txt` and
-`terminal.txt`) and `conpty/LICENSE.txt`, all beside the executable.
+component notices in `licenses/*.txt` (including `rust.txt`,
+`terminal.txt` and `fonts.txt`) and `conpty/LICENSE.txt`, all beside the executable.
+The symbol fonts come from `app/src/main/res/font` and go to `fonts/`.
 The installer compiler runs from a private build directory.
 
 The output is `build/windows/moke-terminal-v<version>-windows-x64-setup.exe`.

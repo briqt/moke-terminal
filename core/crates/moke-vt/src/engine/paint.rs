@@ -15,7 +15,8 @@ pub(super) fn primitive(cp: u32) -> [u8; 3] {
     }
 }
 
-pub(super) fn symbol(cp: u32) -> bool {
+/// A character drawn as an icon rather than as text. Its ink may leave its column.
+pub fn symbol(cp: u32) -> bool {
     if cp < 128 {
         return false;
     }
@@ -127,16 +128,18 @@ impl Brush<'_> {
     }
 }
 
+/// Whether a symbol may draw over the blank column after it.
 // Compare source styles before relaxing equality for undecorated blanks.
 // Suppress ink conflicts for both columns, separately for each cursor phase.
 #[derive(Clone, Copy)]
-pub(super) struct Borrow {
+pub struct Borrow {
     pub style: Style,
     pub background: u32,
     pub covered: bool,
     pub cursor: bool,
 }
 impl Borrow {
+    /// Bit 0 allows it while the cursor is hidden, bit 1 while it is shown.
     pub fn mask(self, next: Self) -> u8 {
         if self.covered || next.covered {
             return 0;

@@ -88,7 +88,7 @@ The other modules are under BSD, MIT or Apache-2.0.
 
 ### Windows app
 
-The Windows app uses the terminal engine and the Rust core described above, without the built-in network, the terminal view or the file viewer. The installer places the license texts beside the program, and **Settings → About** shows them: `licenses/rust.txt` for the Rust code, `licenses/terminal.txt` for the terminal engine, `licenses/` for the .NET, Windows App SDK and WebView2 packages, and `conpty/LICENSE.txt` for the console host. Versions are locked in `windows/app/packages.lock.json`, `windows/native/Cargo.lock` and `scripts/windows/stage-conpty.py`.
+The Windows app uses the terminal engine and the Rust core described above, without the built-in network, the terminal view or the file viewer. The installer places the license texts beside the program, and **Settings → About** shows them: `licenses/rust.txt` for the Rust code, `licenses/terminal.txt` for the terminal engine, `licenses/fonts.txt` for the symbol fonts, `licenses/` for the .NET, Windows App SDK and WebView2 packages, and `conpty/LICENSE.txt` for the console host. Versions are locked in `windows/app/packages.lock.json`, `windows/native/Cargo.lock` and `scripts/windows/stage-conpty.py`.
 
 | Component | License |
 |---|---|
@@ -106,6 +106,8 @@ The Windows app uses the terminal engine and the Rust core described above, with
 | [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) | SIL OFL 1.1; the official v2.304 variable font without the named instances ExtraLight and ExtraBold |
 | [Noto Sans Symbols 2](https://github.com/notofonts/symbols) | SIL OFL 1.1; unmodified |
 | [Symbols Nerd Font Mono](https://github.com/ryanoasis/nerd-fonts) | MIT; the official v3.4.0 Regular, unmodified. The icon sets in it have their own licenses, listed in `app.txt` |
+
+The Windows app includes the last two, without changes.
 
 ### Downloaded on request
 

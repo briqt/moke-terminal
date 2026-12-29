@@ -67,6 +67,8 @@ function Test-RustLibraries {
         if (!$exe) { throw "Missing test binary for $name" }
         $dest = Join-Path (Split-Path $exe) conpty
         if (!(Test-Path $dest)) { Copy-Item "$payload\conpty" $dest -Recurse }
+        $dest = Join-Path (Split-Path $exe) fonts
+        if (!(Test-Path $dest)) { Copy-Item ../../app/src/main/res/font $dest -Recurse }
         Invoke-TestSuite $exe '--test-threads=1'
     }
     # The native integration tests each need their own process and empty profile.
@@ -150,6 +152,12 @@ try {
     python -B -X utf8 ../../scripts/rust-notices.py "$out\metadata.json" "$out\tree.txt" $libdir "$licenses\rust.txt"
     Copy-Item "$env:MOKE_VT_NATIVE\NOTICES.txt" "$licenses\terminal.txt"
     Copy-Item ../../LICENSE $payload
+    # The symbol fonts are the Android app's, and so are their notices.
+    $notices = [IO.File]::ReadAllText("$root\app\src\main\assets\notices\app.txt")
+    $fonts = [regex]::Match($notices, '(?ms)^== JetBrains Mono, Noto Sans Symbols 2 ==.*^== Symbols Nerd Font Mono ==.*?(?=^== |\z)').Value
+    if (!$fonts) { throw 'Missing font notices' }
+    $apache = [IO.File]::ReadAllText("$root\LICENSE-APACHE-2.0.txt")
+    [IO.File]::WriteAllText("$licenses\fonts.txt", $fonts.Replace('(see AndroidX)', '(see below)') + "== Apache License 2.0 ==`n`n$apache")
     if ($Test) {
         Write-Host '::endgroup::'
         Write-Host '::group::Run Windows Rust tests'
@@ -170,7 +178,8 @@ dotnet publish windows/app/MokeTerminal.csproj -c Release -r win-x64 -p:Platform
     -p:RestoreLockedMode=true -p:NativeDebugSymbols=false -o $payload
 python -I scripts/windows/stage-conpty.py $payload --check
 if ((Get-Item "$payload\MokeTerminal.exe").VersionInfo.ProductVersion -cne $version) { throw 'Wrong app version' }
-foreach ($file in 'moke-netbridge.exe','licenses\network.txt','MainWindow.xbf','MokeTerminal.pri','Microsoft.UI.Xaml.dll','Microsoft.WindowsAppRuntime.dll') {
+foreach ($file in 'moke-netbridge.exe','licenses\network.txt','MainWindow.xbf','MokeTerminal.pri','Microsoft.UI.Xaml.dll','Microsoft.WindowsAppRuntime.dll',
+    'fonts\noto_sans_symbols2.ttf','fonts\symbols_nerd_font.ttf','licenses\fonts.txt') {
     if (!(Test-Path "$payload\$file" -PathType Leaf)) { throw "Missing $file" }
 }
 # The runtime packs and the UI packages contain several identical license files.

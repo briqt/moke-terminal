@@ -23,6 +23,9 @@
   </PropertyGroup>
   <ItemGroup>
     <Content Include="$(ApplicationIcon)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <!-- The symbol fonts of the Android app. The terminal loads them from this folder. -->
+    <None Include="../../app/src/main/res/font/noto_sans_symbols2.ttf;../../app/src/main/res/font/symbols_nerd_font.ttf"
+          Link="fonts/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Compile Remove="tests/**/*.cs" />
     <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="[2.7.2]" />
     <PackageReference Include="Microsoft.WindowsAppSDK.Runtime" Version="[2.7.2]" />
