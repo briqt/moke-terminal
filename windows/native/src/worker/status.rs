@@ -320,7 +320,12 @@ impl View {
                 pane.and_then(|p| p.path.as_deref()).unwrap_or_default()
             },
             home: &self.home,
-            label: self.item["name"].as_str().unwrap_or("Shell"),
+            // A restored tab without a host name shows the address before it connects, too.
+            label: self.item["name"]
+                .as_str()
+                .filter(|name| !name.is_empty())
+                .or_else(|| self.item["address"].as_str())
+                .unwrap_or("Shell"),
             user,
             address: host.map_or("", |h| &h.endpoint.address),
             mosh: self.login.as_ref().is_some_and(|l| l.host.uses_mosh()),
@@ -361,7 +366,7 @@ impl View {
             s.alert.as_deref().unwrap_or("")
         };
         let seconds = s.since.map(|t| t.elapsed().as_secs()).unwrap_or_default();
-        let mut value = json!({"title":text.title,"idle":text.idle,"detailBefore":text.before,"detailAfter":text.after,"userTitle":self.custom,"shell":self.item["id"].as_str().unwrap_or(""),"name":name,"icon":self.item["icon"].as_str().unwrap_or(""),"clean":self.item["clean"]==true,"phase":if self.phase=="attaching"{"starting"}else{self.phase},"reason":self.reason,"detailCode":self.detail_code,"mark":row.mark,"bold":row.bold,"detail":row.detail,"directory":directory,"program":program,"message":message,"percent":s.percent,"exitCode":null});
+        let mut value = json!({"title":text.title,"idle":text.idle,"detailBefore":text.before,"detailAfter":text.after,"userTitle":self.custom,"automaticTitle":text.automatic_title,"shell":self.item["id"].as_str().unwrap_or(""),"name":name,"icon":self.item["icon"].as_str().unwrap_or(""),"clean":self.item["clean"]==true,"phase":if self.phase=="attaching"{"starting"}else{self.phase},"reason":self.reason,"detailCode":self.detail_code,"mark":row.mark,"bold":row.bold,"detail":row.detail,"directory":directory,"program":program,"message":message,"percent":s.percent,"exitCode":null});
         if self.item.get("default").is_some() && self.login.is_some() {
             value["card"] = self.item.clone();
             if let Some(card) = value["card"].as_object_mut() {
@@ -562,6 +567,39 @@ fn a_local_row_follows_programs_but_not_the_title_of_an_idle_shell() {
     v.apply_sample(sample(""));
     v.apply_sample(sample("vim"));
     assert_eq!(v.row_text(None).title, "work");
+}
+
+#[test]
+fn a_title_edit_keeps_the_remote_session_in_front() {
+    let (draw, _) = watch::channel(None);
+    let mut v = View::new(Shared::new(Wake(0)), draw);
+    v.item = json!({"name":"Cedar"});
+    v.remote_name = "tools".into();
+    let pane = moke_domain::TmuxWirePane {
+        id: "%1".into(),
+        title: "Index tests".into(),
+        path: None,
+        command: None,
+        in_mode: false,
+        window_panes: 1,
+        wants_mouse: None,
+        full_screen: None,
+    };
+    // Each edit starts from what the editor was given, never from the whole title.
+    for (own, title) in [
+        ("", "tools · Index tests"),
+        ("Debug", "tools · Debug"),
+        ("Debug 2", "tools · Debug 2"),
+        ("", "tools · Index tests"),
+    ] {
+        v.custom = own.into();
+        let mut row = v.row_text(Some(&pane));
+        row.title.push_str(" (2)");
+        v.publish(row);
+        assert_eq!(v.last["title"], format!("{title} (2)"));
+        assert_eq!(v.last["userTitle"], own);
+        assert_eq!(v.last["automaticTitle"], "Index tests");
+    }
 }
 
 #[test]

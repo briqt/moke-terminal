@@ -47,6 +47,7 @@ public sealed partial class SessionRow : UserControl
     private bool hovering, showEndpoint;
     private long updated;
     private string fullDetail = "";
+    private TitleEdit edit;
     private readonly MenuFlyout actions = new();
 
     internal SessionRow(ulong id, RemoteHost? target)
@@ -75,7 +76,7 @@ public sealed partial class SessionRow : UserControl
         }
         Item(Strings.Rename, Edit);
         if (Remote == null) Item(Strings.Duplicate, () => Duplicate?.Invoke());
-        if (target?.Tmux == true || target?.Lookup is { Source: "saved" })
+        if (target?.Tmux == true || target?.Lookup != null)
         {
             remoteItem = new MenuFlyoutItem { Text = Strings.HostSessions, IsEnabled = false };
             remoteItem.Click += (_, _) => DispatcherQueue.TryEnqueue(() =>
@@ -134,7 +135,10 @@ public sealed partial class SessionRow : UserControl
     internal void Edit()
     {
         DetailArea.Opacity = Label.Opacity = 0;
-        Editor.Text = State.Str("userTitle") is { Length: > 0 } title ? title : Caption;
+        edit = TitleEdit.Of(State);
+        Editor.Text = edit.Text;
+        // What the row shows when this is left blank.
+        Editor.PlaceholderText = edit.Automatic is { Length: > 0 } automatic ? automatic : State.Str("remoteName");
         Editor.Visibility = Visibility.Visible;
         Editor.Focus(FocusState.Programmatic);
         Editor.SelectAll();
@@ -145,7 +149,7 @@ public sealed partial class SessionRow : UserControl
         if (Editor.Visibility != Visibility.Visible) return;
         Editor.Visibility = Visibility.Collapsed;
         DetailArea.Opacity = Label.Opacity = 1;
-        if (save && Editor.Text != Caption) Renamed?.Invoke(Editor.Text.Trim());
+        if (save && edit.Save(Editor.Text) is { } title) Renamed?.Invoke(title);
     }
 
     internal void HighlightRow(bool current)

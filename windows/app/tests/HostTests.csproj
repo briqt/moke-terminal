@@ -16,6 +16,7 @@
     <Compile Include="../DefaultStrings.cs" Link="DefaultStrings.cs" />
     <Compile Include="../HostStrings.cs" Link="HostStrings.cs" />
     <Compile Include="../Strings.cs" Link="Strings.cs" />
+    <Compile Include="../TitleEdit.cs" Link="TitleEdit.cs" />
     <Compile Include="../Native.cs" Link="Native.cs" />
     <EmbeddedResource Include="../MainWindow.xaml" LogicalName="MainWindow.xaml" />
   </ItemGroup>

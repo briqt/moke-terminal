@@ -190,8 +190,12 @@ default request shells again. No executable paths or arguments come from UI.
 
 The session event replaces title and directory events. One full value per
 changed view. Keep an ordered UI list using after and the original undo slot.
-Title includes the duplicate suffix. userTitle is the editable override or
-empty. Render detail from its localization key and fields. program and message
+Title is complete: the remote session, if any, then userTitle or else
+automaticTitle, then the duplicate suffix. An editor starts from userTitle or
+automaticTitle and never from title, or the remote session is repeated. Send
+an empty rename to return to automaticTitle, which is empty when a remote
+session has no title of its own.
+Render detail from its localization key and fields. program and message
 are plain text. Seconds is elapsed at delivery, increment locally while visible.
 Use mark and bold verbatim. The collapsed indicator counts attention marks.
 Phase starting/ready/ended/failed. On ended or failed retain the row and
@@ -201,7 +205,7 @@ An explicit close never sends exit. A natural exit after input sends exit
 instead of leaving the session visible. Discard late events for removed views.
 
 ```json
-{"event":"session","view":2,"value":{"shell":"cmd","name":"Command Prompt","icon":"window_console_20_regular","clean":false,"title":"api (2)","userTitle":"","directory":"D:/api","phase":"ready","reason":"","detailCode":null,"mark":"none","bold":false,"detail":"directory","program":"","message":"","percent":null,"seconds":0,"exitCode":null}}
+{"event":"session","view":2,"value":{"shell":"cmd","name":"Command Prompt","icon":"window_console_20_regular","clean":false,"title":"api (2)","userTitle":"","automaticTitle":"api","directory":"D:/api","phase":"ready","reason":"","detailCode":null,"mark":"none","bold":false,"detail":"directory","program":"","message":"","percent":null,"seconds":0,"exitCode":null}}
 {"event":"fallback","view":2,"value":{"missing":"PowerShell","opened":"Windows PowerShell"}}
 {"event":"fallback","view":3,"value":{"host":true,"opened":"PowerShell"}}
 {"event":"storage","view":0,"value":"tooBroad"}

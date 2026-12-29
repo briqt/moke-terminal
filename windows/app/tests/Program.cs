@@ -587,6 +587,24 @@ internal static unsafe class Program
             throw new Exception(other);
     }
 
+    private static void CheckTitleEdits()
+    {
+        // The worker puts the remote session in front of whatever is saved here.
+        static JsonElement Row(string own, string automatic) =>
+            JsonDocument.Parse($$"""{"title":"tools · {{(own == "" ? automatic : own)}} (2)","automaticTitle":"{{automatic}}","userTitle":"{{own}}","remoteName":"tools"}""").RootElement;
+        void Check(string? actual, string? expected, string what) { if (actual != expected) throw new Exception($"{what}: {actual ?? "null"}"); }
+        var first = TitleEdit.Of(Row("", "Index tests"));
+        Check(first.Text, "Index tests", "Title without the remote session and the copy number");
+        Check(first.Save("Index tests"), null, "Unchanged automatic title");
+        Check(first.Save(" Debug "), "Debug", "First edit");
+        var second = TitleEdit.Of(Row("Debug", "Index tests"));
+        Check(second.Text, "Debug", "Own title without the remote session");
+        Check(second.Save("Debug"), null, "Unchanged own title");
+        Check(second.Save("Debug 2"), "Debug 2", "Second edit");
+        Check(second.Save(" "), "", "Blank title");
+        Check(TitleEdit.Of(Row("", "")).Text, "", "Remote session without a title");
+    }
+
     private static void CheckSettingsKeys()
     {
         var keys = new WindowShortcuts();
@@ -631,6 +649,7 @@ internal static unsafe class Program
         CheckDetail();
         CheckRemote();
         CheckDefaultHosts();
+        CheckTitleEdits();
         Expect(sizeof(Native.Size), 28);
         Expect(sizeof(Native.Pointer), 28);
         Expect(sizeof(Native.Key), 16);
