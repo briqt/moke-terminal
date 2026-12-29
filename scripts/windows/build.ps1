@@ -38,6 +38,17 @@ function New-TestProfile {
     $env:MOKE_TEST_HOME = (New-Item -ItemType Directory "$out\profiles\$([guid]::NewGuid())" -Force).FullName
 }
 
+# Run independent test suites even when a previous suite failed.
+$failures = [Collections.Generic.List[string]]::new()
+function Invoke-TestSuite($Program, [string[]]$Arguments) {
+    New-TestProfile
+    $PSNativeCommandUseErrorActionPreference = $false
+    & $Program @Arguments
+    if ($LASTEXITCODE -ne 0) {
+        $failures.Add("$Program $Arguments (exit $LASTEXITCODE)")
+    }
+}
+
 function Test-RustLibraries {
     # Cargo tells us where each executable lives. Stage the console there so
     # the tests exercise the shipped host, including its process lifetime.
@@ -56,16 +67,14 @@ function Test-RustLibraries {
         if (!$exe) { throw "Missing test binary for $name" }
         $dest = Join-Path (Split-Path $exe) conpty
         if (!(Test-Path $dest)) { Copy-Item "$payload\conpty" $dest -Recurse }
-        New-TestProfile
-        & $exe --test-threads=1
+        Invoke-TestSuite $exe '--test-threads=1'
     }
     # The native integration tests each need their own process and empty profile.
     $exe = $binaries['moke_win']
     $cases = & $exe --ignored --list --format terse | Where-Object { $_.EndsWith(': test') }
     if (!$cases) { throw 'Missing isolated native tests' }
     foreach ($case in $cases) {
-        New-TestProfile
-        & $exe --ignored --exact $case.Substring(0, $case.Length - 6)
+        Invoke-TestSuite $exe @('--ignored', '--exact', $case.Substring(0, $case.Length - 6))
     }
 }
 
@@ -76,10 +85,14 @@ $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Componen
 if (!$vs -or $vs.installationVersion -ne '18.13.12503.80') { throw 'Expected Visual Studio 18.13.12503.80 with C++ tools and SDK 26100' }
 $tools = "$($vs.installationPath)\VC\Tools\MSVC"
 $toolset = (Get-Content "$($vs.installationPath)\VC\Auxiliary\Build\Microsoft.VCToolsVersion.default.txt" -Raw).Trim()
-foreach ($name in 'cl.exe','link.exe') {
+$digests = @{
+    'cl.exe' = 'd8c46a127d398eba987caecda686ec54f8563774535d364a784aaffac7daadee'
+    'link.exe' = '5aaf9365fabd86eb2a7f3fccd85c835e1453c462a93d44270058ba583414c276'
+}
+foreach ($name in $digests.Keys) {
     $file = "$tools\$toolset\bin\Hostx64\x64\$name"
     if ((Get-AuthenticodeSignature $file).Status -ne 'Valid') { throw "Invalid signature on $file" }
-    Write-Host "$name $((Get-Item $file).VersionInfo.FileVersion) $((Get-FileHash $file).Hash)"
+    if ((Get-FileHash $file).Hash -ne $digests[$name]) { throw "Unexpected digest for $file" }
 }
 
 Write-Host '::group::Build the terminal engine'
@@ -166,8 +179,7 @@ if ($Test) {
     dotnet build windows/app/tests/HostTests.csproj -o "$out\tests" --artifacts-path "$out\artifacts"
     Copy-Item "$env:CARGO_TARGET_DIR\$target\debug\moke_win.dll" "$out\tests"
     Copy-Item "$payload\conpty" "$out\tests" -Recurse
-    New-TestProfile
-    dotnet "$out\tests\HostTests.dll"
+    Invoke-TestSuite dotnet "$out\tests\HostTests.dll"
 }
 Write-Host '::endgroup::'
 
@@ -193,3 +205,4 @@ if ($installer.VersionInfo.ProductVersion.TrimEnd() -cne $version) { throw 'Wron
 python -I scripts/windows/check-imports.py $payload $installer.FullName
 Get-FileHash $installer.FullName
 Write-Host '::endgroup::'
+if ($failures.Count) { throw "Failed test suites: $($failures -join ', ')" }
