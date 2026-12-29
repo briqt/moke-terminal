@@ -277,14 +277,16 @@ impl Terminal {
         }
         Ok(())
     }
+    /// The colors of the host. Those a program changed for itself stay.
     pub fn set_palette(&mut self, colors: Palette) -> Result<Change> {
         self.check_writer()?;
         let mut native = self.native.take().ok_or(Error::Closed)?;
-        native.set_palette(&colors)?;
-        let current = native.view()?.colors;
+        let mut effects = Vec::new();
+        native.set_palette(&colors, &mut effects)?;
+        effects.push(Signal::Colors(Box::new(native.view()?.colors)));
         self.native = Some(native);
         self.frames.redraw();
-        self.change(vec![Signal::Colors(Box::new(current))], None)
+        self.change(effects, None)
     }
     pub fn reset(&mut self) -> Result<Change> {
         self.check_writer()?;
@@ -296,7 +298,7 @@ impl Terminal {
             native.reading = None;
         }
         native.local_reset(
-            b"\x18\x1b[!p\x1b[?5;9;1000;1002;1003;1004;1005;1006;1007;1015;1016;2004;2026;2027l\
+            b"\x18\x1b[!p\x1b[?5;9;1000;1002;1003;1004;1005;1006;1007;1015;1016;2004;2026;2027;2031l\
               \x1b]8;;\x1b\\\x1b]110\x07\x1b]111\x07\x1b]112\x07",
             &mut effects,
         );

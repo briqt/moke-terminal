@@ -938,6 +938,56 @@ async fn terminal_replies_all_go_out_or_the_session_ends() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn new_colors_reach_a_program_that_asked_while_the_session_lives() {
+    bounded(async {
+        let port = port();
+        let (fake, session) = held(&port, 1).await;
+        fake.hold(false);
+        let show = |paper: u8| {
+            let mut colors = Box::new([[0x80; 3]; 259]);
+            colors[257] = [paper; 3];
+            let session = session.clone();
+            async move {
+                let shown = session.turn(move |d| d.control(Mutation::Palette(colors)));
+                shown.await.unwrap().unwrap();
+            }
+        };
+        let told = |count| {
+            let mut writes = fake.writes.subscribe();
+            let fake = fake.clone();
+            async move {
+                writes.wait_for(|w| w.len() > count).await.unwrap();
+                let Write::Data(bytes, Source::Reply) = fake.writes().pop().unwrap() else {
+                    panic!("no reply")
+                };
+                String::from_utf8(bytes).unwrap()
+            }
+        };
+        show(0xff).await;
+        fake.output(b"\x1b]11;?\x07");
+        assert_eq!(told(1).await, "\x1b]11;rgb:ffff/ffff/ffff\x07");
+        fake.output(b"\x1b[?2031h");
+        fake.consumed(2).await;
+        show(0).await;
+        assert_eq!(told(2).await, "\x1b[?997;1n");
+        fake.output(b"\x1b]11;?\x07");
+        assert_eq!(told(3).await, "\x1b]11;rgb:0000/0000/0000\x07");
+        fake.end(None);
+        until(&port, op(1), terminal(op(1))).await;
+        // The last picture still follows, with nobody left to tell.
+        show(0xff).await;
+        let shown = session.turn(|d| {
+            let version = d.terminal.version();
+            d.terminal.read_rows(version, 0, 1).unwrap().colors[257]
+        });
+        assert_eq!(shown.await.unwrap(), [0xff; 3]);
+        assert_eq!(fake.writes().len(), 4);
+        finish(&port, op(1), &session).await;
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn only_a_fatal_write_failure_stops_writing_and_reading_continues() {
     bounded(async {
         let port = port();

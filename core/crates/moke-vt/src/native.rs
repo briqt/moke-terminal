@@ -62,7 +62,7 @@ unsafe extern "C" {
     fn vt_cursor_row(v: Handle, y: *mut u16) -> bool;
     fn vt_updates(v: Handle) -> bool;
     fn vt_text(v: Handle, x: *mut u16, y: u16, end: u16) -> bool;
-    fn vt_palette(v: Handle, colors: *const [u8; 3]) -> bool;
+    fn vt_palette(v: Handle, sink: *mut c_void, colors: *const [u8; 3]) -> bool;
     fn vt_pull_history(v: Handle, enabled: bool) -> bool;
     fn vt_console_keys(v: Handle) -> bool;
     fn vt_primary_only(v: Handle, enabled: bool);
@@ -296,8 +296,9 @@ impl Native {
     pub fn limit(&mut self, history: usize) -> Result<()> {
         check(unsafe { vt_limit(self.handle.as_ptr(), history) })
     }
-    pub fn set_palette(&mut self, colors: &Palette) -> Result<()> {
-        check(unsafe { vt_palette(self.handle.as_ptr(), colors.as_ptr()) })
+    pub fn set_palette(&mut self, colors: &Palette, events: &mut Vec<Signal>) -> Result<()> {
+        let sink = std::ptr::from_mut(events).cast();
+        check(unsafe { vt_palette(self.handle.as_ptr(), sink, colors.as_ptr()) })
     }
     pub fn screen(&self) -> Result<(usize, bool)> {
         let (mut history, mut alt) = (0, false);
@@ -599,7 +600,8 @@ fn host_capability_replies() {
         (b"\x1bP$qm\x1b\\\x1bP$qx\x1b\\\x1bP$q\"p\x18", b""),
         (b"\x1bP$q\"p\x1b\\\x1b[5n\x1bP$q\"p\x1b\\", b"\x1bP1$r64;1\"p\x1b\\\x1b[0n\x1bP1$r64;1\"p\x1b\\"),
         (b"\x1bP+q544E;524742;436F;5A5A\x1b\\", b"\x1bP1+r524742=38\x1b\\\x1bP1+r436F=323536\x1b\\"),
-        (b"\x1b]4;1;?\x07\x1b]21;foreground=?\x1b\\\x1b]52;c;?\x07", b""),
+        (b"\x1b]4;1;#102030\x07\x1b]4;1;?\x07\x1b]21;foreground=?\x1b\\\x1b]52;c;?\x07", b"\x1b]4;1;rgb:1010/2020/3030\x07"),
+        (b"\x1b[?996n\x1b[?2031$p\x1b[?2031h\x1b[?2031$p", b"\x1b[?997;1n\x1b[?2031;2$y\x1b[?2031;1$y"),
         (b"\x1b]10;?;?;?\x07", b"\x1b]10;rgb:ffff/ffff/ffff\x07\x1b]11;rgb:0000/0000/0000\x07\x1b]12;rgb:ffff/ffff/ffff\x07"),
         (b"\x1b]11;?\x1b\\", b"\x1b]11;rgb:0000/0000/0000\x1b\\"),
         (b"\x1b[?u", b""),

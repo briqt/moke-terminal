@@ -41,7 +41,7 @@ pub(super) fn filter(source: Source, bytes: &[u8]) -> Option<Effect> {
         (Primary, b"\x1b[?62;22c") => b"\x1b[?64;1;2;6;9;15;18;21;22c",
         (Report, b"\x1b[>1;0;0c") => b"\x1b[>41;320;0c",
         (Request, DECSCL) => b"\x1bP1$r64;1\"p\x1b\\",
-        (Report, b"\x1b[0n") => bytes,
+        (Report, b"\x1b[0n" | b"\x1b[?997;1n" | b"\x1b[?997;2n") => bytes,
         // Exact XTGETTCAP pairs for Co, colors and RGB.
         (
             Report,
@@ -92,7 +92,7 @@ fn private_mode(params: &[u8]) -> Option<Effect> {
     // including 2027, remains unadvertised even if enabled by the peer.
     let value = match mode {
         1 | 5 | 6 | 7 | 25 | 47 | 66 | 69 | 1000 | 1002 | 1003 | 1004 | 1006 | 1007 | 1047
-        | 1049 | 2004 => state - b'0',
+        | 1049 | 2004 | 2031 => state - b'0',
         _ => 0,
     };
     Some(Effect::Reply(
@@ -102,8 +102,17 @@ fn private_mode(params: &[u8]) -> Option<Effect> {
 
 fn colors(mut bytes: &[u8]) -> bool {
     while !bytes.is_empty() {
-        let Some([b'0'..=b'2', rest @ ..]) = bytes.strip_prefix(b"\x1b]1") else {
-            return false;
+        // OSC 10, 11, 12, or OSC 4 with the index of an entry.
+        let rest = match bytes.strip_prefix(b"\x1b]") {
+            Some([b'1', b'0'..=b'2', rest @ ..]) => rest,
+            Some([b'4', b';', rest @ ..]) => {
+                let digits = rest.iter().take_while(|b| b.is_ascii_digit()).count();
+                if !(1..=3).contains(&digits) {
+                    return false;
+                }
+                &rest[digits..]
+            }
+            _ => return false,
         };
         let Some(rest) = rest.strip_prefix(b";rgb:") else {
             return false;
@@ -138,6 +147,10 @@ fn unexpected_or_compound_reports_fail_closed() {
         b"\x1bP1+r524742=39\x1b\\",
         b"\x1b]10;rgb:ffff/ffff/ffff\x07\x1b]4;1;?\x07",
         b"\x1b]10;rgb:ffff/ffff/ffff",
+        b"\x1b]4;rgb:ffff/ffff/ffff\x07",
+        b"\x1b]4;1234;rgb:ffff/ffff/ffff\x07",
+        b"\x1b]13;rgb:ffff/ffff/ffff\x07",
+        b"\x1b[?997;3n",
         b"other",
     ] {
         assert!(filter(Source::Report, bytes).is_none());

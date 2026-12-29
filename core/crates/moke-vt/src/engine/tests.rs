@@ -32,7 +32,11 @@ fn translated_sources_match_full_after_random_scroll() {
         let mut q = request(previous.as_ref().map_or(0, |p: &Image| p.stamp.frame_id));
         // Any window, some up to the oldest row, of another size every time.
         let depth = a.history().unwrap() as u32;
-        let up = if i % 5 == 0 { depth } else { (rng >> 4) % (depth.min(24) + 1) };
+        let up = if i % 5 == 0 {
+            depth
+        } else {
+            (rng >> 4) % (depth.min(24) + 1)
+        };
         q.first_row = -(up as i32);
         q.extra_rows = (rng >> 12) % (up.min(24) + 1);
         let inc = receive(&mut a, q.clone(), previous.as_ref(), |_| {}).unwrap();
@@ -795,9 +799,118 @@ fn a_request_for_focus_stands_until_it_is_taken_back() {
 }
 
 #[test]
+fn programs_are_told_the_colors_on_the_screen_and_when_they_change() {
+    fn told(update: &EngineUpdate) -> String {
+        let replies = update.events.iter().filter_map(|e| match &e.effect {
+            EngineEffect::Reply(bytes) => Some(String::from_utf8_lossy(bytes)),
+            _ => None,
+        });
+        replies.collect::<String>().replace('\x1b', "^")
+    }
+    fn table(paper: u8, ink: u8) -> [[u8; 3]; 259] {
+        let mut colors = [[7; 3]; 259];
+        colors[1] = [0xc0, ink, 0x10];
+        (colors[256], colors[257], colors[258]) = ([ink; 3], [paper; 3], [ink; 3]);
+        colors
+    }
+    let mut t = Terminal::new(
+        Size {
+            cols: 10,
+            rows: 3,
+            cell_width: 8,
+            cell_height: 16,
+        },
+        100,
+    )
+    .unwrap();
+    let show = |t: &mut Terminal, colors| {
+        let m = Mutation::Palette(Box::new(colors));
+        told(&t.apply_mutation("test".into(), m).unwrap())
+    };
+    let ask = |t: &mut Terminal, data: &str| told(&feed_event(t, data.as_bytes(), true, 1));
+    let light = table(0xfb, 0x20);
+
+    // The first colors come before any program.
+    assert_eq!(show(&mut t, light), "");
+    assert_eq!(
+        ask(&mut t, "\x1b]4;1;?;7;?\x07\x1b]10;?;?;?\x1b\\"),
+        "^]4;1;rgb:c0c0/2020/1010\x07^]4;7;rgb:0707/0707/0707\x07\
+         ^]10;rgb:2020/2020/2020^\\^]11;rgb:fbfb/fbfb/fbfb^\\^]12;rgb:2020/2020/2020^\\"
+    );
+    assert_eq!(
+        ask(&mut t, "\x1b[?996n\x1b[?2031$p"),
+        "^[?997;2n^[?2031;2$y"
+    );
+
+    // Nobody asked to be told of a change.
+    assert_eq!(show(&mut t, table(0x10, 0xdd)), "");
+    assert_eq!(ask(&mut t, "\x1b[?996n"), "^[?997;1n");
+    assert_eq!(ask(&mut t, "\x1b[?2031h\x1b[?2031$p"), "^[?2031;1$y");
+    assert_eq!(show(&mut t, light), "^[?997;2n");
+    assert_eq!(show(&mut t, light), "");
+    // Another light scheme is a change as well.
+    assert_eq!(show(&mut t, table(0xf0, 0x20)), "^[?997;2n");
+
+    // What a program set for itself stays, and says nothing of the host.
+    ask(&mut t, "\x1b]11;#102030\x07\x1b]4;1;#405060\x07");
+    assert_eq!(ask(&mut t, "\x1b[?996n"), "^[?997;2n");
+    assert_eq!(show(&mut t, table(0x10, 0xdd)), "^[?997;1n");
+    assert_eq!(
+        ask(&mut t, "\x1b]11;?\x07\x1b]4;1;?\x07\x1b]10;?\x07"),
+        "^]11;rgb:1010/2020/3030\x07^]4;1;rgb:4040/5050/6060\x07^]10;rgb:dddd/dddd/dddd\x07"
+    );
+    // Until the program gives it back.
+    assert_eq!(
+        ask(
+            &mut t,
+            "\x1b]111\x07\x1b]104;1\x07\x1b]11;?\x07\x1b]4;1;?\x07"
+        ),
+        "^]11;rgb:1010/1010/1010\x07^]4;1;rgb:c0c0/dddd/1010\x07"
+    );
+    // One request can set and ask in turn. It passes over a special color, and
+    // ends at a number that names nothing. Neither changes or answers anything.
+    assert_eq!(
+        ask(
+            &mut t,
+            "\x1b]4;1;#405060;1;?;256;#ffffff;256;?;7;?;999;#ffffff;1;?\x07"
+        ),
+        "^]4;1;rgb:4040/5050/6060\x07^]4;7;rgb:0707/0707/0707\x07"
+    );
+    assert_eq!(
+        ask(&mut t, "\x1b]10;?;?;?\x07"),
+        "^]10;rgb:dddd/dddd/dddd\x07^]11;rgb:1010/1010/1010\x07^]12;rgb:dddd/dddd/dddd\x07"
+    );
+
+    // Both resets end the request to be told, and give the 16 colors back. The
+    // local one is for what a lost program left behind, and gives back all.
+    let given = "^]4;1;rgb:c0c0/2020/1010\x07^[?2031;2$y";
+    for local in [true, false] {
+        ask(
+            &mut t,
+            "\x1b[?2031h\x1b]4;1;#405060\x07\x1b]10;#010101;#020202;#030303\x07",
+        );
+        if local {
+            t.apply_mutation("test".into(), Mutation::Reset).unwrap();
+        } else {
+            ask(&mut t, "\x1bc");
+        }
+        assert_eq!(show(&mut t, light), "", "{local}");
+        assert_eq!(ask(&mut t, "\x1b]4;1;?\x07\x1b[?2031$p"), given, "{local}");
+        if local {
+            assert_eq!(
+                ask(&mut t, "\x1b]10;?;?;?\x07"),
+                "^]10;rgb:2020/2020/2020\x07^]11;rgb:fbfb/fbfb/fbfb\x07^]12;rgb:2020/2020/2020\x07"
+            );
+        }
+        show(&mut t, table(0x10, 0xdd));
+    }
+}
+
+#[test]
 fn what_programs_say_of_themselves_arrives_in_order_however_it_is_split() {
     use crate::status::ProgramSignal::*;
-    let stream = b"\x1b]7501;state=working:app=tool-a\x1b\\text\x1b]9;4;1;40\x07\x1b[?1004h\x1b[?1049h\x1bc\
+    let stream =
+        b"\x1b]7501;state=working:app=tool-a\x1b\\text\x1b]9;4;1;40\x07\x1b[?1004h\x1b[?1049h\x1bc\
         \x1b]7501;state=done:msg=\xff\x07\x1b]7501;state=done:id=a\x07\x1b[!p\x1b]133;A;k=i\x07\
         \x1b]133;D;0\x07\x1b]133;AB\x07\x1b]9;40;1\x07\
         \x1b[?1000h\x1b]7501;state=clear:id=a\x1b\\\x1b[?1000l";
@@ -806,7 +919,12 @@ fn what_programs_say_of_themselves_arrives_in_order_however_it_is_split() {
         let mut heard = Vec::new();
         for part in stream.chunks(size) {
             let update = feed_event(&mut t, part, false, 1);
-            assert!(update.events.iter().all(|e| !matches!(e.effect, EngineEffect::Notification(..))));
+            assert!(
+                update
+                    .events
+                    .iter()
+                    .all(|e| !matches!(e.effect, EngineEffect::Notification(..)))
+            );
             heard.extend(update.programs);
         }
         assert!(
@@ -817,7 +935,12 @@ fn what_programs_say_of_themselves_arrives_in_order_however_it_is_split() {
         );
     }
     let mut t = with_history(20, 5, 10);
-    assert_eq!(t.apply_mutation("test".into(), Mutation::Reset).unwrap().programs, [Reset]);
+    assert_eq!(
+        t.apply_mutation("test".into(), Mutation::Reset)
+            .unwrap()
+            .programs,
+        [Reset]
+    );
 }
 
 /// The one that asks sends both, and takes the first answer.

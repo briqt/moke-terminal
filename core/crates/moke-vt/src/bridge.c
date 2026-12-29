@@ -3,6 +3,7 @@
 
 #include <ghostty/vt.h>
 #include <stdlib.h>
+#include <string.h>
 
 enum { QUERY_PREFIX_CAP = 256 };
 
@@ -119,6 +120,22 @@ static bool size_report(GhosttyTerminal t, void *data, GhosttySizeReportSize *ou
     return true;
 }
 
+// Dark or light is what the host shows, not what a program painted over it.
+// The brightness is the one that also picks the neutral cursor.
+static GhosttyColorScheme color_scheme(GhosttyTerminal t) {
+    GhosttyColorRgb c;
+    if (ghostty_terminal_get(t, GHOSTTY_TERMINAL_DATA_COLOR_BACKGROUND_DEFAULT, &c))
+        return GHOSTTY_COLOR_SCHEME_DARK;
+    uint32_t brightness = 241u*c.r*c.r + 691u*c.g*c.g + 68u*c.b*c.b;
+    return brightness < 130*130*1000 ? GHOSTTY_COLOR_SCHEME_DARK : GHOSTTY_COLOR_SCHEME_LIGHT;
+}
+
+static bool scheme_report(GhosttyTerminal t, void *data, GhosttyColorScheme *out) {
+    (void)data;
+    *out = color_scheme(t);
+    return true;
+}
+
 void vt_free(Vt *v) {
     if (!v) return;
     if (v->mark) ghostty_tracked_grid_ref_free(v->mark);
@@ -148,6 +165,7 @@ static Vt *attach(GhosttyTerminal term, size_t history, Emit emit) {
         SET(CONTINUATION_MAX_BYTES, &prefix_cap) ||
         SET(USERDATA, v) || SET(WRITE_PTY, reply) || SET(BELL, bell) ||
         SET(TITLE_CHANGED, title) || SET(RESET, reset) || SET(SIZE, size_report) ||
+        SET(COLOR_SCHEME, scheme_report) ||
         SET(SCROLLBACK_MAX_LINES, &history) || SET(SCROLLBACK_MAX_BYTES, &bytes)) {
         vt_free(v);
         return NULL;
@@ -524,9 +542,25 @@ bool vt_clean(Vt *v) {
     return !ghostty_render_state_clean(v->render);
 }
 
-bool vt_palette(Vt *v, const uint8_t colors[259][3]) {
-    return !SET(COLOR_PALETTE, colors) && !SET(COLOR_FOREGROUND, colors[256]) &&
-           !SET(COLOR_BACKGROUND, colors[257]) && !SET(COLOR_CURSOR, colors[258]);
+static bool default_colors(Vt *v, GhosttyColorRgb out[259]) {
+    return !GET(COLOR_PALETTE_DEFAULT, out) && !GET(COLOR_FOREGROUND_DEFAULT, out+256) &&
+           !GET(COLOR_BACKGROUND_DEFAULT, out+257) && !GET(COLOR_CURSOR_DEFAULT, out+258);
+}
+
+// The engine keeps what a program changed apart from these defaults. A program
+// which asked for it hears of new ones, also when they stay dark or light.
+bool vt_palette(Vt *v, void *sink, const uint8_t colors[259][3]) {
+    GhosttyColorRgb old[259];
+    bool same = default_colors(v, old) && !memcmp(old, colors, sizeof(old));
+    if (SET(COLOR_PALETTE, colors) || SET(COLOR_FOREGROUND, colors[256]) ||
+        SET(COLOR_BACKGROUND, colors[257]) || SET(COLOR_CURSOR, colors[258])) return false;
+    GhosttyTerminalModeConfig asked = {GHOSTTY_MODE_REPORT_COLOR_SCHEME, false};
+    if (same || GET(MODE, &asked) || !asked.value) return true;
+    uint8_t report[16];
+    size_t n;
+    if (ghostty_color_scheme_report_encode(color_scheme(v->term), report, sizeof(report), &n)) return false;
+    v->emit(sink, 0, report, n);
+    return true;
 }
 
 static int32_t color(GhosttyStyleColor c) {
