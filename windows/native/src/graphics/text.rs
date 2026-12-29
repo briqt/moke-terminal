@@ -66,6 +66,7 @@ fn fit(advance: f32, ink: (f32, f32), natural: f32, cell: f32, room: f32) -> (f3
 
 #[derive(Default)]
 pub struct Layouts {
+    rendering: Option<IDWriteRenderingParams>,
     // A bounded cache of short runs. Larger text is transient.
     cells: HashMap<(char, usize, Option<Room>), Glyph>,
     text: Vec<IDWriteTextFormat>,
@@ -79,6 +80,7 @@ impl Layouts {
     pub fn for_size(text: &IDWriteFactory, s: Size) -> Result<Self> {
         unsafe {
             let mut layouts = Layouts {
+                rendering: Some(text.CreateRenderingParams()?),
                 size: s.half_points() as f32 * s.dpi as f32 / 144.,
                 ..Default::default()
             };
@@ -142,6 +144,16 @@ impl Layouts {
                 }
             }
             Ok(layouts)
+        }
+    }
+
+    /// Smooth text like the interface around it. The interface is grayscale, while
+    /// Direct2D would use ClearType on an opaque target. Contrast and gamma are the
+    /// system's, which include a contrast of their own for grayscale.
+    pub fn smooth(&self, target: &ID2D1RenderTarget) {
+        unsafe {
+            target.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+            target.SetTextRenderingParams(self.rendering.as_ref());
         }
     }
 
@@ -213,6 +225,25 @@ impl Layouts {
 mod tests {
     use super::*;
 
+    fn scene(frame: Frame, size: Size) -> Scene {
+        Scene {
+            palette: moke_domain::colors::palette("default", ""),
+            high_contrast: false,
+            crop: 0,
+            underline: Default::default(),
+            selection: None,
+            highlights: Default::default(),
+            size,
+            generation: 1,
+            #[cfg(debug_assertions)]
+            device: 0,
+            preedit: String::new(),
+            focus: true,
+            view: 1,
+            frame: Arc::new(frame),
+        }
+    }
+
     #[test]
     fn symbols_stay_inside_their_room() {
         // An icon as wide as its font size, in cells of 8 pixels.
@@ -239,22 +270,7 @@ mod tests {
             .feed("\u{f115} a\u{f115}b\u{f115}\x1b[41m \x1b[m中\u{f115} ".as_bytes())
             .unwrap();
         let frame = terminal.read_rows(terminal.version(), 0, 1).unwrap();
-        let mut scene = Scene {
-            palette: moke_domain::colors::palette("default", ""),
-            high_contrast: false,
-            crop: 0,
-            underline: Default::default(),
-            selection: None,
-            highlights: Default::default(),
-            size,
-            generation: 1,
-            #[cfg(debug_assertions)]
-            device: 0,
-            preedit: String::new(),
-            focus: true,
-            view: 1,
-            frame: Arc::new(frame),
-        };
+        let mut scene = scene(frame, size);
         let room = |scene: &Scene, col: u16| {
             let cells = &scene.frame.rows[0].cells;
             let index = cells.iter().position(|c| c.col == col).unwrap();
@@ -322,6 +338,30 @@ mod tests {
                     "{symbol:?} {line} {baseline}"
                 );
             }
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a session with desktop composition"]
+    fn opaque_text_stays_grayscale_after_a_new_target() {
+        let mut size = Size {
+            width: 400,
+            height: 100,
+            dpi: 96,
+            ..Default::default()
+        };
+        let mut terminal = moke_vt::Terminal::new(size.grid(), 16).unwrap();
+        terminal.feed(b"text").unwrap();
+        let mut frame = || terminal.read_rows(terminal.version(), 0, 1).unwrap();
+        let mut device = Device::new(&scene(frame(), size)).unwrap();
+        for width in [400, 500] {
+            size.width = width;
+            device.present(&scene(frame(), size)).unwrap();
+            let target = device.target.as_ref().unwrap();
+            assert_eq!(
+                unsafe { target.GetTextAntialiasMode() },
+                D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE
+            );
         }
     }
 }

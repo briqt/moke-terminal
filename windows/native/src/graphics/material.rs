@@ -118,7 +118,6 @@ impl Drawing {
                 let target = ID2D1DeviceContext::from_raw(ctx);
                 let bounds = area.unwrap_or_default();
                 target.SetDpi(96., 96.);
-                target.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
                 target.SetTransform(&windows_numerics::Matrix3x2::translation(
                     (offset.x - bounds.left) as f32,
                     (offset.y - bounds.top) as f32,
@@ -229,6 +228,7 @@ impl Renderer {
         target.draw(update, |ctx| unsafe {
             let brush = ctx.CreateSolidColorBrush(&color(scene.ink(), 1.), None)?;
             let factory = ctx.GetFactory()?;
+            layouts.smooth(ctx);
             let mut painter = Painter {
                 target: ctx,
                 brush,

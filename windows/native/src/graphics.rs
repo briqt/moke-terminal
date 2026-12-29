@@ -478,6 +478,7 @@ impl Device {
                     },
                 )?);
                 self.layouts = Layouts::for_size(&self.text, s)?;
+                self.layouts.smooth(self.target.as_ref().unwrap());
             }
             self.size = s;
             Ok(())
