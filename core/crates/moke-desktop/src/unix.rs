@@ -277,7 +277,7 @@ pub fn local_seed(id: String, size: moke_vt::Size) -> Seed {
         },
         size,
         cursor: 0,
-        palette: None,
+        palette: Some(crate::colors::palette("default", "").table()),
         history: moke_kernel::session::HISTORY,
         forwards: Vec::new(),
     }
