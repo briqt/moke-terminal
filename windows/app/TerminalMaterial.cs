@@ -37,7 +37,7 @@ public sealed partial class MainWindow
         system.AdvancedEffectsEnabledChanged += EffectsChanged;
         if (!data.Flag("drawingSurface")) return;
         materialAvailable = true;
-        var group = Group(appearance, Strings.Terminal);
+        var group = terminalGroup;
         Setting(group, terminalTransparent, Strings.TerminalTransparent, "\uE81E");
         terminalTransparent.IsOn = data.Flag("terminalTransparent");
         terminalOpacity.Value = data.Int("terminalOpacity", 30);

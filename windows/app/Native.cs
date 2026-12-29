@@ -31,6 +31,7 @@ internal static unsafe partial class Native
         nint surface, uint opacity, ulong token);
     // 0 dark, 1 light, 2 a contrast theme of the system.
     [LibraryImport(Dll)] internal static partial int moke_appearance(nint host, uint look);
+    [LibraryImport(Dll)] internal static partial nint moke_schemes();
     [LibraryImport(Dll, StringMarshalling = StringMarshalling.Utf8)]
     internal static partial int moke_palette(string id, string tone, uint* colors);
     [LibraryImport(Dll)] internal static partial int moke_window_active(nint host, uint active);

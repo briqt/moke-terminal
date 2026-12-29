@@ -47,9 +47,10 @@ public sealed partial class MainWindow
         defaultId = id;
         defaultPending = true;
         long revision = ++defaultRevision;
-        Save("defaultShell", id.Patch(), ok =>
+        Save("defaultShell", id.Patch(), result =>
         {
             if (host.Closing) return;
+            bool ok = result.Ok();
             if (ok && revision > savedRevision)
             {
                 savedDefault = id;

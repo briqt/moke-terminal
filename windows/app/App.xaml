@@ -120,6 +120,12 @@
                 <Setter Property="Padding" Value="16,6"/>
                 <Setter Property="MinHeight" Value="56"/>
             </Style>
+            <Style TargetType="Border" x:Key="PreviewStyle">
+                <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}"/>
+                <Setter Property="BorderThickness" Value="1"/>
+                <Setter Property="CornerRadius" Value="{ThemeResource OverlayCornerRadius}"/>
+                <Setter Property="Margin" Value="0,16,0,0"/>
+            </Style>
             <Style TargetType="TextBlock" x:Key="PreferenceNote" BasedOn="{StaticResource CaptionTextBlockStyle}">
                 <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}"/>
             </Style>

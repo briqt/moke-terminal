@@ -25,11 +25,12 @@ public sealed partial class MainWindow
         SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline, Width = 132
     };
     private readonly StackPanel appearance = new(), input = new();
+    private StackPanel terminalGroup = null!;
     private readonly Button appearanceButton = new(), inputButton = new();
     private readonly Border appearanceHighlight = new(), inputHighlight = new();
     private readonly SwapChainPanel preview = new();
     private readonly UISettings system = new();
-    private TextBlock? transparencyNote;
+    private readonly Dictionary<Control, TextBlock> notes = [];
     private readonly DispatcherTimer placement = new() { Interval = TimeSpan.FromMilliseconds(300) };
     private static readonly string[] themeIds = ["system", "light", "dark"];
     private bool loading = true;
@@ -114,10 +115,12 @@ public sealed partial class MainWindow
         var sample = new Grid();
         sample.Children.Add(preview);
         sample.Children.Add(previewPlane);
-        appearance.Children.Add(new Border { Child = sample, CornerRadius = new CornerRadius(8), Margin = new Thickness(0, 16, 0, 0) });
+        appearance.Children.Add(new Border { Child = sample, Style = StyleFor("PreviewStyle") });
         var ui = Group(appearance, Strings.Interface);
         Setting(ui, themes, Strings.Theme, new ContentControl { Style = StyleFor("ThemeIcon"), Width = 16, Height = 16 });
         Setting(ui, transparent, Strings.Transparency, "\uE81E", Strings.NoTransparency);
+        terminalGroup = Group(appearance, Strings.Terminal);
+        SetUpColors(terminalGroup);
         Setting(Group(appearance, Strings.Typography), size, Strings.FontSize, "\uE8E9");
         var scroll = Group(input, Strings.Scrolling);
         Setting(scroll, rightClick, Strings.RightClick, "\uE77F");
@@ -239,7 +242,7 @@ public sealed partial class MainWindow
         {
             note = new TextBlock { Text = hint, Style = StyleFor("PreferenceNote") };
             info.Children.Add(note);
-            if (control == transparent) transparencyNote = note;
+            notes[control] = note;
         }
         Grid.SetColumn(info, 1);
         control.VerticalAlignment = VerticalAlignment.Center;
@@ -284,6 +287,15 @@ public sealed partial class MainWindow
         row.Children.Add(control);
         group.Children.Add(row);
         return row;
+    }
+
+    // The line below a title that only says something at times.
+    private void Note(Control control, string text)
+    {
+        if (!notes.TryGetValue(control, out var note)) return;
+        note.Text = text;
+        note.Visibility = text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        AutomationProperties.SetHelpText(control, text);
     }
 
     private Storyboard? entrance;
@@ -369,14 +381,18 @@ public sealed partial class MainWindow
         }
     }
 
-    private void Save(string key, JsonNode? value, Action<bool>? complete = null)
+    private void Save(string key, JsonNode? value, Action<JsonElement>? complete = null) =>
+        Save(new JsonObject { [key] = value }, complete);
+
+    // The answer to a saved change holds all settings as they are after it.
+    private void Save(JsonObject patch, Action<JsonElement>? complete = null)
     {
         if (loading || (host.Closing && host.Phase != ClosePhase.Preparing)) return;
-        if (!host.Send("set", args: new() { ["patch"] = new JsonObject { [key] = value } }, complete: result =>
+        if (!host.Send("set", args: new() { ["patch"] = patch }, complete: result =>
         {
             Report("settings", result.Ok() ? "" : result.Str("code") is "busy" or "closed" ? "" : "write");
-            complete?.Invoke(result.Ok());
-        })) complete?.Invoke(false);
+            complete?.Invoke(result);
+        })) complete?.Invoke(default);
     }
 
     private void ApplyTheme()

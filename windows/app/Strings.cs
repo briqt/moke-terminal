@@ -96,6 +96,12 @@ internal static partial class Strings
     internal static string Interface => Zh ? "界面" : "Interface";
     internal static string Theme => Zh ? "主题" : "Theme";
     internal static string[] Themes => Zh ? ["跟随系统", "浅色", "深色"] : ["System", "Light", "Dark"];
+    internal static string ColorScheme => Zh ? "配色" : "Color scheme";
+    internal static string MoreSchemes => Zh ? "更多（仅深色）" : "More (dark only)";
+    internal static string LightScheme(string name) => Zh ? $"浅色主题使用 {name}。" : $"The light theme uses {name}.";
+    internal static string SystemColors => Zh ? "系统对比度主题已开启，终端使用系统颜色。" : "A Windows contrast theme is on. Terminals use its colors.";
+    internal static string HighContrast => Zh ? "高对比度" : "High contrast";
+    internal static string SystemHighContrast => Zh ? "系统已开启高对比度。" : "High contrast is on in Windows.";
     internal static string Transparency => Zh ? "透明效果" : "Transparency effects";
     internal static string TerminalTransparent => Zh ? "终端背景透明" : "Transparent terminal background";
     internal static string Opacity => Zh ? "不透明度" : "Opacity";

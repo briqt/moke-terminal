@@ -16,12 +16,7 @@ public sealed partial class MainWindow
     private void UpdateBackdrop()
     {
         if (host.Closing) return;
-        if (transparencyNote != null)
-        {
-            transparencyNote.Visibility = system.AdvancedEffectsEnabled ? Visibility.Collapsed : Visibility.Visible;
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetHelpText(transparent,
-                system.AdvancedEffectsEnabled ? "" : Strings.NoTransparency);
-        }
+        Note(transparent, system.AdvancedEffectsEnabled ? "" : Strings.NoTransparency);
         Chrome.Visibility = Visibility.Visible;
         if (!transparent.IsOn || accessibility.HighContrast || !MicaController.IsSupported())
         {

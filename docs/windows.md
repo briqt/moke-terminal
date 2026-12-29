@@ -205,12 +205,20 @@ Otherwise, pasted text with any line break, even a final return, opens a
 preview in the current pane. Press Enter to paste or Escape to cancel.
 Ctrl+C stops the rest of a long paste.
 
-Open Settings from the sidebar to change the theme, transparency, font size,
-copy and paste behavior and close prompts. Under **Terminal and input**,
+Open Settings from the sidebar to change the theme, transparency, color scheme,
+high contrast, font size, copy and paste behavior and close prompts. Under **Terminal and input**,
 choose a shell with **Open by default**. Set its starting folder with
 **Starting folder for new sessions**.
 Changes apply immediately. These settings, the sidebar state and the window
 position are saved in the `.moke` folder of your user directory.
+
+A color scheme has a dark and a light side and follows the theme. Those under
+**More** only change the dark one. With **High contrast** on, text
+that is hard to tell from its background is made lighter or darker. While a
+Windows contrast theme is on, terminals use its colors instead. Some programs
+that are already running keep their earlier colors until they are restarted.
+Mosh doesn't tell programs the colors of the terminal, so in a mosh session
+they may choose ones that are meant for a dark background.
 
 ## About and crash reports
 
