@@ -15,7 +15,8 @@ import com.briqt.moke.core.uniffi.OperationId
 import com.briqt.moke.core.uniffi.ProgramStatus
 import com.briqt.moke.core.uniffi.StoreEdit
 import com.briqt.moke.core.uniffi.ReorderList
-import com.briqt.moke.core.uniffi.SessionTitleEntry
+import com.briqt.moke.core.uniffi.SessionRowRequest
+import com.briqt.moke.core.uniffi.SessionRowText
 import com.briqt.moke.core.uniffi.TmuxView
 import com.briqt.moke.core.uniffi.SessionTmuxPresence
 import com.briqt.moke.core.uniffi.commitListOrder
@@ -54,6 +55,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
@@ -94,13 +96,12 @@ class TermSession internal constructor(
     /** A refused connection never joins the hub. Keep only its destination, never a takeover. */
     internal val refusedTarget: TmuxSessionRef? = null,
     val title: StateFlow<String>,
-    private val baseTitleState: MutableStateFlow<String>,
     val customTitle: MutableStateFlow<String?>,
-    private val displayTitleState: MutableStateFlow<String>,
     val alive: StateFlow<Boolean>,
     val startedAt: Long,
     bindTmux: (TermSession) -> RustTmuxSession,
-    val copyMark: String? = null,
+    internal val opened: ULong = 0u,
+    internal val titles: SessionTitles = SessionTitles(),
     val customPrefix: MutableStateFlow<String?> = MutableStateFlow(null),
     val keepAliveEligible: Boolean = true,
     internal val fileBinding: OperationId? = null,
@@ -113,7 +114,7 @@ class TermSession internal constructor(
     internal val connectionId get() = scopeKey.connectionId
     internal var previousCatalog: TmuxUiState? = null
     internal var lastDirectory: SessionDirectory? = null
-    internal var lastTitle: String? = null
+    private var retainingTitle = false
 
     internal fun listing(directory: SessionDirectory?, where: Destination = destination.value) = ListedSession(
         host.id, SessionListRow(group.name, group.folder, scopeKey.targetStamp, directory?.path, directory?.targetKey,
@@ -145,16 +146,25 @@ class TermSession internal constructor(
 
     private val metadata = SessionMetadata(scopeKey, SessionDirectoryTarget(scopeKey, host.host, host.displayName))
     val directory: StateFlow<SessionDirectory?> = metadata.directory
+    internal val rowDirectory = metadata.rowDirectory
     val oscFileHint: StateFlow<String?> = metadata.oscFileHint
     init {
         controller.directoryReportFromTarget = metadata::fromTarget
     }
-    private val automaticPrefixState = MutableStateFlow("")
-    private val automaticTitleState = MutableStateFlow(host.displayName)
-    val automaticPrefix: StateFlow<String> = automaticPrefixState.asStateFlow()
-    val automaticTitle: StateFlow<String> = automaticTitleState.asStateFlow()
-    val displayTitle: StateFlow<String> = displayTitleState.asStateFlow()
-    val baseTitle: String get() = baseTitleState.value
+    // A remote home path is not known from login alone. Shell reports can still identify "~".
+    private val automatic = MutableStateFlow(SessionRowRequest(
+        label = group.name.coreText(), address = host.host.coreText(), user = host.username.coreText(),
+        custom = "", remoteSession = "", programTitle = "", directory = "", home = "",
+        // Keep the optional host part available when a page changes its grouping.
+        mosh = usesMosh, telnet = host.isTelnet, ungrouped = true,
+    ))
+    internal val automaticRow = automatic.asStateFlow()
+    internal var unnumbered: SessionRowText = SessionTitlePolicy.row(automatic.value, customPrefix.value, customTitle.value)
+        private set
+    private val visible = MutableStateFlow(unnumbered)
+    internal val row = visible.asStateFlow()
+    private val displayTitleState = MutableStateFlow(unnumbered.title)
+    val displayTitle = displayTitleState.asStateFlow()
     @Volatile var lastActivityAt: Long = startedAt
     val dataReady = MutableStateFlow(false)
     @Volatile internal var dataReadyAtElapsedMs: Long = -1L
@@ -221,34 +231,62 @@ class TermSession internal constructor(
         keepAliveEligible && alive.value && (session.started.value || appVisible)
     internal fun endMetadata() {
         lastDirectory = directory.value ?: lastDirectory
-        lastTitle = displayTitle.value
         metadata.end()
     }
-    internal fun refreshAutomaticTitle() {
+    /** Keep the last witnessed name across reconnect, without feeding a numbered name back to the core. */
+    internal fun retainTitle(old: TermSession, remote: String?) {
+        val previous = old.automaticRow.value
+        retainingTitle = true
+        resolve(if (remote != null) automatic.value.copy(remoteSession = remote.coreText()) else automatic.value.copy(
+            remoteSession = previous.remoteSession, programTitle = previous.programTitle, directory = previous.directory,
+        ))
+    }
+
+    private fun resolve(input: SessionRowRequest) {
+        automatic.value = input
+        unnumbered = SessionTitlePolicy.row(input, customPrefix.value, customTitle.value)
+    }
+
+    internal fun refreshAutomaticTitle(settled: Boolean = false) {
+        if (settled) retainingTitle = false
         val tmux = tmuxState.value
         metadata.update(tmux, alive.value)
-        if (!alive.value) return
-        // The server can return a client to its shell. Pending attachment and
-        // failed observations are not proof of that transition.
+        if (!alive.value) {
+            // Keep the last automatic values, but the user can still rename this row.
+            resolve(automatic.value)
+            return
+        }
+        // A failed observation does not prove a return to the shell.
         if (destination.value is Destination.Remote && tmux.currentBinding == null) {
-            if (tmux.presence !is TmuxPresence.Shell || tmux.snapshot?.verified != true || tmux.targetChanged) return
+            if (tmux.presence !is TmuxPresence.Shell || tmux.snapshot?.verified != true || tmux.targetChanged) {
+                resolve(automatic.value)
+                return
+            }
             destination.value = Destination.Shell
             lastDirectory = null
-            lastTitle = null
+            retainingTitle = false
         }
-        automaticPrefixState.value = SessionTitlePolicy.automaticPrefix(scopeKey, tmux, true)
+        val remote = SessionTitlePolicy.automaticPrefix(scopeKey, tmux, true)
         if (!undecided) tmux.currentBinding?.session?.let { destination.value = Destination.Remote(it.listKey()) }
         directory.value?.let { lastDirectory = it }
-        val pane = tmux.currentPane?.takeIf { alive.value && it.binding.scope == scopeKey }
-        val fallback = SessionTitlePolicy.fallback(host.displayName, directory.value)
-        baseTitleState.value = fallback
-        automaticTitleState.value = SessionTitlePolicy.automaticTitle(usesMosh, pane?.pane?.title, title.value, fallback)
+        val bound = tmux.currentBinding
+        val program = if (bound != null) {
+            tmux.currentPane?.takeIf { remote.isNotEmpty() && it.binding == bound }?.pane?.title
+        } else {
+            transport.program.value?.title?.takeIf { it.isNotBlank() } ?: title.value
+        }
+        val path = directory.value?.path ?: rowDirectory.value
+        if (bound != null || !program.isNullOrBlank() || path != null) retainingTitle = false
+        resolve(if (retainingTitle) automatic.value else automatic.value.copy(
+            remoteSession = remote,
+            programTitle = program?.takeIf(::wellFormedUtf16).orEmpty(),
+            directory = path.orEmpty(),
+        ))
     }
+
     internal fun updateDisplayTitle(title: String) {
-        if (!alive.value) return
-        if (tmuxState.value.currentBinding != null || destination.value !is Destination.Remote &&
-            (this.title.value.isNotBlank() || directory.value != null)) lastTitle = null
-        displayTitleState.value = lastTitle ?: title
+        visible.value = unnumbered.copy(title = title)
+        displayTitleState.value = title
     }
 }
 
@@ -264,6 +302,8 @@ class SessionManager internal constructor(
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val hostSequence = AtomicLong()
+    private val openingSequence = AtomicLong()
+    private val titles = SessionTitles()
     private val sessionJobs = ConcurrentHashMap<String, Job>()
     private var epochRoot: OperationId? = null
     private val networkEpochs = mutableMapOf<String, Long>()
@@ -319,12 +359,10 @@ class SessionManager internal constructor(
         val overrides = SessionTitlePolicy.inherit(carryFrom?.let {
             SessionTitleOverrides(it.customPrefix.value, it.customTitle.value)
         }, sameTarget)
-        val base = host.displayName
         // New connections inherit user values only, never another terminal's OSC, directory or pane.
         val title = MutableStateFlow("")
         val custom = MutableStateFlow(overrides.title)
         val prefix = MutableStateFlow(overrides.prefix)
-        val display = MutableStateFlow(inPlaceOf?.displayTitle?.value ?: SessionTitlePolicy.display(prefix.value, custom.value, "", base))
         val alive = MutableStateFlow(true)
         val keepAliveEligible = refusal == null && !ephemeral
         var created: TermSession? = null
@@ -387,12 +425,12 @@ class SessionManager internal constructor(
             id = id, host = host, controller = controller, session = session, transport = transport,
             jumpHost = jumpHost, network = network,
             scopeKey = scopeKey, sshInsteadOfMosh = fallbackToSsh,
-            tmuxIntent = actualIntent, title = title.asStateFlow(), baseTitleState = MutableStateFlow(base),
+            tmuxIntent = actualIntent, title = title.asStateFlow(),
             refusedTarget = if (refusal != null) (tmuxIntent as? TmuxIntent.Open)?.target else null,
-            customTitle = custom, displayTitleState = display, alive = alive.asStateFlow(),
+            customTitle = custom, alive = alive.asStateFlow(),
             startedAt = inPlaceOf?.startedAt ?: System.currentTimeMillis(),
             bindTmux = { tmux.bind(it, rememberEpoch) },
-            copyMark = carryFrom?.takeIf { sameTarget }?.let { nextCopyMark(host.id) },
+            opened = inPlaceOf?.opened ?: openingSequence.incrementAndGet().toULong(), titles = titles,
             customPrefix = prefix, keepAliveEligible = keepAliveEligible, fileBinding = fileBinding(),
         )
         created = ts
@@ -402,9 +440,7 @@ class SessionManager internal constructor(
             ts.draft.value = inPlaceOf.draft.value
             ts.lastActivityAt = inPlaceOf.lastActivityAt
             ts.lastDirectory = inPlaceOf.directory.value ?: inPlaceOf.lastDirectory
-            ts.lastTitle = if (inPlaceOf.undecided && tmuxIntent is TmuxIntent.Open)
-                SessionTitlePolicy.display(ts.customPrefix.value, ts.customTitle.value, tmuxIntent.target.name, host.displayName)
-            else inPlaceOf.displayTitle.value
+            ts.retainTitle(inPlaceOf, (tmuxIntent as? TmuxIntent.Open)?.target?.name?.takeIf { inPlaceOf.undecided })
             if (inPlaceOf.alive.value) ts.previousCatalog = inPlaceOf.tmuxShown.value.takeIf { it.snapshot?.verified == true }
         }
         val onUp: () -> Unit = {
@@ -419,7 +455,7 @@ class SessionManager internal constructor(
             if (get(ts.id) === ts && ts.transport.program.value == null && !controller.isForegroundVisible()) {
                 ts.attention.value = Attention(listOf(body, title).firstOrNull { !it.isNullOrBlank() })
                 if (TerminalAlerts.lacksPermission(appContext)) ts.unheard.value = true
-                TerminalAlerts.post(appContext, ts.id, ts.displayTitle.value, title, body)
+                TerminalAlerts.post(appContext, ts.id, notificationTitle(ts), title, body)
             }
         }
         controller.canUploadAttachments = { attachmentUploads.canUpload(ts) }
@@ -445,11 +481,12 @@ class SessionManager internal constructor(
         old?.let { dispose(it, true) }
         consume?.takeUnless { it === old }?.let { dispose(it, true) }
         if (ts.keepAliveEligible) MokeSessionService.ensureRunning(appContext)
-        val titles = merge(ts.title.map { Unit }, ts.customTitle.map { Unit }, ts.customPrefix.map { Unit },
-            ts.tmuxShown.map { Unit }, ts.alive.map { Unit }, ts.directory.map { Unit })
+        val titleChanges = merge(ts.title.map { Unit }, ts.customTitle.map { Unit }, ts.customPrefix.map { Unit },
+            ts.tmuxShown.map { Unit }, ts.alive.map { Unit }, ts.directory.map { Unit },
+            ts.rowDirectory.map { Unit }, ts.transport.program.map { it?.title }.distinctUntilChanged().map { Unit })
             .onEach { ts.refreshAutomaticTitle(); refreshDisplayTitles() }
         val reports = ts.transport.program.distinctUntilChangedBy { it?.copy(app = "", title = "") }.onEach { reported(ts, it) }
-        sessionJobs[ts.connectionId] = scope.launch { titles.launchIn(this); reports.launchIn(this) }
+        sessionJobs[ts.connectionId] = scope.launch { titleChanges.launchIn(this); reports.launchIn(this) }
         refreshDisplayTitles()
     }
 
@@ -460,7 +497,7 @@ class SessionManager internal constructor(
         val choice = current?.let { Destination.Remote(it.listKey()) } ?: Destination.Shell
         if (!ts.destination.compareAndSet(Destination.Undecided, choice)) return false
         if (current == null) ts.transport.control(ScreenCommand.LOGIN) { it.chooseShell() }
-        ts.lastTitle = null
+        ts.refreshAutomaticTitle(settled = true)
         refreshDisplayTitles()
         scope.launch { for (port in PortForwards.parsePorts(ts.host.forwardPorts).ports) ts.forwards?.start(port) }
         return true
@@ -554,7 +591,7 @@ class SessionManager internal constructor(
             null, SessionMark.WORKING -> TerminalAlerts.withdraw(appContext, ts.id)
             else -> if (!ts.controller.isForegroundVisible()) {
                 if (news.mark == SessionMark.WANTED && TerminalAlerts.lacksPermission(appContext)) ts.unheard.value = true
-                TerminalAlerts.post(appContext, ts.id, ts.displayTitle.value, program?.title, news.words ?: news.label?.let { appContext.localized(it) })
+                TerminalAlerts.post(appContext, ts.id, notificationTitle(ts), program?.title, news.words ?: news.label?.let { appContext.localized(it) })
             }
         }
     }
@@ -633,17 +670,14 @@ class SessionManager internal constructor(
         stores.submit(StoreEdit.EpochAdvance(id)).epoch != null
     }
 
-    private fun refreshDisplayTitles() {
-        val list = _sessions.value
-        val titles = SessionTitlePolicy.displayTitles(list.map {
-            SessionTitleEntry(it.scopeKey.targetStamp, it.customPrefix.value, it.customTitle.value,
-                it.automaticPrefix.value, it.automaticTitle.value, it.copyMark)
-        })
-        list.zip(titles).forEach { (item, title) -> item.updateDisplayTitle(title) }
-    }
+    private fun refreshDisplayTitles() = titles.publish(_sessions.value)
 
-    private fun nextCopyMark(hostId: String): String =
-        SessionTitlePolicy.nextCopyMark(_sessions.value.filter { it.host.id == hostId }.map { it.copyMark })
+    // The terminal can change its title and ring in the same frame, before the flow collector runs.
+    private fun notificationTitle(ts: TermSession): String {
+        ts.refreshAutomaticTitle()
+        refreshDisplayTitles()
+        return ts.displayTitle.value
+    }
 
     fun get(id: String): TermSession? = _sessions.value.firstOrNull { it.id == id }
 

@@ -1,6 +1,7 @@
 package com.briqt.moke.terminal
 
 import com.briqt.moke.core.uniffi.sessionSafeText
+import com.briqt.moke.core.uniffi.sessionRowDirectory
 import java.io.ByteArrayOutputStream
 import java.net.URI
 import java.nio.ByteBuffer
@@ -132,6 +133,9 @@ internal class SessionMetadata(private val scope: TmuxScope, private val target:
     private val lock = Any()
     private val state = MutableStateFlow<SessionDirectory?>(null)
     val directory: StateFlow<SessionDirectory?> = state.asStateFlow()
+    // Unqualified OSC 7 paths are display text only, never a grouping or file operation target.
+    private val displayPath = MutableStateFlow<String?>(null)
+    val rowDirectory = displayPath.asStateFlow()
     private val fileHintState = MutableStateFlow<String?>(null)
     val oscFileHint: StateFlow<String?> = fileHintState.asStateFlow()
     private var ended = false
@@ -160,9 +164,11 @@ internal class SessionMetadata(private val scope: TmuxScope, private val target:
         if (context != null && context != next) {
             osc = null
             oscHint = null
+            displayPath.value = null
         }
         if (targetChanged || observed.currentBinding != null) {
             oscHint = null
+            displayPath.value = null
         }
         context = next
         tmux = observed
@@ -173,6 +179,8 @@ internal class SessionMetadata(private val scope: TmuxScope, private val target:
         if (ended || targetChanged) return@synchronized
         val parsed = OscDirectoryReport.parse(rawUri)
         osc = parsed?.let(target::reported)
+        displayPath.value = if (tmux.currentBinding == null && osc == null && parsed != null)
+            sessionRowDirectory(rawUri) else null
         oscHint = if (tmux.currentBinding != null) null else parsed?.path
         publish()
     }
@@ -184,6 +192,7 @@ internal class SessionMetadata(private val scope: TmuxScope, private val target:
 
     private fun endLocked() {
         ended = true
+        displayPath.value = null
         osc = null
         oscHint = null
         state.value = null

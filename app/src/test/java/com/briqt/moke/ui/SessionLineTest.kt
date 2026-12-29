@@ -1,6 +1,7 @@
 package com.briqt.moke.ui
 
-import com.briqt.moke.terminal.SessionDirectory
+import com.briqt.moke.core.uniffi.SessionRowRequest
+import com.briqt.moke.core.uniffi.sessionRow
 import java.util.Locale
 import com.briqt.moke.data.GroupBy
 import kotlinx.coroutines.channels.Channel
@@ -18,14 +19,16 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36], application = android.app.Application::class)
 class SessionLineTest {
-    private val api = SessionDirectory("/srv/api", "target", "web-01")
-
-    @Test fun `the grouping alone determines whether the host is named`() {
-        fun line(mode: GroupBy, status: String? = null) = sessionLine("web-01", "web-01", mode, api, status, "mosh")
+    @Test fun allGroupsKeepTheDetailAndTransportAroundLocalizedStatus() {
+        val input = SessionRowRequest("web-01", "box", "dev", "", "", "", "/srv/api", "", true, false, true)
+        fun line(mode: GroupBy, status: String? = null) = sessionLine(sessionRow(input), mode, status)
         assertEquals("web-01 · /srv/api · mosh", line(GroupBy.NONE))
         assertEquals("web-01 · Bell · mosh", line(GroupBy.CONNECTION, "Bell"))
         assertEquals("/srv/api · mosh", line(GroupBy.HOST))
-        assertEquals("mosh", line(GroupBy.PROJECT))
+        assertEquals("web-01 · /srv/api · mosh", line(GroupBy.PROJECT))
+        val shell = input.copy(mosh = false, directory = "")
+        assertEquals("dev@box", sessionLine(sessionRow(shell), GroupBy.HOST, " "))
+        assertEquals("box · Telnet", sessionLine(sessionRow(shell.copy(telnet = true, user = "")), GroupBy.HOST, null))
     }
 
     @Test fun `a title that keeps changing is drawn once in a while and ends as it is`() = runBlocking {

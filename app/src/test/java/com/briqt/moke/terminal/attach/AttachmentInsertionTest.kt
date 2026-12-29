@@ -126,8 +126,8 @@ class AttachmentInsertionTest {
     ) = TermSession(
         id = "s", host = host.summary(), keepAliveEligible = persistent, controller = controller, session = session, transport = transport,
         jumpHost = null, network = null, scopeKey = TmuxScope("host", "session"), tmuxIntent = TmuxIntent.None,
-        title = MutableStateFlow(""), baseTitleState = MutableStateFlow(""), customTitle = MutableStateFlow(null),
-        displayTitleState = MutableStateFlow(""), alive = MutableStateFlow(true), startedAt = 0,
+        title = MutableStateFlow(""), customTitle = MutableStateFlow(null),
+        alive = MutableStateFlow(true), startedAt = 0,
         bindTmux = { RustTmuxSession(it, 0, NoCommands, app) },
     )
     private val ts = target()
