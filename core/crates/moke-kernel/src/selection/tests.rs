@@ -781,3 +781,64 @@ fn logical_line_is_not_limited_to_the_recognition_window() {
     let alt = selected(run(select_all(&l, 1, 6))).0;
     assert_eq!(copied(&l, alt), "new\n\n\n");
 }
+
+#[test]
+fn direct_link_uses_proven_spans_without_replacing_the_selection() {
+    let url = "https://example.org/中文?a=1&b=2#end";
+    let l = Local::new(24, 4, format!("go {url}。 next").as_bytes());
+    let f = l.shot();
+    let (held, _) = selected(run(pointer(
+        &l,
+        1,
+        at(f, 0, 0),
+        Pointer::Start(Granularity::Word),
+        CAPS,
+        none(),
+    )));
+    for cell in [at(f, 0, 4), at(f, 1, 4)] {
+        let link = run(link_at(&l, cell)).unwrap().unwrap();
+        assert_eq!(link.url, url);
+        assert_eq!(
+            link.spans,
+            [
+                Span {
+                    row: 0,
+                    start: 3,
+                    end: 23
+                },
+                Span {
+                    row: 1,
+                    start: 0,
+                    end: 16
+                }
+            ]
+        );
+    }
+    assert!(run(link_at(&l, at(f, 0, 1))).unwrap().is_none());
+    assert_eq!(copied(&l, held), "go");
+
+    // A rewrite between sampling and launching must invalidate the action.
+    l.before(vec![
+        None,
+        Some(Box::new(|t| {
+            t.feed(b"\x1b[1;9H!").unwrap();
+        })),
+    ]);
+    assert!(run(link_at(&l, at(f, 0, 4))).unwrap().is_none());
+}
+
+#[test]
+fn direct_link_respects_explicit_target_and_open_policy() {
+    for (target, opens) in [
+        ("https://example.org/?x=1&y=2#here", true),
+        ("http://example.org", true),
+        ("https://localhost:8080/", false),
+        ("file:///tmp/a", false),
+        ("https://example.org/\u{202e}text", false),
+    ] {
+        let label = format!("\x1b]8;;{target}\x07two words\x1b]8;;\x07");
+        let l = Local::new(40, 4, label.as_bytes());
+        let link = run(link_at(&l, at(l.shot(), 0, 2))).unwrap();
+        assert_eq!(link.map(|h| h.url), opens.then(|| target.to_owned()));
+    }
+}

@@ -5,8 +5,8 @@
 //! the engine resolves, holds and revokes the selection. Classification
 //! runs between the two session turns of a press, outside the session.
 mod recognize;
-use moke_text::{DirectoryEvidence, PaneLines};
 pub use moke_text::SelectionCaps;
+use moke_text::{DirectoryEvidence, PaneLines};
 use moke_text::{GridSpan, SelectionStamp, TextAction, TextEntity, TextHit};
 use moke_vt::Error as VtError;
 use moke_vt::engine::PointerStep;
@@ -283,6 +283,52 @@ fn plan(
         })),
         _ => Ok(None),
     }
+}
+
+/// Directly openable link and its spans in the supplied frame's coordinates.
+pub struct OpenLink {
+    pub url: String,
+    pub spans: Vec<Span>,
+}
+
+/// A hover or direct click has no selection or confirmation UI. Classify
+/// only proven rows and check the sample again before returning a target.
+pub async fn link_at<A: Access>(access: &A, at: VtFrameCell) -> Result<Option<OpenLink>, VtError> {
+    let (binding, cell) = cell(at)?;
+    let Outcome::Done(probe) = access
+        .with(move |t| t.inspect_cell(binding, cell))
+        .await??
+    else {
+        return Ok(None);
+    };
+    let caps = SelectionCaps {
+        can_open: true,
+        can_forward: false,
+        can_sftp: false,
+    };
+    let evidence = VtEvidence {
+        directories: vec![],
+        pane_lines: None,
+        basis: None,
+    };
+    let Some(Plan {
+        hit: Some(hit),
+        mut spans,
+        ..
+    }) = plan(&probe, false, caps, evidence)?
+    else {
+        return Ok(None);
+    };
+    if !hit.actions.contains(&TextAction::Open) || hit.needs_confirm || hit.may_be_cut {
+        return Ok(None);
+    }
+    for span in &mut spans {
+        span.row += at.row - probe.point.row;
+    }
+    if !access.with(move |t| t.inspection_current(&probe)).await? {
+        return Ok(None);
+    }
+    Ok(hit.url.map(|url| OpenLink { url, spans }))
 }
 
 /// Probe, classify outside the session, commit; on changed content resample
