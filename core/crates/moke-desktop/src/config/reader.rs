@@ -86,6 +86,7 @@ struct Reader {
     bytes: usize,
     entries: usize,
     seen: HashMap<(bool, PathBuf), usize>,
+    reading: PathBuf,
 }
 
 impl Reader {
@@ -98,6 +99,7 @@ impl Reader {
         files: &mut Vec<SshConfigFile>,
         matches: &mut BTreeMap<String, Vec<usize>>,
     ) -> Result<Option<usize>> {
+        self.reading.clone_from(&path);
         let root = roots.candidate(&path, system)?;
         let path = self.scan.normalize(&path, root)?;
         if let Some(index) = self.seen.get(&(system, path.clone())) {
@@ -147,6 +149,7 @@ impl Reader {
                 return Err("too_large");
             }
             let path = Path::new(&pattern);
+            self.reading = path.to_owned();
             let root = roots.candidate(path, system)?;
             let path = self.scan.normalize(path, root)?;
             #[cfg(windows)]
@@ -175,6 +178,21 @@ impl Reader {
 
 impl Snapshot {
     pub fn read(target: Option<PathBuf>, observe: impl FnOnce(Arc<Changes>)) -> Result<Self> {
+        Self::load(target, observe, false)
+    }
+
+    pub fn for_listing(
+        target: Option<PathBuf>,
+        observe: impl FnOnce(Arc<Changes>),
+    ) -> Result<Self> {
+        Self::load(target, observe, true)
+    }
+
+    fn load(
+        target: Option<PathBuf>,
+        observe: impl FnOnce(Arc<Changes>),
+        listing: bool,
+    ) -> Result<Self> {
         let (roots, username) = Roots::new(target)?;
         let mut reader = Reader::default();
         let mut context = SshConfigContext {
@@ -185,6 +203,7 @@ impl Snapshot {
         };
         let mut files = vec![];
         let mut matches = SshConfigMatches::default();
+        let mut system_failure = None;
         let result = reader
             .file(
                 &roots,
@@ -195,20 +214,25 @@ impl Snapshot {
                 &mut matches.user,
             )
             .and_then(|_| {
-                // A missing user configuration is an empty Unix listing.
-                // Keep the watches registered on its existing parents.
-                #[cfg(unix)]
-                if files.is_empty() {
-                    return Ok(None);
-                }
-                reader.file(
+                let system = reader.file(
                     &roots,
                     roots.system.join("ssh_config"),
                     true,
                     0,
                     &mut context.system,
                     &mut matches.system,
-                )
+                );
+                match system {
+                    // Never mix a partial system policy with the user's rules.
+                    // A racing replacement invalidates the whole snapshot.
+                    Err(code) if listing && code != "busy" => {
+                        context.system.clear();
+                        matches.system.clear();
+                        system_failure = Some(roots.display(&reader.reading.to_string_lossy()));
+                        Ok(None)
+                    }
+                    result => result,
+                }
             });
         let changes = Arc::new(reader.scan.changes);
         if !changes.is_empty() {
@@ -220,6 +244,7 @@ impl Snapshot {
         }
         Ok(Self {
             roots,
+            system_failure,
             files,
             context,
             changes,

@@ -31,6 +31,8 @@ pub(crate) struct Roots {
 
 pub(crate) struct Snapshot {
     pub roots: Roots,
+    /// Only a catalog listing can be incomplete. Never authorize its routes.
+    pub system_failure: Option<String>,
     pub files: Vec<SshConfigFile>,
     pub context: SshConfigContext,
     pub changes: Arc<Changes>,
