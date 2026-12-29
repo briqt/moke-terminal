@@ -6,8 +6,8 @@
 mod blocks;
 pub mod crashes;
 mod document;
-pub mod images;
 mod dpapi;
+pub mod images;
 mod private;
 
 use crate::local_shell::Preferences;
