@@ -91,6 +91,9 @@ pub enum Op {
     TransportEvent,
     TelnetCoding,
     ControlLogin,
+    NetworkOpen,
+    NetworkClose,
+    NetworkStatus,
 }
 impl Op {
     pub fn is_preference_write(self) -> bool {
@@ -106,6 +109,9 @@ impl Op {
         let op = match v.get("op")?.as_str()? {
             "info" if view == 0 => Self::Info,
             "restoreWindow" if view == 0 => Self::RestoreWindow,
+            "networkOpen" if view == 0 => Self::NetworkOpen,
+            "networkClose" if view == 0 => Self::NetworkClose,
+            "networkStatus" if view == 0 => Self::NetworkStatus,
             "settings" if view == 0 => Self::Settings,
             "set" if view == 0 && v["patch"].is_object() => Self::Set,
             "shells" if view == 0 => Self::Shells,

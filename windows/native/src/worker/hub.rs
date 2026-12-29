@@ -3,6 +3,7 @@
 
 use super::*;
 mod choices;
+mod network;
 mod remote;
 mod transport;
 mod window;
@@ -157,7 +158,9 @@ impl Hub {
         if !kernel.sessions.finish().await {
             self.shared.events.notify(0, "error", json!("closed"));
         }
+        kernel.networks.seal();
         let _ = tokio::time::timeout(Duration::from_secs(2), kernel.catalog.finish()).await;
+        let _ = kernel.networks.close().await;
     }
     fn index(&self, id: u64) -> Option<usize> {
         self.views.iter().position(|v| v.id == id)
@@ -604,6 +607,10 @@ impl Hub {
                 self.views[i].find_command(id, op, &job.args).await?;
             }
             Op::RestoreWindow => return self.restore_window(kernel, &job).await.map(Some),
+            Op::NetworkOpen | Op::NetworkClose | Op::NetworkStatus => {
+                self.network(kernel, job);
+                return Ok(None);
+            }
             Op::Info => {
                 if job.args["tmuxClose"] == 1 {
                     self.remote_management = true;

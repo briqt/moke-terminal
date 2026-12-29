@@ -686,3 +686,37 @@ report object. The private numeric capture fields stay on disk. Reports use
 Native failures use native_crash, Rust panics use uncaught, and managed
 failures use uncaught or oom. Retain five reports. Suppress the startup
 notice from the third consecutive failure with gaps of at most ten seconds.
+
+## Network runtime
+
+These numbered commands omit `view`. Wait for the preceding lifecycle result
+before issuing a dependent command. The host supplies all paths. The network
+helper must be installed next to the application as `moke-netbridge.exe`.
+
+| Command | Result |
+| --- | --- |
+| `{"op":"networkOpen"}` | Bind the kernel network root and its encrypted identity store. Opening returns before the initial identity scan completes. The first bridge call starts the helper. A duplicate open returns `busy`. |
+| `{"op":"networkClose"}` | Seal the root and drain its work. Success releases the process and storage. Closing a closed root succeeds. `busy` leaves the root sealed while cleanup is incomplete. |
+| `{"op":"networkStatus"}` | Read the current root and the kernel's network snapshot. This does not open a root. |
+
+The `data` of a successful status result has a `state`. For `closed`, `closing`
+or `failed`, discard previous entries. A failed helper cannot restart on the
+same root. Discard its tickets and relays. A lost result after dispatch has
+unknown effect. Never replay a call or switch to a direct route.
+
+`idle` means the root is open without a helper. `running` means the helper is
+present. Both include a kernel snapshot version and a `networks` array.
+
+```json
+{"state":"idle","version":2,"networks":[{"id":"sample","running":false,"leases":0,"phase":"checking","loggedIn":null,"expired":false,"login":null}]}
+```
+
+Each entry uses the saved network ID. The entry's `running` and `leases`
+describe the current identity or proxy revision. For a proxy, `phase` and
+`loggedIn` are null. A null login marker for a node means unread. Node phases
+are `checking`, `notLoggedIn`, `connecting`, `waitingBrowser`, `waitingApproval`,
+`expired`, `loggedIn` and `active`. An optional `login` carries an attempt number
+and a state of `busy`, `browser` or `failed`. A failed login has an `error` of
+kind `inUse`, `network` (bridge code) or `store` (storage status code).
+No credentials or authorization URLs appear in this snapshot. A `read` error
+leaves the catalog unknown. Discard a `stale` result from a replaced root.
