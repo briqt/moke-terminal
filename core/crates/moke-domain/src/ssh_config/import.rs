@@ -535,8 +535,13 @@ fn preview(
             },
             brings: jump_row.0,
             waits_for: jump_row.1,
-            actions,
             saved_name: host.map(display_name).unwrap_or_default(),
+            digest: if actions.is_empty() {
+                String::new()
+            } else {
+                digest_of(entry)
+            },
+            actions,
             problem: target.problem.clone(),
         };
         if entry.is_code_host() {
@@ -578,10 +583,33 @@ fn preview(
         key.name = key_name(&key.path, &paths);
     }
     digest.update(format!("{out:?}"));
+    out.revision = hex(digest);
+    out
+}
+
+fn hex(digest: Sha256) -> String {
+    let mut out = String::new();
     for byte in digest.finalize() {
-        write!(out.revision, "{byte:02x}").expect("text");
+        write!(out, "{byte:02x}").expect("text");
     }
     out
+}
+
+/// Made from the very records an import would save, so that nothing can be left out of it.
+fn digest_of(entry: &Entry) -> String {
+    let mut digest = Sha256::new();
+    for entry in [Some(entry), entry.target.jump.as_deref()]
+        .into_iter()
+        .flatten()
+    {
+        let host = new_host(String::new(), entry, String::new(), 0);
+        let host = host.map(|record| {
+            let extra = Object::new();
+            Stored { record, extra }.value()
+        });
+        digest.update(format!("{host:?}"));
+    }
+    hex(digest)
 }
 
 /// The row that comes along, and the one to decide on first.
@@ -594,7 +622,7 @@ fn jump_rows(matcher: &Matcher, index: usize, actions: &[Action]) -> (Option<u32
 }
 
 fn last_part(path: &str) -> &str {
-    path.rsplit('/').next().unwrap_or_default()
+    path.rsplit(['/', '\\']).next().unwrap_or_default()
 }
 
 fn key_name(path: &str, all: &[String]) -> String {
@@ -827,36 +855,13 @@ impl Import<'_> {
         Ok(id)
     }
 
-    fn origin(&self, entry: &Entry) -> ConfigOrigin {
-        let jump = entry.target.jump.iter();
-        ConfigOrigin {
-            names: entry.names.clone(),
-            place: entry.target.place.clone(),
-            via: jump.map(|j| j.target.place.clone()).collect(),
-            key_path: entry.target.key_path.clone(),
-            imported_at: self.now,
-        }
-    }
-
     fn new_host(&self, id: String, entry: &Entry, jump: String) -> Result<RestoreHost, Error> {
-        let target = &entry.target;
-        let ports: Vec<_> = target.forward_ports.iter().map(i32::to_string).collect();
-        let mut fields = json!({
-            "id": id,
-            "label": entry.title,
-            "startupCommand": target.startup_command,
-            "forwardPorts": ports.join(", "),
-        });
-        let fields = fields.as_object_mut().expect("object");
-        let mut host = RestoreHost::decode(fields, |_, _| String::new(), || Err(Error::Invalid))?;
-        self.connect(&mut host, entry, jump);
-        self.log_in(&mut host, &target.key_path);
-        Ok(host)
+        new_host(id, entry, jump, self.now)
     }
 
     fn updated(&self, before: &RestoreHost, entry: &Entry, jump: String) -> RestoreHost {
         let mut host = before.clone();
-        self.connect(&mut host, entry, jump);
+        connect(&mut host, entry, jump, self.now);
         // It leads elsewhere now, or is for somebody else, and must not send the old password
         // there. A key gives nothing away, so the chosen one stays.
         if way(&host) != way(before) {
@@ -867,32 +872,54 @@ impl Import<'_> {
         // waiting for a key that the file does not name any more.
         if host.auth_type == RestoreAuthType::TailscaleSsh || (wants_key(&host) && path.is_empty())
         {
-            self.log_in(&mut host, path);
+            log_in(&mut host, path);
         }
         host
     }
+}
 
-    fn connect(&self, host: &mut RestoreHost, entry: &Entry, jump: String) {
-        let place = &entry.target.place;
-        host.host.clone_from(&place.address);
-        host.port = place.port;
-        host.username.clone_from(&place.username);
-        host.jump_host_id = jump;
-        host.network_id.clear();
-        host.ssh_config = Some(self.origin(entry));
-    }
+fn new_host(id: String, entry: &Entry, jump: String, now: i64) -> Result<RestoreHost, Error> {
+    let target = &entry.target;
+    let ports: Vec<_> = target.forward_ports.iter().map(i32::to_string).collect();
+    let mut fields = json!({
+        "id": id,
+        "label": entry.title,
+        "startupCommand": target.startup_command,
+        "forwardPorts": ports.join(", "),
+    });
+    let fields = fields.as_object_mut().expect("object");
+    let mut host = RestoreHost::decode(fields, |_, _| String::new(), || Err(Error::Invalid))?;
+    connect(&mut host, entry, jump, now);
+    log_in(&mut host, &target.key_path);
+    Ok(host)
+}
 
-    fn log_in(&self, host: &mut RestoreHost, path: &str) {
-        host.private_key_pem.clear();
-        host.passphrase.clear();
-        host.key_id.clear();
-        // Which key belongs to the file is chosen afterwards.
-        host.auth_type = if path.is_empty() {
-            RestoreAuthType::Password
-        } else {
-            RestoreAuthType::Key
-        };
-    }
+fn connect(host: &mut RestoreHost, entry: &Entry, jump: String, now: i64) {
+    let target = &entry.target;
+    host.host.clone_from(&target.place.address);
+    host.port = target.place.port;
+    host.username.clone_from(&target.place.username);
+    host.jump_host_id = jump;
+    host.network_id.clear();
+    host.ssh_config = Some(ConfigOrigin {
+        names: entry.names.clone(),
+        place: target.place.clone(),
+        via: target.jump.iter().map(|j| j.target.place.clone()).collect(),
+        key_path: target.key_path.clone(),
+        imported_at: now,
+    });
+}
+
+fn log_in(host: &mut RestoreHost, path: &str) {
+    host.private_key_pem.clear();
+    host.passphrase.clear();
+    host.key_id.clear();
+    // Which key belongs to the file is chosen afterwards.
+    host.auth_type = if path.is_empty() {
+        RestoreAuthType::Password
+    } else {
+        RestoreAuthType::Key
+    };
 }
 
 /// Logs in to these hosts with a saved key from now on.

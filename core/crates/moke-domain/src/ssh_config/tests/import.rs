@@ -841,6 +841,56 @@ fn a_list_holds_only_as_long_as_the_hosts_stay_where_they_are() {
 }
 
 #[test]
+fn a_list_holds_only_as_long_as_the_files_say_the_same() {
+    let hosts = json!([
+        {"id": "b", "label": "both", "host": "10.0.0.9", "username": "me", "authType": "KEY", "keyId": "k",
+         "sshConfig": {"names": ["both"], "host": "10.0.0.2", "port": 22, "username": "me"}},
+    ]);
+    let text = "Host a\n  HostName 10.0.0.1\nHost both\n  HostName 10.0.0.3\n  IdentityFile ~/.ssh/k\n\
+                Host in\n  ProxyJump you@hop\nHost hop\n  HostName 10.0.0.4\n";
+    // What is not in the list by itself is refused all the same.
+    for (name, action, from, to) in [
+        (
+            "a",
+            Action::Add,
+            "10.0.0.1",
+            "10.0.0.1\n  RemoteCommand reboot",
+        ),
+        (
+            "a",
+            Action::Add,
+            "10.0.0.1",
+            "10.0.0.1\n  LocalForward 8080 localhost:8080",
+        ),
+        ("both", Action::Add, "~/.ssh/k", "~/.ssh/other"),
+        ("in", Action::Add, "10.0.0.4", "10.0.0.5"),
+    ] {
+        let mut device = Device::new(hosts.clone());
+        let mut request = device.request(text, &[(name, action)]);
+        let changed = text.replace(from, to);
+        assert_ne!(changed, text);
+        request.files = vec![file("config", &changed)];
+        assert_eq!(device.apply(&request), Err(Error::Conflict), "{to}");
+        let digest = |text| row(&device.preview(text), name).digest.clone();
+        assert_ne!(digest(text), digest(&changed), "{to}");
+        // Another host has nothing to do with it.
+        let elsewhere = format!("{text}Host z\n  HostName 10.0.0.8\n");
+        assert_eq!(digest(text), digest(&elsewhere));
+    }
+}
+
+#[test]
+fn a_key_is_named_by_its_file_with_either_separator() {
+    let device = Device::new(json!([]));
+    let named = |path: &str| {
+        let text = format!("Host a\n  HostName 10.0.0.1\n  IdentityFile {path}\n");
+        device.preview(&text).keys[0].name.clone()
+    };
+    assert_eq!(named("~/.ssh/id_work"), "id_work");
+    assert_eq!(named(r"C:\Users\alice\.ssh\id_work"), "id_work");
+}
+
+#[test]
 fn what_an_import_remembers_outlives_versions_that_do_not_know_it() {
     let mut device = Device::new(json!([]));
     device.accept("Host a\n  HostName 10.0.0.1\n");

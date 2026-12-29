@@ -115,6 +115,9 @@ pub struct SshConfigRow {
     /// What differs from the saved host.
     pub changes: Vec<SshConfigChange>,
     pub problem: Option<SshConfigProblem>,
+    /// Stands for all that would be saved for it and its jump host, also what is not in the list
+    /// by itself. Empty if it cannot be chosen.
+    pub digest: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
