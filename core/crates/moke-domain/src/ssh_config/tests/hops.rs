@@ -304,6 +304,8 @@ const WAYS: &[&str] = &[
     "ProxyJump gw#2",
     "ProxyJump user#1@gw",
     "ProxyJump \"ops@gw\"",
+    "ProxyJump \"-gw\"",
+    "ProxyJump \"\"",
     "ProxyJump app",
     r"ProxyJump corp\me@gw",
     "ProxyJump $USER@gw",

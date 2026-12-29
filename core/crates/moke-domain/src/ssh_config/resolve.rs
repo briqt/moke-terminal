@@ -174,7 +174,9 @@ impl Resolved {
             // The shell that ssh starts takes the quotes off a name of its own.
             for hop in hops.iter_mut().flatten() {
                 let quoted = hop.host.strip_prefix('"');
-                if let Some(name) = quoted.and_then(|h| h.strip_suffix('"')) {
+                let name = quoted.and_then(|h| h.strip_suffix('"'));
+                // Without them, these are an option and nothing at all.
+                if let Some(name) = name.filter(|n| !n.is_empty() && !n.starts_with('-')) {
                     hop.host = name.to_owned();
                 }
             }
