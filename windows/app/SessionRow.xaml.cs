@@ -212,6 +212,7 @@ public sealed partial class SessionRow : UserControl
         };
         if (next == fullDetail) return;
         fullDetail = next;
+        DetailArea.Visibility = next.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         FitPath();
     }
 

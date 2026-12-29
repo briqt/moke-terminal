@@ -78,8 +78,7 @@ public sealed partial class MainWindow
             Grid.SetRowSpan(navigation, small ? 1 : 2);
             Grid.SetColumn(OptionsLayer, small ? 0 : 1);
             Grid.SetColumnSpan(OptionsLayer, small ? 2 : 1);
-            OptionsLayer.CornerRadius = new CornerRadius(small ? 0 : 8, 0, 0, 0);
-            OptionsLayer.BorderThickness = new Thickness(small ? 0 : 1, 1, 0, 0);
+            SetPaneEdge(OptionsLayer, !small);
             appearance.Margin = input.Margin = about.Margin = new Thickness(small ? 16 : 32);
         };
         void Page(Button button, Border selection, StackPanel page, string title, FrameworkElement icon)

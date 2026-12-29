@@ -146,6 +146,13 @@ public sealed partial class MainWindow
         };
     }
 
+    // A floating sidebar covers the work area instead of sharing its edge.
+    private static void SetPaneEdge(Border pane, bool hasLeftPane)
+    {
+        pane.CornerRadius = new CornerRadius(hasLeftPane ? 8 : 0, 0, 0, 0);
+        pane.BorderThickness = new Thickness(hasLeftPane ? 1 : 0, 1, 0, 0);
+    }
+
     private void Layout(double width)
     {
         if (Root.XamlRoot == null || width <= 0 || host.Closing) return;
@@ -164,6 +171,10 @@ public sealed partial class MainWindow
         bool before = compact;
         compact = narrow ? !expandOnce : collapsed;
         bool docked = !narrow && !compact;
+        SetPaneEdge(TerminalEdge, docked);
+        TerminalPaper.CornerRadius = TerminalEdge.CornerRadius;
+        SetPaneEdge(LoginPane, docked);
+        SetPaneEdge(ChoosePane, docked);
         var mode = narrow ? SplitViewDisplayMode.Overlay : SplitViewDisplayMode.Inline;
         if (Workspace.DisplayMode != mode)
         {
@@ -177,11 +188,13 @@ public sealed partial class MainWindow
         SidebarCover.Visibility = narrow ? Visibility.Visible : Visibility.Collapsed;
         Splitter.Visibility = docked && !settings ? Visibility.Visible : Visibility.Collapsed;
         Splitter.Margin = new Thickness(sidebarWidth - 4, 0, 0, 0);
-        Tools.Margin = new Thickness(left, 0, 0, 0);
+        // Keep the full drag region but center its content on the standard caption buttons.
+        const double captionGap = 2;
+        Tools.Margin = new Thickness(left, 0, 0, captionGap);
         Tools.Width = docked ? sidebarWidth : 116;
-        SettingsBack.Margin = new Thickness(left + 8, 0, right + 8, 0);
-        FindButton.Margin = new Thickness(0, 0, right + 8, 0);
-        Heading.Margin = new Thickness(left + Tools.Width + 14, 0, right + 44, 0);
+        SettingsBack.Margin = new Thickness(left + 8, 0, right + 8, captionGap);
+        FindButton.Margin = new Thickness(0, 0, right + 8, captionGap);
+        Heading.Margin = new Thickness(left + Tools.Width + 14, 0, right + 44, captionGap);
         SessionTitle.MaxWidth = Math.Max(32, (width - left - Tools.Width - right - 46) * 0.65);
         ScheduleCaptionHits();
         if (before != compact) UpdateUndo();
