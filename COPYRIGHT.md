@@ -36,7 +36,7 @@ These parts keep their own licenses:
 | `scripts/vt/*.patch` | Patches to libghostty-vt; the upstream code in them remains under MIT |
 | `gradlew`, `gradlew.bat`, `gradle/wrapper/` | Apache-2.0, from Gradle |
 
-[THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES.md) covers the third-party components in the APK.
+[THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES.md) covers the third-party components in the released packages.
 
 ## 中文
 
@@ -57,4 +57,4 @@ These parts keep their own licenses:
 | `scripts/vt/*.patch` | libghostty-vt 的补丁，其中的上游代码仍为 MIT |
 | `gradlew`、`gradlew.bat`、`gradle/wrapper/` | Apache-2.0，来自 Gradle |
 
-APK 中的第三方组件见 [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES.zh-CN.md)。
+发布的安装包中的第三方组件见 [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES.zh-CN.md)。

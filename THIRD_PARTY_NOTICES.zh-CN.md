@@ -2,7 +2,7 @@
 
 [English](THIRD_PARTY_NOTICES.md) · **简体中文**
 
-Moke Terminal 包含以下组件，各自保留版权与许可。本页只列主要组件。全部组件的许可文本随 APK 提供，可在「设置 → 关于 → 开源与许可」中查看。
+Moke Terminal 包含以下组件，各自保留版权与许可。本页只列主要组件。Android 版全部组件的许可文本随 APK 提供，可在「设置 → 关于 → 开源与许可」中查看。[Windows 应用](#windows-应用)另附自己的许可文本。
 
 | 部分 | APK 中的许可文本 | 版本 |
 |---|---|---|
@@ -75,6 +75,16 @@ Moke Terminal 包含以下组件，各自保留版权与许可。本页只列主
 | [marked](https://github.com/markedjs/marked) | MIT |
 | [DOMPurify](https://github.com/cure53/DOMPurify) | Apache-2.0（Apache-2.0 / MPL-2.0 双许可中选用） |
 
+### Windows 应用
+
+Windows 应用使用上文的终端引擎与 Rust 核心，不含内置网络、终端视图和文件查看器。安装程序将许可文本放在程序旁的 `licenses/` 目录，可在「设置 → 关于」中查看：`rust.txt` 对应 Rust 代码，`terminal.txt` 对应终端引擎，其余为下列各包自带的文件。版本锁定在 `windows/app/packages.lock.json`、`windows/native/Cargo.lock` 与 `scripts/windows/stage-conpty.py`。
+
+| 组件 | 许可 |
+|---|---|
+| [.NET](https://github.com/dotnet/runtime) 运行时，编译进应用 | MIT |
+| [Windows App SDK](https://github.com/microsoft/WindowsAppSDK)（含 WinUI 3）及其依赖的包 | 各包自带的 Microsoft 许可条款 |
+| [Microsoft.Windows.Console.ConPTY](https://github.com/microsoft/terminal) 中的控制台宿主 | MIT |
+
 ## 字体
 
 ### 随 APK 分发
@@ -103,7 +113,7 @@ Moke Terminal 包含以下组件，各自保留版权与许可。本页只列主
 
 ## 构建工具
 
-以下工具只用于构建，不进入 APK：Zig 编译器（MIT）、aro（MIT 与 Unicode-3.0）、Minisign 2.0.1（ISC）、Rust crate cc 1.13.0（MIT / Apache-2.0），以及仓库内的 [Gradle Wrapper](https://github.com/gradle/gradle)（Apache-2.0）。libghostty-vt 的依赖归档还包含 wuffs，构建时会移除，不链接。获取、校验与复建步骤见 [CONTRIBUTING](CONTRIBUTING.zh-CN.md)。
+以下工具只用于构建，不进入 APK 或 Windows 应用：Zig 编译器（MIT）、aro（MIT 与 Unicode-3.0）、Minisign 2.0.1（ISC）、Rust crate cc 1.13.0（MIT / Apache-2.0），以及仓库内的 [Gradle Wrapper](https://github.com/gradle/gradle)（Apache-2.0）。libghostty-vt 的依赖归档还包含 wuffs，构建时会移除，不链接。Windows 安装程序用 [Inno Setup](https://jrsoftware.org/isinfo.php) 制作，适用 Inno Setup License。获取、校验与复建步骤见 [CONTRIBUTING](CONTRIBUTING.zh-CN.md)。
 
 ## 分发义务
 

@@ -2,7 +2,7 @@
 
 **English** · [简体中文](THIRD_PARTY_NOTICES.zh-CN.md)
 
-Moke Terminal includes the components below. Each keeps its own copyright and license. This page names the main ones. The APK carries the license texts of all of them, which you can read under **Settings → About → Open source & licenses**.
+Moke Terminal includes the components below. Each keeps its own copyright and license. This page names the main ones. The Android APK carries the license texts of all its components, which you can read under **Settings → About → Open source & licenses**. The [Windows app](#windows-app) carries its own.
 
 | Part | License texts in the APK | Versions |
 |---|---|---|
@@ -75,6 +75,16 @@ The other modules are under BSD, MIT or Apache-2.0.
 | [marked](https://github.com/markedjs/marked) | MIT |
 | [DOMPurify](https://github.com/cure53/DOMPurify) | Apache-2.0, chosen from Apache-2.0 or MPL-2.0 |
 
+### Windows app
+
+The Windows app uses the terminal engine and the Rust core described above, without the built-in network, the terminal view or the file viewer. Its installer puts the license texts in `licenses/` beside the program, and **Settings → About** shows them: `rust.txt` for the Rust code, `terminal.txt` for the terminal engine, and the files shipped with the packages below. Versions are locked in `windows/app/packages.lock.json`, `windows/native/Cargo.lock` and `scripts/windows/stage-conpty.py`.
+
+| Component | License |
+|---|---|
+| [.NET](https://github.com/dotnet/runtime) runtime, compiled into the app | MIT |
+| [Windows App SDK](https://github.com/microsoft/WindowsAppSDK) with WinUI 3, and the packages it depends on | The Microsoft license terms shipped in each package |
+| Console host from [Microsoft.Windows.Console.ConPTY](https://github.com/microsoft/terminal) | MIT |
+
 ## Fonts
 
 ### In the APK
@@ -103,7 +113,7 @@ Fonts that users import stay on their device. Users are responsible for the lice
 
 ## Build tools
 
-These tools are used to build Moke Terminal and are not part of the APK: the Zig compiler (MIT), aro (MIT and Unicode-3.0), Minisign 2.0.1 (ISC), the Rust crate cc 1.13.0 (MIT / Apache-2.0), and the [Gradle Wrapper](https://github.com/gradle/gradle) in this repository (Apache-2.0). The libghostty-vt dependency archive also contains wuffs, which the build removes and does not link. [CONTRIBUTING](CONTRIBUTING.md) describes how the inputs are fetched, verified and rebuilt.
+These tools are used to build Moke Terminal and are not part of the APK or the Windows app: the Zig compiler (MIT), aro (MIT and Unicode-3.0), Minisign 2.0.1 (ISC), the Rust crate cc 1.13.0 (MIT / Apache-2.0), and the [Gradle Wrapper](https://github.com/gradle/gradle) in this repository (Apache-2.0). The libghostty-vt dependency archive also contains wuffs, which the build removes and does not link. The Windows installer is made with [Inno Setup](https://jrsoftware.org/isinfo.php), under the Inno Setup License. [CONTRIBUTING](CONTRIBUTING.md) describes how the inputs are fetched, verified and rebuilt.
 
 ## Distribution
 
