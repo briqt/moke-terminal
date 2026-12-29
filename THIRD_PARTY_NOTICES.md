@@ -107,6 +107,8 @@ The Windows app uses the terminal engine and the Rust core described above, with
 | [Noto Sans Symbols 2](https://github.com/notofonts/symbols) | SIL OFL 1.1; unmodified |
 | [Symbols Nerd Font Mono](https://github.com/ryanoasis/nerd-fonts) | MIT; the official v3.4.0 Regular, unmodified. The icon sets in it have their own licenses, listed in `app.txt` |
 
+Linux packages include the two symbol fonts unmodified. Their licenses are installed with the application notices.
+
 ### Downloaded on request
 
 These fonts are not in the APK. Users can download them in the font settings, and the app stores them privately. [FontCatalog.kt](app/src/main/java/com/briqt/moke/terminal/FontCatalog.kt) lists the exact files and checksums.

@@ -30,7 +30,8 @@ case "$1" in
     exercise)
         icons=(/usr/share/icons/hicolor/{48x48,256x256,512x512}/apps/"$app.png"
                "/usr/share/icons/hicolor/scalable/apps/$app.svg")
-        for file in "${icons[@]}"; do test -s "$file"; done
+        fonts=(/usr/share/moke-terminal/fonts/{noto_sans_symbols2,symbols_nerd_font}.ttf)
+        for file in "${icons[@]}" "${fonts[@]}"; do test -s "$file"; done
         test -x /usr/bin/moke-terminal
         ldd /usr/bin/moke-terminal
         su -s /bin/bash terminal-test -c 'cd "$HOME" && dbus-run-session -- bash /tmp/install-test.sh launch'
@@ -47,7 +48,7 @@ case "$1" in
         if [[ $2 == deb ]]; then dpkg -r moke-terminal; else rpm -e moke-terminal; fi
         test -s "$path"
         for file in /usr/bin/moke-terminal "/usr/share/applications/$app.desktop" \
-                    "${icons[@]}"; do
+                    "${icons[@]}" "${fonts[@]}"; do
             [[ ! -e $file ]]
         done
         ;;

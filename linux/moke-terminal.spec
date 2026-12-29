@@ -5,7 +5,7 @@ Name:           moke-terminal
 Version:        %{app_version}
 Release:        1
 Summary:        Terminal for local shells and SSH sessions
-License:        GPL-3.0-or-later
+License:        GPL-3.0-or-later AND OFL-1.1 AND MIT AND Apache-2.0 AND CC-BY-4.0
 URL:            https://github.com/briqt/moke-terminal
 ExclusiveArch:  x86_64 aarch64
 Requires:       gtk4 >= 4.14
@@ -34,5 +34,6 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/com.mokelabs.terminal
 %{_datadir}/icons/hicolor/256x256/apps/com.mokelabs.terminal.png
 %{_datadir}/icons/hicolor/512x512/apps/com.mokelabs.terminal.png
 %{_datadir}/icons/hicolor/scalable/apps/com.mokelabs.terminal.svg
+%{_datadir}/moke-terminal/
 %{_mandir}/man1/moke-terminal.1*
 %license %{_datadir}/licenses/%{name}/copyright
