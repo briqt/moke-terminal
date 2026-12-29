@@ -531,7 +531,9 @@ pub fn session_should_poll_tmux(
 /// for a new process, a file operation or a remote command.
 #[derive(Default)]
 pub struct SessionRowInput<'a> {
+    /// The host's name, or the shell's when there is no address.
     pub label: &'a str,
+    /// Empty for a shell on this computer.
     pub address: &'a str,
     pub user: &'a str,
     pub custom: &'a str,
@@ -613,10 +615,14 @@ pub fn session_row(input: SessionRowInput<'_>) -> SessionRowText {
     };
     let path = directory.trim_end_matches(['/', '\\']);
     let home = row_field(input.home).trim_end_matches(['/', '\\']);
-    let leaf = if !home.is_empty()
-        && (path == home || path.contains('\\') && path.eq_ignore_ascii_case(home))
-    {
-        "~"
+    // A prompt can name the home whose absolute path only the shell knows.
+    let at_home = path == "~"
+        || prompt.is_some_and(|p| p.trim_end_matches('/') == "~")
+        || !home.is_empty()
+            && (path == home || path.contains('\\') && path.eq_ignore_ascii_case(home));
+    let leaf = if at_home {
+        // Every local shell starts here. Its name tells the rows apart.
+        if address.is_empty() { label } else { "~" }
     } else if path.is_empty() || path.ends_with(':') && directory.ends_with('\\') {
         directory
     } else {
