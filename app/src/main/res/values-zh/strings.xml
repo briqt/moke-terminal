@@ -554,7 +554,6 @@
     <string name="alerts_offer_body">远端程序需要处理时，通过通知提醒。</string>
     <string name="action_not_again">不再提示</string>
     <string name="action_allow">允许</string>
-    <!-- D10 网络：文案草稿，待第 5 步文案批次确认 -->
     <string name="route_missing_host">此主机已不存在。</string>
     <string name="route_missing_jump">此主机的跳板机已删除，请编辑主机并重新选择。</string>
     <string name="route_missing_network">此主机的网络已删除，请编辑主机并重新选择。</string>
@@ -810,8 +809,6 @@
     <!-- 终端本地滚屏文本查找 -->
     <string name="terminal_find">查找</string>
     <string name="terminal_search_hint">在终端中查找</string>
-    <string name="terminal_search_prev">上一处</string>
-    <string name="terminal_search_next">下一处</string>
 
     <!-- Telnet -->
     <string name="telnet_cleartext_hint">Telnet 以明文传输全部内容，包括密码。</string>

@@ -780,8 +780,6 @@
     <string name="viewer_pdf_page">Стр. %1$d</string>
     <string name="terminal_find">Найти</string>
     <string name="terminal_search_hint">Найти в терминале</string>
-    <string name="terminal_search_prev">Предыдущее</string>
-    <string name="terminal_search_next">Следующее</string>
     <string name="telnet_cleartext_hint">Telnet передаёт всё, включая пароли, в открытом виде.</string>
     <string name="telnet_connecting">[moke-terminal] Подключение к %1$s (Telnet)…</string>
     <string name="telnet_connection_lost">[Подключение Telnet потеряно: %1$s]</string>

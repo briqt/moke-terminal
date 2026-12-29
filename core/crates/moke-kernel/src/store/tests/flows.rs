@@ -804,6 +804,43 @@ async fn deletion_forgets_only_the_last_secure_host_in_the_same_namespace() {
     }).await.unwrap()
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_flow_that_panics_ends_alone_and_the_storage_goes_on() {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let (store, p, root) = (Storage::default(), port(), id(1));
+        let mut rx = start(&store, &p, root);
+        let mut disk = std::collections::HashMap::from([(
+            Block::Networks,
+            (
+                1,
+                br#"[{"id":"n","kind":"TAILSCALE","name":"first","controlUrl":"control"}]"#.to_vec(),
+            ),
+        )]);
+        let expected = RouteNetwork {
+            id: "n".into(),
+            revision: 1,
+            config: RouteNetworkConfig::Tailscale {
+                control_url: "control".into(),
+            },
+        };
+        // The host of this storage panics over the cleanup, within the flow.
+        let logout = StoreEdit::NetworkLogout {
+            expected,
+            preview: None,
+        };
+        assert_eq!(store.submit(root, id(2), logout), Admission::Accepted);
+        let (lost, _) = serve(&mut rx, &mut disk, false, store.result(root, id(2))).await;
+        assert_eq!(lost.unwrap().status, StoreStatus::Unknown);
+        assert_eq!(store.submit(root, id(3), put_host()), Admission::Accepted);
+        let (saved, writes) = serve(&mut rx, &mut disk, false, store.result(root, id(3))).await;
+        assert_eq!(saved.unwrap().status, StoreStatus::Saved);
+        assert_eq!(writes, [Block::Hosts]);
+        finish(&store, root, &mut rx).await;
+    })
+    .await
+    .unwrap()
+}
+
 /// Answers every request from `disk` until `work` is done, and names the blocks it was asked to
 /// write. With `fail` no write reaches the disk.
 async fn serve<T>(

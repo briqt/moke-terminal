@@ -7,6 +7,8 @@ import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.text.Html
+import com.briqt.moke.BuildConfig
+import com.briqt.moke.move.Exchange
 
 /** One readable item from the clipboard or a share, described once before upload. */
 data class AttachmentSource(val uri: Uri, val displayName: String?, val mime: String?, val size: Long?)
@@ -71,14 +73,15 @@ object Attachments {
 
     /**
      * Only `content://` from other apps. A URI served by this app's own providers is refused: another app
-     * could otherwise place one on the clipboard and have this app upload its own private files.
+     * could otherwise place one on the clipboard and have this app upload its own private files. So is what the
+     * app with the other package name hands over: everything it has, to this one and to nobody else.
      */
     fun acceptable(context: Context, uri: Uri): Boolean {
         if (uri.scheme != ContentResolver.SCHEME_CONTENT) return false
         val authority = uri.authority?.substringAfterLast('@')?.takeIf { it.isNotEmpty() } ?: return false
         val owner = runCatching { context.packageManager.resolveContentProvider(authority, 0)?.packageName }
             .getOrNull() ?: return false
-        return owner != context.packageName
+        return owner != context.packageName && authority != Exchange.authority(BuildConfig.OTHER_PACKAGE)
     }
 
     fun acceptAll(context: Context, uris: List<Uri>): List<Uri>? =

@@ -731,7 +731,7 @@ fn digests_match_content_and_history_does_not_move() {
             previous = frame.stamp().frame_id;
         }
     }
-    // §9: within one generation history rows keep their digests, and the
+    // Within one generation history rows keep their digests, and the
     // shift translation agrees with a tracked pin.
     let history = t.history().unwrap() as i32;
     let before: Vec<_> = (-history..0)

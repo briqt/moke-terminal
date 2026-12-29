@@ -17,10 +17,13 @@ fn identity() -> Identity {
 fn the_server_command_marks_the_instance_before_any_child_command() {
     let marker = format!(" -l MOKE_MOSH_INSTANCE={NONCE}");
     let tmux = moke_domain::tmux_plan::launch(NONCE, Some("exec bash -l")).unwrap();
+    let words = child("cd 'a b' && ls; top").unwrap();
+    assert_eq!(words, r#""$SHELL" -c 'cd '\''a b'\'' && ls; top'"#);
+    assert_eq!(child("  "), None);
     for (startup, child) in [
         (None, String::new()),
         (Some("  "), String::new()),
-        (Some("zsh -l"), " -- zsh -l".into()),
+        (Some(words.as_str()), format!(" -- {words}")),
         (Some(tmux.as_str()), format!(" -- {tmux}")),
     ] {
         assert_eq!(

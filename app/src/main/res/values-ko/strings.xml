@@ -738,8 +738,6 @@
     <string name="viewer_pdf_page">%1$d페이지</string>
     <string name="terminal_find">찾기</string>
     <string name="terminal_search_hint">터미널에서 찾기</string>
-    <string name="terminal_search_prev">이전 일치 항목</string>
-    <string name="terminal_search_next">다음 일치 항목</string>
     <string name="telnet_cleartext_hint">Telnet은 비밀번호를 포함한 모든 내용을 평문으로 전송합니다.</string>
     <string name="telnet_connecting">[moke-terminal] %1$s에 연결 중(Telnet)…</string>
     <string name="telnet_connection_lost">[Telnet 연결 끊김: %1$s]</string>

@@ -10,14 +10,13 @@ import android.view.ViewConfiguration;
 /** One owner per touch sequence. Detector callbacks never retain a caller-owned MotionEvent. */
 final class GestureAndScaleRecognizer {
     interface Listener {
-        boolean onSingleTapUp(MotionEvent e);
-        boolean onDoubleTap(MotionEvent e);
         boolean onScroll(MotionEvent e, float dx, float dy);
         boolean onFling(MotionEvent e, float velocityX, float velocityY);
         boolean onScale(float focusX, float focusY, float scale);
         /** 返回 true 时只抑制点击和长按，仍允许本次触摸转为拖动。 */
         boolean onDown(float x, float y);
-        boolean onUp(MotionEvent e);
+        /** The finger is up and it was no drag, long press or anything else. Every tap counts, however soon after another. */
+        void onTap(MotionEvent e);
         void onLongPress(MotionEvent e);
         void onCancel();
     }
@@ -27,10 +26,10 @@ final class GestureAndScaleRecognizer {
     private final GestureDetector gestures;
     private final ScaleGestureDetector scale;
     private final Listener listener;
-    private long downTime = -1, tapDownTime = -1;
+    private long downTime = -1;
     private float pendingX, pendingY, downX, downY;
     private final int tapSlopSquared;
-    private boolean tapEligible, stoppedFling, secondTap;
+    private boolean tapEligible;
 
     GestureAndScaleRecognizer(Context context, Listener target) {
         listener = target;
@@ -38,20 +37,14 @@ final class GestureAndScaleRecognizer {
         tapSlopSquared = tapSlop * tapSlop;
         gestures = new GestureDetector(context, new GestureDetector.SimpleOnGestureListener() {
             @Override public boolean onDown(MotionEvent e) { return true; }
-            @Override public boolean onSingleTapUp(MotionEvent e) {
-                if (owner == Owner.PENDING && tapEligible) tapDownTime = e.getDownTime();
-                return true;
-            }
             @Override public boolean onScroll(MotionEvent e1, MotionEvent e2, float dx, float dy) {
                 tapEligible = false;
-                tapDownTime = -1;
                 if (owner != Owner.PENDING && owner != Owner.SCROLL) return true;
                 if (owner == Owner.PENDING) {
                     pendingX += dx;
                     pendingY += dy;
                     if (Math.abs(pendingY) <= Math.abs(pendingX)) return true;
                     owner = Owner.SCROLL;
-                    tapDownTime = -1;
                     dx = pendingX;
                     dy = pendingY;
                 }
@@ -64,23 +57,12 @@ final class GestureAndScaleRecognizer {
                 if (owner != Owner.PENDING || !tapEligible) return;
                 owner = Owner.SELECTION;
                 tapEligible = false;
-                tapDownTime = -1;
                 listener.onLongPress(e);
             }
         });
-        gestures.setOnDoubleTapListener(new GestureDetector.OnDoubleTapListener() {
-            @Override public boolean onSingleTapConfirmed(MotionEvent e) {
-                if (tapDownTime != e.getDownTime()) return true;
-                tapDownTime = -1;
-                return listener.onSingleTapUp(e);
-            }
-            @Override public boolean onDoubleTap(MotionEvent e) {
-                tapDownTime = -1;
-                secondTap = true;
-                return listener.onDoubleTap(e);
-            }
-            @Override public boolean onDoubleTapEvent(MotionEvent e) { return true; }
-        });
+        // The simple listener is one for double taps as well. Nothing here has a use for those, and waiting for the second
+        // would hold every tap back.
+        gestures.setOnDoubleTapListener(null);
         scale = new ScaleGestureDetector(context, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
             @Override public boolean onScaleBegin(ScaleGestureDetector detector) { return true; }
             @Override public boolean onScale(ScaleGestureDetector detector) {
@@ -94,25 +76,19 @@ final class GestureAndScaleRecognizer {
         int action = event.getActionMasked();
         if (action == MotionEvent.ACTION_DOWN) {
             downTime = event.getDownTime();
-            secondTap = false;
             pendingX = pendingY = 0;
             downX = event.getX();
             downY = event.getY();
-            stoppedFling = listener.onDown(event.getX(), event.getY());
+            boolean stoppedFling = listener.onDown(event.getX(), event.getY());
             tapEligible = !stoppedFling;
             owner = Owner.PENDING;
-            if (stoppedFling) tapDownTime = -1;
             gestures.setIsLongpressEnabled(!stoppedFling);
         } else if ((action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_UP)
                 && tapEligible && isDrag(event)) {
             tapEligible = false;
-            tapDownTime = -1;
-            // The detector keeps a second touch to itself that comes soon after a tap, also when it is a drag.
-            if (secondTap && owner == Owner.PENDING) beginDrag();
         } else if (action == MotionEvent.ACTION_POINTER_DOWN) {
             tapEligible = false;
             if (owner != Owner.CONSUMED && owner != Owner.SELECTION) owner = Owner.SCALE;
-            tapDownTime = -1;
             listener.onCancel();
             cancelDetector();
         } else if (action == MotionEvent.ACTION_CANCEL) {
@@ -121,13 +97,9 @@ final class GestureAndScaleRecognizer {
         }
         // Multi-touch owns the entire sequence, including the last remaining finger.
         scale.onTouchEvent(event);
-        if (owner == Owner.PENDING || owner == Owner.SCROLL) {
-            // 仅刹停的触摸不留作双击起点；下一次轻点应独立识别。
-            if (stoppedFling && owner == Owner.PENDING && action == MotionEvent.ACTION_UP) cancelDetector();
-            else gestures.onTouchEvent(event);
-        }
+        if (owner == Owner.PENDING || owner == Owner.SCROLL) gestures.onTouchEvent(event);
         if (action == MotionEvent.ACTION_UP) {
-            if (owner == Owner.PENDING && tapEligible && listener.onUp(event)) tapDownTime = -1;
+            if (owner == Owner.PENDING && tapEligible) listener.onTap(event);
             owner = Owner.IDLE;
         }
     }
@@ -140,7 +112,6 @@ final class GestureAndScaleRecognizer {
     void cancel() {
         owner = Owner.CONSUMED;
         tapEligible = false;
-        tapDownTime = -1;
         cancelDetector();
     }
 
@@ -150,7 +121,6 @@ final class GestureAndScaleRecognizer {
             cancel();
             return;
         }
-        tapDownTime = -1;
         if (owner == Owner.SCROLL || !tapEligible) return;
         tapEligible = false;
         beginDrag();

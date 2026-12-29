@@ -45,6 +45,13 @@ class HtmlSandboxRequestTest {
     }
 
     @Test
+    fun `a page may connect to anything but a plain web socket`() {
+        val schemes = SANDBOX_POLICY.removePrefix("connect-src ").split(' ')
+        assertTrue("https:" in schemes && "wss:" in schemes)
+        assertFalse(schemes.any { it == "ws:" || it.startsWith("*") || it.startsWith("'") })
+    }
+
+    @Test
     fun `the untrusted preview never gets a bridge or local file access`() {
         val source = listOf(
             File("src/main/java/com/briqt/moke/ui/FileViewerWebViews.kt"),

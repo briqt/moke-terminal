@@ -11,6 +11,7 @@ import android.net.Uri
 import android.os.Parcelable
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ApplicationProvider
+import com.briqt.moke.BuildConfig
 import com.briqt.moke.MainActivity
 import com.briqt.moke.MokeApplication
 import com.briqt.moke.R
@@ -42,6 +43,8 @@ class AttachmentsTest {
     private val photo = Uri.parse("content://media/external/images/media/42")
     private val second = Uri.parse("content://com.example.docs/files/7")
     private val own = Uri.parse("content://${app.packageName}.fileprovider/cache/secret.txt")
+    private val sibling = Uri.parse("content://${BuildConfig.OTHER_PACKAGE}.fileprovider/shared/notes.txt")
+    private val handover = Uri.parse("content://${BuildConfig.OTHER_PACKAGE}.handover/all")
 
     @Before
     fun registerProviders() {
@@ -55,6 +58,8 @@ class AttachmentsTest {
         register(photo, "com.example.media")
         register(second, "com.example.docs")
         register(own, app.packageName)
+        register(handover, BuildConfig.OTHER_PACKAGE)
+        register(sibling, BuildConfig.OTHER_PACKAGE)
     }
 
     private fun clip(vararg items: ClipData.Item, types: Array<String> = arrayOf("image/png")) =
@@ -85,6 +90,10 @@ class AttachmentsTest {
         assertFalse(Attachments.acceptable(app, Uri.parse("file:///sdcard/a.png")))
         assertTrue(Attachments.acceptable(app, photo))
         assertNull(Attachments.acceptAll(app, listOf(photo, own)))
+        // The app with the other package name gives this one its passwords and keys.
+        assertFalse(Attachments.acceptable(app, handover))
+        assertNull(Attachments.acceptAll(app, listOf(photo, handover)))
+        assertTrue("a file it shares is like any other", Attachments.acceptable(app, sibling))
         assertEquals(ClipPaste.Unsupported, Attachments.fromClip(app, clip(ClipData.Item(photo), ClipData.Item(own))))
     }
 

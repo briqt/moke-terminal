@@ -81,12 +81,6 @@ class TerminalInputConnection extends BaseInputConnection {
         finally { endBatchEdit(); }
     }
 
-    @Override public boolean deleteSurroundingTextInCodePoints(int beforeLength, int afterLength) {
-        beginBatchEdit();
-        try { return super.deleteSurroundingTextInCodePoints(beforeLength, afterLength); }
-        finally { endBatchEdit(); }
-    }
-
     @Override public void closeConnection() {
         closing = true;
         try { super.closeConnection(); }

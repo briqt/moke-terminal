@@ -752,8 +752,6 @@
     <string name="viewer_pdf_page">Sayfa %1$d</string>
     <string name="terminal_find">Bul</string>
     <string name="terminal_search_hint">Terminalde bul</string>
-    <string name="terminal_search_prev">Önceki eşleşme</string>
-    <string name="terminal_search_next">Sonraki eşleşme</string>
     <string name="telnet_cleartext_hint">Telnet, parolalar dahil her şeyi düz metin olarak gönderir.</string>
     <string name="telnet_connecting">[moke-terminal] %1$s bağlantısı kuruluyor (Telnet)…</string>
     <string name="telnet_connection_lost">[Telnet bağlantısı koptu: %1$s]</string>

@@ -18,7 +18,6 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
-import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.briqt.moke.LocaleManager
 import com.briqt.moke.MainActivity
@@ -97,7 +96,10 @@ class MokeSessionService : Service() {
         } else {
             0
         }
-        ServiceCompat.startForeground(this, NOTIF_ID, buildNotification(), fgsType)
+        if (!enterForeground(NOTIF_ID, buildNotification(), fgsType) && !fgsState.started) {
+            stopSelfResult(startId)
+            return START_NOT_STICKY
+        }
         val stopped = fgsState.onStartCommand(startId, hasLive, ::stopSelfResult)
         if (!hasLive) {
             releaseLocks()
@@ -122,9 +124,9 @@ class MokeSessionService : Service() {
 
     override fun onTimeout(startId: Int, fgsType: Int) {
         startInFlightUntilElapsedMs = 0L
+        // A start that comes meanwhile keeps this instance, which then has to go on following the sessions.
         clearForegroundRunning()
         fgsState.onStop()
-        scope.cancel()
         releaseLocks()
         stopForegroundCompat()
         stopSelf(startId)

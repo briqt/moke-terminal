@@ -1,5 +1,6 @@
 package com.briqt.moke.terminal
 
+import android.app.ForegroundServiceStartNotAllowedException
 import android.app.Service
 import android.content.Intent
 import android.os.Looper
@@ -9,6 +10,7 @@ import com.briqt.moke.data.Host
 import com.briqt.moke.data.StoreResult.Saved
 import com.briqt.moke.data.summary
 import com.briqt.moke.ui.PreviewTestStorage
+import com.briqt.moke.ui.RefusableForeground
 import com.briqt.moke.ui.finishTerminalApplication
 import java.net.InetAddress
 import java.net.ServerSocket
@@ -32,7 +34,7 @@ import org.robolectric.shadows.ShadowPowerManager
 
 /** What the session service holds, and for how long, with the application's own sessions. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36], application = MokeApplication::class, shadows = [PreviewTestStorage::class])
+@Config(sdk = [36], application = MokeApplication::class, shadows = [PreviewTestStorage::class, RefusableForeground::class])
 class MokeSessionServiceTest {
     private val app = ApplicationProvider.getApplicationContext<MokeApplication>()
     /** Takes connections and never says a word, so that a session goes on connecting. */
@@ -51,6 +53,7 @@ class MokeSessionServiceTest {
 
     @After fun finish() {
         silent.close()
+        RefusableForeground.failure = null
         finishTerminalApplication()
         running?.destroy()
         TerminalAlerts.resetVisibilityForTest()
@@ -96,6 +99,48 @@ class MokeSessionServiceTest {
     private fun open() = app.sessions.open(host.summary(), networkEpoch = 0)
     /** The first size of its page makes a session connect. */
     private fun show(session: TermSession) = session.session.updateSize(80, 24, 8, 16)
+
+    @Test(timeout = 60_000)
+    fun aForegroundThatIsNotGrantedLeavesTheSessionAndIsAskedForAgain() {
+        val session = open()
+        show(session)
+        RefusableForeground.failure = ForegroundServiceStartNotAllowedException("in the background")
+        assertTrue(requested())
+        TerminalAlerts.onAppStopped()
+        assertTrue("the service that may not run ends", shadowOf(checkNotNull(running).get()).isStoppedBySelf)
+        assertFalse(awake())
+        assertTrue(session.alive.value)
+        running?.destroy()
+
+        // Nothing keeps the next request from being made at once.
+        RefusableForeground.failure = null
+        TerminalAlerts.onAppStarted()
+        MokeSessionService.ensureRunning(app)
+        assertTrue(requested())
+        assertTrue(serving())
+        // Refused later, it goes on as it is.
+        RefusableForeground.failure = ForegroundServiceStartNotAllowedException("in the background")
+        running?.startCommand(0, 2)
+        assertTrue(serving())
+        TerminalAlerts.onAppStopped()
+        assertTrue(awake())
+    }
+
+    @Test(timeout = 60_000)
+    fun aStartThatComesWithTheTimeoutStillEndsWithTheSessions() {
+        val session = open()
+        show(session)
+        assertTrue(requested())
+        val service = checkNotNull(running)
+        service.get().onTimeout(1, 0)
+        assertFalse(awake())
+        // The system keeps the instance, since a newer start had come.
+        service.startCommand(0, 2)
+        TerminalAlerts.onAppStopped()
+        assertTrue(awake())
+        app.sessions.close(session.id)
+        assertFalse("it still follows the sessions", awake())
+    }
 
     @Test(timeout = 60_000)
     fun aSessionThatWasNeverShownIsNotKeptAliveInTheBackground() {

@@ -643,7 +643,7 @@ internal fun TrustedCodeViewerWebView(
                     initializedSavedCount = latestSavedCount
                     appliedJsMode = initMode
                     appliedWrap = initWrap
-                    appliedAppearanceKey = "$initDark|$initPrimary|$initFallback|$initScheme"
+                    appliedAppearanceKey = appearanceKey(initDark, initPrimary, initFallback, initScheme)
                     appliedSearch = initSearch
                     view.setBackgroundColor(viewerCanvasBackgroundColor(initDark, initMode, initScheme))
                     view.evaluateJavascript(
@@ -681,7 +681,7 @@ internal fun TrustedCodeViewerWebView(
         }
     }
 
-    val currentAppearanceKey = "${ground.hashCode()}|$primaryFontId|$fallbackFontId|$schemeId"
+    val currentAppearanceKey = appearanceKey(ground, primaryFontId, fallbackFontId, schemeId)
 
     LaunchedEffect(pageLoadedTick, documentRevision) {
         if (!handle.pageReady || initializedRevision == documentRevision) return@LaunchedEffect
@@ -741,9 +741,16 @@ internal fun TrustedCodeViewerWebView(
     )
 }
 
+/** Tells whether the page already has what it is to look like. */
+private fun appearanceKey(ground: ViewerGround, primaryFontId: String, fallbackFontId: String, schemeId: String) =
+    "${ground.hashCode()}|$primaryFontId|$fallbackFontId|$schemeId"
+
 internal enum class SandboxRequestKind { DOCUMENT, LOCAL, NETWORK, FORBIDDEN }
 
 private const val SANDBOX_HOST = "sandbox.moke.invalid"
+
+/** A web socket is never offered for interception, so a plain one, which could reach a port of this device, is left out. */
+internal const val SANDBOX_POLICY = "connect-src http: https: wss: data: blob:"
 
 /**
  * Classify before resolving local images. External http(s) requests go to the network except
@@ -963,7 +970,7 @@ internal fun UntrustedHtmlPreviewWebView(
                                 latestCharset,
                                 200,
                                 "OK",
-                                mapOf("Cache-Control" to "no-store"),
+                                mapOf("Cache-Control" to "no-store", "Content-Security-Policy" to SANDBOX_POLICY),
                                 latestOpenDocument(),
                             )
                         } catch (_: Throwable) {

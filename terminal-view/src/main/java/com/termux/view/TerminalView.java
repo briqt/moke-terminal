@@ -262,34 +262,17 @@ public final class TerminalView extends View {
     public TerminalView(Context context, AttributeSet attributes) { // NO_UCD (unused code)
         super(context, attributes);
         mGestureRecognizer = new GestureAndScaleRecognizer(context, new GestureAndScaleRecognizer.Listener() {
-            @Override public boolean onUp(MotionEvent event) {
-                if (mEmulator == null || checkInputContext()) return true;
-                // A tap with handles has just one meaning. Consume it before double-tap confirmation.
+            @Override public void onTap(MotionEvent event) {
+                if (mEmulator == null || checkInputContext()) return;
+                // A tap with handles has just one meaning.
                 SelectionContent held = heldSelectionContent();
                 if (held != null) {
                     removeCallbacks(mShowFloatingToolbar);
                     held.onDismissTap();
-                    return true;
+                    return;
                 }
-                if (!isSelectingText() && mEmulator.isMouseTrackingActive()) {
-                    if (mTouchBeganShifted || mClosingShiftPx != 0) return true;
-                    followCurrentScreen();
-                    clickMouse(event);
-                    requestFocus();
-                    mClient.onMouseTap(event);
-                    return true;
-                }
-                return false;
-            }
-
-            @Override public boolean onSingleTapUp(MotionEvent event) {
-                if (mEmulator == null) return true;
-                if (checkInputContext()) return true;
-                if (isSelectingText()) {
-                    // A slow tap may be confirmed during UP, before onUp handles it.
-                } else if (mTouchBeganShifted || mClosingShiftPx != 0) {
-                    return true;
-                } else if (mEmulator.isMouseTrackingActive()) {
+                if (isSelectingText() || mTouchBeganShifted || mClosingShiftPx != 0) return;
+                if (mEmulator.isMouseTrackingActive()) {
                     // Remote input and local keyboard activation share the tap, without link handling.
                     followCurrentScreen();
                     clickMouse(event);
@@ -299,7 +282,6 @@ public final class TerminalView extends View {
                     requestFocus();
                     mClient.onSingleTapUp(event);
                 }
-                return true;
             }
 
             @Override public boolean onScroll(MotionEvent event, float dx, float dy) {
@@ -348,7 +330,6 @@ public final class TerminalView extends View {
             }
 
             @Override public void onCancel() { cancelScrollMotion(); }
-            @Override public boolean onDoubleTap(MotionEvent event) { return true; }
 
             @Override public void onLongPress(MotionEvent event) {
                 cancelScrollMotion();
@@ -527,6 +508,12 @@ public final class TerminalView extends View {
                 } finally {
                     endBatchEdit();
                 }
+            }
+
+            /** The terminal keeps nothing of what it sent, so one key for each code point is all that there is to it. */
+            @Override
+            public boolean deleteSurroundingTextInCodePoints(int beforeLength, int afterLength) {
+                return deleteSurroundingText(beforeLength, afterLength);
             }
 
             void sendTextToTerminal(CharSequence text) {

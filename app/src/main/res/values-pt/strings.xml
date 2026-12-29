@@ -766,8 +766,6 @@
     <string name="viewer_pdf_page">Página %1$d</string>
     <string name="terminal_find">Localizar</string>
     <string name="terminal_search_hint">Localizar no terminal</string>
-    <string name="terminal_search_prev">Ocorrência anterior</string>
-    <string name="terminal_search_next">Próxima ocorrência</string>
     <string name="telnet_cleartext_hint">O Telnet envia tudo, incluindo senhas, em texto simples.</string>
     <string name="telnet_connecting">[moke-terminal] Conectando a %1$s (Telnet)…</string>
     <string name="telnet_connection_lost">[Conexão Telnet perdida: %1$s]</string>

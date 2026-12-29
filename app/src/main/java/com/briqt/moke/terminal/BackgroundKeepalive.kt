@@ -3,7 +3,10 @@ package com.briqt.moke.terminal
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.ForegroundServiceStartNotAllowedException
+import android.app.Notification
 import android.app.NotificationManager
+import android.app.Service
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
@@ -12,7 +15,9 @@ import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
+import android.util.Log
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 
@@ -79,6 +84,20 @@ class ForegroundServiceState {
     fun onStop() {
         started = false
     }
+}
+
+/**
+ * False if the system refuses the foreground, which it may do also after it let the service start: the application has
+ * gone to the background since, or the time for its type is used up. What the service looks after goes on without it,
+ * and the application asks again when it is back.
+ */
+internal fun Service.enterForeground(id: Int, notification: Notification, type: Int): Boolean = try {
+    ServiceCompat.startForeground(this, id, notification, type)
+    true
+} catch (e: IllegalStateException) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || e !is ForegroundServiceStartNotAllowedException) throw e
+    Log.w(javaClass.simpleName, "Not allowed in the foreground", e)
+    false
 }
 
 object BackgroundKeepalive {

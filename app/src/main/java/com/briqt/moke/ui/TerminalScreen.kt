@@ -1537,7 +1537,7 @@ private fun TerminalTopBar(
     onBack: () -> Unit,
 ) {
     val menu: @Composable () -> Unit = {
-        // 会话工具 · 视图与输入 · 关闭连接（交互原则 P5）。
+        // 会话工具 · 视图与输入 · 关闭连接。
         TerminalTopBarOverflowMenu(
             sessionKey = sessionKey,
             controller = controller,
@@ -1559,7 +1559,7 @@ private fun TerminalTopBar(
     }
     // Open, they are the tabs of the panel instead.
     val tools: @Composable () -> Unit = {
-        // 端口转发在手机上只在有转发时出现（交互原则 P1），角标是转发条数。
+        // 端口转发在手机上只在有转发时出现，角标是转发条数。
         if (!panes && forwardCount > 0) BarTool(MokeIcons.SwapHoriz, stringResource(R.string.menu_port_forward), forwardCount) { onOpenPanel(SidePanel.FORWARDS) }
         BarTool(MokeIcons.FolderFill, stringResource(R.string.files_open)) { onOpenPanel(SidePanel.FILES) }
         if (panes && canForward) BarTool(MokeIcons.SwapHoriz, stringResource(R.string.menu_port_forward), forwardCount) { onOpenPanel(SidePanel.FORWARDS) }
@@ -1782,7 +1782,7 @@ internal fun TerminalTopBarOverflowMenu(
                     leadingIcon = { Icon(MokeIcons.AttachFile, null, Modifier.size(20.dp)) },
                     onClick = { closeMenu(); onUpload() },
                 )
-                // 端口转发的主入口（交互原则 P2）；顶栏图标与 localhost 链接都只是它的快捷方式。
+                // 端口转发的主入口；顶栏图标与 localhost 链接都只是它的快捷方式。
                 if (onOpenForwards != null) MenuItem(
                     text = { Text(stringResource(R.string.menu_port_forward)) },
                     leadingIcon = { Icon(MokeIcons.SwapHoriz, contentDescription = null, modifier = Modifier.size(20.dp)) },
