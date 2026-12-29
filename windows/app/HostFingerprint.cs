@@ -22,7 +22,7 @@ public sealed partial class MainWindow
     {
         var shown = pane;
         if (clearIssue is { } issue && issue.Row == row && issue.Attempt == shown.Attempt) message = issue.Text;
-        string endpoint = login.Target.Destination(shown.Jump);
+        string endpoint = KeyOwner(login.Target, shown.Jump);
         string hop = shown.Jump ? Strings.JumpHost : Strings.TargetHost;
         string target = $"{hop} {endpoint}";
         // The settings can cover the form, which then has to go on after them.

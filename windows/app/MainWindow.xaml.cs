@@ -271,7 +271,7 @@ public sealed partial class MainWindow : Window
                 if (row.Remote is { } login && login.TrustNotice(value))
                 {
                     bool jump = value.Flag("jump");
-                    Report("trust", jump ? "jumpNotSaved" : "notSaved", row, Strings.TrustNotSaved(login.Target.Destination(jump)));
+                    Report("trust", jump ? "jumpNotSaved" : "notSaved", row, Strings.TrustNotSaved(KeyOwner(login.Target, jump)));
                 }
                 break;
             case "passwordNotSaved":

@@ -74,7 +74,8 @@ editing the host. After a change of address, port, username, jump host or
 network, the login asks for the password.
 
 Choose another saved SSH host as a single jump host. **Save and connect**
-checks each host key separately. Check the address and port on each prompt.
+checks each host key separately. Check the address, the port and any network
+on each prompt. A key is trusted for one address in one network.
 On a new connection, a startup command runs on the destination when multiplexing is off.
 If a host key changes, the connection is rejected. **Compare fingerprints** shows
 the saved and the new one. After verifying the server, you can clear the

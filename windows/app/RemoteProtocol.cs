@@ -37,6 +37,8 @@ internal sealed record RemoteHost(string Id, string Revision, string Name, strin
     internal string JumpId { get; init; } = "";
     internal string NetworkId { get; init; } = "";
     internal string RouteNetwork => JumpId == "" ? NetworkId : Jump?.NetworkId ?? "";
+    // Only the first hop is reached through the network.
+    internal string HopNetwork(bool via) => via || JumpId == "" ? RouteNetwork : "";
     internal JumpHost? Jump { get; init; }
     internal string Destination(bool via) => via && Jump != null ? Jump.Target : Endpoint(User, Address, Port, true, Telnet);
     internal bool Config => Source == "config";

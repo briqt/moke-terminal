@@ -49,6 +49,10 @@ public sealed partial class MainWindow
         networkEntries.TryGetValue(id, out var n) ? n.Str("name") :
         Strings.Net(networkListFailed ? "networks_unreadable" : networkListRead ? "badge_network_deleted" : "networks_loading");
 
+    // A host key is kept for the address in one network. Name both.
+    private string KeyOwner(RemoteHost target, bool jump) => target.Destination(jump) +
+        (target.HopNetwork(jump) is { Length: > 0 } id ? " · " + NetworkName(id) : "");
+
     private JsonElement Live(string id) => networkLive.GetValueOrDefault(id);
 
     private void NetworkFailed(string code) => Report("network", code, message: Strings.NetworkError(code));
@@ -64,6 +68,8 @@ public sealed partial class MainWindow
             var waiting = networkWaiters.ToArray();
             networkWaiters.Clear();
             if (!networkReady) NetworkFailed(result.Str("code") == "read" ? "read" : "bridgeLost");
+            // A restored tab may be the first to name its network.
+            else if (!networkListRead) ReadNetworks(_ => { });
             foreach (var callback in waiting) callback(networkReady);
         }
         if (!host.Send("networkOpen", complete: Done)) Done(default);

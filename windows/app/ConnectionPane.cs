@@ -321,7 +321,8 @@ public sealed partial class MainWindow
             Text = question.Trust ? Strings.TrustHost : Strings.SignIn,
             FontSize = 16, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 6, 0, 0)
         });
-        LoginFields.Children.Add(new TextBlock { Text = (question.Jump ? Strings.JumpHost + "  " : "") + question.Target, TextWrapping = TextWrapping.Wrap });
+        string target = question.Trust ? KeyOwner(row.Remote!.Target, question.Jump) : question.Target;
+        LoginFields.Children.Add(new TextBlock { Text = (question.Jump ? Strings.JumpHost + "  " : "") + target, TextWrapping = TextWrapping.Wrap });
         if (question.Trust)
         {
             LoginFields.Children.Add(new Border
