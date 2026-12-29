@@ -3,6 +3,7 @@
 
 mod input;
 mod paint;
+mod storage;
 mod terminal;
 mod window;
 
@@ -12,7 +13,7 @@ use gtk::glib;
 fn main() -> glib::ExitCode {
     glib::set_application_name("Moke Terminal");
     let app = adw::Application::builder()
-        .application_id("com.mokelabs.terminal")
+        .application_id(storage::APPLICATION)
         .build();
     app.connect_activate(|app| {
         if let Some(window) = app.active_window() {

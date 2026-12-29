@@ -5,7 +5,11 @@ mod controls;
 #[cfg(test)]
 mod tests;
 
-use crate::{paint::PAD, terminal::Terminal};
+use crate::{
+    paint::PAD,
+    storage::{Profile, State},
+    terminal::Terminal,
+};
 use adw::prelude::*;
 use gtk::{
     gdk, gio,
@@ -57,6 +61,8 @@ pub struct Window {
     focus: Cell<Focus>,
     sequence: Cell<u64>,
     saving: Cell<Option<u64>>,
+    listing: Cell<Option<u64>>,
+    profile: Option<Profile>,
     checking: Cell<Option<(u64, u64)>>,
     closing: Cell<bool>,
     confirming: Cell<bool>,
@@ -83,7 +89,11 @@ impl Window {
             .first()
             .map(|s| s.to_string())
             .unwrap_or_default();
-        let host = Host::new(Bell(writer), locale, home)?;
+        let profile = home.is_none().then(Profile::default);
+        let host = match profile.clone() {
+            Some(storage) => Host::with_store(Bell(writer), locale, None, move || storage.open())?,
+            None => Host::new(Bell(writer), locale, home)?,
+        };
         let screen = Terminal::new();
         let grid = screen.grid();
         let window = adw::ApplicationWindow::builder()
@@ -149,6 +159,8 @@ impl Window {
             focus: Cell::default(),
             sequence: Cell::default(),
             saving: Cell::default(),
+            listing: Cell::default(),
+            profile,
             checking: Cell::default(),
             closing: Cell::default(),
             confirming: Cell::default(),
@@ -543,11 +555,16 @@ impl Window {
 
     fn completed(self: &Rc<Self>, id: u64, event: Value) {
         let ok = event["status"] == "ok";
-        if self.saving.get() == Some(id) {
+        if self.listing.get() == Some(id) {
+            self.listing.set(None);
+            self.hosts(if ok { Some(&event["data"]) } else { None });
+        } else if self.saving.get() == Some(id) {
             self.saving.set(None);
             self.controls.connect.set_sensitive(true);
             if ok {
                 self.open_pane(Some(event["data"].clone()));
+            } else if event["code"] != "invalid" {
+                self.storage_error();
             } else {
                 self.error(tr(
                     "Check the address, port and username.",

@@ -1,0 +1,307 @@
+// Copyright (C) 2026 briqt
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The worker invokes storage on a blocking thread. Only the common store
+//! can authorize creation of a key, while holding the profile write lock.
+use moke_desktop::{
+    control::Store,
+    unix::{host::temporary_store, storage::Storage},
+};
+use oo7::{
+    dbus::{self, Service, ServiceError},
+    zbus,
+};
+use std::{
+    collections::HashMap,
+    env, fs, io,
+    os::unix::fs::DirBuilderExt,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use zeroize::Zeroizing;
+
+pub const APPLICATION: &str = "com.mokelabs.terminal";
+
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum State {
+    Temporary,
+    Unavailable,
+    Denied,
+    Locked,
+    Missing,
+    Invalid,
+    Disk,
+}
+
+#[derive(Clone, Default)]
+pub struct Profile(Arc<Mutex<Option<State>>>);
+
+impl Profile {
+    pub fn status(&self) -> Option<State> {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn record(&self, state: Option<State>) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = state;
+    }
+
+    pub fn open(&self) -> Option<Store> {
+        let path = data_directory(
+            env::var_os("XDG_DATA_HOME").map(PathBuf::from),
+            &gtk::glib::home_dir(),
+        );
+        self.at(&path)
+            .map_err(|error| self.record(Some(error)))
+            .ok()
+    }
+
+    fn at(&self, path: &Path) -> Result<Store, State> {
+        let new = match fs::symlink_metadata(path) {
+            Ok(_) => false,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => true,
+            Err(_) => return Err(State::Disk),
+        };
+        if new {
+            let missing = wait(async {
+                match Service::encrypted().await {
+                    Ok(_) => Ok(false),
+                    Err(e) if absent(&e) => Ok(true),
+                    Err(e) => Err(e.into()),
+                }
+            })?;
+            if missing
+                && fs::symlink_metadata(path).is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+            {
+                self.record(Some(State::Temporary));
+                return Ok(temporary_store());
+            }
+        }
+        let parent = path.parent().ok_or(State::Disk)?;
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(parent)
+            .map_err(|_| State::Disk)?;
+        let profile = self.clone();
+        let storage = Storage::with_key(path, move |create| {
+            let result = wait(key(create));
+            profile.record(result.as_ref().err().copied());
+            result.map_err(|_| io::ErrorKind::PermissionDenied.into())
+        })
+        .map_err(|_| State::Disk)?;
+        self.record(None);
+        Ok(storage.into_store())
+    }
+}
+
+fn data_directory(base: Option<PathBuf>, home: &Path) -> PathBuf {
+    base.filter(|p| p.is_absolute())
+        .unwrap_or_else(|| home.join(".local/share"))
+        .join(APPLICATION)
+}
+
+fn wait<T>(work: impl Future<Output = Result<T, State>>) -> Result<T, State> {
+    tokio::runtime::Handle::try_current()
+        .map_err(|_| State::Unavailable)?
+        .block_on(async {
+            tokio::time::timeout(Duration::from_secs(35), work)
+                .await
+                .map_err(|_| State::Unavailable)?
+        })
+}
+
+fn bus_error(error: &dbus::Error) -> Option<&zbus::fdo::Error> {
+    match error {
+        dbus::Error::ZBus(zbus::Error::FDO(e))
+        | dbus::Error::Service(ServiceError::ZBus(zbus::Error::FDO(e))) => Some(e),
+        _ => None,
+    }
+}
+
+fn absent(error: &dbus::Error) -> bool {
+    matches!(bus_error(error), Some(zbus::fdo::Error::ServiceUnknown(_)))
+}
+
+impl From<dbus::Error> for State {
+    fn from(error: dbus::Error) -> Self {
+        if matches!(bus_error(&error), Some(zbus::fdo::Error::AccessDenied(_))) {
+            return State::Denied;
+        }
+        match error {
+            dbus::Error::Dismissed => State::Denied,
+            dbus::Error::Service(ServiceError::IsLocked(_)) => State::Locked,
+            _ => State::Unavailable,
+        }
+    }
+}
+
+fn attributes() -> HashMap<&'static str, &'static str> {
+    HashMap::from([("application", APPLICATION), ("purpose", "profile-key")])
+}
+
+async fn key(create: bool) -> Result<Zeroizing<[u8; 32]>, State> {
+    let service = Service::encrypted().await?;
+    let collection = match service.with_alias(Service::DEFAULT_COLLECTION).await? {
+        Some(collection) => collection,
+        None if create => service.default_collection().await?,
+        None => return Err(State::Missing),
+    };
+    if collection.is_locked().await? {
+        collection.unlock(None).await?;
+        if collection.is_locked().await? {
+            return Err(State::Locked);
+        }
+    }
+    let attributes = attributes();
+    let mut items = collection.search_items(&attributes).await?;
+    if items.is_empty() && create {
+        if collection.is_locked().await? {
+            return Err(State::Locked);
+        }
+        let mut bytes = Zeroizing::new([0u8; 32]);
+        getrandom::fill(bytes.as_mut()).map_err(|_| State::Unavailable)?;
+        collection
+            .create_item("Moke Terminal", &attributes, &*bytes, false, None)
+            .await?;
+        // Re-read the durable entry. A racing duplicate must not select an
+        // arbitrary key or permit the first block to be written.
+        items = collection.search_items(&attributes).await?;
+        if items.len() != 1 || items[0].secret().await?.as_bytes() != bytes.as_slice() {
+            return Err(State::Invalid);
+        }
+        return Ok(bytes);
+    }
+    let [item] = items.as_slice() else {
+        return Err(if items.is_empty() {
+            State::Missing
+        } else {
+            State::Invalid
+        });
+    };
+    if item.is_locked().await? {
+        item.unlock(None).await?;
+    }
+    let secret = item.secret().await?;
+    let mut out = Zeroizing::new([0u8; 32]);
+    if secret.as_bytes().len() != out.len() {
+        return Err(State::Invalid);
+    }
+    out.copy_from_slice(secret.as_bytes());
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use moke_desktop::{
+        protocol::{EMPTY, OK, Wake},
+        unix::host::Host,
+    };
+    use serde_json::{Value, json};
+    use std::{sync::mpsc, time::Instant};
+
+    #[test]
+    fn relative_data_home_is_ignored_and_unlock_failures_stay_distinct() {
+        let home = Path::new("/home/example");
+        for base in [None, Some("".into()), Some("data".into())] {
+            assert_eq!(
+                data_directory(base, home),
+                home.join(".local/share").join(APPLICATION)
+            );
+        }
+        assert_eq!(State::from(dbus::Error::Dismissed), State::Denied);
+        assert_eq!(
+            State::from(dbus::Error::Service(ServiceError::IsLocked(String::new()))),
+            State::Locked
+        );
+    }
+
+    struct Bell(mpsc::SyncSender<()>);
+    impl Wake for Bell {
+        fn signal(&self) {
+            let _ = self.0.try_send(());
+        }
+    }
+
+    fn command(home: &Path, command: Value) -> (Value, Option<State>) {
+        let (tx, rx) = mpsc::sync_channel(1);
+        let profile = Profile::default();
+        let storage = profile.clone();
+        let host = Host::with_store(Bell(tx), String::new(), Some(home.to_owned()), move || {
+            storage.open()
+        })
+        .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(12);
+        assert_eq!(host.command(1, command.to_string().as_bytes()), OK);
+        let mut result = None;
+        let mut buf = [0; 4096];
+        while !host.drained() {
+            rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .unwrap();
+            loop {
+                let mut n = 0;
+                match host.poll(&mut buf, &mut n) {
+                    EMPTY => break,
+                    OK => {
+                        let item: Value = serde_json::from_slice(&buf[..n]).unwrap();
+                        if item["id"] == 1 {
+                            result = Some(item);
+                            host.shutdown();
+                        }
+                    }
+                    _ => panic!("unexpected response"),
+                }
+            }
+        }
+        (result.unwrap(), profile.status())
+    }
+
+    #[test]
+    #[ignore = "requires a private session bus and disposable keyring"]
+    fn isolated_keyring() {
+        let root = PathBuf::from(env::var_os("MOKE_TEST_HOME").unwrap())
+            .canonicalize()
+            .unwrap();
+        assert_eq!(
+            env::var_os("XDG_DATA_HOME").map(PathBuf::from),
+            Some(root.join("data"))
+        );
+        let path = root.join("data").join(APPLICATION);
+        assert!(!path.exists());
+        let save = json!({"op":"saveHost","address":"test.invalid","user":"example","port":22,"tmux":false,"auth":"password"});
+        let (saved, status) = command(&root, save.clone());
+        assert_eq!(saved["status"], "ok", "{:?} {:?}", saved["code"], status);
+        if env::var_os("MOKE_TEST_NO_SERVICE").is_some() {
+            assert_eq!(status, Some(State::Temporary));
+            assert!(!path.exists());
+            return;
+        }
+        assert_eq!(status, None);
+        let file = path.join("hosts.bin");
+        let original = fs::read(&file).unwrap();
+        assert!(!original.windows(12).any(|s| s == b"test.invalid"));
+        let (listed, status) = command(&root, json!({"op":"hosts"}));
+        assert_eq!(status, None);
+        assert_eq!(listed["data"]["hosts"][0]["id"], saved["data"]["id"]);
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let ring = Service::encrypted()
+                .await
+                .unwrap()
+                .default_collection()
+                .await
+                .unwrap();
+            let items = ring.search_items(&attributes()).await.unwrap();
+            assert_eq!(items.len(), 1);
+            items[0].delete(None).await.unwrap();
+        });
+        let (rejected, status) = command(&root, save);
+        assert_eq!(rejected["status"], "error");
+        assert_eq!(status, Some(State::Missing));
+        assert_eq!(fs::read(file).unwrap(), original);
+    }
+}

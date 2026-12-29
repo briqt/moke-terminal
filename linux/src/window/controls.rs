@@ -10,6 +10,9 @@ pub(super) struct Controls {
     pub user: adw::EntryRow,
     pub port: adw::SpinRow,
     pub connect: gtk::Button,
+    saved: gtk::ListBox,
+    notice: gtk::Label,
+    section: gtk::ScrolledWindow,
     pub ask: gtk::Box,
     pub question: Cell<Option<(u64, u64, u64)>>,
     pub detail: gtk::Label,
@@ -67,7 +70,23 @@ impl Controls {
                 .css_classes(["title-2"])
                 .build(),
         );
+        let saved = gtk::ListBox::builder()
+            .selection_mode(gtk::SelectionMode::None)
+            .css_classes(["boxed-list"])
+            .build();
+        let section = gtk::ScrolledWindow::builder()
+            .child(&saved)
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .max_content_height(168)
+            .propagate_natural_height(true)
+            .visible(false)
+            .build();
+        form.append(&section);
         form.append(&fields);
+        let notice = line();
+        notice.add_css_class("dim-label");
+        notice.set_visible(false);
+        form.append(&notice);
         let ask = center();
         let identity = line();
         identity.add_css_class("title-3");
@@ -81,6 +100,9 @@ impl Controls {
         ask.append(&password);
         Self {
             form,
+            saved,
+            notice,
+            section,
             address,
             user,
             port,
@@ -244,8 +266,16 @@ impl Window {
         ));
         let content = gtk::Box::new(Vertical, 0);
         for panel in [&c.form, &c.ask] {
-            panel.set_vexpand(true);
-            content.append(panel);
+            let scroll = gtk::ScrolledWindow::builder()
+                .child(panel)
+                .hscrollbar_policy(gtk::PolicyType::Never)
+                .vexpand(true)
+                .build();
+            panel
+                .bind_property("visible", &scroll, "visible")
+                .sync_create()
+                .build();
+            content.append(&scroll);
         }
         content.append(&self.screen);
         let main = adw::ToolbarView::new();
@@ -298,10 +328,84 @@ impl Window {
         self.controls.question.set(None);
         self.controls.ask.set_visible(false);
         self.screen.set_visible(false);
-        self.controls.form.set_visible(true);
-        self.controls.address.grab_focus();
+        let c = &self.controls;
+        c.form.set_visible(true);
+        c.address.grab_focus();
+        if self.profile.is_some() && self.listing.get().is_none() {
+            c.section.set_visible(false);
+            c.notice.set_visible(false);
+            c.connect.set_sensitive(false);
+            self.listing.set(self.request(json!({"op":"hosts"})));
+        } else if self.profile.is_none() {
+            self.set_temporary(true);
+        }
+    }
+    fn set_temporary(&self, temporary: bool) {
+        let c = &self.controls;
+        c.notice.set_text(tr(
+            "Hosts and fingerprints are kept until you quit.",
+            "主机和指纹仅保留至应用退出。",
+        ));
+        c.notice.set_visible(temporary);
+        c.connect.set_label(if temporary {
+            tr("Connect", "连接")
+        } else {
+            tr("Save and connect", "保存并连接")
+        });
+    }
+    pub(super) fn storage_error(&self) {
+        let message = match self.profile.as_ref().and_then(Profile::status) {
+            Some(State::Denied) => tr("Keyring access was denied.", "未获准访问密钥环。"),
+            Some(State::Locked) => tr("Unlock the keyring and try again.", "请解锁密钥环后重试。"),
+            Some(State::Missing | State::Invalid) => tr(
+                "The key for saved data is missing or invalid.",
+                "本机资料的密钥缺失或无效。",
+            ),
+            Some(State::Unavailable) => tr("The keyring is unavailable.", "密钥环不可用。"),
+            _ => tr("Can't access saved data.", "无法访问本机资料。"),
+        };
+        self.error(message);
+    }
+    pub(super) fn hosts(self: &Rc<Self>, data: Option<&Value>) {
+        let c = &self.controls;
+        while let Some(row) = c.saved.row_at_index(0) {
+            c.saved.remove(&row);
+        }
+        let Some(cards) = data.and_then(|d| d["hosts"].as_array()) else {
+            self.storage_error();
+            return;
+        };
+        self.set_temporary(
+            self.profile.as_ref().and_then(Profile::status) == Some(State::Temporary),
+        );
+        for card in cards {
+            let row = adw::ActionRow::builder()
+                .use_markup(false)
+                .activatable(true)
+                .title(card["address"].as_str().unwrap_or_default())
+                .subtitle(format!(
+                    "{} · {}",
+                    card["user"].as_str().unwrap_or_default(),
+                    card["port"]
+                ))
+                .title_lines(1)
+                .subtitle_lines(1)
+                .build();
+            let reference = card.clone();
+            row.connect_activated(glib::clone!(
+                #[weak(rename_to=ui)]
+                self,
+                move |_| ui.open_pane(Some(reference.clone()))
+            ));
+            c.saved.append(&row);
+        }
+        c.section.set_visible(!cards.is_empty());
+        c.connect.set_sensitive(true);
     }
     pub(super) fn cancel_form(&self) {
+        if let Some(id) = self.listing.take() {
+            self.host.cancel(id);
+        }
         if let Some(id) = self.saving.take() {
             self.host.cancel(id);
         }
@@ -310,7 +414,7 @@ impl Window {
     }
     fn connect(&self) {
         let c = &self.controls;
-        if self.saving.get().is_some() || !c.form.is_visible() {
+        if self.saving.get().is_some() || !c.form.is_visible() || !c.connect.is_sensitive() {
             return;
         }
         let id = self.request(json!({
