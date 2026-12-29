@@ -144,6 +144,20 @@ try {
 } finally { Pop-Location }
 Write-Host '::endgroup::'
 
+Write-Host '::group::Build the network helper and its notices'
+Push-Location netbridge
+try {
+    $env:GOTOOLCHAIN = 'local'
+    $env:GOWORK = 'off'
+    go mod download
+    go mod verify
+    git diff --exit-code HEAD -- go.mod go.sum
+} finally { Pop-Location }
+& "$env:ProgramFiles\Git\bin\bash.exe" scripts/build-netbridge-host.sh windows amd64
+Copy-Item "$root\build\netbridge\windows-amd64\moke-netbridge.exe" $payload
+Copy-Item "$root\build\netbridge\windows-amd64\moke-netbridge.exe.licenses.txt" "$licenses\network.txt"
+Write-Host '::endgroup::'
+
 Write-Host '::group::Publish the x64 application'
 Get-VerifiedFile 'https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.405/dotnet-sdk-10.0.405-win-x64.zip' `
     "$out\sdk.zip" '0f6f74b00a3a610520f722ae54ef00fdd5039df797eae23f42ed705a0d7d156759ca4aedbf888f5039d60d75e9a547e330e03e3f73a567a06c519fb09237c282' SHA512
@@ -155,7 +169,7 @@ dotnet publish windows/app/MokeTerminal.csproj -c Release -r win-x64 -p:Platform
     -p:RestoreLockedMode=true -p:NativeDebugSymbols=false -o $payload
 python -I scripts/windows/stage-conpty.py $payload --check
 if ((Get-Item "$payload\MokeTerminal.exe").VersionInfo.ProductVersion -cne $version) { throw 'Wrong app version' }
-foreach ($file in 'MainWindow.xbf','MokeTerminal.pri','Microsoft.UI.Xaml.dll','Microsoft.WindowsAppRuntime.dll') {
+foreach ($file in 'moke-netbridge.exe','licenses\network.txt','MainWindow.xbf','MokeTerminal.pri','Microsoft.UI.Xaml.dll','Microsoft.WindowsAppRuntime.dll') {
     if (!(Test-Path "$payload\$file" -PathType Leaf)) { throw "Missing $file" }
 }
 # The runtime packs and the UI packages contain several identical license files.
