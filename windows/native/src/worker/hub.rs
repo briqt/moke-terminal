@@ -216,7 +216,7 @@ impl Hub {
                 message=rx.recv()=>{
                     let Some(message)=message else{break};
                     if matches!(message,Message::Shutdown){break}
-                    changed=matches!(message,Message::Command(..)|Message::Surface{..}|Message::Focus(_));
+                    changed=matches!(message,Message::Command(..)|Message::Surface{..}|Message::Focus(_)|Message::Activation);
                     self.message(kernel,message).await;
                 }
                 ready=next(&mut self.views,self.cursor)=>{

@@ -83,12 +83,14 @@ impl View {
                 let hwnd = HWND(self.window as _);
                 front() == hwnd && !IsIconic(hwnd).as_bool()
             };
-        let shown = displayed(
-            self.window != 0,
-            self.size.visible(),
-            self.focus,
-            foreground,
-        );
+        let lease = self.shared.window_lease();
+        let shown = !lease.load(Ordering::Acquire)
+            && displayed(
+                self.window != 0,
+                self.size.visible(),
+                self.focus,
+                foreground,
+            );
         if self.on_show != shown {
             self.on_show = shown;
             if shown {
@@ -97,8 +99,13 @@ impl View {
         }
         let visible = self.shows_terminal();
         if let Some(shell) = &mut self.shell {
-            shell.visibility(visible).await?;
+            if Arc::ptr_eq(&lease, &self.window_lease) {
+                shell.visibility(visible).await?;
+            } else {
+                shell.renew_visibility(visible).await?;
+            }
         }
+        self.window_lease = lease;
         Ok(())
     }
 
@@ -392,4 +399,55 @@ fn window_visibility_survives_focus_moving_to_a_dialog() {
     unsafe {
         DestroyWindow(hwnd).unwrap();
     }
+}
+
+#[test]
+fn activation_round_trip_retires_background_clipboard_even_with_sidebar_focus() {
+    use moke_vt::engine::Mutation;
+    use windows::Win32::Foundation::HWND;
+    let kernel = Kernel::new();
+    kernel.handle().block_on(async {
+        tokio::time::timeout(std::time::Duration::from_secs(15), async {
+            let mut view = super::tests::command_view(&kernel).await;
+            for keyboard in [false, true] {
+                view.focus = keyboard;
+                let foreground = || HWND(1 as _);
+                view.sync_window(foreground).await.unwrap();
+                assert!(view.on_show);
+                let shell = view.shell.as_ref().unwrap();
+                let session = shell.session.clone();
+                let epoch = shell.visibility_epoch();
+                let owner = Arc::downgrade(&shell.visibility_owner);
+                let permit = view.window_lease.clone();
+                // The worker hasn't handled either activation message yet.
+                view.shared.renew_window(Some(false));
+                let events = session
+                    .turn(move |d| {
+                        d.terminal().apply_mutation(
+                            "local-1".into(),
+                            Mutation::Feed {
+                                bytes: b"\x1b]52;c;YmFk\x07".to_vec(),
+                                visible: true,
+                                visibility_epoch: epoch,
+                            },
+                        )
+                    })
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .events;
+                assert!(!events.is_empty());
+                view.shared.renew_window(Some(true));
+                assert!(permit.load(Ordering::Acquire));
+                view.sync_window(foreground).await.unwrap();
+                assert!(view.on_show && owner.upgrade().is_none());
+                super::tests::TEXT.with(|t| t.replace("unchanged".into()));
+                view.program_copy(osc52::sample(&events)).await;
+                super::tests::TEXT.with(|t| assert_eq!(t.borrow().as_str(), "unchanged"));
+            }
+            view.close(&kernel).await;
+        })
+        .await
+        .unwrap();
+    });
 }

@@ -89,6 +89,7 @@ public sealed partial class MainWindow : Window
         {
             active = e.WindowActivationState != WindowActivationState.Deactivated;
             if (host.Closing) return;
+            host.Check(Native.moke_window_active(host.Handle, active ? 1u : 0u));
             if (backdropConfig != null) backdropConfig.IsInputActive = active;
             if (active)
             {

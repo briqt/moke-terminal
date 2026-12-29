@@ -6,7 +6,7 @@ use std::{cell::RefCell, time::Duration};
 
 // Do not read or replace the interactive user's clipboard.
 thread_local! {
-    static TEXT: RefCell<String> = const {RefCell::new(String::new())};
+    pub(super) static TEXT: RefCell<String> = const {RefCell::new(String::new())};
     static FILES: RefCell<Option<crate::attachment::Attachment>> = const {RefCell::new(None)};
 }
 pub(super) async fn exchange(
@@ -68,7 +68,7 @@ async fn wait_for_line(view: &mut View, expected: &str) -> i32 {
     }
 }
 
-async fn command_view(kernel: &Kernel) -> View {
+pub(super) async fn command_view(kernel: &Kernel) -> View {
     let root = std::env::var_os("SystemRoot").unwrap();
     let program = moke_pty::Program {
         program: std::path::PathBuf::from(root)

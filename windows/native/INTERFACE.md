@@ -31,7 +31,10 @@ Pass physical client coordinates to resize, also on moves. Light 0/1/2 means
 dark/light/system contrast. Append uint32 font to MokeSize. Use the same
 font in moke_measure(dpi, cols, rows, font, out) and resize, including after
 settings changes. A zero extent suspends drawing. Focus takes the actual input
-HWND or null. Route application shortcuts on the UI thread.
+HWND or null. Report window activation separately with `moke_window_active`
+(1 active, 0 inactive) even while a menu or sidebar holds keyboard focus.
+Deactivation immediately retires program clipboard writes. Route application
+shortcuts on the UI thread.
 Before consuming a shortcut call moke_shortcut(host, key). OK permits the
 application action. PASS leaves it to system text services. It does not post
 a key. Send ordinary terminal keys only through moke_key. Forward terminal

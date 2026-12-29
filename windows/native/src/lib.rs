@@ -145,6 +145,7 @@ enum Message {
     Cancel,
     Shutdown,
     SaveKey(u64, Box<moke_desktop::remote::KeyInput>, Arc<AtomicBool>),
+    Activation,
 }
 static SESSION_END: std::sync::LazyLock<moke_desktop::window::Fence> =
     std::sync::LazyLock::new(Default::default);
@@ -160,6 +161,7 @@ struct Shared {
     chain: Mutex<Option<(u64, IDXGISwapChain1)>>,
     drawing: Mutex<Option<(u64, Arc<graphics::material::Drawing>)>>,
     presented: Mutex<graphics::Presented>,
+    inactive: Mutex<Arc<AtomicBool>>,
     cursor: AtomicU32,
     mouse: AtomicU32,
     selected: AtomicBool,
@@ -171,6 +173,26 @@ impl Shared {
     fn retired(&self) -> std::sync::MutexGuard<'_, Vec<u64>> {
         self.retired.lock().unwrap_or_else(|e| e.into_inner())
     }
+    fn window_lease(&self) -> Arc<AtomicBool> {
+        self.inactive
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    // Revoke writes synchronously, even if the worker only observes the
+    // window after a complete trip to the background and back.
+    fn renew_window(&self, active: Option<bool>) -> bool {
+        let mut current = self.inactive.lock().unwrap_or_else(|e| e.into_inner());
+        let was_active = !current.load(Ordering::Acquire);
+        if active == Some(was_active) {
+            return false;
+        }
+        current.store(true, Ordering::Release);
+        *current = Arc::new(AtomicBool::new(!active.unwrap_or(was_active)));
+        true
+    }
+
     fn drawing(&self) -> Option<(u64, Arc<graphics::material::Drawing>)> {
         self.drawing
             .lock()
@@ -191,6 +213,7 @@ impl Shared {
             chain: Mutex::new(None),
             drawing: Mutex::new(None),
             presented: Default::default(),
+            inactive: Default::default(),
             cursor: AtomicU32::new(0),
             mouse: AtomicU32::new(0),
             selected: AtomicBool::new(false),
@@ -385,6 +408,7 @@ impl Host {
         if self.shared.events.closing.swap(true, Ordering::AcqRel) {
             return CLOSED;
         }
+        self.shared.renew_window(Some(false));
         self.blur();
         self.shared.set_drawing(None);
         if let Some(panel) = self.panel.take() {
@@ -466,6 +490,7 @@ pub unsafe extern "C" fn moke_surface(
             if h.shared.events.closing.load(Ordering::Acquire) {
                 return CLOSED;
             }
+            h.shared.renew_window(None);
             if h.input_window.is_some() {
                 h.blur();
                 let _ = h.post(Message::Focus(None));
@@ -605,6 +630,7 @@ unsafe fn resize(
             let changed = previous.as_ref().map(|(_, d)| d.as_ref()) != drawing.as_deref();
             if !s.visible() && h.size.visible() {
                 h.shared.show_frame(None);
+                h.shared.renew_window(None);
                 h.revoked.store(true, Ordering::Release);
             }
             if changed {
@@ -656,6 +682,20 @@ unsafe fn resize(
                 h.shared.set_drawing(None);
             }
             status
+        })
+    }
+}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn moke_window_active(h: *mut Host, active: u32) -> i32 {
+    unsafe {
+        enter(h, |h| {
+            if active > 1 {
+                return INVALID;
+            }
+            if h.shared.renew_window(Some(active != 0)) {
+                return h.post(Message::Activation);
+            }
+            OK
         })
     }
 }

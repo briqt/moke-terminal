@@ -261,10 +261,18 @@ impl Shell {
     pub fn pane_sample(&self) -> u64 {
         self.context.sample
     }
+    #[cfg(test)]
+    pub fn visibility_epoch(&self) -> i64 {
+        self.context.epoch
+    }
+
     pub async fn visibility(&mut self, visible: bool) -> Result<()> {
         if self.context.epoch != 0 && self.context.visible == visible {
             return Ok(());
         }
+        self.renew_visibility(visible).await
+    }
+    pub async fn renew_visibility(&mut self, visible: bool) -> Result<()> {
         self.visibility_owner = Arc::new(());
         self.bind_context(Context {
             visible,

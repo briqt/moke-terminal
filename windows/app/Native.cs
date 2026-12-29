@@ -28,6 +28,7 @@ internal static unsafe partial class Native
     [LibraryImport(Dll)] internal static partial int moke_material_device(out nint device);
     [LibraryImport(Dll)] internal static partial int moke_material_resize(nint host, ulong view, in Size size,
         nint surface, uint opacity, ulong token);
+    [LibraryImport(Dll)] internal static partial int moke_window_active(nint host, uint active);
     [LibraryImport(Dll)] internal static partial int moke_focus(nint host, ulong view, nint input);
     [LibraryImport(Dll)] internal static partial int moke_shortcut(nint host, in Key key);
     [LibraryImport(Dll)] internal static partial int moke_key(nint host, ulong view, in Key key);
