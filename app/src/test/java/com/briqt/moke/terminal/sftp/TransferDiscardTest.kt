@@ -165,8 +165,9 @@ class TransferDiscardTest {
 
     @Test(timeout = 60_000)
     fun aRequestPastItsDeadlineDeletesNothingEvenBeforeTheInterruptArrives() = withQueue(listOf("one")) { queue ->
-        // Only the host's clock moves, so the kernel sends no interrupt.
-        media.measured = { ShadowSystemClock.advanceBy(Duration.ofDays(1)) }
+        // The native deadline includes the machine's uptime before this test.
+        // Advance only the host's elapsed clock past it, leaving room for cleanup.
+        media.measured = { ShadowSystemClock.simulateDeepSleep(Duration.ofNanos(Long.MAX_VALUE / 2)) }
         assertEquals(TransferDiscard.FAILED, withTimeout(20_000) { queue.discard("one") })
         assertEquals(0, media.deletions.get())
         assertEquals(TransferLeftover.OWNED, queue.snapshot()!!.leftovers["one"])

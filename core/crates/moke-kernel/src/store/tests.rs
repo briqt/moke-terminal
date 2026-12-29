@@ -4,7 +4,7 @@
 use super::*;
 use crate::{
     control::{Admission, OperationId},
-    port::{Port, SystemClock},
+    port::{Port, TestClock},
 };
 use std::{sync::Arc, time::Duration};
 use tokio::{
@@ -41,7 +41,7 @@ pub(super) fn port() -> Port {
     let mut port = Port::start(
         &Handle::current(),
         7,
-        Arc::new(SystemClock(tokio::time::Instant::now())),
+        Arc::new(TestClock(tokio::time::Instant::now())),
     );
     port.network = crate::network::Network::with_scope(crate::network::scope::GoScope::new());
     port

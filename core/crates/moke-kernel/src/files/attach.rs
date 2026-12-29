@@ -660,7 +660,7 @@ mod tests {
             control::Notice,
             files::local::HostFiles,
             platform::HostRequest,
-            port::{Port, SystemClock},
+            port::{Port, TestClock},
         };
         use tokio::time::{Instant, timeout};
 
@@ -670,7 +670,7 @@ mod tests {
                 let owner = Owner::default();
                 let job = batch(&fs, owner.clone());
                 let start = Instant::now();
-                let port = Port::start(&Handle::current(), 1, Arc::new(SystemClock(start)));
+                let port = Port::start(&Handle::current(), 1, Arc::new(TestClock(start)));
                 let job = Attachment {
                     local: HostFiles {
                         port: port.clone(),

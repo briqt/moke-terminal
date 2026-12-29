@@ -595,7 +595,7 @@ mod tests {
     use super::*;
     use crate::control::{Notice, RequestId};
     use crate::files::fake::{FakeRemote, Fs};
-    use crate::port::SystemClock;
+    use crate::port::TestClock;
     use moke_ssh::{Hop, hooks::AsyncHooks};
 
     #[tokio::test(start_paused = true)]
@@ -805,7 +805,7 @@ mod tests {
         let port = Port::start(
             &tokio::runtime::Handle::current(),
             11,
-            Arc::new(SystemClock(tokio::time::Instant::now())),
+            Arc::new(TestClock(tokio::time::Instant::now())),
         );
         let root = OperationId {
             instance: 11,
@@ -887,7 +887,7 @@ mod tests {
         let port = Port::start(
             &tokio::runtime::Handle::current(),
             11,
-            Arc::new(SystemClock(tokio::time::Instant::now())),
+            Arc::new(TestClock(tokio::time::Instant::now())),
         );
         let fs = Fs::new();
         let dialer = |after| Dialer {

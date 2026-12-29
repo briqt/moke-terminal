@@ -199,7 +199,7 @@ async fn a_control_replay_does_not_duplicate_work_or_consume_screen_slots() {
     let port = Port::start(
         &tokio::runtime::Handle::current(),
         1,
-        Arc::new(crate::port::SystemClock(tokio::time::Instant::now())),
+        Arc::new(crate::port::TestClock(tokio::time::Instant::now())),
     );
     assert!(port.dispatch(|l, _| !l.tmux.started()).await.unwrap());
     port.tmux_start().await.unwrap();
@@ -272,7 +272,7 @@ async fn nothing_is_opened_for_a_connection_whose_server_is_not_known() {
     let port = Port::start(
         &tokio::runtime::Handle::current(),
         1,
-        Arc::new(crate::port::SystemClock(tokio::time::Instant::now())),
+        Arc::new(crate::port::TestClock(tokio::time::Instant::now())),
     );
     port.tmux_start().await.unwrap();
     // It ended before it was there, so nobody knows where it would have been.
@@ -481,7 +481,7 @@ async fn retiring_before_delivery_reclaims_only_the_cancelled_step() {
             let port = Port::start(
                 &tokio::runtime::Handle::current(),
                 1,
-                Arc::new(crate::port::SystemClock(tokio::time::Instant::now())),
+                Arc::new(crate::port::TestClock(tokio::time::Instant::now())),
             );
             port.tmux_start().await.unwrap();
             let connection = reg("a");
@@ -519,7 +519,7 @@ async fn an_unfinished_read_counts_against_the_next_ones() {
     use tokio::time::{Instant, advance, timeout};
     timeout(Duration::from_secs(600), async {
         let start = Instant::now();
-        let clock = Arc::new(crate::port::SystemClock(start));
+        let clock = Arc::new(crate::port::TestClock(start));
         let port = Port::start(&tokio::runtime::Handle::current(), 1, clock);
         port.tmux_start().await.unwrap();
         let connection = reg("a");

@@ -238,17 +238,17 @@ impl Handoff {
 
 /// Closes a descriptor and reports the result where the platform does.
 pub fn close(fd: OwnedFd) -> io::Result<()> {
-    #[cfg(target_os = "android")]
+    #[cfg(unix)]
     {
-        use std::os::fd::IntoRawFd;
+        // Even on error the number may already be reused. Never retry.
         // SAFETY: the descriptor is owned and released here exactly once.
-        if unsafe { libc::close(fd.into_raw_fd()) } == 0 {
+        if unsafe { libc::close(native::into_raw(fd)) } == 0 {
             Ok(())
         } else {
             Err(io::Error::last_os_error())
         }
     }
-    #[cfg(not(target_os = "android"))]
+    #[cfg(windows)]
     {
         drop(fd);
         Ok(())
@@ -431,7 +431,7 @@ mod tests {
         executor::{Phase, Pools},
         files::registry::{Kind, Registry},
         platform::{Child, HostAnswer, HostRequest},
-        port::{Port, SystemClock},
+        port::{Port, TestClock},
     };
     use std::task::{Context, Waker};
     use tokio::{runtime::Handle, sync::mpsc};
@@ -573,7 +573,7 @@ mod tests {
         let port = Port::start(
             &Handle::current(),
             12,
-            Arc::new(SystemClock(tokio::time::Instant::now())),
+            Arc::new(TestClock(tokio::time::Instant::now())),
         );
         let pools = Pools::new(Handle::current(), 1, 1, 1);
         let (lane, mut closes) = recording(&pools, 8);
@@ -734,7 +734,7 @@ mod tests {
         let port = Port::start(
             &Handle::current(),
             12,
-            Arc::new(SystemClock(tokio::time::Instant::now())),
+            Arc::new(TestClock(tokio::time::Instant::now())),
         );
         let pools = Pools::new(Handle::current(), 1, 1, 1);
         let (lane, mut closes) = recording(&pools, 8);
