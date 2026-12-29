@@ -376,8 +376,10 @@ public sealed partial class MainWindow : Window
         }
         SetFocus(false);
         if (bound == 0 && id == 0) return true;
-        if (!host.Check(Native.moke_surface(host.Handle, id == 0 ? bound : id, target == null ? 0 : hwnd,
-                target == null ? 0 : ((IWinRTObject)target).NativeObject.ThisPtr))) return false;
+        int status = Native.moke_surface(host.Handle, id == 0 ? bound : id, target == null ? 0 : hwnd,
+            target == null ? 0 : ((IWinRTObject)target).NativeObject.ThisPtr);
+        GC.KeepAlive(target);
+        if (!host.Check(status)) return false;
         RetirePaper();
         if (id != bound) ++navigationEpoch;
         bound = id;

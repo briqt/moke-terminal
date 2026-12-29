@@ -57,14 +57,19 @@ internal sealed unsafe partial class TerminalKeys : IKeyHandler, IDisposable
     private void SetHandler(void* handler)
     {
         var iid = new Guid("C3244A48-DCB4-416C-901A-FFC5E50C2FFA");
-        var ptr = ((IWinRTObject)source).NativeObject.ThisPtr;
-        Marshal.ThrowExceptionForHR(Marshal.QueryInterface(ptr, in iid, out var interop));
+        var owner = ((IWinRTObject)source).NativeObject;
+        nint interop = 0;
         try
         {
+            Marshal.ThrowExceptionForHR(Marshal.QueryInterface(owner.ThisPtr, in iid, out interop));
             var set = (delegate* unmanaged[Stdcall]<nint, void*, int>)(*(nint**)interop)[3];
             Marshal.ThrowExceptionForHR(set(interop, handler));
         }
-        finally { Marshal.Release(interop); }
+        finally
+        {
+            GC.KeepAlive(owner);
+            if (interop != 0) Marshal.Release(interop);
+        }
     }
 
     public void Dispose()

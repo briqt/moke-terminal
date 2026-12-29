@@ -79,8 +79,9 @@ public sealed partial class MainWindow
 
     private bool CancelConnection(SessionRow row)
     {
-        if (row.Remote is not { Command: not 0, Cancelling: false } login ||
-            !host.Cancel(login.Command)) return false;
+        if (row.Remote is not { Command: not 0, Cancelling: false } login) return false;
+        if (row == current && password != null) password.Password = "";
+        if (!host.Cancel(login.Command)) return false;
         login.Cancel();
         row.RefreshState();
         UpdateHeader();

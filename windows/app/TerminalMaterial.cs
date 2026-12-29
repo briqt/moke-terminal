@@ -212,6 +212,7 @@ public sealed partial class MainWindow
                 var result = Native.moke_material_resize(host.Handle, bound, target,
                     ((IWinRTObject)paperSurface.Surface).NativeObject.ThisPtr,
                     active ? (uint)Math.Round(terminalOpacity.Value) : 100u, paperSurface.Token);
+                GC.KeepAlive(paperSurface);
                 // A closing host need not deliver another event. Keep its
                 // references until native destruction confirms the thread exit.
                 if (result is 0 or Native.Closed) paperSurface.Submitted = true;
@@ -261,6 +262,7 @@ internal sealed class PaperSurface
         {
             if (graphics != 0) Marshal.Release(graphics);
             if (interop != 0) Marshal.Release(interop);
+            GC.KeepAlive(compositor);
             Marshal.Release(device);
         }
     }

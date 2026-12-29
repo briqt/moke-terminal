@@ -159,6 +159,13 @@ internal sealed record LoginQuestion(ulong Attempt, ulong Ask, bool Trust, strin
             RemoteHost.Endpoint(host.User, host.Address, host.Port, true), value.Str("algorithm"), value.Str("fingerprint"));
     }
 
+    internal static void Wipe(ArrayBufferWriter<byte> bytes)
+    {
+        // Include bytes written before an interrupted writer could advance.
+        bytes.ResetWrittenCount();
+        System.Security.Cryptography.CryptographicOperations.ZeroMemory(bytes.GetSpan());
+    }
+
     // Write directly into a single caller-owned buffer. No password node, log or callback.
     internal void WritePassword(ArrayBufferWriter<byte> bytes, ulong view, ReadOnlySpan<char> value)
     {

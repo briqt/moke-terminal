@@ -346,7 +346,10 @@ internal static unsafe class Program
                 command.Number("attempt") != 5 || command.Number("ask") != 9 || command.Str("value") != sample)
                 throw new Exception("Answer mismatch");
         }
-        bytes.Clear();
+        bytes.GetSpan(1)[0] = 1;
+        LoginQuestion.Wipe(bytes);
+        if (bytes.WrittenCount != 0 || bytes.GetSpan().ContainsAnyExcept((byte)0))
+            throw new Exception("Password buffer was not fully erased");
         login.Cancel();
         if (login.Question != null || login.Prompt(password)) throw new Exception("Cancelled prompt returned");
         login.Complete(Parse("""{"status":"cancelled"}"""));

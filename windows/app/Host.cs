@@ -124,7 +124,7 @@ internal sealed class Host
             question.WritePassword(bytes, view, password);
             return Submit(bytes.WrittenSpan, false, complete, out _);
         }
-        finally { bytes.Clear(); }
+        finally { LoginQuestion.Wipe(bytes); }
     }
 
     internal bool Cancel(ulong id)
