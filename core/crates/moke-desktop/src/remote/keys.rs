@@ -144,6 +144,30 @@ impl Catalog {
         Ok(key.public_key)
     }
 
+    /// Repeat both reads on confirmation. A newly bound host blocks
+    /// deletion even if the preview had no users.
+    pub async fn delete_key(&self, args: &Value, cancel: &AtomicBool) -> Result<Value> {
+        let mut guard = self.writes.lock().await;
+        let id = self.selected_key(&guard, args).await?.id;
+        let (rows, _) = self.hosts(&guard).await?;
+        let profiles = rows
+            .iter()
+            .map(|r| route_host(&r.record))
+            .collect::<Vec<_>>();
+        let users = moke_domain::key_user_indices(&id, &profiles)
+            .map(|index| {
+                let h = &rows[index].record;
+                json!({"name":h.label,"user":h.username,"address":h.host,"port":h.port})
+            })
+            .collect::<Vec<_>>();
+        let delete = users.is_empty() && args["confirm"] == true;
+        if delete {
+            self.submit(&mut guard, StoreEdit::KeyRemove { id }, cancel)
+                .await?;
+        }
+        Ok(json!({"deleted":delete, "users":users}))
+    }
+
     pub async fn save_key(&self, input: KeyInput, cancel: &AtomicBool) -> Result<Value> {
         if cancel.load(Ordering::Acquire) {
             return Err("cancelled");

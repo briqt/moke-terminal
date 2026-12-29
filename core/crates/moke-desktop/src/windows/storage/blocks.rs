@@ -15,6 +15,7 @@ pub(super) struct Round {
 
 #[derive(Default)]
 struct Slot {
+    observed: Option<u64>,
     fence: u64,
     last: Option<(u64, StoreReply)>,
 }
@@ -76,9 +77,28 @@ impl Storage {
         if round <= state.sealed || *state.active.get_or_insert(round) != round {
             return Refused;
         }
+        // Host edits and key deletion inspect the other block under the
+        // catalog's write guard. Keep that observation valid across processes
+        // until replacement, under the same filesystem lock as the writer.
+        let related = match block {
+            Block::Hosts => Some(Block::Keys),
+            Block::Keys => Some(Block::Hosts),
+            _ => None,
+        };
+        let dependency = related.and_then(|other| {
+            let seen = state.slots.get(&other)?.observed?;
+            Some((file(other)?, seen))
+        });
         let slot = state.slots.entry(block).or_default();
         match call {
-            StoreCall::Read { .. } => self.snapshot(name),
+            StoreCall::Read { .. } => {
+                let reply = self.snapshot(name);
+                slot.observed = match &reply {
+                    Present { version, .. } | Missing { version } => Some(*version),
+                    _ => None,
+                };
+                reply
+            }
             StoreCall::Resolve { commit, .. } => {
                 if let Some((id, reply)) = &slot.last
                     && *id == commit
@@ -109,9 +129,14 @@ impl Storage {
                 let Some(bytes) = bytes else {
                     return Refused;
                 };
-                let reply =
-                    self.commit(name, expected, bytes.as_ref(), || waiter.is_none_or(claim));
+                let reply = self.commit(name, expected, bytes.as_ref(), dependency, || {
+                    waiter.is_none_or(claim)
+                });
                 slot.last = Some((commit, reply.clone()));
+                slot.observed = None;
+                if let Some(other) = related.and_then(|b| state.slots.get_mut(&b)) {
+                    other.observed = None;
+                }
                 reply
             }
             StoreCall::Seal { .. } | StoreCall::Transfers { .. } => unreachable!(),
@@ -138,6 +163,7 @@ impl Storage {
         name: &str,
         expected: u64,
         data: &[u8],
+        dependency: Option<(&str, u64)>,
         claim: impl FnOnce() -> bool,
     ) -> StoreReply {
         use StoreReply::*;
@@ -148,6 +174,14 @@ impl Storage {
             Present { version, .. } | Missing { version } if version == expected => {}
             Present { .. } | Missing { .. } => return Conflict,
             error => return error,
+        }
+        if let Some((other, seen)) = dependency {
+            let Ok(current) = self.read(other) else {
+                return Io;
+            };
+            if current.as_deref().map_or(0, version) != seen {
+                return Conflict;
+            }
         }
         let Ok(cipher) = dpapi::transform(name, data, true) else {
             return SealFailed;

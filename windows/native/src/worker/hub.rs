@@ -580,7 +580,7 @@ impl Hub {
                 return self.choose(kernel, job).await;
             }
             Op::Hosts | Op::DeleteHost | Op::SaveHost | Op::Keys | Op::ClearFingerprint
-            | Op::CopyPublicKey => {
+            | Op::CopyPublicKey | Op::DeleteKey => {
                 return self.request(kernel, job);
             }
             Op::Open if job.args.get("host").is_some() => return self.request(kernel, job),
