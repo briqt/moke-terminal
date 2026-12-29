@@ -8,6 +8,9 @@ pub mod crashes;
 mod document;
 mod dpapi;
 mod private;
+mod window;
+pub use private::elevated;
+pub use window::WindowFile;
 
 use crate::local_shell::Preferences;
 use serde::{Deserialize, Serialize};
@@ -213,8 +216,22 @@ impl Storage {
         bytes: &[u8],
         authorize: impl FnOnce() -> bool,
     ) -> io::Result<bool> {
+        self.write_file(name, bytes, false, authorize, &|| true)
+    }
+    fn write_file(
+        &self,
+        name: &str,
+        bytes: &[u8],
+        admin: bool,
+        authorize: impl FnOnce() -> bool,
+        current: &dyn Fn() -> bool,
+    ) -> io::Result<bool> {
         let tmp = self.root.join(temporary()?);
-        let mut f = private::stage(&tmp)?;
+        let mut f = if admin {
+            private::stage_admin(&tmp)?
+        } else {
+            private::stage(&tmp)?
+        };
         let result = (|| {
             f.write_all(bytes)?;
             f.sync_all()?;
@@ -222,8 +239,7 @@ impl Storage {
             if !authorize() {
                 return Ok(false);
             }
-            private::replace(&tmp, &self.root.join(name), true)?;
-            Ok(true)
+            private::replace_if(&tmp, &self.root.join(name), true, current)
         })();
         if !matches!(result, Ok(true)) {
             let _ = fs::remove_file(tmp);

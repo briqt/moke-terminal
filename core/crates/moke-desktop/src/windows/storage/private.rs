@@ -169,8 +169,22 @@ pub(super) fn read(path: &Path) -> io::Result<File> {
 
 /// The ACL is present from the very first handle, even when the parent is
 /// writable by other accounts. Never open an existing staging file.
-fn create(path: &Path, lock: bool) -> io::Result<File> {
-    let sd = Local(descriptor()?);
+fn create(path: &Path, lock: bool, admin: bool) -> io::Result<File> {
+    let sd = if admin {
+        let mut descriptor = null_mut();
+        // SAFETY: CreateFile copies this protected descriptor during creation.
+        unsafe {
+            check(ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                wide("O:BAD:P(A;;FA;;;BA)".as_ref()).as_ptr(),
+                SDDL_REVISION_1,
+                &mut descriptor,
+                null_mut(),
+            ))?;
+        }
+        Local(descriptor)
+    } else {
+        Local(descriptor()?)
+    };
     let (sharing, mode) = if lock {
         (FILE_SHARE_READ | FILE_SHARE_WRITE, OPEN_ALWAYS)
     } else {
@@ -195,15 +209,18 @@ fn create(path: &Path, lock: bool) -> io::Result<File> {
     validate(file, false)
 }
 pub(super) fn stage(path: &Path) -> io::Result<File> {
-    create(path, false)
+    create(path, false, false)
+}
+pub(super) fn stage_admin(path: &Path) -> io::Result<File> {
+    create(path, false, true)
 }
 pub(super) fn try_lock(path: &Path) -> io::Result<File> {
-    let file = create(path, true)?;
+    let file = create(path, true, false)?;
     file.try_lock()?;
     Ok(file)
 }
 pub(super) fn lock(path: &Path) -> io::Result<File> {
-    let file = create(path, true)?;
+    let file = create(path, true, false)?;
     file.lock()?;
     Ok(file)
 }
@@ -278,7 +295,73 @@ pub(super) fn access(file: &File) -> super::DirectoryAccess {
     Private
 }
 
+pub fn elevated() -> io::Result<bool> {
+    let handle = super::super::token()?;
+    let mut status = TOKEN_ELEVATION::default();
+    let mut len = 0;
+    // SAFETY: the buffer matches the information class and the token is live.
+    unsafe {
+        check(GetTokenInformation(
+            handle.as_raw_handle(),
+            TokenElevation,
+            (&raw mut status).cast(),
+            size_of::<TOKEN_ELEVATION>() as u32,
+            &mut len,
+        ))?;
+    }
+    Ok(status.TokenIsElevated != 0)
+}
+
+// Inspect the handle we will read. No ordinary user grant is part of
+// the elevated file format, even for the owner of the profile directory.
+pub(super) fn admin_owned(file: &File) -> io::Result<bool> {
+    let (mut owner, mut acl, mut sd) = (null_mut(), null_mut(), null_mut());
+    // SAFETY: GetSecurityInfo owns the ACL and owner through the returned
+    // descriptor. Only read an allowed ACE after checking its type.
+    unsafe {
+        let code = GetSecurityInfo(
+            file.as_raw_handle(),
+            SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+            &mut owner,
+            null_mut(),
+            &mut acl,
+            null_mut(),
+            &mut sd,
+        );
+        if code != 0 {
+            return Err(io::Error::from_raw_os_error(code as i32));
+        }
+        let _sd = Local(sd);
+        if owner.is_null()
+            || IsWellKnownSid(owner, WinBuiltinAdministratorsSid) == 0
+            || acl.is_null()
+            || (*acl).AceCount != 1
+        {
+            return Ok(false);
+        }
+        let mut ace = null_mut();
+        check(GetAce(acl, 0, &mut ace))?;
+        let allow = ace.cast::<ACCESS_ALLOWED_ACE>();
+        Ok((*allow).Header.AceType as u32 == ACCESS_ALLOWED_ACE_TYPE
+            && (*allow).Mask & FILE_ALL_ACCESS == FILE_ALL_ACCESS
+            && IsWellKnownSid(
+                (&raw mut (*allow).SidStart).cast(),
+                WinBuiltinAdministratorsSid,
+            ) != 0)
+    }
+}
+
 pub(super) fn replace(from: &Path, to: &Path, overwrite: bool) -> io::Result<()> {
+    replace_if(from, to, overwrite, &|| true).map(|_| ())
+}
+
+pub(super) fn replace_if(
+    from: &Path,
+    to: &Path,
+    overwrite: bool,
+    current: &dyn Fn() -> bool,
+) -> io::Result<bool> {
     let flags = MOVEFILE_WRITE_THROUGH
         | if overwrite {
             MOVEFILE_REPLACE_EXISTING
@@ -288,12 +371,15 @@ pub(super) fn replace(from: &Path, to: &Path, overwrite: bool) -> io::Result<()>
     let from = wide(from.as_os_str());
     let to = wide(to.as_os_str());
     retry(|| {
+        if !current() {
+            return Ok(false);
+        }
         // SAFETY: terminated filenames in the same directory.
-        check(unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), flags) })
+        check(unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), flags) }).map(|_| true)
     })
 }
 
-fn retry(mut rename: impl FnMut() -> io::Result<()>) -> io::Result<()> {
+fn retry<T>(mut rename: impl FnMut() -> io::Result<T>) -> io::Result<T> {
     for delay in [5, 10, 20, 40, 80, 160] {
         match rename() {
             Err(e)
@@ -326,12 +412,12 @@ mod tests {
     #[test]
     fn sharing_retry_is_bounded_and_does_not_retry_other_errors() {
         let mut attempts = 0;
-        let _ = retry(|| {
+        let _ = retry::<()>(|| {
             attempts += 1;
             Err(io::Error::from_raw_os_error(ERROR_SHARING_VIOLATION as i32))
         });
         assert_eq!(attempts, 7);
-        let _ = retry(|| {
+        let _ = retry::<()>(|| {
             attempts += 1;
             Err(io::ErrorKind::InvalidInput.into())
         });

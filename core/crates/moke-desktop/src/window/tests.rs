@@ -52,3 +52,60 @@ fn attached_sessions_round_trip_the_object_but_never_the_name() {
     replacement.created += 1;
     assert!(!moke_domain::tmux_same_object(&saved.session, &replacement));
 }
+
+#[test]
+fn shutdown_freezes_in_flight_and_dismantled_windows_until_cancelled() {
+    use std::{
+        sync::{Arc, Mutex, mpsc},
+        time::Duration,
+    };
+    let kernel = moke_kernel::Kernel::new();
+    let gate = Fence::default();
+    let (entered, ready) = tokio::sync::oneshot::channel();
+    let mut entered = Some(entered);
+    let (release, wait) = mpsc::channel();
+    let saved = Arc::new(Mutex::new(Vec::new()));
+    let writes = saved.clone();
+    let window = |n| Window {
+        tabs: vec![
+            Pane {
+                open: Open::Shell("cmd".into()),
+                title: "".into(),
+                dir: "".into()
+            };
+            n
+        ],
+        active: 0,
+    };
+    kernel.handle().block_on(async {
+        let writer = Recorder::new(
+            gate.clone(),
+            move |bytes, allowed| {
+                if let Some(tx) = entered.take() {
+                    tx.send(()).unwrap();
+                    wait.recv_timeout(Duration::from_secs(5)).unwrap();
+                }
+                if allowed() {
+                    writes
+                        .lock()
+                        .unwrap()
+                        .push(Window::decode(bytes).unwrap().tabs.len());
+                }
+                Ok(())
+            },
+            || panic!("write"),
+        );
+        writer.record(window(5));
+        tokio::time::timeout(Duration::from_secs(5), ready)
+            .await
+            .unwrap()
+            .unwrap();
+        gate.ending(true);
+        writer.record(window(1));
+        gate.ending(false);
+        writer.record(window(6));
+        release.send(()).unwrap();
+        writer.finish().await;
+    });
+    assert_eq!(*saved.lock().unwrap(), [6]);
+}
