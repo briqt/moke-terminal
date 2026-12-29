@@ -545,3 +545,163 @@ fn measure(ui: &Window) {
         }
     }
 }
+
+#[test]
+#[ignore = "requires an isolated compositor and a disposable SSH account with tmux"]
+fn multiplex_session() {
+    let dir = PathBuf::from(env::var_os("MOKE_TEST_HOME").unwrap());
+    let secret = fs::read_to_string(dir.join("password")).unwrap();
+    let fingerprint = fs::read_to_string(dir.join("fingerprint")).unwrap();
+    adw::init().unwrap();
+    let app = adw::Application::builder()
+        .flags(gio::ApplicationFlags::NON_UNIQUE)
+        .build();
+    app.register(gio::Cancellable::NONE).unwrap();
+    let ui = Window::open(&app, Some(dir.clone())).unwrap();
+    until("local shell", || ui.screen.context().is_some());
+    let local = ui.focus.get().view;
+    ui.show_form();
+    let c = &ui.controls;
+    let r = &c.remote;
+    until("host form", || c.connect.is_sensitive());
+    c.address
+        .set_text(&std::net::Ipv4Addr::LOCALHOST.to_string());
+    c.user.set_text(&env::var("MOKE_TEST_USER").unwrap());
+    c.port
+        .set_value(env::var("MOKE_TEST_PORT").unwrap().parse().unwrap());
+    r.enable.set_active(true);
+    c.connect.emit_clicked();
+    until("fingerprint", || {
+        c.question.get().is_some() && c.detail.is_visible()
+    });
+    assert!(c.detail.text().contains(fingerprint.trim()));
+    c.answer.emit_clicked();
+    let login = || {
+        if c.question.get().is_some() && c.password.is_visible() && c.answer.is_sensitive() {
+            c.password.set_text(&secret);
+            c.answer.emit_clicked();
+        }
+    };
+    let state = || {
+        ui.panes
+            .borrow()
+            .iter()
+            .find(|p| p.view == ui.focus.get().view)
+            .unwrap()
+            .session
+            .clone()
+    };
+    let known = || {
+        login();
+        let s = state();
+        r.panel.is_visible()
+            && s["remoteList"]["state"] == "known"
+            && s["remoteList"]["busy"] == false
+    };
+    until("empty remote list", known);
+    let s = state();
+    assert_eq!(s["remoteList"]["items"].as_array().unwrap().len(), 0);
+    let host = s["host"].clone();
+    let activate = |index| {
+        r.list
+            .row_at_index(index)
+            .unwrap()
+            .downcast::<adw::ActionRow>()
+            .unwrap()
+            .emit_by_name::<()>("activated", &[])
+    };
+    let apply = |name: &str| {
+        until("session name", || ui.window.visible_dialog().is_some());
+        let dialog = ui
+            .window
+            .visible_dialog()
+            .unwrap()
+            .downcast::<adw::AlertDialog>()
+            .unwrap();
+        dialog
+            .extra_child()
+            .unwrap()
+            .downcast::<gtk::Entry>()
+            .unwrap()
+            .set_text(name);
+        respond(&ui, &dialog, "apply");
+    };
+    activate(0);
+    apply("work");
+    until("attached shell", || {
+        login();
+        ui.screen.context().is_some() && state()["destination"] == "remote"
+    });
+    enter(
+        &ui,
+        "export SAMPLE=retained; printf '%s %s\\n' session started",
+    );
+    until("remote output", || {
+        ui.screen.output().contains("session started")
+    });
+    r.button.emit_clicked();
+    until("verified session", || {
+        known() && state()["remoteList"]["items"][0]["canManage"] == true
+    });
+    capture(&ui, &dir, "remote-list.png");
+    let row = r.list.row_at_index(0).unwrap();
+    fn edit(widget: &gtk::Widget) -> Option<gtk::Button> {
+        if let Some(b) = widget.downcast_ref::<gtk::Button>() {
+            return Some(b.clone());
+        }
+        let mut child = widget.first_child();
+        while let Some(w) = child {
+            if let Some(b) = edit(&w) {
+                return Some(b);
+            }
+            child = w.next_sibling();
+        }
+        None
+    }
+    edit(row.upcast_ref()).unwrap().emit_clicked();
+    apply("renamed");
+    until("renamed", || {
+        login();
+        state()["remoteName"] == "renamed" && ui.screen.context().is_some()
+    });
+    let attached = ui.focus.get().view;
+    r.button.emit_clicked();
+    until("reuse session", known);
+    activate(0);
+    until("reused", || {
+        ui.screen.context().is_some() && ui.focus.get().view == attached
+    });
+    assert_eq!(ui.panes.borrow().len(), 2);
+    ui.check_close(attached);
+    until("disconnect check", || ui.window.visible_dialog().is_some());
+    let dialog = ui
+        .window
+        .visible_dialog()
+        .unwrap()
+        .downcast::<adw::AlertDialog>()
+        .unwrap();
+    respond(&ui, &dialog, "disconnect");
+    until("detached", || {
+        ui.focus.get().view == local && ui.window.visible_dialog().is_none()
+    });
+    ui.open_pane(Some(host));
+    until("retained session", || {
+        known() && state()["remoteList"]["items"][0]["name"] == "renamed"
+    });
+    activate(0);
+    until("reattached", || {
+        login();
+        ui.screen.context().is_some() && state()["destination"] == "remote"
+    });
+    enter(&ui, r#"printf '%s %s\n' session "$SAMPLE""#);
+    until("same process", || {
+        ui.screen.output().contains("session retained")
+    });
+    capture(&ui, &dir, "remote-return.png");
+    enter(&ui, "exit");
+    until("remote session ended", || {
+        c.reconnect.is_visible() || r.panel.is_visible() || ui.focus.get().view == local
+    });
+    ui.shutdown();
+    until("stopped", || ui.host.drained());
+}

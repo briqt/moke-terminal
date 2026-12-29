@@ -5,6 +5,7 @@ mod controls;
 mod find;
 mod keys;
 mod pointer;
+mod remote;
 #[cfg(test)]
 mod tests;
 
@@ -297,6 +298,30 @@ impl Window {
         }
         self.screen.resize();
         let view = self.next();
+        let index = self.add_row(view, card.as_ref());
+        let from = self.focus.get();
+        let mut command = json!({"op":"open","view":view});
+        if let Some(card) = card.as_ref() {
+            command["host"] = if card["source"] == "config" {
+                json!({"id":card["id"],"source":"config","revision":card["revision"]})
+            } else {
+                card.clone()
+            };
+        }
+        if card.is_none() && from.view != 0 {
+            command["after"] = from.view.into();
+            command["sourceAttempt"] = from.attempt.into();
+        }
+        if self.select(view)
+            && let Some(id) = self.request(command)
+        {
+            self.panes.borrow_mut()[index].opening = id;
+        } else {
+            self.remove(view);
+        }
+    }
+
+    fn add_row(self: &Rc<Self>, view: u64, card: Option<&Value>) -> usize {
         let group = card
             .as_ref()
             .map(|v| v["address"].as_str().unwrap_or_default().to_owned());
@@ -344,21 +369,7 @@ impl Window {
             i
         };
         self.list.insert(&row, index as i32);
-        let mut command = json!({"op":"open","view":view});
-        if let Some(card) = card {
-            command["host"] = if card["source"] == "config" {
-                json!({"id":card["id"],"source":"config","revision":card["revision"]})
-            } else {
-                card
-            };
-        }
-        if self.select(view)
-            && let Some(id) = self.request(command)
-        {
-            self.panes.borrow_mut()[index].opening = id;
-        } else {
-            self.remove(view);
-        }
+        index
     }
 
     fn select(self: &Rc<Self>, view: u64) -> bool {
@@ -396,6 +407,7 @@ impl Window {
             self.screen.clear();
             self.focus.set(focus);
         }
+        self.controls.remote.browse.set(false);
         self.cancel_form();
         self.list.select_row(Some(&row));
         if self.split.is_collapsed() {
@@ -442,7 +454,7 @@ impl Window {
             }
         }
     }
-    fn refresh(&self) {
+    fn refresh(self: &Rc<Self>) {
         let mut f = self.focus.get();
         let panes = self.panes.borrow();
         let Some(pane) = panes.iter().find(|p| p.view == f.view) else {
@@ -470,12 +482,14 @@ impl Window {
             pane.session["stage"] == "disconnected" && !self.controls.form.is_visible(),
         );
         let prompt = pane.prompt.clone();
+        let state = pane.session.clone();
         drop(panes);
         if self.controls.form.is_visible() {
             return;
         }
+        let picker = self.remote_panel(&state, prompt.is_some());
         self.screen
-            .accept((ready && prompt.is_none() && !self.closing.get()).then_some(f));
+            .accept((ready && !picker && prompt.is_none() && !self.closing.get()).then_some(f));
         self.show_prompt(prompt.as_ref());
     }
 
@@ -591,7 +605,14 @@ impl Window {
                     _ => tr("Connecting…", "连接中…"),
                 };
                 p.row.set_subtitle(stage);
-                if p.group.is_none()
+                if let Some(name) = data["remoteName"].as_str().filter(|s| !s.is_empty()) {
+                    p.row.set_title(name);
+                }
+                if data["stage"] == "selecting" {
+                    p.row
+                        .set_title(tr("Choose a remote session", "选择远端会话"));
+                }
+                if (p.group.is_none() || data["destination"] == "shell")
                     && let Some(name) = data["name"].as_str()
                 {
                     p.row.set_title(name);
@@ -611,9 +632,18 @@ impl Window {
             "ask" if data["attempt"].is_u64() && data["attempt"] == p.session["attempt"] => {
                 p.prompt = Some(data.clone())
             }
-            "dismiss"
+            "manageAsk"
+                if self.management_prompt(view, data)
+                    && data["ownerAttempt"] == p.session["attempt"].as_u64().unwrap_or(0) =>
+            {
+                p.prompt = Some(data.clone())
+            }
+            "dismiss" | "manageDismiss"
                 if p.prompt.as_ref().is_some_and(|q| {
-                    q["attempt"] == data["attempt"] && q["ask"] == data["ask"]
+                    q["attempt"] == data["attempt"]
+                        && q["ask"] == data["ask"]
+                        && q["command"] == data["command"]
+                        && q["ownerAttempt"] == data["ownerAttempt"]
                 }) =>
             {
                 p.prompt = None
@@ -638,10 +668,25 @@ impl Window {
         if self.retired.borrow_mut().remove(&id) {
             return;
         }
-        if self.copied(id, &event) {
+        if self.remote_result(id, &event) || self.copied(id, &event) {
             return;
         }
         let ok = event["status"] == "ok";
+        if ok && let Some(actual) = event["data"]["view"].as_u64() {
+            let provisional = self
+                .panes
+                .borrow()
+                .iter()
+                .find(|p| p.opening == id && p.view != actual && p.session.is_null())
+                .map(|p| p.view);
+            if let Some(view) = provisional {
+                if self.focus.get().view == view && !self.controls.form.is_visible() {
+                    self.select(actual);
+                }
+                self.remove(view);
+                return;
+            }
+        }
         if let Some((request, focus)) = self.clearing.get()
             && request == id
         {
@@ -753,6 +798,9 @@ impl Window {
     }
     fn check_close(self: &Rc<Self>, view: u64) {
         if self.closing.get() || self.confirming.get() || self.checking.get().is_some() {
+            return;
+        }
+        if view != 0 && self.check_remote_close(view) {
             return;
         }
         let mut command = json!({"op":"foreground"});

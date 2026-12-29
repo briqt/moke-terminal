@@ -6,6 +6,7 @@ use gtk::Orientation::{Horizontal, Vertical};
 
 pub(super) struct Controls {
     pub keys: keys::Keys,
+    pub remote: remote::Remote,
     pub form: gtk::Box,
     pub address: adw::EntryRow,
     pub user: adw::EntryRow,
@@ -22,7 +23,7 @@ pub(super) struct Controls {
     pub connect: gtk::Button,
     saved: gtk::ListBox,
     notice: gtk::Label,
-    section: gtk::ScrolledWindow,
+    section: gtk::Box,
     pub ask: gtk::Box,
     pub question: Cell<Option<(u64, u64, u64)>>,
     pub detail: gtk::Label,
@@ -76,6 +77,8 @@ impl Controls {
         fields.append(&port);
         fields.append(&user);
         let keys = keys::Keys::new(&fields);
+        let remote = remote::Remote::new();
+        fields.append(&remote.enable);
         let form = center();
         form.append(
             &gtk::Label::builder()
@@ -103,13 +106,8 @@ impl Controls {
         groups.append(&config_status);
         groups.append(&sources);
         form.append(&filter);
-        let section = gtk::ScrolledWindow::builder()
-            .child(&groups)
-            .hscrollbar_policy(gtk::PolicyType::Never)
-            .max_content_height(168)
-            .propagate_natural_height(true)
-            .visible(false)
-            .build();
+        let section = groups;
+        section.set_visible(false);
         form.append(&section);
         form.append(&fields);
         let notice = line();
@@ -131,6 +129,7 @@ impl Controls {
             form,
             saved,
             keys,
+            remote,
             name,
             editing: RefCell::default(),
             cards: RefCell::default(),
@@ -174,6 +173,7 @@ impl Window {
         header.set_title_widget(Some(&adw::WindowTitle::new(tr("Sessions", "会话"), "")));
         side.add_top_bar(&header);
         let bar = adw::HeaderBar::new();
+        self.install_remote(&bar);
         bar.set_title_widget(Some(&self.title));
         let menu = gtk::Button::from_icon_name("sidebar-show-symbolic");
         menu.set_tooltip_text(Some(tr("Show sessions", "显示会话")));
@@ -282,7 +282,7 @@ impl Window {
                 self,
                 move |_| {
                     if login {
-                        ui.close(ui.focus.get().view);
+                        ui.cancel_login();
                     } else {
                         ui.cancel_form();
                         ui.refresh();
@@ -328,7 +328,7 @@ impl Window {
             move |_| ui.answer()
         ));
         let content = gtk::Box::new(Vertical, 0);
-        for panel in [&c.form, &c.ask] {
+        for panel in [&c.form, &c.ask, &c.remote.panel] {
             let scroll = gtk::ScrolledWindow::builder()
                 .child(panel)
                 .hscrollbar_policy(gtk::PolicyType::Never)
@@ -375,7 +375,8 @@ impl Window {
                     ui.close_find(true);
                 } else if matches!(key, Key::Return | Key::KP_Enter)
                     && ui.find.bar.is_visible()
-                    && ui.find.entry.has_focus()
+                    && gtk::prelude::GtkWindowExt::focus(&ui.window)
+                        .is_some_and(|w| w == ui.find.entry || w.is_ancestor(&ui.find.entry))
                 {
                     ui.find_step(mods.contains(M::SHIFT_MASK));
                 } else if mods == M::CONTROL_MASK | M::SHIFT_MASK && key.to_lower() == Key::t {
@@ -386,6 +387,13 @@ impl Window {
                     && matches!(key, Key::Tab | Key::ISO_Left_Tab)
                 {
                     ui.cycle(mods.contains(M::SHIFT_MASK));
+                } else if key == Key::Escape && ui.controls.remote.panel.is_visible() {
+                    if ui.controls.remote.browse.replace(false) {
+                        ui.refresh();
+                        ui.focus_input();
+                    } else {
+                        ui.close(ui.focus.get().view);
+                    }
                 } else if key == Key::Escape && ui.controls.form.is_visible() {
                     ui.cancel_form();
                     ui.refresh();
@@ -411,6 +419,8 @@ impl Window {
         self.controls.ask.set_visible(false);
         self.screen.set_visible(false);
         self.controls.reconnect.set_visible(false);
+        self.controls.remote.panel.set_visible(false);
+        self.controls.remote.button.set_visible(false);
         let c = &self.controls;
         c.form.set_visible(true);
         c.address.grab_focus();
@@ -636,6 +646,7 @@ impl Window {
         c.name.set_text(item["name"].as_str().unwrap_or_default());
         c.port.set_value(item["port"].as_f64().unwrap_or(22.));
         c.keys.edit(item, &c.cards.borrow());
+        c.remote.enable.set_active(item["tmux"] == true);
         if card.is_some() {
             c.name.grab_focus();
         }
@@ -705,7 +716,7 @@ impl Window {
             "user": c.user.text().as_str(),
             "port": c.port.value() as u16,
             "auth": "password",
-            "tmux": false
+            "tmux": c.remote.enable.is_active()
         });
         if let Some(card) = c.editing.borrow().as_ref() {
             for name in ["id", "revision", "source", "group"] {
@@ -730,6 +741,8 @@ impl Window {
         let c = &self.controls;
         if c.form.is_visible() {
             c.address.grab_focus();
+        } else if c.remote.panel.is_visible() {
+            c.remote.list.grab_focus();
         } else if c.ask.is_visible() {
             if c.password.is_visible() {
                 c.password.grab_focus();
@@ -750,7 +763,8 @@ impl Window {
                 q["ask"].as_u64()?,
             ))
         });
-        self.screen.set_visible(key.is_none());
+        self.screen
+            .set_visible(key.is_none() && !c.remote.panel.is_visible());
         c.ask.set_visible(key.is_some());
         if c.question.replace(key) == key {
             return;
