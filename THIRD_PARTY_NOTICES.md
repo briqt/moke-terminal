@@ -77,12 +77,13 @@ The other modules are under BSD, MIT or Apache-2.0.
 
 ### Windows app
 
-The Windows app uses the terminal engine and the Rust core described above, without the built-in network, the terminal view or the file viewer. Its installer puts the license texts in `licenses/` beside the program, and **Settings → About** shows them: `rust.txt` for the Rust code, `terminal.txt` for the terminal engine, and the files shipped with the packages below. Versions are locked in `windows/app/packages.lock.json`, `windows/native/Cargo.lock` and `scripts/windows/stage-conpty.py`.
+The Windows app uses the terminal engine and the Rust core described above, without the built-in network, the terminal view or the file viewer. The installer places the license texts beside the program, and **Settings → About** shows them: `licenses/rust.txt` for the Rust code, `licenses/terminal.txt` for the terminal engine, `licenses/` for the .NET, Windows App SDK and WebView2 packages, and `conpty/LICENSE.txt` for the console host. Versions are locked in `windows/app/packages.lock.json`, `windows/native/Cargo.lock` and `scripts/windows/stage-conpty.py`.
 
 | Component | License |
 |---|---|
 | [.NET](https://github.com/dotnet/runtime) runtime, compiled into the app | MIT |
-| [Windows App SDK](https://github.com/microsoft/WindowsAppSDK) with WinUI 3, and the packages it depends on | The Microsoft license terms shipped in each package |
+| [Windows App SDK](https://github.com/microsoft/WindowsAppSDK) with WinUI 3 | Microsoft Software License Terms, included in each package |
+| [WebView2 SDK](https://www.nuget.org/packages/Microsoft.Web.WebView2), a dependency of the Windows App SDK | BSD-3-Clause |
 | Console host from [Microsoft.Windows.Console.ConPTY](https://github.com/microsoft/terminal) | MIT |
 
 ## Fonts

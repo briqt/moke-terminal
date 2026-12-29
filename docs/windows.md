@@ -74,6 +74,7 @@ running program. Escape cancels a title edit before leaving Settings.
 | Action | Shortcut |
 | --- | --- |
 | New session | Ctrl+Shift+T |
+| Hosts | Ctrl+Shift+H |
 | Open a shell in menu order | Ctrl+Shift+1 through 9 |
 | Cycle forward or backward | Ctrl+Tab or Ctrl+Shift+Tab |
 | Switch by position | Ctrl+Alt+1 through 9 |

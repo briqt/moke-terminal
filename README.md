@@ -77,7 +77,7 @@ This table follows the current source. Some features may only be in a pre-releas
 
 ## Privacy and security
 
-- Passwords, private keys and network credentials are stored encrypted. The Android Keystore or Windows DPAPI protects the encryption key.
+- Saved credentials and private keys are encrypted with the Android Keystore or Windows DPAPI.
 - No account is required, and no usage data is collected.
 - Crash reports stay on the device. On Android you can choose to send one.
 

@@ -73,7 +73,7 @@ body:
     id: crash-id
     attributes:
       label: 崩溃报告编号（可选，Android） / Crash Report ID (optional, Android)
-      description: 若已在应用崩溃页或「设置 → 关于 → 崩溃记录」点击「发送崩溃报告」，在此保留或填写生成的编号即可关联完整脱敏堆栈（下方无需重复粘贴长日志）。Windows 版请把「设置 → 关于」中保存的崩溃记录贴到下一栏 / Optional ID returned after tapping "Send crash report" in the Android app. On Windows, attach the report saved from Settings → About below
+      description: 若已在应用崩溃页或「设置 → 关于 → 崩溃记录」点按「发送崩溃报告」，在此保留或填写生成的编号即可关联完整脱敏堆栈（下方无需重复粘贴长日志）。Windows 版请把「设置 → 关于」中保存的崩溃记录贴到下一栏 / Optional ID returned after tapping "Send crash report" in the Android app. On Windows, attach the report saved from Settings → About below
       placeholder: e.g. a11e2e00_8f3c2d1e9b0a4c7d6e5f
     validations:
       required: false

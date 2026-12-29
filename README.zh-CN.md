@@ -77,7 +77,7 @@ gh attestation verify moke-terminal-<tag>.apk --repo briqt/moke-terminal
 
 ## 隐私与安全
 
-- 密码、私钥与网络凭据加密存储，加密密钥由 Android Keystore 或 Windows DPAPI 保护。
+- 已保存的凭据与私钥通过 Android Keystore 或 Windows DPAPI 加密存储。
 - 无需注册账号，不收集使用数据。
 - 崩溃报告仅保存在本机。Android 版可由用户选择是否发送。
 

@@ -8,7 +8,7 @@
 
 本项目不接受外部 Pull Request：合入的代码需要长期维护，我们希望把精力放在这上面。如果你已经有了解决思路，欢迎写在 Issue 里；也可以按许可证自行 fork 和修改。
 
-- **问题反馈**：请提供复现步骤、预期与实际表现、所用的系统及其版本，以及相关服务器或代理的能力。
+- **问题反馈**：请提供复现步骤、预期与实际表现、所用的平台及系统版本，以及相关服务器或代理的能力。
 - **标签**：Issue 按 `bug`、`enhancement`、`question` 分类。改动随预览版发布后，对应 Issue 标记 `released-in-rc` 并保持开放，待正式版发布或反馈者确认后关闭；不打算实现的需求以「不打算做」（not planned）关闭。
 
 请勿在 Issue、日志或截图中包含密码、私钥、令牌及其他敏感信息。
@@ -92,7 +92,7 @@ CARGO_NET_OFFLINE=true bash scripts/build-rust-core.sh
 bash scripts/verify-core-distribution.sh rebuild
 ```
 
-Zig 通过 `--system` 从本地目录解析依赖。macOS 使用 `sandbox-exec` 禁止联网。Linux 允许非特权用户命名空间时使用独立网络命名空间。若系统禁用此功能，脚本会告警，此时只保证离线解析依赖。如需强制断网，请在禁用网络的容器中构建。
+Zig 通过 `--system` 从本机目录解析依赖。macOS 使用 `sandbox-exec` 禁止联网。Linux 允许非特权用户命名空间时使用独立网络命名空间。若系统禁用此功能，脚本会告警，此时只保证离线解析依赖。如需强制断网，请在禁用网络的容器中构建。
 
 ## 内核、内置网络与 Debug 构建
 
@@ -128,7 +128,7 @@ bash scripts/verify-core-distribution.sh apk app/build/outputs/apk/release/app-r
 bash scripts/verify-elf-alignment.sh apk app/build/outputs/apk/release/app-release.apk
 ```
 
-APK 字体校验按内容核对随包资源，拒绝缺失、额外或内容不符的字体。另两项分别校验内核库与许可文本，以及全部原生库的 16 KB 对齐。Release APK 位于 `app/build/outputs/apk/release/`。发布签名通过 `MOKE_KEYSTORE`、`MOKE_KEYSTORE_PASSWORD`、`MOKE_KEY_ALIAS`、`MOKE_KEY_PASSWORD` 配置；本地未配置签名时会使用 debug 密钥，不能替代固定签名的公开发布包。
+APK 字体校验按内容核对随包资源，拒绝缺失、额外或内容不符的字体。另两项分别校验内核库与许可文本，以及全部原生库的 16 KB 对齐。Release APK 位于 `app/build/outputs/apk/release/`。发布签名通过 `MOKE_KEYSTORE`、`MOKE_KEYSTORE_PASSWORD`、`MOKE_KEY_ALIAS`、`MOKE_KEY_PASSWORD` 配置；本机未配置签名时会使用 debug 密钥，不能替代固定签名的公开发布包。
 
 分发时须遵守 [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES.zh-CN.md#分发义务) 中的许可与对应源码义务，包括 native 组件及其链接依赖。
 

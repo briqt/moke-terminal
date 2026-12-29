@@ -77,12 +77,13 @@ Moke Terminal 包含以下组件，各自保留版权与许可。本页只列主
 
 ### Windows 应用
 
-Windows 应用使用上文的终端引擎与 Rust 内核，不含内置网络、终端视图和文件查看器。安装程序将许可文本放在程序旁的 `licenses/` 目录，可在「设置 → 关于」中查看：`rust.txt` 对应 Rust 代码，`terminal.txt` 对应终端引擎，其余为下列各包自带的文件。版本锁定在 `windows/app/packages.lock.json`、`windows/native/Cargo.lock` 与 `scripts/windows/stage-conpty.py`。
+Windows 应用使用上文的终端引擎与 Rust 内核，不含内置网络、终端视图和文件查看器。许可文本随程序安装，可在「设置 → 关于」中查看：`licenses/rust.txt` 对应 Rust 代码，`licenses/terminal.txt` 对应终端引擎，`licenses/` 中其余文件对应 .NET、Windows App SDK 与 WebView2，`conpty/LICENSE.txt` 对应控制台宿主。版本锁定在 `windows/app/packages.lock.json`、`windows/native/Cargo.lock` 与 `scripts/windows/stage-conpty.py`。
 
 | 组件 | 许可 |
 |---|---|
 | [.NET](https://github.com/dotnet/runtime) 运行时，编译进应用 | MIT |
-| [Windows App SDK](https://github.com/microsoft/WindowsAppSDK)（含 WinUI 3）及其依赖的包 | 各包自带的 Microsoft 许可条款 |
+| [Windows App SDK](https://github.com/microsoft/WindowsAppSDK)，含 WinUI 3 | 各包自带的 Microsoft 软件许可条款 |
+| [WebView2 SDK](https://www.nuget.org/packages/Microsoft.Web.WebView2)，Windows App SDK 的依赖 | BSD-3-Clause |
 | [Microsoft.Windows.Console.ConPTY](https://github.com/microsoft/terminal) 中的控制台宿主 | MIT |
 
 ## 字体
