@@ -1,0 +1,60 @@
+; Copyright (C) 2026 briqt
+; SPDX-License-Identifier: GPL-3.0-or-later
+;
+; ISCC /DAppVersion=<version> /DPayloadDir=<absolute path> moke-terminal.iss
+; Place Files/Languages/ChineseSimplified.isl from jrsoftware/issrc at
+; 6ef32198ef1f7b7b375cd4b6b90896c2a58eb4c2 next to this script.
+
+#define Product "Moke Terminal"
+#define Identity "com.mokelabs.terminal"
+#define Binary "MokeTerminal.exe"
+
+#if GetStringFileInfo(PayloadDir + "\" + Binary, "ProductVersion") != AppVersion
+  #error AppVersion must match the application product version
+#endif
+
+#if LowerCase(GetSHA256OfFile(SourcePath + "ChineseSimplified.isl")) != "e0b0b350e2245f3c5e65586dfe43d574f6e7f06f2261149aba284954b3fc9a8d"
+  #error Unexpected Chinese language file
+#endif
+
+[Setup]
+AppId={#Identity}
+AppName={#Product}
+AppVersion={#AppVersion}
+AppPublisher=briqt
+AppPublisherURL=https://github.com/briqt/moke-terminal
+VersionInfoVersion={#GetVersionNumbersString(PayloadDir + "\" + Binary)}
+VersionInfoTextVersion={#AppVersion}
+VersionInfoProductTextVersion={#AppVersion}
+VersionInfoProductName={#Product}
+OutputBaseFilename=moke-terminal-v{#AppVersion}-windows-x64-setup
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+MinVersion=10.0.19041
+PrivilegesRequired=lowest
+DefaultDirName={localappdata}\Programs\{#Product}
+DisableDirPage=yes
+DisableProgramGroupPage=yes
+UninstallDisplayIcon={app}\{#Binary}
+SetupMutex={#Identity}.setup
+AppMutex={#Identity}.running
+CloseApplications=no
+RestartApplications=no
+WizardStyle=modern
+Compression=lzma2/normal
+LZMANumBlockThreads=1
+SolidCompression=yes
+
+[Languages]
+Name: "en"; MessagesFile: "compiler:Default.isl"
+Name: "zh"; MessagesFile: "ChineseSimplified.isl"
+
+[Tasks]
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
+
+[Icons]
+Name: "{userprograms}\{#Product}"; Filename: "{app}\{#Binary}"; AppUserModelID: "{#Identity}"
+Name: "{userdesktop}\{#Product}"; Filename: "{app}\{#Binary}"; AppUserModelID: "{#Identity}"; Tasks: desktopicon
+
+[Files]
+Source: "{#PayloadDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs

@@ -1,0 +1,238 @@
+// Copyright (C) 2026 briqt
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+using System.Globalization;
+using System.Text.Json;
+using Microsoft.UI.Text;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Windows.System;
+
+namespace MokeTerminal;
+
+public sealed partial class SessionRow : UserControl
+{
+    internal ulong Id { get; }
+    internal JsonElement State { get; private set; }
+    internal Connection? Remote { get; }
+    internal string GroupId => Remote?.Target.Id ?? "";
+    internal string Caption => Remote?.Pending == true ? Strings.ChooseRemote :
+        State.Str("title") is { Length: > 0 } title ? title : Remote?.Target.Label ?? "";
+    internal string? Fallback;
+    internal bool HasSelection, CloseAfterLogin;
+    internal bool NeedsAttention => State.Str("mark") == "attention";
+    internal bool Ticking => (Remote == null || Remote.Stage == "ready") && State.Str("detail") is "running" or "done";
+    internal bool Hidden { get; set; }
+    internal bool Editing => Editor.Visibility == Visibility.Visible;
+    internal bool MenuOpen => actions.IsOpen;
+    internal event Action? Selected, Duplicate, CloseRequested, EditCancelled;
+    internal event Action? BrowseRemote;
+    internal event Action<RemoteItem>? RenameRemote;
+    private MenuFlyoutItem? renameRemote;
+    private RemoteItem? own;
+    internal void SetManagedSession(RemoteItem? item)
+    {
+        own = item;
+        if (renameRemote != null) renameRemote.Visibility = item == null ? Visibility.Collapsed : Visibility.Visible;
+    }
+    private MenuFlyoutItem? remoteItem;
+    internal void EnableRemoteList(bool enabled)
+    {
+        if (remoteItem != null) remoteItem.IsEnabled = enabled;
+    }
+    internal event Action<string>? Renamed;
+
+    private bool hovering, showEndpoint;
+    private long updated;
+    private string fullDetail = "";
+    private readonly MenuFlyout actions = new();
+
+    internal SessionRow(ulong id, RemoteHost? target)
+    {
+        InitializeComponent();
+        Id = id;
+        if (target != null) Remote = new(target);
+        AutomationProperties.SetName(Editor, Strings.Rename);
+        AutomationProperties.SetName(Dismiss, Strings.CloseSession);
+        ToolTipService.SetToolTip(Dismiss, Strings.CloseSession);
+        ActivateRow.Click += (_, _) =>
+        {
+            // WinUI raises the second Click after DoubleTapped opened the editor.
+            if (Editor.Visibility != Visibility.Visible) Selected?.Invoke();
+        };
+        ActivateRow.AddHandler(DoubleTappedEvent, new DoubleTappedEventHandler((_, e) =>
+        {
+            e.Handled = true;
+            Edit();
+        }), true);
+        void Item(string label, Action run)
+        {
+            var item = new MenuFlyoutItem { Text = label };
+            item.Click += (_, _) => DispatcherQueue.TryEnqueue(() => { if (IsLoaded && !Hidden) run(); });
+            actions.Items.Add(item);
+        }
+        Item(Strings.Rename, Edit);
+        if (Remote == null) Item(Strings.Duplicate, () => Duplicate?.Invoke());
+        if (target?.Tmux == true)
+        {
+            remoteItem = new MenuFlyoutItem { Text = Strings.HostSessions, IsEnabled = false };
+            remoteItem.Click += (_, _) => DispatcherQueue.TryEnqueue(() =>
+            {
+                if (IsLoaded && !Hidden) BrowseRemote?.Invoke();
+            });
+            actions.Items.Add(remoteItem);
+            renameRemote = new MenuFlyoutItem { Text = Strings.RenameRemote, Visibility = Visibility.Collapsed };
+            RemoteItem? shown = null;
+            ulong attempt = 0;
+            actions.Opening += (_, _) => { shown = own; attempt = Remote!.Attempt; };
+            renameRemote.Click += (_, _) =>
+            {
+                var original = shown;
+                var owner = attempt;
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (original != null && IsLoaded && !Hidden && Remote!.Attempt == owner &&
+                        own?.Token == original.Token && own.Name == original.Name)
+                        RenameRemote?.Invoke(original);
+                });
+            };
+            actions.Items.Add(renameRemote);
+        }
+        Item(Strings.CloseSession, () => CloseRequested?.Invoke());
+        ActivateRow.ContextFlyout = actions;
+        Dismiss.Click += (_, _) => CloseRequested?.Invoke();
+        Row.PointerEntered += (_, _) => { hovering = true; ShowClose(); };
+        Row.PointerExited += (_, _) => { hovering = false; ShowClose(); };
+        Row.GotFocus += (_, _) => ShowClose();
+        Row.LostFocus += (_, _) => ShowClose();
+        Editor.LostFocus += (_, _) => FinishEdit(true);
+        bool composing = false;
+        Editor.TextCompositionStarted += (_, _) => composing = true;
+        Editor.TextCompositionEnded += (_, _) => composing = false;
+        Editor.KeyDown += (_, e) =>
+        {
+            if (composing || e.Key is not (VirtualKey.Enter or VirtualKey.Escape)) return;
+            e.Handled = true;
+            FinishEdit(e.Key == VirtualKey.Enter);
+            if (e.Key == VirtualKey.Escape) EditCancelled?.Invoke();
+            else Selected?.Invoke();
+        };
+        DetailArea.SizeChanged += (_, _) => FitPath();
+        ActualThemeChanged += (_, _) => UpdateColors();
+        Update(default);
+    }
+
+    private void ShowClose()
+    {
+        bool show = hovering || ActivateRow.FocusState == FocusState.Keyboard || Dismiss.FocusState != FocusState.Unfocused;
+        Dismiss.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        Marks.Visibility = show ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    internal void Edit()
+    {
+        DetailArea.Opacity = Label.Opacity = 0;
+        Editor.Text = State.Str("userTitle") is { Length: > 0 } title ? title : Caption;
+        Editor.Visibility = Visibility.Visible;
+        Editor.Focus(FocusState.Programmatic);
+        Editor.SelectAll();
+    }
+
+    private void FinishEdit(bool save)
+    {
+        if (Editor.Visibility != Visibility.Visible) return;
+        Editor.Visibility = Visibility.Collapsed;
+        DetailArea.Opacity = Label.Opacity = 1;
+        if (save && Editor.Text != Caption) Renamed?.Invoke(Editor.Text.Trim());
+    }
+
+    internal void HighlightRow(bool current)
+    {
+        Highlight.Visibility = current ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void UpdateColors()
+    {
+        bool ended = Remote == null ? State.Str("phase") is "ended" or "failed" : Remote.Stage == "disconnected";
+        Label.Foreground = ended ? Ended.Stroke : Unread.Fill;
+        Detail.Foreground = State.Str("mark") == "failed" ? Failed.Fill : Ended.Stroke;
+    }
+
+    internal void Update(JsonElement value)
+    {
+        State = value.ValueKind == JsonValueKind.Undefined ? default : value.Clone();
+        updated = Environment.TickCount64;
+        RefreshState();
+    }
+
+    internal void ShowEndpoint(bool show)
+    {
+        if (showEndpoint == show) return;
+        showEndpoint = show;
+        RefreshState();
+    }
+
+    internal void RefreshState()
+    {
+        Label.Text = showEndpoint && Remote != null ? $"{Remote.Target.Target} · {Caption}" : Caption;
+        ToolTipService.SetToolTip(ActivateRow, showEndpoint ? Label.Text : null);
+        Label.FontWeight = State.Flag("bold") ? FontWeights.SemiBold : FontWeights.Normal;
+        var mark = Remote?.Stage switch
+        {
+            "disconnected" => "disconnected",
+            "connecting" => "none",
+            _ => State.Str("mark")
+        };
+        Attention.Visibility = mark == "attention" ? Visibility.Visible : Visibility.Collapsed;
+        Failed.Visibility = mark == "failed" ? Visibility.Visible : Visibility.Collapsed;
+        Unread.Visibility = mark == "unread" ? Visibility.Visible : Visibility.Collapsed;
+        Disconnected.Visibility = mark == "disconnected" ? Visibility.Visible : Visibility.Collapsed;
+        Ended.Visibility = mark == "ended" ? Visibility.Visible : Visibility.Collapsed;
+        Progress.IsActive = mark == "progress";
+        UpdateColors();
+        Tick();
+        AutomationProperties.SetName(ActivateRow, $"{Label.Text} {fullDetail}");
+    }
+
+    internal void Tick()
+    {
+        string next = Remote?.Cancelling == true ? Strings.Cancelling :
+            Remote?.Management is { } operation
+            ? operation.Question != null ? Strings.LoginStage("login") : Strings.RemoteChange(operation.Create, operation.Name)
+            : Remote?.Stage switch
+        {
+            null or "ready" => Strings.Detail(State, (int)((Environment.TickCount64 - updated) / 1000)),
+            "disconnected" => Strings.Disconnected,
+            var stage => Strings.LoginStage(stage)
+        };
+        if (next == fullDetail) return;
+        fullDetail = next;
+        FitPath();
+    }
+
+    // Trim at grapheme boundaries and keep the leaf of a long path visible.
+    private void FitPath()
+    {
+        Detail.Text = fullDetail;
+        double width = DetailArea.ActualWidth;
+        if (width < 1 || fullDetail.Length == 0 || fullDetail != State.Str("directory")) return;
+        bool Fits()
+        {
+            Detail.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
+            return Detail.DesiredSize.Width <= width;
+        }
+        if (Fits()) return;
+        var starts = StringInfo.ParseCombiningCharacters(fullDetail);
+        int lo = 0, hi = starts.Length - 1;
+        while (lo < hi)
+        {
+            int mid = (lo + hi) / 2;
+            Detail.Text = "…" + fullDetail[starts[mid]..];
+            if (Fits()) hi = mid;
+            else lo = mid + 1;
+        }
+        Detail.Text = "…" + fullDetail[starts[lo]..];
+    }
+}

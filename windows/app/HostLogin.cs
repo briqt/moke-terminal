@@ -1,0 +1,338 @@
+// Copyright (C) 2026 briqt
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+
+namespace MokeTerminal;
+
+public sealed partial class MainWindow
+{
+    private Action? cancelKey;
+    private sealed record KeyChoice(string Id, string Name, string Algorithm, string Fingerprint, string PublicKey)
+    {
+        internal JsonObject Reference() => new() { ["id"] = Id, ["name"] = Name, ["fingerprint"] = Fingerprint };
+
+        internal static KeyChoice Read(JsonElement row) => new(row.Str("id"), row.Str("name"),
+            row.Str("algorithm"), row.Str("fingerprint"), row.Str("publicKey"));
+    }
+
+    private static ComboBox Choices(string label, params string[] options)
+    {
+        var field = new ComboBox { Header = label, HorizontalAlignment = HorizontalAlignment.Stretch, MinWidth = 0 };
+        AutomationProperties.SetName(field, label);
+        foreach (string option in options) field.Items.Add(option);
+        if (options.Length != 0) field.SelectedIndex = 0;
+        return field;
+    }
+
+    private (Action<JsonObject> Apply, Action Refresh) EditLogin(StackPanel page, StackPanel credentials, StackPanel fields,
+        RemoteHost? original, ComboBox? multiplexer)
+    {
+        string[] modes = ["password", "key", "agent"];
+        var auth = Choices(Strings.Authentication, modes.Select(Strings.AuthName).ToArray());
+        auth.SelectedIndex = Array.IndexOf(modes, original?.Auth ?? "password");
+        credentials.Children.Add(auth);
+        var passwordNote = new TextBlock { Text = Strings.PasswordOnConnect, Style = StyleFor("Subtle"), TextWrapping = TextWrapping.Wrap };
+        credentials.Children.Add(passwordNote);
+        var keys = new StackPanel { Spacing = 6 };
+        credentials.Children.Add(keys);
+        var row = Columns(2);
+        row.ColumnDefinitions[1].Width = GridLength.Auto;
+        var list = Choices(Strings.PrivateKey);
+        var add = new Button { Content = Strings.AddKey, VerticalAlignment = VerticalAlignment.Bottom };
+        Cell(row, list, 0);
+        Cell(row, add, 1);
+        keys.Children.Add(row);
+        var summary = new TextBlock { Style = StyleFor("Subtle"), TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
+        keys.Children.Add(summary);
+        var copy = new Button { Content = Strings.CopyPublicKey, Visibility = Visibility.Collapsed };
+        var remove = new Button { Content = Strings.DeleteKey, Visibility = Visibility.Collapsed };
+        var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        tools.Children.Add(copy);
+        tools.Children.Add(remove);
+        keys.Children.Add(tools);
+        var errors = new StackPanel();
+        keys.Children.Add(errors);
+
+        var available = new List<KeyChoice>();
+        string keyId = original?.KeyId ?? "";
+        int version = 0;
+        KeyChoice? Selected() => list.SelectedIndex >= 0 && list.SelectedIndex < available.Count
+            ? available[list.SelectedIndex] : null;
+        list.SelectionChanged += (_, _) =>
+        {
+            var key = Selected();
+            errors.Children.Clear();
+            if (key != null) keyId = key.Id;
+            remove.Visibility = key != null ? Visibility.Visible : Visibility.Collapsed;
+            summary.Text = key == null ? "" : $"{key.Algorithm}  {key.Fingerprint}";
+            copy.Visibility = key?.PublicKey.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        };
+        copy.Click += (_, _) =>
+        {
+            if (Selected() is not { } key) return;
+            errors.Children.Clear();
+            var args = key.Reference();
+            args["window"] = (ulong)hwnd;
+            void Complete(JsonElement result)
+            {
+                if (page != editPage || Selected() != key || result.Ok()) return;
+                string code = result.Str("code");
+                errors.Children.Add(Bar(code == "clipboard" ? Strings.Error(code) : Strings.HostError(code), false));
+            }
+            host.Send("copyPublicKey", args: args, complete: Complete);
+        };
+        remove.Click += (_, _) =>
+        {
+            if (Selected() is { } key) Delete(key, false);
+        };
+        void Delete(KeyChoice key, bool confirm)
+        {
+            if (hostWrite || host.Closing || page != editPage || Selected() != key || cancelKey != null) return;
+            int ticket = ++version;
+            errors.Children.Clear();
+            var args = key.Reference();
+            args["confirm"] = confirm;
+            void Complete(JsonElement result)
+            {
+                hostWrite = false;
+                HostEditor.IsEnabled = true;
+                if (page != editPage || ticket != version || Selected() != key) return;
+                var data = result.Field("data");
+                if (!result.Ok() || data.Field("users") is not { ValueKind: JsonValueKind.Array } users)
+                {
+                    string code = result.Str("code");
+                    errors.Children.Add(Bar(Strings.HostError(code == "" ? "busy" : code), false, (Strings.Refresh, LoadKeys)));
+                }
+                else if (users.GetArrayLength() != 0)
+                {
+                    errors.Children.Add(new TextBlock { Text = Strings.KeyInUse, TextWrapping = TextWrapping.Wrap });
+                    foreach (var item in users.EnumerateArray())
+                    {
+                        var target = RemoteHost.Endpoint(item.Str("user"), item.Str("address"), item.Int("port"), false);
+                        string name = item.Str("name");
+                        errors.Children.Add(new TextBlock { Text = name == "" ? target : $"{name}  ·  {target}",
+                            TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true });
+                    }
+                }
+                else if (!confirm)
+                    errors.Children.Add(Bar(Strings.DeleteKeyConfirm(key.Name), false,
+                        (Strings.Cancel, () => errors.Children.Clear()), (Strings.Delete, () => Delete(key, true))));
+                else if (data.Flag("deleted"))
+                {
+                    keyId = "";
+                    list.SelectedIndex = -1;
+                    available.Remove(key);
+                    list.Items.Remove(key.Name);
+                    LoadKeys();
+                }
+                else errors.Children.Add(Bar(Strings.HostError("write"), false));
+                if (errors.Children.Count > 0) errors.StartBringIntoView();
+            }
+            hostWrite = true;
+            HostEditor.IsEnabled = false;
+            if (!host.Send("deleteKey", args: args, complete: Complete)) Complete(default);
+        }
+        void LoadKeys()
+        {
+            int ticket = ++version;
+            errors.Children.Clear();
+            void Complete(JsonElement result)
+            {
+                if (page != editPage || ticket != version) return;
+                if (!result.Ok() || result.Field("data").Field("keys") is not { ValueKind: JsonValueKind.Array } items)
+                {
+                    errors.Children.Add(Bar(Strings.HostError("keyRead"), false, (Strings.Refresh, LoadKeys)));
+                    return;
+                }
+                list.Items.Clear();
+                available.Clear();
+                foreach (var item in items.EnumerateArray())
+                {
+                    var key = KeyChoice.Read(item);
+                    available.Add(key);
+                    list.Items.Add(key.Name);
+                }
+                list.SelectedIndex = available.FindIndex(k => k.Id == keyId);
+                list.PlaceholderText = keyId == "" ? Strings.SelectKey : Strings.KeyMissing;
+            }
+            if (!host.Send("keys", complete: Complete)) Complete(default);
+        }
+        add.Click += (_, _) => AddKey(page, add, saved =>
+        {
+            ++version;
+            errors.Children.Clear();
+            available.Add(saved);
+            list.Items.Add(saved.Name);
+            list.SelectedIndex = available.Count - 1;
+            LoadKeys();
+        });
+        void UpdateAuth()
+        {
+            passwordNote.Visibility = auth.SelectedIndex == 0 ? Visibility.Visible : Visibility.Collapsed;
+            keys.Visibility = auth.SelectedIndex == 1 ? Visibility.Visible : Visibility.Collapsed;
+            if (auth.SelectedIndex == 1) LoadKeys();
+        }
+        auth.SelectionChanged += (_, _) => UpdateAuth();
+        UpdateAuth();
+
+        var choices = new List<RemoteHost>();
+        var jump = Choices(Strings.JumpHost);
+        string selectedId = original?.JumpId ?? "";
+        void RefreshJumps()
+        {
+            if (jump.SelectedIndex == 0) selectedId = "";
+            else if (jump.SelectedIndex > 0) selectedId = choices[jump.SelectedIndex - 1].Id;
+            jump.Items.Clear();
+            choices.Clear();
+            jump.Items.Add(Strings.NoMux);
+            if (savedHosts != null)
+                foreach (var h in savedHosts.Where(h => h.Id != original?.Id))
+                {
+                    choices.Add(h);
+                    jump.Items.Add(h.Name == "" ? h.Target : $"{h.Name}  ·  {h.Target}");
+                }
+            int index = choices.FindIndex(h => h.Id == selectedId);
+            jump.SelectedIndex = selectedId == "" ? 0 : index < 0 ? -1 : index + 1;
+            jump.PlaceholderText = Strings.JumpMissing;
+        }
+        RefreshJumps();
+        credentials.Children.Add(jump);
+        var startup = HostField(Strings.Startup, original?.Startup ?? "");
+        fields.Children.Add(startup);
+        if (multiplexer != null)
+        {
+            void UpdateCommand() => startup.IsEnabled = multiplexer.SelectedIndex == 0;
+            multiplexer.SelectionChanged += (_, _) => UpdateCommand();
+            UpdateCommand();
+        }
+        void Apply(JsonObject args)
+        {
+            args["auth"] = auth.SelectedIndex >= 0 ? modes[auth.SelectedIndex] : "";
+            args["keyId"] = keyId;
+            args["startupCommand"] = startup.Text;
+            if (jump.SelectedIndex > 0)
+            {
+                var selected = choices[jump.SelectedIndex - 1];
+                args["jumpHostId"] = selected.Id;
+                args["jumpRevision"] = selected.Revision;
+            }
+            else args["jumpHostId"] = jump.SelectedIndex == 0 ? "" : selectedId;
+        }
+        return (Apply, RefreshJumps);
+    }
+
+    private void AddKey(StackPanel page, Button add, Action<KeyChoice> saved)
+    {
+        if (page != editPage || hostWrite || cancelKey != null || host.Closing) return;
+        var draft = HostEditor.Content;
+        var offset = HostEditor.VerticalOffset;
+        var form = new StackPanel { MaxWidth = 580, Padding = new Thickness(24), Spacing = 12 };
+        form.Children.Add(new TextBlock { Text = Strings.AddKey, FontSize = 20 });
+        var name = HostField(Strings.HostName, "", true);
+        form.Children.Add(name);
+        var method = Choices(Strings.KeySource, Strings.FromFile, Strings.PasteKey, Strings.GenerateKey);
+        form.Children.Add(method);
+        var file = new Button { Content = Strings.ChooseKey };
+        form.Children.Add(file);
+        string path = "";
+        var pem = HostField(Strings.PrivateKey, "", true);
+        pem.AcceptsReturn = true;
+        pem.TextWrapping = TextWrapping.Wrap;
+        pem.MinHeight = 116;
+        pem.MaxHeight = 200;
+        form.Children.Add(pem);
+        var algorithm = Choices(Strings.Algorithm, "Ed25519", "RSA 4096");
+        form.Children.Add(algorithm);
+        void UpdateMethod()
+        {
+            file.Visibility = method.SelectedIndex == 0 ? Visibility.Visible : Visibility.Collapsed;
+            pem.Visibility = method.SelectedIndex == 1 ? Visibility.Visible : Visibility.Collapsed;
+            algorithm.Visibility = method.SelectedIndex == 2 ? Visibility.Visible : Visibility.Collapsed;
+        }
+        method.SelectionChanged += (_, _) => UpdateMethod();
+        UpdateMethod();
+        var pass = new PasswordBox { Header = Strings.Passphrase, PasswordRevealMode = PasswordRevealMode.Hidden };
+        AutomationProperties.SetName(pass, Strings.Passphrase);
+        form.Children.Add(pass);
+        var remember = new CheckBox { Content = Strings.RememberPassphrase };
+        form.Children.Add(remember);
+        var errors = new StackPanel();
+        form.Children.Add(errors);
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right };
+        var save = new Button { Content = Strings.Save, Style = StyleFor("AccentButtonStyle") };
+        var cancel = new Button { Content = Strings.Cancel };
+        actions.Children.Add(save);
+        actions.Children.Add(cancel);
+        form.Children.Add(actions);
+
+        bool Active() => page == editPage && ReferenceEquals(HostEditor.Content, form);
+        void Error(string code)
+        {
+            errors.Children.Clear();
+            errors.Children.Add(Bar(Strings.HostError(code), false));
+            errors.StartBringIntoView();
+        }
+        void Back()
+        {
+            if (!Active() || hostWrite) return;
+            pass.Password = pem.Text = "";
+            cancelKey = null;
+            HostEditor.Content = draft;
+            HostEditor.ChangeView(null, offset, null, true);
+            editorFocus = add;
+            FocusHosts();
+        }
+        file.Click += async (_, _) =>
+        {
+            file.IsEnabled = false;
+            try
+            {
+                var picker = new Microsoft.Windows.Storage.Pickers.FileOpenPicker(AppWindow.Id);
+                picker.FileTypeFilter.Add("*");
+                var result = await picker.PickSingleFileAsync();
+                if (result == null || !Active() || hostWrite || host.Closing) return;
+                path = result.Path;
+                file.Content = System.IO.Path.GetFileName(path);
+                if (name.Text.Length == 0) name.Text = System.IO.Path.GetFileNameWithoutExtension(path);
+            }
+            catch { if (Active()) Error("keyFile"); }
+            finally { file.IsEnabled = true; }
+        };
+        cancel.Click += (_, _) => Back();
+        save.Click += (_, _) =>
+        {
+            if (!Active() || hostWrite || host.Closing) return;
+            string source = method.SelectedIndex switch { 0 => "file", 1 => "import", _ => algorithm.SelectedIndex == 0 ? "ed25519" : "rsa4096" };
+            if (source == "file" && path == "") { Error("keyFile"); return; }
+            void Complete(JsonElement result)
+            {
+                hostWrite = false;
+                HostEditor.IsEnabled = true;
+                if (!Active()) return;
+                if (!result.Ok()) { Error(result.Str("code")); return; }
+                var key = KeyChoice.Read(result.Field("data"));
+                Back();
+                saved(key);
+            }
+            hostWrite = true;
+            HostEditor.IsEnabled = false;
+            if (!host.SaveKey(source, name.Text, source == "file" ? path : source == "import" ? pem.Text : "",
+                pass.Password, remember.IsChecked == true, Complete))
+            {
+                hostWrite = false;
+                HostEditor.IsEnabled = true;
+                Error("busy");
+            }
+        };
+        cancelKey = Back;
+        HostEditor.Content = form;
+        HostEditor.ChangeView(null, 0, null, true);
+        editorFocus = name;
+        FocusHosts();
+    }
+}

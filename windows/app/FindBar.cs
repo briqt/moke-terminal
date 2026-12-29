@@ -1,0 +1,161 @@
+// Copyright (C) 2026 briqt
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+using System.Text.Json;
+using Microsoft.UI.Input;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Windows.System;
+using Windows.UI.Core;
+
+namespace MokeTerminal;
+
+internal static partial class Strings
+{
+    internal static string Find => Zh ? "查找" : "Find";
+    internal static string FindEarlier => Zh ? "上一处" : "Previous match";
+    internal static string FindLater => Zh ? "下一处" : "Next match";
+    internal static string CloseFind => Zh ? "关闭查找" : "Close find";
+    internal static string FindScreen => Zh ? "仅查找当前屏幕" : "Current screen only";
+    internal static string FindLimit => Zh ? "超出查找范围" : "Search limit reached";
+    internal static string FindFailed => Zh ? "无法查找" : "Search unavailable";
+    internal static string MatchCount(int current, int total) =>
+        total == 0 ? (Zh ? "无匹配" : "No matches") :
+        Zh ? $"第 {current} 处，共 {total} 处" : $"Match {current} of {total}";
+}
+
+public sealed partial class MainWindow
+{
+    private ulong findQuery;
+    private bool findComposing, findSupported;
+    private readonly MenuFlyoutItem findItem = new() { Text = Strings.Find, KeyboardAcceleratorTextOverride = "Ctrl+Shift+F" };
+    private bool Finding => FindBar.Visibility == Visibility.Visible;
+    private bool CanFind => findSupported && !offTerminal && CanType && current?.State.Str("phase") == "ready" &&
+        current.Remote is null or { Stage: "ready", Management: null };
+
+    private void SetupFind()
+    {
+        Describe(FindButton, $"{Strings.Find} (Ctrl+Shift+F)");
+        Describe(FindPrevious, Strings.FindEarlier);
+        Describe(FindNext, Strings.FindLater);
+        Describe(FindDismiss, Strings.CloseFind);
+        FindBox.PlaceholderText = Strings.Find;
+        FindScope.Text = Strings.FindScreen;
+        AutomationProperties.SetName(FindBox, Strings.Find);
+        AutomationProperties.SetLiveSetting(FindCount, AutomationLiveSetting.Polite);
+        FindButton.Click += (_, _) => OpenFind();
+        findItem.Click += (_, _) => menuAction = "find";
+        menu.Items.Add(findItem);
+        FindPrevious.Click += (_, _) => StepFind(false);
+        FindNext.Click += (_, _) => StepFind(true);
+        FindDismiss.Click += (_, _) => CloseFind(true);
+        FindBox.TextCompositionStarted += (_, _) => findComposing = true;
+        FindBox.TextCompositionEnded += (_, _) => findComposing = false;
+        FindBox.TextChanged += (_, _) => { if (Finding) SubmitFind(); };
+        FindBar.KeyDown += FindKey;
+        PageContent.SizeChanged += (_, e) => FindBar.Width = Math.Clamp(e.NewSize.Width - 32, 0, 380);
+    }
+
+    private void UpdateFind()
+    {
+        var visible = CanFind ? Visibility.Visible : Visibility.Collapsed;
+        findItem.Visibility = visible;
+        if (FindButton.Visibility != visible)
+        {
+            FindButton.Visibility = visible;
+            ScheduleCaptionHits();
+        }
+        if (Finding && !CanFind) CloseFind(false);
+    }
+
+    private void OpenFind()
+    {
+        if (!CanFind || expandOnce || modal || pendingPaste != null || host.Closing) return;
+        if (!Finding)
+        {
+            SetFocus(false);
+            FindBar.Visibility = Visibility.Visible;
+            SubmitFind();
+        }
+        FindBox.Focus(FocusState.Programmatic);
+        FindBox.SelectAll();
+    }
+
+    private void SubmitFind()
+    {
+        FindCount.Text = "";
+        AutomationProperties.SetName(FindCount, "");
+        FindPrevious.IsEnabled = FindNext.IsEnabled = false;
+        var remote = current?.Remote;
+        if (!host.SendTracked("find", bound, new()
+        {
+            ["text"] = FindBox.Text,
+            ["attempt"] = remote?.Attempt ?? 0,
+            ["paneSample"] = remote?.PaneSample ?? 0
+        }, result =>
+        {
+            if (Finding && result.Number("id") == findQuery && !result.Ok()) CloseFind(true);
+        }, out findQuery)) CloseFind(true);
+    }
+
+    // Let the editor and text services see candidate selection and dismissal first.
+    private void FindKey(object sender, KeyRoutedEventArgs e)
+    {
+        const VirtualKey ImeProcessKey = (VirtualKey)0xE5;
+        if (!Finding || e.Handled || findComposing || e.OriginalKey == ImeProcessKey) return;
+        if (e.Key == VirtualKey.Escape)
+        {
+            e.Handled = true;
+            shortcuts.Claim(27);
+            if (!e.KeyStatus.WasKeyDown) CloseFind(true);
+        }
+        else if (e.Key == VirtualKey.Enter && FindBox.FocusState != FocusState.Unfocused)
+        {
+            e.Handled = true;
+            bool newer = (InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift) & CoreVirtualKeyStates.Down) != 0;
+            StepFind(newer);
+        }
+    }
+
+    private void StepFind(bool newer)
+    {
+        if (!Finding || !CanFind || FindBox.Text.Length == 0) return;
+        host.Send("findStep", bound, new() { ["query"] = findQuery, ["newer"] = newer }, _ => { });
+    }
+
+    private void CloseFind(bool restore, bool notify = true)
+    {
+        if (!Finding) return;
+        FindBar.Visibility = Visibility.Collapsed;
+        if (notify && findQuery != 0)
+            host.Send("findClose", bound, new() { ["query"] = findQuery }, _ => { });
+        findQuery = 0;
+        findComposing = false;
+        FindBox.Text = "";
+        FindScope.Visibility = Visibility.Collapsed;
+        if (restore) FocusTerminal();
+    }
+
+    private void FindEvent(ulong view, JsonElement value)
+    {
+        if (!Finding || view != bound || value.Number("query") != findQuery) return;
+        if (value.Flag("closed")) { CloseFind(false, false); return; }
+        FindScope.Visibility = value.Flag("screenOnly") ? Visibility.Visible : Visibility.Collapsed;
+        if (value.Flag("pending") || FindBox.Text.Length == 0) return;
+        int current = value.Int("current"), total = value.Int("total");
+        FindPrevious.IsEnabled = FindNext.IsEnabled = total > 0;
+        var error = value.Str("error");
+        FindCount.Text = error switch
+        {
+            "limit" => Strings.FindLimit,
+            "" => $"{current}/{total}",
+            _ => Strings.FindFailed
+        };
+        AutomationProperties.SetName(FindCount, error == "" ? Strings.MatchCount(current, total) : FindCount.Text);
+        var peer = FrameworkElementAutomationPeer.FromElement(FindCount) ?? FrameworkElementAutomationPeer.CreatePeerForElement(FindCount);
+        peer?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+    }
+}
