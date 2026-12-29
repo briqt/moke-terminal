@@ -6,6 +6,7 @@
 #[path = "../blocks.rs"]
 mod blocks;
 pub mod crashes;
+pub mod images;
 mod dpapi;
 mod private;
 mod window;

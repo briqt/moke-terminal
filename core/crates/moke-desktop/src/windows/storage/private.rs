@@ -35,7 +35,14 @@ fn check(ok: i32) -> io::Result<()> {
     }
 }
 
-fn descriptor() -> io::Result<*mut std::ffi::c_void> {
+#[derive(Clone, Copy)]
+pub(super) enum Grants {
+    Profile,
+    User,
+    Administrators,
+}
+
+fn descriptor(grants: Grants) -> io::Result<*mut std::ffi::c_void> {
     let handle = super::super::token()?;
     let token = handle.as_raw_handle();
     let mut len = 0;
@@ -64,7 +71,11 @@ fn descriptor() -> io::Result<*mut std::ffi::c_void> {
         }
         let text = String::from_utf16_lossy(std::slice::from_raw_parts(sid, end));
         LocalFree(sid.cast());
-        let sddl = format!("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;{text})");
+        let sddl = match grants {
+            Grants::Profile => format!("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;{text})"),
+            Grants::User => format!("O:{text}D:P(A;OICI;FA;;;{text})"),
+            Grants::Administrators => "O:BAD:P(A;;FA;;;BA)".into(),
+        };
         check(ConvertStringSecurityDescriptorToSecurityDescriptorW(
             wide(sddl.as_ref()).as_ptr(),
             SDDL_REVISION_1,
@@ -125,6 +136,10 @@ fn validate(file: File, directory: bool) -> io::Result<File> {
 }
 
 pub(super) fn directory(path: &Path) -> io::Result<File> {
+    directory_with(path, Grants::Profile)
+}
+
+pub(super) fn directory_with(path: &Path, grants: Grants) -> io::Result<File> {
     let open = || {
         let mut options = OpenOptions::new();
         options
@@ -144,7 +159,7 @@ pub(super) fn directory(path: &Path) -> io::Result<File> {
     };
     let file = match open() {
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            let sd = Local(descriptor()?);
+            let sd = Local(descriptor(grants)?);
             // SAFETY: descriptor and path remain live through creation.
             if let Err(e) = check(unsafe {
                 CreateDirectoryW(wide(path.as_os_str()).as_ptr(), &attributes(&sd))
@@ -169,22 +184,8 @@ pub(super) fn read(path: &Path) -> io::Result<File> {
 
 /// The ACL is present from the very first handle, even when the parent is
 /// writable by other accounts. Never open an existing staging file.
-fn create(path: &Path, lock: bool, admin: bool) -> io::Result<File> {
-    let sd = if admin {
-        let mut descriptor = null_mut();
-        // SAFETY: CreateFile copies this protected descriptor during creation.
-        unsafe {
-            check(ConvertStringSecurityDescriptorToSecurityDescriptorW(
-                wide("O:BAD:P(A;;FA;;;BA)".as_ref()).as_ptr(),
-                SDDL_REVISION_1,
-                &mut descriptor,
-                null_mut(),
-            ))?;
-        }
-        Local(descriptor)
-    } else {
-        Local(descriptor()?)
-    };
+fn create(path: &Path, lock: bool, grants: Grants) -> io::Result<File> {
+    let sd = Local(descriptor(grants)?);
     let (sharing, mode) = if lock {
         (FILE_SHARE_READ | FILE_SHARE_WRITE, OPEN_ALWAYS)
     } else {
@@ -208,19 +209,22 @@ fn create(path: &Path, lock: bool, admin: bool) -> io::Result<File> {
     };
     validate(file, false)
 }
+pub(super) fn image(path: &Path) -> io::Result<File> {
+    create(path, false, Grants::User)
+}
 pub(super) fn stage(path: &Path) -> io::Result<File> {
-    create(path, false, false)
+    create(path, false, Grants::Profile)
 }
 pub(super) fn stage_admin(path: &Path) -> io::Result<File> {
-    create(path, false, true)
+    create(path, false, Grants::Administrators)
 }
 pub(super) fn try_lock(path: &Path) -> io::Result<File> {
-    let file = create(path, true, false)?;
+    let file = create(path, true, Grants::Profile)?;
     file.try_lock()?;
     Ok(file)
 }
 pub(super) fn lock(path: &Path) -> io::Result<File> {
-    let file = create(path, true, false)?;
+    let file = create(path, true, Grants::Profile)?;
     file.lock()?;
     Ok(file)
 }
@@ -228,8 +232,12 @@ pub(super) fn lock(path: &Path) -> io::Result<File> {
 /// Inspect grants without attempting to rewrite a redirected or read-only
 /// profile. An unfamiliar ACE is not evidence that the directory is private.
 pub(super) fn access(file: &File) -> super::DirectoryAccess {
+    access_with(file, Grants::Profile)
+}
+
+pub(super) fn access_with(file: &File, grants: Grants) -> super::DirectoryAccess {
     use super::DirectoryAccess::*;
-    let Ok(expected) = descriptor().map(Local) else {
+    let Ok(expected) = descriptor(grants).map(Local) else {
         return Unverified;
     };
     let mut owner = null_mut();
@@ -462,7 +470,7 @@ impl ReadOnly {
 #[cfg(test)]
 impl Drop for ReadOnly {
     fn drop(&mut self) {
-        let sd = Local(descriptor().unwrap());
+        let sd = Local(descriptor(Grants::Profile).unwrap());
         // SAFETY: same test directory, with a fresh private descriptor.
         unsafe {
             check(SetFileSecurityW(
