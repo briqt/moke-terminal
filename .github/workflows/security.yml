@@ -10,6 +10,10 @@ on:
     paths:
       - 'core/Cargo.toml'
       - 'core/Cargo.lock'
+      - 'core/crates/moke-pty/Cargo.toml'
+      - 'core/crates/moke-desktop/Cargo.toml'
+      - 'windows/native/Cargo.toml'
+      - 'windows/native/Cargo.lock'
       - 'core/crates/moke-vt/**'
       - 'scripts/vt/**'
       - 'scripts/vt-advisories.json'
@@ -49,6 +53,48 @@ jobs:
         uses: taiki-e/install-action@079104ed6fd218b24e5c27bd0b68b06901c350af # cargo-audit
       - name: Audit core/Cargo.lock
         run: cargo audit --file core/Cargo.lock
+      - name: Audit windows/native/Cargo.lock
+        run: cargo audit --file windows/native/Cargo.lock
+      - name: Check licenses of all locked Windows dependencies
+        working-directory: core
+        run: |
+          python3 -I - <<'PY'
+          import json, pathlib, subprocess, tomllib
+
+          # Review complete expressions. Each has a permitted choice for every
+          # required component. A new combination needs an explicit review.
+          approved = {
+              "Apache-2.0", "MIT", "BSD-3-Clause", "Zlib",
+              "Apache-2.0 OR MIT", "MIT OR Apache-2.0", "MIT/Apache-2.0",
+              "0BSD OR MIT OR Apache-2.0", "Unlicense OR MIT",
+              "MIT OR Zlib OR Apache-2.0", "MIT OR Apache-2.0 OR BSD-1-Clause",
+              "MIT OR Apache-2.0 OR LGPL-2.1-or-later",
+              "CC0-1.0 OR MIT-0 OR Apache-2.0",
+              "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
+              "(Apache-2.0 OR MIT) AND BSD-3-Clause",
+              "(MIT OR Apache-2.0) AND Unicode-3.0",
+              "ISC AND (Apache-2.0 OR ISC)",
+              "ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause "
+              "AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0)",
+          }
+          root = pathlib.Path("../windows/native")
+          locked = tomllib.loads((root / "Cargo.lock").read_text(encoding="utf-8"))["package"]
+          packages = json.loads(subprocess.check_output([
+              "cargo", "metadata", "--locked", "--format-version=1",
+              "--manifest-path", root / "Cargo.toml",
+          ]))["packages"]
+
+          def external(items):
+              return {(p["name"], p["version"], p["source"]) for p in items if p.get("source")}
+
+          expected = external(locked)
+          if not expected or expected != external(packages):
+              raise SystemExit("Incomplete Windows license metadata")
+          for p in packages:
+              if p.get("source") and p.get("license") not in approved:
+                  raise SystemExit(f"Unapproved license for {p['name']}@{p['version']}: {p.get('license')}")
+          print(f"Checked {len(expected)} Windows dependencies")
+          PY
 
   go-vulncheck:
     runs-on: ubuntu-latest

@@ -1,0 +1,8 @@
+# Hybrid CRT, as used by the Windows App SDK: link the C++ runtime statically and
+# use the Universal CRT that ships with Windows, so no redistributable is needed.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = [
+    "-Ctarget-feature=+crt-static",
+    "-Clink-arg=/NODEFAULTLIB:libucrt.lib",
+    "-Clink-arg=/DEFAULTLIB:ucrt.lib",
+]
