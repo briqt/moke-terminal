@@ -18,9 +18,8 @@ internal sealed record OpenChoice(string Source, string Key)
         value.Str("host") is { Length: > 0 } id ? new("saved", id) :
         Shell(value.ValueKind == JsonValueKind.String ? value.GetString()! : "");
 
-    /// <summary>A saved host that leads to the same place is listed instead of a configuration entry.</summary>
-    internal bool Names(RemoteHost host) => For(host) == this ||
-        Source == "config" && !host.Config && host.Aliases.Split(", ").Contains(Key);
+    /// <summary>An alias may be any name of its entry, or stand for a saved host that leads to the same place.</summary>
+    internal bool Names(RemoteHost host) => For(host) == this || Source == "config" && host.Aliases.Split(", ").Contains(Key);
 
     /// <summary>Whether the lists no longer have this host. A list that is null was not read, so nobody knows.</summary>
     internal bool Gone(List<RemoteHost>? saved, List<RemoteHost>? configuration) =>
