@@ -171,7 +171,7 @@ A new language also has to be added to `Language` in `LocaleManager.kt`, to `lan
 - Stable tags use `vX.Y.Z`; pre-releases use a SemVer suffix such as `vX.Y.Z-rc.1`. `versionName` is the tag without the leading `v`.
 - Increase `versionCode` for every distributed APK, including a stable release following a pre-release of the same `X.Y.Z`.
 - Tags with a SemVer suffix are published as GitHub Pre-releases and never become Latest. In-app update checks use the latest stable release by default; users can opt into pre-releases in Settings.
-- Before tagging, update `CHANGELOG.md` and run the tests, debug build and lint checks above. Start that version's changelog section with one to three highlights, each a single line beginning with `- `; nothing else but blank lines may precede the first `###` heading. The release workflow validates the tag against `versionName` and publishes the signed APK with a release page showing the highlights, the download link and the full section, collapsed.
+- Before tagging, update `CHANGELOG.md` and `CHANGELOG.zh-CN.md` with the same items in the same order, and run the tests, debug build and lint checks above. Each version has a `### Android` or `### Windows` heading per platform. Start each with one to three highlights, then group the rest under `####` headings, every item a single line beginning with `- `. The release workflow validates the tag against `versionName` and publishes the signed APK, a release page in both languages and `release-notes.json`, which holds the notes by platform and language.
 
 ## License
 
