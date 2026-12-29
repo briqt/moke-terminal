@@ -247,8 +247,19 @@
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="*"/>
                 </Grid.RowDefinitions>
-                <StackPanel x:Name="navigation" Grid.RowSpan="2" Spacing="4"
-                            Margin="4,12,4,0" Width="212"/>
+                <Grid x:Name="navigation" Grid.RowSpan="2" VerticalAlignment="Top"
+                      Margin="4,12,4,0" Width="212" RowSpacing="4">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                </Grid>
                 <Border x:Name="OptionsLayer" Grid.Row="1" Grid.Column="1"
                         Background="{ThemeResource LayerFillColorDefaultBrush}"
                         BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"

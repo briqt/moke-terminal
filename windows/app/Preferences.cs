@@ -58,12 +58,22 @@ public sealed partial class MainWindow
         {
             if (e.NewSize.Width <= 0) return;
             bool small = e.NewSize.Width < 780;
-            navigation.Orientation = small ? Orientation.Horizontal : Orientation.Vertical;
+            navigation.RowSpacing = small ? 0 : 4;
+            navigation.ColumnSpacing = small ? 4 : 0;
             navigation.Width = small ? double.NaN : 212;
             navigation.Margin = small ? new Thickness(8) : new Thickness(4, 12, 4, 0);
-            appearanceButton.MaxWidth = inputButton.MaxWidth = aboutButton.MaxWidth = small
-                ? Math.Max(0, e.NewSize.Width - navigation.Margin.Left - navigation.Margin.Right - navigation.Spacing * 2) / 3
-                : navigation.Width;
+            // In the top row the two short labels take their natural widths.
+            // Only the middle label needs to wrap between words.
+            for (int i = 0; i < navigation.Children.Count; i++)
+            {
+                var row = (Grid)navigation.Children[i];
+                Grid.SetRow(row, small ? 0 : i);
+                Grid.SetColumn(row, small ? i : 0);
+                Grid.SetColumnSpan(row, small ? 1 : 3);
+                var button = (Button)row.Children[0];
+                if (small) button.Padding = new Thickness(6, 5, 6, 5);
+                else button.ClearValue(Control.PaddingProperty);
+            }
             Grid.SetColumnSpan(navigation, small ? 2 : 1);
             Grid.SetRowSpan(navigation, small ? 1 : 2);
             Grid.SetColumn(OptionsLayer, small ? 0 : 1);
@@ -77,12 +87,12 @@ public sealed partial class MainWindow
             button.MinHeight = 36;
             button.HorizontalAlignment = HorizontalAlignment.Stretch;
             button.HorizontalContentAlignment = HorizontalAlignment.Left;
-            var item = new Grid { ColumnSpacing = 12 };
+            var item = new Grid { ColumnSpacing = 8 };
             item.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             item.ColumnDefinitions.Add(new ColumnDefinition());
             icon.VerticalAlignment = VerticalAlignment.Center;
             item.Children.Add(icon);
-            var label = new TextBlock { Text = title, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
+            var label = new TextBlock { Text = title, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.WrapWholeWords };
             Grid.SetColumn(label, 1);
             item.Children.Add(label);
             button.Content = item;
