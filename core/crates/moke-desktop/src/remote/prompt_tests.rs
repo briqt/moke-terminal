@@ -372,3 +372,84 @@ fn a_binding_at_commit_returns_a_new_preview_without_repeating_the_delete() {
         .unwrap()
     });
 }
+
+#[test]
+fn a_restored_host_never_supplies_a_startup_command_even_on_retry() {
+    use crate::window::{Open, Pane, Window};
+    let d = desktop(json!({}));
+    d.handle().block_on(async {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let cat = &d.catalog;
+            let flag = AtomicBool::new(false);
+            let card = cat
+                .save(
+                    &json!({"user":"u","address":"host","startupCommand":"do-not-replay"}),
+                    &flag,
+                )
+                .await
+                .unwrap();
+            let initial = cat.resolve(&card).await.unwrap();
+            d.port.tmux_start().await.unwrap();
+            let link = d.sessions.first(initial.clone()).await.unwrap();
+            let pane = Pane::snapshot(None, Some(&link), None, "", "").unwrap();
+            let bytes = Window::ordered(3, [(3, pane)]).encode().unwrap();
+            assert!(!String::from_utf8_lossy(&bytes).contains("do-not-replay"));
+            let mut window = Window::decode(&bytes).unwrap();
+            window.tabs.push(window.tabs[0].clone());
+            window
+                .tabs
+                .push(Pane::snapshot(None, None, Some("manual:tool"), "", "").unwrap());
+            let rows = window.startup(cat).await;
+            use crate::window::Action;
+            assert_eq!(
+                rows.iter().map(|r| r.action).collect::<Vec<_>>(),
+                [Action::Start, Action::OnSelect, Action::Manual]
+            );
+            assert!(
+                rows[0]
+                    .card
+                    .as_ref()
+                    .unwrap()
+                    .get("startupCommand")
+                    .is_none()
+            );
+            let Open::Host(remote) = &rows[0].pane.open else {
+                panic!()
+            };
+            let restored = remote.resolve(cat).await.unwrap();
+            let retry = cat.reconnect(&restored).await.unwrap();
+            for (host, expected) in [
+                (initial, Some("do-not-replay")),
+                (restored, None),
+                (retry, None),
+            ] {
+                let login = Login::new(
+                    d.port.clone(),
+                    host,
+                    1,
+                    cat.clone(),
+                    Default::default(),
+                    |_, _| {},
+                );
+                let HostAnswer::Commands { startup, .. } = login
+                    .reply(request(&d), HostRequest::Prepare, u64::MAX)
+                    .await
+                else {
+                    panic!()
+                };
+                assert_eq!(startup.as_deref(), expected);
+            }
+            let mut changed = json!({"user":"u","address":"other"});
+            for k in ["id", "source", "revision"] {
+                changed[k] = card[k].clone();
+            }
+            let updated = cat.save(&changed, &flag).await.unwrap();
+            assert!(matches!(remote.resolve(cat).await, Err("conflict")));
+            cat.delete(&updated, &flag).await.unwrap();
+            assert!(matches!(remote.resolve(cat).await, Err("missing")));
+            cat.finish().await;
+        })
+        .await
+        .unwrap()
+    });
+}

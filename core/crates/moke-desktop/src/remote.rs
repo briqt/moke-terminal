@@ -103,6 +103,7 @@ pub struct Catalog {
 
 #[derive(Clone)]
 pub struct Host {
+    pub(crate) restoring: bool,
     pub card: Value,
     pub target: EffectiveTarget,
     pub lineage: u64,
@@ -246,12 +247,15 @@ impl Catalog {
         }
     }
     pub async fn list(&self) -> Result<Value> {
+        self.list_sources(true).await
+    }
+    pub(crate) async fn list_sources(&self, include_config: bool) -> Result<Value> {
         let hosts = {
             let guard = self.writes.lock().await;
             self.hosts(&guard).await?.0
         };
         let mut out = json!({"hosts":hosts.iter().map(|h|card(h, &hosts)).collect::<Vec<_>>() });
-        if let Some(source) = &self.config {
+        if include_config && let Some(source) = &self.config {
             out["config"] = json!([]);
             if let Err(code) = source.list(self, hosts, &mut out).await {
                 out["configError"] = code.into();
@@ -295,7 +299,9 @@ impl Catalog {
     /// open or an edit must still match the entire card revision.
     pub async fn reconnect(&self, previous: &Host) -> Result<Host> {
         if previous.config.is_some() {
-            return self.resolve(&previous.card).await;
+            let mut host = self.resolve(&previous.card).await?;
+            host.restoring = previous.restoring;
+            return Ok(host);
         }
         let guard = self.writes.lock().await;
         self.reconnect_locked(&guard, previous).await

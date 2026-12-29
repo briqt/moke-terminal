@@ -563,7 +563,9 @@ impl Login {
             HostRequest::Prepare => Ok(HostAnswer::Commands {
                 startup: self.host.card["startupCommand"]
                     .as_str()
-                    .filter(|s| !s.is_empty() && self.host.card["tmux"] != true)
+                    .filter(|s| {
+                        !self.host.restoring && !s.is_empty() && self.host.card["tmux"] != true
+                    })
                     .map(str::to_owned),
                 login: String::new(),
                 trust_wait: true,
@@ -736,6 +738,7 @@ fn finishing_an_independent_login_does_not_cancel_its_command() {
     let auth = Login::new(
         kernel.port.clone(),
         Host {
+            restoring: false,
             card: card(&saved, &[]),
             config: None,
             remembered: None,
