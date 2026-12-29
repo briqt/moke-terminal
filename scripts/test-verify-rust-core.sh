@@ -100,7 +100,7 @@ bash "$CHECK" check
 
 # The package must carry every notice as it was built or reviewed.
 mkdir -p "$FIXTURE/netbridge" "$FIXTURE/app/src/main/assets/"{notices,viewer}
-cp "$SOURCE_ROOT/scripts/"{app-notices.sha256,build-netbridge.sh,verify-core-distribution.sh,verify-netbridge.sh} "$FIXTURE/scripts/"
+cp "$SOURCE_ROOT/scripts/"{app-notices.sha256,build-netbridge.sh,netbridge-licenses.py,verify-core-distribution.sh,verify-netbridge.sh} "$FIXTURE/scripts/"
 cp "$SOURCE_ROOT/netbridge/"go.{mod,sum} "$FIXTURE/netbridge/"
 app="$FIXTURE/app/src/main/assets/notices/app.txt"
 cp "$SOURCE_ROOT/app/src/main/assets/notices/app.txt" "$app"
