@@ -47,6 +47,7 @@ pub enum Op {
     Keys,
     SaveKey,
     ClearFingerprint,
+    CopyPublicKey,
 }
 impl Op {
     pub fn parse(json: &[u8]) -> Option<(Self, u64, Value)> {
@@ -62,6 +63,9 @@ impl Op {
             "shells" if view == 0 => Self::Shells,
             "keys" if view == 0 => Self::Keys,
             "saveKey" if view == 0 => Self::SaveKey,
+            "copyPublicKey" if view == 0 && v["window"].as_u64().is_some_and(|h| h != 0) => {
+                Self::CopyPublicKey
+            }
             "hosts" if view == 0 => Self::Hosts,
             "saveHost" if view == 0 => Self::SaveHost,
             "deleteHost" if view == 0 => Self::DeleteHost,

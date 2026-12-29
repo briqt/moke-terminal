@@ -213,6 +213,7 @@ internal static partial class Strings
         "jumpUnsupported" => Zh ? "不支持此跳板机的连接设置。" : "This jump host’s connection settings are unsupported.",
         "jumpKeyMissing" => Zh ? "未找到跳板机的私钥。" : "The jump host’s private key is missing.",
         "selectKey" => Zh ? "请选择私钥。" : "Select a private key.",
+        "keyChanged" => Zh ? "密钥已变更。请重新选择。" : "The key has changed. Select it again.",
         "keyMissing" => Zh ? "未找到私钥。请重新选择。" : "Private key not found. Select another key.",
         "keyFile" => Zh ? "无法读取私钥文件。" : "Could not read the private key file.",
         "keyRead" => Zh ? "无法读取已保存的密钥。" : "Could not read saved keys.",

@@ -14,6 +14,8 @@ public sealed partial class MainWindow
     private Action? cancelKey;
     private sealed record KeyChoice(string Id, string Name, string Algorithm, string Fingerprint, string PublicKey)
     {
+        internal JsonObject Reference() => new() { ["id"] = Id, ["name"] = Name, ["fingerprint"] = Fingerprint };
+
         internal static KeyChoice Read(JsonElement row) => new(row.Str("id"), row.Str("name"),
             row.Str("algorithm"), row.Str("fingerprint"), row.Str("publicKey"));
     }
@@ -60,28 +62,24 @@ public sealed partial class MainWindow
         list.SelectionChanged += (_, _) =>
         {
             var key = Selected();
+            errors.Children.Clear();
             if (key != null) keyId = key.Id;
             summary.Text = key == null ? "" : $"{key.Algorithm}  {key.Fingerprint}";
             copy.Visibility = key?.PublicKey.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         };
-        copy.Click += async (_, _) =>
+        copy.Click += (_, _) =>
         {
             if (Selected() is not { } key) return;
             errors.Children.Clear();
-            try
+            var args = key.Reference();
+            args["window"] = (ulong)hwnd;
+            void Complete(JsonElement result)
             {
-                await Task.Run(() =>
-                {
-                    var package = new Windows.ApplicationModel.DataTransfer.DataPackage();
-                    package.SetText(key.PublicKey);
-                    Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(package);
-                });
+                if (page != editPage || Selected() != key || result.Ok()) return;
+                string code = result.Str("code");
+                errors.Children.Add(Bar(code == "clipboard" ? Strings.Error(code) : Strings.HostError(code), false));
             }
-            catch
-            {
-                if (page == editPage && Selected() == key)
-                    errors.Children.Add(Bar(Strings.Error("clipboard"), false));
-            }
+            host.Send("copyPublicKey", args: args, complete: Complete);
         };
         void LoadKeys()
         {

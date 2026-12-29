@@ -120,6 +120,30 @@ impl Catalog {
         let rows = self.stored_keys(&guard).await?;
         Ok(json!({"keys":rows.iter().map(|row| summary(&row.record)).collect::<Vec<_>>()}))
     }
+    async fn selected_key(&self, guard: &MutexGuard<'_, u64>, args: &Value) -> Result<RestoreKey> {
+        let id = args["id"].as_str().ok_or("invalid")?;
+        let key = self
+            .stored_keys(guard)
+            .await?
+            .into_iter()
+            .find(|row| row.record.id == id)
+            .ok_or("keyMissing")?
+            .record;
+        if args["fingerprint"] != key.fingerprint || args["name"] != key.name {
+            return Err("keyChanged");
+        }
+        Ok(key)
+    }
+
+    pub async fn public_key(&self, args: &Value) -> Result<String> {
+        let guard = self.writes.lock().await;
+        let key = self.selected_key(&guard, args).await?;
+        if key.public_key.is_empty() || key.public_key.chars().any(char::is_control) {
+            return Err("invalidKey");
+        }
+        Ok(key.public_key)
+    }
+
     pub async fn save_key(&self, input: KeyInput, cancel: &AtomicBool) -> Result<Value> {
         if cancel.load(Ordering::Acquire) {
             return Err("cancelled");

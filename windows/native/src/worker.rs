@@ -14,6 +14,8 @@ use serde_json::json;
 use tokio::sync::watch;
 
 mod hub;
+mod public_key;
+use public_key::copy_public_key;
 mod probe;
 mod status;
 #[cfg(test)]
