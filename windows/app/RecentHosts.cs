@@ -1,0 +1,73 @@
+// Copyright (C) 2026 briqt
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+using System.Text.Json;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Shapes;
+using Microsoft.UI.Xaml.Controls;
+
+namespace MokeTerminal;
+
+public sealed partial class MainWindow
+{
+    private OpenChoice[] hostChoices = [];
+
+    private void UpdateHostMenu(JsonElement data)
+    {
+        var menu = data.Field("menu");
+        var entries = menu.ValueKind == JsonValueKind.Array
+            ? menu.EnumerateArray().Select(OpenChoice.Read).ToArray() : [];
+        if (entries.SequenceEqual(hostChoices) && !shellMenu.IsOpen) return;
+        hostChoices = entries;
+        FillMenu();
+    }
+
+    private void AddChoice(string name, Action launch, OpenChoice? choice = null, int index = 0)
+    {
+        bool selected = index > 0 ? choice?.Key == catalog.Str("default") : choice == defaultId;
+        var content = new Grid { Padding = new Thickness(11, 4, 11, 4), ColumnSpacing = 10 };
+        var label = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
+        label.Children.Add(new ContentControl { Style = StyleFor(index > 0 ? "ConsoleIcon" : "HostIcon"), Width = 16, Height = 16 });
+        label.Children.Add(new TextBlock { Text = name, MaxWidth = 190, TextTrimming = TextTrimming.CharacterEllipsis });
+        if (selected) label.Children.Add(new Border { Style = StyleFor("DefaultBadge"),
+            Child = new TextBlock { Text = Strings.Default, Style = StyleFor("Subtle") } });
+        content.ColumnDefinitions.Add(new ColumnDefinition());
+        content.Children.Add(label);
+        var entry = new Button { Content = content, Style = StyleFor("Quiet"), MinHeight = 29 };
+        Describe(entry, name + (selected ? " " + Strings.Default : ""));
+        if (index is > 0 and <= 9)
+        {
+            string shortcut = $"Ctrl+Shift+{index}";
+            content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            Cell(content, new TextBlock { Text = shortcut, Style = StyleFor("Subtle") }, 1);
+            AutomationProperties.SetAcceleratorKey(entry, shortcut);
+        }
+        entry.Click += (_, _) => { launchChoice = launch; shellMenu.Hide(); };
+        if (choice != null && choice != defaultId)
+        {
+            var menu = new MenuFlyout();
+            var item = new MenuFlyoutItem { Text = Strings.SetDefault };
+            item.Click += (_, _) => { SetDefault(choice); shellMenu.Hide(); };
+            menu.Items.Add(item);
+            entry.ContextFlyout = menu;
+        }
+        choices.Children.Add(entry);
+    }
+
+    private void AddHostChoices()
+    {
+        if (!remoteEnabled) return;
+        if (choices.Children.Count > 0)
+            choices.Children.Add(new Rectangle { Height = 1, Margin = new Thickness(8, 4, 8, 4),
+                Fill = new TextBlock { Style = StyleFor("Subtle") }.Foreground, Opacity = 0.25 });
+        foreach (var choice in hostChoices)
+        {
+            var target = (choice.Source == "config" ? configuration : savedHosts)?.Find(h => OpenChoice.For(h) == choice);
+            if (target is { CanConnect: true }) AddChoice(target.Label, () => Open(target: target), choice);
+            else if (choice == defaultId && DefaultHost() is { } missing)
+                AddChoice(missing.Label, () => Open(target: missing), choice);
+        }
+        AddChoice(Strings.Hosts, ShowHosts);
+    }
+}
