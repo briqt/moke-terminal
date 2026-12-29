@@ -86,6 +86,7 @@ public sealed partial class MainWindow
         var flyout = new Flyout
         {
             Placement = FlyoutPlacementMode.Right, FlyoutPresenterStyle = StyleFor("PickerStyle"),
+            ShouldConstrainToRootBounds = true,
             Content = choices.Body
         };
         browser = choices;

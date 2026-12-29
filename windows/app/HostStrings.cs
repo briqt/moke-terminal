@@ -66,7 +66,7 @@ internal static partial class Strings
     internal static string RemoteName => Zh ? "远端会话名" : "Remote session name";
     internal static string RenameRemote => Zh ? "重命名远端会话" : "Rename remote session";
     internal static string ContinueEditing => Zh ? "继续编辑" : "Continue editing";
-    internal static string ReviewName => Zh ? "远端会话列表已变更，请核对名称后重试。" :
+    internal static string ReviewName => Zh ? "远端会话列表已变更，请确认名称后重试。" :
         "The remote session list changed. Check the name and try again.";
     internal static string RenameTo => Zh ? "重命名" : "Rename";
     internal static string Create => Zh ? "新建" : "Create";
@@ -91,7 +91,7 @@ internal static partial class Strings
     };
     internal static string EndedRemote => Zh ? "远端会话已结束。" : "The remote session has ended.";
     internal static string SearchRemote => Zh ? "搜索远端会话" : "Search remote sessions";
-    internal static string NoneFound => Zh ? "没有匹配的远端会话。" : "No matching remote sessions.";
+    internal static string NoneFound => Zh ? "未找到匹配的远端会话。" : "No matching remote sessions.";
     internal static string LastOpened => Zh ? "上次打开" : "Last opened";
     internal static string AlreadyOpen => Zh ? "已打开" : "Open";
     internal static string CurrentRemote => Zh ? "当前" : "Current";

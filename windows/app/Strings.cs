@@ -87,8 +87,8 @@ internal static partial class Strings
         "Shift+right-click opens the menu. Programs that capture the mouse receive regular right-clicks.";
     internal static string CopyOnSelect => Zh ? "选中即复制" : "Copy on selection";
     internal static string TmuxScroll => Zh ? "tmux 滚屏" : "tmux scrolling";
-    internal static string TmuxScrollHint => Zh ? "滑动时滚动 tmux 历史。会为远端会话开启鼠标模式，其他终端连接时同样生效。" :
-        "Scrolls tmux history on swipe. Enables mouse mode; applies in other terminals.";
+    internal static string TmuxScrollHint => Zh ? "滚动时查看 tmux 历史。会为远端会话开启鼠标模式，其他终端连接时同样生效。" :
+        "View tmux history when scrolling. This enables mouse mode for other connected terminals too.";
     internal static string DefaultShell => Zh ? "默认打开" : "Default shell";
     internal static string DefaultHint => Zh ? "启动应用、「+」与 Ctrl+Shift+T 打开此项。" : "Used on launch and with + or Ctrl+Shift+T.";
     internal static string Auto(string name) => name.Length == 0 ? (Zh ? "自动" : "Automatic") :
