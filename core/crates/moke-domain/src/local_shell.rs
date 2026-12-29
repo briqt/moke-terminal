@@ -8,6 +8,7 @@ use std::path::PathBuf;
 mod launch;
 mod paste;
 pub use launch::*;
+pub use paste::{PasteShell, PathError};
 
 pub const CONSOLE_ICON: &str = "window_console_20_regular";
 

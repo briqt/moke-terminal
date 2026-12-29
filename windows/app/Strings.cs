@@ -103,6 +103,8 @@ internal static partial class Strings
     internal static string Error(string code) => code switch
     {
         "ime" => Zh ? "输入法不可用。" : "Text input is unavailable.",
+        "path_quoting" => Zh ? "无法确定此 Shell 的路径引号规则，未插入文件路径。" :
+            "Unknown quoting rules for this shell. No paths were inserted.",
         "no_text" => Zh ? "剪贴板里没有文字。" : "The clipboard contains no text.",
         "clipboard" => Zh ? "剪贴板不可用。" : "The clipboard is unavailable.",
         "render" or "surface" => Zh ? "无法显示终端。" : "Could not display the terminal.",

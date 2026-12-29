@@ -21,7 +21,7 @@ pub type Result<T> = std::result::Result<T, &'static str>;
 
 pub struct Shell {
     pub session: Session,
-    pub local: Option<moke_desktop::local_shell::ShellId>,
+    pub local: Option<moke_desktop::local_shell::PasteShell>,
     id: String,
     pub question: u64,
     answered: Arc<AtomicU64>,

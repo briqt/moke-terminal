@@ -4,7 +4,7 @@
 mod files;
 use crate::{attachment::Attachment, session::Result};
 use moke_desktop::{
-    local_shell::ShellId,
+    local_shell::PasteShell,
     paste::{Format, preferred},
 };
 use moke_desktop::remote::InputText;
@@ -39,7 +39,7 @@ pub async fn exchange(
     text: Option<String>,
     cancel: Arc<AtomicBool>,
     sequence: u32,
-    local: Option<ShellId>,
+    local: Option<PasteShell>,
 ) -> Result<InputText> {
     start(window, text, cancel, sequence, None, local)?
         .await
@@ -57,7 +57,7 @@ fn start(
     cancel: Arc<AtomicBool>,
     sequence: u32,
     owner: Option<Weak<()>>,
-    local: Option<ShellId>,
+    local: Option<PasteShell>,
 ) -> Result<tokio::sync::oneshot::Receiver<Result<InputText>>> {
     if window == 0 {
         return Err("clipboard");
@@ -94,7 +94,7 @@ pub(super) fn access(
     text: Option<String>,
     current: &dyn Fn() -> bool,
     sequence: u32,
-    local: Option<&ShellId>,
+    local: Option<&PasteShell>,
 ) -> Result<InputText> {
     unsafe {
         let hwnd = HWND(window as _);
@@ -114,7 +114,7 @@ fn exchange_open(
     text: Option<String>,
     current: &dyn Fn() -> bool,
     sequence: u32,
-    local: Option<&ShellId>,
+    local: Option<&PasteShell>,
 ) -> Result<InputText> {
     unsafe {
         let _open = Open;

@@ -3,14 +3,77 @@
 
 use super::ShellId;
 
+/// Quoting rules for the program launched in this terminal. A manual
+/// profile's ID and display name carry no information about its syntax.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PasteShell {
+    PowerShell,
+    Cmd,
+    GitBash,
+    Wsl(String),
+    Cygwin,
+    Posix,
+    Nu,
+    Unknown,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum PathError {
+    Invalid,
+    UnknownShell,
+}
+
 impl ShellId {
+    pub fn paste_shell(&self, program: &std::path::Path) -> PasteShell {
+        use PasteShell as P;
+        match self {
+            Self::PowerShell
+            | Self::WindowsPowerShell
+            | Self::Preview
+            | Self::OtherPowerShell(_) => P::PowerShell,
+            Self::Cmd => P::Cmd,
+            Self::GitBash | Self::Msys2 => P::GitBash,
+            Self::Wsl { name, .. } => P::Wsl(name.clone()),
+            Self::Cygwin => P::Cygwin,
+            Self::Nu => P::Nu,
+            Self::Unknown(_) => P::Unknown,
+            Self::Manual(_) | Self::Unix(_) => {
+                let leaf = program
+                    .file_name()
+                    .and_then(|p| p.to_str())
+                    .unwrap_or_default();
+                let leaf = leaf
+                    .rsplit(['/', '\\'])
+                    .next()
+                    .unwrap_or_default()
+                    .to_ascii_lowercase();
+                match leaf.strip_suffix(".exe").unwrap_or(&leaf) {
+                    "powershell" | "pwsh" => P::PowerShell,
+                    "cmd" => P::Cmd,
+                    "nu" => P::Nu,
+                    "wsl" => P::Wsl(String::new()),
+                    "sh" | "bash" | "dash" | "zsh" | "ksh" | "git-bash" => {
+                        if matches!(self, Self::Unix(_)) {
+                            P::Posix
+                        } else {
+                            P::GitBash
+                        }
+                    }
+                    _ => P::Unknown,
+                }
+            }
+        }
+    }
+}
+
+impl PasteShell {
     /// File arguments for an interactive command line. A trailing space
     /// separates repeated pastes. Never submit or split a partial batch.
-    pub fn pasted_paths(&self, paths: &[String]) -> Option<String> {
+    pub fn pasted_paths(&self, paths: &[String]) -> Result<String, PathError> {
         let mut out = String::new();
         for path in paths {
             if path.contains(['"', '\u{2028}', '\u{2029}']) || path.chars().any(char::is_control) {
-                return None;
+                return Err(PathError::Invalid);
             }
             let native = path.replace('/', "\\");
             let native = if let Some(unc) = native.strip_prefix(r"\\?\UNC\") {
@@ -29,21 +92,21 @@ impl ShellId {
                     !matches!(*host, "" | "." | "?") && !rest.is_empty() && !rest.starts_with('\\')
                 });
             if !drive && unc.is_none() {
-                return None;
+                return Err(PathError::Invalid);
             }
 
             let spelling = match self {
-                Self::GitBash | Self::Msys2 | Self::Wsl { .. } | Self::Cygwin if drive => {
+                Self::GitBash | Self::Wsl(_) | Self::Cygwin if drive => {
                     let prefix = match self {
-                        Self::Wsl { .. } => "/mnt",
+                        Self::Wsl(_) => "/mnt",
                         Self::Cygwin => "/cygdrive",
                         _ => "",
                     };
                     let letter = native[..1].to_ascii_lowercase();
                     format!("{prefix}/{letter}{}", native[2..].replace('\\', "/"))
                 }
-                Self::Wsl { name, .. } => {
-                    let (host, tail) = unc?;
+                Self::Wsl(name) => {
+                    let (host, tail) = unc.ok_or(PathError::Invalid)?;
                     let (distro, path) = tail.split_once('\\').unwrap_or((tail, ""));
                     if (host.eq_ignore_ascii_case("wsl.localhost")
                         || host.eq_ignore_ascii_case("wsl$"))
@@ -54,27 +117,38 @@ impl ShellId {
                         native.replace('\\', "/")
                     }
                 }
-                Self::GitBash | Self::Msys2 | Self::Cygwin => native.replace('\\', "/"),
+                Self::GitBash | Self::Cygwin => native.replace('\\', "/"),
                 _ => native,
             };
-            if spelling
-                .chars()
-                .all(|c| c.is_alphanumeric() || "._-:/\\".contains(c))
+            if !(matches!(self, Self::Posix) && spelling.contains('\\'))
+                && spelling
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || "._-:/\\".contains(c))
             {
                 out.push_str(&spelling);
             } else {
                 match self {
                     Self::Cmd => {
                         out.push('"');
-                        out.push_str(&spelling);
+                        // Keep trailing slashes outside the quotes so the
+                        // receiving program cannot consume the closing quote.
+                        let body = spelling.trim_end_matches('\\');
+                        out.push_str(body);
                         out.push('"');
+                        out.push_str(&spelling[body.len()..]);
                     }
-                    Self::GitBash | Self::Msys2 | Self::Wsl { .. } | Self::Cygwin => {
+                    Self::GitBash | Self::Wsl(_) | Self::Cygwin | Self::Posix => {
                         out.push('\'');
                         out.push_str(&spelling.replace('\'', "'\\''"));
                         out.push('\'');
                     }
-                    _ => {
+                    Self::Unknown => return Err(PathError::UnknownShell),
+                    Self::Nu => {
+                        out.push('"');
+                        out.push_str(&spelling.replace('\\', "\\\\"));
+                        out.push('"');
+                    }
+                    Self::PowerShell => {
                         out.push('\'');
                         for c in spelling.chars() {
                             // Smart single quotes are delimiters too.
@@ -89,20 +163,16 @@ impl ShellId {
             }
             out.push(' ');
         }
-        (!out.is_empty()).then_some(out)
+        (!out.is_empty()).then_some(out).ok_or(PathError::Invalid)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::ShellId::*;
+    use super::PasteShell::*;
     #[test]
     fn shell_file_arguments_quote_the_entire_batch_without_a_return() {
-        let wsl = Wsl {
-            name: "Distro".into(),
-            guid: "1".into(),
-            extra: Default::default(),
-        };
+        let wsl = Wsl("Distro".into());
         let paths = [
             r"D:\中文\$x (O'Brien)&1.png".into(),
             r"C:\two.txt".into(),
@@ -126,7 +196,7 @@ mod tests {
                 r"'/d/中文/$x (O'\''Brien)&1.png' /c/two.txt '//server/share/a b' ",
             ),
         ] {
-            assert_eq!(shell.pasted_paths(&paths).as_deref(), Some(expected));
+            assert_eq!(shell.pasted_paths(&paths).as_deref(), Ok(expected));
             for invalid in [
                 "",
                 "outside",
@@ -137,7 +207,7 @@ mod tests {
                 assert!(
                     shell
                         .pasted_paths(&[paths[0].clone(), invalid.into()])
-                        .is_none()
+                        .is_err()
                 );
             }
         }
@@ -149,4 +219,55 @@ mod tests {
             );
         }
     }
+}
+
+#[test]
+fn quoted_cmd_directory_does_not_escape_the_next_argument() {
+    let paths = [
+        r"C:\a b\\".into(),
+        r"C:\two.txt".into(),
+        r"C:\%VAR%!X!".into(),
+    ];
+    assert_eq!(
+        PasteShell::Cmd.pasted_paths(&paths).unwrap(),
+        r#""C:\a b"\\ C:\two.txt "C:\%VAR%!X!" "#
+    );
+}
+
+#[test]
+fn manual_program_chooses_quoting_and_unknown_shell_refuses_a_partial_batch() {
+    let paths = [r"C:\one".into(), r"C:\a&b's $1".into()];
+    let manual = ShellId::Manual("id".into());
+    let quoted = |id: ShellId, exe: &str| id.paste_shell(exe.as_ref()).pasted_paths(&paths);
+    assert_eq!(
+        quoted(manual.clone(), r"C:\Tools\CMD.EXE").unwrap(),
+        r#"C:\one "C:\a&b's $1" "#
+    );
+    assert_eq!(
+        quoted(manual.clone(), "pwsh").unwrap(),
+        r"C:\one 'C:\a&b''s $1' "
+    );
+    assert_eq!(
+        quoted(manual.clone(), "bash.exe").unwrap(),
+        r"/c/one '/c/a&b'\''s $1' "
+    );
+    assert_eq!(
+        quoted(ShellId::Nu, "nu").unwrap(),
+        r#"C:\one "C:\\a&b's $1" "#
+    );
+    assert_eq!(
+        quoted(ShellId::Unix("/bin/sh".into()), "sh").unwrap(),
+        r"'C:\one' 'C:\a&b'\''s $1' "
+    );
+    assert_eq!(
+        quoted(manual.clone(), "other.exe"),
+        Err(PathError::UnknownShell)
+    );
+    assert_eq!(
+        manual
+            .paste_shell("other".as_ref())
+            .pasted_paths(&paths[..1])
+            .unwrap(),
+        r"C:\one "
+    );
 }
