@@ -75,7 +75,7 @@ class ReleaseNotesTest {
             notes.replace("\"B\"", "null"), notes + " ".repeat(128 * 1024))) {
             assertNull(UpdateChecker.notes(tag, contents, "en", client { data }))
         }
-        assertNull(UpdateChecker.contents(tag, client { release(tag) + " ".repeat(1024 * 1024) }))
+        assertNull(UpdateChecker.contents(tag, client { release(tag) + " ".repeat(4 * 1024 * 1024) }))
         assertNull(UpdateChecker.contents(tag, client { "<html/>" }))
         for (other in listOf("nightly", "v1.2.0/../v1.1.0")) {
             val calls = mutableListOf<String>()

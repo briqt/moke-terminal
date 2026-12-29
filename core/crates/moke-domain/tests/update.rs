@@ -241,7 +241,7 @@ fn a_feed_that_is_not_whole_is_not_read() {
     for (cut, _) in whole.char_indices().filter(|(at, _)| *at < end) {
         assert_eq!(feed(&whole[..cut]), UpdateCheck::Unreadable, "{cut}");
     }
-    let long = whole.replace("Moke Terminal", &"x".repeat(1024 * 1024));
+    let long = whole.replace("Moke Terminal", &"x".repeat(4 * 1024 * 1024));
     let doctype = whole.replacen("<feed", "<!DOCTYPE feed [<!ENTITY a \"b\">]><feed", 1);
     for bad in [
         long,
@@ -306,7 +306,7 @@ fn an_entry_never_takes_over_the_link_or_title_of_another() {
 
 #[test]
 fn only_so_much_is_read() {
-    let limit = 1024 * 1024;
+    let limit = 4 * 1024 * 1024;
     let padded = |text: &str, length: usize| format!("{text}{}", " ".repeat(length - text.len()));
     let release = entry("v1.1.0").to_string();
     let xml = atom(&atom_entry("v1.1.0", "Moke Terminal v1.1.0"));

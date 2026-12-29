@@ -50,8 +50,8 @@ object UpdateChecker {
 
     private const val TAG_API = "https://api.github.com/repos/briqt/moke-terminal/releases/tags"
 
-    /** The longest answer about releases that is read. */
-    private const val RELEASES_LIMIT = 1024 * 1024L
+    /** The longest answer about releases that is read, the same as in the core. */
+    private const val RELEASES_LIMIT = 4 * 1024 * 1024L
 
     private val http by lazy {
         OkHttpClient.Builder()

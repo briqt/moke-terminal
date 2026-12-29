@@ -89,7 +89,7 @@ class UpdateFallbackTest {
         fun endless() = object : Source {
             override fun read(sink: Buffer, byteCount: Long): Long {
                 read += byteCount
-                if (read > 4 * 1024 * 1024) throw IOException("Read on and on")
+                if (read > 8 * 1024 * 1024) throw IOException("Read on and on")
                 sink.write(ByteArray(byteCount.toInt()) { ' '.code.toByte() })
                 return byteCount
             }
@@ -99,7 +99,7 @@ class UpdateFallbackTest {
         for ((api, error) in listOf(200 to app.localized(R.string.update_parse_failed), 403 to app.localized(R.string.sync_err_server, 403))) {
             read = 0
             assertEquals(UpdateStatus.Failed(error), check(api, true, if (api == 200) endless() else "".toResponseBody()) { code(200).body(endless()) })
-            assertTrue("$read", read in 1024 * 1024 + 1..1024 * 1024 + 64 * 1024)
+            assertTrue("$read", read in 4 * 1024 * 1024 + 1..4 * 1024 * 1024 + 64 * 1024)
         }
     }
 
