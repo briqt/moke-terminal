@@ -69,6 +69,7 @@ struct Shared<W> {
     events: Events<W>,
     image: Mutex<Option<Image>>,
     presented: Mutex<Option<(u64, u64)>>,
+    sending: Mutex<Option<(Focus, Flag)>>,
 }
 
 struct Command {
@@ -115,6 +116,7 @@ impl<W: Wake + Send + Sync + 'static> Host<W> {
             events: Events::new(wake),
             image: Mutex::default(),
             presented: Mutex::default(),
+            sending: Mutex::default(),
         });
         let (tx, mut rx) = mpsc::channel(256);
         let worker = thread::Builder::new().name("moke-desktop".into()).spawn({
@@ -254,6 +256,11 @@ impl<W: Wake + Send + Sync + 'static> Host<W> {
         {
             return INVALID;
         }
+        if let Some((owner, cancel)) = self.shared.sending.lock().unwrap().as_ref()
+            && (owner.view, owner.binding) != (focus.view, focus.binding)
+        {
+            cancel.store(true, Ordering::Release);
+        }
         self.post(Work::Surface(focus, size))
     }
     pub fn text(&self, focus: Focus, text: &str, paste: bool) -> i32 {
@@ -267,6 +274,17 @@ impl<W: Wake + Send + Sync + 'static> Host<W> {
         ))
     }
     pub fn key(&self, focus: Focus, key: VtInput) -> i32 {
+        if let VtInput::Character {
+            scalar: 67 | 99,
+            modifiers,
+            ..
+        } = key
+            && modifiers & 4 != 0
+            && let Some((owner, cancel)) = self.shared.sending.lock().unwrap().as_ref()
+            && *owner == focus
+        {
+            cancel.store(true, Ordering::Release);
+        }
         self.post(Work::Key(focus, key))
     }
     /// The serial belongs to an image already reported as presented.
@@ -304,6 +322,15 @@ impl<W: Wake + Send + Sync + 'static> Host<W> {
     }
     pub fn shutdown(&self) {
         self.shared.events.closing.store(true, Ordering::Release);
+        if let Some((_, cancel)) = self
+            .shared
+            .sending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+        {
+            cancel.store(true, Ordering::Release);
+        }
         let _ = self.tx.try_send(Work::Check);
     }
     pub fn drained(&self) -> bool {
@@ -314,6 +341,15 @@ impl<W: Wake + Send + Sync + 'static> Host<W> {
 impl<W> Drop for Host<W> {
     fn drop(&mut self) {
         self.shared.events.closing.store(true, Ordering::Release);
+        if let Some((_, cancel)) = self
+            .shared
+            .sending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+        {
+            cancel.store(true, Ordering::Release);
+        }
         let _ = self.tx.try_send(Work::Check);
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
@@ -475,7 +511,9 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                 }
             }
             Work::Text(f, text, paste) => {
-                if let Err(code) = self.input(f, None, Some(text), paste).await {
+                if let Err(code) = self.input(f, None, Some(text), paste).await
+                    && code != "cancelled"
+                {
                     events.notify(f.view, "error", json!(code));
                 }
             }
@@ -753,19 +791,19 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         Ok(())
     }
 
-    async fn send_paste(&self, f: Focus, paste: Paste) -> Result<()> {
-        let session = &self.target(f)?.session;
+    async fn send_paste(&mut self, f: Focus, paste: Paste) -> Result<()> {
+        let session = self.target(f)?.session.clone();
         let cancel = Flag::default();
         let opened = Flag::default();
-        let result = paste
-            .send(cancel.clone(), Flag::default(), opened.clone())
-            .await;
-        if result == InputResult::Accepted {
-            Ok(())
-        } else {
-            session.end_paste(cancel, opened).await;
-            Err("cancelled")
+        *self.shared.sending.lock().unwrap() = Some((f, cancel.clone()));
+        let result =
+            crate::transfer::send(paste, cancel.clone(), Flag::default(), opened.clone()).await;
+        let result = crate::transfer::finish(&session, cancel, opened, result).await;
+        self.shared.sending.lock().unwrap().take();
+        if result.is_ok() {
+            self.deselect(f).await
         }
+        result
     }
 
     async fn refresh(&mut self) {
