@@ -113,6 +113,10 @@ impl Terminal {
         }
     }
     #[cfg(test)]
+    pub fn reading_clipboard(&self) -> bool {
+        self.imp().paste.borrow().is_some()
+    }
+    #[cfg(test)]
     pub fn fitted(&self) -> bool {
         let size = self
             .grid()

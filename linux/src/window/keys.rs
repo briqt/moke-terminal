@@ -206,7 +206,7 @@ impl Window {
         keys.pending.set(None);
         keys.actions();
         if reply["status"] != "ok" {
-            self.error(match reply["code"].as_str() {
+            self.form_error(match reply["code"].as_str() {
                 Some("wrongPassphrase" | "passphraseRequired") => {
                     tr("Check the key passphrase.", "请检查私钥口令。")
                 }
@@ -240,7 +240,7 @@ impl Window {
             Action::Remove => {
                 keys.records.replace(records);
                 if data["deleted"] != true {
-                    self.error(tr("This key is in use.", "此密钥正在使用。"));
+                    self.form_error(tr("This key is in use.", "此密钥正在使用。"));
                 }
                 self.load_keys();
                 return;

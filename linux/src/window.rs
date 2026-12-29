@@ -49,6 +49,7 @@ struct Pane {
     session: Value,
     prompt: Option<Value>,
     opening: u64,
+    failure: Option<&'static str>,
 }
 
 pub struct Window {
@@ -61,6 +62,7 @@ pub struct Window {
     mouse: pointer::PointerState,
     find: find::Find,
     toast: adw::ToastOverlay,
+    messages: RefCell<Vec<glib::WeakRef<adw::Toast>>>,
     controls: controls::Controls,
     panes: RefCell<Vec<Pane>>,
     size: Cell<Option<Size>>,
@@ -163,6 +165,7 @@ impl Window {
             title: adw::WindowTitle::new("Moke Terminal", ""),
             list: gtk::ListBox::new(),
             toast: adw::ToastOverlay::new(),
+            messages: RefCell::default(),
             controls: controls::Controls::new(),
             panes: RefCell::default(),
             size: Cell::default(),
@@ -238,13 +241,29 @@ impl Window {
         n
     }
     fn error(&self, message: &str) {
-        self.toast.add_toast(adw::Toast::new(message));
+        let mut messages = self.messages.borrow_mut();
+        messages.retain(|weak| weak.upgrade().is_some());
+        if messages
+            .iter()
+            .filter_map(|w| w.upgrade())
+            .any(|t| t.title().as_deref() == Some(message))
+        {
+            return;
+        }
+        let toast = adw::Toast::builder()
+            .title(message)
+            .use_markup(false)
+            .timeout(5)
+            .build();
+        messages.push(toast.downgrade());
+        drop(messages);
+        self.toast.add_toast(toast);
     }
     fn submitted(&self, status: i32) -> bool {
         if status == protocol::OK {
             return true;
         }
-        if !self.closing.get() {
+        if !self.closing.get() && status != protocol::BUSY {
             self.error(tr("Unable to send. Try again.", "无法发送，请重试。"));
         }
         false
@@ -364,6 +383,7 @@ impl Window {
                     session: Value::Null,
                     prompt: None,
                     opening: 0,
+                    failure: None,
                 },
             );
             i
@@ -471,7 +491,8 @@ impl Window {
         self.controls.reconnect.set_title(if changed {
             tr("Host key changed.", "主机密钥已变更。")
         } else {
-            tr("Session ended.", "会话已结束。")
+            pane.failure
+                .unwrap_or_else(|| tr("Session ended.", "会话已结束。"))
         });
         self.controls.reconnect.set_button_label(Some(if changed {
             tr("Verify fingerprint", "核实指纹")
@@ -591,6 +612,7 @@ impl Window {
         match kind {
             "session" => {
                 if p.session["attempt"] != data["attempt"] {
+                    p.failure = None;
                     p.prompt = None;
                     if self.focus.get().view == view {
                         self.screen.accept(None);
@@ -648,7 +670,7 @@ impl Window {
             {
                 p.prompt = None
             }
-            "error" if event["code"] != "stale" => {
+            "error" if !matches!(event["code"].as_str(), Some("busy" | "stale" | "cancelled")) => {
                 self.error(tr("Unable to update session.", "无法更新会话。"))
             }
             _ => return,
@@ -725,14 +747,14 @@ impl Window {
                 self.edit_host(None);
                 self.show_form();
             } else if event["code"] == "conflict" || event["code"] == "missing" {
-                self.error(tr(
+                self.form_error(tr(
                     "The host changed. Open it again.",
                     "主机信息已变更，请重新打开。",
                 ));
             } else if event["code"] != "invalid" {
                 self.storage_error();
             } else {
-                self.error(tr(
+                self.form_error(tr(
                     "Check the address, port and username.",
                     "请检查地址、端口和用户名。",
                 ));
@@ -745,20 +767,7 @@ impl Window {
             let mut panes = self.panes.borrow_mut();
             let pane = panes.iter_mut().find(|p| p.opening == id);
             let failed = pane.is_some();
-            if let Some(p) = pane {
-                p.session["stage"] = "disconnected".into();
-                p.prompt = None;
-                p.row.set_subtitle(if event["code"] == "changed" {
-                    tr("Host key changed", "主机密钥已变更")
-                } else {
-                    tr("Disconnected", "已断开")
-                });
-            }
-            drop(panes);
-            if failed {
-                self.refresh();
-            }
-            self.error(match event["code"].as_str() {
+            let message = match event["code"].as_str() {
                 Some("missing" | "conflict") => tr(
                     "The host changed. Open it again.",
                     "主机信息已变更，请重新打开。",
@@ -783,8 +792,23 @@ impl Window {
                 ),
                 Some("connect") => tr("Unable to connect to the server.", "无法连接到服务器。"),
                 _ if failed => tr("Unable to start session.", "无法启动会话。"),
+                Some("busy" | "stale") => return,
                 _ => tr("Operation failed.", "操作失败。"),
-            });
+            };
+            if let Some(p) = pane {
+                p.session["stage"] = "disconnected".into();
+                p.prompt = None;
+                p.failure = Some(message);
+                p.row.set_subtitle(if event["code"] == "changed" {
+                    tr("Host key changed", "主机密钥已变更")
+                } else {
+                    tr("Disconnected", "已断开")
+                });
+                drop(panes);
+                self.refresh();
+            } else {
+                self.error(message);
+            }
         }
     }
     fn restart(&self) {
@@ -792,6 +816,7 @@ impl Window {
         if let Some(id) = self.request(json!({"op":"restart","view":view})) {
             if let Some(p) = self.panes.borrow_mut().iter_mut().find(|p| p.view == view) {
                 p.opening = id;
+                p.failure = None;
             }
             self.controls.reconnect.set_visible(false);
         }

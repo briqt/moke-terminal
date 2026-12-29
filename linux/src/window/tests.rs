@@ -181,8 +181,12 @@ fn desktop_session() {
     until("SSH output", || screen.output().contains("SSH 已连接"));
     assert!(!screen.output().contains("stale"));
     capture(&ui, &dir, "ssh.png");
+    let dimensions = || (screen.width(), screen.height(), ui.size.get());
+    let connected = dimensions();
     enter(&ui, "exit");
     until("disconnected", || c.reconnect.is_visible());
+    capture(&ui, &dir, "disconnected.png");
+    assert_eq!(dimensions(), connected);
     ui.restart();
     until("new login attempt", || {
         c.password.is_visible() && c.answer.is_sensitive()
@@ -391,6 +395,10 @@ fn clipboard_sources(ui: &Rc<Window>) {
     let enabled = settings.is_gtk_enable_primary_paste();
     let primary = screen.primary_clipboard();
     let standard = screen.clipboard();
+    standard.set_content(gdk::ContentProvider::NONE).unwrap();
+    screen.paste(None);
+    until("empty clipboard", || !screen.reading_clipboard());
+    assert!(ui.messages.borrow().is_empty());
     primary.set_text("primary");
     standard.set_text("regular");
     let middle = json!({"view":f.view,"event":"primaryPaste","value":{"attempt":f.attempt,
@@ -453,6 +461,7 @@ fn paste_preview(ui: &Rc<Window>) {
     until("unbracketed prompt", || {
         ui.screen.output().contains("ready now")
     });
+    let size = ui.size.get();
     ui.text(ui.focus.get(), "echo first\r\necho 中文\n", true);
     until("paste preview", || ui.window.visible_dialog().is_some());
     let dialog = ui
@@ -470,6 +479,7 @@ fn paste_preview(ui: &Rc<Window>) {
     respond(ui, &dialog, "cancel");
     until("paste dismissed", || ui.window.visible_dialog().is_none());
     until("paste focus restored", || ui.screen.context().is_some());
+    assert_eq!(ui.size.get(), size);
 }
 
 fn exit_during_close_check(ui: &Rc<Window>) {

@@ -23,6 +23,7 @@ pub(super) struct Controls {
     pub connect: gtk::Button,
     saved: gtk::ListBox,
     notice: gtk::Label,
+    invalid: gtk::Label,
     section: gtk::Box,
     pub ask: gtk::Box,
     pub question: Cell<Option<(u64, u64, u64)>>,
@@ -114,6 +115,10 @@ impl Controls {
         notice.add_css_class("dim-label");
         notice.set_visible(false);
         form.append(&notice);
+        let invalid = line();
+        invalid.add_css_class("error");
+        invalid.set_visible(false);
+        form.append(&invalid);
         let ask = center();
         let identity = line();
         identity.add_css_class("title-3");
@@ -145,6 +150,7 @@ impl Controls {
                 .visible(false)
                 .build(),
             notice,
+            invalid,
             section,
             address,
             user,
@@ -348,7 +354,8 @@ impl Window {
             .sync_create()
             .build();
         content.append(&overlay);
-        content.append(&c.reconnect);
+        c.reconnect.set_valign(gtk::Align::End);
+        overlay.add_overlay(&c.reconnect);
         let main = adw::ToolbarView::new();
         main.add_top_bar(&bar);
         self.toast.set_child(Some(&content));
@@ -422,6 +429,7 @@ impl Window {
         self.controls.remote.panel.set_visible(false);
         self.controls.remote.button.set_visible(false);
         let c = &self.controls;
+        c.invalid.set_visible(false);
         c.form.set_visible(true);
         c.address.grab_focus();
         if self.listing.get().is_none() && self.saving.get().is_none() {
@@ -543,6 +551,11 @@ impl Window {
             tr("Save and connect", "保存并连接")
         });
     }
+    pub(super) fn form_error(&self, message: &str) {
+        let invalid = &self.controls.invalid;
+        invalid.set_text(message);
+        invalid.set_visible(true);
+    }
     pub(super) fn storage_error(&self) {
         let message = match self.profile.as_ref().and_then(Profile::status) {
             Some(State::Denied) => tr("Keyring access was denied.", "未获准访问密钥环。"),
@@ -554,7 +567,7 @@ impl Window {
             Some(State::Unavailable) => tr("The keyring is unavailable.", "密钥环不可用。"),
             _ => tr("Can't access saved data.", "无法访问本机资料。"),
         };
-        self.error(message);
+        self.form_error(message);
     }
     pub(super) fn hosts(self: &Rc<Self>, data: Option<&Value>) {
         let c = &self.controls;
@@ -709,6 +722,7 @@ impl Window {
         if self.saving.get().is_some() || !c.form.is_visible() || !c.connect.is_sensitive() {
             return;
         }
+        c.invalid.set_visible(false);
         let mut command = json!({
             "op": "saveHost",
             "name": c.name.text().as_str(),
@@ -724,7 +738,7 @@ impl Window {
             }
         }
         if let Err(message) = c.keys.apply(&mut command, &c.cards.borrow()) {
-            self.error(message);
+            self.form_error(message);
             return;
         }
         self.save_action(command, connect);
