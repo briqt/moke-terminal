@@ -13,6 +13,11 @@ pub(super) struct Controls {
     pub name: adw::EntryRow,
     pub save: gtk::Button,
     pub hint: hint::Hint,
+    pub details: gtk::Button,
+    pub remember: gtk::CheckButton,
+    pub change: adw::PasswordEntryRow,
+    pub clear: adw::SwitchRow,
+    again: gtk::Label,
     pub editing: RefCell<Option<Value>>,
     pub cards: RefCell<Vec<Value>>,
     pub configured: RefCell<Vec<Value>>,
@@ -78,6 +83,16 @@ impl Controls {
         fields.append(&port);
         fields.append(&user);
         let keys = keys::Keys::new(&fields);
+        let change = adw::PasswordEntryRow::builder()
+            .title(tr("New password", "新密码"))
+            .visible(false)
+            .build();
+        let clear = adw::SwitchRow::builder()
+            .title(tr("Remove saved password", "清除已保存的密码"))
+            .visible(false)
+            .build();
+        fields.append(&change);
+        fields.append(&clear);
         let remote = remote::Remote::new();
         fields.append(&remote.enable);
         let form = center();
@@ -129,9 +144,23 @@ impl Controls {
             .build();
         ask.append(&identity);
         ask.append(&detail);
+        let remember = gtk::CheckButton::with_label(tr("Save password", "保存密码"));
+        let again = line();
+        again.add_css_class("error");
+        ask.append(&again);
         ask.append(&password);
+        ask.append(&remember);
         Self {
             form,
+            remember,
+            again,
+            change,
+            clear,
+            details: gtk::Button::builder()
+                .label(tr("Details", "详情"))
+                .visible(false)
+                .valign(gtk::Align::Center)
+                .build(),
             saved,
             keys,
             remote,
@@ -304,6 +333,16 @@ impl Window {
             self,
             move |_| ui.submit_host(false)
         ));
+        c.clear.connect_active_notify(glib::clone!(
+            #[weak(rename_to=ui)]
+            self,
+            move |_| ui.update_password_editor()
+        ));
+        c.details.connect_clicked(glib::clone!(
+            #[weak(rename_to=ui)]
+            self,
+            move |_| ui.show_detail()
+        ));
         c.hint.action.connect_clicked(glib::clone!(
             #[weak(rename_to=ui)]
             self,
@@ -350,6 +389,7 @@ impl Window {
             .sync_create()
             .build();
         content.append(&overlay);
+        c.hint.bar.append(&c.details);
         overlay.add_overlay(&c.hint.bar);
         let main = adw::ToolbarView::new();
         main.add_top_bar(&bar);
@@ -487,18 +527,19 @@ impl Window {
         while let Some(row) = c.sources.row_at_index(0) {
             c.sources.remove(&row);
         }
-        let error = data["configError"].as_str().is_some();
+        let error = data["configError"].as_str();
         let cards = data["config"]
             .as_array()
-            .filter(|_| !error)
+            .filter(|_| error.is_none())
             .cloned()
             .unwrap_or_default();
-        c.config_status.set_label(if error {
-            tr("Can't read SSH configuration.", "无法读取 SSH 配置。")
+        c.config_status.set_label(if let Some(code) = error {
+            message(&format!("config.{code}"))
         } else {
             tr("SSH configuration", "SSH 配置")
         });
-        c.config_status.set_visible(error || !cards.is_empty());
+        c.config_status
+            .set_visible(error.is_some() || !cards.is_empty());
         c.sources.set_visible(!cards.is_empty());
         for card in &cards {
             let mode = card["mode"].as_str().unwrap_or_default();
@@ -544,7 +585,7 @@ impl Window {
         }
         let total = cards.len() + c.cards.borrow().len();
         c.filter.set_visible(total > 0);
-        c.section.set_visible(total > 0 || error);
+        c.section.set_visible(total > 0 || error.is_some());
         c.configured.replace(cards);
         self.filter_hosts();
     }
@@ -567,26 +608,24 @@ impl Window {
         invalid.set_text(message);
         invalid.set_visible(true);
     }
-    pub(super) fn storage_error(&self) {
-        let message = match self.profile.as_ref().and_then(Profile::status) {
-            Some(State::Denied) => tr("Keyring access was denied.", "未获准访问密钥环。"),
-            Some(State::Locked) => tr("Unlock the keyring and try again.", "请解锁密钥环后重试。"),
-            Some(State::Missing | State::Invalid) => tr(
-                "The key for saved data is missing or invalid.",
-                "本机资料的密钥缺失或无效。",
-            ),
-            Some(State::Unavailable) => tr("The keyring is unavailable.", "密钥环不可用。"),
-            _ => tr("Can't access saved data.", "无法访问本机资料。"),
+    pub(super) fn host_error(&self, code: &str) {
+        let code = match (code, self.profile.as_ref().and_then(Profile::status)) {
+            ("read" | "write", Some(State::Denied)) => "keyring.denied",
+            ("read" | "write", Some(State::Locked)) => "keyring.locked",
+            ("read" | "write", Some(State::Missing | State::Invalid)) => "keyring.missing",
+            ("read" | "write", Some(State::Unavailable)) => "keyring.unavailable",
+            _ => code,
         };
-        self.form_error(message);
+        self.form_error(message(code));
     }
-    pub(super) fn hosts(self: &Rc<Self>, data: Option<&Value>) {
+    pub(super) fn hosts(self: &Rc<Self>, event: &Value) {
         let c = &self.controls;
         while let Some(row) = c.saved.row_at_index(0) {
             c.saved.remove(&row);
         }
-        let Some(cards) = data.and_then(|d| d["hosts"].as_array()) else {
-            self.storage_error();
+        let data = &event["data"];
+        let Some(cards) = data["hosts"].as_array().filter(|_| event["status"] == "ok") else {
+            self.host_error(event["code"].as_str().unwrap_or("read"));
             return;
         };
         self.set_temporary(
@@ -654,11 +693,48 @@ impl Window {
             c.saved.append(&row);
         }
         c.saved.set_visible(!cards.is_empty());
-        if let Some(data) = data {
-            self.configured_hosts(data);
-        }
+        self.configured_hosts(data);
         c.connect.set_sensitive(true);
         c.save.set_sensitive(true);
+    }
+
+    pub(super) fn update_password_editor(&self) {
+        let c = &self.controls;
+        let saved = c.keys.auth.selected() == 0
+            && c.editing
+                .borrow()
+                .as_ref()
+                .is_some_and(|h| h["passwordSaved"] == true);
+        c.clear.set_visible(saved);
+        if !saved {
+            c.clear.set_active(false);
+        }
+        let replacing = saved && !c.clear.is_active();
+        c.change.set_visible(replacing);
+        if !replacing {
+            c.change.set_text("");
+        }
+    }
+
+    fn show_detail(&self) {
+        let panes = self.panes.borrow();
+        let Some(p) = panes
+            .iter()
+            .find(|p| p.view == self.focus.get().view && p.session["stage"] == "disconnected")
+        else {
+            return;
+        };
+        let Some(detail) = p.session["failureDetail"].as_str() else {
+            return;
+        };
+        let label = line();
+        label.set_text(detail);
+        drop(panes);
+        let dialog = adw::AlertDialog::new(Some(tr("Details", "详情")), None);
+        dialog.set_extra_child(Some(&label));
+        dialog.add_response("close", tr("Close", "关闭"));
+        dialog.set_close_response("close");
+        dialog.present(Some(&self.window));
     }
 
     pub(super) fn edit_host(&self, card: Option<Value>) {
@@ -675,6 +751,9 @@ impl Window {
             c.name.grab_focus();
         }
         c.editing.replace(card);
+        c.change.set_text("");
+        c.clear.set_active(false);
+        self.update_password_editor();
     }
 
     pub(super) fn delete_host(self: &Rc<Self>, card: Value) {
@@ -755,7 +834,21 @@ impl Window {
         self.save_action(command, connect);
     }
     fn save_action(&self, command: Value, connect: bool) {
-        if let Some(id) = self.request(command) {
+        let c = &self.controls;
+        let id =
+            if command["op"] == "saveHost" && command["auth"] == "password" && c.clear.is_visible()
+            {
+                let password = moke_desktop::remote::InputText::new(c.change.text().into());
+                c.change.set_text("");
+                if c.clear.is_active() || !password.is_empty() {
+                    self.secret_command(command, &[("password", &password)])
+                } else {
+                    self.request(command)
+                }
+            } else {
+                self.request(command)
+            };
+        if let Some(id) = id {
             self.saving.set(Some((id, connect)));
             gtk::prelude::GtkWindowExt::set_focus(&self.window, gtk::Widget::NONE);
             self.controls.form.set_sensitive(false);
@@ -795,12 +888,34 @@ impl Window {
             return;
         }
         c.password.set_text("");
+        c.remember.set_active(false);
+        c.remember.set_visible(false);
+        c.again.set_visible(false);
         if let Some(q) = data {
             let host = q["address"].as_str().unwrap_or_default();
             let user = q["user"].as_str().unwrap_or_default();
             c.identity
                 .set_text(&format!("{user}@{host} · {}", q["port"]));
             let trust = q["kind"] == "trust";
+            if q["kind"] == "password" {
+                let saved = self
+                    .panes
+                    .borrow()
+                    .iter()
+                    .find(|p| p.view == self.focus.get().view)
+                    .is_some_and(|p| p.session["source"] == "saved" || q["command"].is_u64());
+                c.remember.set_visible(
+                    saved
+                        && self
+                            .profile
+                            .as_ref()
+                            .is_some_and(|profile| profile.status().is_none()),
+                );
+                if q["again"] == true {
+                    c.again.set_text(message("passwordRejected"));
+                    c.again.set_visible(true);
+                }
+            }
             c.password
                 .set_placeholder_text(Some(if q["kind"] == "passphrase" {
                     tr("Passphrase", "私钥口令")
@@ -841,6 +956,10 @@ impl Window {
             // Keep the password out of the command tree and wipe the serialized copy.
             let secret = InputText::new(c.password.text().into());
             c.password.set_text("");
+            if c.remember.is_visible() && c.remember.is_active() {
+                command["save"] = true.into();
+            }
+            c.remember.set_active(false);
             self.secret_command(command, &[("value", &secret)])
         } else {
             command["accept"] = true.into();

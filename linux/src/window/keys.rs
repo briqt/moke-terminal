@@ -131,22 +131,18 @@ impl Keys {
         command["auth"] = match self.auth.selected() {
             0 => "password",
             1 => {
-                let key = self
-                    .selected()
-                    .ok_or(tr("Choose a private key.", "请选择私钥。"))?;
+                let key = self.selected().ok_or(message("selectKey"))?;
                 command["keyId"] = key["id"].clone();
                 "key"
             }
             2 => "agent",
-            _ => return Err(tr("Choose an authentication method.", "请选择认证方式。")),
+            _ => return Err(message("selectAuth")),
         }
         .into();
         match self.jump.selected() {
             0 => command["jumpHostId"] = "".into(),
             n => {
-                let card = cards
-                    .get(n as usize - 1)
-                    .ok_or(tr("Choose a jump host.", "请选择跳板机。"))?;
+                let card = cards.get(n as usize - 1).ok_or(message("selectJump"))?;
                 command["jumpHostId"] = card["id"].clone();
                 command["jumpRevision"] = card["revision"].clone();
             }
@@ -162,6 +158,7 @@ impl Window {
             #[weak(rename_to=ui)]
             self,
             move |auth| {
+                ui.update_password_editor();
                 let enabled = auth.selected() == 1;
                 ui.controls.keys.choose.set_visible(enabled);
                 if enabled && ui.controls.keys.pending.get().is_none() {
@@ -209,16 +206,7 @@ impl Window {
         let removing = keys.removing.take();
         keys.actions();
         if reply["status"] != "ok" {
-            self.form_error(match reply["code"].as_str() {
-                Some("wrongPassphrase" | "passphraseRequired") => {
-                    tr("Check the key passphrase.", "请检查私钥口令。")
-                }
-                Some("keyName") => tr("Enter a key name.", "请输入密钥名称。"),
-                Some("keyRead" | "write") => {
-                    tr("Can't access saved keys.", "无法访问已保存的密钥。")
-                }
-                _ => tr("Can't use this key.", "无法使用此密钥。"),
-            });
+            self.host_error(error_code(reply));
             return;
         }
         let data = &reply["data"];

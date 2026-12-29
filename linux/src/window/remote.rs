@@ -115,8 +115,8 @@ impl Window {
         if !known {
             let text = match list["state"].as_str() {
                 Some("checking" | "connecting") | None => tr("Checking…", "正在检查…"),
-                Some("notInstalled") => tr("tmux isn't installed.", "未安装 tmux。"),
-                _ => tr("Can't read remote sessions.", "无法读取远端会话。"),
+                Some("notInstalled") => message("manage.notInstalled"),
+                _ => message("manage.read"),
             };
             r.list
                 .append(&adw::ActionRow::builder().title(text).build());
@@ -388,7 +388,7 @@ impl Window {
             }
             let data = &event["data"];
             let Some(token) = data["closeToken"].as_str() else {
-                self.error(tr("Can't confirm the connection.", "无法确认连接状态。"));
+                self.error(message(&format!("manage.{}", error_code(event))));
                 return true;
             };
             let cmd = json!({"op":"close","view":view,"attempt":attempt,"closeToken":token});
@@ -464,18 +464,11 @@ impl Window {
             remote.browse.set(false);
             self.select(actual);
         } else if !ok && event["status"] != "cancelled" && event["code"] != "busy" {
-            self.error(match event["code"].as_str() {
-                Some("stale") => tr(
-                    "The session list changed. Choose again.",
-                    "会话列表已更新，请重新选择。",
-                ),
-                Some("invalid") => tr("Check the session name.", "请检查会话名称。"),
-                Some("exists") => tr("This name is already in use.", "此名称已被使用。"),
-                _ => tr(
-                    "Can't confirm the result. Refresh the session list.",
-                    "无法确认结果，请刷新会话列表。",
-                ),
-            });
+            let code = format!("manage.{}", error_code(event));
+            self.error(
+                moke_desktop::message::text(&code, chinese())
+                    .unwrap_or_else(|| message("manage.unknown")),
+            );
         }
         self.refresh();
         true

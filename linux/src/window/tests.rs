@@ -1051,6 +1051,7 @@ fn background_trust_notice(ui: &Rc<Window>, dir: &Path, view: u64) {
         } else {
             tr("Host", "主机")
         }));
+        assert!(text.contains(message("trustNotSaved")));
         capture(
             ui,
             dir,

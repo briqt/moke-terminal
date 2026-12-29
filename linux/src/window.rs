@@ -103,10 +103,7 @@ impl Trust {
             "{label} {} · {} — {}",
             self.address,
             self.port,
-            tr(
-                "Host fingerprint not saved. This key is trusted for this connection only.",
-                "主机指纹未保存，仅本次连接信任此密钥。",
-            )
+            message("trustNotSaved")
         )
     }
 }
@@ -138,15 +135,23 @@ pub struct Window {
     confirming: Cell<bool>,
 }
 
-fn tr(en: &'static str, zh: &'static str) -> &'static str {
-    if glib::language_names()
+fn chinese() -> bool {
+    glib::language_names()
         .first()
         .is_some_and(|s| s.starts_with("zh_CN") || s.starts_with("zh_Hans"))
-    {
-        zh
-    } else {
-        en
-    }
+}
+
+fn tr(en: &'static str, zh: &'static str) -> &'static str {
+    if chinese() { zh } else { en }
+}
+
+fn message(code: &str) -> &'static str {
+    moke_desktop::message::text(code, chinese())
+        .unwrap_or_else(|| tr("Operation failed.", "操作失败。"))
+}
+
+fn error_code(event: &Value) -> &str {
+    event["code"].as_str().unwrap_or("unknown")
 }
 
 impl Window {
@@ -572,6 +577,12 @@ impl Window {
         let ready = pane.session["stage"] == "ready";
         let failure = pane.failure;
         let remote = pane.group.is_some();
+        self.controls.details.set_visible(
+            pane.session["stage"] == "disconnected"
+                && pane.session["failureDetail"]
+                    .as_str()
+                    .is_some_and(|s| !s.is_empty()),
+        );
         let prompt = pane.prompt.clone();
         let state = pane.session.clone();
         drop(panes);
@@ -702,6 +713,20 @@ impl Window {
                     p.prompt = None;
                 }
             }
+            "passwordNotSaved"
+                if data["attempt"].is_u64()
+                    && data["attempt"] == p.session["attempt"]
+                    && !data["command"].is_u64() =>
+            {
+                let address = p.session["host"]["address"]
+                    .as_str()
+                    .or(p.group.as_deref())
+                    .unwrap_or_default()
+                    .to_owned();
+                drop(panes);
+                self.error(&format!("{} — {}", address, message("passwordNotSaved")));
+                return;
+            }
             "trustNotSaved" => {
                 let Some(trust) = p.trust.as_ref().filter(|t| t.matches(data)) else {
                     return;
@@ -741,7 +766,7 @@ impl Window {
             }
             "error" if !matches!(event["code"].as_str(), Some("busy" | "stale" | "cancelled")) => {
                 drop(panes);
-                self.error(tr("Unable to update session.", "无法更新会话。"));
+                self.error(message(error_code(&event)));
                 return;
             }
             _ => return,
@@ -788,10 +813,7 @@ impl Window {
         {
             self.clearing.set(None);
             if !ok {
-                self.error(tr(
-                    "Can't clear the host fingerprint.",
-                    "无法清除主机指纹。",
-                ));
+                self.error(message(error_code(&event)));
                 return;
             }
             if let Some(pane) = self
@@ -809,7 +831,7 @@ impl Window {
             self.key_result(action, &event);
         } else if self.listing.get() == Some(id) {
             self.listing.set(None);
-            self.hosts(if ok { Some(&event["data"]) } else { None });
+            self.hosts(&event);
         } else if let Some((pending, connect)) = self.saving.get()
             && pending == id
         {
@@ -820,18 +842,8 @@ impl Window {
             } else if ok {
                 self.edit_host(None);
                 self.show_form();
-            } else if event["code"] == "conflict" || event["code"] == "missing" {
-                self.form_error(tr(
-                    "The host changed. Open it again.",
-                    "主机信息已变更，请重新打开。",
-                ));
-            } else if event["code"] != "invalid" {
-                self.storage_error();
             } else {
-                self.form_error(tr(
-                    "Check the address, port and username.",
-                    "请检查地址、端口和用户名。",
-                ));
+                self.host_error(error_code(&event));
             }
         } else if let Some((check, view)) = self.checking.get()
             && check == id
@@ -840,48 +852,20 @@ impl Window {
         } else if !ok && event["status"] != "cancelled" && event["status"] != "closed" {
             let mut panes = self.panes.borrow_mut();
             let pane = panes.iter_mut().find(|p| p.opening == id);
-            let failed = pane.is_some();
-            let message = match event["code"].as_str() {
-                Some("missing" | "conflict") => tr(
-                    "The host changed. Open it again.",
-                    "主机信息已变更，请重新打开。",
-                ),
-                Some("keyRejected" | "keyMissing" | "keyChanged") => {
-                    tr("Can't use this private key.", "无法使用此私钥。")
-                }
-                Some("agentLogin" | "agentMissing" | "agentUnavailable") => {
-                    tr("Can't log in with the SSH agent.", "无法通过密钥代理登录。")
-                }
-                Some("wrongPassphrase" | "passphraseRequired") => {
-                    tr("Check the key passphrase.", "请检查私钥口令。")
-                }
-                Some("refused") => tr("Host key rejected.", "已拒绝主机密钥。"),
-                Some("changed") => tr(
-                    "Server fingerprint changed. Connection refused.",
-                    "服务器指纹已变更，已拒绝连接。",
-                ),
-                Some("auth") => tr(
-                    "Sign-in failed. Check the username and password.",
-                    "登录失败，请检查用户名和密码。",
-                ),
-                Some("connect") => tr("Unable to connect to the server.", "无法连接到服务器。"),
-                _ if failed => tr("Unable to start session.", "无法启动会话。"),
-                Some("busy" | "stale") => return,
-                _ => tr("Operation failed.", "操作失败。"),
-            };
+            let code = error_code(&event);
+            if pane.is_none() && matches!(code, "busy" | "stale") {
+                return;
+            }
+            let description = message(code);
             if let Some(p) = pane {
                 p.session["stage"] = "disconnected".into();
                 p.prompt = None;
-                p.failure = Some(message);
-                p.row.set_subtitle(if event["code"] == "changed" {
-                    tr("Host key changed", "主机密钥已变更")
-                } else {
-                    tr("Disconnected", "已断开")
-                });
+                p.failure = Some(description);
+                p.row.set_subtitle(tr("Disconnected", "已断开"));
                 drop(panes);
                 self.refresh();
             } else {
-                self.error(message);
+                self.error(description);
             }
         }
     }
@@ -965,6 +949,7 @@ impl Window {
             return;
         }
         self.controls.password.set_text("");
+        self.controls.change.set_text("");
         gtk::prelude::GtkWindowExt::set_focus(&self.window, gtk::Widget::NONE);
         self.reset_pointer();
         self.screen.clear();

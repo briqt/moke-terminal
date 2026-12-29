@@ -68,11 +68,11 @@ impl Hint {
         };
         let title = if ended {
             if changed {
-                tr("Host key changed.", "主机密钥已变更。")
+                message("changed")
             } else {
                 failure.unwrap_or_else(|| {
                     if remote {
-                        tr("Disconnected.", "连接已断开。")
+                        message("disconnected")
                     } else {
                         tr("Session ended.", "会话已结束。")
                     }
