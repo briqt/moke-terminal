@@ -11,6 +11,7 @@ This project follows [Semantic Versioning](https://semver.org/). Versions up to 
 
 #### Changed
 
+- Renamed "Alert notifications" to "Session alerts" under Settings → Terminal & input.
 - The remote session list shows the status on the same line as the session name, with activity and connections below it.
 - "New remote session" and "Use a plain shell" stay at the bottom of the page, side by side when there is room.
 - When a remote session fails to open, the error appears on that entry.

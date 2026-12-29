@@ -5,7 +5,7 @@
     <string name="tailnet_devices_scope">当前网络中可见的设备</string>
     <string name="tailnet_devices_loading">正在读取设备…</string>
     <string name="tailnet_devices_empty">暂无可见设备。请检查此网络的设备访问权限，或手动填写地址。</string>
-    <string name="tailnet_devices_no_matches">没有匹配的设备</string>
+    <string name="tailnet_devices_no_matches">无匹配的设备</string>
     <string name="tailnet_devices_error">无法读取设备，请重试。</string>
     <string name="tailnet_devices_stale">请刷新列表后再选择设备。</string>
     <string name="tailnet_device_online">在线</string>

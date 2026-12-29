@@ -31,25 +31,25 @@
     <string name="tmux_open">Remote sessions on this host…</string>
     <string name="tmux_new">New remote session</string>
     <string name="tmux_attach">Open</string>
-    <string name="tmux_return">Return</string>
+    <string name="tmux_return">Return to session</string>
     <string name="tmux_take_over">Take over</string>
     <string name="tmux_rename">Rename</string>
-    <string name="tmux_detach">Detach all clients</string>
+    <string name="tmux_detach">Close all connections</string>
     <string name="tmux_kill">End remote session</string>
     <plurals name="tmux_windows">
         <item quantity="one">%1$d window</item>
         <item quantity="other">%1$d windows</item>
     </plurals>
     <plurals name="tmux_clients">
-        <item quantity="one">%1$d client</item>
-        <item quantity="other">%1$d clients</item>
+        <item quantity="one">%1$d connection</item>
+        <item quantity="other">%1$d connections</item>
     </plurals>
     <plurals name="tmux_other_clients">
-        <item quantity="one">%1$d other client</item>
-        <item quantity="other">%1$d other clients</item>
+        <item quantity="one">%1$d other connection</item>
+        <item quantity="other">%1$d other connections</item>
     </plurals>
     <string name="tmux_current">Current</string>
-    <string name="tmux_opened">Open</string>
+    <string name="tmux_opened">Opened</string>
     <string name="tmux_last_opened">Last opened</string>
     <string name="remote_others">Other remote sessions</string>
     <string name="remote_offline">Not connected</string>
@@ -70,13 +70,13 @@
     <string name="tmux_via_jump">via %1$s</string>
     <string name="tmux_take_over_confirm_title">Take over remote session?</string>
     <plurals name="tmux_take_over_confirm_message">
-        <item quantity="one">This detaches %1$d client from “%2$s” and attaches this device. Programs in the remote session keep running.</item>
-        <item quantity="other">This detaches %1$d clients from “%2$s” and attaches this device. Programs in the remote session keep running.</item>
+        <item quantity="one">This closes %1$d connection to “%2$s” and connects this device. Programs in the remote session keep running.</item>
+        <item quantity="other">This closes %1$d connections to “%2$s” and connects this device. Programs in the remote session keep running.</item>
     </plurals>
-    <string name="tmux_detach_confirm_title">Detach all clients?</string>
+    <string name="tmux_detach_confirm_title">Close all connections?</string>
     <plurals name="tmux_detach_confirm_message">
-        <item quantity="one">This detaches %1$d client from “%2$s”. Programs in the remote session keep running.</item>
-        <item quantity="other">This detaches %1$d clients from “%2$s”. Programs in the remote session keep running.</item>
+        <item quantity="one">This closes %1$d connection to “%2$s”. Programs in the remote session keep running.</item>
+        <item quantity="other">This closes %1$d connections to “%2$s”. Programs in the remote session keep running.</item>
     </plurals>
     <string name="tmux_kill_confirm_title">End remote session?</string>
     <string name="tmux_kill_confirm_message">Programs in “%1$s” will be terminated. This can\'t be undone.</string>
@@ -95,12 +95,12 @@
     <string name="tmux_close_message">Disconnecting keeps the remote session. Ending the remote session stops its programs.</string>
     <string name="tmux_close_unknown">Couldn\'t check the remote session. Closing the connection may stop programs running there.</string>
     <plurals name="tmux_close_other_clients">
-        <item quantity="one">Ending the remote session also disconnects %1$d other client.</item>
-        <item quantity="other">Ending the remote session also disconnects %1$d other clients.</item>
+        <item quantity="one">Ending the remote session also closes %1$d other connection.</item>
+        <item quantity="other">Ending the remote session also closes %1$d other connections.</item>
     </plurals>
     <plurals name="tmux_end_clients">
-        <item quantity="one">This also disconnects %1$d client.</item>
-        <item quantity="other">This also disconnects %1$d clients.</item>
+        <item quantity="one">This also closes %1$d connection.</item>
+        <item quantity="other">This also closes %1$d connections.</item>
     </plurals>
     <string name="tmux_remote_ended">Remote session ended</string>
     <string name="tmux_target_changed">Connection target changed. Select a remote session again.</string>
@@ -118,7 +118,7 @@
     <string name="session_ended_short">Ended</string>
     <string name="session_disconnected_short">Disconnected</string>
     <string name="session_bell">Bell</string>
-    <string name="session_waits_permission">Waiting for approval</string>
+    <string name="session_waits_permission">Waiting for permission</string>
     <string name="session_waits_answer">Waiting for an answer</string>
     <string name="session_waits_login">Waiting for login</string>
     <string name="session_done">Done</string>
@@ -129,7 +129,7 @@
     <string name="close_session">Close session</string>
     <string name="sessions_sorted_manually">Switched to manual order</string>
     <string name="duplicate_session">Duplicate session</string>
-    <string name="session_set_title">Set title</string>
+    <string name="session_set_title">Edit title</string>
     <string name="session_title_hint">Title</string>
     <string name="session_title_prefix">Title prefix</string>
     <string name="session_title_automatic">Automatic: %1$s</string>
@@ -183,15 +183,15 @@
     <string name="mosh_jump_hint">The jump host only starts mosh. After that, this device talks to the host directly. If this device can\'t reach the host directly, use SSH.</string>
     <string name="field_startup_command">Startup command</string>
     <string name="startup_command_hint">e.g. powershell.exe, wsl, zsh -l</string>
-    <string name="startup_command_tmux_note">Unavailable when terminal multiplexing is tmux</string>
-    <string name="field_login_command">Run on login</string>
+    <string name="startup_command_tmux_note">Unavailable when the terminal multiplexer is tmux</string>
+    <string name="field_login_command">Post-login command</string>
     <string name="login_command_hint">e.g. cd /var/www &amp;&amp; ls</string>
 
     <!-- 终端 -->
     <string name="session_connect_failed">Connection failed</string>
     <string name="session_ended">Session ended</string>
     <string name="session_disconnected">Connection lost</string>
-    <string name="session_restrained">The system may have restricted network access in the background. Allow background use to reduce disconnections.</string>
+    <string name="session_restrained">The system may have restricted network access in the background. Turn on “Ignore battery optimizations” to reduce disconnections.</string>
     <string name="session_tmux_hint">tmux is not enabled for this host. When enabled, programs stay running if the connection drops.</string>
     <string name="reconnect">Reconnect</string>
     <string name="offline">offline</string>
@@ -270,12 +270,12 @@
     <string name="up_to_date">Up to date</string>
     <string name="new_version">Update to %1$s</string>
     <string name="about_pitch_title">Help improve it</string>
-    <string name="about_pitch_body">Moke Terminal is open source. Feedback and suggestions are welcome, and so is sharing it with friends.</string>
+    <string name="about_pitch_body">Moke Terminal is open source. Bug reports and suggestions are welcome.</string>
     <string name="about_feedback">Feedback</string>
     <string name="about_share">Share</string>
     <string name="about_share_chooser">Share Moke Terminal</string>
-    <string name="about_share_text">Moke Terminal, an open-source SSH / mosh / Telnet terminal for Android\n%1$s</string>
-    <string name="licenses_header">Open source &amp; licenses</string>
+    <string name="about_share_text">Moke Terminal, an open-source terminal for SSH, mosh and Telnet on Android\n%1$s</string>
+    <string name="licenses_header">Open source licenses</string>
     <string name="licenses_body">Moke Terminal is released under GPL-3.0-or-later and includes the third-party components below.</string>
     <string name="licenses_app">App and fonts</string>
     <string name="licenses_terminal">Terminal engine</string>
@@ -368,12 +368,12 @@
     <string name="files_recovery_pending">The previous file connection hasn\'t closed yet. Try again.</string>
     <string name="sftp_operation_failed">The remote file operation failed.</string>
     <string name="ssh_auth_failed">SSH authentication failed. Check your credentials.</string>
-    <string name="ssh_auth_input">This server asks for a code or an approval to sign in, which is only possible in a terminal.</string>
+    <string name="ssh_auth_input">This server asks for a code or an approval to log in, which is only possible in a terminal.</string>
     <string name="ssh_unknown_host">Couldn\'t resolve the host name.</string>
     <string name="ssh_connection_reset">The SSH connection was closed.</string>
     <string name="ssh_protocol_error">SSH protocol error.</string>
-    <string name="ssh_connection_lost">[SSH connection lost: %1$s]</string>
-    <string name="startup_command_exited">[moke-terminal] startup command \"%1$s\" exited with %2$d</string>
+    <string name="ssh_connection_lost">[moke-terminal] SSH connection lost: %1$s</string>
+    <string name="startup_command_exited">[moke-terminal] Startup command \"%1$s\" exited with code %2$d</string>
     <string name="mosh_waiting_first">Waiting for the server\'s first response…</string>
     <string name="mosh_waiting_server">Waiting for server response · %1$d s</string>
     <string name="mosh_waiting_ack">Waiting for input confirmation · %1$d s</string>
@@ -382,7 +382,7 @@
     <string name="mosh_send_resumes">%1$s. Will resume automatically.</string>
     <string name="mosh_no_answer">No UDP response from the mosh server. Check that its UDP ports (60000–61000 by default) are reachable.</string>
     <string name="mosh_interrupted">The mosh connection was interrupted.</string>
-    <string name="mosh_client_starting">[moke-terminal] Port %1$d</string>
+    <string name="mosh_client_starting">[moke-terminal] mosh UDP port %1$d</string>
     <string name="hostkey_first_seen">First connection to %1$s; host fingerprint saved: %2$s</string>
     <string name="hostkey_first_seen_unsaved">First connection to %1$s; trusted this time, but the host fingerprint %2$s couldn\'t be saved</string>
     <string name="hostkey_changed">Host key changed. This may be a different server. Connection rejected.\nSaved %1$s\nThis connection %2$s</string>
@@ -445,17 +445,17 @@
     <string name="menu_terminal_input">Terminal &amp; input</string>
     <string name="ignore_battery_optimizations">Ignore battery optimizations</string>
     <string name="ignore_battery_optimizations_desc">Reduces disconnections in the background or while the screen is off.</string>
-    <string name="action_allow_background">Allow background</string>
+    <string name="action_allow_background">Ignore battery optimizations</string>
     <string name="menu_background_wakelock">Keep awake in background</string>
     <string name="menu_background_wakelock_desc">Reduces disconnections while the screen is off. Uses more battery.</string>
     <string name="menu_ongoing_notification">Ongoing notification</string>
     <string name="section_ui">Interface</string>
     <string name="menu_tmux_scroll_setup">tmux scrolling</string>
-    <string name="menu_tmux_scroll_setup_desc">Scrolls tmux history on swipe. Enables mouse mode; applies in other terminals.</string>
+    <string name="menu_tmux_scroll_setup_desc">Swipe to scroll through tmux history. Enables mouse mode for all connections to the remote session and updates the tmux server’s default wheel bindings and those set by earlier app versions.</string>
     <string name="menu_keep_screen_on">Keep screen on</string>
     <string name="update_found">New version %1$s available</string>
 
-    <string name="host_persistence">Terminal multiplexing</string>
+    <string name="host_persistence">Terminal multiplexer</string>
     <string name="persistence_none">None</string>
     <string name="persistence_none_desc">Disconnecting may stop programs in the terminal.</string>
     <string name="persistence_tmux">tmux</string>
@@ -493,9 +493,9 @@
     <string name="font_note_dejavu_sans_mono">Covers many characters</string>
 
     <!-- 0.1.20-rc.2: session status lines + font errors (issue #1) -->
-    <string name="term_connect_failed">[connection failed: %1$s]</string>
-    <string name="term_session_ended">[session ended]</string>
-    <string name="term_session_ended_code">[session ended, exit code %1$d]</string>
+    <string name="term_connect_failed">[moke-terminal] Connection failed: %1$s</string>
+    <string name="term_session_ended">[moke-terminal] Session ended</string>
+    <string name="term_session_ended_code">[moke-terminal] Session ended, exit code %1$d</string>
     <string name="font_no_url">This font can\'t be downloaded.</string>
     <string name="font_checksum_failed">The downloaded file is incomplete or was altered. Download it again.</string>
     <string name="font_zip_entry_missing">The downloaded archive doesn\'t contain the font (%1$s).</string>
@@ -554,11 +554,11 @@
     <string name="field_forward_ports_hint">5173, 8080</string>
     <string name="field_forward_ports_invalid">Not recognized: %1$s</string>
     <!-- 终端提醒 -->
-    <string name="alert_channel_name">Terminal alerts</string>
-    <string name="menu_terminal_alerts">Alert notifications</string>
+    <string name="alert_channel_name">Session alerts</string>
+    <string name="menu_terminal_alerts">Session alerts</string>
     <string name="menu_terminal_alerts_desc">Notifies when a remote program needs attention, rings the bell or sends a notification, except in the session you\'re viewing.</string>
     <string name="alerts_not_received">Not getting alerts?</string>
-    <string name="alerts_offer_title">Get alerts in the background</string>
+    <string name="alerts_offer_title">Session alerts in the background</string>
     <string name="alerts_offer_body">Get a notification when a remote program needs attention.</string>
     <string name="action_not_again">Don\'t show again</string>
     <string name="action_allow">Allow</string>
@@ -611,8 +611,8 @@
     <string name="net_state_logged_in">Logged in</string>
     <string name="net_state_active">Active</string>
     <string name="net_state_connected">Connected</string>
-    <string name="net_state_waiting_browser">Awaiting authorization</string>
-    <string name="net_state_waiting_approval">Awaiting approval</string>
+    <string name="net_state_waiting_browser">Waiting for authorization</string>
+    <string name="net_state_waiting_approval">Waiting for approval</string>
     <string name="net_state_expired">Login expired</string>
     <string name="network_login_paused">Network saved. Logging in is temporarily unavailable. Try again later.</string>
     <string name="net_state_connecting">Preparing login…</string>
@@ -737,7 +737,7 @@
     <string name="store_failure_missing">This item was deleted. Go back and add it again if needed.</string>
     <string name="store_failure_conflict">This item was changed elsewhere. Go back and open it again before saving.</string>
     <string name="store_failure_duplicate_name">An entry with this name already exists. Choose another name.</string>
-    <string name="store_failure_tailnet_limit">The Tailscale network limit has been reached. Remove an unused network first.</string>
+    <string name="store_failure_tailnet_limit">The Tailscale network limit has been reached. Delete an unused network first.</string>
     <string name="store_failure_invalid">Check the highlighted fields and try again.</string>
     <string name="networks_loading">Loading saved networks…</string>
     <string name="networks_unreadable">Couldn\'t read saved networks. The stored data has been kept.</string>
@@ -761,7 +761,7 @@
     <string name="terminal_keyboard_space_hidden">Not enough space. Keyboard hidden.</string>
     <string name="tmux_name_invalid">Enter a remote session name without dots or colons.</string>
     <string name="tmux_rename_title">Rename remote session</string>
-    <string name="error_unexpected">Something went wrong. Try again.</string>
+    <string name="error_unexpected">An internal error occurred. Try again.</string>
     <string name="error_local_file">Couldn\'t read or write a file on this device.</string>
     <string name="form_action_failed">Couldn\'t complete the action. Your input is kept. Try again.</string>
     <string name="extra_key_slot">Row %1$d, key %2$d: %3$s</string>
@@ -786,7 +786,7 @@
     <string name="viewer_local_path">Outside the page’s folder</string>
     <string name="viewer_local_unsupported">Only images are shown</string>
     <string name="viewer_local_limit">File too large</string>
-    <string name="viewer_local_unavailable">Could not read file</string>
+    <string name="viewer_local_unavailable">Couldn\'t read file</string>
     <string name="viewer_mode_preview">Preview</string>
     <string name="viewer_mode_source">Source</string>
     <string name="viewer_mode_edit">Edit</string>
@@ -827,7 +827,7 @@
     <!-- Telnet -->
     <string name="telnet_cleartext_hint">Telnet sends everything, including passwords, in plain text.</string>
     <string name="telnet_connecting">[moke-terminal] Connecting to %1$s (Telnet)…</string>
-    <string name="telnet_connection_lost">[Telnet connection lost: %1$s]</string>
+    <string name="telnet_connection_lost">[moke-terminal] Telnet connection lost: %1$s</string>
     <string name="telnet_connection_closed">connection closed</string>
     <string name="field_telnet_charset">Character encoding</string>
     <string name="telnet_charset_utf8">UTF-8</string>
@@ -896,7 +896,7 @@
     <string name="list_close">Hide list</string>
     <string name="list_open">Show list</string>
     <string name="panel_forwards">Forwards</string>
-    <string name="panel_telnet">Telnet has no files or port forwards.</string>
+    <string name="panel_telnet">Telnet doesn\'t support files or port forwarding.</string>
     <string name="session_switch">Switch session</string>
     <string name="action_more_of">More for %1$s</string>
     <string name="action_of">%1$s: %2$s</string>

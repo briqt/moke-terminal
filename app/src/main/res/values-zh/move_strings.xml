@@ -12,7 +12,7 @@
     <string name="move_action_replace_import">替换并迁入</string>
     <string name="move_action_update_old">更新旧版并迁移</string>
 
-    <string name="move_handed_title">还差最后一步</string>
+    <string name="move_handed_title">尚需一步</string>
     <string name="move_handed_body">数据已交给新版应用。打开新版应用即可完成迁入，完成前请勿卸载旧版应用。</string>
     <string name="move_moved_title">数据已迁入新版应用</string>
     <string name="move_moved_body">旧版应用已停用，请使用新版应用。卸载旧版应用前，请先在新版应用中确认数据无误。</string>
@@ -58,7 +58,7 @@
     <string name="move_end_sessions_body">迁入数据需要重新启动新版应用。请先结束新版应用中的会话与传输。</string>
     <string name="move_wake_failed_title">无法连接旧版应用</string>
     <string name="move_wake_failed_body">系统阻止跨应用读取。请先打开旧版应用，再返回此处。</string>
-    <string name="move_stuck_title">数据还未迁入完成</string>
+    <string name="move_stuck_title">数据迁入未完成</string>
     <string name="move_stuck_body">无法写入存储。请清理空间后重试，完成前无法使用新版应用。</string>
 
     <plurals name="move_count_hosts">

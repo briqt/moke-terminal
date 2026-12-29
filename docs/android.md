@@ -35,7 +35,7 @@ Install `mosh-server` on the remote host and make sure the device can reach its 
 
 ## Session alerts
 
-When a program in a background session rings the terminal bell or sends a notification, the app marks that session in the list and sends you a system notification. Alerts are on by default. You can turn them off with **Alert notifications** under **Settings → Terminal & input**. Android also has to allow notifications from the app.
+When a program in a background session rings the terminal bell or sends a notification, the app marks that session in the list and sends you a system notification. Alerts are on by default. You can turn them off with **Session alerts** under **Settings → Terminal & input**. Android also has to allow notifications from the app.
 
 Programs that report their own status (OSC 7501) need no bell. The list shows whether they are working, waiting, finished or failed, and you get an alert for all but the first. mosh and tmux 3.8 or earlier do not pass these reports on, so the bell is still needed there.
 

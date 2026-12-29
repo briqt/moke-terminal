@@ -20,8 +20,8 @@
     <string name="update_open_settings">前往设置</string>
     <string name="update_confirming">请在系统弹窗中确认安装。</string>
     <string name="update_no_package">此版本无法在应用内安装。</string>
-    <string name="update_kept">已下载的部分会保留，重试时可接着下载。</string>
-    <string name="update_err_server">服务器出错。</string>
+    <string name="update_kept">重试时从已下载的部分继续。</string>
+    <string name="update_err_server">服务器错误。</string>
     <string name="update_err_verify">安装包与此应用不匹配。</string>
     <string name="update_err_space">存储空间不足。</string>
     <string name="update_err_missing">此版本没有可安装的安装包。</string>

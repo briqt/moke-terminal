@@ -272,7 +272,7 @@ class ListRowSubtitleTest {
             val last = buttonFor(visible.getValue(rows.last().name))
             assertTrue("No failure at the last row", "The tmux action failed." in visible)
             assertEquals(last.id, buttonFor(visible.getValue("The tmux action failed.")).id)
-            assertEquals(last.id, buttonFor(visible.getValue("2 windows · 1 client")).id)
+            assertEquals(last.id, buttonFor(visible.getValue("2 windows · 1 connection")).id)
             assertFalse(SemanticsProperties.Disabled in last.config)
             selected = null
             assertTrue(last.config[SemanticsActions.OnClick].action!!.invoke())
@@ -415,7 +415,7 @@ class ListRowSubtitleTest {
                 assertTrue(name.boundsInRoot.width > 0 && name.boundsInRoot.right <= label.boundsInRoot.left)
                 val counts = texts.entries.single { "2 windows" in it.key }.value
                 assertEquals(label.boundsInRoot.right, counts.boundsInRoot.right, 1f)
-                assertTrue(texts.keys.any { "3 clients" in it })
+                assertTrue(texts.keys.any { "3 connections" in it })
                 assertTrue(counts.boundsInRoot.top >= name.boundsInRoot.bottom)
                 val next = texts.getValue("next")
                 assertFalse("" in texts)
@@ -436,8 +436,8 @@ class ListRowSubtitleTest {
                 remoteDetail(row.copy(windows = 2, clients = 3), 2),
             )
         }) {
-            assertEquals(listOf(listOf("1 client"), listOf("2 clients"), listOf("1 other client"), emptyList(),
-                listOf("2 windows", "2 other clients")), details)
+            assertEquals(listOf(listOf("1 connection"), listOf("2 connections"), listOf("1 other connection"), emptyList(),
+                listOf("2 windows", "2 other connections")), details)
         }
     }
 

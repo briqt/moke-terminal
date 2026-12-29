@@ -73,6 +73,7 @@ class LocalizationGuardTest {
         val forbidden = listOf(
             "文件夹", "点击", "连不上", "没能", "不对", "核对", "核验",
             "无法恢复。", "UTF-8 字节", "已经不存在", "请妥善",
+            "终端提醒", "提醒通知", "核心库", "普通 shell", "个客户端", "断开所有客户端",
         )
         val factory = DocumentBuilderFactory.newInstance().apply {
             setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)

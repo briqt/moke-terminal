@@ -43,10 +43,10 @@ fun openWebUrl(context: Context, url: String) {
     }
 }
 
-/** How a program is set to say that it waits, in the readme that is nearest to [language]. */
+/** Session alert setup and troubleshooting in the Android guide. */
 internal fun alertHelpUrl(language: String): String = UpdateChecker.REPO_URL +
-    if (language == "zh") "/blob/main/README.zh-CN.md#%E7%A8%8B%E5%BA%8F%E7%AD%89%E4%BD%A0%E6%97%B6%E6%94%B6%E5%88%B0%E6%8F%90%E9%86%92"
-    else "/blob/main/README.md#know-when-a-program-is-waiting"
+    if (language == "zh") "/blob/main/docs/android.zh-CN.md#%E4%BC%9A%E8%AF%9D%E6%8F%90%E9%86%92"
+    else "/blob/main/docs/android.md#session-alerts"
 
 /**
  * Shares a temporary cached remote file as strictly read-only (`FLAG_GRANT_READ_URI_PERMISSION`)

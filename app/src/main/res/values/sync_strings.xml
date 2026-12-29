@@ -9,12 +9,12 @@
     <string name="sync_config_unreadable_hint">The WebDAV settings can\'t be read right now. Try again. If it keeps failing, connect again with the same backup password. Backups on WebDAV are not affected.</string>
     <string name="settings_started_over">The settings file was damaged. Settings are back to their defaults, and the original file has been kept. Hosts, keys, and networks are not affected.</string>
     <string name="sync_setup_webdav">Connect to WebDAV</string>
-    <string name="sync_upload">Upload this device\'s setup</string>
+    <string name="sync_upload">Upload this device\'s configuration</string>
     <string name="sync_uploading">Encrypting and uploading…</string>
     <string name="sync_uploaded">Uploaded: %1$s</string>
     <string name="sync_backups">Backups on WebDAV</string>
     <string name="sync_loading">Loading…</string>
-    <string name="sync_no_backups">No backups. Tap “Upload this device\'s setup” to create one.</string>
+    <string name="sync_no_backups">No backups. Tap “Upload this device\'s configuration” to create one.</string>
 
     <string name="webdav_url">Server URL</string>
     <string name="webdav_url_hint">Starts with https://, for example https://dav.example.com/remote.php/dav/files/me/</string>
@@ -33,8 +33,8 @@
     <string name="sync_password_mismatch">The passwords do not match.</string>
     <string name="sync_password_note">Without this password, backups can\'t be restored. Changing it only affects new backups.</string>
     <string name="sync_connecting">Connecting…</string>
-    <string name="webdav_remove">Remove WebDAV setup</string>
-    <string name="webdav_remove_title">Remove WebDAV setup?</string>
+    <string name="webdav_remove">Remove WebDAV settings</string>
+    <string name="webdav_remove_title">Remove WebDAV settings?</string>
     <string name="webdav_remove_message">Only the server details and backup password saved on this device are removed. Backups on WebDAV are not affected.</string>
     <string name="webdav_remove_action">Remove</string>
 
@@ -148,17 +148,17 @@
     <string name="sync_file_export_hint">Save an encrypted backup</string>
     <string name="sync_file_restore">Restore from file</string>
     <string name="sync_file_restore_hint">Choose what to restore</string>
-    <string name="sync_file_excluded">Tailscale sign-ins and downloaded fonts are excluded.</string>
+    <string name="sync_file_excluded">Tailscale logins and downloaded fonts are excluded.</string>
     <string name="sync_file_reuse">Current password</string>
     <string name="sync_file_other">New password</string>
     <string name="sync_file_reuse_hint">This file will use your WebDAV backup password.</string>
-    <string name="sync_file_password_hint">Use at least 8 characters, preferably 12 or more. Without the password you cannot restore this file.</string>
+    <string name="sync_file_password_hint">Use at least 8 characters, preferably 12 or more. Without the password you can\'t restore this file.</string>
     <string name="sync_file_encrypt">Encrypt and save</string>
     <string name="sync_file_loading">Reading and decrypting…</string>
     <string name="sync_file_unrecognized">This is not a Moke Terminal backup.</string>
-    <string name="sync_file_read_error">Cannot read this file. Check that it is available and try again.</string>
-    <string name="sync_file_save_error">Cannot save the backup. Try another folder.</string>
+    <string name="sync_file_read_error">Couldn\'t read this file. Check that it is available and try again.</string>
+    <string name="sync_file_save_error">Couldn\'t save the backup. Try another folder.</string>
     <string name="sync_file_saved">Backup saved</string>
-    <string name="sync_file_share_error">Cannot share this backup.</string>
+    <string name="sync_file_share_error">Couldn\'t share this backup.</string>
     <string name="sync_file_prefs">Preferences missing from this backup will stay unchanged.</string>
 </resources>
