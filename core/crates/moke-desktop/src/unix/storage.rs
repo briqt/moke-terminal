@@ -29,6 +29,8 @@ pub struct Storage {
     profile: File,
     key: Zeroizing<[u8; 32]>,
     round: Mutex<blocks::Round>,
+    #[cfg(test)]
+    waiting: Option<tokio::sync::mpsc::UnboundedSender<std::thread::ThreadId>>,
 }
 
 fn at(dir: &File, name: &CStr, flags: i32) -> io::Result<File> {
@@ -123,6 +125,8 @@ impl Storage {
             directory,
             key,
             round: Mutex::default(),
+            #[cfg(test)]
+            waiting: None,
         })
     }
 
@@ -165,7 +169,17 @@ impl Storage {
         self.validate()?;
         let lock = at(&self.directory, c"store.lock", libc::O_RDWR | libc::O_CREAT)?;
         check(&lock, false)?;
-        lock.try_lock()?;
+        // Only a genuine I/O failure may become a cached commit failure.
+        // The desktop dispatches the entire storage call on a blocking worker.
+        #[cfg(test)]
+        if let Some(tx) = &self.waiting {
+            assert!(matches!(
+                lock.try_lock(),
+                Err(std::fs::TryLockError::WouldBlock)
+            ));
+            let _ = tx.send(std::thread::current().id());
+        }
+        lock.lock()?;
         Ok(lock)
     }
 
@@ -232,6 +246,9 @@ impl Storage {
 }
 
 #[cfg(test)]
+mod contention;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use moke_kernel::store::{Block, StoreCall, StoreReply::*};
@@ -241,7 +258,7 @@ mod tests {
         path::PathBuf,
     };
 
-    struct Profile(PathBuf);
+    pub(super) struct Profile(pub(super) PathBuf);
     impl Drop for Profile {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
