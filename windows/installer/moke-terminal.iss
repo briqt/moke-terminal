@@ -8,7 +8,6 @@
 #define Product "Moke Terminal"
 #define Identity "com.mokelabs.terminal"
 #define Binary "MokeTerminal.exe"
-#define Manifest "SHA256SUMS"
 
 #if GetStringFileInfo(PayloadDir + "\" + Binary, "ProductVersion") != AppVersion
   #error AppVersion must match the application product version
@@ -58,63 +57,4 @@ Name: "{userprograms}\{#Product}"; Filename: "{app}\{#Binary}"; AppUserModelID: 
 Name: "{userdesktop}\{#Product}"; Filename: "{app}\{#Binary}"; AppUserModelID: "{#Identity}"; Tasks: desktopicon
 
 [Files]
-Source: "{#PayloadDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs; AfterInstall: RememberFile
-
-[Code]
-// Keep the old manifest only if it matches the previous installer. Its lines
-// contain a SHA-256 digest, two spaces and a path relative to the program.
-var
-  Previous: TStringList;
-  Installed: TStringList;
-
-procedure RegisterPreviousData(PreviousDataKey: Integer);
-begin
-  SetPreviousData(PreviousDataKey, 'ManifestHash', '{#GetSHA256OfFile(PayloadDir + "\" + Manifest)}');
-end;
-
-procedure RememberFile;
-begin
-  Installed.Add(ExpandConstant(CurrentFileName));
-end;
-
-procedure RemoveObsoleteFiles;
-var
-  I: Integer;
-  Root, Name, Path, Folder: String;
-begin
-  Root := AddBackslash(ExpandConstant('{app}'));
-  if (Installed.Count = 0) or (Installed.IndexOf(Root + '{#Binary}') < 0) then
-    Exit;
-  for I := 0 to Previous.Count - 1 do begin
-    Name := Copy(Previous[I], 67, MaxInt);
-    StringChangeEx(Name, '/', '\', True);
-    if (Name = '') or (Pos('..', Name) > 0) or (Pos(':', Name) > 0) then
-      Continue;
-    Path := Root + Name;
-    if (Installed.IndexOf(Path) < 0) and FileExists(Path) and
-       (CompareText(GetSHA256OfFile(Path), Copy(Previous[I], 1, 64)) = 0) then begin
-      if DeleteFile(Path) then begin
-        Folder := ExtractFileDir(Path);
-        while (Length(Folder) > Length(Root)) and RemoveDir(Folder) do
-          Folder := ExtractFileDir(Folder);
-      end;
-    end;
-  end;
-end;
-
-procedure CurStepChanged(Step: TSetupStep);
-var
-  Manifest: AnsiString;
-begin
-  if Step = ssInstall then begin
-    Installed := TStringList.Create;
-    Previous := TStringList.Create;
-    if LoadStringFromFile(ExpandConstant('{app}\{#Manifest}'), Manifest) and
-       (CompareText(GetSHA256OfString(Manifest), GetPreviousData('ManifestHash', '')) = 0) then
-      Previous.Text := UTF8Decode(Manifest);
-  end else if Step = ssPostInstall then begin
-    RemoveObsoleteFiles;
-    Previous.Free;
-    Installed.Free;
-  end;
-end;
+Source: "{#PayloadDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs

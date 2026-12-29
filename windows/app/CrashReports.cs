@@ -86,7 +86,6 @@ public sealed partial class MainWindow
         if (!host.Send("crashes", complete: Loaded)) Loaded(default);
     }
 
-    [DefaultDllImportSearchPaths(DllImportSearchPath.ApplicationDirectory | DllImportSearchPath.System32)]
     [LibraryImport("moke_win.dll")]
     private static unsafe partial int moke_copy_report(nint window, byte* data, nuint size);
 

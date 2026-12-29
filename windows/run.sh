@@ -27,9 +27,12 @@ if [[ -n ${MOKE_MSVC_ROOT:-} ]]; then
     export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS="-L native=$x/crt/lib/x86_64 -L native=$x/sdk/lib/ucrt/x86_64 -L native=$x/sdk/lib/um/x86_64"
 fi
 (
-    cd "$root/core"
-    cargo rustc --manifest-path ../windows/native/Cargo.toml --target x86_64-pc-windows-msvc \
-        --locked --release --lib -- -Cdebug-assertions=yes
+    # Cargo reads .cargo/config.toml from the working directory, but the pinned
+    # toolchain is declared below core.
+    cd "$root/windows/native"
+    RUSTUP_TOOLCHAIN=$(sed -n 's/^channel = "\(.*\)"/\1/p' "$root/core/rust-toolchain.toml")
+    export RUSTUP_TOOLCHAIN
+    cargo rustc --target x86_64-pc-windows-msvc --locked --release --lib -- -Cdebug-assertions=yes
 )
 bin="$CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release"
 stage=("$root/scripts/windows/stage-conpty.py" "$bin")
