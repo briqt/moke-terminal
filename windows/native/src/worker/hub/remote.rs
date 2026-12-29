@@ -129,6 +129,8 @@ impl Hub {
                         })
                     } else if let Some(remote) = restored {
                         remote.resolve(&catalog).await
+                    } else if let Some(target) = reference.get("default") {
+                        catalog.resolve_default(target).await
                     } else {
                         catalog.resolve(&reference).await
                     };
@@ -195,7 +197,8 @@ impl Hub {
         let (host, link) = match resolved {
             Ok(pair) => pair,
             Err(code) => {
-                if v.restore_previous() {
+                if v.restore_previous() || v.item.get("default").is_some() {
+                    v.stage = "disconnected";
                     v.phase = "failed";
                     v.reason = code;
                 } else {
@@ -232,7 +235,11 @@ impl Hub {
         if login.host.uses_mosh() {
             self.serial += 1; // The guard is admitted together with this login.
         }
+        let default = v.item.get("default").cloned();
         v.item = login.host.card.clone();
+        if let Some(target) = default {
+            v.item["default"] = target;
+        }
         if v.restore.is_some()
             && let Some(fields) = v.item.as_object_mut()
         {
@@ -319,6 +326,12 @@ impl Hub {
                     };
                     (target.host.id.clone(), name.to_owned(), key, changed)
                 }
+                None if v.item.get("default").is_some() => (
+                    v.item["id"].as_str().unwrap_or_default().to_owned(),
+                    v.item["name"].as_str().unwrap_or_default().to_owned(),
+                    String::new(),
+                    true,
+                ),
                 None if v.deferred_host().is_some() => {
                     let h = v.deferred_host().unwrap();
                     let label = v.item["name"]

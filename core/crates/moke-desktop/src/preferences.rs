@@ -6,6 +6,7 @@
 pub(crate) mod document;
 use crate::colors::{self, Contrast};
 use crate::local_shell::{Catalog, Preferences, ShellId, Target};
+use crate::remote::remote_default;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
@@ -80,15 +81,15 @@ fn valid(key: &str, v: &Value) -> bool {
             .is_some_and(|id| colors::schemes().pairs.iter().any(|p| p.light == id)),
         "contrast" => matches!(v.as_str(), Some("system" | "standard" | "high")),
         "theme" => matches!(v.as_str(), Some("system" | "dark" | "light")),
-        "defaultShell" => v.is_null() || v.is_string(),
+        "defaultShell" => v.is_null() || v.is_string() || remote_default(v).is_some(),
         _ => false,
     }
 }
 pub fn read(s: &Settings) -> Value {
-    let default = if let Target::Local(id) = &s.shells.default {
-        Some(identity(id))
-    } else {
-        None
+    let default = match &s.shells.default {
+        Target::Local(id) => identity(id).into(),
+        target @ (Target::Host(_) | Target::SshConfig(_)) => json!(target),
+        _ => Value::Null,
     };
     let mut data = json!({"theme":"system","transparent":true,"font":21,"rightClickPaste":false,"copyOnSelect":false,"tmuxScroll":true,"restoreWindow":true,"defaultShell":default,"newTabAtHome":s.terminal.new_tab_at_home,"confirmClose":s.terminal.confirm_close,"sidebarWidth":248,"collapsed":false});
     #[cfg(windows)]
@@ -201,9 +202,10 @@ impl<'a> Patch<'a> {
             .as_object()
             .filter(|object| object.iter().all(|(k, v)| valid(k, v)))
             .ok_or("invalid")?;
-        let target = match values.get("defaultShell").and_then(Value::as_str) {
-            Some(key) => Target::Local(lookup(key)?),
-            None => Target::Auto,
+        let target = match values.get("defaultShell") {
+            Some(Value::String(key)) => Target::Local(lookup(key)?),
+            Some(Value::Null) | None => Target::Auto,
+            Some(value) => remote_default(value).ok_or("invalid")?,
         };
         Ok(Self {
             values,

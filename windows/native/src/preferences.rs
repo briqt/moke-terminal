@@ -342,7 +342,7 @@ impl Service {
         }
         let cat = self.catalog.as_ref().unwrap();
         let default = &self.settings.shells.default;
-        let selection = cat.select(default, None, |_| false);
+        let selection = cat.select(default, None, |_| true);
         if j.op == Op::Shells {
             let resolved = selection.map(|s| s.target).unwrap_or_default();
             let items = cat
