@@ -955,7 +955,7 @@ private fun SessionCard(
     val title = if (undecided) stringResource(R.string.tmux_select_session) else row.title
     val ready by ts.dataReady.collectAsState()
     val message = if (alive && !ready) stringResource(R.string.session_connecting) else status.text
-    val line = sessionLine(row, groupBy, message)
+    val line = sessionLine(row, groupBy, ts.group.name, message)
     val failed = SpanStyle(MaterialTheme.colorScheme.error)
     // 行尾与主机行一致用 ⋮：点按与长按打开同一份菜单（锚定行尾），破坏性的「关闭会话」放在分隔线后。
     val moreOf = stringResource(R.string.action_more_of, title)
@@ -965,6 +965,7 @@ private fun SessionCard(
         title = title,
         modifier = Modifier.heightIn(min = RowTwoLines),
         subtitle = if (status.mark == SessionMark.FAILED) AnnotatedString(line, failed) else line,
+        subtitleCut = if (row.after.isEmpty()) TextOverflow.Ellipsis else TextOverflow.MiddleEllipsis,
         strong = true,
         faded = !alive,
         onClick = onOpen,

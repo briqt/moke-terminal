@@ -763,6 +763,7 @@ fun ListRow(
     onClickLabel: String? = null,
     /** Where the title is cut. */
     cut: TextOverflow = TextOverflow.Ellipsis,
+    subtitleCut: TextOverflow = TextOverflow.Ellipsis,
     /** Shares the title's baseline without taking space from the second line. */
     titleStatus: String? = null,
     trailing: @Composable RowScope.() -> Unit = {},
@@ -810,7 +811,7 @@ fun ListRow(
             val description: @Composable (Modifier) -> Unit = { textModifier ->
                 if (subtitle != null) Text(
                     subtitle as? androidx.compose.ui.text.AnnotatedString ?: androidx.compose.ui.text.AnnotatedString(subtitle.toString()),
-                    textModifier, style = style, color = muted, maxLines = maxLines, overflow = TextOverflow.Ellipsis,
+                    textModifier, style = style, color = muted, maxLines = maxLines, overflow = subtitleCut,
                 )
             }
             if (kept.isEmpty() && subtitle != null && subtitle.isEmpty()) {
