@@ -22,6 +22,8 @@ if [[ "$1" == windows ]]; then name+=.exe; fi
 mkdir -p "$out"
 stage="$(mktemp -d "$out/tmp.XXXXXXXX")"
 trap 'rm -rf -- "$stage"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 format='{{with .Module}}{{if not .Main}}{{.Path}}{{"\t"}}{{.Version}}{{"\t"}}{{.Dir}}{{"\t"}}{{$.Dir}}{{end}}{{end}}'
 go list -deps -f "$format" ./cmd/moke-netbridge > "$stage/linked.tsv"
 : > "$stage/tools.tsv"
