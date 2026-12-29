@@ -133,3 +133,13 @@ result on Windows. Build `app/tests/HostTests.csproj` and put the debug
 moke_win.dll alongside the test executable before running it. The panic
 test intentionally fails a worker and verifies that its request gets one
 error result and the process stays alive.
+
+Run HostTests with `--protocol` to check the x64 interop layouts and
+protocol without loading the host library. The Windows desktop tests
+exercise file permissions and directory junctions. To include real file
+and directory symlinks on a system that permits their creation, run this
+from the repository root with the terminal engine inputs available.
+
+```sh
+cargo test --manifest-path core/Cargo.toml --locked -p moke-desktop --lib storage_rejects -- --include-ignored
+```
