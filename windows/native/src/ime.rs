@@ -4,6 +4,7 @@
 //! A transient UTF-16 text store. The system owns edits while a document
 //! lock is granted. Only a completed edit leaves the UI apartment.
 use super::{Message, Sender, Size};
+use moke_desktop::windows::Composition;
 use std::{
     cell::{Cell, RefCell},
     ffi::c_void,
@@ -24,7 +25,7 @@ struct State {
     tx: Sender,
     destination: Option<super::Destination>,
     sink: RefCell<Option<Rc<ITextStoreACPSink>>>,
-    text: RefCell<Vec<u16>>,
+    text: RefCell<Composition>,
     selection: Cell<(i32, i32)>,
     lock: Cell<u32>,
     pending: Cell<u32>,
@@ -61,7 +62,7 @@ impl State {
         self.sink.borrow().clone()
     }
     fn writable(&self) -> Result<()> {
-        if self.lock.get() != TS_LF_READWRITE.0 {
+        if !self.active.get() || self.lock.get() != TS_LF_READWRITE.0 {
             return Err(TS_E_NOLOCK.into());
         }
         Ok(())
@@ -133,11 +134,18 @@ impl State {
             return;
         }
         self.selection.set((0, 0));
-        self.send(Message::Text(String::from_utf16_lossy(&text)));
+        let mut value = moke_desktop::remote::InputText::new(String::with_capacity(text.len() * 3));
+        value.extend(
+            char::decode_utf16(text.iter().copied())
+                .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER)),
+        );
+        let units = text.len();
+        drop(text);
+        self.send(Message::Text(value));
         if let Some(sink) = self.sink() {
             let change = TS_TEXTCHANGE {
                 acpStart: 0,
-                acpOldEnd: text.len() as i32,
+                acpOldEnd: units as i32,
                 acpNewEnd: 0,
             };
             unsafe {
@@ -290,6 +298,8 @@ impl Context {
         if !self.state.active.replace(false) {
             return;
         }
+        drop(self.state.text.take());
+        self.state.selection.set((0, 0));
         self.state.send(Message::Compose(String::new()));
         self.state.retiring.replace(self.binding.take());
         self.state.flush();
@@ -535,13 +545,20 @@ impl ITextStoreACP_Impl for Store_Impl {
                 }
                 unsafe { std::slice::from_raw_parts(src.0, count as usize) }
             };
-            if self.0.text.borrow().len() - (end - start) + data.len() > 1 << 20 {
-                return Err(E_INVALIDARG.into());
+            {
+                let mut text = self.0.text.borrow_mut();
+                let len = text.len() - (end - start) + data.len();
+                if len > 1 << 20 {
+                    return Err(E_INVALIDARG.into());
+                }
+                // A realloc or shortening splice would leave the old text
+                // behind. Replace the whole protected allocation instead.
+                let mut next = Composition::new(Vec::with_capacity(len));
+                next.extend_from_slice(&text[..start]);
+                next.extend_from_slice(data);
+                next.extend_from_slice(&text[end..]);
+                *text = next;
             }
-            self.0
-                .text
-                .borrow_mut()
-                .splice(start..end, data.iter().copied());
             let pos = a + count as i32;
             self.0.selection.set((pos, pos));
             if self.0.depth.get() > 0 {
@@ -740,7 +757,7 @@ mod tests {
     fn text_store_checks_outputs_before_writing() -> Result<()> {
         let (tx, _) = tokio::sync::mpsc::unbounded_channel();
         let state = State::new(std::ptr::null_mut(), tx, None);
-        state.text.replace(vec![65, 66]);
+        state.text.replace(vec![65, 66].into());
         let store: ITextStoreACP = Store(state.clone()).into();
         unsafe {
             let (mut a, mut b) = (0, 0);
@@ -756,6 +773,36 @@ mod tests {
             assert_eq!(store.GetEndACP().unwrap_err().code(), E_UNEXPECTED);
         }
         Ok(())
+    }
+
+    #[test]
+    fn blur_erases_an_unfinished_private_composition() {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let state = State::new(
+            std::ptr::null_mut(),
+            tx,
+            Some(crate::Destination {
+                view: 1,
+                attempt: 1,
+                question: 2,
+                sample: 0,
+                allowed: true,
+            }),
+        );
+        let mut context = Context {
+            state: state.clone(),
+            binding: None,
+        };
+        state.depth.set(1);
+        state.text.replace(vec![65, 66].into());
+        state.selection.set((2, 2));
+        context.blur();
+        assert!(state.text.borrow().is_empty());
+        assert_eq!(state.selection.get(), (0, 0));
+        assert!(
+            matches!(rx.try_recv(), Ok(Message::Bound(_, m)) if matches!(*m, Message::Compose(ref s) if s.is_empty()))
+        );
+        assert!(rx.try_recv().is_err());
     }
 
     #[test]
@@ -777,7 +824,9 @@ mod tests {
             let state = State::new(std::ptr::null_mut(), tx, dest);
             state.depth.set(1);
             let sample = String::from("文字");
-            state.text.replace(sample.encode_utf16().collect());
+            state
+                .text
+                .replace(sample.encode_utf16().collect::<Vec<_>>().into());
             state.update();
             let preview = rx.try_recv().ok();
             if dest == Some(question) {
@@ -797,7 +846,7 @@ mod tests {
                 m if dest.is_none() => m,
                 _ => panic!("wrong commit route"),
             };
-            assert!(matches!(msg,Message::Text(text) if text==sample));
+            assert!(matches!(msg,Message::Text(text) if *text==sample));
             assert!(state.text.borrow().is_empty() && rx.try_recv().is_err());
         }
     }
@@ -942,7 +991,9 @@ mod tests {
         state
             .sink
             .replace(Some(Rc::new(Sink(store.clone(), trace.clone()).into())));
-        state.text.replace("中文".encode_utf16().collect());
+        state
+            .text
+            .replace("中文".encode_utf16().collect::<Vec<_>>().into());
         state.lock.set(TS_LF_READWRITE.0);
         unsafe {
             store.SetSelection(&[TS_SELECTION_ACP {
@@ -959,7 +1010,7 @@ mod tests {
         }
         state.sink.take();
         assert_eq!(trace.borrow().as_str(), "LLTSL");
-        assert!(matches!(rx.try_recv(),Ok(Message::Text(s)) if s=="中文"));
+        assert!(matches!(rx.try_recv(),Ok(Message::Text(s)) if *s=="中文"));
         assert!(rx.try_recv().is_err());
         Ok(())
     }

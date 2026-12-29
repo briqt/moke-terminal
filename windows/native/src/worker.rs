@@ -730,12 +730,13 @@ impl View {
                 other => other?,
             },
             Message::Key(k) => self.key(k).await?,
-            Message::Text(text) if !text.is_empty() => {
+            Message::Text(mut text) if !text.is_empty() => {
                 if paste {
                     self.start_transfer(Action::Text(text), 0, Default::default())
                         .await?;
                 } else {
-                    self.write(Input::Bytes(text.into_bytes())).await?;
+                    self.write(Input::Bytes(std::mem::take(&mut *text).into_bytes()))
+                        .await?;
                 }
             }
             Message::Compose(s) => {

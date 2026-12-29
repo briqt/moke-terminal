@@ -40,6 +40,9 @@ use windows_sys::{
     core::GUID,
 };
 
+/// Text service edits can contain uncommitted credentials.
+pub type Composition = zeroize::Zeroizing<Vec<u16>>;
+
 fn wide(s: &OsStr) -> Vec<u16> {
     s.encode_wide().chain([0]).collect()
 }

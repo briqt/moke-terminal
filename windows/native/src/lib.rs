@@ -166,7 +166,7 @@ enum Message {
     Size(Size, u64),
     Focus(Option<Arc<AtomicBool>>),
     Key(input::Stroke),
-    Text(String),
+    Text(moke_desktop::remote::InputText),
     Compose(String),
     Pointer(Pointer, u32),
     Command(u64, u64, Op, Arc<AtomicBool>, serde_json::Value),
@@ -328,34 +328,38 @@ impl Host {
         }
     }
     fn command(&mut self, id: u64, data: &[u8]) -> i32 {
-        let Some((op, view, mut args)) = Op::parse(data) else {
-            return INVALID;
-        };
-        let key = if op == Op::SaveKey {
-            let Ok(input) = moke_desktop::remote::KeyInput::take(&mut args) else {
-                return INVALID;
-            };
-            Some(Box::new(input))
-        } else {
-            None
-        };
         if id == 0 {
             return INVALID;
         }
+        let Some((header, secrets)) = moke_desktop::remote::split_secrets(data) else {
+            return INVALID;
+        };
+        let Some((op, view, mut args)) = Op::parse(&header) else {
+            return INVALID;
+        };
+        let key = if op == Op::SaveKey {
+            Some(Box::new(moke_desktop::remote::KeyInput::from_command(
+                args.take(),
+                secrets.passphrase,
+                secrets.pem,
+            )))
+        } else if secrets.passphrase.is_some() || secrets.pem.is_some() {
+            return INVALID;
+        } else {
+            None
+        };
         if op == Op::Paste {
             args["sequence"] = clipboard_sequence().into();
         }
-        // Move a password into a wiping buffer before it may be queued,
-        // cancelled or rejected for a stale view.
-        let prompt = if op == Op::Answer {
-            use moke_desktop::remote::Prompt;
-            Some(match (args["accept"].as_bool(), args["value"].take()) {
-                (Some(accept), serde_json::Value::Null) => Prompt::Trust(accept),
-                (None, serde_json::Value::String(value)) => Prompt::Password(value.into()),
-                _ => return INVALID,
-            })
-        } else {
-            None
+        let prompt = match (op, secrets.password, args.get("accept")) {
+            (Op::Answer, Some(password), None) => {
+                Some(moke_desktop::remote::Prompt::Password(password))
+            }
+            (Op::Answer, None, Some(serde_json::Value::Bool(accept))) => {
+                Some(moke_desktop::remote::Prompt::Trust(*accept))
+            }
+            (Op::Answer, ..) | (_, Some(_), _) => return INVALID,
+            _ => None,
         };
         let flag = match self.shared.events.accept(id) {
             Ok(f) => f,
@@ -728,9 +732,11 @@ pub unsafe extern "C" fn moke_text(h: *mut Host, view: u64, data: *const u16, un
             if h.ime.as_ref().is_some_and(|ime| ime.composing()) {
                 return PASS;
             }
-            let Ok(text) = String::from_utf16(slice::from_raw_parts(data, units)) else {
-                return INVALID;
-            };
+            let mut text = moke_desktop::remote::InputText::new(String::with_capacity(units * 3));
+            for scalar in char::decode_utf16(slice::from_raw_parts(data, units).iter().copied()) {
+                let Ok(c) = scalar else { return INVALID };
+                text.push(c);
+            }
             h.post(Message::Text(text))
         })
     }

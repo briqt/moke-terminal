@@ -221,7 +221,7 @@ fn drag_copy_clears_selection_and_paste_reaches_shell() {
             view.start_transfer(Action::Paste(1), 0, Default::default())
                 .await
                 .unwrap();
-            view.action(&kernel, Message::Text("queued".into()))
+            view.action(&kernel, Message::Text("queued".to_owned().into()))
                 .await
                 .unwrap();
             assert_eq!(view.early.len(), 1);
@@ -379,7 +379,7 @@ fn paste_requires_the_original_decision_and_never_rereads_the_clipboard() {
                 .await
                 .unwrap();
             wait_for_line(&mut view, "READY").await;
-            view.action(&kernel, Message::Text("echo ^SKIPPED\n".into()))
+            view.action(&kernel, Message::Text("echo ^SKIPPED\n".to_owned().into()))
                 .await
                 .unwrap();
             let previous = prompt(&mut view).await;
@@ -396,7 +396,7 @@ fn paste_requires_the_original_decision_and_never_rereads_the_clipboard() {
             )
             .await
             .unwrap();
-            view.action(&kernel, Message::Text("queued".into()))
+            view.action(&kernel, Message::Text("queued".to_owned().into()))
                 .await
                 .unwrap();
             let value = prompt(&mut view).await;
@@ -495,7 +495,7 @@ fn inactive_direct_pastes_and_cancelled_cleanup_do_not_raise_errors() {
                 assert!(!view.pasting());
             }
             view.focus = true;
-            view.action(&kernel, Message::Text("echo ^UNSENT\n".into()))
+            view.action(&kernel, Message::Text("echo ^UNSENT\n".to_owned().into()))
                 .await
                 .unwrap();
             prompt(&mut view).await;
