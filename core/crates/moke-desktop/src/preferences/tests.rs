@@ -220,3 +220,18 @@ fn a_dark_only_choice_preserves_the_light_scheme() {
     s.appearance.insert("schemeLight".into(), "future".into());
     assert_eq!(read(&s)["schemeLight"], "default_light");
 }
+
+#[test]
+fn remote_default_roundtrip_and_reset_do_not_require_a_shell() {
+    let mut settings = Settings::default();
+    for value in [
+        json!({"host":"id"}),
+        json!({"sshConfig":"build"}),
+        Value::Null,
+    ] {
+        Patch::new(&json!({"defaultShell":value}), |_| unreachable!())
+            .unwrap()
+            .apply(&mut settings, &mut Default::default());
+        assert_eq!(read(&settings)["defaultShell"], value);
+    }
+}

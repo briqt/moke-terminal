@@ -159,7 +159,12 @@ On a normal window close use shutdown directly, without closing each view.
 Settings data, also the allowed patch fields (window is a complete object in
 physical pixels for the restored bounds, or null). Theme is system/light/dark,
 font in half points (12..72, 0 selects 21), sidebarWidth an integer 200..360, defaultShell null for
-automatic or an opaque menu ID. UI applies transparency, theme, window and
+automatic, a local menu ID, `{"host":"saved ID"}` or `{"sshConfig":"alias"}`.
+For a remote default use `open` with `host.default` set to that object,
+and source, id and name as provisional labels. The worker resolves a fresh
+card and includes it in the session event before questions. On a lookup
+failure retain the pane and retry with `restart`. Once connected the normal
+route checks apply. UI applies transparency, theme, window and
 sidebar settings. Resize the visible surface with the resolved theme and font.
 
 ```json
