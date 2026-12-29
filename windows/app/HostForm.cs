@@ -63,7 +63,6 @@ public sealed partial class MainWindow
         var port = HostField(Strings.Port, (original?.Port ?? 22).ToString());
         ComboBox? multiplexer = null;
         TransportFields? transport = null;
-        Border? mux = null;
         Action<System.Text.Json.Nodes.JsonObject>? login = null;
         Func<string?>? password = null;
         Action? refreshJumps = null;
@@ -108,23 +107,9 @@ public sealed partial class MainWindow
             fields.Children.Add(credentials);
             if (tmuxEnabled)
             {
-                var option = Columns(2);
-                option.Style = StyleFor("SettingStyle");
-                option.MinHeight = 48;
-                option.ColumnDefinitions[1].Width = GridLength.Auto;
-                option.RowDefinitions.Add(new RowDefinition());
-                Cell(option, new TextBlock
-                {
-                    Text = Strings.Multiplexer, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center
-                }, 0);
-                multiplexer = new ComboBox { VerticalAlignment = VerticalAlignment.Center };
-                multiplexer.Items.Add(Strings.NoMux);
-                multiplexer.Items.Add("tmux");
+                multiplexer = Choices(Strings.Multiplexer, Strings.NoMux, "tmux");
                 multiplexer.SelectedIndex = original?.Tmux == true ? 1 : 0;
-                AutomationProperties.SetName(multiplexer, Strings.Multiplexer);
-                Cell(option, multiplexer, 1);
-                mux = new Border { Style = StyleFor("GroupStyle"), Child = option };
-                fields.Children.Add(mux);
+                fields.Children.Add(multiplexer);
             }
             void LayoutFields()
             {
@@ -150,7 +135,7 @@ public sealed partial class MainWindow
                 address.Text.Trim() == original.Address && port.Text.Trim() == original.Port.ToString());
             foreach (var field in new[] { user, address, port }) field.TextChanged += (_, _) => CheckRoute();
             refreshJumps = editor.Refresh;
-            transport.Bind(fields, user, port, credentials, mux, editor.Startup, editor.Jump, LayoutFields);
+            transport.Bind(fields, user, port, credentials, multiplexer, editor.Startup, editor.Jump, LayoutFields);
         }
         var issue = new StackPanel { Spacing = 8, Visibility = Visibility.Collapsed };
         fields.Children.Add(issue);
