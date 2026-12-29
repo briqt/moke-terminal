@@ -414,7 +414,11 @@ PATH="$TMPDIR/wrapper:$PATH" {}"#,
         assert!(shows("#{pane_in_mode}", "1\n"));
     }
 
-    // What a program asks of its terminal is told of its pane.
+    // What a program asks of its terminal is told of its pane. Old versions
+    // read nothing of it as long as the pane shows its history.
+    if !bound {
+        place.tmux(&format!("send-keys -t '{}' -X cancel", target.id));
+    }
     let asked = || {
         let (seen, binding) = place.attached(TOKENS[0]);
         let client = seen.clients.iter().find(|c| c.identity == binding.client);
