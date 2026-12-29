@@ -20,9 +20,8 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.briqt.moke.R
 import com.briqt.moke.data.GroupBy
 import com.briqt.moke.core.uniffi.ProgramState
-import com.briqt.moke.terminal.SessionDirectory
+import com.briqt.moke.core.uniffi.SessionRowText
 import com.briqt.moke.terminal.SessionMark
-import com.briqt.moke.terminal.SessionTitlePolicy
 import com.briqt.moke.terminal.TermSession
 import com.briqt.moke.terminal.sessionNews
 import java.text.NumberFormat
@@ -32,18 +31,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.transform
 
-internal fun sessionLine(
-    host: String,
-    title: String,
-    groupBy: GroupBy,
-    directory: SessionDirectory?,
-    status: String?,
-    protocol: String?,
-): String = listOfNotNull(
-    host.takeIf { groupBy == GroupBy.CONNECTION || groupBy == GroupBy.NONE },
-    status ?: directory?.path?.takeUnless { groupBy == GroupBy.PROJECT || SessionTitlePolicy.fallback(host, directory) == title },
-    protocol,
-).joinToString(" · ")
+internal fun sessionLine(row: SessionRowText, groupBy: GroupBy, status: String?): String =
+    (if (groupBy == GroupBy.HOST) "" else row.before) + (status?.takeIf { it.isNotBlank() } ?: row.idle) + row.after
 
 /** What a row shows of its session: how it ended, or else what goes on in it. */
 internal data class RowStatus(val text: String?, val mark: SessionMark? = null)
@@ -95,7 +84,7 @@ internal fun ago(minutes: Long, locale: Locale): String? {
 }
 
 /** No more than one a second. A program may change its title several times in that. */
-internal fun Flow<String>.paced(pause: suspend () -> Unit = { delay(1_000) }): Flow<String> = conflate().transform { emit(it); pause() }
+internal fun <T> Flow<T>.paced(pause: suspend () -> Unit = { delay(1_000) }): Flow<T> = conflate().transform { emit(it); pause() }
 
 /** Whether one of these wants the user. */
 @Composable

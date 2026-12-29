@@ -173,8 +173,11 @@ class RemoteListTest {
             ts.dataReady.value = true
             look(ts)
             assertEquals(name, ts.tmuxState.value.currentBinding?.session?.name)
-            // Until it is known where it is, it has the name of its host, which is on the page as well.
-            if (name == null) ts.setTitleOverrides(null, "shell on ${ts.host.label}")
+            // A picker must not carry a synthetic user override into the session it opens.
+            if (name == null) {
+                val shell = "shell on ${ts.host.label}"
+                if (ts.undecided) ts.controller.onTitleChanged(shell) else ts.setCustomTitle(shell)
+            }
             until { ts.displayTitle.value.startsWith(name ?: "shell") }
         }
         suspend fun look(ts: TermSession) {
@@ -303,7 +306,7 @@ class RemoteListTest {
         look(shell)
         assertTrue(shell.tmuxState.value.presence is TmuxPresence.Shell)
         assertEquals(Destination.Shell, shell.destination.value)
-        assertEquals("", shell.automaticPrefix.value)
+        assertEquals("", shell.automaticRow.value.remoteSession)
         toSessions()
         until { count(3) }
         tap(heading)

@@ -1,21 +1,18 @@
 package com.briqt.moke.terminal
 
-import com.briqt.moke.core.uniffi.SessionTitleEntry
+import com.briqt.moke.core.uniffi.SessionRowName
+import com.briqt.moke.core.uniffi.SessionRowNumbers
+import com.briqt.moke.core.uniffi.SessionRowRequest
+import com.briqt.moke.core.uniffi.SessionRowText
 import com.briqt.moke.core.uniffi.sessionAutomaticPrefix
-import com.briqt.moke.core.uniffi.sessionAutomaticTitle
-import com.briqt.moke.core.uniffi.sessionDisplayTitle
-import com.briqt.moke.core.uniffi.sessionDisplayTitles
 import com.briqt.moke.core.uniffi.sessionInheritTitles
-import com.briqt.moke.core.uniffi.sessionMainTitle
-import com.briqt.moke.core.uniffi.sessionNextCopyMark
-import com.briqt.moke.core.uniffi.sessionOscTitle
+import com.briqt.moke.core.uniffi.sessionRow
 import com.briqt.moke.core.uniffi.sessionSameTarget
-import com.briqt.moke.core.uniffi.sessionTitleFallback
 import com.briqt.moke.core.uniffi.sessionTitlePreview
 import com.briqt.moke.core.uniffi.sessionUserValue
 import com.briqt.moke.core.uniffi.SessionTitleOverrides as CoreOverrides
-
-// type: session title policy, decided in the core
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 internal data class SessionTitleOverrides(val prefix: String?, val title: String?)
 
@@ -29,40 +26,38 @@ internal object SessionTitlePolicy {
         sessionInheritTitles(source?.let { CoreOverrides(it.prefix?.coreText(), it.title?.coreText()) }, sameTarget)
             .let { SessionTitleOverrides(it.prefix, it.title) }
 
-    /** A terminal title that is not well-formed UTF-16 is never safe. */
-    fun oscTitle(useMosh: Boolean, raw: String): String =
-        if (wellFormedUtf16(raw)) sessionOscTitle(useMosh, raw) else ""
-
     fun automaticPrefix(scope: TmuxScope, state: TmuxUiState, alive: Boolean): String =
         sessionAutomaticPrefix(scope.core(), state.core(), alive)
 
-    fun fallback(hostLabel: String, directory: SessionDirectory?): String =
-        sessionTitleFallback(hostLabel.coreText(), directory?.targetLabel?.coreText(), directory?.path?.coreText())
+    /** A custom title replaces the automatic name. Keep a prefix the user explicitly supplied with it. */
+    fun row(input: SessionRowRequest, prefix: String? = null, title: String? = null): SessionRowText {
+        val name = userValue(title)
+        val manual = userValue(prefix)
+        return sessionRow(input.copy(
+            remoteSession = manual ?: input.remoteSession,
+            custom = if (name == null) "" else sessionTitlePreview(manual.orEmpty(), name, "", ""),
+        ))
+    }
+}
 
-    fun automaticTitle(useMosh: Boolean, paneTitle: String?, osc: String, fallback: String): String {
-        // Only the title that decides is checked; an unsafe one shows the fallback.
-        if (!wellFormedUtf16(paneTitle ?: osc)) return fallback
-        return sessionAutomaticTitle(useMosh, paneTitle, if (paneTitle == null) osc else "") ?: fallback
+/** One numbering history for the whole list, independent of sorting and collapsed groups. */
+internal class SessionTitles {
+    private val numbers = SessionRowNumbers()
+    private val current = MutableStateFlow<List<SessionRowName>>(emptyList())
+    val names = current.asStateFlow()
+
+    fun publish(sessions: List<TermSession>) {
+        val rows = sessions.map { SessionRowName(it.opened, it.scopeKey.targetStamp.coreText(), it.unnumbered.title) }
+        val titles = numbers.titles(rows)
+        current.value = rows
+        sessions.forEachIndexed { index, session -> session.updateDisplayTitle(titles[index]) }
     }
 
-    fun mainTitle(automatic: String, custom: String?, mark: String?, hasCollision: Boolean): String =
-        sessionMainTitle(automatic.coreText(), custom?.coreText(), mark?.coreText(), hasCollision)
-
-    fun display(prefix: String?, title: String?, automaticPrefix: String, automaticTitle: String,
-                mark: String? = null, hasCollision: Boolean = false): String =
-        sessionDisplayTitle(prefix?.coreText(), title?.coreText(), automaticPrefix.coreText(), automaticTitle.coreText(),
-            mark?.coreText(), hasCollision)
-
-    /** Display titles for all live sessions, in order; equal main titles of one target collide. */
-    fun displayTitles(entries: List<SessionTitleEntry>): List<String> = sessionDisplayTitles(entries.map {
-        SessionTitleEntry(it.targetStamp.coreText(), it.customPrefix?.coreText(), it.customTitle?.coreText(),
-            it.automaticPrefix.coreText(), it.automaticTitle.coreText(), it.copyMark?.coreText())
-    })
-
-    /** The next free `(n)` copy mark among one host's sessions. */
-    fun nextCopyMark(marks: List<String?>): String = sessionNextCopyMark(marks.map { it?.coreText() })
-
-    /** The title editor preview, trimmed as saving does. */
-    fun preview(prefix: String, title: String, automaticPrefix: String, automaticTitle: String): String =
-        sessionTitlePreview(prefix.coreText(), title.coreText(), automaticPrefix.coreText(), automaticTitle.coreText())
+    fun preview(rows: List<SessionRowName>, opened: ULong, title: String): String {
+        val index = rows.indexOfFirst { it.opened == opened }
+        if (index < 0) return title
+        val draft = rows.toMutableList()
+        draft[index] = draft[index].copy(title = title)
+        return numbers.preview(draft)[index]
+    }
 }

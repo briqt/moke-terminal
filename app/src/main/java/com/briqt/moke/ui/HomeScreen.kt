@@ -926,19 +926,7 @@ private fun SessionsContent(
     }
     sessions.firstOrNull { it.id == editingTitleId }?.let { session ->
         key(session) {
-            val prefix by session.customPrefix.collectAsState()
-            val customTitle by session.customTitle.collectAsState()
-            val automaticPrefix by session.automaticPrefix.collectAsState()
-            val automaticTitle by session.automaticTitle.collectAsState()
-            SessionTitleDialog(
-                initialPrefix = prefix.orEmpty(), initialTitle = customTitle.orEmpty(),
-                automaticPrefix = automaticPrefix, automaticTitle = automaticTitle,
-                onConfirm = { newPrefix, newTitle ->
-                    session.setTitleOverrides(newPrefix, newTitle)
-                    editingTitleId = null
-                },
-                onDismiss = { editingTitleId = null },
-            )
+            SessionTitleDialog(session, onDismiss = { editingTitleId = null })
         }
     }
 }
@@ -958,18 +946,16 @@ private fun SessionCard(
     dragging: Boolean = false,
     current: Boolean = false,
 ) {
-    val display by remember(ts) { ts.displayTitle.paced() }.collectAsState(remember(ts) { ts.displayTitle.value })
+    val row by remember(ts) { ts.row.paced() }.collectAsState(remember(ts) { ts.row.value })
     val alive by ts.alive.collectAsState()
     val connectFailed by ts.connectFailed.collectAsState()
     val disconnected by ts.disconnected.collectAsState()
-    val directory by ts.directory.collectAsState()
     val status = sessionStatus(ts)
-    val protocol = if (ts.host.isTelnet) "Telnet" else if (ts.usesMosh) "mosh" else null
     val undecided = ts.destination.collectAsState().value == com.briqt.moke.core.uniffi.Destination.Undecided
-    val title = if (undecided) stringResource(R.string.tmux_select_session) else display
+    val title = if (undecided) stringResource(R.string.tmux_select_session) else row.title
     val ready by ts.dataReady.collectAsState()
     val message = if (alive && !ready) stringResource(R.string.session_connecting) else status.text
-    val line = sessionLine(ts.group.name, title, groupBy, directory.takeUnless { undecided }, message, protocol)
+    val line = sessionLine(row, groupBy, message)
     val failed = SpanStyle(MaterialTheme.colorScheme.error)
     // 行尾与主机行一致用 ⋮：点按与长按打开同一份菜单（锚定行尾），破坏性的「关闭会话」放在分隔线后。
     val moreOf = stringResource(R.string.action_more_of, title)
@@ -978,7 +964,7 @@ private fun SessionCard(
         current = current,
         title = title,
         modifier = Modifier.heightIn(min = RowTwoLines),
-        subtitle = line.takeIf { it.isNotBlank() }?.let { if (status.mark == SessionMark.FAILED) AnnotatedString(it, failed) else it },
+        subtitle = if (status.mark == SessionMark.FAILED) AnnotatedString(line, failed) else line,
         strong = true,
         faded = !alive,
         onClick = onOpen,
