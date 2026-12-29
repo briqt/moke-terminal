@@ -881,29 +881,43 @@ fn programs_are_told_the_colors_on_the_screen_and_when_they_change() {
         "^]10;rgb:dddd/dddd/dddd\x07^]11;rgb:1010/1010/1010\x07^]12;rgb:dddd/dddd/dddd\x07"
     );
 
-    // Both resets end the request to be told, and give the 16 colors back. The
-    // local one is for what a lost program left behind, and gives back all.
-    let given = "^]4;1;rgb:c0c0/2020/1010\x07^[?2031;2$y";
+    // Both resets end what a lost program left behind.
+    let given = "^]4;1;rgb:c0c0/2020/1010\x07^]10;rgb:2020/2020/2020\x07\
+                 ^]11;rgb:fbfb/fbfb/fbfb\x07^]12;rgb:2020/2020/2020\x07^[?2031;2$y";
+    let change = "\x1b[?2031h\x1b]4;1;#405060\x07\x1b]10;#010101;#020202;#030303\x07";
+    let asked = "\x1b]4;1;?\x07\x1b]10;?;?;?\x07\x1b[?2031$p";
     for local in [true, false] {
-        ask(
-            &mut t,
-            "\x1b[?2031h\x1b]4;1;#405060\x07\x1b]10;#010101;#020202;#030303\x07",
-        );
+        ask(&mut t, change);
         if local {
             t.apply_mutation("test".into(), Mutation::Reset).unwrap();
         } else {
             ask(&mut t, "\x1bc");
         }
         assert_eq!(show(&mut t, light), "", "{local}");
-        assert_eq!(ask(&mut t, "\x1b]4;1;?\x07\x1b[?2031$p"), given, "{local}");
-        if local {
-            assert_eq!(
-                ask(&mut t, "\x1b]10;?;?;?\x07"),
-                "^]10;rgb:2020/2020/2020\x07^]11;rgb:fbfb/fbfb/fbfb\x07^]12;rgb:2020/2020/2020\x07"
-            );
-        }
+        assert_eq!(ask(&mut t, asked), given, "{local}");
         show(&mut t, table(0x10, 0xdd));
     }
+    show(&mut t, light);
+    // The picture has them at once, also when the output ends within a sequence.
+    // That still counts, and so does a color that is set after the reset.
+    let ground = |t: &mut Terminal| t.read_rows(t.version(), 0, 1).unwrap().colors[257];
+    ask(&mut t, change);
+    ask(&mut t, "\x1bctext");
+    assert_eq!(ground(&mut t), [0xfb; 3]);
+    ask(&mut t, change);
+    ask(&mut t, "\x1bc\x1b[3");
+    ask(&mut t, "1mred");
+    assert_eq!(ground(&mut t), [0xfb; 3]);
+    let cell = &t.read_rows(t.version(), 0, 1).unwrap().rows[0].cells[0];
+    assert_eq!((cell.text.as_str(), cell.style.fg), ("r", 1));
+    ask(&mut t, "\x1bc\x1b]11;#102030\x07");
+    assert_eq!(ground(&mut t), [0x10, 0x20, 0x30]);
+    // The soft one is also sent at the start of a login. It only knows the table.
+    ask(&mut t, "\x1b]4;1;#405060\x07\x1b[!p");
+    assert_eq!(
+        ask(&mut t, "\x1b]4;1;?\x07\x1b]11;?\x07"),
+        "^]4;1;rgb:c0c0/2020/1010\x07^]11;rgb:1010/2020/3030\x07"
+    );
 }
 
 #[test]

@@ -444,6 +444,16 @@ impl Terminal {
                         }
                     }
                 }
+                if hard {
+                    // The engine only gives back the table. The final byte of a
+                    // reset is a write of its own, so nothing came after it yet.
+                    let before = native.view()?.colors;
+                    native.local(b"\x1b]110\x07\x1b]111\x07\x1b]112\x07");
+                    let colors = native.view()?.colors;
+                    if colors != before {
+                        effects.push(Signal::Colors(Box::new(colors)));
+                    }
+                }
                 if self.observe_scroll(&mut native, hard, marker)? {
                     self.cleared(&mut native)?;
                 } else if mode {
