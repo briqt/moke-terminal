@@ -55,7 +55,7 @@ public sealed partial class MainWindow
             var header = new StackPanel { Spacing = 6 };
             if (InPane)
             {
-                var progress = LoginProgress(3, true);
+                var progress = LoginSteps(3, 0, 4);
                 header.Children.Add(progress);
                 void FitProgress(object sender, SizeChangedEventArgs args)
                 {

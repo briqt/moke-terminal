@@ -155,7 +155,9 @@ public sealed partial class MainWindow
         double left = title.LeftInset / scale, right = title.RightInset / scale;
         host.Check(Native.moke_measure((uint)Math.Round(96 * scale), 80, 1, (uint)font, out var grid));
         sidebarLimit = WindowLayout.SidebarLimit(width, scale, grid.Width);
+        bool wasNarrow = narrow;
         narrow = sidebarLimit < sidebarWidth;
+        if (narrow != wasNarrow) UpdateHeading();
         bool widened = expandOnce && !narrow;
         if (widened) expandOnce = false;
         Sidebar.TabFocusNavigation = expandOnce ? KeyboardNavigationMode.Cycle : KeyboardNavigationMode.Local;

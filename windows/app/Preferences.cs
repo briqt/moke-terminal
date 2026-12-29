@@ -220,7 +220,7 @@ public sealed partial class MainWindow
         icon.VerticalAlignment = VerticalAlignment.Center;
         row.Children.Add(icon);
         var info = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 2 };
-        var caption = new TextBlock { Text = title, Style = StyleFor("BodyTextBlockStyle") };
+        var caption = new TextBlock { Text = title, Style = StyleFor("BodyTextBlockStyle"), TextWrapping = TextWrapping.Wrap };
         info.Children.Add(caption);
         TextBlock? note = null;
         if (hint.Length > 0)
@@ -255,8 +255,8 @@ public sealed partial class MainWindow
                 row.BorderThickness.Left - row.BorderThickness.Right -
                 icon.ActualWidth - row.ColumnSpacing;
             double inline = line - row.ColumnSpacing - Math.Max(titleWidth, note?.Visibility == Visibility.Visible ? noteWidth : 0);
-            if (control == shellChoice)
-                control.MaxWidth = inline >= control.MinWidth ? inline : Math.Max(control.MinWidth, line);
+            if (control == shellChoice || control == folders)
+                control.MaxWidth = Math.Max(control.MinWidth, line);
             bool below = inline < control.ActualWidth;
             if (below == (Grid.GetRow(control) == 1)) return;
             control.HorizontalAlignment = below ? HorizontalAlignment.Left : HorizontalAlignment.Right;

@@ -342,6 +342,19 @@ public sealed partial class MainWindow : Window
         return true;
     }
 
+    private void UpdateHeading()
+    {
+        // The login pane already shows the full endpoint and the selection step.
+        if (narrow && current?.Remote is { Pending: true } pending)
+        {
+            SessionTitle.Text = pending.Target.Label;
+            Location.Text = "";
+            return;
+        }
+        SessionTitle.Text = Title;
+        Location.Text = current?.Remote?.Target.Target ?? current?.State.Str("directory") ?? "";
+    }
+
     private void UpdateHeader()
     {
         if (rejectedName is { } draft && (draft.Epoch != navigationEpoch || draft.Source.Hidden ||
@@ -351,8 +364,8 @@ public sealed partial class MainWindow : Window
         HostsSelected.Visibility = browsing ? Visibility.Visible : Visibility.Collapsed;
         if (browsing) UpdateCardStatus();
         Heading.Visibility = offTerminal ? Visibility.Collapsed : Visibility.Visible;
-        Title = SessionTitle.Text = settings ? Strings.Settings : browsing ? Strings.Hosts : current?.Caption ?? "";
-        Location.Text = current?.Remote?.Target.Target ?? current?.State.Str("directory") ?? "";
+        Title = settings ? Strings.Settings : browsing ? Strings.Hosts : current?.Caption ?? "";
+        UpdateHeading();
         if (sessions.Any(s => !s.Hidden && s.Ticking)) elapsed.Start();
         else elapsed.Stop();
         UpdateBadge();

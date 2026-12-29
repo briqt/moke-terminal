@@ -209,16 +209,38 @@ public sealed partial class MainWindow
         }
     }
 
-    private static StackPanel LoginProgress(int currentStep, bool includeRemote)
+    private static StackPanel LoginSteps(int currentStep, int first, int end)
     {
-        var progress = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        var progress = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Left };
         string[] labels = [Strings.Connect, Strings.Fingerprint, Strings.SignIn, Strings.ChooseRemote];
-        for (int i = 0; i < (includeRemote ? 4 : 3); ++i)
+        for (int i = first; i < end; ++i)
         {
             progress.Children.Add(new FontIcon { Glyph = i < currentStep ? "\uE73E" : i == currentStep ? "\uECCB" : "\uECCA", FontSize = 13 });
             progress.Children.Add(new TextBlock { Text = labels[i], Style = StyleFor("Subtle") });
         }
         return progress;
+    }
+
+    private StackPanel LoginProgress(int currentStep, bool includeRemote)
+    {
+        // Wrap between steps so the indicator and its label always stay together.
+        var first = LoginSteps(currentStep, 0, 2);
+        var last = LoginSteps(currentStep, 2, includeRemote ? 4 : 3);
+        var lines = new StackPanel { Orientation = Orientation.Horizontal, Spacing = first.Spacing };
+        lines.Children.Add(first);
+        lines.Children.Add(last);
+        void Fit(object sender, SizeChangedEventArgs args)
+        {
+            double width = first.ActualWidth + lines.Spacing + last.ActualWidth;
+            double available = Math.Min(LoginFields.MaxWidth, LoginPane.ActualWidth)
+                - LoginFields.Padding.Left - LoginFields.Padding.Right;
+            lines.Orientation = width > available ? Orientation.Vertical : Orientation.Horizontal;
+        }
+        first.SizeChanged += Fit;
+        last.SizeChanged += Fit;
+        lines.Loaded += (_, _) => LoginPane.SizeChanged += Fit;
+        lines.Unloaded += (_, _) => LoginPane.SizeChanged -= Fit;
+        return lines;
     }
 
     private void ShowQuestion(SessionRow row, LoginQuestion question)
@@ -233,8 +255,7 @@ public sealed partial class MainWindow
         LoginPane.Visibility = Visibility.Visible;
         if (row.Remote?.Management is { } operation)
             LoginFields.Children.Add(new TextBlock { Text = Strings.RemoteChange(operation.Create, operation.Name), TextWrapping = TextWrapping.Wrap });
-        else LoginFields.Children.Add(LoginProgress(question.Trust ? 1 : 2,
-            row.Remote?.Pending == true && Panel.ActualWidth >= 440));
+        else LoginFields.Children.Add(LoginProgress(question.Trust ? 1 : 2, row.Remote?.Pending == true));
         LoginFields.Children.Add(new TextBlock
         {
             Text = question.Trust ? Strings.TrustHost : Strings.SignIn,

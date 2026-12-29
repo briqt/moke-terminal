@@ -50,7 +50,7 @@ public sealed partial class MainWindow
                 new FontIcon { Glyph = "\uE76C", FontSize = 10 });
             Cell(line, new TextBlock
             {
-                Text = Strings.OtherSessions, Style = StyleFor("Subtle"), TextTrimming = TextTrimming.CharacterEllipsis
+                Text = Strings.OtherSessions, Style = StyleFor("Subtle"), TextWrapping = TextWrapping.Wrap
             }, 0);
             Cell(line, footer.Status, 1);
             Cell(line, footer.Checking, 1);

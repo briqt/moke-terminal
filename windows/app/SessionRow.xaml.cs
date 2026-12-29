@@ -178,6 +178,7 @@ public sealed partial class SessionRow : UserControl
     {
         Label.Text = showEndpoint && Remote != null ? $"{Remote.Target.Target} · {Caption}" : Caption;
         ToolTipService.SetToolTip(ActivateRow, showEndpoint ? Label.Text : null);
+        Label.TextWrapping = Remote?.Pending == true && !showEndpoint ? TextWrapping.Wrap : TextWrapping.NoWrap;
         Label.FontWeight = State.Flag("bold") ? FontWeights.SemiBold : FontWeights.Normal;
         var mark = Remote?.Stage switch
         {
@@ -215,6 +216,7 @@ public sealed partial class SessionRow : UserControl
     // Trim at grapheme boundaries and keep the leaf of a long path visible.
     private void FitPath()
     {
+        Detail.TextWrapping = Remote?.Stage == "trust" ? TextWrapping.Wrap : TextWrapping.NoWrap;
         Detail.Text = fullDetail;
         double width = DetailArea.ActualWidth;
         if (width < 1 || fullDetail.Length == 0 || fullDetail != State.Str("directory")) return;
