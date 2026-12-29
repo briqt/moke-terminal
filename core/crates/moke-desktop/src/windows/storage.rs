@@ -8,6 +8,7 @@ mod blocks;
 pub mod crashes;
 mod dpapi;
 pub mod images;
+mod network;
 mod private;
 mod window;
 pub use private::elevated;

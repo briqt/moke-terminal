@@ -3,6 +3,7 @@
 
 //! One reader acknowledges every control batch. Requests run separately so
 //! a pending login never holds up a disk request or another pane.
+use crate::network::Networks;
 use crate::remote::{Catalog, Login, sessions::Sessions};
 use moke_kernel::{
     Kernel,
@@ -53,6 +54,7 @@ impl Routes {
 
 pub struct Desktop {
     pub kernel: Kernel,
+    pub networks: Arc<Networks>,
     pub catalog: Arc<Catalog>,
     pub sessions: Arc<Sessions>,
     routes: Arc<Mutex<Routes>>,
@@ -71,7 +73,11 @@ impl Desktop {
             .port
             .clone()
             .with_interactive_credential_timeout(Duration::from_secs(100));
+        kernel
+            .port
+            .set_default_control("https://controlplane.tailscale.com".into());
         let catalog = open_catalog(&kernel);
+        let networks = Networks::new(&kernel);
         let sessions = Sessions::new(kernel.port.clone(), catalog.clone());
         let (tick, progress) = watch::channel(0);
         let routes = Arc::new(Mutex::new(Routes::default()));
@@ -80,6 +86,7 @@ impl Desktop {
             routes.clone(),
             tick,
             Arc::new(Disk {
+                networks: networks.clone(),
                 adapter: Mutex::default(),
                 open: Box::new(open_store),
                 catalog: catalog.clone(),
@@ -88,6 +95,7 @@ impl Desktop {
         ));
         Self {
             kernel,
+            networks,
             catalog,
             sessions,
             routes,
@@ -191,6 +199,7 @@ impl std::ops::Deref for Desktop {
 }
 impl Drop for Desktop {
     fn drop(&mut self) {
+        self.networks.terminate();
         self.reader.abort();
     }
 }
@@ -200,6 +209,7 @@ impl Drop for Desktop {
 pub type Store = Box<dyn FnMut(StoreCall, &dyn Fn(u64) -> bool) -> StoreReply + Send>;
 
 struct Disk {
+    networks: Arc<Networks>,
     adapter: Mutex<Option<Store>>,
     open: Box<dyn Fn() -> Option<Store> + Send + Sync>,
     catalog: Arc<Catalog>,
@@ -242,11 +252,15 @@ fn answer_store(disk: Arc<Disk>, routes: Arc<Mutex<Routes>>, call: StoreCall) ->
 async fn respond(
     port: Port,
     id: RequestId,
+    source: u64,
     login: Option<Arc<Login>>,
     disk: Arc<Disk>,
     routes: Arc<Mutex<Routes>>,
 ) {
     let answer = match port.host_request(id).await {
+        Ok(Some((HostRequest::Net { call }, until))) => {
+            disk.networks.answer(source, call, until).await
+        }
         Ok(Some((HostRequest::Storage { call }, _))) => {
             let reply = tokio::task::spawn_blocking(move || answer_store(disk, routes, call))
                 .await
@@ -305,6 +319,7 @@ async fn drain(
                     tokio::spawn(respond(
                         port.clone(),
                         id,
+                        source,
                         login,
                         disk.clone(),
                         routes.clone(),

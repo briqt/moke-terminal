@@ -6,6 +6,7 @@
 mod config;
 pub mod control;
 pub mod find;
+pub mod network;
 pub mod paste;
 pub mod protocol;
 pub mod remote;
