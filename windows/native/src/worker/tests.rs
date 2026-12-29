@@ -15,17 +15,17 @@ pub(super) async fn exchange(
     _: Arc<AtomicBool>,
     _: u32,
     local: Option<moke_desktop::local_shell::PasteShell>,
-) -> Result<moke_desktop::remote::InputText> {
+) -> Result<crate::attachment::Prepared> {
     if text.is_none()
         && let Some(data) = FILES.take()
     {
-        return data.arguments(local.as_ref()).map(Into::into);
+        return data.prepare(local.as_ref(), || true);
     }
     TEXT.with(|slot| {
         if let Some(text) = text {
             slot.replace(text);
         }
-        Ok(slot.borrow().clone().into())
+        crate::attachment::Attachment::Text(slot.borrow().clone().into()).prepare(local.as_ref(), || true)
     })
 }
 
@@ -184,7 +184,8 @@ fn drag_copy_clears_selection_and_paste_reaches_shell() {
             assert_eq!(
                 exchange(0, None, Default::default(), 1, None)
                     .await
-                    .unwrap().as_str(),
+                    .unwrap()
+                    .text.as_str(),
                 "echo MOKE-OK"
             );
             view.shared.auto_copy.store(false, Ordering::Release);
@@ -224,7 +225,8 @@ fn drag_copy_clears_selection_and_paste_reaches_shell() {
                 assert_eq!(
                     exchange(0, None, Default::default(), 1, None)
                         .await
-                        .unwrap().as_str(),
+                        .unwrap()
+                        .text.as_str(),
                     "echo MOKE-OK"
                 );
             }
@@ -704,8 +706,10 @@ fn dropped_files_and_clipboard_files_share_the_local_paste_path() {
             v.write(Input::Bytes(b"done\r".to_vec())).await.unwrap();
             wait_for_line(&mut v, r#"FILES "C:\a b&1" "C:\a b&1" done"#).await;
             assert_eq!(
-                Attachment::Image(Image::Png(vec![1])).arguments(None),
-                Err("stale")
+                Attachment::Image(Image::Png(vec![1]))
+                    .prepare(None, || true)
+                    .err(),
+                Some("stale")
             );
             v.close(&kernel).await;
         })

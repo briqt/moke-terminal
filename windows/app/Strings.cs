@@ -115,7 +115,7 @@ internal static partial class Strings
         "start" => Zh ? "无法启动 Shell。" : "Couldn't start the shell.",
         "changed" => Zh ? "选中的文本已变化。" : "The selection changed.",
         "busy" => Zh ? "终端正忙，请重试。" : "The terminal is busy. Try again.",
-        "too_large" => Zh ? "粘贴内容过长。" : "The text is too long to paste.",
+        "too_large" => Zh ? "粘贴内容过大。" : "The content is too large to paste.",
         "expired" => Zh ? "已过撤销时间。" : "The undo period has ended.",
         "tooBroad" => Zh ? "其他用户也能访问设置目录。" : "Other users have access to the settings folder.",
         "unverified" => Zh ? "无法确认设置目录的权限。" : "Couldn't verify permissions on the settings folder.",

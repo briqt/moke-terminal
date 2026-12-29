@@ -38,12 +38,41 @@ fn directory(path: &Path) -> io::Result<File> {
     Ok(dir)
 }
 
-pub fn save(image: Image) -> io::Result<PathBuf> {
-    write(&std::env::temp_dir().join(FOLDER), image)
+/// Keep the checked directory pinned until the paste queue accepts the path.
+/// A cancelled writer, dropped reply or rejected paste rolls the file back.
+pub struct Pending {
+    _directory: File,
+    path: PathBuf,
+    retained: bool,
 }
 
-fn write(root: &Path, image: Image) -> io::Result<PathBuf> {
-    let _dir = directory(root)?;
+impl Pending {
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn retain(mut self) {
+        self.retained = true;
+    }
+}
+
+impl Drop for Pending {
+    fn drop(&mut self) {
+        if !self.retained {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
+}
+
+pub fn save(image: Image, current: impl FnMut() -> bool) -> io::Result<Pending> {
+    write(&std::env::temp_dir().join(FOLDER), image, current)
+}
+
+fn write(root: &Path, image: Image, mut current: impl FnMut() -> bool) -> io::Result<Pending> {
+    if !current() {
+        return Err(io::ErrorKind::Interrupted.into());
+    }
+    let directory = directory(root)?;
     let (ext, bytes) = match image {
         Image::Png(bytes) => ("png", bytes),
         Image::Bmp(bytes) => ("bmp", bytes),
@@ -52,18 +81,29 @@ fn write(root: &Path, image: Image) -> io::Result<PathBuf> {
         "paste-{}.{ext}",
         crate::new_id().map_err(|e| io::Error::other(e.to_string()))?
     ));
-    let mut file = private::image(&path)?;
-    let result = if protected(&file) {
-        file.write_all(&bytes)
-    } else {
-        Err(io::ErrorKind::PermissionDenied.into())
+    let file = private::image(&path)?;
+    let pending = Pending {
+        _directory: directory,
+        path,
+        retained: false,
     };
-    drop(file);
-    if let Err(err) = result {
-        let _ = fs::remove_file(&path);
-        return Err(err);
+    // Close the non-shared handle before rollback, including on errors.
+    {
+        let mut file = file;
+        if !protected(&file) {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        for chunk in bytes.chunks(64 * 1024) {
+            if !current() {
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+            file.write_all(chunk)?;
+        }
     }
-    Ok(path)
+    if !current() {
+        return Err(io::ErrorKind::Interrupted.into());
+    }
+    Ok(pending)
 }
 
 pub fn cleanup() {
@@ -105,7 +145,9 @@ fn expire(root: &Path, now: SystemTime) {
 #[test]
 fn only_expired_private_images_are_removed() {
     let root = std::env::temp_dir().join(crate::new_id().unwrap());
-    let path = write(&root, Image::Png(vec![1, 2, 3])).unwrap();
+    let pending = write(&root, Image::Png(vec![1, 2, 3]), || true).unwrap();
+    let path = pending.path().to_owned();
+    pending.retain();
     let file = private::read(&path).unwrap();
     assert!(protected(&file));
     let created = file.metadata().unwrap().created().unwrap();
@@ -118,5 +160,27 @@ fn only_expired_private_images_are_removed() {
     assert!(!path.try_exists().unwrap());
     assert_eq!(fs::read(&unrelated).unwrap(), [0]);
     fs::remove_file(unrelated).unwrap();
+    fs::remove_dir(root).unwrap();
+}
+
+#[test]
+fn cancellation_and_failed_handoff_remove_only_the_pending_image() {
+    let root = std::env::temp_dir().join(crate::new_id().unwrap());
+    let bytes = || Image::Png(vec![42; 512 * 1024]);
+    let held = write(&root, bytes(), || true).unwrap();
+    let first = held.path().to_owned();
+    held.retain();
+    let mut remaining = 2;
+    let result = write(&root, bytes(), || {
+        remaining -= 1;
+        remaining >= 0
+    });
+    assert_eq!(result.err().unwrap().kind(), io::ErrorKind::Interrupted);
+    let pending = write(&root, bytes(), || true).unwrap();
+    let second = pending.path().to_owned();
+    drop(pending);
+    assert!(!second.try_exists().unwrap());
+    assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
+    fs::remove_file(first).unwrap();
     fs::remove_dir(root).unwrap();
 }
