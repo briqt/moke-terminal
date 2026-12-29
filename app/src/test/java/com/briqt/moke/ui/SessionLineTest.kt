@@ -21,14 +21,16 @@ import org.robolectric.annotation.Config
 class SessionLineTest {
     @Test fun allGroupsKeepTheDetailAndTransportAroundLocalizedStatus() {
         val input = SessionRowRequest("web-01", "box", "dev", "", "", "", "/srv/api", "", true, false, true)
-        fun line(mode: GroupBy, status: String? = null) = sessionLine(sessionRow(input), mode, status)
+        fun line(mode: GroupBy, status: String? = null) = sessionLine(sessionRow(input), mode, input.label, status)
         assertEquals("web-01 · /srv/api · mosh", line(GroupBy.NONE))
         assertEquals("web-01 · Bell · mosh", line(GroupBy.CONNECTION, "Bell"))
         assertEquals("/srv/api · mosh", line(GroupBy.HOST))
         assertEquals("web-01 · /srv/api · mosh", line(GroupBy.PROJECT))
         val shell = input.copy(mosh = false, directory = "")
-        assertEquals("dev@box", sessionLine(sessionRow(shell), GroupBy.HOST, " "))
-        assertEquals("box · Telnet", sessionLine(sessionRow(shell.copy(telnet = true, user = "")), GroupBy.HOST, null))
+        assertEquals("dev@box", sessionLine(sessionRow(shell), GroupBy.HOST, shell.label, " "))
+        val telnet = sessionRow(shell.copy(label = "box", telnet = true, user = ""))
+        for (mode in GroupBy.entries) assertEquals("box · Telnet", sessionLine(telnet, mode, "box", null))
+        assertEquals("box · Bell · Telnet", sessionLine(telnet, GroupBy.PROJECT, "box", "Bell"))
     }
 
     @Test fun `a title that keeps changing is drawn once in a while and ends as it is`() = runBlocking {
