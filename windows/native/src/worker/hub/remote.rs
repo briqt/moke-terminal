@@ -291,8 +291,7 @@ impl Hub {
         let mut views = vec![];
         let mut projections = vec![];
         let mut all = vec![];
-        let mut titles =
-            std::collections::HashMap::<String, moke_domain::desktop_session::Titles>::new();
+        let mut titles = Vec::new();
         for v in self
             .views
             .iter_mut()
@@ -435,8 +434,23 @@ impl Hub {
                     "ownToken":own_token, "state":state_name(state), "generation":p.generation,
                     "busy":p.busy, "shell":p.shell && !all[n].changed, "ended":p.ended, "items":items
                 });
+            } else {
+                v.remote_name.clear();
             }
-            v.publish(titles.entry(all[n].host.clone()).or_default());
+            let pane = projections[n].as_ref().and_then(|p| p.pane.as_ref());
+            let label = v.row_text(pane);
+            let key = &all[n].row.target_key;
+            let target = if key.is_empty() {
+                v.item["id"].as_str().unwrap_or_default()
+            } else {
+                key
+            };
+            titles.push((v.id, target.to_owned(), label));
+        }
+        self.marks.apply(&mut titles);
+        for (id, _, text) in titles {
+            let i = self.index(id).unwrap();
+            self.views[i].publish(text);
         }
         self.group_order = groups.list.sections.iter().map(|g| g.key.clone()).collect();
         let mut sections:Vec<_>=groups.list.sections.into_iter().map(|g|json!({"host":g.key,"name":g.label,"views":g.rows.into_iter().map(|i|views[i as usize]).collect::<Vec<_>>() })).collect();

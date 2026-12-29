@@ -210,6 +210,7 @@ public sealed partial class SessionRow : UserControl
             "disconnected" => Strings.Disconnected,
             var stage => Strings.LoginStage(stage)
         };
+        next = State.Str("detailBefore") + next + State.Str("detailAfter");
         if (next == fullDetail) return;
         fullDetail = next;
         FitPath();
@@ -221,7 +222,7 @@ public sealed partial class SessionRow : UserControl
         Detail.TextWrapping = Remote?.Stage == "trust" ? TextWrapping.Wrap : TextWrapping.NoWrap;
         Detail.Text = fullDetail;
         double width = DetailArea.ActualWidth;
-        if (width < 1 || fullDetail.Length == 0 || fullDetail != State.Str("directory")) return;
+        if (width < 1 || fullDetail.Length == 0 || fullDetail != State.Str("directory") && (fullDetail != State.Str("idle") || !fullDetail.Contains('/'))) return;
         bool Fits()
         {
             Detail.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
