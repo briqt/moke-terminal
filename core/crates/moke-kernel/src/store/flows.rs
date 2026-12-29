@@ -22,6 +22,9 @@ use tokio::sync::{Mutex, watch};
 
 type Result<T> = std::result::Result<T, StoreStatus>;
 
+/// Flows that write hosts take turns on this gate.
+pub(super) const HOSTS: &str = "";
+
 impl StoreEdit {
     pub(super) fn flow_key(&self) -> Option<&str> {
         match self {
@@ -29,7 +32,7 @@ impl StoreEdit {
             | Self::KeysMigrate { .. }
             | Self::Maintain { .. }
             | Self::SshConfigImport { .. }
-            | Self::NetworkPut { editing: true, .. } => Some(""),
+            | Self::NetworkPut { editing: true, .. } => Some(HOSTS),
             Self::NetworkPrepare { expected }
             | Self::NetworkLogout { expected, .. }
             | Self::NetworkDelete { expected } => Some(&expected.id),
@@ -226,7 +229,13 @@ impl<B: Blobs> Flow<B> {
             StoreEdit::HostDelete { id } => self.delete_host(id).await,
             StoreEdit::KeysMigrate { now } => self.migrate(now, false).await,
             StoreEdit::Maintain { now } => self.migrate(now, true).await,
-            StoreEdit::SshConfigImport { request } => self.import_ssh_config(request).await,
+            StoreEdit::SshConfigImport { request } => {
+                let context = SshConfigContext {
+                    username: request.username.clone(),
+                    ..Default::default()
+                };
+                self.import_ssh_config(request, context).await
+            }
             StoreEdit::NetworkPrepare { expected } => self.network(expected, Intent::Prepare).await,
             StoreEdit::NetworkLogout { expected, preview } => {
                 self.network(expected, Intent::Logout(preview)).await
@@ -234,6 +243,16 @@ impl<B: Blobs> Flow<B> {
             StoreEdit::NetworkDelete { expected } => self.network(expected, Intent::Delete).await,
             _ => unreachable!(),
         };
+        result.unwrap_or_else(StoreResult::from)
+    }
+    pub async fn import(
+        &self,
+        request: SshConfigImport,
+        context: SshConfigContext,
+        lock: Arc<Mutex<()>>,
+    ) -> StoreResult {
+        let _serial = tokio::select! {biased; _=self.stopped()=>return StoreStatus::Cancelled.into(), guard=lock.lock()=>guard};
+        let result = self.import_ssh_config(request, context).await;
         result.unwrap_or_else(StoreResult::from)
     }
     async fn view(&self, names: &[Block], refresh: bool) -> Result<StoreView> {
@@ -364,16 +383,20 @@ impl<B: Blobs> Flow<B> {
         })
     }
 
-    async fn import_ssh_config(&self, request: SshConfigImport) -> Result<StoreResult> {
-        let request = Arc::new(request);
+    async fn import_ssh_config(
+        &self,
+        request: SshConfigImport,
+        context: SshConfigContext,
+    ) -> Result<StoreResult> {
+        let input = Arc::new((request, context));
         let mut retries = 2;
         loop {
             let view = self.view(&SSH_CONFIG_READS, false).await?;
-            let (input, port, request) = (view.clone(), self.port.clone(), request.clone());
+            let (before, port, input) = (view.clone(), self.port.clone(), input.clone());
             let (rows, imported) = self
                 .port
                 .handle
-                .spawn_blocking(move || import_hosts(&input, &port, &request))
+                .spawn_blocking(move || import_hosts(&before, &port, &input.0, &input.1))
                 .await
                 .map_err(|_| StoreStatus::Io)??;
             let edit = view.document(Block::Hosts, encode(&rows));
@@ -703,17 +726,18 @@ fn credentials(view: &StoreView) -> Result<Vec<Stored<RestoreKey>>> {
     edit::credentials(view.raw(Block::Keys)).map_err(|_| StoreStatus::Unreadable)
 }
 
-const SSH_CONFIG_READS: [Block; 2] = [Block::Hosts, Block::Networks];
+pub(super) const SSH_CONFIG_READS: [Block; 2] = [Block::Hosts, Block::Networks];
 
 fn import_hosts(
     view: &StoreView,
     port: &Port,
     request: &SshConfigImport,
+    context: &SshConfigContext,
 ) -> Result<(Vec<Stored<RestoreHost>>, SshConfigImported)> {
     let networks = edit::networks(view.raw(Block::Networks), port);
     let networks = networks.map_err(|_| StoreStatus::Unreadable)?;
     let mut rows = hosts(view)?;
-    let imported = import_ssh_config(request, &mut rows, &networks, edit::random_id)
+    let imported = import_ssh_config(request, context, &mut rows, &networks, edit::random_id)
         .map_err(|e| StoreResult::from(e).status)?;
     Ok((rows, imported))
 }
@@ -725,7 +749,7 @@ impl Storage {
         port: &Port,
         root: OperationId,
         files: Vec<SshConfigFile>,
-        username: String,
+        context: SshConfigContext,
     ) -> SshConfigReply {
         let names = SSH_CONFIG_READS.to_vec();
         let Some(view) = self
@@ -741,10 +765,6 @@ impl Storage {
                 ReadState::Failed | ReadState::Pending => return SshConfigReply::Unavailable,
             }
         }
-        let context = SshConfigContext {
-            username,
-            ..Default::default()
-        };
         let input = port.clone();
         let work = move || {
             let networks = edit::networks(view.raw(Block::Networks), &input);

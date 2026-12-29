@@ -10,6 +10,7 @@ use crate::{
     control::{Admission, OperationId},
     port::Port,
 };
+use moke_domain::{SshConfigContext, SshConfigImport};
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
@@ -160,6 +161,19 @@ impl Storage {
     pub fn submit(&self, root: OperationId, id: OperationId, edit: StoreEdit) -> Admission {
         self.admit(root, id, edit.flow_key().is_some(), |cancel| {
             Message::Submit(id, Box::new(edit), cancel)
+        })
+    }
+    /// [StoreEdit::SshConfigImport] of files that a desktop reader found, with what it knows besides
+    /// their text. The context has to be the one of the preview.
+    pub fn import_ssh_config(
+        &self,
+        root: OperationId,
+        id: OperationId,
+        request: SshConfigImport,
+        context: SshConfigContext,
+    ) -> Admission {
+        self.admit(root, id, true, |cancel| {
+            Message::Import(id, Box::new((request, context)), cancel.expect("flow"))
         })
     }
     pub fn backup(&self, root: OperationId, id: OperationId, command: BackupCommand) -> Admission {

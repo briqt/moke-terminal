@@ -560,6 +560,7 @@ fn preview(
     for (file, row) in shown {
         // A file with one host is not worth a heading.
         let name = match names[file].as_str() {
+            _ if file >= listing.users => listing.files[listing.users].as_str(),
             "" => main,
             name if file != listing.main && per_file[&file] > 1 => name,
             _ => main,
@@ -651,21 +652,19 @@ struct Import<'a> {
     added: Vec<RestoreHost>,
 }
 
-/// Carries out the choices made on a preview. `hosts` changes only if all of them can be.
+/// Carries out the choices made on a preview with the same context. `hosts` changes only if all of
+/// them can be.
 pub fn import_ssh_config(
     request: &SshConfigImport,
+    context: &SshConfigContext,
     hosts: &mut Vec<Stored<RestoreHost>>,
     networks: &[Stored<RestoreNetwork>],
     new_id: NewId,
 ) -> Result<SshConfigImported, Error> {
-    let context = SshConfigContext {
-        username: request.username.clone(),
-        ..Default::default()
-    };
     if !context.username.is_empty() && !form_username(&context.username) {
         return Err(Error::Invalid);
     }
-    let listing = read(&request.files, &context).map_err(|_| Error::Invalid)?;
+    let listing = read(&request.files, context).map_err(|_| Error::Invalid)?;
     let saved = saved(hosts);
     let matcher = Matcher::new(&listing.entries, &saved);
     let preview = preview(&listing, &matcher, networks);

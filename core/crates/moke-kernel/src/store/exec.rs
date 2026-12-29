@@ -3,6 +3,7 @@
 
 use super::{host::Blobs, *};
 use crate::{control::OperationId, port::Port};
+use moke_domain::{SshConfigContext, SshConfigImport};
 use std::{
     collections::{HashMap, HashSet},
     future::{Future, poll_fn},
@@ -36,6 +37,11 @@ pub(super) enum Message {
     Cancelled,
     Backup(OperationId, BackupCommand, watch::Receiver<bool>),
     Submit(OperationId, Box<StoreEdit>, Option<watch::Receiver<bool>>),
+    Import(
+        OperationId,
+        Box<(SshConfigImport, SshConfigContext)>,
+        watch::Receiver<bool>,
+    ),
     Step(Box<flows::Step>, oneshot::Sender<StoreResult>),
     View {
         names: Vec<Block>,
@@ -224,7 +230,10 @@ impl<B: Blobs> Executor<B> {
         self.parked.clear();
         self.removal.take();
         while let Ok(msg) = rx.try_recv() {
-            if let Message::Submit(id, _, _) | Message::Backup(id, _, _) = msg {
+            if let Message::Submit(id, _, _)
+            | Message::Import(id, _, _)
+            | Message::Backup(id, _, _) = msg
+            {
                 self.registry.publish(
                     id,
                     StoreStatus::Cancelled.into(),
@@ -274,6 +283,35 @@ impl<B: Blobs> Executor<B> {
             (id, step.await)
         });
     }
+    /// A new flow must not cancel login or start any step while a block it reads is still being
+    /// reloaded.
+    fn flow<F>(
+        &mut self,
+        id: OperationId,
+        reads: &[Block],
+        cancel: watch::Receiver<bool>,
+        run: impl FnOnce(flows::Flow<B>) -> F,
+    ) where
+        F: Future<Output = StoreResult> + Send + 'static,
+    {
+        if reads.iter().any(|name| self.cache.pending.contains(name)) {
+            self.registry.publish(
+                id,
+                StoreStatus::Busy.into(),
+                self.port.clock.sample().elapsed,
+            );
+            return;
+        }
+        let flow = flows::Flow::new(
+            self.registry.clone(),
+            id.serial,
+            self.root,
+            self.port.clone(),
+            self.backend.clone(),
+            cancel,
+        );
+        self.begin(id, run(flow));
+    }
     async fn receive(&mut self, msg: Message) {
         match msg {
             Message::Cancelled => {}
@@ -313,30 +351,17 @@ impl<B: Blobs> Executor<B> {
                 });
             }
             Message::Submit(id, edit, Some(cancel)) => {
-                // A new flow must not cancel login or start any step while a
-                // block it reads is still being reloaded.
-                if edit
-                    .flow_reads()
-                    .iter()
-                    .any(|name| self.cache.pending.contains(name))
-                {
-                    self.registry.publish(
-                        id,
-                        StoreStatus::Busy.into(),
-                        self.port.clock.sample().elapsed,
-                    );
-                    return;
-                }
                 let lock = self.serial.for_edit(&edit);
-                let flow = flows::Flow::new(
-                    self.registry.clone(),
-                    id.serial,
-                    self.root,
-                    self.port.clone(),
-                    self.backend.clone(),
-                    cancel,
-                );
-                self.begin(id, async move { flow.run(*edit, lock).await });
+                self.flow(id, edit.flow_reads(), cancel, |flow| async move {
+                    flow.run(*edit, lock).await
+                });
+            }
+            Message::Import(id, input, cancel) => {
+                let lock = self.serial.gate(flows::HOSTS);
+                self.flow(id, &flows::SSH_CONFIG_READS, cancel, |flow| async move {
+                    let (request, context) = *input;
+                    flow.import(request, context, lock).await
+                });
             }
             Message::Step(step, tx) => {
                 if tx.is_closed() {

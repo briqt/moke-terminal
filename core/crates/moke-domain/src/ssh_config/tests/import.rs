@@ -72,7 +72,11 @@ impl Device {
     }
 
     fn apply(&mut self, request: &SshConfigImport) -> Result<SshConfigImported, Error> {
-        import_ssh_config(request, &mut self.hosts, &self.networks, new_id)
+        let context = SshConfigContext {
+            username: request.username.clone(),
+            ..Default::default()
+        };
+        import_ssh_config(request, &context, &mut self.hosts, &self.networks, new_id)
     }
 
     fn choose(&mut self, text: &str, choices: &[(&str, Action)]) -> SshConfigImported {
@@ -848,4 +852,126 @@ fn what_an_import_remembers_outlives_versions_that_do_not_know_it() {
     let host = &stored::<RestoreHost>(&json!([odd]))[0];
     assert!(host.record.ssh_config.is_none());
     assert_eq!(host.value(), odd);
+}
+
+#[test]
+fn an_import_on_the_desktop_leads_where_the_card_leads() {
+    let named = |name: &str, text: &str| SshConfigFile {
+        name: name.into(),
+        content: text.as_bytes().to_vec(),
+    };
+    // The names match in other ways than those of files that a picker returns: backslashes, another
+    // case, and a file that is only found by the reader.
+    let files = [
+        named(
+            r"C:\Desk\.ssh\config",
+            "Include parts/*.conf extra\nHost web\n HostName 10.0.0.1\nHost *\n Port 2222\n",
+        ),
+        named(
+            r"C:\Desk\.ssh\Parts\A.conf",
+            "Host db\n HostName db.lan\n ProxyJump web\n IdentityFile ~/.ssh/k\nHost lab\n LocalForward 80 localhost:80\n",
+        ),
+        named(r"C:\Desk\.ssh\stray.conf", "Host stray\n"),
+    ];
+    let mut matches = SshConfigMatches::default();
+    matches
+        .user
+        .insert("C:/Desk/.ssh/parts/*.conf".into(), vec![1]);
+    matches.user.insert("C:/Desk/.ssh/extra".into(), vec![]);
+    let mut context = SshConfigContext {
+        username: "me".into(),
+        home: r"C:\Desk".into(),
+        local_user: "me".into(),
+        system: vec![named(
+            r"C:\Site\ssh\ssh_config",
+            "Match host db.lan\n User admin\nHost gate\n HostName gate.lan\nHost *\n User ops\n",
+        )],
+        expansion: None,
+    };
+    let root = r"C:\Site\ssh";
+    let cards = ssh_config_snapshot(&files, &context, root, &[], Some(&matches)).unwrap();
+    context.expansion = Some(SshConfigExpansion {
+        system_directory: root.into(),
+        matches,
+    });
+    let preview = preview_ssh_config(&files, &context, &[], &[]).unwrap();
+    let rows: Vec<_> = preview.groups.iter().flat_map(|g| &g.rows).collect();
+    let mut hosts = Vec::new();
+    let request = SshConfigImport {
+        files: files.to_vec(),
+        username: String::new(),
+        revision: preview.revision.clone(),
+        choices: rows
+            .iter()
+            .map(|row| SshConfigChoice {
+                row: row.id,
+                action: Action::Add,
+            })
+            .collect(),
+        now: 1,
+    };
+    import_ssh_config(&request, &context, &mut hosts, &[], new_id).unwrap();
+    let cards: Vec<_> = cards.groups.iter().flat_map(|(_, rows)| rows).collect();
+    assert_eq!(cards.len(), 4);
+    assert_eq!((rows.len(), hosts.len()), (4, 4));
+    let saved = |name: &str| {
+        &hosts
+            .iter()
+            .find(|h| h.record.label == name)
+            .unwrap()
+            .record
+    };
+    for card in &cards {
+        let (name, place) = (&card.names[0], &card.target.place);
+        let row = rows.iter().find(|r| r.name == *name).unwrap();
+        let host = saved(name);
+        let of_card = (place.address.as_str(), place.port, place.username.as_str());
+        assert_eq!(
+            (row.address.as_str(), row.port, row.username.as_str()),
+            of_card
+        );
+        assert_eq!(
+            (host.host.as_str(), host.port, host.username.as_str()),
+            of_card
+        );
+        let jump = hosts.iter().find(|h| h.record.id == host.jump_host_id);
+        let way = jump.map(|h| (h.record.host.as_str(), h.record.port));
+        let via = card
+            .via
+            .first()
+            .map(|(_, hop)| (hop.place.address.as_str(), hop.place.port));
+        assert_eq!(way, via, "{name}");
+    }
+    assert_eq!(
+        (
+            saved("db").username.as_str(),
+            saved("web").username.as_str()
+        ),
+        ("admin", "ops")
+    );
+    assert_eq!(saved("db").port, 2222);
+    // A saved host keeps this forward. A connection to the card opens none and says so.
+    assert_eq!(saved("lab").forward_ports, "80");
+    assert!(preview.unused.is_empty());
+    let lab = cards.iter().find(|c| c.names[0] == "lab").unwrap();
+    assert_eq!(lab.unused, ["LocalForward"]);
+    let groups: Vec<_> = preview
+        .groups
+        .iter()
+        .map(|g| (g.name.as_str(), g.rows.len()))
+        .collect();
+    assert_eq!(
+        groups,
+        [("A", 2), ("config", 1), ("C:/Site/ssh/ssh_config", 1)]
+    );
+    // An Include nobody could look up leaves the way of every host open that it applies to.
+    context.expansion.as_mut().unwrap().matches.user.clear();
+    let open = preview_ssh_config(&files, &context, &[], &[]).unwrap();
+    assert_eq!(open.missing_includes, 2);
+    assert!(
+        open.groups
+            .iter()
+            .flat_map(|g| &g.rows)
+            .all(|r| r.actions.is_empty())
+    );
 }

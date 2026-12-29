@@ -39,6 +39,17 @@ pub struct SshConfigContext {
     pub local_user: String,
     /// The configuration of the system, which ssh reads after each of the user's.
     pub system: Vec<SshConfigFile>,
+    /// What a reader on this computer found for every `Include`. Without it there are no more than
+    /// the names of the files to go by.
+    pub expansion: Option<SshConfigExpansion>,
+}
+
+/// The first of the user's files and the first of the system's are where ssh starts to read. The
+/// others only count where one of these includes them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SshConfigExpansion {
+    pub system_directory: String,
+    pub matches: SshConfigMatches,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,7 +81,8 @@ pub struct SshConfigPreview {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SshConfigGroup {
-    /// From the name of the file. Empty if the main file has none.
+    /// From the name of the file. Empty if the main file has none. Hosts of the system's
+    /// configuration are one group with the path of its main file.
     pub name: String,
     pub rows: Vec<SshConfigRow>,
 }
