@@ -14,6 +14,18 @@ use moke_kernel::{
 };
 use moke_vt::engine::Mutation;
 
+/// The macOS and Linux windows have one sentence for a host that cannot be
+/// reached. They get the code of it until they show `message::text`.
+fn known(code: &'static str) -> &'static str {
+    match code {
+        "unknownHost" | "hostRefused" | "hostUnreachable" | "jumpRefused" | "jumpUnreachable"
+        | "beyondJump" | "networkUnreachable" | "connectTimeout" | "reset" | "disconnected"
+        | "protocol" | "timeout" => "connect",
+        "authInput" => "auth",
+        code => code,
+    }
+}
+
 pub(super) struct Pane {
     pub view: u64,
     pub attempt: u64,
@@ -264,7 +276,7 @@ impl Pane {
                 Ok(Some(json!({"view":self.view})))
             } else {
                 Err(self.remote.as_ref().map_or("shell", |(login, _)| {
-                    login.failure(snap.and_then(|s| s.failure.as_ref()))
+                    known(login.failure(snap.and_then(|s| s.failure.as_ref())))
                 }))
             };
             events.complete_open(self.view, id, result);

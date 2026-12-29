@@ -324,13 +324,22 @@ async fn finish<H: Handler>(
 ) -> Result<(), SshError> {
     match action {
         Next::Done => Ok(()),
-        Next::Password => give_password(handle, peer, None, left).await,
+        Next::Password => give_password(handle, peer, None, &mut Turn::new(*left)).await,
         Next::Interactive => {
             let untried = peer
                 .hooks
                 .configured_auth(peer.hop)
                 .is_some_and(|a| a.password);
-            talk(handle, peer, None, untried, left).await
+            loop {
+                let mut turn = Turn::new(*left);
+                let result = talk(handle, peer, None, untried, &mut turn).await;
+                if result != Err(SshError::AuthFailed)
+                    || !turn.again.contains(&MethodKind::KeyboardInteractive)
+                    || !peer.hooks.retries()
+                {
+                    return result;
+                }
+            }
         }
         Next::Key if needs_input => Err(SshError::AuthInput),
         Next::Key | Next::Stop => Err(SshError::AuthFailed),

@@ -289,7 +289,9 @@ impl Catalog {
             let guard = self.writes.lock().await;
             self.hosts(&guard).await?.0
         };
-        let mut out = json!({"hosts":hosts.iter().map(|h|card(h, &hosts)).collect::<Vec<_>>() });
+        let networks = self.routes().await;
+        let listed = hosts.iter().map(|h| listed(h, &hosts, &networks));
+        let mut out = json!({"hosts":listed.collect::<Vec<_>>()});
         if include_config && let Some(source) = &self.config {
             out["config"] = json!([]);
             if let Err(code) = source.list(self, hosts, &mut out).await {
@@ -363,6 +365,16 @@ impl Catalog {
         self.saved(guard, &previous.card, Some(previous)).await
     }
     pub async fn save(&self, args: &Value, cancel: &AtomicBool) -> Result<Value> {
+        self.save_with(args, None, cancel).await
+    }
+    /// A password replaces the saved one and an empty one clears it. `None`
+    /// leaves it as it is, unless the edit leads to another host.
+    pub async fn save_with(
+        &self,
+        args: &Value,
+        password: Option<InputText>,
+        cancel: &AtomicBool,
+    ) -> Result<Value> {
         let mut next = self.writes.lock().await;
         let (rows, _) = self.hosts(&next).await?;
         let (id, base) = if args.get("id").is_some() {
@@ -379,8 +391,14 @@ impl Catalog {
             }
             (crate::new_id().map_err(|_| "write")?, None)
         };
-        let entry = draft(args, id, base)?;
+        let mut entry = draft(args, id, base)?;
         self.validate_refs(&next, &entry, &rows, args).await?;
+        if let Some(password) = password {
+            if auth(&entry) != "password" {
+                return Err("invalid");
+            }
+            bind_password(&mut entry, &rows, &self.routes().await, Some(&password));
+        }
         let edit = StoreEdit::HostPut {
             entry: encoded(&entry),
             editing: base.is_some(),
@@ -388,7 +406,28 @@ impl Catalog {
         };
         self.submit(&mut next, edit, cancel).await?;
         self.directory.send_modify(|d| d.remember(&entry));
-        Ok(card(&entry, &rows))
+        Ok(listed(&entry, &rows, &self.routes().await))
+    }
+    /// The server accepted these passwords for the hops of `host`. Save the
+    /// ones the user wants to keep, unless the host leads elsewhere by now.
+    async fn keep_passwords(&self, host: &Host, keep: Vec<login::Keep>) -> Result<()> {
+        let mut next = self.writes.lock().await;
+        self.revalidate_locked(&next, host).await?;
+        for hop in keep {
+            let (rows, _) = self.hosts(&next).await?;
+            let row = find(&rows, &hop.id)?;
+            let mut entry = row.clone();
+            let password = hop.password.as_ref().map(|p| p.as_str());
+            bind_password(&mut entry, &rows, &self.routes().await, password);
+            let edit = StoreEdit::HostPut {
+                entry: encoded(&entry),
+                editing: true,
+                base: Some(encoded(row)),
+            };
+            self.submit(&mut next, edit, &AtomicBool::new(false))
+                .await?;
+        }
+        Ok(())
     }
     pub async fn delete(&self, reference: &Value, cancel: &AtomicBool) -> Result<()> {
         let mut next = self.writes.lock().await;
@@ -576,5 +615,9 @@ mod tests {
     }
 }
 
+#[cfg(test)]
+mod failure_tests;
+#[cfg(test)]
+mod password_tests;
 #[cfg(test)]
 mod prompt_tests;

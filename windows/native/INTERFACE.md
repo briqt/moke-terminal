@@ -170,10 +170,11 @@ sidebar settings. Resize the visible surface with the resolved theme and font.
 Shell menu data in shortcut order. Use name as supplied. automatic and default
 are the currently resolved IDs or null. kind is powerShell, windowsPowerShell,
 preview, cmd, gitBash, wsl, nu, msys2, cygwin or manual. After changing the
-default request shells again. No executable paths or arguments come from UI.
+default request shells again. Show command, the program that the entry runs, as
+its second line. No executable paths or arguments come from UI.
 
 ```json
-{"automatic":"powerShell","default":"powerShell","items":[{"id":"powerShell","kind":"powerShell","name":"PowerShell","icon":"window_console_20_regular","clean":true}]}
+{"automatic":"powerShell","default":"powerShell","items":[{"id":"powerShell","kind":"powerShell","name":"PowerShell","icon":"window_console_20_regular","clean":true,"command":"pwsh.exe"}]}
 ```
 
 The session event replaces title and directory events. One full value per
@@ -232,6 +233,20 @@ errors. Never retry an accepted command with the same ID.
 Status codes are OK (0), EMPTY (1), MORE (2), PASS (3), VERSION (-1),
 INVALID argument (-2), CLOSED (-3), BUSY (-4), caught PANIC (-5) and
 platform failure FAILED (-6). Non-null pointers must be valid and aligned.
+
+## Error texts
+
+`moke_message(code, len, chinese, out, units)` returns the shared text for an
+error code, in Chinese for a nonzero flag and in English otherwise. The code
+is UTF-8 and the text UTF-16 without a terminator. The result is the length of
+the text. It is copied when `units` is large enough, and zero means the code has
+no text. The call needs no host and may run on any thread. Do not word these
+codes in the app.
+
+Some codes mean something else in one place. Prefix them with `config.` for
+`configError` and `manage.` for creating, renaming or closing a remote
+session. Without a text of its own the prefixed code gets the common one. An
+empty code is a plain disconnect.
 
 ## Program clipboard writes
 
@@ -353,8 +368,24 @@ verification. Offer guidance to reconnect instead of another control login.
 A user-initiated credential prompt has the same 100-second deadline as initial
 login. An idle control connection that required manual credentials stays open
 until the session ends or the connection fails.
-A rejection asks for a password on the next login to that hop. A changed
-saved password or a successful login with the same password clears the mark.
+
+A server that refuses a password and still takes one is asked again on the
+same connection. The next `ask` for that hop carries `"again":true`. Tell the
+user that the password was refused and offer the same form. The saved password
+is then not tried again by itself until it changes or the same password
+succeeds.
+
+Send `"save":true` with the `value` of a password answer to keep it with the
+host. Offer this unchecked, for passwords only. It is written once the whole
+login has succeeded, into the encrypted host record, and is lost with the
+attempt otherwise. `passwordNotSaved` reports that the login succeeded and the
+write did not. A saved card has `passwordSaved:true` while the password fits
+its route: the same address, port, user, jump host and network, and both of
+these unchanged as well. On another route the login asks for a password.
+
+`saveHost` takes an optional `password`. A value replaces the saved one, an
+empty string clears it, and without the field it stays, unless the edit changes
+the route. Write this command straight into a wiped buffer like an answer.
 
 Telnet cards and edits use `telnetCharset` (`UTF_8` by default or `GB18030`)
 and `telnetBackspace` (`DEL` by default or `CTRL_H`). A mismatched attempt
@@ -392,7 +423,7 @@ key returns `keyChanged`, a missing one returns `keyMissing`.
 
 Key input is limited to 256 KiB. The optional passphrase unlocks an
 import or protects a generated key. Save it only for remember true.
-Never log saveKey or answer. No saved secret is returned to the caller.
+Never log saveKey, saveHost or answer. No saved secret is returned to the caller.
 A key write is independent of editing the host. Reload keys after success.
 
 A session and each question carry a boolean `jump`. True selects the
@@ -434,7 +465,14 @@ The session event for a remote view also contains `source:"saved"`, `host`
 connection keeps its view. Offer reconnect and close. Failures include
 `changed` (different host key), `refused` (trust rejected), `auth`
 (login failed), `write`, `read`, `conflict`, `missing`, `unsupported` and
-`connect`. A changed key stops login. Show `oldFingerprint` and
+`connect`. A connection that could not be made reports `unknownHost`,
+`connectTimeout`, `hostRefused`, `hostUnreachable`, `networkUnreachable`,
+`reset` or `protocol`, and for a jump host `jumpRefused`, `jumpUnreachable` or
+`beyondJump` when it could not reach the destination. `connect` is left for a
+cause the system does not name. An optional `failureDetail` holds the original
+words of the system, the SSH library or the server on a single line. Offer it
+under a details button and never in place of the message. It is untrusted
+plain text without credentials. A changed key stops login. Show `oldFingerprint` and
 `newFingerprint` when present. Do not retry automatically. Local session
 events are unchanged.
 

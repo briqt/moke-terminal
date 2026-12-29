@@ -227,6 +227,47 @@ fn automatic_menu_prefers_stable_and_exposes_localizable_metadata() {
 }
 
 #[test]
+fn a_shell_names_the_program_it_runs() {
+    let shell = |id, program: Option<&str>, arguments: Option<&str>| Shell {
+        id,
+        name: None,
+        icon: String::new(),
+        hidden: false,
+        program: program.map(Into::into),
+        raw_arguments: arguments.map(Into::into),
+        directory: None,
+    };
+    let ubuntu = ShellId::distribution("Ubuntu".into(), "A".into(), 1).unwrap();
+    let manual = || Manual("m".into());
+    for (shell, command) in [
+        (
+            shell(
+                PowerShell,
+                Some(r"C:\Program Files\PowerShell\7\pwsh.exe"),
+                None,
+            ),
+            "pwsh.exe",
+        ),
+        (
+            shell(ubuntu, Some(r"C:\Windows\System32\wsl.exe"), None),
+            "wsl.exe -d Ubuntu",
+        ),
+        (
+            shell(Msys2, Some(r"C:\Windows\System32\cmd.exe"), None),
+            "msys2_shell.cmd",
+        ),
+        (
+            shell(manual(), Some(r"D:\tools\x.exe"), Some(" --login ")),
+            "x.exe --login",
+        ),
+        (shell(manual(), Some("/usr/bin/fish"), Some(" ")), "fish"),
+        (shell(Cmd, None, None), ""),
+    ] {
+        assert_eq!(shell.command(), command);
+    }
+}
+
+#[test]
 fn directory_syntax_depends_on_platform_and_command() {
     let id = ShellId::distribution("D".into(), "A".into(), 1).unwrap();
     let c = scan(&mut Preferences::default(), &[Cmd, id.clone()]);

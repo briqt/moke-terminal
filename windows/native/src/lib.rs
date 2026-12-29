@@ -145,6 +145,13 @@ enum Message {
     Cancel,
     Shutdown,
     SaveKey(u64, Box<moke_desktop::remote::KeyInput>, Arc<AtomicBool>),
+    /// A host whose edit replaces or clears the saved password.
+    SaveHost(
+        u64,
+        serde_json::Value,
+        moke_desktop::remote::InputText,
+        Arc<AtomicBool>,
+    ),
     Activation,
     NetworkSave(
         u64,
@@ -367,6 +374,7 @@ impl Host {
             op,
             view,
             mut args,
+            password,
             network_password,
             key,
             prompt,
@@ -423,9 +431,10 @@ impl Host {
                 prompt,
                 cancel: flag,
             },
-            None => match key {
-                Some(input) => Message::SaveKey(id, input, flag),
-                None => Message::Command(view, id, op, flag, args),
+            None => match (key, password) {
+                (Some(input), _) => Message::SaveKey(id, input, flag),
+                (_, Some(password)) => Message::SaveHost(id, args, password, flag),
+                _ => Message::Command(view, id, op, flag, args),
             },
         };
         if self.tx.send(message).is_err() {
@@ -570,6 +579,35 @@ pub unsafe extern "C" fn moke_switched_port(
         };
         moke_domain::switched_host_port(&text, from != 0, to != 0).map_or(0, i32::from)
     })
+}
+/// Copy the shared text for an error code. Returns its length in UTF-16 units
+/// or zero for an unknown code. Takes no host and runs on any thread.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn moke_message(
+    code: *const u8,
+    len: usize,
+    chinese: i32,
+    out: *mut u16,
+    units: usize,
+) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if code.is_null() || len > 64 || (out.is_null() && units != 0) {
+            return 0;
+        }
+        let code = std::str::from_utf8(unsafe { slice::from_raw_parts(code, len) });
+        let Some(text) = code
+            .ok()
+            .and_then(|code| moke_desktop::message::text(code, chinese != 0))
+        else {
+            return 0;
+        };
+        let text = text.encode_utf16().collect::<Vec<_>>();
+        if text.len() <= units {
+            unsafe { ptr::copy_nonoverlapping(text.as_ptr(), out, text.len()) }
+        }
+        text.len() as i32
+    }))
+    .unwrap_or(0)
 }
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn moke_measure(

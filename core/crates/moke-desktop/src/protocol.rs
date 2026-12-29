@@ -111,6 +111,7 @@ pub struct Request {
     pub view: u64,
     pub args: Value,
     pub prompt: Option<crate::remote::Prompt>,
+    pub password: Option<crate::remote::InputText>,
     pub network_password: Option<crate::remote::InputText>,
     pub key: Option<Box<crate::remote::KeyInput>>,
 }
@@ -135,8 +136,14 @@ impl Request {
         } else {
             None
         };
+        let password = if op == Op::SaveHost && args.get("password").is_some() {
+            args.as_object_mut()?.remove("password");
+            secrets.password.take()
+        } else {
+            None
+        };
         let prompt = match (op, secrets.password, args.get("accept")) {
-            (Op::Answer, Some(password), None) => Some(Prompt::Password(password)),
+            (Op::Answer, Some(password), None) => Some(Prompt::entered(password, &args)),
             (Op::Answer, None, Some(Value::Bool(accept))) => Some(Prompt::Trust(*accept)),
             (Op::Answer, ..) | (_, Some(_), _) => return None,
             _ => None,
@@ -146,6 +153,7 @@ impl Request {
             view,
             args,
             prompt,
+            password,
             network_password,
             key,
         })

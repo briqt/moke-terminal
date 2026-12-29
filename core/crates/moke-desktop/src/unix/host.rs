@@ -110,6 +110,7 @@ struct Command {
     view: u64,
     args: Value,
     prompt: Option<Prompt>,
+    password: Option<InputText>,
     key: Option<Box<KeyInput>>,
     cancel: Flag,
 }
@@ -262,6 +263,7 @@ impl<W: Wake + Send + Sync + 'static> Host<W> {
             args,
             prompt,
             key,
+            password,
             network_password: None,
         }) = Request::parse(json)
         else {
@@ -282,6 +284,7 @@ impl<W: Wake + Send + Sync + 'static> Host<W> {
             view,
             args,
             prompt,
+            password,
             key,
             cancel,
         }));
@@ -665,6 +668,12 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             Op::Shells | Op::Crashes | Op::CrashNotice | Op::DeleteCrash => self
                 .options
                 .command(&c, self.isolated_home.is_some())
+                .map(Some),
+            Op::SaveHost if c.password.is_some() => self
+                .desktop
+                .catalog
+                .save_with(&c.args, c.password, &c.cancel)
+                .await
                 .map(Some),
             Op::Hosts | Op::SaveHost | Op::DeleteHost | Op::Keys | Op::DeleteKey => self
                 .desktop

@@ -6,18 +6,27 @@ using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Windows.System;
 
 namespace MokeTerminal;
 
 public sealed partial class MainWindow
 {
     private Control? editorFocus;
+    private PasswordBox? hostPassword;
     private StackPanel? editPage;
+
+    private void ClearHostPassword()
+    {
+        if (hostPassword != null) hostPassword.Password = "";
+        hostPassword = null;
+    }
 
     private void ShowList()
     {
         if (hostWrite) return;
         cancelKey = null;
+        ClearHostPassword();
         editorFocus = null;
         editPage = null;
         HostEditor.Content = null;
@@ -43,6 +52,14 @@ public sealed partial class MainWindow
         return field;
     }
 
+    // Lists and buttons use Enter themselves, and a text of several lines needs it.
+    private static void SubmitOnEnter(StackPanel form, Action submit) => form.KeyDown += (_, e) =>
+    {
+        if (e.Key != VirtualKey.Enter || e.OriginalSource is not (PasswordBox or TextBox { AcceptsReturn: false })) return;
+        e.Handled = true;
+        if (!e.KeyStatus.WasKeyDown) submit();
+    };
+
     private void EditHost(RemoteHost? original, bool delete = false)
     {
         if (original?.Config == true || hostWrite || !browsing || modal || host.Closing) return;
@@ -55,8 +72,8 @@ public sealed partial class MainWindow
         var port = HostField(Strings.Port, (original?.Port ?? 22).ToString());
         ComboBox? multiplexer = null;
         TransportFields? transport = null;
-        Border? mux = null;
         Action<System.Text.Json.Nodes.JsonObject>? login = null;
+        Func<string?>? password = null;
         Action? refreshJumps = null;
         if (delete)
         {
@@ -99,23 +116,9 @@ public sealed partial class MainWindow
             fields.Children.Add(credentials);
             if (tmuxEnabled)
             {
-                var option = Columns(2);
-                option.Style = StyleFor("SettingStyle");
-                option.MinHeight = 48;
-                option.ColumnDefinitions[1].Width = GridLength.Auto;
-                option.RowDefinitions.Add(new RowDefinition());
-                Cell(option, new TextBlock
-                {
-                    Text = Strings.Multiplexer, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center
-                }, 0);
-                multiplexer = new ComboBox { VerticalAlignment = VerticalAlignment.Center };
-                multiplexer.Items.Add(Strings.NoMux);
-                multiplexer.Items.Add("tmux");
+                multiplexer = Choices(Strings.Multiplexer, Strings.NoMux, "tmux");
                 multiplexer.SelectedIndex = original?.Tmux == true ? 1 : 0;
-                AutomationProperties.SetName(multiplexer, Strings.Multiplexer);
-                Cell(option, multiplexer, 1);
-                mux = new Border { Style = StyleFor("GroupStyle"), Child = option };
-                fields.Children.Add(mux);
+                fields.Children.Add(multiplexer);
             }
             void LayoutFields()
             {
@@ -135,8 +138,13 @@ public sealed partial class MainWindow
             surface.SizeChanged += (_, _) => LayoutFields();
             var editor = EditLogin(fields, credentials, original, multiplexer, transport, address);
             login = editor.Apply;
+            password = editor.Password;
+            // The saved password does not follow the host to another address.
+            void CheckRoute() => editor.Route(original != null && user.Text.Trim() == original.User &&
+                address.Text.Trim() == original.Address && port.Text.Trim() == original.Port.ToString());
+            foreach (var field in new[] { user, address, port }) field.TextChanged += (_, _) => CheckRoute();
             refreshJumps = editor.Refresh;
-            transport.Bind(fields, user, port, credentials, mux, editor.Startup, editor.Jump, LayoutFields);
+            transport.Bind(fields, user, port, credentials, multiplexer, editor.Startup, editor.Jump, LayoutFields);
         }
         var issue = new StackPanel { Spacing = 8, Visibility = Visibility.Collapsed };
         fields.Children.Add(issue);
@@ -146,6 +154,7 @@ public sealed partial class MainWindow
         fields.Children.Add(delete ? FormActions(save, cancel) : FormActions(null, connect, save, cancel));
         editorFocus = delete ? cancel : name;
         connect.Click += (_, _) => Submit(true);
+        if (!delete) SubmitOnEnter(fields, () => { if (connect.IsEnabled) Submit(true); });
         save.Click += (_, _) => Submit(false);
         cancel.Click += (_, _) => ShowList();
 
@@ -261,7 +270,7 @@ public sealed partial class MainWindow
             ++hostRead;
             hostWrite = true;
             HostEditor.IsEnabled = false;
-            if (!host.Send(delete ? "deleteHost" : "saveHost", args: args, complete: Complete))
+            if (!(delete ? host.Send("deleteHost", args: args, complete: Complete) : host.SaveHost(args, password!(), Complete)))
             {
                 hostWrite = false;
                 HostEditor.IsEnabled = true;

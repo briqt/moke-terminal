@@ -496,6 +496,14 @@ impl Hub {
                     shared.events.complete(id, result.map(Some));
                 });
             }
+            Message::SaveHost(id, args, password, cancel) => {
+                let shared = self.shared.clone();
+                let catalog = kernel.catalog.clone();
+                tokio::spawn(async move {
+                    let result = catalog.save_with(&args, Some(password), &cancel).await;
+                    shared.events.complete(id, result.map(Some));
+                });
+            }
             Message::Cancel => {
                 for login in self.views.iter().filter_map(|v| v.login.as_ref()) {
                     login.cancel_control();

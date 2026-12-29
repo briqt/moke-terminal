@@ -6,6 +6,7 @@ using System.Text.Json.Nodes;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
@@ -21,8 +22,9 @@ public sealed partial class MainWindow
     private readonly HashSet<uint> remoteKeys = [];
     private Control? paneFocus;
     private PasswordBox? password;
+    private CheckBox? savePassword;
     private (SessionRow? Row, ulong Attempt, ulong ServerQuestion, string Stage, LoginQuestion? Prompt,
-        bool Pending, bool Cancelling, string Error, string OldKey, string NewKey, bool Jump, string Wait, bool Control, bool Challenge) pane;
+        bool Pending, bool Cancelling, string Error, string Detail, string OldKey, string NewKey, bool Jump, string Wait, bool Control, bool Challenge) pane;
 
     private string LoginError(Connection login, bool jump)
     {
@@ -115,6 +117,7 @@ public sealed partial class MainWindow
     {
         if (password != null) password.Password = "";
         password = null;
+        savePassword = null;
         paneFocus = null;
         LoginPane.Visibility = Visibility.Collapsed;
         LoginFields.Children.Clear();
@@ -145,7 +148,8 @@ public sealed partial class MainWindow
         var stage = login?.ControlPending == true ? "controlLogin" : login?.Management != null ? "managing" : login?.Stage;
         var nextPane = login == null ? default :
             (row, login.Attempt, login.ServerQuestion, stage!, login.ActiveQuestion, login.Command != 0,
-                login.Cancelling, login.Error, row!.State.Str("oldFingerprint"), row.State.Str("newFingerprint"), row.State.Flag("jump"),
+                login.Cancelling, login.Error, row!.State.Str("failureDetail"), row.State.Str("oldFingerprint"),
+                row.State.Str("newFingerprint"), row.State.Flag("jump"),
                 Strings.MoshWait(row.State.Str("moshWait"), row.State.Int("moshSeconds")), login.ControlRequired, login.ControlChallenge);
         if (login is { Choosing: true } && pane.Control == login.ControlRequired &&
             pane.Challenge == login.ControlChallenge && pane.Row == row && pane.Attempt == login.Attempt && chooser != null)
@@ -225,6 +229,8 @@ public sealed partial class MainWindow
                     (Strings.ClosePane, () => RequestClose(row))));
             }
             else ConnectionBar.Children.Add(Bar(message, false));
+            if (!cleared && login.Command == 0 && pane.Detail.Length != 0 && ConnectionBar.Children[0] is Grid failed)
+                AddDetails(failed, pane.Detail);
         }
         else if (login.Stage == "ready" && pane.Wait.Length != 0)
             ConnectionBar.Children.Add(Bar(pane.Wait, false));
@@ -248,6 +254,20 @@ public sealed partial class MainWindow
             Root.UpdateLayout();
             FocusTerminal();
         }
+    }
+
+    // The original error is there to look up or to pass on, so it can be selected.
+    private static void AddDetails(Grid bar, string detail)
+    {
+        var text = new TextBlock { Text = detail, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true, MaxWidth = 420 };
+        var details = new Button
+        {
+            Content = Strings.Details, MinWidth = 0, MinHeight = 26, Padding = new Thickness(8, 3, 8, 3),
+            Flyout = new Flyout { Content = text }
+        };
+        Grid.SetColumn(details, bar.ColumnDefinitions.Count);
+        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        bar.Children.Add(details);
     }
 
     private static StackPanel LoginSteps(int currentStep, int first, int end)
@@ -317,6 +337,12 @@ public sealed partial class MainWindow
         }
         else
         {
+            if (question.Again)
+            {
+                var refused = new TextBlock { Text = Strings.HostError("passwordRejected"), TextWrapping = TextWrapping.Wrap };
+                AutomationProperties.SetLiveSetting(refused, AutomationLiveSetting.Assertive);
+                LoginFields.Children.Add(refused);
+            }
             string label = question.Passphrase ? Strings.Passphrase : Strings.Password;
             password = new PasswordBox { Header = label, PasswordRevealMode = PasswordRevealMode.Hidden };
             AutomationProperties.SetName(password, label);
@@ -327,6 +353,11 @@ public sealed partial class MainWindow
                 if (!e.KeyStatus.WasKeyDown) Reply(true);
             };
             LoginFields.Children.Add(password);
+            if (!question.Passphrase)
+                LoginFields.Children.Add(savePassword = new CheckBox
+                {
+                    Content = Strings.RememberPassword, IsChecked = question.Again && row.Remote?.SavePassword == true
+                });
         }
         var accept = new Button { Content = question.Trust ? Strings.Trust : Strings.SignIn, Style = StyleFor("AccentButtonStyle") };
         var cancel = new Button { Content = Strings.Cancel };
@@ -364,7 +395,8 @@ public sealed partial class MainWindow
         {
             var field = password;
             if (field == null) return;
-            try { sent = host.SendPassword(row.Id, question, field.Password.AsSpan(), Complete); }
+            bool save = login.SavePassword = savePassword?.IsChecked == true;
+            try { sent = host.SendPassword(row.Id, question, field.Password.AsSpan(), save, Complete); }
             finally { field.Password = ""; }
         }
         if (sent)

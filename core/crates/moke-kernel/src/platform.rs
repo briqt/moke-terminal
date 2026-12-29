@@ -18,7 +18,7 @@ use crate::network::{Binding, Connection, Grant, Holder, HolderKind, Lease, Revi
 use moke_domain::{EffectiveTarget, RouteNetworkConfig, network::codes::NetCode};
 use moke_ssh::{
     Credential, DialTicket, Hop, HostKeyInfo, HostKeyVerdict, SshError,
-    hooks::{AsyncHooks, GatewayLease, Hook, Question},
+    hooks::{AsyncHooks, Fault, GatewayLease, Hook, Question},
 };
 use std::{
     collections::HashMap,
@@ -60,6 +60,8 @@ pub enum HostRequest {
         fingerprint: String,
         legacy: Option<String>,
     },
+    /// Comes again for the same hop, without a `Route` between, only on a port
+    /// with password retries: the server refused the last password.
     Authenticate {
         jump: bool,
     },
@@ -770,6 +772,11 @@ impl AsyncHooks for Platform {
             this.check_configured_source(hop)
         })
     }
+    fn fault(&self, hop: Hop, fault: Fault<'_>) {
+        if let Some(report) = &self.port.faults {
+            report(self.root, hop, fault);
+        }
+    }
     fn before_dial(&self, hop: Hop) -> Hook<()> {
         let this = self.clone();
         Box::pin(async move {
@@ -907,6 +914,9 @@ impl AsyncHooks for Platform {
                 _ => Err(SshError::Callback),
             }
         })
+    }
+    fn retries(&self) -> bool {
+        self.port.password_retries
     }
     fn auth_banner(&self, hop: Hop, text: String) -> Hook<()> {
         let this = self.clone();

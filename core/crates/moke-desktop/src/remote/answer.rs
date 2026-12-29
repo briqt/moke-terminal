@@ -43,7 +43,7 @@ pub fn split_secrets(input: &[u8]) -> Option<(Cow<'_, [u8]>, CommandSecrets)> {
                         &key[1..key.len() - 1]
                     };
                     let field = match name {
-                        b"value" => &mut secrets.password,
+                        b"value" | b"password" => &mut secrets.password,
                         b"passphrase" => &mut secrets.passphrase,
                         b"pem" => &mut secrets.pem,
                         _ => {
@@ -150,6 +150,10 @@ fn passwords_never_enter_the_command_tree() {
         let command: serde_json::Value = serde_json::from_slice(&header).unwrap();
         assert_eq!(command["value"], "");
     }
+    let host = r#"{"op":"saveHost","password":"\u0061 b","name":"n"}"#;
+    let (header, secrets) = split_secrets(host.as_bytes()).unwrap();
+    assert_eq!(&*secrets.password.unwrap(), "a b");
+    assert!(!String::from_utf8_lossy(&header).contains("b\","));
     let import = br#"{"op":"saveKey","pem":"first\nlast","passphrase":"a\u0022b"}"#;
     let (header, secrets) = split_secrets(import).unwrap();
     assert_eq!(&*secrets.pem.unwrap(), "first\nlast");

@@ -532,6 +532,7 @@ impl View {
                 }
                 // A mosh socket can be ready for input before its first reply.
                 let failed = self.opening.is_some() || snapshot.failure_key == "Unanswered";
+                login.closed(snapshot.failure.as_ref());
                 self.phase = if failed { "failed" } else { "ended" };
                 self.reason = if failed {
                     login.open_failure(&snapshot.failure_key, snapshot.failure.as_ref())
@@ -796,6 +797,7 @@ impl View {
             }
             Message::NetworkSave(..)
             | Message::SaveKey(..)
+            | Message::SaveHost(..)
             | Message::Answer { .. }
             | Message::Bound(..)
             | Message::Shutdown

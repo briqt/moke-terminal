@@ -16,7 +16,7 @@ fn desktop(trust: Value) -> Desktop {
     desktop_with_hosts(trust, Value::Null)
 }
 
-fn desktop_with_hosts(trust: Value, hosts: Value) -> Desktop {
+pub(super) fn desktop_with_hosts(trust: Value, hosts: Value) -> Desktop {
     store_desktop(trust, hosts, Write::Reply(StoreReply::Refused))
 }
 
@@ -756,7 +756,7 @@ async fn check_rejected_password(d: &Desktop) {
     let unknown = moke_ssh::SshError::Io {
         kind: moke_ssh::IoKind::UnknownHost,
     };
-    assert_eq!(next.open_failure("", Some(&unknown)), "connect");
+    assert_eq!(next.open_failure("", Some(&unknown)), "unknownHost");
     id.generation += 1;
     assert!(matches!(
         next.reply(id, HostRequest::Authenticated { approval: None }, u64::MAX)

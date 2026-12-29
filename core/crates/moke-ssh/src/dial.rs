@@ -8,7 +8,7 @@ use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::hooks::{AsyncHooks, GatewayLease, Hook};
+use crate::hooks::{AsyncHooks, Fault, GatewayLease, Hook};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpSocket, TcpStream, lookup_host};
 use tokio::time::timeout;
@@ -48,7 +48,16 @@ pub(crate) async fn first_hop_peer(
     hooks.before_dial(hop).await?;
     let lease = hooks.open_dial(hop).await?;
     let direct = lease.is_none();
-    let stream = dial(host, port, lease, keepalive, |t| hooks.dial_error(t)).await?;
+    let report = |error: &io::Error| hooks.fault(hop, Fault::System(error));
+    let stream = dial(
+        host,
+        port,
+        lease,
+        keepalive,
+        |t| hooks.dial_error(t),
+        report,
+    )
+    .await?;
     stream.set_nodelay(true)?;
     let peer = if direct {
         stream.peer_addr().ok()
@@ -73,10 +82,11 @@ async fn dial(
     lease: Option<GatewayLease>,
     keepalive: bool,
     diagnose: impl FnOnce(Arc<DialTicket>) -> Hook<Option<String>>,
+    report: impl Fn(&io::Error),
 ) -> Result<TcpStream, SshError> {
     let host = unbracketed(host);
     let Some(lease) = lease else {
-        return direct(host, port, keepalive).await;
+        return direct(host, port, keepalive, report).await;
     };
     let ticket = lease.ticket();
     match through_gateway(host, port, &ticket).await {
@@ -92,7 +102,12 @@ async fn dial(
     }
 }
 
-async fn direct(host: &str, port: u16, keepalive: bool) -> Result<TcpStream, SshError> {
+async fn direct(
+    host: &str,
+    port: u16,
+    keepalive: bool,
+    report: impl Fn(&io::Error),
+) -> Result<TcpStream, SshError> {
     let connect = |addr: SocketAddr| async move {
         let socket = if addr.is_ipv4() {
             TcpSocket::new_v4()
@@ -105,32 +120,42 @@ async fn direct(host: &str, port: u16, keepalive: bool) -> Result<TcpStream, Ssh
         socket.connect(addr).await
     };
     let lookup = lookup_host((host, port));
-    resolved(lookup, RESOLVE_TIMEOUT, connect, CONNECT_TIMEOUT).await
+    resolved(lookup, RESOLVE_TIMEOUT, connect, CONNECT_TIMEOUT, report).await
 }
 
 /// Connects to the first address that answers. A name that is slow to resolve
-/// takes nothing from the time all of them have for that.
+/// takes nothing from the time all of them have for that. Only the system
+/// error that decides the result is reported.
 async fn resolved<A: IntoIterator<Item = SocketAddr>, T, C: Future<Output = io::Result<T>>>(
     lookup: impl Future<Output = io::Result<A>>,
     lookup_limit: Duration,
     connect: impl Fn(SocketAddr) -> C,
     connect_limit: Duration,
+    report: impl Fn(&io::Error),
 ) -> Result<T, SshError> {
     let unknown = SshError::Io {
         kind: IoKind::UnknownHost,
     };
-    let Ok(Ok(addrs)) = timeout(lookup_limit, lookup).await else {
-        return Err(unknown);
+    let addrs = match timeout(lookup_limit, lookup).await {
+        Ok(Ok(addrs)) => addrs,
+        Ok(Err(error)) => {
+            report(&error);
+            return Err(unknown);
+        }
+        Err(_) => return Err(unknown),
     };
     timeout(connect_limit, async {
-        let mut last = unknown;
+        let mut last = None;
         for addr in addrs {
             match connect(addr).await {
                 Ok(stream) => return Ok(stream),
-                Err(e) => last = e.into(),
+                Err(e) => last = Some(e),
             }
         }
-        Err(last)
+        Err(last.map_or(unknown, |error| {
+            report(&error);
+            error.into()
+        }))
     })
     .await?
 }
@@ -315,15 +340,49 @@ mod tests {
                 Ok([address])
             };
             let at_once = |to| async move { Ok(to) };
-            assert_eq!(resolved(slow, ample, at_once, none).await, Ok(address));
+            let quiet = |_: &io::Error| panic!("reported an error");
+            assert_eq!(
+                resolved(slow, ample, at_once, none, quiet).await,
+                Ok(address)
+            );
             let never = pending::<io::Result<[SocketAddr; 1]>>();
-            let unresolved = resolved(never, none, at_once, ample).await;
+            let unresolved = resolved(never, none, at_once, ample, quiet).await;
             assert_eq!(unresolved, Err(io(IoKind::UnknownHost)));
             // All of the addresses share one limit.
             let known = async { Ok([address, address]) };
             let silent = |_| pending::<io::Result<()>>();
-            let unanswered = resolved(known, ample, silent, none).await;
+            let unanswered = resolved(known, ample, silent, none, quiet).await;
             assert_eq!(unanswered, Err(io(IoKind::Timeout)));
+            // The system's own words come with the error that ended the dial,
+            // not with one that another address made up for.
+            let told = Mutex::new(Vec::new());
+            let note = |e: &io::Error| told.lock().unwrap().push(e.to_string());
+            let other = SocketAddr::from(([127, 0, 0, 2], 22));
+            let failing = |to: SocketAddr| async move {
+                Err::<(), _>(io::Error::other(format!("no route to {to}")))
+            };
+            let known = async { Ok([address, other]) };
+            let failed = resolved(known, ample, failing, ample, note).await;
+            assert_eq!(failed, Err(io(IoKind::Other)));
+            assert_eq!(
+                told.lock().unwrap().split_off(0),
+                ["no route to 127.0.0.2:22"]
+            );
+            let second = |to| async move {
+                if to == address {
+                    return Err(io::Error::other("first"));
+                }
+                Ok(to)
+            };
+            let known = async { Ok([address, other]) };
+            assert_eq!(
+                resolved(known, ample, second, ample, quiet).await,
+                Ok(other)
+            );
+            let lost = async { Err::<[SocketAddr; 0], _>(io::Error::other("no such host")) };
+            let failed = resolved(lost, ample, second, ample, note).await;
+            assert_eq!(failed, Err(io(IoKind::UnknownHost)));
+            assert_eq!(told.into_inner().unwrap(), ["no such host"]);
         };
         crate::runtime::block_on(async { timeout(Duration::from_secs(5), test).await.unwrap() });
     }

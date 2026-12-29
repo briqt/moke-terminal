@@ -269,8 +269,9 @@ impl Hub {
                 kernel.sessions.rejected(&link).await;
                 v.phase = "failed";
                 v.stage = "disconnected";
-                v.reason = if e == "conflict" { e } else { "connect" };
-                v.finish_open(Err(e))
+                let known = moke_desktop::message::text(e, false).is_some();
+                v.reason = if known { e } else { "connect" };
+                v.finish_open(Err(v.reason))
             }
         }
     }

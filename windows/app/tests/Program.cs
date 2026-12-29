@@ -423,11 +423,11 @@ internal static unsafe class Program
             throw new Exception("Question mismatch");
         var bytes = new System.Buffers.ArrayBufferWriter<byte>();
         const string sample = " \u03BB\"\\ ";
-        login.Question.WritePassword(bytes, 7, sample);
+        login.Question.WritePassword(bytes, 7, sample, false);
         using (var doc = JsonDocument.Parse(bytes.WrittenMemory))
         {
             var command = doc.RootElement;
-            if (command.Str("op") != "answer" || command.Number("view") != 7 ||
+            if (command.Str("op") != "answer" || command.Number("view") != 7 || command.Flag("save") ||
                 command.Number("attempt") != 5 || command.Number("ask") != 9 || command.Str("value") != sample)
                 throw new Exception("Answer mismatch");
         }
@@ -435,6 +435,16 @@ internal static unsafe class Program
         LoginQuestion.Wipe(bytes);
         if (bytes.WrittenCount != 0 || bytes.GetSpan().ContainsAnyExcept((byte)0))
             throw new Exception("Password buffer was not fully erased");
+        // Refused, the same connection asks once more.
+        var again = Parse("""
+            {"attempt":5,"ask":10,"kind":"password","again":true,"address":"example.invalid","port":22,"user":"u"}
+            """);
+        if (login.Question.Again || !login.Dismiss(5, 9) || !login.Prompt(again) || !login.Question.Again)
+            throw new Exception("Missing second password question");
+        login.Question.WritePassword(bytes, 7, sample, true);
+        using (var doc = JsonDocument.Parse(bytes.WrittenMemory))
+            if (!doc.RootElement.Flag("save") || doc.RootElement.Number("ask") != 10)
+                throw new Exception("The password would not be saved");
         login.Cancel();
         if (login.Question != null || login.Prompt(password)) throw new Exception("Cancelled prompt returned");
         login.Complete(Parse("""{"status":"cancelled"}"""));
@@ -506,6 +516,10 @@ internal static unsafe class Program
         Expect(Native.moke_switched_port("22", 2, 0, 1), 23);
         Expect(Native.moke_switched_port("23", 2, 1, 0), 22);
         Expect(Native.moke_switched_port("2200", 4, 0, 1), 0);
+        if (Native.Message("hostRefused", false) != "The host refused the connection." ||
+            Native.Message("hostRefused", true) != "目标主机拒绝连接。" || Native.Message("no such code", false) != null ||
+            Strings.HostError("config.permission") != Strings.HostError("permission"))
+            throw new Exception("Wrong error text");
         Expect(Native.moke_measure(96, 120, 30, 21, out var normal));
         Expect(Native.moke_measure(192, 120, 30, 21, out var large));
         Expect((int)large.Width, (int)normal.Width * 2);

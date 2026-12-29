@@ -9,7 +9,8 @@ use moke_kernel::{
     port::{ConfiguredSsh, Port, configured_fingerprint_key},
 };
 use moke_ssh::{
-    Agent, Hop, SshError,
+    Agent, Hop, IoKind, SshError,
+    hooks::Fault,
     known_hosts::{HostStatus, Lookup},
     local::{ConfiguredAuth, Identities, LocalEvent, LocalSsh},
 };
@@ -20,6 +21,41 @@ use zeroize::Zeroizing;
 pub enum Prompt {
     Trust(bool),
     Password(Zeroizing<String>),
+    /// A password to save with the host once the server has accepted it.
+    SavePassword(Zeroizing<String>),
+}
+
+impl Prompt {
+    /// What the user entered for an `answer` command. `save` keeps a password
+    /// with the host once the login has succeeded.
+    pub fn entered(text: Zeroizing<String>, args: &Value) -> Self {
+        if args["save"] == true {
+            Self::SavePassword(text)
+        } else {
+            Self::Password(text)
+        }
+    }
+}
+
+/// What to write to the record of a hop once the whole login has succeeded.
+/// It goes with the attempt otherwise, or once the server refuses the password.
+pub(super) struct Keep {
+    pub id: String,
+    jump: bool,
+    /// The password to save. Without it the saved one is noted as belonging
+    /// to this route.
+    pub password: Option<Zeroizing<String>>,
+}
+
+#[cfg(test)]
+impl Keep {
+    pub fn test(id: &str, password: &str) -> Self {
+        Self {
+            id: id.into(),
+            jump: false,
+            password: Some(password.to_owned().into()),
+        }
+    }
 }
 
 struct Question {
@@ -33,6 +69,13 @@ struct ControlLogin {
     cancelled: Arc<AtomicBool>,
     abort: Option<oneshot::Sender<()>>,
     deadline: Option<u64>,
+}
+
+/// What was said about the hop that failed. Kept for this attempt only.
+struct Said {
+    system: Option<std::io::ErrorKind>,
+    beyond_jump: bool,
+    text: String,
 }
 
 struct ChangedKey {
@@ -50,6 +93,12 @@ struct State {
     system: Option<Lookup>,
     authenticated: bool,
     saved_password: Option<(String, u64)>,
+    /// The hop with a password that the server has not decided on yet. True
+    /// for the jump host.
+    offered: Option<bool>,
+    keep: Vec<Keep>,
+    /// The server refused a password of this hop on this connection.
+    refused: bool,
     confirmed: Vec<(String, u64)>,
     needs_credential: bool,
     form_answered: bool,
@@ -58,6 +107,10 @@ struct State {
     jump: bool,
     agent_problem: Option<&'static str>,
     failure: Option<&'static str>,
+    said: Option<Said>,
+    detail: Option<String>,
+    /// A question was withdrawn before anybody answered it.
+    unanswered: bool,
     change: Option<ChangedKey>,
 }
 
@@ -111,12 +164,20 @@ impl Login {
     }
 
     pub fn port(self: &Arc<Self>) -> Result<Port> {
+        let owner = Arc::downgrade(self);
+        let base = self.base.clone().with_fault_report(Arc::new(
+            move |op: OperationId, _: Hop, fault: Fault<'_>| {
+                if let Some(login) = owner.upgrade().filter(|l| l.attempt == op.serial) {
+                    login.heard(fault);
+                }
+            },
+        ));
         let Some(config) = &self.host.config else {
             let target = self.host.target.clone();
             let use_agent = self.host.card["auth"] == "agent";
             let jump_agent = self.host.card["jump"]["auth"] == "agent";
             if !use_agent && !jump_agent {
-                return Ok(self.base.clone());
+                return Ok(base);
             }
             let owner = Arc::downgrade(self);
             let isolated = self
@@ -126,48 +187,44 @@ impl Login {
                 .is_some_and(config::Source::isolated);
             // The terminal's port also serves its independent management logins.
             // Each one checks the captured route again before signing.
-            return Ok(self
-                .base
-                .clone()
-                .with_local_ssh(Arc::new(move |op, expected, hop| {
-                    if expected != &target {
-                        return Err(SshError::Cancelled);
-                    }
-                    let jump = hop == Hop::Jump;
-                    if !(if jump { jump_agent } else { use_agent }) {
-                        return Ok(None);
-                    }
-                    let owner = owner.clone();
-                    Ok(Some(LocalSsh {
-                        known_hosts: Default::default(),
-                        identities: Some(Identities {
-                            agent: if isolated {
-                                crate::config::isolated_agent()
-                            } else {
-                                Agent::System
-                            },
-                            files: Some(vec![]),
-                            ..Default::default()
-                        }),
-                        report: Arc::new(move |event| {
-                            let Some(login) = owner.upgrade().filter(|l| l.attempt == op.serial)
-                            else {
-                                return;
-                            };
-                            let code = match event {
-                                LocalEvent::AgentRefused => "agentRefused",
-                                LocalEvent::AgentUnavailable => "agentUnavailable",
-                                LocalEvent::AgentEmpty => "agentEmpty",
-                                LocalEvent::Rejected { .. } => "keyRejected",
-                                _ => return,
-                            };
-                            let mut state = login.state.lock().unwrap();
-                            if state.jump == jump {
-                                state.agent_problem = Some(code);
-                            }
-                        }),
-                    }))
-                })));
+            return Ok(base.with_local_ssh(Arc::new(move |op, expected, hop| {
+                if expected != &target {
+                    return Err(SshError::Cancelled);
+                }
+                let jump = hop == Hop::Jump;
+                if !(if jump { jump_agent } else { use_agent }) {
+                    return Ok(None);
+                }
+                let owner = owner.clone();
+                Ok(Some(LocalSsh {
+                    known_hosts: Default::default(),
+                    identities: Some(Identities {
+                        agent: if isolated {
+                            crate::config::isolated_agent()
+                        } else {
+                            Agent::System
+                        },
+                        files: Some(vec![]),
+                        ..Default::default()
+                    }),
+                    report: Arc::new(move |event| {
+                        let Some(login) = owner.upgrade().filter(|l| l.attempt == op.serial) else {
+                            return;
+                        };
+                        let code = match event {
+                            LocalEvent::AgentRefused => "agentRefused",
+                            LocalEvent::AgentUnavailable => "agentUnavailable",
+                            LocalEvent::AgentEmpty => "agentEmpty",
+                            LocalEvent::Rejected { .. } => "keyRejected",
+                            _ => return,
+                        };
+                        let mut state = login.state.lock().unwrap();
+                        if state.jump == jump {
+                            state.agent_problem = Some(code);
+                        }
+                    }),
+                }))
+            })));
         };
         if !config.valid() {
             return Err("conflict");
@@ -217,11 +274,7 @@ impl Login {
                 }))
             },
         );
-        Ok(self
-            .base
-            .clone()
-            .with_local_ssh(resolver)
-            .with_configured_ssh(source))
+        Ok(base.with_local_ssh(resolver).with_configured_ssh(source))
     }
     fn cancelled(&self) -> bool {
         self.stopped.load(Ordering::Acquire) || self.cancel.load(Ordering::Acquire)
@@ -272,11 +325,12 @@ impl Login {
                     _ => "auth",
                 }
             }
-            Some(AuthFailed | AuthInput) => "auth",
+            Some(AuthFailed) => "auth",
+            Some(AuthInput) => "authInput",
             Some(HostKeyChanged | OtherHostKey) => "changed",
             Some(HostKeyRejected) => "refused",
             Some(Io {
-                kind: moke_ssh::IoKind::UnknownHost,
+                kind: IoKind::UnknownHost,
             }) if state.authenticated
                 && self.host.uses_mosh()
                 && self.host.target.jump.is_some() =>
@@ -284,8 +338,79 @@ impl Login {
                 "moshResolve"
             }
             _ if state.authenticated => "opening",
+            Some(Cancelled) if state.unanswered => "timeout",
+            // A server may close the connection over one wrong password too
+            // many, instead of refusing it.
+            Some(Io {
+                kind: IoKind::Reset,
+            }) if state.refused && state.offered.is_some() => "auth",
+            Some(Io { kind }) => self.unreached(*kind, &state),
+            Some(Protocol { .. }) if state.said.as_ref().is_some_and(|s| s.beyond_jump) => {
+                "beyondJump"
+            }
+            Some(Protocol { .. }) => "protocol",
             _ => "connect",
         })
+    }
+
+    pub(super) fn heard(&self, fault: Fault<'_>) {
+        let said = Said::new(fault);
+        if !said.text.trim().is_empty() {
+            self.state.lock().unwrap().said = Some(said);
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn dialing(&self, jump: bool) {
+        self.state.lock().unwrap().jump = jump;
+    }
+
+    fn unreached(&self, kind: IoKind, state: &State) -> &'static str {
+        use std::io::ErrorKind::{NetworkDown, NetworkUnreachable};
+        let system = state.said.as_ref().and_then(|s| s.system);
+        match kind {
+            IoKind::Timeout => "connectTimeout",
+            IoKind::UnknownHost => "unknownHost",
+            _ if matches!(system, Some(NetworkDown | NetworkUnreachable)) => "networkUnreachable",
+            IoKind::Refused if state.jump => "jumpRefused",
+            IoKind::Refused => "hostRefused",
+            IoKind::Unreachable if state.jump => "jumpUnreachable",
+            IoKind::Unreachable => "hostUnreachable",
+            // The target of a Telnet host speaks no SSH that could end.
+            IoKind::Reset if self.host.target.host.telnet && !state.jump => "disconnected",
+            IoKind::Reset => "reset",
+            IoKind::Other => "connect",
+        }
+    }
+
+    /// The session is over. Keep what explains `error` beyond its code.
+    pub fn closed(&self, error: Option<&SshError>) {
+        let mut state = self.state.lock().unwrap();
+        state.detail = match (&state.said, error) {
+            (Some(said), _) => Some(said.text.clone()),
+            (_, Some(SshError::Protocol { reason })) => Some(legible(reason)),
+            (
+                _,
+                Some(
+                    error @ (SshError::Io {
+                        kind: IoKind::Other,
+                    }
+                    | SshError::Dial { .. }
+                    | SshError::Sftp { .. }),
+                ),
+            ) => Some(error.to_string()),
+            // The message for a session that was logged in names no cause.
+            (_, Some(error @ SshError::Io { .. })) if state.authenticated => {
+                Some(error.to_string())
+            }
+            _ => None,
+        };
+    }
+
+    /// The original words of the system, the library or the server, once the
+    /// session is over. `None` when they add nothing to the message.
+    pub fn detail(&self) -> Option<String> {
+        self.state.lock().unwrap().detail.clone()
     }
     fn reject_saved(&self, state: &mut State) {
         if let Some((id, tag)) = state.saved_password.take() {
@@ -467,7 +592,7 @@ impl Login {
             s.failure = Some("conflict");
             return Err("stale");
         }
-        if matches!(prompt, Prompt::Password(_)) {
+        if matches!(prompt, Prompt::Password(_) | Prompt::SavePassword(_)) {
             if let Some(control) = &mut s.control {
                 control.deadline = None;
             }
@@ -481,6 +606,7 @@ impl Login {
         self.stopped.store(true, Ordering::Release);
         let mut s = self.state.lock().unwrap();
         s.write = None;
+        s.keep.clear();
         if let Some(q) = s.pending.take() {
             self.dismiss(q.id)
         }
@@ -489,6 +615,7 @@ impl Login {
         let mut s = self.state.lock().unwrap();
         s.latest_interrupt = s.latest_interrupt.max(id.generation);
         if s.pending.take_if(|q| q.id == id).is_some() {
+            s.unanswered = true;
             self.dismiss(id)
         }
         s.write.take_if(|(r, _)| *r == id);
@@ -514,6 +641,7 @@ impl Login {
         jump: bool,
         kind: &str,
         key: Option<(&str, &str)>,
+        again: bool,
     ) -> Result<Prompt> {
         if self.cleanup {
             return Err("cancelled");
@@ -544,6 +672,9 @@ impl Login {
                 "address":e.address,"port":e.port,"user":e.username});
             if let Some(c) = &s.control {
                 fields["command"] = c.command.into();
+            }
+            if again {
+                fields["again"] = true.into();
             }
             if let Some((algorithm, fp)) = key {
                 fields["algorithm"] = algorithm.into();
@@ -626,7 +757,7 @@ impl Login {
                     return Err("conflict");
                 }
                 if !matches!(
-                    self.question(id, jump, "trust", Some((algorithm, fingerprint)))
+                    self.question(id, jump, "trust", Some((algorithm, fingerprint)), false)
                         .await?,
                     Prompt::Trust(true)
                 ) {
@@ -704,6 +835,18 @@ impl Login {
     async fn authenticate(&self, id: RequestId, jump: bool) -> Result<HostAnswer> {
         self.recheck().await?;
         let hop = self.hop(jump)?;
+        // Asked twice for one hop, the server refused what it got first.
+        let again = {
+            let mut state = self.state.lock().unwrap();
+            let again = state.offered.take() == Some(jump);
+            if again {
+                state.refused = true;
+                state.keep.retain(|k| k.jump != jump);
+                state.confirmed.retain(|(id, _)| *id != hop.id);
+                self.reject_saved(&mut state);
+            }
+            again
+        };
         let mut answer = match &hop.auth {
             moke_domain::RouteAuth::Password => {
                 let card = if jump {
@@ -714,17 +857,10 @@ impl Login {
                 if card["auth"] != "password" {
                     return Err("agentLogin");
                 }
-                let mut pass = {
+                let (mut pass, noted) = {
                     let guard = self.catalog.writes.lock().await;
                     let (rows, _) = self.catalog.hosts(&guard).await?;
-                    let mut row = rows
-                        .into_iter()
-                        .find(|r| r.record.id == hop.id)
-                        .ok_or("missing")?;
-                    if route_host(&row.record) != *hop || auth(&row) != "password" {
-                        return Err("conflict");
-                    }
-                    Zeroizing::new(std::mem::take(&mut row.record.password))
+                    saved_password(rows, &self.catalog.routes().await, hop)?
                 };
                 let (tag, rejected) = {
                     use std::hash::BuildHasher;
@@ -732,10 +868,15 @@ impl Login {
                     let tag = saved.hasher().hash_one(&*pass);
                     (tag, saved.get(&hop.id) == Some(&tag))
                 };
+                let mut keep = None;
                 if pass.is_empty() || rejected {
-                    let Prompt::Password(input) = self.question(id, jump, "password", None).await?
-                    else {
-                        return Err("invalid");
+                    let input = match self.question(id, jump, "password", None, again).await? {
+                        Prompt::Password(input) => input,
+                        Prompt::SavePassword(input) => {
+                            keep = (!input.is_empty()).then(|| Some(input.clone()));
+                            input
+                        }
+                        Prompt::Trust(_) => return Err("invalid"),
                     };
                     if rejected && input == pass {
                         self.state
@@ -747,6 +888,16 @@ impl Login {
                     pass = input;
                 } else {
                     self.state.lock().unwrap().saved_password = Some((hop.id.clone(), tag));
+                    keep = (!noted).then_some(None);
+                }
+                let mut state = self.state.lock().unwrap();
+                state.offered = Some(jump);
+                if let Some(password) = keep.filter(|_| !self.cleanup) {
+                    state.keep.push(Keep {
+                        id: hop.id.clone(),
+                        jump,
+                        password,
+                    });
                 }
                 (None, pass)
             }
@@ -766,7 +917,7 @@ impl Login {
                 if moke_ssh::keys::is_encrypted(&pem) {
                     if pass.is_empty() {
                         let Prompt::Password(input) =
-                            self.question(id, jump, "passphrase", None).await?
+                            self.question(id, jump, "passphrase", None, false).await?
                         else {
                             return Err("invalid");
                         };
@@ -802,7 +953,7 @@ impl Login {
         })
     }
     async fn respond(
-        &self,
+        self: &Arc<Self>,
         id: RequestId,
         request: HostRequest,
         deadline: u64,
@@ -846,6 +997,10 @@ impl Login {
                         state.agent_problem = None;
                     }
                     state.saved_password = None;
+                    state.offered = None;
+                    state.refused = false;
+                    state.keep.retain(|k| k.jump != jump);
+                    state.said = None;
                     state.jump = jump;
                 }
                 let host = if self.host.config.is_some() {
@@ -897,10 +1052,25 @@ impl Login {
                     }
                 }
                 state.authenticated = true;
+                state.offered = None;
+                state.said = None;
+                let keep = std::mem::take(&mut state.keep);
                 let entered = state.form_answered && self.host.uses_mosh();
                 drop(state);
                 if let Some(config) = &self.host.config {
                     config.finish();
+                }
+                if !keep.is_empty() {
+                    // The terminal does not wait for the disk.
+                    let login = self.clone();
+                    tokio::spawn(async move {
+                        let asked = keep.iter().any(|k| k.password.is_some());
+                        let saved = login.catalog.keep_passwords(&login.host, keep).await;
+                        if saved.is_err() && asked {
+                            let event = json!({"attempt":login.attempt});
+                            (login.notify)("passwordNotSaved", event);
+                        }
+                    });
                 }
                 Ok(if entered {
                     HostAnswer::FormAnswered
@@ -912,12 +1082,22 @@ impl Login {
             _ => Err("unsupported"),
         }
     }
-    pub async fn reply(&self, id: RequestId, request: HostRequest, deadline: u64) -> HostAnswer {
+    pub async fn reply(
+        self: &Arc<Self>,
+        id: RequestId,
+        request: HostRequest,
+        deadline: u64,
+    ) -> HostAnswer {
         match self.respond(id, request, deadline).await {
             Ok(answer) => answer,
             Err("authInput") => HostAnswer::AuthInput,
             Err(code) => {
-                self.state.lock().unwrap().failure.get_or_insert(code);
+                let mut state = self.state.lock().unwrap();
+                // Once the kernel has given up on a request, its own error
+                // says why the connection ended.
+                if id.generation > state.latest_interrupt || self.cancelled() {
+                    state.failure.get_or_insert(code);
+                }
                 if matches!(code, "refused" | "changed") {
                     HostAnswer::Verified {
                         trusted: false,
@@ -930,6 +1110,35 @@ impl Login {
             }
         }
     }
+}
+
+impl Said {
+    fn new(fault: Fault<'_>) -> Self {
+        let (system, beyond_jump, text) = match fault {
+            Fault::System(error) => (Some(error.kind()), false, error.to_string()),
+            Fault::BeyondJump(reason) => (None, true, reason.to_owned()),
+            Fault::Server(reason) => (None, false, reason.to_owned()),
+        };
+        Self {
+            system,
+            beyond_jump,
+            text: legible(&text),
+        }
+    }
+}
+
+/// Text that a server may have chosen, on one line and without characters
+/// that move or reorder what is around it.
+fn legible(text: &str) -> String {
+    let reorders = |c| {
+        matches!(c, '\u{61c}' | '\u{200e}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
+            | '\u{2066}'..='\u{2069}')
+    };
+    text.chars()
+        .map(|c| if c.is_whitespace() { ' ' } else { c })
+        .filter(|&c| !c.is_control() && !reorders(c))
+        .take(600)
+        .collect()
 }
 
 /// Whether to ask and whether to persist. An existing pin is decisive

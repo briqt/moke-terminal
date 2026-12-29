@@ -64,7 +64,20 @@ pub struct Question {
     pub echo: bool,
 }
 
+/// What was said about a failed connection, besides the error that classifies
+/// it. A server chooses its own text. None of this contains a credential.
+pub enum Fault<'a> {
+    /// The system's error for the address or the name.
+    System(&'a std::io::Error),
+    /// The jump host opened no connection to the target.
+    BeyondJump(&'a str),
+    /// The server's reason for closing the connection.
+    Server(&'a str),
+}
+
 pub trait AsyncHooks: Send + Sync + 'static {
+    /// Called before the failure itself is returned, without waiting.
+    fn fault(&self, _: Hop, _: Fault<'_>) {}
     /// A configured hop checks both sources of trust before using its allowed methods.
     fn configured_auth(&self, _: Hop) -> Option<ConfiguredAuth> {
         None
@@ -90,6 +103,12 @@ pub trait AsyncHooks: Send + Sync + 'static {
     fn dial_error(&self, ticket: Arc<DialTicket>) -> Hook<Option<String>>;
     fn verify_host_key(&self, hop: Hop, key: HostKeyInfo) -> Hook<HostKeyVerdict>;
     fn credentials(&self, hop: Hop, cancelled: Box<dyn Fn() -> bool + Send>) -> Hook<Credential>;
+    /// Whether a refused password is asked for again on the same connection,
+    /// while the server still takes one: through `credentials`, or in the
+    /// terminal where it was asked for there. By default the login ends.
+    fn retries(&self) -> bool {
+        false
+    }
     fn auth_banner(&self, hop: Hop, text: String) -> Hook<()>;
     /// Whether there is a terminal to ask the user in. By default there is
     /// none, so a wrapper has to pass this and `ask_user` on like the others.
@@ -144,6 +163,9 @@ impl AsyncHooks for Expecting {
         }
         self.hooks.verify_host_key(hop, key)
     }
+    fn fault(&self, hop: Hop, fault: Fault<'_>) {
+        self.hooks.fault(hop, fault)
+    }
     fn before_dial(&self, hop: Hop) -> Hook<()> {
         self.hooks.before_dial(hop)
     }
@@ -155,6 +177,9 @@ impl AsyncHooks for Expecting {
     }
     fn credentials(&self, hop: Hop, cancelled: Box<dyn Fn() -> bool + Send>) -> Hook<Credential> {
         self.hooks.credentials(hop, cancelled)
+    }
+    fn retries(&self) -> bool {
+        self.hooks.retries()
     }
     fn auth_banner(&self, hop: Hop, text: String) -> Hook<()> {
         self.hooks.auth_banner(hop, text)

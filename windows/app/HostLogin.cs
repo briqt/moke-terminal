@@ -29,15 +29,42 @@ public sealed partial class MainWindow
         return field;
     }
 
-    private (Action<JsonObject> Apply, Action Refresh, TextBox Startup, ComboBox Jump) EditLogin(StackPanel page, StackPanel credentials,
+    private (Action<JsonObject> Apply, Func<string?> Password, Action<bool> Route, Action Refresh, TextBox Startup,
+        ComboBox Jump) EditLogin(StackPanel page, StackPanel credentials,
         RemoteHost? original, ComboBox? multiplexer, TransportFields transport, TextBox address)
     {
         string[] modes = ["password", "key", "agent"];
         var auth = Choices(Strings.Authentication, modes.Select(Strings.AuthName).ToArray());
         auth.SelectedIndex = Array.IndexOf(modes, original?.Telnet == true ? "password" : original?.Auth ?? "password");
         credentials.Children.Add(auth);
-        var passwordNote = new TextBlock { Text = Strings.PasswordOnConnect, Style = StyleFor("Subtle"), TextWrapping = TextWrapping.Wrap };
-        credentials.Children.Add(passwordNote);
+        // The saved password is never shown. An empty field leaves it alone.
+        var secret = Columns(2);
+        secret.ColumnDefinitions[1].Width = GridLength.Auto;
+        var password = FormPassword(Strings.Password);
+        password.MinWidth = 0;
+        var clear = new Button { Content = Strings.ClearKey, VerticalAlignment = VerticalAlignment.Bottom };
+        Describe(clear, Strings.ClearPassword);
+        hostPassword = password;
+        Cell(secret, password, 0);
+        Cell(secret, clear, 1);
+        credentials.Children.Add(secret);
+        bool sameEndpoint = true, cleared = false;
+        string selectedId = original?.JumpId ?? "", networkId = original?.NetworkId ?? "";
+        void UpdatePassword()
+        {
+            // A jump host has a network of its own.
+            bool saved = original is { PasswordSaved: true } && !cleared && sameEndpoint && selectedId == original.JumpId &&
+                (selectedId != "" || networkId == original.NetworkId);
+            password.PlaceholderText = saved ? Strings.PasswordSaved : Strings.PasswordOnConnect;
+            clear.Visibility = saved ? Visibility.Visible : Visibility.Collapsed;
+        }
+        clear.Click += (_, _) =>
+        {
+            cleared = true;
+            UpdatePassword();
+            password.Focus(FocusState.Programmatic);
+        };
+        UpdatePassword();
         var keys = new StackPanel { Spacing = 6 };
         credentials.Children.Add(keys);
         var row = Columns(2);
@@ -175,7 +202,7 @@ public sealed partial class MainWindow
         });
         void UpdateAuth()
         {
-            passwordNote.Visibility = auth.SelectedIndex == 0 ? Visibility.Visible : Visibility.Collapsed;
+            secret.Visibility = auth.SelectedIndex == 0 ? Visibility.Visible : Visibility.Collapsed;
             keys.Visibility = auth.SelectedIndex == 1 ? Visibility.Visible : Visibility.Collapsed;
             if (auth.SelectedIndex == 1) LoadKeys();
         }
@@ -184,7 +211,6 @@ public sealed partial class MainWindow
 
         var choices = new List<RemoteHost>();
         var jump = Choices(Strings.JumpHost);
-        string selectedId = original?.JumpId ?? "";
         void RefreshJumps()
         {
             if (jump.SelectedIndex == 0) selectedId = "";
@@ -204,8 +230,13 @@ public sealed partial class MainWindow
         }
         RefreshJumps();
         page.Children.Add(jump);
-        var selectedNetwork = NetworkSelector(page, original?.NetworkId ?? "", address,
-            jump, () => jump.SelectedIndex > 0 && jump.SelectedIndex <= choices.Count ? choices[jump.SelectedIndex - 1] : null);
+        NetworkSelector(page, networkId, address, jump,
+            () => jump.SelectedIndex > 0 && jump.SelectedIndex <= choices.Count ? choices[jump.SelectedIndex - 1] : null,
+            id =>
+            {
+                networkId = id;
+                UpdatePassword();
+            });
         var startup = HostField(Strings.Startup, original?.Startup ?? "");
 
         if (multiplexer != null)
@@ -222,7 +253,7 @@ public sealed partial class MainWindow
                 args["keyId"] = keyId;
                 args["startupCommand"] = startup.Text;
             }
-            args["networkId"] = selectedNetwork();
+            args["networkId"] = networkId;
             if (jump.SelectedIndex > 0)
             {
                 var selected = choices[jump.SelectedIndex - 1];
@@ -231,7 +262,23 @@ public sealed partial class MainWindow
             }
             else args["jumpHostId"] = jump.SelectedIndex == 0 ? "" : selectedId;
         }
-        return (Apply, RefreshJumps, startup, jump);
+        jump.SelectionChanged += (_, _) =>
+        {
+            if (jump.SelectedIndex < 0) return;
+            selectedId = jump.SelectedIndex == 0 ? "" : choices[jump.SelectedIndex - 1].Id;
+            UpdatePassword();
+        };
+        string? Password()
+        {
+            if (transport.Telnet || auth.SelectedIndex != 0) return null;
+            return password.Password.Length > 0 ? password.Password : cleared ? "" : null;
+        }
+        void Route(bool same)
+        {
+            sameEndpoint = same;
+            UpdatePassword();
+        }
+        return (Apply, Password, Route, RefreshJumps, startup, jump);
     }
 
     private static Border KeyRemovalPrompt(string name, JsonElement users, bool changed, Action cancel, Action confirm)
@@ -342,7 +389,9 @@ public sealed partial class MainWindow
             finally { file.IsEnabled = true; }
         };
         cancel.Click += (_, _) => Back();
-        save.Click += (_, _) =>
+        save.Click += (_, _) => Save();
+        SubmitOnEnter(form, Save);
+        void Save()
         {
             if (!Active() || hostWrite || host.Closing) return;
             string source = method.SelectedIndex switch { 0 => "file", 1 => "import", _ => algorithm.SelectedIndex == 0 ? "ed25519" : "rsa4096" };
@@ -366,7 +415,7 @@ public sealed partial class MainWindow
                 HostEditor.IsEnabled = true;
                 Error("busy");
             }
-        };
+        }
         cancelKey = Back;
         HostEditor.Content = form;
         HostEditor.ChangeView(null, 0, null, true);

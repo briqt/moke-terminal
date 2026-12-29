@@ -13,7 +13,7 @@ use std::sync::{Arc, OnceLock};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
-use crate::hooks::AsyncHooks;
+use crate::hooks::{AsyncHooks, Fault};
 use crate::known_hosts::{HostStatus, Records};
 use crate::local::{LocalEvent, LocalSsh};
 use crate::runtime::SshExecutor;
@@ -247,13 +247,14 @@ impl client::Handler for ClientHandler {
     ) -> Result<(), Self::Error> {
         match reason {
             client::DisconnectReason::ReceivedDisconnect(info) => {
+                let text: String = info
+                    .message
+                    .chars()
+                    .filter(|c| !c.is_control())
+                    .take(512)
+                    .collect();
+                self.hooks.fault(self.hop, Fault::Server(&text));
                 if let Some(local) = &self.local {
-                    let text = info
-                        .message
-                        .chars()
-                        .filter(|c| !c.is_control())
-                        .take(512)
-                        .collect();
                     (local.report)(LocalEvent::Disconnected(text));
                 }
                 Ok(())
@@ -410,7 +411,13 @@ impl SshConnect {
                     0,
                 ),
             )
-            .await??;
+            .await?
+            .inspect_err(|error| {
+                if matches!(error, russh::Error::ChannelOpenFailure(_)) {
+                    let reason = error.to_string();
+                    self.hooks.fault(Hop::Target, Fault::BeyondJump(&reason));
+                }
+            })?;
             let target = self
                 .login(
                     crate::channel::jump_stream(executor.clone(), channel, route.jump.clone()),
