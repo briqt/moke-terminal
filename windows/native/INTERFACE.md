@@ -739,7 +739,8 @@ Passwords and registration keys are absent from the listing.
 - `networkSave` creates a row when the ID is absent. For `PROXY`, supply
   `proxyType` (SOCKS5, SOCKS4, HTTP or HTTPS), `proxyHost`, `proxyPort`,
   `username` and `extraCaPem`. Set `keepPassword` to retain an existing
-  credential at the same endpoint. For `TAILSCALE`, supply `controlUrl`
+  credential only when the proxy type, host, port, username and trusted
+  roots are unchanged. For `TAILSCALE`, supply `controlUrl`
   and `deviceName`. Set `login` to start login after saving and `useKey`
   to register with a key. Only the top-level `value` supplies a password
   or registration key. Return the saved ID. A save is not a login receipt.

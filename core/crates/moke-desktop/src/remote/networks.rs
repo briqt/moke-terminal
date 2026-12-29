@@ -118,6 +118,18 @@ fn draft_network(
     {
         return Err("proxyUser");
     }
+    n.extra_ca_pem = if n.proxy_type == RestoreProxyType::Https {
+        text("extraCaPem")?.trim().into()
+    } else {
+        String::new()
+    };
+    if !n.extra_ca_pem.is_empty()
+        && (!n.extra_ca_pem.starts_with("-----BEGIN CERTIFICATE-----")
+            || !n.extra_ca_pem.ends_with("-----END CERTIFICATE-----")
+            || n.extra_ca_pem.len() > 32768)
+    {
+        return Err("ca");
+    }
     if n.proxy_type == RestoreProxyType::Socks4 {
         n.password.clear();
     } else if args["keepPassword"] != true {
@@ -130,21 +142,10 @@ fn draft_network(
             || b.record.proxy_port != n.proxy_port
             || b.record.proxy_type != n.proxy_type
             || b.record.username != n.username
+            || b.record.extra_ca_pem != n.extra_ca_pem
     }) {
-        // A saved credential is scoped to its original proxy endpoint.
+        // A saved credential is scoped to its original endpoint and trust settings.
         return Err("proxyCredentials");
-    }
-    n.extra_ca_pem = if n.proxy_type == RestoreProxyType::Https {
-        text("extraCaPem")?.trim().into()
-    } else {
-        String::new()
-    };
-    if !n.extra_ca_pem.is_empty()
-        && (!n.extra_ca_pem.starts_with("-----BEGIN CERTIFICATE-----")
-            || !n.extra_ca_pem.ends_with("-----END CERTIFICATE-----")
-            || n.extra_ca_pem.len() > 32768)
-    {
-        return Err("ca");
     }
     Ok((row, Secret::default()))
 }
@@ -314,4 +315,30 @@ impl Catalog {
         }
         outcome(self.network_edit(&mut guard, edit).await?, &row.record.id)
     }
+}
+
+#[test]
+fn https_password_is_bound_to_the_trusted_roots() {
+    let mut args = json!({
+        "kind":"PROXY", "name":"relay", "proxyType":"HTTPS", "proxyHost":"relay.invalid",
+        "proxyPort":443, "username":"guest", "extraCaPem":""
+    });
+    let input = |value: &str| InputText::new(value.to_owned());
+    let (original, _) = draft_network(&args, None, input("old")).unwrap();
+    args["keepPassword"] = true.into();
+    args["extraCaPem"] = "-----BEGIN CERTIFICATE-----\nAQ==\n-----END CERTIFICATE-----".into();
+    assert!(matches!(
+        draft_network(&args, Some(&original), input("")),
+        Err("proxyCredentials")
+    ));
+    args["keepPassword"] = false.into();
+    let (updated, _) = draft_network(&args, Some(&original), input("new")).unwrap();
+    args["keepPassword"] = true.into();
+    let (same, _) = draft_network(&args, Some(&updated), input("")).unwrap();
+    assert!(same.record.password == "new");
+    args["extraCaPem"] = "".into();
+    assert!(matches!(
+        draft_network(&args, Some(&updated), input("")),
+        Err("proxyCredentials")
+    ));
 }
