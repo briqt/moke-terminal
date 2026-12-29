@@ -184,6 +184,7 @@ fn desktop_session() {
     enter(&ui, r#"printf '%s %s\n' 'SSH' '已连接'"#);
     until("SSH output", || screen.output().contains("SSH 已连接"));
     assert!(!screen.output().contains("stale"));
+    remote_clipboard(&ui);
     capture(&ui, &dir, "ssh.png");
     let dimensions = || (screen.width(), screen.height(), ui.size.get());
     let connected = dimensions();
@@ -822,5 +823,36 @@ fn settings_and_directory(ui: &Rc<Window>, dir: &Path) {
     enter(ui, "cd");
     until("reset preference", || {
         s.ready() && !s.enabled("newTabAtHome")
+    });
+}
+
+fn remote_clipboard(ui: &Window) {
+    let screen = &ui.screen;
+    let path = "file:///tmp/first.png";
+    let file = gdk::ContentProvider::for_bytes(
+        "text/uri-list",
+        &glib::Bytes::from_owned(format!("{path}\r\n").into_bytes()),
+    );
+    let plain = gdk::ContentProvider::for_value(&path.to_value());
+    let board = screen.clipboard();
+    board
+        .set_content(Some(&gdk::ContentProvider::new_union(&[file, plain])))
+        .unwrap();
+    screen.paste(None);
+    until("remote file offer", || !screen.reading_clipboard());
+    board.set_text("text-only");
+    screen.paste(None);
+    until("remote text", || screen.output().contains("text-only"));
+    assert!(!screen.output().contains(path));
+    ui.key(
+        ui.focus.get(),
+        VtInput::Character {
+            scalar: 'u' as u32,
+            physical: true,
+            modifiers: 4,
+        },
+    );
+    until("clear pasted text", || {
+        !screen.output().contains("text-only")
     });
 }

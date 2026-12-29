@@ -290,6 +290,13 @@ impl Window {
         self.submitted(self.host.command(id, command)).then_some(id)
     }
 
+    pub(crate) fn remote_session(&self, focus: Focus) -> bool {
+        self.panes
+            .borrow()
+            .iter()
+            .any(|p| p.view == focus.view && p.group.is_some())
+    }
+
     pub fn text(&self, f: Focus, text: &str, paste: bool) {
         if !text.is_empty() && self.screen.focus() == Some(f) {
             self.submitted(self.host.text(f, text, paste));
