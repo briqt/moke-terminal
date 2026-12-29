@@ -4,6 +4,10 @@ on:
   push:
     tags: [ 'v*' ]
 
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
 permissions:
   contents: read
 
@@ -256,9 +260,16 @@ jobs:
         with:
           name: Moke Terminal ${{ github.ref_name }}
           # SemVer 后缀（如 -rc.1）只发布为 GitHub Pre-release，且绝不占用 Latest。
+          draft: ${{ contains(github.ref_name, '-') }}
           prerelease: ${{ contains(github.ref_name, '-') }}
           make_latest: ${{ contains(github.ref_name, '-') && 'false' || 'true' }}
           generate_release_notes: false
           fail_on_unmatched_files: true
           files: dist/*
           body_path: notes/release-notes.md
+
+      - name: Publish the prerelease after all assets are uploaded
+        if: contains(github.ref_name, '-')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
