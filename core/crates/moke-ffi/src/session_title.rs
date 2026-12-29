@@ -36,16 +36,6 @@ pub struct SessionTitleOverrides {
 }
 
 #[uniffi::remote(Record)]
-pub struct SessionTitleEntry {
-    pub target_stamp: String,
-    pub custom_prefix: Option<String>,
-    pub custom_title: Option<String>,
-    pub automatic_prefix: String,
-    pub automatic_title: String,
-    pub copy_mark: Option<String>,
-}
-
-#[uniffi::remote(Record)]
 pub struct SessionCloseDecision {
     pub selection: Option<TmuxSelection>,
     pub other_clients: i32,
@@ -94,86 +84,8 @@ pub fn session_inherit_titles(
 }
 
 #[uniffi::export]
-pub fn session_osc_title(use_mosh: bool, raw: String) -> String {
-    domain::session_osc_title(use_mosh, &raw)
-}
-
-#[uniffi::export]
 pub fn session_automatic_prefix(scope: TmuxScope, state: SessionTmuxState, alive: bool) -> String {
     domain::session_automatic_prefix(&scope, &state, alive)
-}
-
-#[uniffi::export]
-pub fn session_title_fallback(
-    host_label: String,
-    directory_label: Option<String>,
-    directory_path: Option<String>,
-) -> String {
-    let directory = directory_label.as_deref().zip(directory_path.as_deref());
-    domain::session_title_fallback(&host_label, directory)
-}
-
-#[uniffi::export]
-pub fn session_automatic_title(
-    use_mosh: bool,
-    pane_title: Option<String>,
-    osc: String,
-) -> Option<String> {
-    domain::session_automatic_title(use_mosh, pane_title.as_deref(), &osc)
-}
-
-#[uniffi::export]
-pub fn session_main_title(
-    automatic: String,
-    custom: Option<String>,
-    mark: Option<String>,
-    has_collision: bool,
-) -> String {
-    domain::session_main_title(
-        &automatic,
-        custom.as_deref(),
-        mark.as_deref(),
-        has_collision,
-    )
-}
-
-#[uniffi::export]
-pub fn session_display_title(
-    prefix: Option<String>,
-    title: Option<String>,
-    automatic_prefix: String,
-    automatic_title: String,
-    mark: Option<String>,
-    has_collision: bool,
-) -> String {
-    domain::session_display_title(
-        prefix.as_deref(),
-        title.as_deref(),
-        &automatic_prefix,
-        &automatic_title,
-        mark.as_deref(),
-        has_collision,
-    )
-}
-
-#[uniffi::export]
-pub fn session_display_titles(entries: Vec<SessionTitleEntry>) -> Vec<String> {
-    domain::session_display_titles(&entries)
-}
-
-#[uniffi::export]
-pub fn session_next_copy_mark(marks: Vec<Option<String>>) -> String {
-    domain::session_next_copy_mark(marks.iter().map(Option::as_deref))
-}
-
-#[uniffi::export]
-pub fn session_title_preview(
-    prefix: String,
-    title: String,
-    automatic_prefix: String,
-    automatic_title: String,
-) -> String {
-    domain::session_title_preview(&prefix, &title, &automatic_prefix, &automatic_title)
 }
 
 #[uniffi::export]
@@ -228,11 +140,15 @@ pub struct SessionRowRequest {
     pub mosh: bool,
     pub telnet: bool,
     pub ungrouped: bool,
+    pub custom_prefix: String,
 }
 
 #[uniffi::remote(Record)]
 pub struct SessionRowText {
     pub title: String,
+    pub automatic_prefix: String,
+    pub automatic_title: String,
+    pub idle_includes_label: bool,
     pub before: String,
     pub idle: String,
     pub after: String,
@@ -240,19 +156,22 @@ pub struct SessionRowText {
 
 #[uniffi::export]
 pub fn session_row(input: SessionRowRequest) -> SessionRowText {
-    domain::session_row(SessionRowInput {
-        label: &input.label,
-        address: &input.address,
-        user: &input.user,
-        custom: &input.custom,
-        remote_session: &input.remote_session,
-        program_title: &input.program_title,
-        directory: &input.directory,
-        home: &input.home,
-        mosh: input.mosh,
-        telnet: input.telnet,
-        ungrouped: input.ungrouped,
-    })
+    domain::session_row_with_prefix(
+        SessionRowInput {
+            label: &input.label,
+            address: &input.address,
+            user: &input.user,
+            custom: &input.custom,
+            remote_session: &input.remote_session,
+            program_title: &input.program_title,
+            directory: &input.directory,
+            home: &input.home,
+            mosh: input.mosh,
+            telnet: input.telnet,
+            ungrouped: input.ungrouped,
+        },
+        &input.custom_prefix,
+    )
 }
 
 #[uniffi::export]

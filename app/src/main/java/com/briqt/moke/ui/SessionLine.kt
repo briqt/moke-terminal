@@ -31,10 +31,10 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.transform
 
-internal fun sessionLine(row: SessionRowText, groupBy: GroupBy, host: String, status: String?): String {
+internal fun sessionLine(row: SessionRowText, groupBy: GroupBy, status: String?): String {
     val message = status?.takeIf { it.isNotBlank() }
-    // Without a username the idle address may already be the host label.
-    val prefix = if (groupBy == GroupBy.HOST || (message == null && row.idle == host)) "" else row.before
+    val showHost = groupBy == GroupBy.CONNECTION || groupBy == GroupBy.NONE
+    val prefix = if (showHost && (message != null || !row.idleIncludesLabel)) row.before else ""
     return prefix + (message ?: row.idle) + row.after
 }
 

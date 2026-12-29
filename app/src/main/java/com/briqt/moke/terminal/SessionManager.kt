@@ -62,7 +62,6 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -154,12 +153,15 @@ class TermSession internal constructor(
     // A remote home path is not known from login alone. Shell reports can still identify "~".
     private val automatic = MutableStateFlow(SessionRowRequest(
         label = group.name.coreText(), address = host.host.coreText(), user = host.username.coreText(),
-        custom = "", remoteSession = "", programTitle = "", directory = "", home = "",
+        custom = "", customPrefix = "", remoteSession = "", programTitle = "", directory = "", home = "",
         // Keep the optional host part available when a page changes its grouping.
         mosh = usesMosh, telnet = host.isTelnet, ungrouped = true,
     ))
     internal val automaticRow = automatic.asStateFlow()
-    internal var unnumbered: SessionRowText = SessionTitlePolicy.row(automatic.value, customPrefix.value, customTitle.value)
+    private var resolvedPrefix = customPrefix.value
+    private var resolvedTitle = customTitle.value
+    private var prefixSource: TmuxUiState? = null
+    internal var unnumbered: SessionRowText = SessionTitlePolicy.row(automatic.value, resolvedPrefix, resolvedTitle)
         private set
     private val visible = MutableStateFlow(unnumbered)
     internal val row = visible.asStateFlow()
@@ -242,31 +244,48 @@ class TermSession internal constructor(
         ))
     }
 
-    private fun resolve(input: SessionRowRequest) {
+    /** Only a changed name needs a pass over the other sessions. */
+    private fun resolve(input: SessionRowRequest): Boolean {
+        val prefix = customPrefix.value
+        val title = customTitle.value
+        if (automatic.value == input && resolvedPrefix == prefix && resolvedTitle == title) return false
+        val old = unnumbered
         automatic.value = input
-        unnumbered = SessionTitlePolicy.row(input, customPrefix.value, customTitle.value)
+        resolvedPrefix = prefix
+        resolvedTitle = title
+        unnumbered = SessionTitlePolicy.row(input, prefix, title)
+        if (undecided) {
+            updateDisplayTitle(unnumbered.title)
+            return false
+        }
+        if (old.title != unnumbered.title) return true
+        if (old != unnumbered) updateDisplayTitle(displayTitleState.value)
+        return false
     }
 
-    internal fun refreshAutomaticTitle(settled: Boolean = false) {
+    internal fun refreshAutomaticTitle(settled: Boolean = false): Boolean {
         if (settled) retainingTitle = false
         val tmux = tmuxState.value
         metadata.update(tmux, alive.value)
         if (!alive.value) {
             // Keep the last automatic values, but the user can still rename this row.
-            resolve(automatic.value)
-            return
+            return resolve(automatic.value)
         }
         // A failed observation does not prove a return to the shell.
         if (destination.value is Destination.Remote && tmux.currentBinding == null) {
             if (tmux.presence !is TmuxPresence.Shell || tmux.snapshot?.verified != true || tmux.targetChanged) {
-                resolve(automatic.value)
-                return
+                return resolve(automatic.value)
             }
             destination.value = Destination.Shell
             lastDirectory = null
             retainingTitle = false
         }
-        val remote = SessionTitlePolicy.automaticPrefix(scopeKey, tmux, true)
+        val remote = when {
+            tmux.currentBinding == null -> ""
+            prefixSource === tmux -> automatic.value.remoteSession
+            else -> SessionTitlePolicy.automaticPrefix(scopeKey, tmux, true)
+        }
+        prefixSource = tmux.takeIf { it.currentBinding != null }
         if (!undecided) tmux.currentBinding?.session?.let { destination.value = Destination.Remote(it.listKey()) }
         directory.value?.let { lastDirectory = it }
         val bound = tmux.currentBinding
@@ -277,7 +296,7 @@ class TermSession internal constructor(
         }
         val path = directory.value?.path ?: rowDirectory.value
         if (bound != null || !program.isNullOrBlank() || path != null) retainingTitle = false
-        resolve(if (retainingTitle) automatic.value else automatic.value.copy(
+        return resolve(if (retainingTitle) automatic.value else automatic.value.copy(
             remoteSession = remote,
             programTitle = program?.takeIf(::wellFormedUtf16).orEmpty(),
             directory = path.orEmpty(),
@@ -481,10 +500,9 @@ class SessionManager internal constructor(
         old?.let { dispose(it, true) }
         consume?.takeUnless { it === old }?.let { dispose(it, true) }
         if (ts.keepAliveEligible) MokeSessionService.ensureRunning(appContext)
-        val titleChanges = merge(ts.title.map { Unit }, ts.customTitle.map { Unit }, ts.customPrefix.map { Unit },
-            ts.tmuxShown.map { Unit }, ts.alive.map { Unit }, ts.directory.map { Unit },
-            ts.rowDirectory.map { Unit }, ts.transport.program.map { it?.title }.distinctUntilChanged().map { Unit })
-            .onEach { ts.refreshAutomaticTitle(); refreshDisplayTitles() }
+        val titleChanges = combine(ts.title, ts.customTitle, ts.customPrefix, ts.tmuxShown, ts.alive, ts.directory,
+            ts.rowDirectory, ts.transport.program.map { it?.title }.distinctUntilChanged()) { Unit }
+            .onEach { if (ts.refreshAutomaticTitle()) refreshDisplayTitles() }
         val reports = ts.transport.program.distinctUntilChangedBy { it?.copy(app = "", title = "") }.onEach { reported(ts, it) }
         sessionJobs[ts.connectionId] = scope.launch { titleChanges.launchIn(this); reports.launchIn(this) }
         refreshDisplayTitles()
@@ -674,8 +692,7 @@ class SessionManager internal constructor(
 
     // The terminal can change its title and ring in the same frame, before the flow collector runs.
     private fun notificationTitle(ts: TermSession): String {
-        ts.refreshAutomaticTitle()
-        refreshDisplayTitles()
+        if (ts.refreshAutomaticTitle()) refreshDisplayTitles()
         return ts.displayTitle.value
     }
 

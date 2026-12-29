@@ -77,6 +77,18 @@ class SessionAttentionTest {
         assertEquals("Saved", third.displayTitle.value)
     }
 
+    @Test fun choosingARemoteSessionDoesNotReserveTheHostName() {
+        val host = Host(label = "Work", host = "box", username = "dev").summary()
+        val pending = app.sessions.open(host, networkEpoch = 0, ephemeral = true, undecided = true)
+        val shell = app.sessions.open(host, networkEpoch = 0, ephemeral = true)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(pending.undecided)
+        assertEquals("Work", shell.displayTitle.value)
+        pending.dataReady.value = true
+        assertTrue(app.sessions.settle(pending))
+        assertEquals("Work (2)", shell.displayTitle.value)
+    }
+
     @Before fun inFront() {
         TerminalAlerts.resetVisibilityForTest()
         TerminalAlerts.onAppStarted()

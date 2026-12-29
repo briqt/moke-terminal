@@ -166,49 +166,6 @@ fn user_values_trim_like_the_app_and_blank_restores_automatic() {
 }
 
 #[test]
-fn display_keeps_prefix_and_title_independent() {
-    let d = |p, t, ap, at| session_display_title(p, t, ap, at, None, false);
-    assert_eq!(
-        d(Some("user prefix"), None, "tmux", "pane"),
-        "user prefix · pane"
-    );
-    assert_eq!(
-        d(None, Some("user title"), "tmux", "pane"),
-        "tmux · user title"
-    );
-    assert_eq!(
-        d(Some("  "), Some("user title"), "tmux", "pane"),
-        "tmux · user title"
-    );
-    assert_eq!(
-        d(Some("user prefix"), Some(" "), "tmux", "pane"),
-        "user prefix · pane"
-    );
-    assert_eq!(d(None, None, "", "pane"), "pane");
-    assert_eq!(d(None, Some(" user title "), "", "pane"), "user title");
-    assert_eq!(d(None, None, " ", "pane"), "  · pane");
-}
-
-#[test]
-fn copy_mark_decorates_only_a_colliding_automatic_title() {
-    assert_eq!(
-        session_main_title("work", None, Some("(2)"), true),
-        "work (2)"
-    );
-    assert_eq!(session_main_title("work", None, Some("(2)"), false), "work");
-    assert_eq!(session_main_title("work", None, Some(" "), true), "work");
-    assert_eq!(session_main_title("work", None, None, true), "work");
-    assert_eq!(
-        session_main_title("work", Some("API"), Some("(2)"), true),
-        "API"
-    );
-    assert_eq!(
-        session_display_title(Some("p"), None, "tmux", "work", Some("(2)"), true),
-        "p · work (2)"
-    );
-}
-
-#[test]
 fn mosh_prefixes_are_removed_in_any_case_and_spacing() {
     for (raw, want) in [
         ("[mosh] root@server", "root@server"),
@@ -232,38 +189,6 @@ fn mosh_prefixes_are_removed_in_any_case_and_spacing() {
     assert_eq!(
         session_osc_title(true, &format!("[mosh] {}", "x".repeat(4096))),
         "x".repeat(4096)
-    );
-}
-
-#[test]
-fn verified_pane_title_wins_over_terminal_title() {
-    assert_eq!(
-        session_automatic_title(false, Some("host"), "OSC"),
-        Some("host".into())
-    );
-    assert_eq!(
-        session_automatic_title(true, Some("[mosh] literal"), "OSC"),
-        Some("[mosh] literal".into())
-    );
-    assert_eq!(session_automatic_title(false, Some(""), "OSC"), None);
-    assert_eq!(
-        session_automatic_title(false, Some(" \u{3000}"), "OSC"),
-        None
-    );
-    assert_eq!(
-        session_automatic_title(false, Some("a\u{2028}b"), "OSC"),
-        None
-    );
-    assert_eq!(
-        session_automatic_title(true, None, "[mosh] OSC task"),
-        Some("OSC task".into())
-    );
-    assert_eq!(session_automatic_title(true, None, "[mosh] "), None);
-    assert_eq!(session_automatic_title(false, None, "bad\u{1b}title"), None);
-    assert_eq!(session_title_fallback("Work", None), "Work");
-    assert_eq!(
-        session_title_fallback("Work", Some(("peer", "/p"))),
-        "peer /p"
     );
 }
 
@@ -365,29 +290,6 @@ fn automatic_prefix_needs_a_confirmed_binding_or_a_witnessed_ended_one() {
 }
 
 #[test]
-fn collisions_are_counted_per_target_on_the_main_title() {
-    let entry = |stamp: &str, custom: Option<&str>, automatic: &str, mark: Option<&str>| {
-        SessionTitleEntry {
-            target_stamp: stamp.into(),
-            custom_prefix: None,
-            custom_title: custom.map(Into::into),
-            automatic_prefix: String::new(),
-            automatic_title: automatic.into(),
-            copy_mark: mark.map(Into::into),
-        }
-    };
-    let titles = session_display_titles(&[
-        entry("a", None, "work", None),
-        entry("a", None, "work", Some("(2)")),
-        entry("b", None, "work", Some("(3)")),
-        entry("a", Some(" work "), "build", Some("(4)")),
-        entry("a", None, "build", Some("(5)")),
-    ]);
-    assert_eq!(titles, ["work", "work (2)", "work", "work", "build"]);
-    assert!(session_display_titles(&[]).is_empty());
-}
-
-#[test]
 fn next_copy_mark_takes_the_smallest_free_number() {
     assert_eq!(session_next_copy_mark([]), "(2)");
     assert_eq!(
@@ -403,24 +305,6 @@ fn next_copy_mark_takes_the_smallest_free_number() {
         session_next_copy_mark([Some("(2"), Some("()"), Some("(x)")]),
         "(2)"
     );
-}
-
-#[test]
-fn preview_trims_and_never_adds_an_empty_separator() {
-    assert_eq!(
-        session_title_preview("", "", "first", "building"),
-        "first · building"
-    );
-    assert_eq!(
-        session_title_preview("  manual  ", "", "first", "b"),
-        "manual · b"
-    );
-    assert_eq!(
-        session_title_preview(" \t", "  ", " first ", " building "),
-        "first · building"
-    );
-    assert_eq!(session_title_preview("", "", "", ""), "");
-    assert_eq!(session_title_preview("", "x", "", ""), "x");
 }
 
 #[test]
