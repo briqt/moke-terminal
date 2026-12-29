@@ -169,6 +169,47 @@ struct Binding {
     context: ITfContext,
     previous: Option<ITfDocumentMgr>,
 }
+
+/// What a window had before the document that it has now. An edit may move the
+/// focus, so a binding can still be waiting for the end of that edit when the
+/// next one takes the window. What it then gives back is no longer its own.
+struct Held {
+    window: HWND,
+    document: ITfDocumentMgr,
+    previous: Option<ITfDocumentMgr>,
+}
+thread_local! {
+    static HELD: RefCell<Option<Held>> = const { RefCell::new(None) };
+}
+
+/// Returns what the window goes back to once `document` lets go of it, given
+/// that it had `before` until now.
+fn take_window(
+    window: HWND,
+    document: &ITfDocumentMgr,
+    before: Option<ITfDocumentMgr>,
+) -> Option<ITfDocumentMgr> {
+    HELD.with_borrow_mut(|held| {
+        let previous = match held.take() {
+            Some(h) if h.window == window && before.as_ref() == Some(&h.document) => h.previous,
+            _ => before,
+        };
+        *held = Some(Held {
+            window,
+            document: document.clone(),
+            previous: previous.clone(),
+        });
+        previous
+    })
+}
+
+/// Whether `document` still has the window, which it gives up with this.
+fn release_window(window: HWND, document: &ITfDocumentMgr) -> bool {
+    HELD.with_borrow_mut(|held| {
+        held.take_if(|h| h.window == window && h.document == *document)
+            .is_some()
+    })
+}
 impl Context {
     pub fn new(
         window: *mut c_void,
@@ -189,7 +230,8 @@ impl Context {
             let context = context.ok_or(Error::from(E_FAIL))?;
             document.Push(&context)?;
             // A null previous manager is a normal initial association.
-            let previous = thread.0.AssociateFocus(state.window, &document).ok();
+            let before = thread.0.AssociateFocus(state.window, &document).ok();
+            let previous = take_window(state.window, &document, before);
             let binding = Binding {
                 thread,
                 document,
@@ -258,10 +300,12 @@ impl Binding {
             {
                 let _ = service.TerminateComposition(None);
             }
-            let _ = self
-                .thread
-                .0
-                .AssociateFocus(state.window, self.previous.as_ref());
+            if release_window(state.window, &self.document) {
+                let _ = self
+                    .thread
+                    .0
+                    .AssociateFocus(state.window, self.previous.as_ref());
+            }
             if self
                 .thread
                 .0
@@ -672,6 +716,54 @@ mod tests {
             assert!(matches!(msg,Message::Text(text) if text==sample));
             assert!(state.text.borrow().is_empty() && rx.try_recv().is_err());
         }
+    }
+
+    #[test]
+    fn a_binding_that_lets_go_late_leaves_the_window_to_the_next() -> Result<()> {
+        use windows::Win32::{
+            System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx},
+            UI::WindowsAndMessaging::{
+                CreateWindowExW, DestroyWindow, WINDOW_EX_STYLE, WS_OVERLAPPEDWINDOW,
+            },
+        };
+        unsafe {
+            CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
+            let window = CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                w!("STATIC"),
+                None,
+                WS_OVERLAPPEDWINDOW,
+                0,
+                0,
+                80,
+                24,
+                None,
+                None,
+                None,
+                None,
+            )?;
+            let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+            let had = |c: &Context| {
+                let b = c.binding.as_ref().unwrap();
+                b.thread.0.AssociateFocus(window, &b.document).ok() == Some(b.document.clone())
+            };
+            let mut first = Context::new(window.0, tx.clone(), None)?;
+            assert!(had(&first));
+            let before = first.binding.as_ref().unwrap().previous.clone();
+            // An edit is still under way as the focus goes and comes back.
+            first.state.draining.set(true);
+            first.blur();
+            let mut second = Context::new(window.0, tx, None)?;
+            first.state.draining.set(false);
+            first.state.flush();
+            assert!(first.state.retiring.borrow().is_none());
+            assert!(had(&second));
+            assert!(second.binding.as_ref().unwrap().previous == before);
+            second.blur();
+            assert!(HELD.with_borrow(|held| held.is_none()));
+            DestroyWindow(window)?;
+        }
+        Ok(())
     }
 
     #[test]
