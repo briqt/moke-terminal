@@ -156,6 +156,9 @@ try {
     $notices = [IO.File]::ReadAllText("$root\app\src\main\assets\notices\app.txt")
     $fonts = [regex]::Match($notices, '(?ms)^== JetBrains Mono, Noto Sans Symbols 2 ==.*^== Symbols Nerd Font Mono ==.*?(?=^== |\z)').Value
     if (!$fonts) { throw 'Missing font notices' }
+    # The text font of the Android app is not in this package.
+    $fonts = $fonts -replace '(?m)^JetBrains Mono: .*\r?\n\r?\n' -replace 'JetBrains Mono, (?=Noto)' -replace '\(see JetBrains Mono\)', '(see Noto Sans Symbols 2)'
+    if ($fonts -match 'JetBrains') { throw 'Font notices name a font that is not shipped' }
     $apache = [IO.File]::ReadAllText("$root\LICENSE-APACHE-2.0.txt")
     [IO.File]::WriteAllText("$licenses\fonts.txt", $fonts.Replace('(see AndroidX)', '(see below)') + "== Apache License 2.0 ==`n`n$apache")
     if ($Test) {
