@@ -698,7 +698,10 @@ mod tests {
             assert_eq!(fs.node("/tmp/moke-terminal-u/a"), None);
             assert_eq!(fs.node("/tmp/moke-terminal-u/a-1"), None);
             assert_eq!(fs.handles(), (2, 2));
-            assert_eq!(fs.node("/tmp/moke-terminal-u"), Some(Node::Dir { mode: 0o700 }));
+            assert_eq!(
+                fs.node("/tmp/moke-terminal-u"),
+                Some(Node::Dir { mode: 0o700 })
+            );
             fs.file("/tmp/moke-terminal-u/a", b"old");
             let result = job
                 .upload("u", known("first"), vec![source("ok")], pending())
@@ -725,7 +728,10 @@ mod tests {
                     pending(),
                 )
                 .await;
-            assert_eq!(result.err(), Some(Error::Unsafe("/tmp/moke-terminal-u".into())));
+            assert_eq!(
+                result.err(),
+                Some(Error::Unsafe("/tmp/moke-terminal-u".into()))
+            );
             assert_eq!(fs.calls("remove"), 0);
             assert_eq!(fs.calls("write"), 1);
             assert_eq!(fs.handles(), (2, 2));
@@ -739,7 +745,12 @@ mod tests {
             const DIR: &str = "/tmp/moke-terminal-u";
             const PATH: &str = "/tmp/moke-terminal-u/a";
             for (dir, mode) in [
-                (Node::Link { target: "/other".into() }, 0o600),
+                (
+                    Node::Link {
+                        target: "/other".into(),
+                    },
+                    0o600,
+                ),
                 (Node::Dir { mode: 0o755 }, 0o600),
                 (Node::Dir { mode: 0o700 }, 0o644),
             ] {
@@ -766,6 +777,90 @@ mod tests {
                 assert_eq!(fs.node(PATH), Some(replacement));
                 assert_eq!(fs.calls("remove"), 0);
             }
+        })
+        .await;
+    }
+
+    /// A batch that a lost connection broke, once more as the user asks.
+    async fn again(fs: &Arc<Fs>, left: &Left, names: &[&str]) -> Result<Vec<String>, Error> {
+        let mut job = batch(fs, Owner::default());
+        job.left = left.clone();
+        let sources = names.iter().map(|name| Source {
+            name: Some((*name).into()),
+            ..source("ok")
+        });
+        let sources = sources.collect();
+        let sent = job.upload("u", known("first"), sources, pending()).await;
+        sent.map(|sent| sent.paths)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn files_of_a_batch_that_was_dropped_after_three_seconds_are_not_forgotten() {
+        bounded(async {
+            let fs = Fs::new();
+            fs.hold("write");
+            let job = batch(&fs, Owner::default());
+            let left = job.left.clone();
+            let stopping = fs.entered("write", 1);
+            let result = job
+                .upload("u", known("first"), vec![source("ok")], stopping)
+                .await;
+            assert_eq!(result.err(), Some(CANCELLED));
+            assert!(fs.node("/tmp/moke-terminal-u/a").is_some());
+            fs.cut();
+            fs.release("write");
+            let sent = again(&fs, &left, &["a"]).await;
+            assert_eq!(sent.unwrap(), ["/tmp/moke-terminal-u/a"]);
+            assert_eq!(fs.node("/tmp/moke-terminal-u/a-1"), None);
+        })
+        .await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn files_stay_known_until_the_server_confirms_that_they_are_gone() {
+        bounded(async {
+            let fs = Fs::new();
+            let cut = |op, count| {
+                let line = fs.clone();
+                fs.after(op, count, move || line.cut());
+            };
+            fs.dir("/tmp");
+            let names = ["a", "b"];
+            let left = Left::default();
+            cut("write", 1);
+            assert!(again(&fs, &left, &names).await.is_err());
+            // The connection is lost once more while the first one is removed,
+            // and then after it was.
+            for count in [0, 1] {
+                cut("remove", count);
+                assert!(again(&fs, &left, &names).await.is_err());
+            }
+            // A file which somebody put at a freed name since is not the batch's.
+            fs.file("/tmp/moke-terminal-u/a", b"other");
+            let sent = again(&fs, &left, &names).await.unwrap();
+            assert_eq!(sent, ["/tmp/moke-terminal-u/a-1", "/tmp/moke-terminal-u/b"]);
+            let paths = fs.paths();
+            let there = paths
+                .iter()
+                .filter(|p| p.starts_with("/tmp/moke-terminal-u/"));
+            assert_eq!(there.count(), 3);
+        })
+        .await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_connection_lost_before_the_check_says_nothing_of_the_folder() {
+        bounded(async {
+            let fs = Fs::new();
+            let line = fs.clone();
+            fs.after("fstat", 1, move || line.cut());
+            let job = batch(&fs, Owner::default());
+            let left = job.left.clone();
+            let sources = vec![source("ok"), source("ok")];
+            let result = job.upload("u", known("first"), sources, pending()).await;
+            assert_eq!(result.err(), Some(crate::files::fake::reset().into()));
+            // The first of them is still the batch's to remove.
+            assert_eq!(left.lock().unwrap().len(), 1);
         })
         .await;
     }
@@ -805,7 +900,10 @@ mod tests {
                 let job = Attachment {
                     local: HostFiles {
                         port: port.clone(),
-                        root: OperationId { instance: 1, serial: 2 },
+                        root: OperationId {
+                            instance: 1,
+                            serial: 2,
+                        },
                         lane: job.lane.clone(),
                     },
                     owner: job.owner,

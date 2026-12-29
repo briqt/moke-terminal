@@ -2028,6 +2028,58 @@ async fn a_late_insert_goes_only_where_nothing_was_put_since() {
     .await;
 }
 
+/// A program can ask for the keys as a console has them, with every release.
+#[tokio::test(start_paused = true)]
+async fn a_released_key_is_no_input_that_an_insert_has_to_heed() {
+    use moke_vt::engine::ConsoleKey;
+    bounded(async {
+        let port = port();
+        let (fake, session) = held(&port, 1).await;
+        fake.hold(false);
+        let context = Context {
+            visible: true,
+            epoch: 1,
+            ..Context::default()
+        };
+        let shown = session.turn(move |d| d.context(context, 0)).await;
+        shown.unwrap().unwrap();
+        fake.output(b"\x1b[?9001h");
+        fake.consumed(1).await;
+        for (virtual_key, down, expected) in [
+            // The end of the shortcut that pasted: V stays with the app.
+            (0x11, false, InputResult::Accepted),
+            (0x0d, false, InputResult::Accepted),
+            // A modifier alone puts nothing anywhere.
+            (0x10, true, InputResult::Accepted),
+            (0xa2, true, InputResult::Accepted),
+            (0x41, true, InputResult::Stale),
+            (0x25, true, InputResult::Stale),
+        ] {
+            let place = session.place().await;
+            let count = fake.writes().len();
+            let key = ConsoleKey {
+                virtual_key,
+                scan_code: 0,
+                unit: 0,
+                down,
+                state: 0,
+                repeat: 1,
+            };
+            let input = Input::Keys(vec![key], None);
+            let taken = session.turn(move |d| d.input(input, Source::User)).await;
+            assert_eq!(taken.unwrap(), InputResult::Accepted);
+            // The program hears of all of them.
+            fake.wait_writes(count + 1).await;
+            let late = session.attach_at("late".into(), place, AttachClaim::new());
+            assert_eq!(late.await, expected, "{virtual_key:#x} {down}");
+        }
+        fake.end(None);
+        until(&port, op(1), terminal(op(1))).await;
+        finish(&port, op(1), &session).await;
+    })
+    .await;
+}
+
 #[tokio::test(start_paused = true)]
 async fn draining_cancels_the_submit_return_and_rejects_the_queued_insert() {
     bounded(async {
