@@ -291,13 +291,13 @@ mod tests {
 
     #[test]
     fn fixed_launcher_requires_a_trusted_directory_and_script() {
-        use super::super::storage::{Storage, new_id};
+        use super::super::storage::Storage;
         use std::fs;
         use windows_sys::Win32::{
             Foundation::LocalFree,
             Security::{Authorization::*, *},
         };
-        let root = std::env::temp_dir().join(new_id().unwrap());
+        let root = std::env::temp_dir().join(crate::new_id().unwrap());
         fs::create_dir(&root).unwrap();
         let store = Storage::open_profile(&root).unwrap();
         let dir = root.join(".moke");
