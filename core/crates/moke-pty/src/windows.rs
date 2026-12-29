@@ -5,6 +5,7 @@
 mod directory;
 mod environment;
 mod lifetime;
+mod pipe_security;
 use super::{Control, Program, Size};
 pub use environment::user_environment;
 use std::{
@@ -19,7 +20,7 @@ use std::{
     ptr::{null, null_mut},
     sync::{
         Arc, Mutex, OnceLock,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, Ordering},
     },
     task::{Context, Poll, Waker},
 };
@@ -144,17 +145,9 @@ fn check(result: HRESULT) -> io::Result<()> {
 /// Our end of one pipe is asynchronous, the console's end is not: a console
 /// host accepts only synchronous handles.
 fn pipe(ours_reads: bool) -> io::Result<(NamedPipeServer, OwnedHandle)> {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let name = format!(
-        r"\\.\pipe\moke-pty-{}-{}-{:x}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed),
-        // Not a secret: only one client is ever accepted, and it is opened next.
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos() as u64)
-    );
-    let server = ServerOptions::new()
+    let name = pipe_security::name()?;
+    let mut options = ServerOptions::new();
+    options
         .access_inbound(ours_reads)
         .access_outbound(!ours_reads)
         .first_pipe_instance(true)
@@ -162,8 +155,8 @@ fn pipe(ours_reads: bool) -> io::Result<(NamedPipeServer, OwnedHandle)> {
         .reject_remote_clients(true)
         .pipe_mode(PipeMode::Byte)
         .in_buffer_size(PIPE)
-        .out_buffer_size(PIPE)
-        .create(&name)?;
+        .out_buffer_size(PIPE);
+    let server = pipe_security::create(&options, &name)?;
     let path = wide(OsStr::new(&name));
     // SAFETY: a valid path; the handle is owned at once.
     let client = unsafe {
