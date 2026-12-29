@@ -460,10 +460,32 @@ internal static unsafe class Program
             throw new Exception("Input carried across connection attempts");
     }
 
+    // The entries of the shortcut table, and nothing else, may be taken from a focused terminal.
+    private static void CheckTerminalKeys()
+    {
+        var taken = new HashSet<(uint Mods, uint Key)>
+        {
+            (0, 93), // Menu key
+            (8, 9), (12, 9), (12, 'J'), (12, 'T'), (12, 'W'), (12, 'H'), (12, 'B'), (12, 'F'),
+            (8, 117), (8, 188), (8, 187), (12, 187), (8, 107), (12, 107), (8, 189), (8, 109), (8, '0'), (8, 96)
+        };
+        for (uint n = '1'; n <= '9'; n++) { taken.Add((12, n)); taken.Add((24, n)); }
+        for (uint key = 1; key < 255; key++)
+            for (uint mods = 0; mods <= 28; mods += 4)
+            {
+                if (WindowShortcuts.For(key, mods, true, false) != WindowKey.None != taken.Contains((mods, key)))
+                    throw new Exception($"Key {key} with modifiers {mods} went to the wrong side");
+                if (WindowShortcuts.For(key, mods, true, true) != WindowKey.None != (taken.Contains((mods, key)) || (mods, key) == (0, 27)))
+                    throw new Exception($"Key {key} with modifiers {mods} went to the wrong side during a search");
+            }
+        if (WindowShortcuts.For(117, 0, false, false) != WindowKey.ChangeFocus)
+            throw new Exception("F6 did not move focus between window controls");
+    }
+
     private static void CheckSettingsKeys()
     {
         var keys = new WindowShortcuts();
-        foreach (var (vk, mods) in new (uint, uint)[] { (37, 16), (117, 0), (166, 0), (87, 8), (87, 12) })
+        foreach (var (vk, mods) in new (uint, uint)[] { (37, 16), (117, 0), (117, 8), (166, 0), (87, 8), (87, 12) })
             if (!WindowShortcuts.SettingsBack(vk, mods)) throw new Exception("Missing settings back key");
         if (WindowShortcuts.SettingsBack(37, 0) || WindowShortcuts.SettingsBack(87, 24) ||
             WindowShortcuts.SettingsBack(115, 16) || WindowShortcuts.SettingsBack(9, 8))
@@ -489,6 +511,7 @@ internal static unsafe class Program
         })
             if (WindowLayout.CloseOnExit(last, settings, editing) != close)
                 throw new Exception("Unexpected window close on session exit");
+        CheckTerminalKeys();
         CheckSettingsKeys();
         Expect(WindowLayout.CaptionPixels(0, 1.25), 40);
         Expect(WindowLayout.CaptionPixels(49, 1.5), 49);

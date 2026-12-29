@@ -425,41 +425,46 @@ public sealed partial class MainWindow
         return true;
     }
 
-    private Action? Shortcut(uint vk, uint mods) => (mods, vk) switch
+    private Action? Shortcut(uint vk, uint mods)
     {
-        _ when settings && WindowShortcuts.SettingsBack(vk, mods) => BackFromSettings,
-        (0, 13) when settings && SettingsBack.FocusState != FocusState.Unfocused => BackFromSettings,
-        (0, 117) => () =>
+        if (settings && (WindowShortcuts.SettingsBack(vk, mods) ||
+            ((mods, vk) == (0, 13) && SettingsBack.FocusState != FocusState.Unfocused))) return BackFromSettings;
+        int digit = (int)vk - '1';
+        return WindowShortcuts.For(vk, mods, focus, Finding) switch
         {
-            if (expandOnce) ToggleSidebar();
-            else if (focus || (chooser != null && Toggle.FocusState == FocusState.Unfocused)) Toggle.Focus(FocusState.Keyboard);
-            else if (offTerminal && current != null) Switch(current);
-            else FocusTerminal();
-        },
-        (0, 93) or (4, 121) when focus => () =>
-        {
-            long epoch = inputEpoch;
-            DispatcherQueue.TryEnqueue(() => { if (focus && epoch == inputEpoch && !host.Closing) ShowMenu(new Point(16, 12)); });
-        },
-        (8, 9) or (12, 9) => () => Cycle(mods == 8 ? 1 : -1),
-        (12, 0x46) when CanFind && !expandOnce && pendingPaste == null && (focus || Finding) => OpenFind,
-        (0, 27) when focus && Finding && pendingPaste == null => () => CloseFind(true),
-        (12, 0x48) when remoteEnabled => ShowHosts,
-        (12, 0x54) => () => Open(),
-        (12, 0x57) when !offTerminal => () => { if (current != null) RequestClose(current); },
-        (12, 0x42) => ToggleSidebar,
-        (12, 0x4A) => () => Cycle(1, true),
-        (8, 188) => () => Settings(appearance),
-        (8 or 12, 187 or 107) => () => ChangeFont(font + 1),
-        (8, 189 or 109) => () => ChangeFont(font - 1),
-        (8, 48 or 96) => () => ChangeFont(21),
-        (12, >= 49 and <= 57) when vk - 49 < shells.Count => () => Open(shells[(int)vk - 49].Id),
-        (24, >= 49 and <= 57) => () =>
-        {
-            if (sessions.Where(s => !s.Hidden).ElementAtOrDefault((int)vk - 49) is { } row) Switch(row);
-        },
-        _ => null
-    };
+            WindowKey.ChangeFocus => () =>
+            {
+                if (expandOnce) ToggleSidebar();
+                else if (focus || (chooser != null && Toggle.FocusState == FocusState.Unfocused)) Toggle.Focus(FocusState.Keyboard);
+                else if (offTerminal && current != null) Switch(current);
+                else FocusTerminal();
+            },
+            WindowKey.TerminalMenu => () =>
+            {
+                long epoch = inputEpoch;
+                DispatcherQueue.TryEnqueue(() => { if (focus && epoch == inputEpoch && !host.Closing) ShowMenu(new Point(16, 12)); });
+            },
+            WindowKey.NextSession => () => Cycle(1),
+            WindowKey.PreviousSession => () => Cycle(-1),
+            WindowKey.NextAttention => () => Cycle(1, true),
+            WindowKey.Session => () =>
+            {
+                if (sessions.Where(s => !s.Hidden).ElementAtOrDefault(digit) is { } row) Switch(row);
+            },
+            WindowKey.NewSession => () => Open(),
+            WindowKey.Shell when digit < shells.Count => () => Open(shells[digit].Id),
+            WindowKey.CloseSession when !offTerminal => () => { if (current != null) RequestClose(current); },
+            WindowKey.Hosts when remoteEnabled => ShowHosts,
+            WindowKey.Sidebar => ToggleSidebar,
+            WindowKey.Find when CanFind && !expandOnce && pendingPaste == null && (focus || Finding) => OpenFind,
+            WindowKey.CloseFind when pendingPaste == null => () => CloseFind(true),
+            WindowKey.Settings => () => Settings(appearance),
+            WindowKey.LargerFont => () => ChangeFont(font + 1),
+            WindowKey.SmallerFont => () => ChangeFont(font - 1),
+            WindowKey.ResetFont => () => ChangeFont(21),
+            _ => null
+        };
+    }
 
     private void Cycle(int step, bool attention = false)
     {
