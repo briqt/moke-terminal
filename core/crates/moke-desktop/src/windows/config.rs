@@ -22,7 +22,7 @@ use std::{
         io::AsRawHandle,
     },
     path::{Component, Path, PathBuf, Prefix},
-    sync::{OnceLock, mpsc},
+    sync::{Mutex, PoisonError, mpsc},
 };
 use windows_sys::Win32::{
     Foundation::{INVALID_HANDLE_VALUE, WAIT_TIMEOUT},
@@ -244,27 +244,90 @@ pub(super) fn check_launcher(directory: &Path, script: &str) -> io::Result<()> {
 
 /// Windows cancels the pending request of a notification when the thread that asked for it ends, and
 /// signals the handle as if the directory had changed. Configurations are read on pool threads that
-/// end after a few idle seconds, so one thread that stays asks for all of them.
-fn first_change(path: &Path, flags: u32) -> Option<isize> {
-    type Ask = (Vec<u16>, u32, mpsc::Sender<isize>);
-    static ASKS: OnceLock<Option<mpsc::Sender<Ask>>> = OnceLock::new();
-    let asks = ASKS.get_or_init(|| {
-        let (asks, asked) = mpsc::channel::<Ask>();
-        let run = move || {
-            for (path, flags, reply) in asked {
-                // SAFETY: a terminated local directory name.
-                let handle = unsafe { FindFirstChangeNotificationW(path.as_ptr(), 0, flags) };
-                let _ = reply.send(handle as isize);
+/// end after a few idle seconds, so one thread that lasts as long as the process asks for all of them.
+/// It is started again when it did not start or has ended.
+#[derive(Default)]
+struct Watcher(Mutex<Option<mpsc::Sender<Ask>>>);
+type Ask = (Vec<u16>, u32, mpsc::Sender<isize>);
+
+impl Watcher {
+    fn first_change(
+        &self,
+        path: &Path,
+        flags: u32,
+        start: impl Fn(mpsc::Receiver<Ask>) -> io::Result<()>,
+    ) -> Option<isize> {
+        // A thread that ends with the request still in its queue never answers.
+        for _ in 0..2 {
+            let (reply, handle) = mpsc::channel();
+            self.send((wide(path.as_os_str()), flags, reply), &start)?;
+            if let Ok(handle) = handle.recv() {
+                return usable(handle).then_some(handle);
             }
+        }
+        None
+    }
+
+    fn send(
+        &self,
+        mut ask: Ask,
+        start: impl Fn(mpsc::Receiver<Ask>) -> io::Result<()>,
+    ) -> Option<()> {
+        let mut asks = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(running) = asks.take() {
+            match running.send(ask) {
+                Ok(()) => {
+                    *asks = Some(running);
+                    return Some(());
+                }
+                Err(mpsc::SendError(back)) => ask = back,
+            }
+        }
+        let (started, asked) = mpsc::channel();
+        start(asked).ok()?;
+        started.send(ask).ok()?;
+        *asks = Some(started);
+        Some(())
+    }
+
+    fn serve(
+        asked: mpsc::Receiver<Ask>,
+        open: impl Fn(&[u16], u32) -> isize,
+        close: impl Fn(isize),
+    ) {
+        for (path, flags, reply) in asked {
+            let handle = open(&path, flags);
+            // An open notification keeps its directory from being removed or renamed.
+            if reply.send(handle).is_err() && usable(handle) {
+                close(handle);
+            }
+        }
+    }
+}
+
+fn usable(handle: isize) -> bool {
+    handle != 0 && handle != INVALID_HANDLE_VALUE as isize
+}
+
+fn first_change(path: &Path, flags: u32) -> Option<isize> {
+    static WATCHER: Watcher = Watcher(Mutex::new(None));
+    WATCHER.first_change(path, flags, |asked| {
+        let run = || {
+            Watcher::serve(
+                asked,
+                // SAFETY: a terminated local directory name.
+                |path, flags| unsafe {
+                    FindFirstChangeNotificationW(path.as_ptr(), 0, flags) as isize
+                },
+                // SAFETY: a handle that nobody else received.
+                |handle| unsafe {
+                    FindCloseChangeNotification(handle as _);
+                },
+            )
         };
         let thread = std::thread::Builder::new().name("config-watch".into());
-        thread.spawn(run).ok().map(|_| asks)
-    });
-    let (reply, handle) = mpsc::channel();
-    let ask = (wide(path.as_os_str()), flags, reply);
-    asks.as_ref()?.send(ask).ok()?;
-    let handle = handle.recv().ok()?;
-    (handle != INVALID_HANDLE_VALUE as isize).then_some(handle)
+        thread.spawn(run).map(drop)
+    })
 }
 
 /// A signalled handle stays signalled. The old generation can never become valid again.
@@ -537,6 +600,7 @@ mod tests {
     use super::*;
     use moke_ssh::{known_hosts::KnownHosts, local::Identities};
     use std::io::Read;
+    use std::sync::Arc;
 
     #[test]
     fn only_files_in_the_selected_tree_can_supply_a_login() {
@@ -598,6 +662,80 @@ mod tests {
         fs::create_dir(home.join("ProgramData")).unwrap();
         reported(&snapshot.changes);
     }
+    // A thread that answers each request with the next number, and lists what it takes back.
+    fn numbered(asked: mpsc::Receiver<Ask>, closed: Arc<Mutex<Vec<isize>>>) -> io::Result<()> {
+        let next = std::cell::Cell::new(0);
+        let open = move |_: &[u16], _| {
+            next.set(next.get() + 1);
+            next.get()
+        };
+        let run = move || Watcher::serve(asked, open, |h| closed.lock().unwrap().push(h));
+        std::thread::Builder::new().spawn(run).map(drop)
+    }
+
+    #[test]
+    fn a_watch_thread_that_did_not_start_or_ended_is_started_again() {
+        let watcher = Watcher::default();
+        let none = Arc::new(Mutex::new(vec![]));
+        let ask = |start: &dyn Fn(mpsc::Receiver<Ask>) -> io::Result<()>| {
+            watcher.first_change(Path::new("C:/"), 1, start)
+        };
+        let fails = |_| Err(io::ErrorKind::OutOfMemory.into());
+        assert_eq!(ask(&fails), None);
+        assert_eq!(ask(&|asked| numbered(asked, none.clone())), Some(1));
+        // Still the same thread.
+        assert_eq!(ask(&fails), Some(2));
+
+        let watcher = Watcher::default();
+        let ends = |asked: mpsc::Receiver<Ask>| {
+            drop(asked);
+            Ok(())
+        };
+        assert_eq!(watcher.first_change(Path::new("C:/"), 1, ends), None);
+        let starts = |asked| numbered(asked, none.clone());
+        assert_eq!(watcher.first_change(Path::new("C:/"), 1, starts), Some(1));
+
+        // Each thread answers once. The next request may still reach its queue.
+        let watcher = Watcher::default();
+        let once = |asked: mpsc::Receiver<Ask>| {
+            let run = move || {
+                let (_, _, reply) = asked.recv().unwrap();
+                reply.send(5).unwrap();
+            };
+            std::thread::Builder::new().spawn(run).map(drop)
+        };
+        for _ in 0..20 {
+            assert_eq!(watcher.first_change(Path::new("C:/"), 1, once), Some(5));
+        }
+    }
+
+    #[test]
+    fn a_watch_nobody_waits_for_is_closed_and_a_failed_one_is_not_used() {
+        let closed = Mutex::new(vec![]);
+        let (asks, asked) = mpsc::channel::<Ask>();
+        let answers = [7, 0, INVALID_HANDLE_VALUE as isize];
+        for _ in answers {
+            // The caller is gone before the answer.
+            asks.send((vec![0], 1, mpsc::channel().0)).unwrap();
+        }
+        drop(asks);
+        let next = std::cell::Cell::new(0);
+        let open = |_: &[u16], _| {
+            next.set(next.get() + 1);
+            answers[next.get() - 1]
+        };
+        Watcher::serve(asked, open, |h| closed.lock().unwrap().push(h));
+        assert_eq!(*closed.lock().unwrap(), [7]);
+        for failed in [0, INVALID_HANDLE_VALUE as isize] {
+            let start = |asked| {
+                let run = move || Watcher::serve(asked, |_, _| failed, |_| ());
+                std::thread::Builder::new().spawn(run).map(drop)
+            };
+            let watcher = Watcher::default();
+            assert_eq!(watcher.first_change(Path::new("C:/"), 1, start), None);
+        }
+    }
+
     #[test]
     fn a_watch_outlives_the_thread_that_read_the_configuration() {
         let temp = Temp::new();
