@@ -29,6 +29,7 @@ pub(super) struct Pane {
     monitor: tokio::task::JoinHandle<()>,
     pub context: Context,
     pub stage: Stage,
+    waiting: Option<(&'static str, u64)>,
     pub question: u64,
     pub dirty: bool,
     pub mouse: mouse::Mouse,
@@ -176,6 +177,7 @@ impl Pane {
             monitor,
             opening: Some((c.id, c.cancel.clone())),
             stage: Stage::Connecting,
+            waiting: None,
             context: Context::default(),
             size: w.size,
             dirty: false,
@@ -213,6 +215,10 @@ impl Pane {
             "name":self.name,"title":self.row.text.title,"idle":self.row.text.idle,"userTitle":self.row.custom,"phase":phase,"stage":stage,"attempt":self.attempt,
             "question":self.question,"paneSample":0});
         if let Some((login, link)) = &self.remote {
+            if let Some((state, age)) = self.waiting {
+                body["moshWait"] = state.into();
+                body["moshSeconds"] = age.into();
+            }
             body["tmux"] = link.enabled.into();
             body["paneSample"] = self.context.sample.into();
             if link.enabled {
@@ -240,6 +246,7 @@ impl Pane {
         if let Some(s) = snap {
             self.row.observe(s);
         }
+        self.waiting = crate::remote::mosh_wait(snap.and_then(|s|s.mosh));
         self.stage = snap.map_or(Stage::Failed, |s| s.stage);
         self.question = snap.map_or(0, |s| s.question);
         self.dirty |= snap.is_some();

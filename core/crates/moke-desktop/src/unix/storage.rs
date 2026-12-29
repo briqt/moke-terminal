@@ -423,7 +423,7 @@ mod tests {
             round: 1,
         };
         assert!(matches!(store(write(1, Some(42)), &|_| false), Refused));
-        let directory = home.join(".moke");
+        let directory = home.join("profile");
         let failed = store(write(2, Some(42)), &|id| {
             // Fail the rename after authorization, leaving the old version intact.
             let staged = fs::read_dir(&directory)

@@ -130,7 +130,11 @@ impl Request {
         } else {
             None
         };
-        let network_password = if op == Op::NetworkSave { secrets.password.take() } else { None };
+        let network_password = if op == Op::NetworkSave {
+            secrets.password.take()
+        } else {
+            None
+        };
         let prompt = match (op, secrets.password, args.get("accept")) {
             (Op::Answer, Some(password), None) => Some(Prompt::Password(password)),
             (Op::Answer, None, Some(Value::Bool(accept))) => Some(Prompt::Trust(*accept)),
