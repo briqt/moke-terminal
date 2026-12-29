@@ -2,8 +2,7 @@
 <resources>
     <string name="about_changelog">更新履歴</string>
     <string name="update_download_install">ダウンロードしてインストール</string>
-    <string name="update_notes">すべてのリリースノートを見る</string>
-    <string name="update_browser">ブラウザでダウンロード</string>
+    <string name="update_browser">GitHub からダウンロード</string>
     <string name="update_downloading_title">%1$s をダウンロード中</string>
     <string name="update_downloaded">%1$s / %2$s（%3$d%%）</string>
     <string name="update_downloaded_unknown">%1$s ダウンロード済み</string>

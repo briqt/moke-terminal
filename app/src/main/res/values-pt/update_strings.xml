@@ -2,8 +2,7 @@
 <resources>
     <string name="about_changelog">Registro de alterações</string>
     <string name="update_download_install">Baixar e instalar</string>
-    <string name="update_notes">Ver as notas completas</string>
-    <string name="update_browser">Baixar no navegador</string>
+    <string name="update_browser">Baixar do GitHub</string>
     <string name="update_downloading_title">Baixando %1$s</string>
     <string name="update_downloaded">%1$s de %2$s (%3$d%%)</string>
     <string name="update_downloaded_unknown">%1$s baixados</string>

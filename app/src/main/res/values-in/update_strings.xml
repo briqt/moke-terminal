@@ -2,8 +2,7 @@
 <resources>
     <string name="about_changelog">Log perubahan</string>
     <string name="update_download_install">Unduh dan pasang</string>
-    <string name="update_notes">Lihat catatan rilis lengkap</string>
-    <string name="update_browser">Unduh di browser</string>
+    <string name="update_browser">Unduh dari GitHub</string>
     <string name="update_downloading_title">Mengunduh %1$s</string>
     <string name="update_downloaded">%1$s dari %2$s (%3$d%%)</string>
     <string name="update_downloaded_unknown">%1$s terunduh</string>
