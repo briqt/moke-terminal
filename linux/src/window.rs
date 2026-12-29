@@ -965,6 +965,7 @@ impl Window {
             return;
         }
         self.controls.password.set_text("");
+        gtk::prelude::GtkWindowExt::set_focus(&self.window, gtk::Widget::NONE);
         self.reset_pointer();
         self.screen.clear();
         self.window.set_sensitive(false);
