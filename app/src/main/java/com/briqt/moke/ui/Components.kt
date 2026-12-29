@@ -672,13 +672,13 @@ internal fun BackButton(onBack: (() -> Unit)?) {
     if (onBack != null) IconButton(onClick = onBack) { Icon(MokeIcons.ArrowBack, contentDescription = stringResource(R.string.action_back)) }
 }
 
-/** A page's title in its top bar: one line, and a stop for a screen reader's navigation by headings. */
+/** Page titles can wrap at large font sizes. Keep names supplied by the user on one line. */
 @Composable
-internal fun TopBarTitle(text: String, modifier: Modifier = Modifier) {
+internal fun TopBarTitle(text: String, modifier: Modifier = Modifier, wrap: Boolean = largeText()) {
     Text(
         text,
         style = MaterialTheme.typography.titleLarge,
-        maxLines = 1,
+        maxLines = if (wrap) Int.MAX_VALUE else 1,
         overflow = TextOverflow.Ellipsis,
         modifier = modifier.semantics { heading() },
     )

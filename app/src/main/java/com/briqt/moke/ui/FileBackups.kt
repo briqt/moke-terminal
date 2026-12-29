@@ -142,14 +142,14 @@ internal fun FileBackups(
     val available = enabled && !busy && request == null
     SectionHeader(stringResource(R.string.sync_files))
     SettingsGroup {
-        ListRow(
+        BackupActionRow(
             mark = { RowGlyph(MokeIcons.Download) },
             title = stringResource(R.string.sync_file_export),
             subtitle = if (configured) null else stringResource(R.string.sync_file_export_hint),
             enabled = available,
             onClick = { retryPassword = false; prompt = true },
         )
-        ListRow(
+        BackupActionRow(
             mark = { RowGlyph(MokeIcons.FolderOpen) },
             title = stringResource(R.string.sync_file_restore),
             subtitle = if (configured) null else stringResource(R.string.sync_file_restore_hint),

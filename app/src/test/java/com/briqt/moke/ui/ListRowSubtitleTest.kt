@@ -40,6 +40,9 @@ import androidx.core.view.drawToBitmap
 import com.briqt.moke.R
 import com.briqt.moke.core.uniffi.Destination
 import com.briqt.moke.core.uniffi.ListingState
+import com.briqt.moke.sync.SyncOutcome
+import com.briqt.moke.sync.SyncSettings
+import com.briqt.moke.sync.WebDavConfig
 import com.briqt.moke.terminal.*
 import com.briqt.moke.terminal.SessionResult
 import com.briqt.moke.ui.theme.LocalRaised
@@ -49,6 +52,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
@@ -313,6 +317,42 @@ class ListRowSubtitleTest {
             assertTrue("$info line $line: $width", width <= box.width + 1f)
         }
         assertTrue(info, result.size.height <= box.height + 1f)
+    }
+
+    @Test @Config(qualifiers = "de-w320dp-h720dp-mdpi")
+    fun backupActionsAndTheirHintsFitAtLargeFontSizes() {
+        val settings = SyncSettings(WebDavConfig("https://example.org", "demo", ""), "")
+        for (server in listOf(null, settings)) {
+            var labels = emptyList<String>()
+            render(fontScale = 1.5f, content = {
+                labels = if (server == null) listOf(
+                    stringResource(R.string.sync_file_export), stringResource(R.string.sync_file_export_hint),
+                    stringResource(R.string.sync_file_restore), stringResource(R.string.sync_file_restore_hint),
+                ) else listOf(stringResource(R.string.menu_sync))
+                SyncScreen(
+                    MokeViewModel.SyncSettingsState.Ready(server), false, { SyncOutcome.Ok(emptyList()) },
+                    { error("No upload") }, {}, {}, {}, remember { MutableStateFlow(null) }, { error("No export") }, {},
+                )
+            }) { nodes ->
+                val texts = textNodes(nodes).toMap()
+                for (label in labels) assertTextFits(texts.getValue(label))
+            }
+        }
+    }
+
+    @Test @Config(qualifiers = "ru-w320dp-h720dp-mdpi")
+    fun theEditorBarFitsTheWholeActionAtLargeFontSizes() {
+        lateinit var label: String
+        render(fontScale = 1.5f, content = {
+            label = stringResource(R.string.action_save_and_connect)
+            EditorScaffold(
+                stringResource(R.string.host_edit_title), { false }, false, {}, {}, also = SaveAction(label) {},
+            ) {}
+        }) { nodes ->
+            val action = textNodes(nodes).toMap().getValue(label)
+            assertFalse(layoutOf(action).multiParagraph.didExceedMaxLines)
+            assertTextFits(action)
+        }
     }
 
     @Test fun pickerActionsFitTheirLabelsAndStayInPlaceWhenTheListArrives() {

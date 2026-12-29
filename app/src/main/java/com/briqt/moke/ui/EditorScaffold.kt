@@ -3,9 +3,11 @@ package com.briqt.moke.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.relocation.BringIntoViewRequester
@@ -14,7 +16,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -27,6 +28,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -35,6 +37,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -109,9 +112,16 @@ internal fun EditorScaffold(
     Scaffold(
         topBar = {
             BoxWithConstraints {
-                val bar = maxWidth
+                val compact = if (onSave != null && also != null && !submitting) compactSave(maxWidth, saveLabel, also.label) else null
                 TopAppBar(
-                    title = { TopBarTitle(title) },
+                    title = {
+                        if (also != null && compact?.ownLine == true) {
+                            Column(Modifier.fillMaxWidth()) {
+                                TopBarTitle(title)
+                                BarButton(also.label, canSave, Modifier.align(Alignment.End), onClick = also.onClick)
+                            }
+                        } else TopBarTitle(title)
+                    },
                     navigationIcon = {
                         IconButton(onClick = { leave(null) }, enabled = !held) {
                             Icon(MokeIcons.ArrowBack, contentDescription = stringResource(R.string.action_back))
@@ -121,8 +131,19 @@ internal fun EditorScaffold(
                         when {
                             onSave == null -> Unit
                             submitting -> BarButton(stringResource(submittingLabel), enabled = false) {}
-                            also == null -> BarButton(saveLabel, canSave, onClick = onSave)
-                            else -> SaveActions(bar, SaveAction(saveLabel, onSave), also, canSave)
+                            compact == null || also == null -> {
+                                BarButton(saveLabel, canSave, onClick = onSave)
+                                if (also != null) BarButton(also.label, canSave, onClick = also.onClick)
+                            }
+                            else -> {
+                                if (!compact.ownLine) CompositionLocalProvider(LocalDensity provides compact.density) {
+                                    BarButton(
+                                        also.label, canSave, Modifier.widthIn(max = compact.width),
+                                        PaddingValues(horizontal = CompactPadding), also.onClick,
+                                    )
+                                }
+                                SaveMenu(saveLabel, canSave, onSave)
+                            }
                         }
                     },
                     expandedHeight = MokeDimens.topBarHeight,
@@ -152,41 +173,50 @@ internal fun EditorScaffold(
 }
 
 @Composable
+private fun barLabelStyle() = MaterialTheme.typography.labelLarge.let { it.copy(lineHeight = it.fontSize * 1.2f) }
+
+@Composable
 private fun BarButton(
     label: String, enabled: Boolean, modifier: Modifier = Modifier, padding: PaddingValues = ButtonDefaults.TextButtonContentPadding, onClick: () -> Unit,
 ) = TextButton(onClick, modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp), enabled, contentPadding = padding) {
-    // Two lines still have to fit the height of the bar.
-    Text(label, maxLines = 2, textAlign = TextAlign.Center, style = LocalTextStyle.current.let { it.copy(lineHeight = it.fontSize * 1.2f) })
+    Text(label, textAlign = TextAlign.Center, style = barLabelStyle())
 }
 
 /** What a title needs to be read, and what the bar takes besides it: the button that leads back and the space around. */
 private val TitleRoom = 96.dp
 private val BarEnds = 64.dp
 
-/** Both next to each other where they leave [TitleRoom] in a [bar] of this width. Else [save] is in the menu beside the other one. */
+private val CompactPadding = 4.dp
+private class CompactSave(val width: Dp, val density: Density, val ownLine: Boolean)
+
+/** When both actions do not fit, move Save into the menu. The other action may need a line below the title. */
 @Composable
-private fun SaveActions(bar: Dp, save: SaveAction, also: SaveAction, enabled: Boolean) {
+private fun compactSave(bar: Dp, save: String, also: String): CompactSave? {
     val measurer = rememberTextMeasurer()
-    val style = MaterialTheme.typography.labelLarge
+    val style = barLabelStyle()
     val density = LocalDensity.current
-    val sides = with(LocalLayoutDirection.current) { ButtonDefaults.TextButtonContentPadding.let { it.calculateStartPadding(this) + it.calculateEndPadding(this) } }
-    val both = listOf(save, also).map { with(density) { measurer.measure(it.label, style).size.width.toDp() } + sides }
+    val direction = LocalLayoutDirection.current
+    val sides = ButtonDefaults.TextButtonContentPadding.let { it.calculateStartPadding(direction) + it.calculateEndPadding(direction) }
+    fun width(text: String) = with(density) { measurer.measure(text, style).size.width.toDp() } + sides
     val room = bar - BarEnds - TitleRoom
-    if (both.fold(0.dp) { sum, width -> sum + maxOf(width, 48.dp) } <= room) {
-        BarButton(save.label, enabled, onClick = save.onClick)
-        BarButton(also.label, enabled, onClick = also.onClick)
-        return
-    }
-    // Between the title and the menu, which has space of its own. A long word needs all the width there is.
+    val other = width(also)
+    if (maxOf(width(save), 48.dp) + maxOf(other, 48.dp) <= room) return null
+
     val left = room - 48.dp
-    CompositionLocalProvider(LocalDensity provides if (both[1] <= left) density else Density(density.density, density.fontScale.coerceAtMost(1.3f))) {
-        BarButton(also.label, enabled, Modifier.widthIn(max = left), PaddingValues(horizontal = 4.dp), also.onClick)
-    }
+    val compact = if (other <= left) density else Density(density.density, density.fontScale.coerceAtMost(1.3f))
+    val available = with(compact) { left.roundToPx() - 2 * CompactPadding.roundToPx() }
+    // The bar grows with its title but can clip a taller action.
+    val label = measurer.measure(also, style, density = compact, constraints = Constraints(maxWidth = available.coerceAtLeast(0)))
+    return CompactSave(left, compact, label.size.height > with(density) { MokeDimens.topBarHeight.roundToPx() })
+}
+
+@Composable
+private fun SaveMenu(label: String, enabled: Boolean, onSave: () -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
         IconButton({ open = true }, enabled = enabled) { Icon(MokeIcons.MoreVert, contentDescription = stringResource(R.string.action_more)) }
         MokeDropdownMenu(open, onDismissRequest = { open = false }) {
-            MenuItem(text = { Text(save.label) }, onClick = { open = false; save.onClick() })
+            MenuItem(text = { Text(label) }, onClick = { open = false; onSave() })
         }
     }
 }
