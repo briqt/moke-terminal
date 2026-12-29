@@ -308,7 +308,7 @@ pub unsafe extern "C" fn moke_copy_report(window: usize, bytes: *const u8, len: 
         let Ok(text) = std::str::from_utf8(text) else {
             return INVALID;
         };
-        match crate::clipboard::access(window, Some(text.into()), &|| true, 0) {
+        match crate::clipboard::access(window, Some(text.into()), &|| true, 0, None) {
             Ok(_) => OK,
             Err("busy") => BUSY,
             _ => FAILED,

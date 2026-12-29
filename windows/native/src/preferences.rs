@@ -23,6 +23,7 @@ pub struct Job {
 }
 pub struct Prepared {
     pub launch: Launch,
+    pub local: ShellId,
     pub item: Value,
     pub missing: Option<String>,
     pub home: String,
@@ -453,6 +454,7 @@ impl Service {
             windows::profile().unwrap_or_default()
         };
         Ok(Answer::Start(Box::new(Prepared {
+            local: shell.id.clone(),
             launch,
             item,
             missing,

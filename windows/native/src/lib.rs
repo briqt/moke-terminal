@@ -5,6 +5,7 @@
 //! exported C functions must follow the pointer and lifetime rules in moke.h.
 #![allow(clippy::missing_safety_doc)]
 
+mod attachment;
 #[cfg(not(test))]
 mod clipboard;
 // A sequence number can be sampled without opening or waiting on the clipboard.
@@ -349,7 +350,7 @@ impl Host {
         };
         // The picker and the resulting shell may share an attempt. A paste
         // issued before the ready snapshot was displayed must not cross it.
-        if op == Op::Paste
+        if matches!(op, Op::Paste | Op::DropFiles)
             && (self.input_window.is_none()
                 || self.view != view
                 || self

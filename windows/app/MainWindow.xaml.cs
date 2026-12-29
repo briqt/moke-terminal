@@ -517,7 +517,7 @@ public sealed partial class MainWindow : Window
 
     private void SetFocus(bool on)
     {
-        if (!on) ClearPaste();
+        if (!on) { ++dropRevision; ClearPaste(); }
         if (!attached || host.Closing || (on && (expandOnce || offTerminal || modal || !CanType))) return;
         var input = Native.GetFocus();
         if (on && input == 0 && Native.IsChild(hwnd, lastInput) != 0) input = lastInput;
@@ -546,6 +546,7 @@ public sealed partial class MainWindow : Window
     {
         if (!focus || host.Closing || !CanType || !active || modal || offTerminal) return;
         if (pendingPaste != null || awaitingTextKey) { e.Handled = true; return; }
+        ++dropRevision;
         char c = e.Character;
         if (char.IsControl(c)) return;
         if (char.IsHighSurrogate(c)) { high = c; return; }

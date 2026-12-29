@@ -32,6 +32,9 @@ use tests::exchange;
 use transfer::Action;
 
 pub fn run(shared: Arc<Shared>, rx: mpsc::UnboundedReceiver<Message>) {
+    let _ = std::thread::Builder::new()
+        .name("image cleanup".into())
+        .spawn(moke_desktop::windows::storage::images::cleanup);
     let kernel = Kernel::new();
     let (draw, frames) = watch::channel(None);
     let runtime = kernel.handle().clone();
@@ -626,9 +629,14 @@ impl View {
                             )
                             .await
                         }
-                        Op::Copy | Op::Paste => {
+                        Op::Copy | Op::Paste | Op::DropFiles => {
                             let action = if op == Op::Copy {
                                 Action::Copy
+                            } else if op == Op::DropFiles {
+                                Action::Files(
+                                    serde_json::from_value(args["paths"].clone())
+                                        .map_err(|_| "invalid")?,
+                                )
                             } else {
                                 Action::Paste(args["sequence"].as_u64().unwrap_or_default() as u32)
                             };

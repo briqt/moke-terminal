@@ -104,6 +104,7 @@ optional fields use the defaults below. Global commands omit view.
 | `{"op":"close","view":2}` | UI confirms first. Immediately hide the row, return `{"undo":true}`. The last visible session closes without undo and returns false. |
 | `{"op":"undo","view":2}` | Within 5000 ms restore in place. Rebind and focus on success. Error expired otherwise. |
 | `{"op":"copy","view":2}`, `paste`, `selectAll` | Clipboard or selection operation on this view. |
+| `{"op":"dropFiles","view":2,"paths":["C:\\one.txt"]}` | Insert a nonempty list of absolute paths into the focused local shell. |
 | `{"op":"pasteDecision","view":2,"token":7,"accept":true}` | Answer the current paste prompt once. False cancels. |
 
 Pass optional `"requireUndo":true` on close when relying on the undo period.
@@ -229,6 +230,16 @@ The kernel accepts only complete OSC 52 writes within its 1 MiB limit.
 The host rechecks the originating session and visibility epoch, then writes
 on the clipboard thread while the window is still in front. No retries
 across visibility changes, clipboard queries, replies or UI events.
+
+## Files and images
+
+A clipboard read prefers Unicode text, then original file paths, then an
+image. Only a local shell can receive paths. The window passes dropped
+paths in order after checking the original view and input binding. The
+worker uses the shell identity selected at launch, quotes each argument,
+and adds a separating space without sending Return. Image files live in
+a private subdirectory of the system temporary directory for seven days
+or until a later startup removes them.
 
 ## Text paste
 
