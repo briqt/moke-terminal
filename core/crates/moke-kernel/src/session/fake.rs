@@ -2412,6 +2412,7 @@ async fn frame_for(session: &Session, binding: i64) -> Vec<u8> {
             base_id: 0,
             pending_id: 0,
             part: 0,
+            high_contrast: false,
         })
     });
     let frame = frame.await.unwrap().unwrap();

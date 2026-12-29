@@ -40,6 +40,7 @@ pub struct VtFrameRequest {
     pub base_id: i64,
     pub pending_id: i64,
     pub part: u32,
+    pub high_contrast: bool,
 }
 
 mod anchor;
@@ -47,6 +48,8 @@ pub use anchor::{
     Basis, FrameCell, Granularity, GridAnchor, Held, Kind, Origin, Outcome, Place, Pointer,
     PointerStep, Probe, Reading, Reject,
 };
+mod contrast;
+pub use contrast::high_contrast;
 mod events;
 pub use events::*;
 pub(crate) mod input;
@@ -82,6 +85,7 @@ struct Snapshot {
     base_id: i64,
     sequence: i64,
     palette_version: i64,
+    high_contrast: bool,
     input_generation: i64,
     encoding_revision: i64,
     history: i32,
@@ -339,6 +343,7 @@ impl Terminal {
             !f.full_required
                 && p.stamp.frame_id == request.base_id
                 && stamp.compatible(&p.stamp)
+                && p.high_contrast == request.high_contrast
                 && p.palette_version == palette_version
                 && p.palette == palette
                 && (p.flags ^ flags) & 4 == 0
@@ -349,6 +354,7 @@ impl Terminal {
             base_id: base.map_or(0, |p| p.stamp.frame_id),
             sequence: self.sequence as i64,
             palette_version,
+            high_contrast: request.high_contrast,
             history,
             cursor,
             flags,
@@ -403,7 +409,13 @@ impl Terminal {
                     cursor: active,
                 };
                 let at = (raw as i64 + i64::from(y)) as u32;
-                let (bytes, digest) = writer.row(native, at, cols, &brush, &marks, &shadow)?;
+                // Specialize the whole row so ordinary rendering never tests
+                // the contrast setting or looks up a color per cell.
+                let (bytes, digest) = if request.high_contrast {
+                    writer.row::<true>(native, at, cols, &brush, &marks, &shadow)?
+                } else {
+                    writer.row::<false>(native, at, cols, &brush, &marks, &shadow)?
+                };
                 // History has no reliable RenderState ID. Compare the complete
                 // row including its own link table before reusing any bytes.
                 if let Some((source, row, _)) = previous

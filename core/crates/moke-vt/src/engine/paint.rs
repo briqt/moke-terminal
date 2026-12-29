@@ -41,6 +41,35 @@ pub(super) struct Paint {
     pub link: i32,
 }
 
+impl Paint {
+    pub fn enhance(&mut self, style: Style, mark: u8, cursor: Option<u32>) {
+        // The packed reader draws search above the paper, then the block
+        // cursor above both. Keep the original backgrounds for that pass.
+        let paper = self.colors[1];
+        let visible = if mark & 4 != 0 {
+            0xffe8a92b
+        } else if mark & 2 != 0 {
+            let blend = |shift: u32| {
+                let base = (paper >> shift) & 255;
+                let overlay = (0xffe8a92bu32 >> shift) & 255;
+                ((base * (255 - 92) + overlay * 92 + 127) / 255) << shift
+            };
+            0xff000000 | blend(16) | blend(8) | blend(0)
+        } else {
+            paper
+        };
+        self.colors[0] = super::contrast::ink(style, self.colors[0], visible);
+        self.colors[2] = if let Some(cursor) = cursor {
+            super::contrast::ink(style, self.colors[2], cursor)
+        } else {
+            self.colors[0]
+        };
+        if style.underline == -1 {
+            self.line_color = [self.colors[0], self.colors[2]];
+        }
+    }
+}
+
 pub(super) struct Brush<'a> {
     pub palette: &'a [u32; 259],
     pub reverse: bool,

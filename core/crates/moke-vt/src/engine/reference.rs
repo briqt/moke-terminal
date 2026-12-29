@@ -426,6 +426,7 @@ pub(super) fn request(base: i64) -> VtFrameRequest {
         base_id: base,
         pending_id: 0,
         part: 0,
+        high_contrast: false,
     }
 }
 pub(super) fn collect(t: &mut Terminal, mut req: VtFrameRequest) -> Result<Vec<Vec<u8>>> {

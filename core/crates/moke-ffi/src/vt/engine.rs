@@ -38,6 +38,8 @@ pub struct VtFrameRequest {
     pub base_id: i64,
     pub pending_id: i64,
     pub part: u32,
+    #[uniffi(default = false)]
+    pub high_contrast: bool,
 }
 
 #[derive(uniffi::Enum)]

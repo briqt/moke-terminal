@@ -398,6 +398,7 @@ mod tests {
             base_id: 0,
             pending_id: 0,
             part: 0,
+            high_contrast: false,
         })
         .unwrap();
         term.publish_frame(stamp.clone()).unwrap();
