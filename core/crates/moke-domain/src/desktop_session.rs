@@ -2,55 +2,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! A sidebar row is derived from the session, never from its position on screen.
-use std::collections::HashMap;
-
-#[derive(Debug, Default)]
-pub struct Titles(HashMap<String, usize>);
-pub struct Title<'a> {
-    pub custom: &'a str,
-    pub remote_session: &'a str,
-    pub program_title: &'a str,
-    pub directory: &'a str,
-    pub home: &'a str,
-    pub fallback: &'a str,
-    pub ungrouped_host: &'a str,
-}
-impl Titles {
-    pub fn next_title(&mut self, source: Title<'_>) -> String {
-        let dir = source.directory.trim_end_matches(['\\', '/']);
-        let home = source.home.trim_end_matches(['\\', '/']);
-        let leaf = if source.directory == "/" {
-            "/"
-        } else if dir == home || dir.eq_ignore_ascii_case(home) && dir.contains('\\') {
-            ""
-        } else {
-            dir.rsplit(['\\', '/']).next().unwrap_or("")
-        };
-        let mut name = [
-            source.custom,
-            source.remote_session,
-            source.program_title,
-            leaf,
-            source.fallback,
-        ]
-        .into_iter()
-        .map(str::trim)
-        .find(|v| !v.is_empty())
-        .unwrap_or("")
-        .to_owned();
-        if !source.ungrouped_host.is_empty() && name != source.ungrouped_host {
-            name.push_str(" · ");
-            name.push_str(source.ungrouped_host);
-        }
-        let count = self.0.entry(name.clone()).or_default();
-        *count += 1;
-        if *count > 1 {
-            format!("{name} · {count}")
-        } else {
-            name
-        }
-    }
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Signal {
@@ -184,59 +135,6 @@ pub fn keep_after_exit(typed: bool, crashed: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn root_and_host_fallback_do_not_repeat() {
-        let title = |directory| {
-            Titles::default().next_title(Title {
-                custom: "",
-                remote_session: "",
-                program_title: "",
-                directory,
-                home: "/home",
-                fallback: "server",
-                ungrouped_host: "server",
-            })
-        };
-        assert_eq!(title("/home"), "server");
-        assert_eq!(title("/"), "/ · server");
-        assert_eq!(
-            Titles::default().next_title(Title {
-                custom: "",
-                remote_session: "",
-                program_title: "",
-                directory: "/",
-                home: "/home",
-                fallback: "bash",
-                ungrouped_host: ""
-            }),
-            "/"
-        );
-    }
-    #[test]
-    fn local_and_remote_title_order() {
-        let mut titles = Titles::default();
-        for (custom, remote, reported, path, host, want) in [
-            ("", "", "", r"C:\Home", "", "pwsh"),
-            ("", "", "", r"C:\Home\api", "", "api"),
-            ("", "", "api", "other", "", "api · 2"),
-            ("", "work", "app", "dir", "", "work"),
-            ("mine", "work", "app", "dir", "", "mine"),
-            ("", "work", "app", "dir", "server", "work · server"),
-        ] {
-            assert_eq!(
-                titles.next_title(Title {
-                    custom,
-                    remote_session: remote,
-                    program_title: reported,
-                    directory: path,
-                    home: r"C:\Home",
-                    fallback: "pwsh",
-                    ungrouped_host: host
-                }),
-                want
-            )
-        }
-    }
     #[test]
     fn foreground_and_unseen_rows() {
         let base = Activity::default();
