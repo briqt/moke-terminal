@@ -2,11 +2,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Data shared by the SSH configuration reader and the desktop catalog.
-use moke_domain::{SshConfigContext, SshConfigFile};
+use moke_domain::{SshConfigContext, SshConfigFile, SshConfigMatches};
 use std::{path::PathBuf, sync::Arc};
 
 #[cfg(windows)]
-pub(crate) use crate::windows::config::{Approved, Changes, isolated_agent};
+pub(crate) use crate::windows::config::{Approved, Changes, Scan, isolated_agent};
+#[cfg(windows)]
+pub(crate) mod reader;
 #[cfg(not(windows))]
 pub(crate) fn isolated_agent() -> moke_ssh::Agent {
     moke_ssh::Agent::Disabled
@@ -28,4 +30,5 @@ pub(crate) struct Snapshot {
     pub files: Vec<SshConfigFile>,
     pub context: SshConfigContext,
     pub changes: Arc<Changes>,
+    pub matches: SshConfigMatches,
 }

@@ -20,7 +20,7 @@ mod tests;
 
 pub use directory::*;
 pub use import::{import_ssh_config, preview_ssh_config, use_key};
-pub use program::{ssh_config_component, ssh_config_includes};
+pub use program::{SshConfigMatches, ssh_config_component, ssh_config_includes, ssh_config_path};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SshConfigFile {

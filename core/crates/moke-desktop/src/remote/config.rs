@@ -115,11 +115,12 @@ async fn scan(
         })?;
         // A record this client cannot use cannot stand in for a configuration card.
         saved.retain(|h| supported(&h.record));
-        let directory = ssh_config_directory(
+        let directory = moke_domain::ssh_config_snapshot(
             &snapshot.files,
             &snapshot.context,
             snapshot.roots.system.to_str().ok_or("unsupported")?,
             &saved,
+            Some(&snapshot.matches),
         )
         .map_err(|_| "too_large")?;
         if !snapshot.changes.valid() {
@@ -335,7 +336,7 @@ fn hash(value: Value) -> String {
 }
 fn identity(row: &ConfiguredHost) -> String {
     let token = hash(json!([
-        row.file.replace('\\', "/").to_ascii_lowercase(),
+        if row.file.starts_with('/') { row.file.clone() } else { row.file.replace('\\', "/").to_ascii_lowercase() },
         row.names[0]
     ]));
     format!("config-{token}")
@@ -429,7 +430,7 @@ impl Settings {
                 .map(String::as_str)
         };
         let file = |name: &str, system: bool, key| {
-            let name = name.replace('\\', "/");
+            let name = moke_domain::ssh_config_path(name, roots.home.to_str().ok_or(key)?);
             let path = match name.strip_prefix("~/") {
                 Some(rest) => roots.home.join(rest),
                 None => PathBuf::from(name),
@@ -488,7 +489,7 @@ impl Settings {
         ] {
             if let Some(paths) = options.get(key) {
                 for path in paths {
-                    if matches!(path.as_str(), "/dev/null" | "NUL" | "nul" | "none") {
+                    if matches!(path.as_str(), "/dev/null" | "none") || cfg!(windows) && path.eq_ignore_ascii_case("nul") {
                         if !system {
                             remember = false;
                         }
@@ -566,6 +567,7 @@ mod tests {
                 ..Default::default()
             },
             changes: Default::default(),
+            matches: Default::default(),
         };
         let dir = ssh_config_directory(
             &snapshot.files,

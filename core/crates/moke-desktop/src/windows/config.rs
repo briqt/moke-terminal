@@ -5,19 +5,23 @@
 //! work runs outside the window thread and the storage executor.
 mod access;
 use super::{folder, profile, token, wide};
-use crate::config::{Roots, Snapshot};
+#[cfg(test)]
+use crate::config::Snapshot;
+use crate::config::{
+    Roots,
+    reader::{Role, io_error},
+};
 use crate::remote::Result;
-use moke_domain::{SshConfigContext, SshConfigFile, ssh_config_component, ssh_config_includes};
+use moke_domain::ssh_config_component;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     fs::{self, File, OpenOptions},
-    io::{self, Read},
+    io,
     os::windows::{
         fs::{MetadataExt, OpenOptionsExt},
         io::AsRawHandle,
     },
     path::{Component, Path, PathBuf, Prefix},
-    sync::Arc,
 };
 use windows_sys::Win32::{
     Foundation::{INVALID_HANDLE_VALUE, WAIT_TIMEOUT},
@@ -29,10 +33,6 @@ use windows_sys::Win32::{
     },
     UI::Shell::FOLDERID_ProgramData,
 };
-
-// Match the parser budget. Also bound directory expansion, including empty files.
-const LIMIT: usize = 1 << 20;
-const DEPTH: usize = 16;
 
 /// An isolated run can opt into a process-specific test pipe. Never
 /// discover a personal agent or fall back to another provider here.
@@ -83,7 +83,7 @@ fn matches_root(path: &Path, root: &Path) -> bool {
 }
 
 impl Roots {
-    fn new(target: Option<PathBuf>) -> Result<(Self, String)> {
+    pub(crate) fn new(target: Option<PathBuf>) -> Result<(Self, String)> {
         let (home, system, user, isolated) = match target {
             Some(root) => (
                 root.clone(),
@@ -175,49 +175,8 @@ impl Roots {
         Ok(root)
     }
 
-    /// Check the actual paths on the blocking worker only when a card is
-    /// opened. No key or host record is read to list a card.
-    pub fn check_credentials(
-        &self,
-        keys: &moke_ssh::local::Identities,
-        known: &moke_ssh::known_hosts::KnownHosts,
-    ) -> Result<Arc<Approved>> {
-        let mut scan = Scan::default();
-        let keys = keys.files.as_ref().unwrap_or(&keys.defaults);
-        if keys.len() + known.files.len() > 256 {
-            return Err("too_large");
-        }
-        for path in keys {
-            let root = self.candidate(path, false)?;
-            let public = path.extension().is_some_and(|ext| ext == "pub");
-            scan.check_path(
-                path,
-                root,
-                if public { Role::Public } else { Role::Private },
-            )?;
-            let suffix = |base: &Path, tail: &str| {
-                let mut name = base.as_os_str().to_owned();
-                name.push(tail);
-                PathBuf::from(name)
-            };
-            if !public {
-                scan.check_path(&suffix(path, ".pub"), root, Role::Public)?
-            }
-            let base = if public {
-                path.with_extension("")
-            } else {
-                path.clone()
-            };
-            scan.check_path(&suffix(&base, "-cert.pub"), root, Role::Certificate)?;
-        }
-        for path in &known.files {
-            let root = self.candidate(path, matches_root(path, &self.system))?;
-            scan.check_path(path, root, Role::Host)?;
-        }
-        Ok(Arc::new(Approved {
-            paths: scan.approved,
-            changes: scan.changes,
-        }))
+    pub(crate) fn is_system(&self, path: &Path) -> bool {
+        matches_root(path, &self.system)
     }
 }
 
@@ -286,6 +245,9 @@ pub(super) fn check_launcher(directory: &Path, script: &str) -> io::Result<()> {
 #[derive(Default)]
 pub(crate) struct Changes(HashMap<(PathBuf, u32), isize>);
 impl Changes {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
     fn watch(&mut self, path: &Path) -> Result<()> {
         self.watch_for(
             path,
@@ -343,32 +305,14 @@ impl Drop for Changes {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Role {
-    Host,
-    Private,
-    Public,
-    Certificate,
-}
-
 #[derive(Default)]
-struct Scan {
+pub(crate) struct Scan {
     roles: HashMap<String, Role>,
     ids: HashMap<(u32, u32, u32), Role>,
     folders: HashMap<PathBuf, File>,
-    changes: Changes,
-    seen: HashSet<PathBuf>,
+    pub(crate) changes: Changes,
     approved: HashMap<PathBuf, PathBuf>,
-    bytes: usize,
     visited: usize,
-}
-
-fn io_error(err: io::Error) -> &'static str {
-    if err.kind() == io::ErrorKind::PermissionDenied {
-        "permission"
-    } else {
-        "read"
-    }
 }
 
 fn ordinary(file: &File) -> Result<(u32, u32, u32)> {
@@ -411,7 +355,7 @@ fn directory_id(directory: &File) -> Result<(u64, [u8; 16])> {
 impl Scan {
     /// Resolve case variants one component at a time, always from the pinned,
     /// approved parent. A case-sensitive sibling must never supply a child.
-    fn normalize(&mut self, path: &Path, root: &Path) -> Result<PathBuf> {
+    pub(crate) fn normalize(&mut self, path: &Path, root: &Path) -> Result<PathBuf> {
         if path.starts_with(root) {
             return Ok(path.to_owned());
         }
@@ -468,7 +412,7 @@ impl Scan {
         Ok(true)
     }
 
-    fn check_path(&mut self, path: &Path, root: &Path, role: Role) -> Result<()> {
+    pub(crate) fn check_path(&mut self, path: &Path, root: &Path, role: Role) -> Result<()> {
         self.approved.insert(path.to_owned(), root.to_owned());
         let path = self.normalize(path, root)?;
         let name = text(&path)?.replace('\\', "/").to_uppercase();
@@ -497,7 +441,7 @@ impl Scan {
             Err(e) => Err(io_error(e)),
         }
     }
-    fn expand(&mut self, pattern: &Path) -> Result<Vec<PathBuf>> {
+    pub(crate) fn expand(&mut self, pattern: &Path) -> Result<Vec<PathBuf>> {
         let Some((index, _)) = pattern
             .components()
             .enumerate()
@@ -542,97 +486,24 @@ impl Scan {
         Ok(result)
     }
 
-    fn file(
-        &mut self,
-        roots: &Roots,
-        path: PathBuf,
-        system: bool,
-        depth: usize,
-        files: &mut Vec<SshConfigFile>,
-    ) -> Result<()> {
-        let path = self.normalize(&path, roots.candidate(&path, system)?)?;
-        if depth > DEPTH || !self.seen.insert(path.clone()) {
-            return Ok(());
-        }
-        if self.seen.len() > 512 {
-            return Err("too_large");
-        }
+    pub(crate) fn open_config(&mut self, path: &Path, _system_main: bool) -> Result<Option<File>> {
         let parent = path.parent().ok_or("unsupported")?;
         if !self.folder(parent)? {
-            return Ok(());
+            return Ok(None);
         }
         self.changes.watch(parent)?;
-        let mut f = match read_checked(&path) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
-            other => other.map_err(io_error)?,
-        };
-        let mut bytes = Vec::new();
-        f.by_ref()
-            .take((LIMIT - self.bytes + 1) as u64)
-            .read_to_end(&mut bytes)
-            .map_err(io_error)?;
-        self.bytes += bytes.len();
-        if self.bytes > LIMIT {
-            return Err("too_large");
+        match read_checked(path) {
+            Ok(file) => Ok(Some(file)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(io_error(e)),
         }
-        let patterns = ssh_config_includes(
-            &bytes,
-            text(&roots.home)?,
-            system.then_some(text(&roots.system)?),
-        );
-        files.push(SshConfigFile {
-            name: text(&path)?.to_owned(),
-            content: bytes,
-        });
-        for pattern in patterns {
-            let pattern = Path::new(&pattern);
-            let pattern = self.normalize(pattern, roots.candidate(pattern, system)?)?;
-            for candidate in self.expand(&pattern)? {
-                self.file(roots, candidate, system, depth + 1, files)?;
-            }
-        }
-        Ok(())
     }
-}
 
-impl Snapshot {
-    pub fn read(target: Option<PathBuf>, observe: impl FnOnce(Arc<Changes>)) -> Result<Self> {
-        let (roots, username) = Roots::new(target)?;
-        let mut scan = Scan::default();
-        let mut context = SshConfigContext {
-            home: text(&roots.home)?.to_owned(),
-            local_user: username.clone(),
-            username,
-            system: vec![],
-        };
-        let mut files = vec![];
-        let result = scan
-            .file(&roots, roots.home.join(".ssh/config"), false, 1, &mut files)
-            .and_then(|()| {
-                scan.file(
-                    &roots,
-                    roots.system.join("ssh_config"),
-                    true,
-                    1,
-                    &mut context.system,
-                )
-            });
-        let changes = Arc::new(scan.changes);
-        if !changes.0.is_empty() {
-            // Keep watching a denied, but otherwise identifiable, source. A
-            // replacement or a permission change may make the next read work.
-            observe(changes.clone());
+    pub(crate) fn approve(self) -> Approved {
+        Approved {
+            paths: self.approved,
+            changes: self.changes,
         }
-        result?;
-        if !changes.valid() {
-            return Err("busy");
-        }
-        Ok(Self {
-            roots,
-            files,
-            context,
-            changes,
-        })
     }
 }
 
@@ -640,6 +511,7 @@ impl Snapshot {
 mod tests {
     use super::*;
     use moke_ssh::{known_hosts::KnownHosts, local::Identities};
+    use std::io::Read;
 
     #[test]
     fn only_files_in_the_selected_tree_can_supply_a_login() {

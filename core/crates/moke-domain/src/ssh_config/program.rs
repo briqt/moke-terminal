@@ -80,6 +80,32 @@ pub(super) struct Sources<'a> {
     lines: Vec<Vec<(u32, Line)>>,
     context: &'a SshConfigContext,
     system_dir: Option<&'a str>,
+    matches: Option<&'a SshConfigMatches>,
+}
+
+/// The ordered files selected by a desktop reader. Indices are local to
+/// the respective user or system slice. An empty list is a verified absence;
+/// an absent pattern is unresolved and cannot authorize a direct route.
+#[derive(Default)]
+pub struct SshConfigMatches {
+    pub user: std::collections::BTreeMap<String, Vec<usize>>,
+    pub system: std::collections::BTreeMap<String, Vec<usize>>,
+}
+
+impl SshConfigMatches {
+    fn lookup(&self, system: bool, pattern: &str) -> Option<&[usize]> {
+        let matches = if system { &self.system } else { &self.user };
+        matches.get(pattern).map(Vec::as_slice)
+    }
+}
+
+/// Desktop roots use absolute paths. Keep Unix backslashes and case intact.
+pub fn ssh_config_path(path: &str, root: &str) -> String {
+    if root.starts_with('/') {
+        path.to_owned()
+    } else {
+        path.replace('\\', "/")
+    }
 }
 
 fn component(pattern: &str, name: &str) -> bool {
@@ -125,8 +151,9 @@ pub fn ssh_config_component(pattern: &str, name: &str) -> bool {
 }
 
 fn include_pattern(pattern: &str, home: &str, system: Option<&str>) -> Option<String> {
-    let home = home.replace('\\', "/");
-    let pattern = pattern.replace('\\', "/");
+    let root = system.unwrap_or(home);
+    let home = ssh_config_path(home, root);
+    let pattern = ssh_config_path(pattern, root);
     if pattern.starts_with("//")
         || pattern.contains("${")
         || pattern.contains('%')
@@ -137,12 +164,14 @@ fn include_pattern(pattern: &str, home: &str, system: Option<&str>) -> Option<St
     }
     let pattern = if let Some(rest) = pattern.strip_prefix("~/") {
         format!("{home}/{rest}")
-    } else if pattern.starts_with('/') || pattern.as_bytes().get(1..3) == Some(b":/") {
+    } else if pattern.starts_with('/')
+        || !root.starts_with('/') && pattern.as_bytes().get(1..3) == Some(b":/")
+    {
         pattern
     } else if let Some(system) = system {
         format!(
             "{}/{pattern}",
-            system.replace('\\', "/").trim_end_matches('/')
+            ssh_config_path(system, root).trim_end_matches('/')
         )
     } else {
         format!("{home}/.ssh/{pattern}")
@@ -185,6 +214,7 @@ impl<'a> Sources<'a> {
             lines,
             context,
             system_dir: None,
+            matches: None,
         })
     }
 
@@ -195,10 +225,34 @@ impl<'a> Sources<'a> {
             let Some(pattern) = include_pattern(pattern, &self.context.home, system) else {
                 return Vec::new();
             };
-            let pattern = pattern.to_ascii_lowercase();
-            let names = |n: usize| {
-                without_dots(&self.files[n].name.replace('\\', "/")).to_ascii_lowercase()
+            if let Some(matches) = self.matches {
+                let is_system = system.is_some();
+                let base = if is_system { self.users } else { 0 };
+                let end = if is_system {
+                    self.files.len()
+                } else {
+                    self.users
+                };
+                let mut selected = Vec::new();
+                for &index in matches.lookup(is_system, &pattern).unwrap_or_default() {
+                    let file = base.saturating_add(index);
+                    if file >= end || chain.contains(&file) {
+                        return Vec::new();
+                    }
+                    selected.push(file);
+                }
+                return selected;
+            }
+            let root = self.system_dir.unwrap();
+            let key = |s: &str| {
+                if root.starts_with('/') {
+                    without_dots(s)
+                } else {
+                    without_dots(&ssh_config_path(s, root)).to_ascii_lowercase()
+                }
             };
+            let pattern = key(&pattern);
+            let names = |n: usize| key(&self.files[n].name);
             let mut files: Vec<_> = (0..self.files.len())
                 .filter(|i| {
                     if chain.contains(i) {
@@ -337,8 +391,13 @@ impl<'a> Sources<'a> {
 
     /// Unlike an import, each supplied source has an explicit root. Extra
     /// files can only be reached by Include, even if the user file is absent.
-    pub fn directory(&mut self, system: &'a str) -> Result<Program, SshConfigError> {
+    pub fn directory(
+        &mut self,
+        system: &'a str,
+        matches: Option<&'a SshConfigMatches>,
+    ) -> Result<Program, SshConfigError> {
         self.system_dir = Some(system);
+        self.matches = matches;
         let user = (self.users > 0).then_some(0);
         let system = (self.users < self.files.len()).then_some(self.users);
         self.program(user.into_iter().chain(system))
@@ -414,6 +473,17 @@ impl<'a> Sources<'a> {
                 Line::Include(args) => {
                     for arg in args {
                         let found = self.find(arg, chain);
+                        if found.is_empty()
+                            && let (Some(matches), Some(dir)) = (self.matches, self.system_dir)
+                        {
+                            let system = chain[0] >= self.users;
+                            if let Some(pattern) =
+                                include_pattern(arg, &self.context.home, system.then_some(dir))
+                                && matches.lookup(system, &pattern) == Some(&[])
+                            {
+                                continue;
+                            }
+                        }
                         if self.system_dir.is_some()
                             && (found.is_empty() || chain.len() == MAX_DEPTH)
                         {

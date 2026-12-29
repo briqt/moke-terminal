@@ -200,8 +200,20 @@ pub fn ssh_config_directory(
     system_directory: &str,
     saved: &[Stored<RestoreHost>],
 ) -> Result<SshConfigDirectory, SshConfigError> {
+    ssh_config_snapshot(files, context, system_directory, saved, None)
+}
+
+/// Evaluate the exact Include expansion observed while opening the files.
+/// Supplied snapshots without a reader retain conservative missing-file rules.
+pub fn ssh_config_snapshot(
+    files: &[SshConfigFile],
+    context: &SshConfigContext,
+    system_directory: &str,
+    saved: &[Stored<RestoreHost>],
+    matches: Option<&super::SshConfigMatches>,
+) -> Result<SshConfigDirectory, SshConfigError> {
     let mut sources = Sources::read(files, context)?;
-    let program = sources.directory(system_directory)?;
+    let program = sources.directory(system_directory, matches)?;
     let mut names = Names::new(&program, context, files.len(), &sources);
     let entries = names.entries()?;
     let uses: Vec<_> = entries.iter().map(usage).collect();
@@ -230,6 +242,18 @@ pub fn ssh_config_directory(
         field(file.name.as_bytes());
         field(&file.content)
     }
+    if let Some(matches) = matches {
+        for patterns in [&matches.user, &matches.system] {
+            field(&(patterns.len() as u64).to_le_bytes());
+            for (pattern, indices) in patterns {
+                field(pattern.as_bytes());
+                field(&(indices.len() as u64).to_le_bytes());
+                for i in indices {
+                    field(&(*i as u64).to_le_bytes());
+                }
+            }
+        }
+    }
     let mut result = SshConfigDirectory {
         source: sources
             .files
@@ -254,7 +278,7 @@ pub fn ssh_config_directory(
         &sources
             .files
             .iter()
-            .map(|f| f.name.replace('\\', "/"))
+            .map(|f| super::ssh_config_path(&f.name, system_directory))
             .collect::<Vec<_>>(),
     );
     let mut counts = HashMap::<usize, usize>::new();
