@@ -87,6 +87,7 @@ fn desktop_session() {
     until("keyboard focus", || screen.context().is_some());
     let local = ui.focus.get();
     clipboard_sources(&ui);
+    selection_and_search(&ui, &dir);
     paste_preview(&ui);
     exit_during_close_check(&ui);
     let old = screen.context().unwrap();
@@ -311,6 +312,76 @@ fn key_actions(ui: &Rc<Window>, dir: &Path) {
     keys.auth.set_selected(0);
 }
 
+fn selection_and_search(ui: &Rc<Window>, dir: &Path) {
+    use moke_desktop::unix::host::PointerAction::{Down, Move, Smooth, Up};
+    let screen = &ui.screen;
+    enter(ui, r#"printf '\033[2J\033[H%s%s\n' 选择 文本"#);
+    until("text for selection", || {
+        screen.output().contains("选择文本")
+    });
+    capture(ui, dir, "selection-before.png");
+    let point = |action, col: i32| {
+        ui.point(
+            action,
+            (
+                (PAD + col * screen.grid().width + 1).into(),
+                (PAD + 2).into(),
+            ),
+            1,
+            1,
+            gdk::ModifierType::empty(),
+            0,
+        )
+    };
+    let primary = screen.primary_clipboard();
+    let regular = screen.clipboard();
+    regular.set_text("retain");
+    let previous = primary.content();
+    point(Down, 0);
+    point(Move, 7);
+    point(Up, 7);
+    until("selection offered", || {
+        screen.selection().is_some() && primary.content() != previous
+    });
+    let read = |board: &gdk::Clipboard| {
+        let copied = Rc::new(RefCell::new(None));
+        board.read_text_async(
+            gio::Cancellable::NONE,
+            glib::clone!(
+                #[strong]
+                copied,
+                move |data| {
+                    copied.replace(data.unwrap());
+                }
+            ),
+        );
+        until("clipboard contents", || copied.borrow().is_some());
+        copied.take().unwrap()
+    };
+    assert_eq!(read(&primary), "选择文本");
+    assert_eq!(read(&regular), "retain");
+    capture(ui, dir, "selection.png");
+    ui.copy(false);
+    until("copy receipt", || screen.selection().is_none());
+    assert_eq!(read(&regular), "选择文本");
+    ui.open_find();
+    ui.find.entry.set_text("选择文本");
+    until("match", || ui.find.count.text() == "1/1");
+    capture(ui, dir, "find.png");
+    ui.close_find(true);
+    until("focus after search", || screen.context().is_some());
+    enter(
+        ui,
+        r#"for i in {1..60}; do echo line$i; done; printf '%s %s\n' history ready"#,
+    );
+    until("scrollback", || screen.output().contains("history ready"));
+    capture(ui, dir, "bottom.png");
+    ui.point(Smooth, (20., 20.), 0, 0, gdk::ModifierType::empty(), 60);
+    until("fractional row", || screen.crop() > 0.);
+    ui.point(Smooth, (20., 20.), 0, 0, gdk::ModifierType::empty(), -60);
+    until("bottom", || screen.crop() == 0.);
+}
+
 fn clipboard_sources(ui: &Rc<Window>) {
     let screen = &ui.screen;
     let f = ui.focus.get();
@@ -453,7 +524,7 @@ fn measure(ui: &Window) {
             let frame = vt.read_rows(vt.version(), 0, 60).unwrap();
             let start = Instant::now();
             let snap = gtk::Snapshot::new();
-            grid.draw(&snap, &frame, w, h, "", runs);
+            grid.draw(&snap, &frame, (w, h), "", runs, (&[], 0.));
             let node = snap.to_node().unwrap();
             let build = start.elapsed();
             let texture = renderer.render_texture(&node, None);

@@ -340,7 +340,14 @@ impl Window {
                 .build();
             content.append(&scroll);
         }
-        content.append(&self.screen);
+        let overlay = gtk::Overlay::new();
+        overlay.set_child(Some(&self.screen));
+        self.install_find(&overlay);
+        self.screen
+            .bind_property("visible", &overlay, "visible")
+            .sync_create()
+            .build();
+        content.append(&overlay);
         content.append(&c.reconnect);
         let main = adw::ToolbarView::new();
         main.add_top_bar(&bar);
@@ -362,7 +369,16 @@ impl Window {
                     return Propagation::Proceed;
                 }
                 let mods = state & (M::CONTROL_MASK | M::SHIFT_MASK | M::ALT_MASK);
-                if mods == M::CONTROL_MASK | M::SHIFT_MASK && key.to_lower() == Key::t {
+                if mods == M::CONTROL_MASK | M::SHIFT_MASK && key.to_lower() == Key::f {
+                    ui.open_find();
+                } else if key == Key::Escape && ui.find.bar.is_visible() {
+                    ui.close_find(true);
+                } else if matches!(key, Key::Return | Key::KP_Enter)
+                    && ui.find.bar.is_visible()
+                    && ui.find.entry.has_focus()
+                {
+                    ui.find_step(mods.contains(M::SHIFT_MASK));
+                } else if mods == M::CONTROL_MASK | M::SHIFT_MASK && key.to_lower() == Key::t {
                     ui.open_pane(None);
                 } else if mods == M::CONTROL_MASK | M::SHIFT_MASK && key.to_lower() == Key::w {
                     ui.check_close(ui.focus.get().view);
@@ -387,6 +403,8 @@ impl Window {
         if self.split.is_collapsed() {
             self.split.set_show_sidebar(false);
         }
+        self.close_find(false);
+        self.reset_pointer();
         self.screen.accept(None);
         self.controls.password.set_text("");
         self.controls.question.set(None);

@@ -21,7 +21,9 @@ mod imp {
         pub(super) im: RefCell<Option<gtk::IMMulticontext>>,
         pub(super) preedit: RefCell<String>,
         pub(super) paste: RefCell<Option<gio::Cancellable>>,
-        pub(super) presented: Cell<Option<(u64, u64)>>,
+        pub(super) presented: Cell<Option<(Focus, u64)>>,
+        pub(super) selection: Cell<Option<(u64, u64)>>,
+        pub(super) crop: Cell<f64>,
     }
 
     #[glib::object_subclass]
@@ -41,13 +43,25 @@ mod imp {
             let (w, h) = (widget.width(), widget.height());
             let slot = self.image.borrow();
             if let Some(image) = slot.as_ref() {
+                let owner = widget.owner();
+                let query = owner.as_ref().and_then(|w| w.find_query());
+                let crop = f64::from(image.crop) / f64::from(widget.scale_factor());
+                self.crop.set(crop);
                 widget
                     .grid()
-                    .paint(out, &image.frame, w, h, &self.preedit.borrow());
-                let stamp = Some((image.binding, image.serial));
+                    .paint(out, image, (w, h), &self.preedit.borrow(), crop, query);
+                let focus = Focus {
+                    view: image.view,
+                    binding: image.binding,
+                    attempt: image.attempt,
+                    question: widget.focus().map_or(0, |f| f.question),
+                };
+                let stamp = Some((focus, image.serial));
                 if self.presented.replace(stamp) != stamp
-                    && let Some(owner) = widget.owner()
+                    && let Some(owner) = owner
                 {
+                    self.selection.set(image.selection);
+                    owner.retire_selection(image.selection);
                     owner.host.presented(image.binding, image.serial);
                 }
             } else {
@@ -79,15 +93,6 @@ impl Terminal {
         self.imp().owner.set(Rc::downgrade(owner)).unwrap();
         self.connect_scale_factor_notify(Self::resize);
         self.connect_has_focus_notify(|view| view.sync_im());
-        let click = gtk::GestureClick::new();
-        click.connect_pressed(glib::clone!(
-            #[weak(rename_to=view)]
-            self,
-            move |_, _, _, _| {
-                view.grab_focus();
-            }
-        ));
-        self.add_controller(click);
         input::install(self);
     }
     pub fn grid(&self) -> &Grid {
@@ -120,6 +125,9 @@ impl Terminal {
     }
     pub fn clear(&self) {
         self.accept(None);
+        self.imp().presented.take();
+        self.imp().selection.take();
+        self.imp().crop.set(0.);
         self.imp().image.take();
         self.queue_draw();
     }
@@ -132,7 +140,9 @@ impl Terminal {
         if let Some(im) = self.context()
             && let Some(image) = self.imp().image.borrow().as_ref()
         {
-            im.set_cursor_location(&self.grid().cursor(&image.frame));
+            let mut cursor = self.grid().cursor(&image.frame);
+            cursor.set_y(cursor.y() - (i32::from(image.crop) / self.scale_factor()));
+            im.set_cursor_location(&cursor);
         }
     }
     pub fn focus(&self) -> Option<Focus> {
@@ -157,8 +167,21 @@ impl Terminal {
         self.queue_draw();
     }
     pub fn presented(&self) -> Option<u64> {
-        let (binding, serial) = self.imp().presented.get()?;
-        (binding == self.focus()?.binding).then_some(serial)
+        let (focus, serial) = self.imp().presented.get()?;
+        (focus == self.focus()?).then_some(serial)
+    }
+    pub fn crop(&self) -> f64 {
+        self.imp().crop.get()
+    }
+    pub fn tracks_motion(&self) -> bool {
+        self.imp()
+            .image
+            .borrow()
+            .as_ref()
+            .is_some_and(|i| i.frame.modes.any_motion)
+    }
+    pub fn selection(&self) -> Option<(u64, u64)> {
+        self.imp().selection.get()
     }
 
     // Only the host can authorize a primary paste, against a displayed frame.

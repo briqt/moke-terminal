@@ -62,22 +62,47 @@ impl Grid {
     pub fn paint(
         &self,
         out: &gtk::Snapshot,
-        frame: &Frame,
-        width: i32,
-        height: i32,
+        image: &moke_desktop::unix::host::Image,
+        (width, height): (i32, i32),
         preedit: &str,
+        crop: f64,
+        query: Option<u64>,
     ) {
-        self.draw(out, frame, width, height, preedit, true);
+        let frame = &image.frame;
+        let mut marks = Vec::new();
+        if !image.highlights.is_empty() {
+            let cols = usize::from(frame.size.cols);
+            marks.resize(cols * frame.rows.len(), 0u8);
+            for highlight in &image.highlights {
+                if highlight.kind != 1 && (query.is_none() || query != image.find_query) {
+                    continue;
+                }
+                let offset = usize::from(highlight.row) * cols;
+                if let Some(range) = marks.get_mut(
+                    offset + usize::from(highlight.start)..offset + usize::from(highlight.end),
+                ) {
+                    range.fill(highlight.kind);
+                }
+            }
+        }
+        self.draw(
+            out,
+            frame,
+            (width, height),
+            preedit,
+            true,
+            (&marks, crop as f32),
+        );
     }
 
     pub(crate) fn draw(
         &self,
         out: &gtk::Snapshot,
         frame: &Frame,
-        width: i32,
-        height: i32,
+        (width, height): (i32, i32),
         preedit: &str,
         runs: bool,
+        (marks, crop): (&[u8], f32),
     ) {
         let paint = moke_vt::engine::grid_paint(frame);
         let channels = |argb: u32| {
@@ -91,9 +116,23 @@ impl Grid {
         rect(rgb(paper), 0, 0, width, height);
         let (cw, ch) = (self.width, self.height);
         let cursor = self.cursor(frame);
+        out.push_clip(&Rect::new(
+            PAD as f32,
+            PAD as f32,
+            f32::from(frame.size.cols) * cw as f32,
+            f32::from(frame.size.rows) * ch as f32,
+        ));
+        out.save();
+        out.translate(&Point::new(0., -crop));
         let mut text = String::with_capacity(frame.size.cols.into());
         for (line, row) in frame.rows.iter().enumerate() {
             let y = PAD + line as i32 * ch;
+            let mark = |col: u16| {
+                marks
+                    .get(line * usize::from(frame.size.cols) + usize::from(col))
+                    .copied()
+                    .unwrap_or(0)
+            };
             let mut cells = row.cells.iter().peekable();
             while let Some(cell) = cells.next() {
                 if matches!(cell.width, Width::Tail | Width::Padding) {
@@ -103,6 +142,22 @@ impl Grid {
                 let style = cell.style;
                 let (foreground, background, flags) = paint(style);
                 let (mut fg, mut bg) = (channels(foreground), channels(background));
+                let highlight = mark(cell.col);
+                match highlight {
+                    1 => {
+                        fg = [255; 3];
+                        bg = [36, 94, 160];
+                    }
+                    2 => {
+                        fg = [22; 3];
+                        bg = [255, 225, 132];
+                    }
+                    3 => {
+                        fg = [20; 3];
+                        bg = [255, 165, 70];
+                    }
+                    _ => (),
+                }
                 let at_cursor = frame.visible && x == cursor.x() && y == cursor.y();
                 let mut cols = if cell.width == Width::Double { 2 } else { 1 };
                 text.clear();
@@ -110,6 +165,7 @@ impl Grid {
                 if runs && !at_cursor && plain(cell) {
                     while let Some(next) = cells.next_if(|c| {
                         c.col == cell.col + cols
+                            && mark(c.col) == highlight
                             && c.style == style
                             && plain(c)
                             && !(frame.visible && y == cursor.y() && c.col == frame.cursor.col)
@@ -209,12 +265,14 @@ impl Grid {
                 }
             }
         }
+        out.restore();
+        out.pop();
         if !preedit.is_empty() {
             self.layout.set_font_description(Some(&self.fonts[0]));
             self.layout.set_text(preedit);
             let (tw, th) = self.layout.pixel_size();
             let x = cursor.x().min(width - tw).max(0);
-            let y = cursor.y().min(height - th).max(0);
+            let y = (cursor.y() - crop as i32).min(height - th).max(0);
             rect(RGBA::WHITE, x, y, tw, th);
             rect(RGBA::BLACK, x, y + th - 1, tw, 1);
             out.save();

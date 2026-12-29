@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 mod controls;
+mod find;
 mod keys;
+mod pointer;
 #[cfg(test)]
 mod tests;
 
@@ -55,6 +57,8 @@ pub struct Window {
     title: adw::WindowTitle,
     list: gtk::ListBox,
     screen: Terminal,
+    mouse: pointer::PointerState,
+    find: find::Find,
     toast: adw::ToastOverlay,
     controls: controls::Controls,
     panes: RefCell<Vec<Pane>>,
@@ -153,6 +157,8 @@ impl Window {
             window,
             split,
             screen,
+            mouse: Default::default(),
+            find: find::Find::new(),
             title: adw::WindowTitle::new("Moke Terminal", ""),
             list: gtk::ListBox::new(),
             toast: adw::ToastOverlay::new(),
@@ -172,6 +178,7 @@ impl Window {
         });
         owner.setup();
         owner.screen.install(&owner);
+        owner.install_pointer();
         owner.window.connect_is_active_notify(glib::clone!(
             #[weak]
             owner,
@@ -179,6 +186,8 @@ impl Window {
                 owner.screen.sync_im();
                 if window.is_active() {
                     owner.reload_sources();
+                } else {
+                    owner.cancel_pointer();
                 }
             }
         ));
@@ -219,6 +228,9 @@ impl Window {
         Ok(owner)
     }
 
+    pub(crate) fn find_query(&self) -> Option<u64> {
+        self.find.query.get()
+    }
     fn next(&self) -> u64 {
         let n = self.sequence.get() + 1;
         self.sequence.set(n);
@@ -379,6 +391,8 @@ impl Window {
             if !self.submitted(self.host.surface(focus, size)) {
                 return false;
             }
+            self.close_find(false);
+            self.reset_pointer();
             self.screen.clear();
             self.focus.set(focus);
         }
@@ -520,6 +534,26 @@ impl Window {
             self.remove(view);
             return;
         }
+        if kind == "find" {
+            self.find_result(view, data);
+            return;
+        }
+        if kind == "selectionReady" {
+            let f = self.focus.get();
+            if view == f.view
+                && data["attempt"] == f.attempt
+                && data["binding"] == f.binding
+                && data["question"] == f.question
+                && self.screen.presented().is_some_and(|n| data["serial"] == n)
+                && self
+                    .screen
+                    .selection()
+                    .is_some_and(|(id, rev)| data["selection"] == id && data["revision"] == rev)
+            {
+                self.copy(true);
+            }
+            return;
+        }
         if kind == "primaryPaste" {
             let focus = self.focus.get();
             if view == focus.view
@@ -602,6 +636,9 @@ impl Window {
     }
     fn completed(self: &Rc<Self>, id: u64, event: Value) {
         if self.retired.borrow_mut().remove(&id) {
+            return;
+        }
+        if self.copied(id, &event) {
             return;
         }
         let ok = event["status"] == "ok";
@@ -774,6 +811,7 @@ impl Window {
             return;
         }
         self.controls.password.set_text("");
+        self.reset_pointer();
         self.screen.clear();
         self.window.set_sensitive(false);
         self.host.shutdown();

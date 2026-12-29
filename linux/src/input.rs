@@ -37,6 +37,7 @@ pub fn install(view: &Terminal) {
                 return Stop;
             }
             if mods == control | shift && key.to_lower() == Key::c {
+                win.copy(false);
                 return Stop;
             }
             if let (Some(im), Some(event)) = (view.context(), ctrl.current_event())
@@ -75,9 +76,7 @@ pub fn install(view: &Terminal) {
 }
 
 fn encode(key: Key, mods: Mod) -> Option<VtInput> {
-    let modifiers = u8::from(mods.contains(Mod::SHIFT_MASK)) * 2
-        + u8::from(mods.contains(Mod::CONTROL_MASK)) * 4
-        + u8::from(mods.contains(Mod::ALT_MASK)) * 8;
+    let modifiers = modifiers(mods);
     let name = match key {
         Key::BackSpace => "DEL",
         Key::Tab | Key::ISO_Left_Tab => "TAB",
@@ -112,4 +111,10 @@ fn encode(key: Key, mods: Mod) -> Option<VtInput> {
         key: name.into(),
         modifiers,
     })
+}
+
+pub fn modifiers(mods: Mod) -> u8 {
+    u8::from(mods.contains(Mod::SHIFT_MASK)) * 2
+        + u8::from(mods.contains(Mod::CONTROL_MASK)) * 4
+        + u8::from(mods.contains(Mod::ALT_MASK)) * 8
 }
