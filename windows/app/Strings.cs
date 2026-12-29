@@ -90,12 +90,16 @@ internal static partial class Strings
     internal static string TmuxScrollHint => Zh ? "滚动查看 tmux 历史。会更改服务器上 tmux 的鼠标模式与默认滚轮绑定，对其他连接同样生效。" :
         "Scroll to view tmux history. Changes tmux mouse mode and default wheel bindings on the server, which affects other connections.";
     internal static string DefaultShell => Zh ? "默认打开" : "Open by default";
-    internal static string DefaultHint => Zh ? "启动应用、「+」与 Ctrl+Shift+T 打开此项。" : "Used on launch and with + or Ctrl+Shift+T.";
+    internal static string DefaultHint => Zh ? "「+」和 Ctrl+Shift+T 打开此项。启动时无会话可恢复，也会打开此项。" : "Used for +, Ctrl+Shift+T and startup when there are no sessions to restore.";
     internal static string Auto(string name) => name.Length == 0 ? (Zh ? "自动" : "Automatic") :
         Zh ? $"自动（{name}）" : $"Automatic ({name})";
     internal static string Unavailable => Zh ? "未找到" : "Not found";
     internal static string StartAt => Zh ? "新会话的起始目录" : "Starting folder for new sessions";
     internal static string[] Folders => Zh ? ["当前会话的目录", "主目录"] : ["Current session’s folder", "Home folder"];
+    internal static string RestoreWindow => Zh ? "恢复上次的窗口" : "Restore previous window";
+    internal static string NotConnected => Zh ? "未连接" : "Not connected";
+    internal static string UnavailableHost => Zh ? "主机不可用" : "Unavailable host";
+    internal static string ManualShell => Zh ? "请手动打开此启动项。" : "Open this custom profile manually.";
     internal static string Ask => Zh ? "关闭前询问" : "Ask before closing";
     internal static string On => Zh ? "开" : "On";
     internal static string Off => Zh ? "关" : "Off";

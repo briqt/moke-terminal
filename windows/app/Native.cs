@@ -36,6 +36,7 @@ internal static unsafe partial class Native
     [LibraryImport(Dll)] internal static partial int moke_command(nint host, ulong id, byte* json, nuint size);
     [LibraryImport(Dll)] internal static partial int moke_cancel(nint host, ulong id);
     [LibraryImport(Dll)] internal static partial int moke_poll(nint host, byte* buffer, nuint capacity, out nuint size);
+    [LibraryImport(Dll)] internal static partial void moke_session_ending(int ending);
     [LibraryImport(Dll)] internal static partial int moke_shutdown(nint host);
     [LibraryImport(Dll)] internal static partial int moke_destroy(nint host);
     [LibraryImport(Dll)] internal static partial int moke_measure(uint dpi, uint cols, uint rows, uint font, out Size result);
@@ -49,6 +50,8 @@ internal static unsafe partial class Native
     [LibraryImport("user32")] internal static partial int IsChild(nint parent, nint child);
     [LibraryImport("user32")] internal static partial uint GetDpiForWindow(nint window);
     [LibraryImport("user32")] internal static partial nint GetFocus();
+    [LibraryImport("user32")] internal static partial int IsZoomed(nint window);
+    [LibraryImport("user32")] internal static partial int ShowWindow(nint window, int command);
     [LibraryImport("user32")] internal static partial int IsIconic(nint window);
     [LibraryImport("shell32", StringMarshalling = StringMarshalling.Utf16)]
     internal static partial int SetCurrentProcessExplicitAppUserModelID(string id);

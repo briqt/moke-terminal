@@ -18,7 +18,7 @@ public sealed partial class MainWindow
 {
     private readonly ComboBox themes = Picker(), shellChoice = Picker(), folders = Picker(), rightClick = Picker();
     private readonly ToggleSwitch transparent = SwitchControl(), autoCopy = SwitchControl(), tmuxScroll = SwitchControl(),
-        ask = SwitchControl();
+        ask = SwitchControl(), restoreWindow = SwitchControl();
     private readonly NumberBox size = new()
     {
         Minimum = 6, Maximum = 36, SmallChange = 0.5, LargeChange = 1,
@@ -131,6 +131,7 @@ public sealed partial class MainWindow
         var tabs = Group(input, Strings.Sessions);
         Setting(tabs, shellChoice, Strings.DefaultShell, "\uE710", Strings.DefaultHint);
         Setting(tabs, folders, Strings.StartAt, "\uE8B7");
+        Setting(tabs, restoreWindow, Strings.RestoreWindow, "\uE777");
         Setting(tabs, ask, Strings.Ask, "\uE711");
         foreach (var name in Strings.Themes) themes.Items.Add(name);
         foreach (var name in Strings.Folders) folders.Items.Add(name);
@@ -159,6 +160,7 @@ public sealed partial class MainWindow
                 SetDefault(shellChoice.SelectedIndex == 0 ? "" : shells[shellChoice.SelectedIndex - 1].Id);
         };
         folders.SelectionChanged += (_, _) => Save("newTabAtHome", folders.SelectedIndex == 1);
+        restoreWindow.Toggled += (_, _) => Save("restoreWindow", restoreWindow.IsOn);
         ask.Toggled += (_, _) => Save("confirmClose", ask.IsOn);
         bool relabeling = false;
         autoCopy.Toggled += (_, _) =>
@@ -454,6 +456,7 @@ public sealed partial class MainWindow
         themes.SelectedIndex = Math.Max(0, Array.IndexOf(themeIds, data.Str("theme")));
         transparent.IsOn = data.Field("transparent").ValueKind != JsonValueKind.False;
         SetUpMaterial(data);
+        restoreWindow.IsOn = data.Field("restoreWindow").ValueKind != JsonValueKind.False;
         ask.IsOn = data.Field("confirmClose").ValueKind != JsonValueKind.False;
         rightClick.SelectedIndex = data.Flag("rightClickPaste") ? 1 : 0;
         autoCopy.IsOn = data.Flag("copyOnSelect");
@@ -474,7 +477,7 @@ public sealed partial class MainWindow
             rect.Y = Math.Clamp(rect.Y, area.Y, area.Y + area.Height - rect.Height);
             normal = rect;
             AppWindow.MoveAndResize(rect);
-            if (bounds.Flag("maximized") && AppWindow.Presenter is OverlappedPresenter p) p.Maximize();
+            maximized = bounds.Flag("maximized");
         }
         else
         {
@@ -489,9 +492,8 @@ public sealed partial class MainWindow
 
     private void RememberBounds()
     {
-        if (loading || keys == null || host.Closing || AppWindow.Presenter is not OverlappedPresenter p ||
-            p.State == OverlappedPresenterState.Minimized) return;
-        maximized = p.State == OverlappedPresenterState.Maximized;
+        if (loading || endingSession || keys == null || host.Closing || Native.IsIconic(hwnd) != 0) return;
+        maximized = Native.IsZoomed(hwnd) != 0;
         if (!maximized) normal = new RectInt32(AppWindow.Position.X, AppWindow.Position.Y, AppWindow.Size.Width, AppWindow.Size.Height);
         dirtyBounds = true;
         placement.Stop();
@@ -501,7 +503,7 @@ public sealed partial class MainWindow
     private void SaveBounds()
     {
         placement.Stop();
-        if (normal is not { } rect || !dirtyBounds) return;
+        if (endingSession || normal is not { } rect || !dirtyBounds) return;
         dirtyBounds = false;
         Save("window", new JsonObject
         {

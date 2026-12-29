@@ -11,6 +11,7 @@ fn only_supported_fields_and_current_shells_can_change_settings() {
     assert_eq!(default["sidebarWidth"], 248);
     assert_eq!(default["confirmClose"], true);
     assert_eq!(default["tmuxScroll"], true);
+    assert_eq!(default["restoreWindow"], true);
     assert_eq!(default["terminalTransparent"], false);
     assert_eq!(default["terminalOpacity"], 30);
     let invalid =
@@ -24,6 +25,7 @@ fn only_supported_fields_and_current_shells_can_change_settings() {
         json!({"sidebarWidth":199}),
         json!({"sidebarWidth":361}),
         json!({"confirmClose":0}),
+        json!({"restoreWindow":1}),
         json!({"newTabAtHome":"false"}),
         json!({"theme":"other","defaultShell":"entry"}),
         json!({"drawingSurface":true}),

@@ -27,7 +27,7 @@ public sealed partial class MainWindow
     private static string LoginError(Connection login, bool jump)
     {
         string message = Strings.HostError(login.Error);
-        if (login.Target.Config || login.Error is "" or "cancelled") return message;
+        if (login.Target.Config || login.Target.Address == "" || login.Error is "" or "cancelled") return message;
         bool via = jump || login.Error is "jumpKeyMissing" or "jumpUnsupported" or "jumpChain" or "jumpCycle";
         string endpoint = login.Target.Destination(via);
         return (via && login.Target.Jump != null ? Strings.JumpHost + "  " : "") + endpoint + "\n" + message;

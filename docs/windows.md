@@ -23,6 +23,24 @@ status is unknown, the last session always asks for confirmation. Enter
 confirms and Escape cancels. The setting for close prompts applies to
 individual sessions that still have an undo option.
 
+## Restoring a window
+
+By default, reopening the app restores the window position, session order,
+custom titles and selected session. Local shells start new processes in
+their previous folders when available. Open custom command profiles manually.
+Only the selected SSH session connects on launch. Select another session to
+connect it. If the original remote session ended, select a session again,
+even if a new one has the same name.
+
+Restoring or retrying a restored connection skips startup commands.
+The layout contains no passwords, terminal output or input history.
+Administrator windows use a separate layout. Closing a session removes it
+from the layout. Undo puts it back. Closing the whole window keeps the list.
+
+To clear the saved list and start with the default shell each time, turn off
+**Settings → Terminal and input → Restore previous window**. The app still
+remembers the window position.
+
 ## SSH and remote sessions
 
 In **Hosts → Add host**, choose a password, a private key or the local
@@ -33,7 +51,7 @@ prompt for their passphrase at login unless you choose **Save passphrase**.
 
 Choose another saved SSH host as a single jump host. **Save and connect**
 checks each host key separately. Check the address and port on each prompt.
-A startup command runs on the destination when multiplexing is off.
+On a new connection, a startup command runs on the destination when multiplexing is off.
 If a host key changes, the connection is rejected. After verifying the server,
 you can clear the saved fingerprint for that hop and reconnect manually.
 **Delete key** lists affected hosts, including those that use the key through
@@ -117,8 +135,7 @@ copy and paste behavior and close prompts. Under **Terminal and input**,
 choose a shell with **Open by default**. Set its starting folder with
 **Starting folder for new sessions**.
 Changes apply immediately. These settings, the sidebar state and the window
-position are saved in the `.moke` folder of your user directory. Each launch
-starts a fresh session.
+position are saved in the `.moke` folder of your user directory.
 
 ## About and crash reports
 

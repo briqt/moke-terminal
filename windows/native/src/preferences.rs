@@ -335,7 +335,7 @@ impl Service {
         if self.catalog.is_none()
             || missing_default
             || args["refresh"] == true
-            || j.op == Op::Restart
+            || (j.op == Op::Restart && args["restored"] != true)
         {
             self.refresh()?;
         }
@@ -370,6 +370,13 @@ impl Service {
             cat.shells
                 .iter()
                 .find(|s| identity(&s.id) == key && s.program.is_some())
+                .or_else(|| {
+                    if args["restored"] != true {
+                        return None;
+                    }
+                    missing = Some(missing_item(key)["name"].as_str()?.to_owned());
+                    cat.available(cat.automatic.as_ref()?)
+                })
         } else {
             let selection = selection.ok_or("missing")?;
             if let Some(Target::Local(id)) = selection.missing {

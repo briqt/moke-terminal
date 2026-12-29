@@ -325,6 +325,11 @@ public sealed partial class MainWindow
         if (phase == "failed")
         {
             var reason = row.State.Str("reason");
+            if (reason == "manual")
+            {
+                Notices.Children.Add(Bar(Strings.ManualShell, false, (Strings.Restart, () => Restart(false))));
+                return;
+            }
             Notices.Children.Add(Bar(Strings.Failed(name, reason), false, (Strings.Retry, () => Restart(false)),
                 (Strings.Details, () =>
                 {

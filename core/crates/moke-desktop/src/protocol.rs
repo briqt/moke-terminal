@@ -86,6 +86,7 @@ pub enum Op {
     DeleteCrash,
     CopyPublicKey,
     DeleteKey,
+    RestoreWindow,
 }
 impl Op {
     pub fn is_preference_write(self) -> bool {
@@ -100,6 +101,7 @@ impl Op {
         };
         let op = match v.get("op")?.as_str()? {
             "info" if view == 0 => Self::Info,
+            "restoreWindow" if view == 0 => Self::RestoreWindow,
             "settings" if view == 0 => Self::Settings,
             "set" if view == 0 && v["patch"].is_object() => Self::Set,
             "shells" if view == 0 => Self::Shells,

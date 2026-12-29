@@ -4,6 +4,7 @@
 use super::*;
 mod choices;
 mod remote;
+mod window;
 use crate::preferences::{self, Answer, Job, Reply};
 use std::{task::Poll, time::Duration};
 use tokio::time::Instant;
@@ -39,6 +40,7 @@ impl Attachment {
 }
 
 pub(super) struct Hub {
+    workspace: window::Workspace,
     pub shared: Arc<Shared>,
     draw: watch::Sender<Option<Scene>>,
     views: Vec<View>,
@@ -112,6 +114,7 @@ impl Hub {
             shared,
             draw,
             jobs,
+            workspace: Default::default(),
             remote_management: false,
             tmux_scroll: true,
             warned_access: false,
@@ -136,6 +139,9 @@ impl Hub {
         }
     }
     pub async fn close(&mut self, kernel: &Kernel) {
+        if let Some(writer) = self.workspace.writer.take() {
+            writer.finish().await;
+        }
         self.cancel_choices(kernel, true).await;
         for v in &self.views {
             if let Some(s) = &v.shell {
@@ -260,6 +266,9 @@ impl Hub {
             }
         })
         .await;
+        // The final preference reply may have disabled restoration after
+        // the last normal publication. Drain that change before teardown.
+        self.remember_window();
         self.close(kernel).await;
     }
     async fn settle(&mut self, kernel: &Kernel, mut changed: bool) {
@@ -445,6 +454,9 @@ impl Hub {
                     v.mouse_button = 0;
                 }
                 self.active = if window == 0 { 0 } else { view };
+                if window != 0 && view != PREVIEW {
+                    self.workspace.selected = view;
+                }
                 if window == 0 {
                     self.draw.send_replace(None);
                     return;
@@ -574,6 +586,7 @@ impl Hub {
                     .ok_or("stale")?;
                 self.views[i].find_command(id, op, &job.args).await?;
             }
+            Op::RestoreWindow => return self.restore_window(kernel, &job).await.map(Some),
             Op::Info => {
                 if job.args["tmuxClose"] == 1 {
                     self.remote_management = true;
@@ -601,9 +614,9 @@ impl Hub {
             }
             Op::Open if job.args.get("host").is_some() => return self.request(kernel, job),
             Op::Restart
-                if self
-                    .index(view)
-                    .is_some_and(|i| self.views[i].login.is_some()) =>
+                if self.index(view).is_some_and(|i| {
+                    self.views[i].login.is_some() || self.views[i].deferred_host().is_some()
+                }) =>
             {
                 return self.request(kernel, job);
             }
@@ -687,6 +700,7 @@ impl Hub {
                     }
                     job.args["shell"] = v.item["id"].clone();
                     job.args["directory"] = json!(v.directory);
+                    job.args["restored"] = v.restore.is_some().into();
                     i
                 } else {
                     self.high = view;
@@ -987,6 +1001,7 @@ impl Hub {
                         .auto_copy
                         .store(value["copyOnSelect"] == true, Ordering::Release);
                     scroll = value["tmuxScroll"] != false;
+                    self.workspace.enabled = value["restoreWindow"] == true;
                 }
                 Some(value)
             });
@@ -1021,6 +1036,7 @@ impl Hub {
         } = *prepared;
         self.items
             .insert(item["id"].as_str().unwrap().into(), item.clone());
+        v.restore = None;
         v.item = item;
         v.home = home;
         v.directory = launch
@@ -1063,6 +1079,7 @@ impl Hub {
     }
     fn publish(&mut self) {
         self.publish_groups();
+        self.remember_window();
     }
 }
 

@@ -67,7 +67,7 @@ fn valid(key: &str, v: &Value) -> bool {
         "terminalTransparent" => v.is_boolean(),
         "sidebarWidth" => matches!(v.as_u64(), Some(200..=360)),
         "collapsed" | "transparent" | "newTabAtHome" | "confirmClose" | "copyOnSelect"
-        | "rightClickPaste" | "tmuxScroll" => v.is_boolean(),
+        | "rightClickPaste" | "tmuxScroll" | "restoreWindow" => v.is_boolean(),
         #[cfg(windows)]
         "window" => crate::windows::window_bounds(v),
         "theme" => matches!(v.as_str(), Some("system" | "dark" | "light")),
@@ -81,7 +81,7 @@ pub fn read(s: &Settings) -> Value {
     } else {
         None
     };
-    let mut data = json!({"theme":"system","transparent":true,"font":21,"rightClickPaste":false,"copyOnSelect":false,"tmuxScroll":true,"defaultShell":default,"newTabAtHome":s.terminal.new_tab_at_home,"confirmClose":s.terminal.confirm_close,"sidebarWidth":248,"collapsed":false});
+    let mut data = json!({"theme":"system","transparent":true,"font":21,"rightClickPaste":false,"copyOnSelect":false,"tmuxScroll":true,"restoreWindow":true,"defaultShell":default,"newTabAtHome":s.terminal.new_tab_at_home,"confirmClose":s.terminal.confirm_close,"sidebarWidth":248,"collapsed":false});
     #[cfg(windows)]
     {
         data["window"] = Value::Null;
@@ -98,17 +98,33 @@ pub fn read(s: &Settings) -> Value {
         "rightClickPaste",
         "copyOnSelect",
         "tmuxScroll",
+        "restoreWindow",
         "sidebarWidth",
         "collapsed",
         #[cfg(windows)]
         "window",
     ] {
-        let fields = if matches!(key, "copyOnSelect" | "rightClickPaste" | "tmuxScroll") {
+        let fields = if matches!(
+            key,
+            "copyOnSelect" | "rightClickPaste" | "tmuxScroll" | "restoreWindow"
+        ) {
             &s.terminal.extra
         } else {
             &s.appearance
         };
-        if let Some(value) = fields.get(key)
+        #[cfg(windows)]
+        let stored = if key == "window" {
+            match crate::windows::storage::elevated() {
+                Ok(true) => "adminWindow",
+                Ok(false) => key,
+                Err(_) => continue,
+            }
+        } else {
+            key
+        };
+        #[cfg(not(windows))]
+        let stored = key;
+        if let Some(value) = fields.get(stored)
             && valid(key, value)
         {
             data[key] = value.clone();
@@ -135,6 +151,8 @@ pub fn default_id(catalog: Option<&Catalog>, key: &str) -> Result<ShellId, &'sta
 pub struct Patch<'a> {
     values: &'a Map<String, Value>,
     target: Target,
+    #[cfg(windows)]
+    admin_window: bool,
 }
 
 impl<'a> Patch<'a> {
@@ -150,7 +168,13 @@ impl<'a> Patch<'a> {
             Some(key) => Target::Local(lookup(key)?),
             None => Target::Auto,
         };
-        Ok(Self { values, target })
+        Ok(Self {
+            values,
+            target,
+            #[cfg(windows)]
+            admin_window: values.contains_key("window")
+                && crate::windows::storage::elevated().map_err(|_| "write")?,
+        })
     }
     pub(crate) fn apply(self, settings: &mut Settings, opaque: &mut document::Opaque) {
         opaque.edited(self.values);
@@ -159,8 +183,12 @@ impl<'a> Patch<'a> {
                 "newTabAtHome" => settings.terminal.new_tab_at_home = v == true,
                 "confirmClose" => settings.terminal.confirm_close = v == true,
                 "defaultShell" => settings.shells.default = self.target.clone(),
-                "copyOnSelect" | "rightClickPaste" | "tmuxScroll" => {
+                "copyOnSelect" | "rightClickPaste" | "tmuxScroll" | "restoreWindow" => {
                     settings.terminal.extra.insert(k.clone(), v.clone());
+                }
+                #[cfg(windows)]
+                "window" if self.admin_window => {
+                    settings.appearance.insert("adminWindow".into(), v.clone());
                 }
                 _ => {
                     settings.appearance.insert(k.clone(), v.clone());

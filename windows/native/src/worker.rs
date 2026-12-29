@@ -108,6 +108,7 @@ struct Previous {
     status: status::Status,
 }
 struct View {
+    restore: Option<moke_desktop::window::Pane>,
     shared: Arc<Shared>,
     draw: watch::Sender<Option<Scene>>,
     window: usize,
@@ -206,6 +207,7 @@ impl View {
             updates: None,
             expires: None,
             phase: "new",
+            restore: None,
             reason: "",
             item: Value::Null,
             attachment: None,

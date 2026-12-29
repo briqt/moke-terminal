@@ -74,14 +74,14 @@ public sealed partial class MainWindow : Window
             UpdateBackdrop();
             Layout(Root.ActualWidth);
             Resize(true);
-        }));
+        }), EndingSession);
         host.Failed += ShowError;
         host.Received += Receive;
         host.PrepareShutdown = PrepareShutdown;
         host.Stopped += Finish;
         AppWindow.Closing += (_, e) =>
         {
-            if (host.Phase == ClosePhase.Finished) return;
+            if (host.Phase == ClosePhase.Finished || endingSession) return;
             e.Cancel = true;
             RequestClose(null);
         };
@@ -186,8 +186,7 @@ public sealed partial class MainWindow : Window
             if (!result.Ok()) ShowError("read");
             Restore(result.Field("data"));
             CheckRemoteSupport();
-            RefreshShells();
-            Activate();
+            LoadWindow();
         }
         if (!host.Send("settings", args: new() { ["language"] = Strings.Language }, complete: Begin))
             Begin(default);
@@ -204,7 +203,12 @@ public sealed partial class MainWindow : Window
             CaptionColors();
             UpdateBackdrop();
             Layout(Root.ActualWidth);
-            Open();
+            if (restoredSelection is { } selected)
+            {
+                restoredSelection = null;
+                Switch(selected);
+            }
+            else Open();
             RememberBounds();
             CheckCrashNotice();
         }
@@ -306,10 +310,11 @@ public sealed partial class MainWindow : Window
         FocusTerminal();
     }
 
-    private SessionRow InsertRow(RemoteHost? target)
+    private SessionRow InsertRow(RemoteHost? target, ulong restoredId = 0)
     {
-        var row = new SessionRow(++next, target);
-        int index = current == null ? 0 : sessions.IndexOf(current) + 1;
+        next = restoredId == 0 ? next + 1 : restoredId;
+        var row = new SessionRow(next, target);
+        int index = restoredId != 0 ? sessions.Count : current == null ? 0 : sessions.IndexOf(current) + 1;
         sessions.Insert(index, row);
 
         row.Selected += () => Switch(row);
@@ -335,6 +340,7 @@ public sealed partial class MainWindow : Window
         }
         if (bound != row.Id && !Bind(row.Id, Panel)) return false;
         current = row;
+        if (!opening && row.Remote is { Deferred: true }) StartConnection(row);
         folded.Remove(row.GroupId);
         UpdateHeader();
         row.StartBringIntoView();

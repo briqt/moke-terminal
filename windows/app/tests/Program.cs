@@ -191,6 +191,14 @@ internal static unsafe class Program
             """)) || unreadable.HasList(4) || !unreadable.CanRefresh(4) || unreadable.CanRefresh(5) ||
             unreadable.Catalog.CanCreate)
             throw new Exception("A failed list must remain refreshable without authorizing any entry");
+        var deferred = new Connection(mux);
+        deferred.Defer();
+        if (deferred.AcceptsInput || deferred.Reopens(mux) || deferred.Stage != "disconnected")
+            throw new Exception("An unopened view cannot stand in for a live picker");
+        deferred.Begin(3);
+        if (deferred.Deferred || deferred.AcceptsInput || deferred.Stage != "connecting")
+            throw new Exception("Selecting a restored host must start a new login");
+
         var pending = new Connection(mux);
         pending.Begin(9);
         var choice = Parse("""

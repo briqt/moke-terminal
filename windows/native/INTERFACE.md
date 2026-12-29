@@ -85,6 +85,7 @@ optional fields use the defaults below. Global commands omit view.
 | `{"op":"info","tmuxClose":1}` | `{"abi":3,"remote":1,"config":1,"tmux":1,"tmuxCreate":1,"tmuxManage":1,"tmuxClose":1,"savedLogin":1}` |
 | `{"op":"settings","language":"zh"}` | Read preferences. Optional language zh or en sets built-in shell names in this process. Send first on startup. |
 | `{"op":"set","patch":{"font":16}}` | Merge changed fields only, persist, return full preferences. |
+| `{"op":"restoreWindow"}` | Load the complete session list once after settings, before opening any view. |
 | `{"op":"shells","refresh":true}` | Discover and merge shells, return menu. False or omitted reads cache, scanning if empty. Keep the last menu visible while refreshing. |
 | `{"op":"open","view":2,"after":1,"shell":"cmd","directory":"D:/","clean":false}` | Omit shell for default, after for first window, directory to inherit from after according to settings. Insert after that view. Completion means ready. |
 | `{"op":"open","view":3,"after":2,"duplicate":1}` | Same shell and current directory as view 1. |
@@ -108,6 +109,39 @@ undo false on the last view or the last exit means close the window.
 The UI owns active view choice and the undo strip. A hidden view keeps its
 position until the deadline. No restart or open is needed on undo.
 
+## Window restoration
+
+The `restoreWindow` command reserves increasing view IDs and returns
+`{"active":0,"tabs":[{"view":1,"shell":"cmd","title":"Build","start":true}]}`.
+The active index is zero-based. A remote entry has a `host` card in place of
+`shell`. An unavailable card can contain only `source` and `id`.
+Install all rows in order before showing the window. With no entries or
+on read failure, open the default shell. Allocate new views after the last
+reserved ID.
+
+Use `restart` on each local row with `start:true`. A custom command profile
+requires an explicit action. Bind the active view. Start an SSH row with
+`restart` on first selection, including the initially selected row. Before
+login its session snapshot has `restored:true` and no attempt. After lookup
+it carries the resolved `card`. The host checks the original route, runs
+normal authentication, skips startup commands on this view and its retries,
+and verifies any saved tmux object before attaching. A replacement with
+the same name requires a new choice.
+
+The `restoreWindow` setting defaults to true. False clears the session list
+and keeps window bounds. The local file is `.moke/window.json` or, for an
+elevated process, `.moke/window.admin.json`. Each v1 tab contains one
+`root.pane` with a destination, custom title and local directory. Keep
+credentials, command lines and terminal contents out of this file.
+The writer replaces complete records. Corrupt data is moved aside. An
+unsupported or unreadable record disables writes for this launch.
+
+Call `moke_session_ending(1)` on WM_QUERYENDSESSION and return TRUE at once.
+This process-wide function takes no host pointer and can run from a nested
+window procedure. It freezes layout writes without waiting for disk.
+On WM_ENDSESSION pass 0 to resume on cancellation or 1 to stay frozen.
+On a normal window close use shutdown directly, without closing each view.
+
 ## Data and events
 
 Settings data, also the allowed patch fields (window is a complete object in
@@ -117,7 +151,7 @@ automatic or an opaque menu ID. UI applies transparency, theme, window and
 sidebar settings. Resize the visible surface with the resolved theme and font.
 
 ```json
-{"theme":"system","transparent":true,"font":21,"rightClickPaste":false,"copyOnSelect":false,"tmuxScroll":true,"defaultShell":null,"newTabAtHome":false,"confirmClose":true,"sidebarWidth":248,"collapsed":false,"window":null}
+{"theme":"system","transparent":true,"font":21,"rightClickPaste":false,"copyOnSelect":false,"tmuxScroll":true,"restoreWindow":true,"defaultShell":null,"newTabAtHome":false,"confirmClose":true,"sidebarWidth":248,"collapsed":false,"window":null}
 {"window":{"x":80,"y":80,"width":1237,"height":610,"maximized":false}}
 ```
 
