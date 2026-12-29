@@ -58,6 +58,45 @@ pub(super) fn status(exit: ExitStatus) -> u32 {
         .unwrap_or_else(|| 128 + exit.signal().unwrap_or_default()) as u32
 }
 
+#[cfg(target_os = "linux")]
+pub(super) fn directory(pid: u32) -> Option<std::path::PathBuf> {
+    std::fs::read_link(format!("/proc/{pid}/cwd"))
+        .ok()
+        .filter(|p| p.is_absolute())
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn directory(pid: u32) -> Option<std::path::PathBuf> {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt, path::PathBuf};
+    let mut info = std::mem::MaybeUninit::<libc::proc_vnodepathinfo>::zeroed();
+    let size = size_of::<libc::proc_vnodepathinfo>() as libc::c_int;
+    // SAFETY: the kernel writes at most size bytes. Check the full result
+    // before reading and require a terminator inside the fixed path array.
+    let info = unsafe {
+        if libc::proc_pidinfo(
+            pid as _,
+            libc::PROC_PIDVNODEPATHINFO,
+            0,
+            info.as_mut_ptr().cast(),
+            size,
+        ) != size
+        {
+            return None;
+        }
+        info.assume_init()
+    };
+    let bytes = info
+        .pvi_cdir
+        .vip_path
+        .as_flattened()
+        .iter()
+        .map(|&b| b as u8)
+        .collect::<Vec<_>>();
+    let end = bytes.iter().position(|&v| v == 0)?;
+    let path = PathBuf::from(OsStr::from_bytes(&bytes[..end]));
+    path.is_absolute().then_some(path)
+}
+
 pub(super) fn foreground(fd: RawFd) -> i32 {
     // SAFETY: the PTY master belongs to the device worker.
     unsafe { libc::tcgetpgrp(fd) }

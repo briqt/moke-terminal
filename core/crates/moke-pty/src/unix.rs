@@ -54,6 +54,7 @@ enum Request {
     Write(Vec<u8>, oneshot::Sender<io::Result<()>>),
     Resize(Size, oneshot::Sender<io::Result<()>>),
     Foreground(oneshot::Sender<Foreground>),
+    Directory(oneshot::Sender<Option<std::path::PathBuf>>),
 }
 
 #[derive(Clone)]
@@ -156,6 +157,18 @@ impl Process {
             Some(inner) => Control(inner).foreground().await,
             None => Foreground::Unknown,
         }
+    }
+
+    /// Ask the worker while it still owns the child, before the PID can be reused.
+    pub async fn directory(&self) -> Option<std::path::PathBuf> {
+        let inner = self.device.upgrade()?;
+        tokio::time::timeout(
+            std::time::Duration::from_millis(300),
+            inner.queue.call(Request::Directory),
+        )
+        .await
+        .ok()?
+        .ok()?
     }
 
     /// Published only after wait has collected the child.
@@ -308,6 +321,9 @@ impl Worker {
                 && let Ok(req) = self.requests.try_recv()
             {
                 match req {
+                    Request::Directory(reply) => {
+                        let _ = reply.send(process::directory(child.id()));
+                    }
                     Request::Foreground(reply) => {
                         let group = process::foreground(fd);
                         let _ = reply.send(match group {

@@ -39,9 +39,12 @@ async fn controlling_terminal_resizes_edits_utf8_and_drains_the_final_write() {
         let start = through(&mut output, "READY").await;
         assert!(start.contains("27 85"), "{start:?}");
         assert_eq!(control.foreground().await, Foreground::Idle);
+        let process = control.process();
+        assert_eq!(process.directory().await.unwrap().canonicalize().unwrap(), std::env::temp_dir().canonicalize().unwrap());
         control.resize(Size {cols: 91, rows: 32}).await.unwrap();
         input.write("正常删\x7f\r".as_bytes()).await.unwrap();
         assert_eq!(control.exited().await,17);
+        assert!(process.directory().await.is_none());
         control.finish();
         assert_eq!(through(&mut output, "<正常>").await, "32 91\r\n<正常>");
         assert!(output.read().await.unwrap().is_none());
