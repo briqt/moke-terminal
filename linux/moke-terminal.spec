@@ -30,6 +30,9 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/com.mokelabs.terminal
 %files
 %{_bindir}/moke-terminal
 %{_datadir}/applications/com.mokelabs.terminal.desktop
+%{_datadir}/icons/hicolor/48x48/apps/com.mokelabs.terminal.png
 %{_datadir}/icons/hicolor/256x256/apps/com.mokelabs.terminal.png
+%{_datadir}/icons/hicolor/512x512/apps/com.mokelabs.terminal.png
+%{_datadir}/icons/hicolor/scalable/apps/com.mokelabs.terminal.svg
 %{_mandir}/man1/moke-terminal.1*
 %license %{_datadir}/licenses/%{name}/copyright

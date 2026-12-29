@@ -32,7 +32,10 @@ for root in "$work/deb" "$work/rpm"; do
     cmp "$input" "$root/$bin"
     desktop-file-validate "$root/$desktop"
     cmp "linux/$app.desktop" "$root/$desktop"
-    cmp "linux/$app.png" "$root/$icon"
+    cmp "linux/$app-48.png" "$root/$icons/48x48/apps/$app.png"
+    cmp "linux/$app.png" "$root/$icons/256x256/apps/$app.png"
+    cmp "linux/$app-512.png" "$root/$icons/512x512/apps/$app.png"
+    cmp "linux/$app.svg" "$root/$icons/scalable/apps/$app.svg"
     gzip -cd "$root/$man" | cmp - linux/moke-terminal.1
     [[ -z $(find "$root" -type f -perm /6000 -print -quit) ]]
 done
