@@ -176,8 +176,13 @@ fn a_selected_identity_and_its_adjacent_files_are_bound_to_the_snapshot() {
     );
     fs::rename(&key, p.ssh.join("old")).unwrap();
     fs::write(&key, b"second").unwrap();
+    // On Windows the signal arrives on another thread, a moment after the change.
+    let start = std::time::Instant::now();
+    while permit.valid() {
+        assert!(start.elapsed().as_secs() < 5, "change not reported");
+        std::thread::yield_now();
+    }
     assert!(permit.open(&key).is_err());
-    assert!(!permit.valid());
 }
 
 #[cfg(unix)]
