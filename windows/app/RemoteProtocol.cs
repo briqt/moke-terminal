@@ -297,6 +297,9 @@ internal sealed record RemoteClose(ulong Attempt, string Token, string Name, boo
     }
 }
 
+// What closing a session does to the programs in it.
+internal enum CloseEffect { None, Ends, Unsure, Keeps }
+
 // One instance per remote view. Command identifies a cancellable open or restart.
 // Attempt and ask come from the server-side flow and never double as command IDs.
 internal sealed class Connection(RemoteHost target)
@@ -319,6 +322,9 @@ internal sealed class Connection(RemoteHost target)
     internal bool Pending { get; private set; } = target.Tmux;
     // Its programs run in a remote session and outlive the connection.
     internal bool Persists { get; private set; }
+    // A mosh server that doesn't answer may miss the request to stop and keep its programs.
+    internal CloseEffect Closing(string moshWait) => Pending || Stage != "ready" ? CloseEffect.None :
+        Persists ? CloseEffect.Keeps : moshWait.Length > 0 ? CloseEffect.Unsure : CloseEffect.Ends;
     internal RemoteCatalog Catalog { get; private set; } = RemoteCatalog.Checking;
     private JsonElement lastCatalog;
     internal ManagementLogin? Management { get; private set; }

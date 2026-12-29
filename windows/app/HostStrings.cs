@@ -132,9 +132,9 @@ internal static partial class Strings
     internal static string Create => Zh ? "新建" : "Create";
     internal static string Disconnect => Zh ? "断开连接" : "Disconnect";
     internal static string ConfirmDisconnect => Zh ? "断开连接？" : "Disconnect?";
-    internal static string DisconnectNote(string host, string name, bool unknown) =>
+    internal static string DisconnectNote(string host, string name, bool unknown, CloseEffect effect) =>
         unknown ? (Zh ? "无法确认远端会话状态。仅断开本机连接。" : "The remote session state is unknown. Only this connection will close.") :
-        name.Length == 0 ? DisconnectEnds([host]) :
+        name.Length == 0 ? CloseNote(effect, [host]) :
         Zh ? $"断开连接后，{host} 上的「{name}」仍会运行。" : $"“{name}” on {host} will keep running.";
     // Hosts by name while they fit on a line.
     private static string HostList(IReadOnlyList<string> names)
@@ -145,14 +145,25 @@ internal static partial class Strings
         int last = shown.Length - names[^1].Length - 2;
         return names.Count == 1 ? shown : $"{shown[..last]} and {names[^1]}";
     }
-    internal static string DisconnectEnds(IReadOnlyList<string> hosts) =>
-        Zh ? $"将断开与{HostList(hosts)}的连接，其中的程序会被终止。" :
-        hosts.Count == 1 ? $"The connection to {hosts[0]} will close and its programs will be terminated." :
-            $"The connections to {HostList(hosts)} will close and their programs will be terminated.";
-    internal static string DisconnectKeeps(IReadOnlyList<string> hosts) =>
-        Zh ? $"将断开与{HostList(hosts)}的连接，远端会话仍会运行。" :
-        hosts.Count == 1 ? $"The connection to {hosts[0]} will close. Its remote sessions will keep running." :
-            $"The connections to {HostList(hosts)} will close. Their remote sessions will keep running.";
+    internal static string CloseNote(CloseEffect effect, IReadOnlyList<string> hosts)
+    {
+        string names = HostList(hosts);
+        bool one = hosts.Count == 1;
+        return effect switch
+        {
+            CloseEffect.Ends => Zh ? $"将断开与{names}的连接，其中的程序会被终止。" :
+                one ? $"The connection to {names} will close and its programs will be terminated." :
+                    $"The connections to {names} will close and their programs will be terminated.",
+            CloseEffect.Unsure => Zh
+                ? $"服务器未响应。断开与{names}的连接后，其中的程序可能仍在运行，且无法重新连接到{(one ? "该" : "这些")}会话。" :
+                one ? $"The server isn't responding. If you close the connection to {names}, its programs may keep running, and you won't be able to reconnect to this session." :
+                    $"The servers aren't responding. If you close the connections to {names}, their programs may keep running, and you won't be able to reconnect to these sessions.",
+            CloseEffect.Keeps => Zh ? $"将断开与{names}的连接，远端会话仍会运行。" :
+                one ? $"The connection to {names} will close. Its remote sessions will keep running." :
+                    $"The connections to {names} will close. Their remote sessions will keep running.",
+            _ => ""
+        };
+    }
     internal static string RemoteChange(bool create, string name) =>
         create ? (Zh ? $"新建远端会话「{name}」" : $"Create remote session “{name}”") :
             Zh ? $"将远端会话重命名为「{name}」" : $"Rename remote session to “{name}”";
