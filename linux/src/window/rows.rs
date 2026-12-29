@@ -1,0 +1,155 @@
+// Copyright (C) 2026 briqt
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use super::*;
+
+impl Pane {
+    pub(super) fn display(&self) {
+        if gtk::prelude::WidgetExt::is_visible(&self.editor) {
+            return;
+        }
+        let stage = self.session["stage"].as_str();
+        let subtitle = match stage {
+            Some("ready") => self.session["idle"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| {
+                    if self.group.is_none() {
+                        tr("Running", "运行中")
+                    } else {
+                        tr("Connected", "已连接")
+                    }
+                }),
+            Some("disconnected") => tr("Disconnected", "已断开"),
+            Some("asking") => tr("Sign in", "登录"),
+            _ => tr("Connecting…", "连接中…"),
+        };
+        self.row.set_subtitle(subtitle);
+        if stage == Some("selecting") {
+            self.row
+                .set_title(tr("Choose a remote session", "选择远端会话"));
+        } else if let Some(title) = self.session["title"].as_str().filter(|s| !s.is_empty()) {
+            self.row.set_title(title);
+        }
+    }
+}
+
+impl Window {
+    pub(super) fn title_editor(
+        self: &Rc<Self>,
+        view: u64,
+        row: &adw::ActionRow,
+        close: &gtk::Button,
+    ) -> gtk::Entry {
+        let editor = gtk::Entry::builder()
+            .visible(false)
+            .hexpand(true)
+            .valign(gtk::Align::Center)
+            .width_chars(8)
+            .max_width_chars(16)
+            .placeholder_text(tr("Automatic title", "自动标题"))
+            .build();
+        editor
+            .bind_property("visible", close, "visible")
+            .invert_boolean()
+            .sync_create()
+            .build();
+        row.add_suffix(&editor);
+        let click = gtk::GestureClick::new();
+        click.set_button(1);
+        click.set_propagation_phase(gtk::PropagationPhase::Capture);
+        click.connect_pressed(glib::clone!(
+            #[weak(rename_to=ui)]
+            self,
+            #[weak]
+            row,
+            #[weak]
+            close,
+            move |click, count, x, y| {
+                if count != 2
+                    || row
+                        .pick(x, y, gtk::PickFlags::DEFAULT)
+                        .is_some_and(|hit| hit == close || hit.is_ancestor(&close))
+                {
+                    return;
+                }
+                if ui.edit_title(view) {
+                    click.set_state(gtk::EventSequenceState::Claimed);
+                }
+            }
+        ));
+        row.add_controller(click);
+        editor.connect_activate(glib::clone!(
+            #[weak(rename_to=ui)]
+            self,
+            move |_| ui.finish_title(view, true)
+        ));
+        let keys = gtk::EventControllerKey::new();
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        keys.connect_key_pressed(glib::clone!(
+            #[weak(rename_to=ui)]
+            self,
+            #[upgrade_or]
+            Propagation::Proceed,
+            move |_, key, _, _| {
+                if key != gdk::Key::Escape {
+                    return Propagation::Proceed;
+                }
+                ui.finish_title(view, false);
+                Propagation::Stop
+            }
+        ));
+        editor.add_controller(keys);
+        let focus = gtk::EventControllerFocus::new();
+        focus.connect_leave(glib::clone!(
+            #[weak(rename_to=ui)]
+            self,
+            move |_| ui.finish_title(view, false)
+        ));
+        editor.add_controller(focus);
+        editor
+    }
+
+    pub(super) fn edit_title(&self, view: u64) -> bool {
+        let panes = self.panes.borrow();
+        let Some(pane) = panes.iter().find(|p| {
+            p.view == view
+                && !gtk::prelude::WidgetExt::is_visible(&p.editor)
+                && p.session["stage"] != "selecting"
+                && p.session["title"].is_string()
+        }) else {
+            return false;
+        };
+        let row = pane.row.clone();
+        let editor = pane.editor.clone();
+        drop(panes);
+        editor.set_text(&row.title());
+        row.set_title("");
+        row.set_subtitle("");
+        editor.set_visible(true);
+        editor.grab_focus();
+        editor.select_region(0, -1);
+        true
+    }
+
+    fn finish_title(&self, view: u64, save: bool) {
+        let panes = self.panes.borrow();
+        let Some(pane) = panes
+            .iter()
+            .find(|p| p.view == view && gtk::prelude::WidgetExt::is_visible(&p.editor))
+        else {
+            return;
+        };
+        let text = pane.editor.text();
+        let changed = pane.session["title"] != text.as_str();
+        pane.editor.set_visible(false);
+        pane.display();
+        drop(panes);
+        if save && changed {
+            self.request(json!({"op":"rename","view":view,"title":text.as_str()}));
+        }
+        if save && self.focus.get().view == view {
+            self.focus_input();
+        }
+    }
+}

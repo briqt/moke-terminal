@@ -856,3 +856,76 @@ fn remote_clipboard(ui: &Window) {
         !screen.output().contains("text-only")
     });
 }
+
+#[test]
+#[ignore = "requires an isolated Wayland session"]
+fn session_rows() {
+    let dir = PathBuf::from(env::var_os("MOKE_TEST_HOME").unwrap());
+    adw::init().unwrap();
+    gtk::Settings::default()
+        .unwrap()
+        .set_gtk_enable_animations(false);
+    let app = adw::Application::builder()
+        .flags(gio::ApplicationFlags::NON_UNIQUE)
+        .build();
+    app.register(gio::Cancellable::NONE).unwrap();
+    let ui = Window::open(&app, Some(dir.clone())).unwrap();
+    let mut views = Vec::new();
+    for n in 1..=6 {
+        if n > 1 {
+            ui.open_pane(None);
+        }
+        until("shell", || {
+            ui.screen.context().is_some() && !ui.screen.output().trim().is_empty()
+        });
+        let view = ui.focus.get().view;
+        views.push(view);
+        enter(&ui, &format!("printf '%s %s\\n' session {n}"));
+        until("session marker", || {
+            ui.screen.output().contains(&format!("session {n}"))
+        });
+    }
+    let titles = || {
+        ui.panes
+            .borrow()
+            .iter()
+            .map(|p| p.row.title().to_string())
+            .collect::<Vec<_>>()
+    };
+    until("distinct numbered rows", || {
+        titles()
+            .iter()
+            .collect::<std::collections::HashSet<_>>()
+            .len()
+            == 6
+    });
+    let before = titles();
+    capture(&ui, &dir, "six.png");
+    for (n, view) in views.iter().enumerate() {
+        ui.cycle(false);
+        until("correct session", || {
+            ui.screen.context().is_some()
+                && ui.focus.get().view == *view
+                && ui.screen.output().contains(&format!("session {}", n + 1))
+        });
+    }
+    let last = views[5];
+    assert!(ui.edit_title(last));
+    let field = ui.panes.borrow()[5].editor.clone();
+    field.set_text("Build");
+    field.emit_activate();
+    until("rename", || {
+        ui.title.title() == "Build" && titles()[5] == "Build"
+    });
+    ui.close(views[1]);
+    until("stable marks", || {
+        titles().len() == 5 && titles()[1] == before[2]
+    });
+    capture(&ui, &dir, "renamed.png");
+    assert!(ui.edit_title(last));
+    field.set_text("");
+    field.emit_activate();
+    until("restore automatic title", || titles()[4] != "Build");
+    ui.shutdown();
+    until("stopped", || ui.host.drained());
+}

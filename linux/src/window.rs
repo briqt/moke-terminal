@@ -8,6 +8,7 @@ mod keys;
 mod pointer;
 mod remote;
 mod reports;
+mod rows;
 mod settings;
 #[cfg(test)]
 mod tests;
@@ -49,6 +50,7 @@ struct Pane {
     view: u64,
     group: Option<String>,
     row: adw::ActionRow,
+    editor: gtk::Entry,
     session: Value,
     prompt: Option<Value>,
     opening: u64,
@@ -388,6 +390,7 @@ impl Window {
             self,
             move |_| ui.check_close(view)
         ));
+        let editor = self.title_editor(view, &row, &close);
         row.add_suffix(&close);
         let index = {
             let mut panes = self.panes.borrow_mut();
@@ -401,6 +404,7 @@ impl Window {
                     view,
                     group,
                     row: row.clone(),
+                    editor,
                     session: Value::Null,
                     prompt: None,
                     opening: 0,
@@ -504,7 +508,9 @@ impl Window {
         f.attempt = pane.session["attempt"].as_u64().unwrap_or_default();
         f.question = pane.session["question"].as_u64().unwrap_or_default();
         self.focus.set(f);
-        self.title.set_title(&pane.row.title());
+        if !gtk::prelude::WidgetExt::is_visible(&pane.editor) {
+            self.title.set_title(&pane.row.title());
+        }
         self.title
             .set_subtitle(pane.group.as_deref().unwrap_or_default());
         let ready = pane.session["stage"] == "ready";
@@ -640,26 +646,7 @@ impl Window {
                     }
                 }
                 p.session = data.clone();
-                let stage = match data["stage"].as_str() {
-                    Some("ready") if p.group.is_none() => tr("Running", "运行中"),
-                    Some("ready") => tr("Connected", "已连接"),
-                    Some("disconnected") => tr("Disconnected", "已断开"),
-                    Some("asking") => tr("Sign in", "登录"),
-                    _ => tr("Connecting…", "连接中…"),
-                };
-                p.row.set_subtitle(stage);
-                if let Some(name) = data["remoteName"].as_str().filter(|s| !s.is_empty()) {
-                    p.row.set_title(name);
-                }
-                if data["stage"] == "selecting" {
-                    p.row
-                        .set_title(tr("Choose a remote session", "选择远端会话"));
-                }
-                if (p.group.is_none() || data["destination"] == "shell")
-                    && let Some(name) = data["name"].as_str()
-                {
-                    p.row.set_title(name);
-                }
+                p.display();
                 if data["stage"] == "disconnected" {
                     p.prompt = None;
                 }
