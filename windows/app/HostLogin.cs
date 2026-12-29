@@ -389,7 +389,9 @@ public sealed partial class MainWindow
             finally { file.IsEnabled = true; }
         };
         cancel.Click += (_, _) => Back();
-        save.Click += (_, _) =>
+        save.Click += (_, _) => Save();
+        SubmitOnEnter(form, Save);
+        void Save()
         {
             if (!Active() || hostWrite || host.Closing) return;
             string source = method.SelectedIndex switch { 0 => "file", 1 => "import", _ => algorithm.SelectedIndex == 0 ? "ed25519" : "rsa4096" };
@@ -413,7 +415,7 @@ public sealed partial class MainWindow
                 HostEditor.IsEnabled = true;
                 Error("busy");
             }
-        };
+        }
         cancelKey = Back;
         HostEditor.Content = form;
         HostEditor.ChangeView(null, 0, null, true);

@@ -6,6 +6,7 @@ using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Windows.System;
 
 namespace MokeTerminal;
 
@@ -50,6 +51,14 @@ public sealed partial class MainWindow
         AutomationProperties.SetIsRequiredForForm(field, required);
         return field;
     }
+
+    // Lists and buttons use Enter themselves, and a text of several lines needs it.
+    private static void SubmitOnEnter(StackPanel form, Action submit) => form.KeyDown += (_, e) =>
+    {
+        if (e.Key != VirtualKey.Enter || e.OriginalSource is not (PasswordBox or TextBox { AcceptsReturn: false })) return;
+        e.Handled = true;
+        if (!e.KeyStatus.WasKeyDown) submit();
+    };
 
     private void EditHost(RemoteHost? original, bool delete = false)
     {
@@ -145,6 +154,7 @@ public sealed partial class MainWindow
         fields.Children.Add(delete ? FormActions(save, cancel) : FormActions(null, connect, save, cancel));
         editorFocus = delete ? cancel : name;
         connect.Click += (_, _) => Submit(true);
+        if (!delete) SubmitOnEnter(fields, () => { if (connect.IsEnabled) Submit(true); });
         save.Click += (_, _) => Submit(false);
         cancel.Click += (_, _) => ShowList();
 
