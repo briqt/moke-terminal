@@ -69,9 +69,9 @@ on a server. Select the same saved key on other hosts. Encrypted keys
 prompt for their passphrase at login unless you choose **Save passphrase**.
 
 **Save password** in the login prompt keeps the password with the host once
-the login succeeds. Replace or clear it when editing the host. After a change
-of address, port, username, jump host or network, the login asks for the
-password.
+the server has accepted it and the login succeeds. Replace or clear it when
+editing the host. After a change of address, port, username, jump host or
+network, the login asks for the password.
 
 Choose another saved SSH host as a single jump host. **Save and connect**
 checks each host key separately. Check the address and port on each prompt.

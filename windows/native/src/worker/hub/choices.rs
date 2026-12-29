@@ -328,7 +328,7 @@ impl Hub {
             return;
         };
         if let Some(auth) = &choice.management {
-            kernel.unregister(auth.attempt)
+            kernel.finish_login(auth.attempt)
         }
         let valid = choice.source_live(self)
             && !choice.request.cancelled()

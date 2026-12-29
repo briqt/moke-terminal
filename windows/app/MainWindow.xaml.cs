@@ -275,7 +275,14 @@ public sealed partial class MainWindow : Window
                 }
                 break;
             case "passwordNotSaved":
-                Report("password", "notSaved", row, Strings.HostError(kind));
+                if (row.Remote is { } saving && saving.SaveNotice(value))
+                {
+                    bool jump = value.Flag("jump");
+                    string text = Strings.HostError(kind);
+                    // The title names the host itself.
+                    Report("password", jump ? "jumpNotSaved" : "notSaved", row,
+                        jump ? Strings.Concerning(HopName(saving.Target, true), text) : text);
+                }
                 break;
             case "manageAsk":
             case "manageDismiss":

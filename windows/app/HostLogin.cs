@@ -57,10 +57,12 @@ public sealed partial class MainWindow
                 (selectedId != "" || networkId == original.NetworkId);
             password.PlaceholderText = saved ? Strings.PasswordSaved : Strings.PasswordOnConnect;
             clear.Visibility = saved ? Visibility.Visible : Visibility.Collapsed;
+            secret.ColumnSpacing = saved ? 8 : 0;
         }
         clear.Click += (_, _) =>
         {
             cleared = true;
+            password.Password = "";
             UpdatePassword();
             password.Focus(FocusState.Programmatic);
         };

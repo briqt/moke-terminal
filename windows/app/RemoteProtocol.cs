@@ -187,6 +187,8 @@ internal sealed record LoginQuestion(ulong Attempt, ulong Ask, bool Trust, strin
     internal bool Jump { get; init; }
     // The server refused the last password and still takes another one.
     internal bool Again { get; init; }
+    // Tells the login of a control connection or of a remote command from others.
+    internal ulong Command { get; init; }
 
     internal static LoginQuestion? Read(JsonElement value, RemoteHost host)
     {
@@ -201,7 +203,10 @@ internal sealed record LoginQuestion(ulong Attempt, ulong Ask, bool Trust, strin
             (kind == "trust" && (value.Str("algorithm").Length == 0 || value.Str("fingerprint").Length == 0))) return null;
         return new(value.Number("attempt"), value.Number("ask"), kind == "trust",
             host.Destination(via), value.Str("algorithm"), value.Str("fingerprint"))
-            { Jump = via, Passphrase = kind == "passphrase", Again = kind == "password" && value.Flag("again") };
+        {
+            Jump = via, Passphrase = kind == "passphrase", Command = value.Number("command"),
+            Again = kind == "password" && value.Flag("again")
+        };
     }
 
     internal static void Wipe(ArrayBufferWriter<byte> bytes)
@@ -321,8 +326,15 @@ internal sealed class Connection(RemoteHost target)
     internal ulong Attempt { get; private set; }
     internal LoginQuestion? Question { get; private set; }
     internal bool Cancelling { get; private set; }
-    /// <summary>The choice made with the last password, for the case that it is refused.</summary>
-    internal bool SavePassword { get; set; }
+    // The last question that was answered with a password to save.
+    private LoginQuestion? saves;
+    internal void Answered(LoginQuestion question, bool save) => saves = save ? question : null;
+    // The choice only carries over to the next try for the same password.
+    internal bool SavesAgain(LoginQuestion question) => question.Again && saves is { } last &&
+        (last.Attempt, last.Command, last.Jump) == (question.Attempt, question.Command, question.Jump);
+    // The passwords may be written after the login or the remote command is done.
+    internal bool SaveNotice(JsonElement value) => Attempt != 0 &&
+        (value.Number("ownerAttempt") is > 0 and var owner ? owner : value.Number("attempt")) == Attempt;
     internal string Stage { get; private set; } = "connecting";
     internal string Error { get; private set; } = "";
     internal bool Pending { get; private set; } = target.Tmux;
@@ -401,6 +413,7 @@ internal sealed class Connection(RemoteHost target)
         Command = command;
         previous = Attempt;
         seenQuestions.Clear();
+        saves = null;
         ServerQuestion = 0;
         Question = null;
         Cancelling = false;

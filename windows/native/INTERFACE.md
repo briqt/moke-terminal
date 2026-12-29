@@ -401,12 +401,22 @@ is then not tried again by itself until it changes or the same password
 succeeds.
 
 Send `"save":true` with the `value` of a password answer to keep it with the
-host. Offer this unchecked, for passwords only. It is written once the whole
-login has succeeded, into the encrypted host record, and is lost with the
-attempt otherwise. `passwordNotSaved` reports that the login succeeded and the
-write did not. A saved card has `passwordSaved:true` while the password fits
-its route: the same address, port, user, jump host and network, and both of
-these unchanged as well. On another route the login asks for a password.
+host. Offer this unchecked, for passwords only. Keep the choice for the next
+`ask` only if that has `again` and the same attempt, `command` and `jump`.
+
+The password goes into the encrypted host record once the server has accepted
+this very password and the whole login has succeeded. It is dropped if the
+login ends before the write is due, or if the saved password has been replaced
+or cleared, or the host changed or deleted, since the login asked.
+`passwordNotSaved` names the `attempt` and the `jump` of a password that was to
+be saved and was not, although the login succeeded. That includes a server that
+let the user in for another reason, such as a code in the same conversation.
+From a remote command it carries `ownerAttempt`, and may follow its result.
+
+A saved card has `passwordSaved:true` while the password fits its route: the
+same address, port, user, jump host and network, and both of these unchanged as
+well. On another route the login asks for a password. It also asks for one that
+was saved without a note of its route, such as one that came with a backup.
 
 `saveHost` takes an optional `password`. A value replaces the saved one, an
 empty string clears it, and without the field it stays, unless the edit changes
@@ -494,10 +504,14 @@ connection keeps its view. Offer reconnect and close. Failures include
 `connectTimeout`, `hostRefused`, `hostUnreachable`, `networkUnreachable`,
 `reset` or `protocol`, and for a jump host `jumpRefused`, `jumpUnreachable` or
 `beyondJump` when it could not reach the destination. `connect` is left for a
-cause the system does not name. An optional `failureDetail` holds the original
-words of the system, the SSH library or the server on a single line. Offer it
-under a details button and never in place of the message. It is untrusted
-plain text without credentials. A changed key stops login. Show `oldFingerprint` and
+cause that is not known, and `protocol` for a protocol error without a known
+reason. `incompatible` means that both sides have no algorithm in common. Once
+the host has shown its key, a silent server is a `timeout` of the login. An
+optional `failureDetail` holds the original words of the system, the SSH
+library or the server on a single line, for the hop that `jump` names. Nothing
+that a server says is quoted once any server of the connection was sent a
+password or another answer. Offer it under a details button and never in place
+of the message. It is untrusted plain text. A changed key stops login. Show `oldFingerprint` and
 `newFingerprint` when present. Do not retry automatically. Local session
 events are unchanged.
 

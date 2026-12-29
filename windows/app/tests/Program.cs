@@ -461,8 +461,20 @@ internal static unsafe class Program
         var again = Parse("""
             {"attempt":5,"ask":10,"kind":"password","again":true,"address":"example.invalid","port":22,"user":"u"}
             """);
-        if (login.Question.Again || !login.Dismiss(5, 9) || !login.Prompt(again) || !login.Question.Again)
+        var first = login.Question;
+        login.Answered(first, true);
+        if (first.Again || login.SavesAgain(first) || !login.Dismiss(5, 9) || !login.Prompt(again) ||
+            !login.Question.Again || !login.SavesAgain(login.Question))
             throw new Exception("Missing second password question");
+        // The choice was made for this hop, attempt and command, and can be undone.
+        if (login.SavesAgain(login.Question with { Jump = true }) || login.SavesAgain(login.Question with { Attempt = 6 }) ||
+            login.SavesAgain(login.Question with { Command = 3 })) throw new Exception("Another password would be saved");
+        login.Answered(login.Question, false);
+        if (login.SavesAgain(login.Question)) throw new Exception("An unwanted password would be saved");
+        login.Answered(login.Question, true);
+        if (!login.SaveNotice(Parse("""{"attempt":5,"jump":false}""")) || login.SaveNotice(Parse("""{"attempt":4}""")) ||
+            !login.SaveNotice(Parse("""{"attempt":9,"ownerAttempt":5,"command":3}""")) ||
+            login.SaveNotice(Parse("""{"attempt":5,"ownerAttempt":4}"""))) throw new Exception("Notice of another login");
         login.Question.WritePassword(bytes, 7, sample, true);
         using (var doc = JsonDocument.Parse(bytes.WrittenMemory))
             if (!doc.RootElement.Flag("save") || doc.RootElement.Number("ask") != 10)

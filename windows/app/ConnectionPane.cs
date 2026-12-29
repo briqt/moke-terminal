@@ -40,8 +40,11 @@ public sealed partial class MainWindow
         bool via = login.Target.Jump != null &&
             (jump || login.Error is "jumpKeyMissing" or "jumpUnsupported" or "jumpChain" or "jumpCycle");
         if (titled && !via) return message;
-        return Strings.Concerning((via ? Strings.JumpHost + " " : "") + login.Target.Destination(via), message);
+        return Strings.Concerning(HopName(login.Target, via), message);
     }
+
+    private static string HopName(RemoteHost target, bool jump) =>
+        (jump && target.Jump != null ? Strings.JumpHost + " " : "") + target.Destination(jump);
 
     private bool StartConnection(SessionRow row, JsonObject? open = null, bool useSsh = false)
     {
@@ -352,7 +355,7 @@ public sealed partial class MainWindow
             if (!question.Passphrase)
                 LoginFields.Children.Add(savePassword = new CheckBox
                 {
-                    Content = Strings.RememberPassword, IsChecked = question.Again && row.Remote?.SavePassword == true
+                    Content = Strings.RememberPassword, IsChecked = row.Remote?.SavesAgain(question) == true
                 });
         }
         var accept = new Button { Content = question.Trust ? Strings.Trust : Strings.SignIn, Style = StyleFor("AccentButtonStyle") };
@@ -390,7 +393,8 @@ public sealed partial class MainWindow
         {
             var field = password;
             if (field == null) return;
-            bool save = login.SavePassword = savePassword?.IsChecked == true;
+            bool save = savePassword?.IsChecked == true;
+            login.Answered(question, save);
             try { sent = host.SendPassword(row.Id, question, field.Password.AsSpan(), save, Complete); }
             finally { field.Password = ""; }
         }

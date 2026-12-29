@@ -75,7 +75,7 @@ public sealed partial class MainWindow
         if (route == NoticeRoute.InPlace && inPlace != null) { inPlace(message); return; }
         // The terminal can report several things at a time. Otherwise the last
         // result of an operation replaces the one before.
-        string key = place is "terminal" or "storage" or "trust" ? place + "." + code : place;
+        string key = place is "terminal" or "storage" or "trust" or "password" ? place + "." + code : place;
         // Whoever copied goes on elsewhere, and believes that it worked.
         bool here = place != "copy" && row != null && Alive(row);
         Notify(NoticeKind.Failure, key, message, here ? row : null, passes: true);
