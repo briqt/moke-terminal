@@ -158,7 +158,7 @@ The Security Audit workflow checks Rust, Go and web viewer dependencies weekly a
 
 Run `python3 scripts/audit-vt.py` online to check upstream advisories for the native lock, including Zig packages and vendored C/C++. The security workflow runs the same check. Review new or changed advisories against the locked revisions and targets before updating `scripts/vt-advisories.json`. The feeds can be incomplete.
 
-The release workflow reruns the Rust tests and checks the package name, release signing certificate, native libraries and fonts. It also downloads and verifies the v0.3.0 APK needed for migration. A Windows job builds and tests the unsigned x64 installer from the same tag. Each release publishes `moke-terminal-<tag>.apk`, `moke-terminal-<tag>-windows-x64-setup.exe`, `release-notes.json` and `SHA256SUMS.txt`, with a build provenance attestation.
+The release workflow publishes a tag only if the CI run for that commit on `main` has succeeded. It reruns the Rust tests and checks the package name, release signing certificate, native libraries and fonts. It also downloads and verifies the v0.3.0 APK needed for migration. A Windows job builds and tests the unsigned x64 installer from the same tag. Each release publishes `moke-terminal-<tag>.apk`, `moke-terminal-<tag>-windows-x64-setup.exe`, `release-notes.json` and `SHA256SUMS.txt`, with a build provenance attestation.
 
 ## Code conventions
 

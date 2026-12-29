@@ -158,7 +158,7 @@ Android 仪器测试工作流每周在模拟器上运行一次，也可手动启
 
 联网执行 `python3 scripts/audit-vt.py` 可核对原生依赖的上游通告，覆盖 Zig 包和内嵌 C/C++。安全巡检也会执行该命令。遇到新增或修订的通告，请按锁定版本和目标架构评估后再更新 `scripts/vt-advisories.json`。公开通告源可能不完整。
 
-发布工作流重新执行 Rust 测试，检查包名、正式签名、原生库和字体，并下载校验迁移所需的 v0.3.0 安装包。Windows 任务从同一个 tag 构建并测试未签名的 x64 安装程序。每版发布 `moke-terminal-<tag>.apk`、`moke-terminal-<tag>-windows-x64-setup.exe`、`release-notes.json` 与 `SHA256SUMS.txt`，附构建来源证明。
+发布工作流仅在该提交于 `main` 上的 CI 已通过时继续。它重新执行 Rust 测试，检查包名、正式签名、原生库和字体，并下载校验迁移所需的 v0.3.0 安装包。Windows 任务从同一个 tag 构建并测试未签名的 x64 安装程序。每版发布 `moke-terminal-<tag>.apk`、`moke-terminal-<tag>-windows-x64-setup.exe`、`release-notes.json` 与 `SHA256SUMS.txt`，附构建来源证明。
 
 ## 代码约定
 
