@@ -31,6 +31,17 @@ Moke Terminal 包含以下组件，各自保留版权与许可。本页只列主
 | uucode 0.2.0 | MIT 与 Unicode-3.0，含 Björn Höhrmann 的代码 |
 | 由 [Unicode 18.0.0](https://www.unicode.org/Public/18.0.0/ucd/extracted/DerivedGeneralCategory.txt) 数据生成的符号表 | Unicode-3.0 |
 
+### 终端配色
+
+内核随附配色的[版权与许可声明](core/crates/moke-domain/src/colors/NOTICE.txt)。各方案采用适合终端的色值，部分颜色经过调整。
+
+| 配色 | 许可 |
+|---|---|
+| [GitHub](https://github.com/primer/github-vscode-theme)、[Catppuccin](https://github.com/catppuccin/palette)、[Dracula 与 Alucard](https://github.com/dracula/dracula-theme)、[Gruvbox](https://github.com/morhetz/gruvbox)、[Solarized](https://github.com/altercation/solarized)、[One Dark](https://github.com/atom/one-dark-syntax)、[One Light](https://github.com/atom/one-light-syntax) | MIT |
+| [Tokyo Night](https://github.com/folke/tokyonight.nvim) | [Apache-2.0](LICENSE-APACHE-2.0.txt) |
+| [Nord](https://github.com/nordtheme/nord)、[Ayu](https://github.com/ayu-theme/vscode-ayu)、[Rosé Pine](https://github.com/rose-pine/rose-pine-theme) | MIT |
+| [iTerm2-Color-Schemes](https://github.com/mbadolato/iTerm2-Color-Schemes) | MIT（合集） |
+
 ### Rust 内核
 
 | 组件 | 许可 | 用途 |

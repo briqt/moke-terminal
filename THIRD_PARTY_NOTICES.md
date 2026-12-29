@@ -31,6 +31,17 @@ Moke Terminal includes the components below. Each keeps its own copyright and li
 | uucode 0.2.0 | MIT and Unicode-3.0, with code by Björn Höhrmann |
 | Symbol table generated from [Unicode 18.0.0](https://www.unicode.org/Public/18.0.0/ucd/extracted/DerivedGeneralCategory.txt) data | Unicode-3.0 |
 
+### Terminal color schemes
+
+The core includes [copyright and license notices](core/crates/moke-domain/src/colors/NOTICE.txt) for the palettes. Some colors have been adapted for terminal use.
+
+| Palette | License |
+|---|---|
+| [GitHub](https://github.com/primer/github-vscode-theme), [Catppuccin](https://github.com/catppuccin/palette), [Dracula and Alucard](https://github.com/dracula/dracula-theme), [Gruvbox](https://github.com/morhetz/gruvbox), [Solarized](https://github.com/altercation/solarized), [One Dark](https://github.com/atom/one-dark-syntax), [One Light](https://github.com/atom/one-light-syntax) | MIT |
+| [Tokyo Night](https://github.com/folke/tokyonight.nvim) | [Apache-2.0](LICENSE-APACHE-2.0.txt) |
+| [Nord](https://github.com/nordtheme/nord), [Ayu](https://github.com/ayu-theme/vscode-ayu), [Rosé Pine](https://github.com/rose-pine/rose-pine-theme) | MIT |
+| [iTerm2-Color-Schemes](https://github.com/mbadolato/iTerm2-Color-Schemes) | MIT (collection) |
+
 ### Rust core
 
 | Component | License | Use |

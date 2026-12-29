@@ -21,7 +21,11 @@ absent = {
     **dict.fromkeys(["russh", "russh-cryptovec", "russh-util"], "Apache-2.0"),
     **dict.fromkeys(["uniffi", "uniffi_core", "uniffi_pipeline"], "MPL-2.0"),
 }
-entries = []
+schemes = scripts.parent / "core/crates/moke-domain/src/colors/NOTICE.txt"
+entries = [
+    ("Terminal color schemes", schemes.read_text(encoding="utf-8")),
+    ("Tokyo Night", terms["Apache-2.0"].read_text(encoding="utf-8")),
+]
 for name, version in sorted({tuple(line.split()[:2]) for line in tree.read_text().splitlines()}):
     crate = crates[name, version]
     if crate["source"] is None:
