@@ -192,3 +192,86 @@ pub fn tmux_catalog(c: &RemoteConnection) -> RemoteCatalog {
         keys,
     }
 }
+
+mod categories;
+
+/// Suggest a name for a new remote session. Keep the entire name, including
+/// any collision suffix, within 32 UTF-16 units without splitting a scalar.
+pub fn default_session_name<'a>(label: &str, taken: impl IntoIterator<Item = &'a str>) -> String {
+    fn prefix(s: &str, mut limit: usize) -> &str {
+        for (i, c) in s.char_indices() {
+            let Some(left) = limit.checked_sub(c.len_utf16()) else {
+                return &s[..i];
+            };
+            limit = left;
+        }
+        s
+    }
+
+    let mut filtered = String::new();
+    let mut separator = false;
+    for c in label.chars() {
+        // Unicode Alphabetic also includes some marks and symbols. Accept
+        // only general categories Letter and Number, plus the two literals.
+        if c == '_'
+            || c == '-'
+            || categories::LETTERS_AND_NUMBERS.partition_point(|&b| b <= c as u32) % 2 == 1
+        {
+            if separator {
+                filtered.push('-');
+            }
+            filtered.push(c);
+            separator = false;
+        } else {
+            separator = true;
+        }
+    }
+    let base = prefix(filtered.trim_matches('-'), 32);
+    let base = if base.is_empty() {
+        "moke-terminal"
+    } else {
+        base
+    };
+    let taken: std::collections::HashSet<_> = taken.into_iter().collect();
+    if !taken.contains(base) {
+        return base.to_owned();
+    }
+    for n in 2usize.. {
+        let suffix = format!("-{n}");
+        let mut candidate = prefix(base, 32 - suffix.len()).to_owned();
+        candidate.push_str(&suffix);
+        if !taken.contains(candidate.as_str()) {
+            return candidate;
+        }
+    }
+    unreachable!()
+}
+
+#[test]
+fn default_session_names_filter_the_label_and_number_collisions() {
+    for (label, expected) in [
+        ("prod ssh", "prod-ssh"),
+        ("web:1", "web-1"),
+        ("root@10.0.0.1", "root-10-0-0-1"),
+        ("小说写作", "小说写作"),
+        ("   ", "moke-terminal"),
+        ("...", "moke-terminal"),
+        ("--a--b::: .Ⅲ_²--", "a--b-Ⅲ_²"),
+        ("a\u{345}bⓐc", "a-b-c"),
+    ] {
+        assert_eq!(default_session_name(label, []), expected);
+    }
+    assert_eq!(default_session_name("web", ["web", "web-2"]), "web-3");
+    let full = "a".repeat(32);
+    assert_eq!(
+        default_session_name(&"a".repeat(40), [full.as_str()]),
+        "a".repeat(30) + "-2"
+    );
+    let label = "a".repeat(31) + "𐐀";
+    assert_eq!(default_session_name(&label, []), "a".repeat(31));
+    let label = "a".repeat(29) + "𐐀";
+    assert_eq!(
+        default_session_name(&label, [label.as_str()]),
+        "a".repeat(29) + "-2"
+    );
+}

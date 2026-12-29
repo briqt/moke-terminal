@@ -54,10 +54,10 @@ import com.briqt.moke.terminal.sameInstance
 import com.briqt.moke.terminal.listKey
 import com.briqt.moke.core.uniffi.Destination
 import com.briqt.moke.core.uniffi.TmuxPhase
+import com.briqt.moke.core.uniffi.defaultSessionName
 import com.briqt.moke.core.uniffi.remotePeersToRefresh
 import com.briqt.moke.core.uniffi.remotePlaces
 import com.briqt.moke.terminal.TermSession
-import com.briqt.moke.terminal.Tmux
 import com.briqt.moke.terminal.TmuxIntent
 import com.briqt.moke.terminal.TmuxPresence
 import com.briqt.moke.terminal.TmuxScope
@@ -206,7 +206,7 @@ internal fun rememberRemoteActions(
     if (source != null && state != null) {
         TmuxVisibility(source, panel = true)
         TmuxNameDialog(
-            initial = Tmux.defaultSessionName(source.host.displayName, state.sessions.map { it.name }),
+            initial = defaultSessionName(source.host.displayName, state.sessions.map { it.name }),
             state = state,
             onDismiss = { creating = null },
             onSubmit = { name -> app.requestSession("session:${source.id}", page) { vm.tmuxNew(source, name) } },

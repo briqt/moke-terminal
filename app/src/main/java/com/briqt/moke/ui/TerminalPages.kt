@@ -27,11 +27,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.briqt.moke.R
+import com.briqt.moke.core.uniffi.defaultSessionName
 import com.briqt.moke.net.RecoveryKind
 import com.briqt.moke.terminal.SessionResult
 import com.briqt.moke.terminal.TermSession
 import com.briqt.moke.terminal.TerminalAlerts
-import com.briqt.moke.terminal.Tmux
 import com.briqt.moke.terminal.TmuxSelection
 
 /** The terminal of [ts], with everything it can lead to. Unless it [stays], another page is about to take its place. */
@@ -183,7 +183,7 @@ private fun ChooseSession(app: AppPages, page: Screen.Terminal, ts: TermSession)
         place = { row -> places[row] ?: RemotePlace(elsewhere = row.clients) },
         lastOpened = LastOpenedRemote(ts.host.tmuxSessionName, ts.host.tmuxTargetStamp, ts.scopeKey.targetStamp),
         targetLabel = tmuxTarget(ts),
-        defaultName = Tmux.defaultSessionName(ts.host.displayName, state.sessions.map { it.name }),
+        defaultName = defaultSessionName(ts.host.displayName, state.sessions.map { it.name }),
         onOpen = { selected -> app.requestSession("session:${ts.id}", page) {
             vm.sessions.choose(ts, selected, null, ts.id, true, false)
         } },
@@ -243,7 +243,7 @@ internal fun RemoteSessionList(app: AppPages, ts: TermSession, held: MutableStat
         state = state,
         title = stringResource(R.string.tmux_title, ts.host.displayName),
         targetLabel = tmuxTarget(ts),
-        defaultName = Tmux.defaultSessionName(ts.host.displayName, state.sessions.map { it.name }),
+        defaultName = defaultSessionName(ts.host.displayName, state.sessions.map { it.name }),
         held = held,
         onBack = onBack,
         place = { row -> places[row] ?: RemotePlace(elsewhere = row.clients) },

@@ -75,3 +75,8 @@ pub fn tmux_catalog(connection: RemoteConnection) -> RemoteCatalog {
 pub fn tmux_listing_key(server: TmuxWireServer, id: String, created: i64) -> String {
     domain::tmux_listing_key(&server, &id, created)
 }
+
+#[uniffi::export]
+pub fn default_session_name(label: String, taken: Vec<String>) -> String {
+    domain::default_session_name(&label, taken.iter().map(String::as_str))
+}
