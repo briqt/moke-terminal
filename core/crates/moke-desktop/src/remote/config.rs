@@ -336,7 +336,11 @@ fn hash(value: Value) -> String {
 }
 fn identity(row: &ConfiguredHost) -> String {
     let token = hash(json!([
-        if row.file.starts_with('/') { row.file.clone() } else { row.file.replace('\\', "/").to_ascii_lowercase() },
+        if row.file.starts_with('/') {
+            row.file.clone()
+        } else {
+            row.file.replace('\\', "/").to_ascii_lowercase()
+        },
         row.names[0]
     ]));
     format!("config-{token}")
@@ -489,7 +493,9 @@ impl Settings {
         ] {
             if let Some(paths) = options.get(key) {
                 for path in paths {
-                    if matches!(path.as_str(), "/dev/null" | "none") || cfg!(windows) && path.eq_ignore_ascii_case("nul") {
+                    if matches!(path.as_str(), "/dev/null" | "none")
+                        || cfg!(windows) && path.eq_ignore_ascii_case("nul")
+                    {
                         if !system {
                             remember = false;
                         }
@@ -515,15 +521,24 @@ impl Settings {
 mod tests {
     use super::*;
 
+    fn roots() -> Roots {
+        let home = PathBuf::from(if cfg!(windows) {
+            r"C:\Isolated"
+        } else {
+            "/isolated"
+        });
+        Roots {
+            system: home.join("etc/ssh"),
+            home,
+            isolated: true,
+        }
+    }
+
     #[test]
     fn none_suppresses_default_key_files_and_keeps_explicit_ones() {
-        let roots = Roots {
-            home: r"C:\Isolated".into(),
-            system: r"C:\Isolated\ProgramData\ssh".into(),
-            isolated: true,
-        };
+        let roots = roots();
         let files = [SshConfigFile {
-            name: r"C:\Isolated\.ssh\config".into(),
+            name: roots.home.join(".ssh/config").to_str().unwrap().into(),
             content: b"Host a*\n IdentityFile ~/.ssh/k\nHost a\n IdentityFile none\n IdentityFile ~/.ssh/l\nHost b\n IdentityFile none\n".to_vec(),
         }];
         let dir = ssh_config_directory(
@@ -550,19 +565,15 @@ mod tests {
 
     #[test]
     fn the_card_names_the_source_but_carries_no_login_options() {
-        let home = PathBuf::from(r"C:\Isolated");
-        let roots = Roots {
-            home: home.clone(),
-            system: home.join("ProgramData/ssh"),
-            isolated: true,
-        };
-        let files=vec![SshConfigFile{name:r"C:\Isolated\.ssh\config".into(), content:
+        let roots = roots();
+        let home = roots.home.clone();
+        let files=vec![SshConfigFile{name:home.join(".ssh/config").to_str().unwrap().into(), content:
             b"Host build alias\n HostName box\n IdentityFile ~/.ssh/private-one\n IdentityFile ~/.ssh/private-two\n StrictHostKeyChecking yes\nHost other\n ProxyCommand arbitrary\n".to_vec()}];
         let snapshot = Snapshot {
             roots,
             files,
             context: SshConfigContext {
-                home: r"C:\Isolated".into(),
+                home: home.to_str().unwrap().into(),
                 username: "test".into(),
                 ..Default::default()
             },
@@ -572,7 +583,7 @@ mod tests {
         let dir = ssh_config_directory(
             &snapshot.files,
             &snapshot.context,
-            r"C:\Isolated\ProgramData\ssh",
+            snapshot.roots.system.to_str().unwrap(),
             &[],
         )
         .unwrap();

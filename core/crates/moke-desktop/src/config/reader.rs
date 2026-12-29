@@ -98,16 +98,15 @@ impl Reader {
         files: &mut Vec<SshConfigFile>,
         matches: &mut BTreeMap<String, Vec<usize>>,
     ) -> Result<Option<usize>> {
-        let path = self
-            .scan
-            .normalize(&path, roots.candidate(&path, system)?)?;
+        let root = roots.candidate(&path, system)?;
+        let path = self.scan.normalize(&path, root)?;
         if let Some(index) = self.seen.get(&(system, path.clone())) {
             return Ok(Some(*index));
         }
         if depth > DEPTH || self.seen.len() >= 512 {
             return Err("too_large");
         }
-        let Some(file) = self.scan.open_config(&path, system && depth == 0)? else {
+        let Some(file) = self.scan.open_config(&path, root, system && depth == 0)? else {
             return Ok(None);
         };
         let mut bytes = Vec::new();
@@ -143,7 +142,7 @@ impl Reader {
             let path = Path::new(&pattern);
             let path = self.scan.normalize(path, roots.candidate(path, system)?)?;
             let mut selected = Vec::new();
-            for candidate in self.scan.expand(&path)? {
+            for candidate in self.scan.expand(&path, root)? {
                 self.entries += 1;
                 if self.entries > 32768 {
                     return Err("too_large");

@@ -23,7 +23,7 @@ pub struct Account {
 
 /// Resolve the logged-in account afresh, including directory service updates.
 pub fn account() -> io::Result<Account> {
-    let record = lookup();
+    let record = account_record();
     #[cfg(target_os = "linux")]
     if matches!(&record, Err(e) if e.kind() == io::ErrorKind::NotFound) {
         // Some directory services are only available to the system tool.
@@ -51,7 +51,8 @@ pub fn account() -> io::Result<Account> {
     record
 }
 
-fn lookup() -> io::Result<Account> {
+/// Only the account database, without launching a fallback program.
+pub fn account_record() -> io::Result<Account> {
     let mut buffer = vec![0; 4096];
     loop {
         let mut entry = std::mem::MaybeUninit::<libc::passwd>::uninit();

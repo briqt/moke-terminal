@@ -7,7 +7,7 @@ mod descriptors;
 mod launch;
 mod process;
 use super::{Control, Program, Size};
-pub use launch::{Account, account};
+pub use launch::{Account, account, account_record};
 use std::{
     fs::File,
     io::{self, Read, Write},

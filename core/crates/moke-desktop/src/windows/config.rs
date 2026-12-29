@@ -441,7 +441,7 @@ impl Scan {
             Err(e) => Err(io_error(e)),
         }
     }
-    pub(crate) fn expand(&mut self, pattern: &Path) -> Result<Vec<PathBuf>> {
+    pub(crate) fn expand(&mut self, pattern: &Path, _root: &Path) -> Result<Vec<PathBuf>> {
         let Some((index, _)) = pattern
             .components()
             .enumerate()
@@ -479,14 +479,19 @@ impl Scan {
                     result.push(item.path())
                 }
             } else if ty.is_dir() {
-                result.extend(self.expand(&item.path().join(&suffix))?)
+                result.extend(self.expand(&item.path().join(&suffix), _root)?)
             }
         }
         result.sort_by_cached_key(|p| p.as_os_str().to_ascii_lowercase());
         Ok(result)
     }
 
-    pub(crate) fn open_config(&mut self, path: &Path, _system_main: bool) -> Result<Option<File>> {
+    pub(crate) fn open_config(
+        &mut self,
+        path: &Path,
+        _root: &Path,
+        _system_main: bool,
+    ) -> Result<Option<File>> {
         let parent = path.parent().ok_or("unsupported")?;
         if !self.folder(parent)? {
             return Ok(None);

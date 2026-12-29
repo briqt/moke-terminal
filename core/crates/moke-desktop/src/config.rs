@@ -7,15 +7,19 @@ use std::{path::PathBuf, sync::Arc};
 
 #[cfg(windows)]
 pub(crate) use crate::windows::config::{Approved, Changes, Scan, isolated_agent};
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub(crate) mod reader;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod unix;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) use unix::{Approved, Changes, Scan};
 #[cfg(not(windows))]
 pub(crate) fn isolated_agent() -> moke_ssh::Agent {
     moke_ssh::Agent::Disabled
 }
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 mod unavailable;
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub(crate) use unavailable::{Approved, Changes};
 
 #[derive(Clone)]
@@ -32,3 +36,6 @@ pub(crate) struct Snapshot {
     pub changes: Arc<Changes>,
     pub matches: SshConfigMatches,
 }
+
+#[cfg(all(test, any(windows, target_os = "macos", target_os = "linux")))]
+mod tests;

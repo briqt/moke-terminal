@@ -1,0 +1,244 @@
+// Copyright (C) 2026 briqt
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use super::{Result, Scan, io_error};
+use std::{
+    collections::VecDeque,
+    ffi::{CStr, CString, OsStr, OsString},
+    fs::{File, OpenOptions},
+    io,
+    os::unix::{
+        ffi::{OsStrExt, OsStringExt},
+        fs::{MetadataExt, OpenOptionsExt},
+        io::{AsRawFd, FromRawFd, IntoRawFd},
+    },
+    path::{Path, PathBuf},
+};
+
+fn name(s: &OsStr) -> Result<CString> {
+    CString::new(s.as_bytes()).map_err(|_| "unsupported")
+}
+
+fn target(parent: &File, leaf: &CStr) -> Result<PathBuf> {
+    let mut bytes = vec![0; libc::PATH_MAX as usize + 1];
+    // SAFETY: readlinkat writes at most the supplied capacity, without a NUL.
+    let n = unsafe {
+        libc::readlinkat(
+            parent.as_raw_fd(),
+            leaf.as_ptr(),
+            bytes.as_mut_ptr().cast(),
+            bytes.len(),
+        )
+    };
+    if n < 0 {
+        return Err(io_error(io::Error::last_os_error()));
+    }
+    if n as usize == bytes.len() {
+        return Err("too_large");
+    }
+    bytes.truncate(n as usize);
+    Ok(OsString::from_vec(bytes).into())
+}
+
+fn parts(path: &Path) -> impl DoubleEndedIterator<Item = OsString> {
+    path.iter().map(OsStr::to_owned)
+}
+
+impl Scan {
+    pub(super) fn walk(
+        &mut self,
+        root: &Path,
+        path: &Path,
+        directory: bool,
+    ) -> Result<Option<File>> {
+        let mut left: VecDeque<_> =
+            parts(path.strip_prefix(root).map_err(|_| "unsupported")?).collect();
+        // /etc itself can be a system link. All later steps use the pinned directory.
+        let base = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY)
+            .open(root)
+            .map_err(io_error)?;
+        let mut dirs = vec![base];
+        let mut links = 0;
+        while let Some(part) = left.pop_front() {
+            if part == "." {
+                continue;
+            }
+            if part == ".." {
+                if dirs.len() == 1 {
+                    return Err("permission");
+                }
+                dirs.pop();
+                continue;
+            }
+            let parent = dirs.last().ok_or("permission")?;
+            self.changes.watch(parent).map_err(io_error)?;
+            let leaf = name(&part)?;
+            let mut status = std::mem::MaybeUninit::uninit();
+            // SAFETY: leaf is one terminated path component. The metadata is
+            // read only on success, and checked against the subsequent open.
+            let status = unsafe {
+                if libc::fstatat(
+                    parent.as_raw_fd(),
+                    leaf.as_ptr(),
+                    status.as_mut_ptr(),
+                    libc::AT_SYMLINK_NOFOLLOW,
+                ) < 0
+                {
+                    let e = io::Error::last_os_error();
+                    return if e.kind() == io::ErrorKind::NotFound {
+                        Ok(None)
+                    } else {
+                        Err(io_error(e))
+                    };
+                }
+                status.assume_init()
+            };
+            let ty = status.st_mode & libc::S_IFMT;
+            if ty == libc::S_IFLNK {
+                links += 1;
+                if links > 32 {
+                    return Err("permission");
+                }
+                let link = target(parent, &leaf)?;
+                let link = if link.is_absolute() {
+                    dirs.truncate(1);
+                    link.strip_prefix(root).map_err(|_| "permission")?
+                } else {
+                    link.as_path()
+                };
+                for next in parts(link).rev() {
+                    left.push_front(next);
+                }
+                if left.len() > 128 {
+                    return Err("too_large");
+                }
+                continue;
+            }
+            let want_dir = directory || !left.is_empty();
+            if want_dir && ty != libc::S_IFDIR {
+                return Ok(None);
+            }
+            if !want_dir && ty != libc::S_IFREG {
+                return Err("permission");
+            }
+            let mut flags = libc::O_RDONLY
+                | libc::O_CLOEXEC
+                | libc::O_NOFOLLOW
+                | libc::O_NONBLOCK
+                | libc::O_NOCTTY;
+            if want_dir {
+                flags |= libc::O_DIRECTORY;
+            }
+            // SAFETY: parent stays open and openat returns a fresh owned descriptor.
+            let file = unsafe {
+                let fd = libc::openat(parent.as_raw_fd(), leaf.as_ptr(), flags);
+                if fd < 0 {
+                    return Err(io_error(io::Error::last_os_error()));
+                }
+                File::from_raw_fd(fd)
+            };
+            self.changes.watch(&file).map_err(io_error)?;
+            let m = file.metadata().map_err(io_error)?;
+            if m.dev() as libc::dev_t != status.st_dev || m.ino() as libc::ino_t != status.st_ino {
+                return Err("busy");
+            }
+            if !want_dir {
+                return Ok(Some(file));
+            }
+            dirs.push(file);
+        }
+        if !directory {
+            return Err("permission");
+        }
+        let file = dirs.pop().ok_or("permission")?;
+        self.changes.watch(&file).map_err(io_error)?;
+        Ok(Some(file))
+    }
+
+    pub(crate) fn expand(&mut self, pattern: &Path, root: &Path) -> Result<Vec<PathBuf>> {
+        let rest = pattern.strip_prefix(root).map_err(|_| "unsupported")?;
+        let mut paths = vec![root.to_path_buf()];
+        for part in rest.iter() {
+            let text = part.to_str().ok_or("unsupported")?;
+            if !text.contains(['*', '?', '[', '\\']) {
+                for path in &mut paths {
+                    path.push(part);
+                }
+                continue;
+            }
+            let pattern = name(part)?;
+            let mut next = vec![];
+            for parent in paths {
+                let Some(dir) = self.walk(root, &parent, true)? else {
+                    continue;
+                };
+                let mut entries = Entries::open(dir)?;
+                while let Some(item) = entries.next()? {
+                    self.visited += 1;
+                    if self.visited > 32768 {
+                        return Err("too_large");
+                    }
+                    // SAFETY: both strings are terminated and live for the call.
+                    let yes =
+                        unsafe { libc::fnmatch(pattern.as_ptr(), item.as_ptr(), libc::FNM_PERIOD) };
+                    if yes == 0 {
+                        let text = item.to_str().map_err(|_| "unsupported")?;
+                        if !matches!(text, "." | "..") {
+                            next.push(parent.join(text));
+                        }
+                    } else if yes != libc::FNM_NOMATCH {
+                        return Err("unsupported");
+                    }
+                }
+            }
+            paths = next;
+        }
+        paths.sort_by(|a, b| a.as_os_str().as_bytes().cmp(b.as_os_str().as_bytes()));
+        Ok(paths)
+    }
+}
+
+struct Entries(*mut libc::DIR);
+impl Entries {
+    fn open(dir: File) -> Result<Self> {
+        // SAFETY: fdopendir takes ownership only on success.
+        unsafe {
+            let stream = libc::fdopendir(dir.as_raw_fd());
+            if stream.is_null() {
+                return Err(io_error(io::Error::last_os_error()));
+            }
+            let _ = dir.into_raw_fd();
+            Ok(Self(stream))
+        }
+    }
+    fn next(&mut self) -> Result<Option<&CStr>> {
+        // SAFETY: the stream is exclusively borrowed until the name is no
+        // longer in use. Clear this thread's errno to distinguish EOF.
+        unsafe {
+            #[cfg(target_os = "macos")]
+            let errno = libc::__error();
+            #[cfg(target_os = "linux")]
+            let errno = libc::__errno_location();
+            *errno = 0;
+            let entry = libc::readdir(self.0);
+            if entry.is_null() {
+                return if *errno == 0 {
+                    Ok(None)
+                } else {
+                    Err(io_error(io::Error::last_os_error()))
+                };
+            }
+            Ok(Some(CStr::from_ptr((*entry).d_name.as_ptr())))
+        }
+    }
+}
+impl Drop for Entries {
+    fn drop(&mut self) {
+        // SAFETY: fdopendir succeeded and the stream has one owner.
+        unsafe {
+            libc::closedir(self.0);
+        }
+    }
+}
