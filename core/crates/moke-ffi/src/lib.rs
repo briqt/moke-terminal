@@ -35,6 +35,7 @@ mod tmux_runtime;
 mod tmux_wire;
 mod transfer_plan;
 mod transfers;
+mod update;
 
 pub use attachment::*;
 pub use colors::*;
@@ -66,6 +67,7 @@ pub use tmux_probe::*;
 pub use tmux_runtime::*;
 pub use tmux_wire::*;
 pub use transfer_plan::*;
+pub use update::*;
 
 uniffi::setup_scaffolding!("moke_core");
 

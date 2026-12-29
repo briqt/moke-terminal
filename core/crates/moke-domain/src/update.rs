@@ -1,0 +1,107 @@
+// Copyright (C) 2026 briqt
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Update checks without I/O: which release to offer, where its files are and what its notes say.
+//! The apps make the requests and hand over what came back.
+
+mod feed;
+mod files;
+mod notes;
+mod version;
+
+use serde_json::Value;
+
+pub use files::*;
+pub use notes::*;
+pub use version::is_version_newer;
+
+/// Where releases are published. Every address given out starts with it.
+pub const REPOSITORY: &str = "https://github.com/briqt/moke-terminal";
+
+/// A published version and its page.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Release {
+    pub tag: String,
+    pub page: String,
+}
+
+/// What a text handed to [`check_releases`] is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReleaseSource {
+    /// JSON of the releases API, one release or a list.
+    Api,
+    /// The Atom feed of the releases. It leaves out which are previews, but the versions tell.
+    Feed,
+    /// The address that the page of the latest stable release redirects to.
+    Redirect,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum UpdateCheck {
+    /// Nothing newer than the running version.
+    Current,
+    Newer {
+        release: Release,
+    },
+    /// The text names no release to compare with.
+    Unreadable,
+}
+
+impl Release {
+    /// The release that has `page`, if that is a page of the repository and its tag a version.
+    fn at(page: &str) -> Option<Self> {
+        let tag = page
+            .strip_prefix(REPOSITORY)?
+            .strip_prefix("/releases/tag/")?;
+        version::of_tag(tag)?;
+        Some(Self {
+            tag: tag.into(),
+            page: page.into(),
+        })
+    }
+
+    fn is_preview(&self) -> bool {
+        self.tag.contains('-')
+    }
+}
+
+/// Finds the release to offer to someone running `current`: the highest version whatever the order,
+/// among the stable ones or, with `previews`, among all.
+pub fn check_releases(
+    source: ReleaseSource,
+    text: &str,
+    current: &str,
+    previews: bool,
+) -> UpdateCheck {
+    let found = match source {
+        ReleaseSource::Api => api(text, previews),
+        ReleaseSource::Feed => feed::releases(text),
+        ReleaseSource::Redirect => Release::at(text).into_iter().collect(),
+    };
+    let highest = found
+        .into_iter()
+        .filter(|release| previews || !release.is_preview())
+        .max_by(|a, b| version::of_tag(&a.tag).cmp(&version::of_tag(&b.tag)));
+    match highest {
+        None => UpdateCheck::Unreadable,
+        Some(release) if is_version_newer(&release.tag, current) => UpdateCheck::Newer { release },
+        Some(_) => UpdateCheck::Current,
+    }
+}
+
+fn api(json: &str, previews: bool) -> Vec<Release> {
+    let entries = match serde_json::from_str(json) {
+        Ok(Value::Array(entries)) => entries,
+        Ok(entry) => vec![entry],
+        Err(_) => Vec::new(),
+    };
+    let set = |entry: &Value, flag: &str| entry[flag].as_bool() == Some(true);
+    entries
+        .iter()
+        .filter(|entry| !set(entry, "draft") && (previews || !set(entry, "prerelease")))
+        .filter_map(|entry| {
+            let release = Release::at(entry["html_url"].as_str()?)?;
+            (entry["tag_name"].as_str()? == release.tag).then_some(release)
+        })
+        .collect()
+}

@@ -1,0 +1,487 @@
+// Copyright (C) 2026 briqt
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use std::collections::BTreeSet;
+
+use moke_domain::update::*;
+use serde_json::{Value, json};
+
+const RELEASES: &str = "https://github.com/briqt/moke-terminal/releases";
+const TAG: &str = "v1.2.0-rc.2";
+
+fn page(tag: &str) -> String {
+    format!("{RELEASES}/tag/{tag}")
+}
+
+fn newer(tag: &str) -> UpdateCheck {
+    UpdateCheck::Newer {
+        release: Release {
+            tag: tag.into(),
+            page: page(tag),
+        },
+    }
+}
+
+fn entry(tag: &str) -> Value {
+    json!({"tag_name": tag, "html_url": page(tag), "prerelease": tag.contains('-'), "draft": false})
+}
+
+fn with(mut entry: Value, key: &str, value: Value) -> Value {
+    entry[key] = value;
+    entry
+}
+
+fn api(entries: impl Into<Value>, current: &str, previews: bool) -> UpdateCheck {
+    let text = entries.into().to_string();
+    check_releases(ReleaseSource::Api, &text, current, previews)
+}
+
+#[test]
+fn a_list_offers_the_highest_version_of_the_chosen_kind() {
+    // An older version published late comes first in the list.
+    let list = vec![
+        entry("v1.0.1"),
+        entry("v1.2.0-rc.1"),
+        entry("v1.2.0-rc.10"),
+        entry("v1.2.0-rc.9"),
+        entry("v1.1.0"),
+        entry("v1.0.2"),
+        with(entry("v3.0.0"), "draft", true.into()),
+    ];
+    assert_eq!(api(list.clone(), "1.0.2", false), newer("v1.1.0"));
+    assert_eq!(api(list.clone(), "1.0.2", true), newer("v1.2.0-rc.10"));
+    assert_eq!(api(list.clone(), "1.1.0", false), UpdateCheck::Current);
+    // A preview is not taken back to the stable version before it.
+    assert_eq!(api(list, "1.2.0-rc.4", false), UpdateCheck::Current);
+    let released = vec![entry("v1.2.0"), entry("v1.2.0-rc.10")];
+    assert_eq!(api(released, "1.2.0-rc.10", true), newer("v1.2.0"));
+}
+
+#[test]
+fn a_single_release_is_read_like_a_list() {
+    assert_eq!(api(entry("v1.1.0"), "1.0.0", false), newer("v1.1.0"));
+    assert_eq!(api(entry("v1.1.0"), "1.1.0", false), UpdateCheck::Current);
+}
+
+#[test]
+fn either_the_flag_or_the_version_makes_a_preview() {
+    for preview in [
+        with(entry("v2.0.0"), "prerelease", true.into()),
+        with(entry("v2.0.0-rc.1"), "prerelease", false.into()),
+    ] {
+        let list = vec![preview.clone(), entry("v1.1.0")];
+        assert_eq!(api(list.clone(), "1.0.0", false), newer("v1.1.0"));
+        let tag = preview["tag_name"].as_str().unwrap();
+        assert_eq!(api(list, "1.0.0", true), newer(tag));
+    }
+}
+
+#[test]
+fn only_versions_of_this_repository_are_read() {
+    let strange = [
+        entry("nightly"),
+        entry("v2.0"),
+        entry("V2.0.0"),
+        entry("vv2.0.0"),
+        entry("2.0.0"),
+        entry("v2.0.0+build"),
+        entry("v2.0.0/files"),
+        entry(" v2.0.0"),
+        with(entry("v2.0.0"), "tag_name", "v2.0.1".into()),
+        with(
+            entry("v2.0.0"),
+            "html_url",
+            "https://example.invalid/releases/tag/v2.0.0".into(),
+        ),
+        with(entry("v2.0.0"), "html_url", Value::Null),
+        json!("v2.0.0"),
+        Value::Null,
+    ];
+    for one in &strange {
+        assert_eq!(
+            api(one.clone(), "1.0.0", true),
+            UpdateCheck::Unreadable,
+            "{one}"
+        );
+    }
+    let mut list = strange.to_vec();
+    list.push(entry("v1.1.0"));
+    assert_eq!(api(list, "1.0.0", true), newer("v1.1.0"));
+}
+
+#[test]
+fn nothing_to_choose_from_is_not_up_to_date() {
+    assert_eq!(api(json!([]), "1.0.0", true), UpdateCheck::Unreadable);
+    assert_eq!(
+        api(vec![entry("v1.1.0-rc.1")], "1.0.0", false),
+        UpdateCheck::Unreadable
+    );
+    let draft = with(entry("v1.1.0"), "draft", true.into());
+    assert_eq!(api(draft, "1.0.0", false), UpdateCheck::Unreadable);
+    for text in ["", "{", "[]x", "<html/>"] {
+        let found = check_releases(ReleaseSource::Api, text, "1.0.0", false);
+        assert_eq!(found, UpdateCheck::Unreadable, "{text}");
+    }
+}
+
+#[test]
+fn a_redirect_names_the_latest_stable_release() {
+    let check =
+        |url: &str, previews| check_releases(ReleaseSource::Redirect, url, "1.0.0", previews);
+    assert_eq!(check(&page("v1.1.0"), false), newer("v1.1.0"));
+    assert_eq!(check(&page("v1.0.0"), false), UpdateCheck::Current);
+    for url in [
+        &page("v1.1.0-rc.1"),
+        &page("v1.1.0?other"),
+        &page("v1.1.0#other"),
+        &page("v1.1.0/"),
+        "https://github.com/briqt/moke-terminal.invalid/releases/tag/v1.1.0",
+        "http://github.com/briqt/moke-terminal/releases/tag/v1.1.0",
+        RELEASES,
+        "",
+    ] {
+        assert_eq!(check(url, false), UpdateCheck::Unreadable, "{url}");
+    }
+}
+
+fn atom(entries: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:media="http://search.yahoo.com/mrss/" xml:lang="en-US">
+  <link type="text/html" rel="alternate" href="{RELEASES}"/>
+  <title>Release notes from moke-terminal</title>
+{entries}
+</feed>
+"#
+    )
+}
+
+fn atom_entry(tag: &str, title: &str) -> String {
+    format!(
+        r#"  <entry>
+    <id>tag:github.com,2008:Repository/1/{tag}</id>
+    <link rel="alternate" type="text/html" href="{RELEASES}/tag/{tag}"/>
+    <title>{title}</title>
+    <content type="html">&lt;h2&gt;What&#39;s new&lt;/h2&gt; a &amp;gt; b</content>
+    <author><name>briqt</name></author>
+    <media:thumbnail height="30" width="30" url="https://example.invalid/?s=60&amp;v=4"/>
+  </entry>
+"#
+    )
+}
+
+fn feed(xml: &str) -> UpdateCheck {
+    check_releases(ReleaseSource::Feed, xml, "1.0.0", true)
+}
+
+#[test]
+fn a_feed_offers_the_highest_published_version() {
+    let entries = [
+        atom_entry("v1.1.0", "Moke Terminal v1.1.0"),
+        atom_entry("v1.2.0-rc.2", "Moke Terminal v1.2.0-rc.2"),
+        atom_entry("v1.2.0-rc.1", "Moke Terminal v1.2.0-rc.1"),
+        // A tag without a release carries nothing but its own name.
+        atom_entry("v2.0.0", "v2.0.0"),
+        atom_entry("v2.0.1", "\n  v2.0.1  "),
+        atom_entry("v2.0.2", ""),
+        atom_entry("v2.0.3", "&#118;2.0&#x2e;3"),
+        atom_entry("nightly", "Nightly"),
+    ];
+    assert_eq!(feed(&atom(&entries.concat())), newer("v1.2.0-rc.2"));
+    assert_eq!(feed(&atom("")), UpdateCheck::Unreadable);
+}
+
+#[test]
+fn only_the_alternate_link_of_an_entry_counts() {
+    let title = "<title>Moke Terminal</title>";
+    let link = |attributes: &str| atom(&format!("<entry>{title}<link {attributes}/></entry>"));
+    let (href, other) = (page("v1.1.0"), page("v9.0.0"));
+    // In either quotes, in any order, with a > inside and with references.
+    for attributes in [
+        format!("rel='alternate' href='{href}'"),
+        format!("href = \"{href}\"\n rel = \"alternate\" title=\"a > b\""),
+        format!(
+            "rel=\"alternate\" href=\"{}\"",
+            href.replace('/', "&#x2F;").replace('-', "&#45;")
+        ),
+    ] {
+        assert_eq!(feed(&link(&attributes)), newer("v1.1.0"), "{attributes}");
+    }
+    for attributes in [
+        format!("rel=\"self\" href=\"{other}\""),
+        format!("href=\"{other}\""),
+        "rel=\"alternate\"".into(),
+        "rel=\"alternate\" href=\"https://example.invalid/releases/tag/v9.0.0\"".into(),
+    ] {
+        assert_eq!(
+            feed(&link(&attributes)),
+            UpdateCheck::Unreadable,
+            "{attributes}"
+        );
+    }
+    // Not the entry's own link and title.
+    let alternate = format!("<link rel=\"alternate\" href=\"{other}\"/>");
+    for inside in [
+        format!("<entry><source>{title}{alternate}</source></entry>"),
+        format!("<entry>{title}<!-- {alternate} --></entry>"),
+        format!("<entry>{title}<content><![CDATA[{alternate}]]></content></entry>"),
+        format!("<entry>{title}<media:link rel=\"alternate\" href=\"{other}\"/></entry>"),
+        format!("{title}{alternate}"),
+    ] {
+        assert_eq!(feed(&atom(&inside)), UpdateCheck::Unreadable, "{inside}");
+    }
+}
+
+#[test]
+fn a_feed_that_is_not_whole_is_not_read() {
+    let whole = atom(&atom_entry("v1.1.0", "Moke Terminal v1.1.0"));
+    assert_eq!(feed(&whole), newer("v1.1.0"));
+    // The part that is missing may have held a later version.
+    let end = whole.trim_end().len();
+    for (cut, _) in whole.char_indices().filter(|(at, _)| *at < end) {
+        assert_eq!(feed(&whole[..cut]), UpdateCheck::Unreadable, "{cut}");
+    }
+    let long = whole.replace("Moke Terminal", &"x".repeat(1024 * 1024));
+    let doctype = whole.replacen("<feed", "<!DOCTYPE feed [<!ENTITY a \"b\">]><feed", 1);
+    for bad in [
+        long,
+        doctype,
+        whole.replace("http://www.w3.org/2005/Atom", "http://example.invalid"),
+        whole.replace("</name>", "</other>"),
+        whole.replace("Moke Terminal", "&unknown;"),
+        whole.replace("Moke Terminal", "&#x110000;"),
+        whole.replace("rel=\"alternate\"", "rel=alternate"),
+        format!("{whole}<feed/>"),
+        "<html/>".into(),
+        "text".into(),
+        String::new(),
+    ] {
+        let start: String = bad.chars().take(80).collect();
+        assert_eq!(feed(&bad), UpdateCheck::Unreadable, "{start}");
+    }
+}
+
+/// Written by scripts/release-metadata.py --json from a sample changelog with every kind of change.
+const NOTES: &str = include_str!("fixtures/update/release-notes.json");
+
+const PLATFORMS: [(&str, Platform); 4] = [
+    ("android", Platform::Android),
+    ("windows", Platform::Windows),
+    ("macos", Platform::MacOs),
+    ("linux", Platform::Linux),
+];
+
+#[test]
+fn packages_are_named_as_the_release_script_names_them() {
+    let notes: Value = serde_json::from_str(NOTES).unwrap();
+    let platforms = notes["platforms"].as_object().unwrap();
+    assert_eq!(platforms.len(), PLATFORMS.len());
+    let listed: BTreeSet<_> = platforms
+        .iter()
+        .flat_map(|(platform, part)| {
+            part["files"].as_array().unwrap().iter().map(|file| {
+                let text = |key: &str| file[key].as_str().unwrap().to_owned();
+                (platform.clone(), text("arch"), text("kind"), text("name"))
+            })
+        })
+        .collect();
+    let mut named = BTreeSet::new();
+    for (key, platform) in PLATFORMS {
+        for (arch_key, arch) in [("x64", Arch::X64), ("arm64", Arch::Arm64)] {
+            for (kind_key, kind) in [
+                ("apk", PackageKind::Apk),
+                ("exe", PackageKind::Exe),
+                ("dmg", PackageKind::Dmg),
+                ("deb", PackageKind::Deb),
+                ("rpm", PackageKind::Rpm),
+            ] {
+                let target = PackageTarget {
+                    platform,
+                    arch,
+                    kind,
+                };
+                if let Some(files) = release_files(TAG, target) {
+                    assert_eq!(
+                        files.package_url,
+                        format!("{RELEASES}/download/{TAG}/{}", files.package)
+                    );
+                    named.insert((key.into(), arch_key.into(), kind_key.into(), files.package));
+                }
+            }
+        }
+    }
+    assert_eq!(named, listed);
+}
+
+const APK: PackageTarget = PackageTarget {
+    platform: Platform::Android,
+    arch: Arch::Arm64,
+    kind: PackageKind::Apk,
+};
+
+#[test]
+fn addresses_are_only_made_for_versions() {
+    let files = release_files("v0.3.0", APK).unwrap();
+    assert_eq!(files.package, "moke-terminal-v0.3.0.apk");
+    assert_eq!(
+        files.notes_url,
+        format!("{RELEASES}/download/v0.3.0/release-notes.json")
+    );
+    for tag in ["", "nightly", "0.3.0", "v0.3.0/../v0.2.0", "v0.3.0?a"] {
+        assert_eq!(release_files(tag, APK), None, "{tag}");
+    }
+}
+
+#[test]
+fn a_release_contains_the_files_it_lists_by_name() {
+    let contents = |names: &[&str]| {
+        let assets: Vec<_> = names
+            .iter()
+            .map(|name| {
+                json!({"name": name, "size": 28_000_000, "browser_download_url": "https://example.invalid/other"})
+            })
+            .collect();
+        release_contents(&json!({"assets": assets}).to_string(), "v0.3.0", APK).unwrap()
+    };
+    let none = ReleaseContents {
+        package_bytes: None,
+        has_notes: false,
+    };
+    let both = contents(&[
+        "notes.txt",
+        "moke-terminal-v0.3.0.apk",
+        "release-notes.json",
+    ]);
+    assert_eq!(
+        (both.package_bytes, both.has_notes),
+        (Some(28_000_000), true)
+    );
+    for other in [
+        "moke-terminal-v0.3.0_migrate.apk",
+        "moke-terminal-v0.2.6.apk",
+        "moke-terminal-v0.3.0-windows-x64-setup.exe",
+        "app-release.apk",
+    ] {
+        assert_eq!(contents(&[other]), none, "{other}");
+    }
+    let empty = |json: &str| release_contents(json, "v0.3.0", APK);
+    assert_eq!(empty(r#"{"tag_name":"v0.3.0"}"#), Some(none));
+    for unread in ["", "[]", "{", "null"] {
+        assert_eq!(empty(unread), None, "{unread}");
+    }
+}
+
+fn notes(json: &str, platform: Platform, language: &str) -> Option<ReleaseNotes> {
+    release_notes(json, TAG, platform, language)
+}
+
+fn titles(notes: &ReleaseNotes) -> Vec<&str> {
+    notes.changes.iter().map(|c| c.title.as_str()).collect()
+}
+
+#[test]
+fn notes_follow_the_platform_and_the_language() {
+    let en = notes(NOTES, Platform::Android, "de-DE").unwrap();
+    assert_eq!(
+        en.summary,
+        [
+            "Sessions are named after their title or directory.",
+            "Adds more **terminal color** schemes."
+        ]
+    );
+    assert_eq!(
+        titles(&en),
+        [
+            "Added",
+            "Changed",
+            "Deprecated",
+            "Removed",
+            "Fixed",
+            "Security",
+            "Known issues"
+        ]
+    );
+    assert_eq!(
+        en.changes[0].items,
+        [
+            "A Contrast setting with \"Standard\" & \"High\".",
+            "Color schemes in Settings → Appearance."
+        ]
+    );
+    let zh = notes(NOTES, Platform::Android, "zh").unwrap();
+    assert_eq!(zh.summary[0], "会话按标题或所在目录命名。");
+    assert_eq!(
+        titles(&zh),
+        ["新增", "变更", "弃用", "移除", "修复", "安全", "已知问题"]
+    );
+    for language in ["zh-TW", "zh-Hans-CN", "zh_HK", "ZH"] {
+        assert_eq!(
+            notes(NOTES, Platform::Android, language).as_ref(),
+            Some(&zh)
+        );
+    }
+    for language in ["en", "", "zha"] {
+        assert_eq!(
+            notes(NOTES, Platform::Android, language).as_ref(),
+            Some(&en)
+        );
+    }
+    let windows = notes(NOTES, Platform::Windows, "en").unwrap();
+    assert_eq!(windows.summary, ["Adds an arm64 version."]);
+    // Nothing changed there in this version.
+    assert_eq!(notes(NOTES, Platform::Linux, "en"), None);
+}
+
+#[test]
+fn an_unknown_kind_of_change_is_left_out() {
+    let more = NOTES.replacen("\"type\": \"changed\"", "\"type\": \"improved\"", 1);
+    let en = notes(&more, Platform::Android, "en").unwrap();
+    assert_eq!(en.changes.len(), 6);
+    assert!(!titles(&en).contains(&"Changed"));
+}
+
+#[test]
+fn incomplete_notes_are_no_notes() {
+    let edit = |change: fn(&mut Value)| {
+        let mut all: Value = serde_json::from_str(NOTES).unwrap();
+        change(&mut all["platforms"]["android"]);
+        all.to_string()
+    };
+    // One language does not take the other with it, nor stand in for it.
+    let broken: [fn(&mut Value); 8] = [
+        |android| drop(android.as_object_mut().unwrap().remove("en")),
+        |android| android["en"]["summary"] = json!([]),
+        |android| android["en"]["summary"] = json!(["1", "2", "3", "4"]),
+        |android| android["en"]["summary"][0] = json!(" "),
+        |android| android["en"]["changes"] = Value::Null,
+        |android| android["en"]["changes"][0]["items"] = json!([]),
+        |android| android["en"]["changes"][0]["items"][1] = json!("\n"),
+        |android| android["en"]["changes"][0]["items"][1] = Value::Null,
+    ];
+    for (index, change) in broken.into_iter().enumerate() {
+        let json = edit(change);
+        assert_eq!(notes(&json, Platform::Android, "en"), None, "{index}");
+        assert!(notes(&json, Platform::Android, "zh").is_some(), "{index}");
+    }
+    let limit = 128 * 1024;
+    let full = format!("{NOTES}{}", " ".repeat(limit - NOTES.len()));
+    assert!(notes(&full, Platform::Android, "en").is_some());
+    for json in [
+        "",
+        "{}",
+        "null",
+        &format!("{NOTES}x"),
+        &NOTES[..NOTES.len() / 2],
+        &NOTES.replace("1.2.0-rc.2", "1.2.0-rc.1"),
+        &format!("{full} "),
+    ] {
+        assert_eq!(notes(json, Platform::Android, "en"), None);
+    }
+    // The format before this one.
+    let old = r#"{"version":"1.2.0-rc.2","platforms":{"android":{"en":{"highlights":["A"],"sections":[]}}}}"#;
+    assert_eq!(notes(old, Platform::Android, "en"), None);
+    assert_eq!(
+        release_notes(NOTES, "1.2.0-rc.2", Platform::Android, "en"),
+        None
+    );
+}

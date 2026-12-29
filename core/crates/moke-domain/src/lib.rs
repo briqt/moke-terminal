@@ -29,6 +29,7 @@ pub mod tmux_plan;
 mod tmux_probe;
 mod tmux_wire;
 mod transfer_plan;
+pub mod update;
 
 pub use attachment::*;
 pub use extra_keys::*;

@@ -1,0 +1,216 @@
+{
+  "version": "1.2.0-rc.2",
+  "date": "2027-01-10",
+  "platforms": {
+    "android": {
+      "files": [
+        {
+          "arch": "arm64",
+          "kind": "apk",
+          "name": "moke-terminal-v1.2.0-rc.2.apk"
+        }
+      ],
+      "en": {
+        "summary": [
+          "Sessions are named after their title or directory.",
+          "Adds more **terminal color** schemes."
+        ],
+        "changes": [
+          {
+            "type": "added",
+            "items": [
+              "A Contrast setting with \"Standard\" & \"High\".",
+              "Color schemes in Settings → Appearance."
+            ]
+          },
+          {
+            "type": "changed",
+            "items": [
+              "Notifications use the session's title."
+            ]
+          },
+          {
+            "type": "deprecated",
+            "items": [
+              "The old backup format can still be restored, but is no longer written."
+            ]
+          },
+          {
+            "type": "removed",
+            "items": [
+              "The separate sync page. Sync is now in Settings."
+            ]
+          },
+          {
+            "type": "fixed",
+            "items": [
+              "Text being composed was lost when some input methods sent Enter."
+            ]
+          },
+          {
+            "type": "security",
+            "items": [
+              "Host keys are checked again after the network changes."
+            ]
+          },
+          {
+            "type": "known",
+            "items": [
+              "Images can't be previewed over Telnet."
+            ]
+          }
+        ]
+      },
+      "zh": {
+        "summary": [
+          "会话按标题或所在目录命名。",
+          "新增多套**终端配色**。"
+        ],
+        "changes": [
+          {
+            "type": "added",
+            "items": [
+              "「对比度」设置，可选“标准”与“高”。",
+              "「设置 → 外观」中的配色方案。"
+            ]
+          },
+          {
+            "type": "changed",
+            "items": [
+              "通知使用会话标题。"
+            ]
+          },
+          {
+            "type": "deprecated",
+            "items": [
+              "仍可恢复旧格式的备份，但不再写入。"
+            ]
+          },
+          {
+            "type": "removed",
+            "items": [
+              "移除单独的同步页，改在设置中管理。"
+            ]
+          },
+          {
+            "type": "fixed",
+            "items": [
+              "修复部分输入法按回车时，正在输入的文字丢失的问题。"
+            ]
+          },
+          {
+            "type": "security",
+            "items": [
+              "网络变化后重新核实主机密钥。"
+            ]
+          },
+          {
+            "type": "known",
+            "items": [
+              "无法通过 Telnet 预览图片。"
+            ]
+          }
+        ]
+      }
+    },
+    "windows": {
+      "files": [
+        {
+          "arch": "x64",
+          "kind": "exe",
+          "name": "moke-terminal-v1.2.0-rc.2-windows-x64-setup.exe"
+        },
+        {
+          "arch": "arm64",
+          "kind": "exe",
+          "name": "moke-terminal-v1.2.0-rc.2-windows-arm64-setup.exe"
+        }
+      ],
+      "en": {
+        "summary": [
+          "Adds an arm64 version."
+        ],
+        "changes": [
+          {
+            "type": "added",
+            "items": [
+              "An arm64 installer."
+            ]
+          }
+        ]
+      },
+      "zh": {
+        "summary": [
+          "新增 arm64 版本。"
+        ],
+        "changes": [
+          {
+            "type": "added",
+            "items": [
+              "arm64 安装程序。"
+            ]
+          }
+        ]
+      }
+    },
+    "macos": {
+      "files": [
+        {
+          "arch": "arm64",
+          "kind": "dmg",
+          "name": "moke-terminal-v1.2.0-rc.2-macos-arm64.dmg"
+        }
+      ],
+      "en": {
+        "summary": [
+          "First preview."
+        ],
+        "changes": [
+          {
+            "type": "added",
+            "items": [
+              "Local shells and SSH."
+            ]
+          }
+        ]
+      },
+      "zh": {
+        "summary": [
+          "首个预览版。"
+        ],
+        "changes": [
+          {
+            "type": "added",
+            "items": [
+              "本机 Shell 与 SSH。"
+            ]
+          }
+        ]
+      }
+    },
+    "linux": {
+      "files": [
+        {
+          "arch": "x64",
+          "kind": "deb",
+          "name": "moke-terminal-v1.2.0-rc.2-linux-x64.deb"
+        },
+        {
+          "arch": "arm64",
+          "kind": "deb",
+          "name": "moke-terminal-v1.2.0-rc.2-linux-arm64.deb"
+        },
+        {
+          "arch": "x64",
+          "kind": "rpm",
+          "name": "moke-terminal-v1.2.0-rc.2-linux-x64.rpm"
+        },
+        {
+          "arch": "arm64",
+          "kind": "rpm",
+          "name": "moke-terminal-v1.2.0-rc.2-linux-arm64.rpm"
+        }
+      ]
+    }
+  }
+}
