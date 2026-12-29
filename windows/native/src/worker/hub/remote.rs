@@ -49,19 +49,21 @@ impl Hub {
                     shared.events.finish(job.id, result);
                 });
             }
-            Op::Hosts | Op::SaveHost | Op::DeleteHost | Op::Keys | Op::CopyPublicKey | Op::DeleteKey => {
+            Op::Hosts
+            | Op::SaveHost
+            | Op::DeleteHost
+            | Op::Keys
+            | Op::CopyPublicKey
+            | Op::DeleteKey => {
                 let shared = self.shared.clone();
                 tokio::spawn(async move {
                     let result = match job.op {
                         Op::Keys => catalog.list_keys().await,
                         Op::CopyPublicKey => copy_public_key(&catalog, &job.args, job.cancel).await,
                         Op::DeleteKey => catalog.delete_key(&job.args, &job.cancel).await,
-                        Op::Hosts => catalog.list().await,
-                        Op::SaveHost => catalog.save(&job.args, &job.cancel).await,
-                        Op::DeleteHost => catalog
-                            .delete(&job.args, &job.cancel)
-                            .await
-                            .map(|_| json!({})),
+                        Op::Hosts | Op::SaveHost | Op::DeleteHost => {
+                            catalog.command(job.op, &job.args, &job.cancel).await
+                        }
                         _ => unreachable!(),
                     };
                     shared.events.complete(job.id, result.map(Some));
@@ -120,17 +122,15 @@ impl Hub {
                     .map(|l| l.host.clone());
                 let networks = kernel.networks.clone();
                 tokio::spawn(async move {
-                    let result = if let Some(host) = previous {
-                        catalog.reconnect(&host).await.map(|mut next| {
-                            if fallback {
+                    let result = if let (None, Some(remote)) = (&previous, restored) {
+                        remote.resolve(&catalog).await
+                    } else {
+                        catalog.opening(&reference, previous.as_ref()).await.map(|mut next| {
+                            if previous.is_some() && fallback {
                                 next.card["sshFallback"] = true.into();
                             }
                             next
                         })
-                    } else if let Some(remote) = restored {
-                        remote.resolve(&catalog).await
-                    } else {
-                        catalog.resolve(&reference).await
                     };
                     let result = match result {
                         Ok(resolved) => networks
@@ -163,9 +163,10 @@ impl Hub {
                 other.id != start.view
                     && !other.removed
                     && other.expires.is_none()
-                    && other.link.as_ref().is_some_and(|l| {
-                        l.pending() && !l.changed() && l.host.same_route(host)
-                    })
+                    && other
+                        .link
+                        .as_ref()
+                        .is_some_and(|l| l.pending() && !l.changed() && l.host.same_route(host))
             })
         {
             let actual = existing.id;
@@ -181,12 +182,11 @@ impl Hub {
         let v = &mut self.views[i];
         let resolved = match start.result {
             Ok(host) => {
-                let link = if let Some(old) = v.previous.as_ref().and_then(|p| p.link.as_ref()) {
-                    kernel.sessions.restart(host.clone(), old).await
-                } else if let Some(remote) = v.deferred_host() {
+                let previous = v.previous.as_ref().and_then(|p| p.link.as_deref());
+                let link = if let (None, Some(remote)) = (previous, v.deferred_host()) {
                     kernel.sessions.restore(host.clone(), remote).await
                 } else {
-                    kernel.sessions.first(host.clone()).await
+                    kernel.sessions.open_link(host.clone(), previous).await
                 };
                 link.map(|l| (host, l))
             }

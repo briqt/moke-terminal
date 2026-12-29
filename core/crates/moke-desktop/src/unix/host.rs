@@ -72,7 +72,7 @@ enum Work {
     Surface(Focus, Size),
     Key(Focus, VtInput),
     Text(Focus, InputText, bool),
-    Update(u64, Option<Box<Snapshot>>, oneshot::Sender<()>),
+    Update(u64, u64, Option<Box<Snapshot>>, oneshot::Sender<()>),
     Check,
 }
 
@@ -112,6 +112,8 @@ impl<W: Wake + Send + Sync + 'static> Host<W> {
                         locale,
                         isolated_home,
                         high: 0,
+                        attempt: 0,
+                        failed: HashMap::new(),
                         active: Focus::default(),
                         size: Size {
                             cols: 120,
@@ -304,6 +306,8 @@ struct Window<'a, W> {
     locale: String,
     isolated_home: Option<PathBuf>,
     high: u64,
+    attempt: u64,
+    failed: HashMap<u64, Value>,
     active: Focus,
     size: Size,
     panes: HashMap<u64, Pane>,
@@ -342,22 +346,32 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             }
             Work::Command(c) => {
                 let (id, op, view) = (c.id, c.op, c.view);
+                let reference = c.args.get("host").cloned().unwrap_or_default();
                 let result = if c.cancel.load(Ordering::Acquire) {
                     Err("cancelled")
                 } else {
                     self.execute(c).await
                 };
-                if op == Op::Open {
+                if matches!(op, Op::Open | Op::Restart) {
                     if let Err(code) = result {
-                        events.notify(view, "exit", Value::Null);
+                        if op == Op::Open
+                            && !self.panes.contains_key(&view)
+                            && code != "already_open"
+                        {
+                            if code == "cancelled" {
+                                events.notify(view, "exit", Value::Null);
+                            } else {
+                                self.failed.insert(view, reference);
+                            }
+                        }
                         events.complete_open(view, id, Err(code));
                     }
                 } else {
                     events.complete(id, result);
                 }
             }
-            Work::Update(view, snap, ack) => {
-                if let Some(p) = self.panes.get_mut(&view) {
+            Work::Update(view, attempt, snap, ack) => {
+                if let Some(p) = self.panes.get_mut(&view).filter(|p| p.attempt == attempt) {
                     p.update(events, snap.as_deref());
                 }
                 let _ = ack.send(());
@@ -378,34 +392,57 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
     async fn execute(&mut self, c: Command) -> Result<Option<Value>> {
         let view = c.view;
         match c.op {
-            Op::Open => {
-                if view <= self.high || view >= 1 << 62 {
-                    return Err("already_open");
-                }
-                self.high = view;
-                if c.args.get("shell").is_some() || c.args.get("duplicate").is_some() {
-                    return Err("unsupported");
-                }
-                let mut pane = Pane::open(self, &c).await?;
+            Op::Open | Op::Restart => {
+                let old = if c.op == Op::Open {
+                    if view <= self.high || view >= 1 << 62 {
+                        return Err("already_open");
+                    }
+                    self.high = view;
+                    if c.args.get("shell").is_some() || c.args.get("duplicate").is_some() {
+                        return Err("unsupported");
+                    }
+                    None
+                } else if let Some(p) = self.panes.get(&view) {
+                    if !p.stage.terminal() || p.opening.is_some() {
+                        return Err("busy");
+                    }
+                    Some(p)
+                } else if self.failed.contains_key(&view) {
+                    None
+                } else {
+                    return Err("missing");
+                };
+                self.attempt += 1;
+                let reference = if c.op == Op::Open {
+                    c.args.get("host")
+                } else {
+                    old.and_then(|p| p.remote.as_ref().map(|(l, _)| &l.host.card))
+                        .or_else(|| self.failed.get(&view).filter(|r| !r.is_null()))
+                };
+                let mut pane = Pane::open(self, &c, reference, old).await?;
+                self.failed.remove(&view);
                 if self.active.view == view {
+                    self.pending = None;
+                    self.paste = None;
+                    self.shared.image.lock().unwrap().take();
                     pane.show(true, self.active.binding, self.size).await;
                 }
                 pane.publish(&self.shared.events);
-                self.panes.insert(view, pane);
+                if let Some(previous) = self.panes.insert(view, pane) {
+                    let _ = previous.close(self.desktop).await;
+                }
                 Ok(None)
             }
-            Op::Hosts => self.desktop.catalog.list().await.map(Some),
-            Op::SaveHost => {
-                if c.args.get("id").is_some()
-                    || c.args["tmux"] == true
-                    || c.args.get("startupCommand").is_some()
-                    || c.args.get("auth").is_some_and(|v| v != "password")
+            Op::Hosts | Op::SaveHost | Op::DeleteHost => {
+                if c.op == Op::SaveHost
+                    && (c.args["tmux"] == true
+                        || c.args.get("auth").is_some_and(|v| v != "password"))
                 {
                     return Err("unsupported");
                 }
                 self.desktop
                     .catalog
-                    .save(&c.args, &c.cancel)
+                    .command(c.op, &c.args, &c.cancel)
                     .await
                     .map(Some)
             }
@@ -436,7 +473,8 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                         Foreground::Idle => (),
                     }
                 }
-                if view != 0 && !self.panes.contains_key(&view) {
+                if view != 0 && !self.panes.contains_key(&view) && !self.failed.contains_key(&view)
+                {
                     return Err("missing");
                 }
                 Ok(Some(
@@ -466,7 +504,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
     fn target(&self, f: Focus) -> Result<&Pane> {
         let p = self.panes.get(&f.view).ok_or("stale")?;
         if (self.active.view, self.active.binding) != (f.view, f.binding)
-            || f.attempt != p.view
+            || f.attempt != p.attempt
             || f.question != p.question
             || !p.context.visible
             || !matches!(p.stage, Stage::Ready | Stage::Asking)
@@ -563,7 +601,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                 let image = Image {
                     view: p.view,
                     binding: active.binding,
-                    attempt: p.view,
+                    attempt: p.attempt,
                     serial: stamp.frame_id as u64,
                     frame,
                 };
@@ -575,6 +613,11 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         }
     }
     async fn remove(&mut self, view: u64, why: &str) -> Result<()> {
+        if self.failed.remove(&view).is_some() {
+            self.shared.events.forget(view);
+            self.shared.events.notify(view, "exit", Value::Null);
+            return Ok(());
+        }
         let pane = self.panes.remove(&view).ok_or("missing")?;
         let events = &self.shared.events;
         if self.active.view == view {

@@ -16,6 +16,7 @@ use moke_vt::engine::{Mutation, VtFrameRequest};
 
 pub(super) struct Pane {
     pub view: u64,
+    pub attempt: u64,
     name: String,
     id: String,
     pub session: Session,
@@ -37,19 +38,28 @@ impl Pane {
     pub async fn open<W: Wake + Send + Sync + 'static>(
         w: &Window<'_, W>,
         c: &Command,
+        reference: Option<&Value>,
+        previous: Option<&Pane>,
     ) -> Result<Self> {
         let d = w.desktop;
         let view = c.view;
+        let attempt = w.attempt;
         let owner = OperationId {
             instance: d.port.instance(),
-            serial: view,
+            serial: attempt,
         };
         let inbox = d.listen(owner).ok_or("rejected")?;
-        let mut seed = local_seed(format!("local-{view}"), w.size);
+        let mut seed = local_seed(format!("local-{attempt}"), w.size);
         let mut remote = None;
         let mut started = None;
-        let (name, port, membership, connector) = if let Some(reference) = c.args.get("host") {
-            let host = d.catalog.resolve(reference).await?;
+        let (name, port, membership, connector) = if let Some(reference) = reference {
+            let previous = previous
+                .and_then(|p| p.remote.as_ref())
+                .map(|(_, link)| link.as_ref());
+            let host = d
+                .catalog
+                .opening(reference, previous.map(|l| &l.host))
+                .await?;
             if host.card["tmux"] == true || host.card["auth"] != "password" {
                 return Err("unsupported");
             }
@@ -58,13 +68,13 @@ impl Pane {
             let login = Login::new(
                 d.port.clone(),
                 host.clone(),
-                view,
+                attempt,
                 d.catalog.clone(),
                 c.cancel.clone(),
                 move |event, body| shared.events.notify(view, event, body),
             );
             let port = login.port()?;
-            let link = d.sessions.first(host).await?;
+            let link = d.sessions.open_link(host, previous).await?;
             let options = match link.options() {
                 Ok(options) => options,
                 Err(code) => {
@@ -77,6 +87,13 @@ impl Pane {
             seed.target = login.host.target.clone();
             let (membership, connector) = options.link(d.ssh.clone());
             d.sessions.adopt(&link);
+            w.shared.events.notify(
+                view,
+                "session",
+                json!({"source":login.host.card["source"],
+                "name":name,"title":name,"phase":"starting","stage":"connecting",
+                "attempt":attempt,"question":0,"paneSample":0}),
+            );
             d.register(login.clone());
             remote = Some((login, link));
             (name, port, membership, connector)
@@ -111,7 +128,7 @@ impl Pane {
             None
         }) else {
             if let Some((_, link)) = &remote {
-                d.unregister(view);
+                d.unregister(attempt);
                 d.sessions.rejected(link).await;
                 d.sessions.close(link).await;
             }
@@ -132,7 +149,7 @@ impl Pane {
                 let last = update.as_ref().is_none_or(|s| s.stage.terminal());
                 let (ack, wait) = oneshot::channel();
                 if tx
-                    .send(Work::Update(view, update.map(Box::new), ack))
+                    .send(Work::Update(view, attempt, update.map(Box::new), ack))
                     .await
                     .is_err()
                     || last
@@ -144,6 +161,7 @@ impl Pane {
         });
         Ok(Self {
             view,
+            attempt,
             id,
             name,
             session,
@@ -176,9 +194,16 @@ impl Pane {
             s if s.terminal() => ("failed", "disconnected"),
             _ => ("starting", "connecting"),
         };
-        let body = json!({"source":if self.remote.is_some(){"saved"}else{"local"},
-            "name":self.name,"title":self.name,"phase":phase,"stage":stage,"attempt":self.view,
+        let mut body = json!({"source":self.remote.as_ref().map_or("local",|(l,_)|l.host.card["source"].as_str().unwrap_or("saved")),
+            "name":self.name,"title":self.name,"phase":phase,"stage":stage,"attempt":self.attempt,
             "question":self.question,"paneSample":0});
+        if let Some((login, _)) = &self.remote
+            && let Some((saved, presented)) = login.change()
+        {
+            body["oldFingerprint"] = saved.into();
+            body["newFingerprint"] = presented.into();
+            body["jump"] = login.on_jump().into();
+        }
         if body != self.last {
             events.notify(self.view, "session", body.clone());
             self.last = body;
@@ -333,7 +358,7 @@ impl Pane {
 
     pub async fn close(mut self, d: &Desktop) -> Result<()> {
         self.monitor.abort();
-        d.unregister(self.view);
+        d.unregister(self.attempt);
         self.session.stop();
         let op = self.inbox.owner();
         let stopped = tokio::time::timeout(Duration::from_secs(5), async {

@@ -21,6 +21,7 @@ use std::sync::{
 use tokio::sync::{Mutex, MutexGuard, watch};
 
 mod answer;
+mod commands;
 mod config;
 mod keys;
 mod login;

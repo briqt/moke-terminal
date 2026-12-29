@@ -1,0 +1,114 @@
+// Copyright (C) 2026 briqt
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use super::*;
+use crate::protocol::Op;
+
+impl Catalog {
+    /// Each edit carries the original card, including its revision.
+    pub async fn command(&self, op: Op, args: &Value, cancel: &AtomicBool) -> Result<Value> {
+        match op {
+            Op::Hosts => self.list().await,
+            Op::SaveHost => self.save(args, cancel).await,
+            Op::DeleteHost => self.delete(args, cancel).await.map(|_| json!({})),
+            _ => Err("unsupported"),
+        }
+    }
+
+    pub async fn opening(&self, reference: &Value, previous: Option<&Host>) -> Result<Host> {
+        match previous {
+            Some(host) => self.reconnect(host).await,
+            None => self.resolve(reference).await,
+        }
+    }
+}
+
+impl sessions::Sessions {
+    pub async fn open_link(
+        &self,
+        host: Host,
+        previous: Option<&sessions::Link>,
+    ) -> Result<Arc<sessions::Link>> {
+        match previous {
+            Some(old) => self.restart(host, old).await,
+            None => self.first(host).await,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::control::Desktop;
+    use moke_kernel::store::{StoreBytes, StoreCall, StoreReply};
+    use std::{collections::HashMap, time::Duration};
+
+    #[test]
+    fn saved_cards_reopen_by_identity_and_reject_stale_edits() {
+        let desktop = Desktop::new(Catalog::open, || {
+            let mut data: HashMap<Block, (u64, StoreBytes)> = HashMap::new();
+            Some(Box::new(move |call, _| match call {
+                StoreCall::Read { name, .. } => {
+                    data.get(&name)
+                        .map_or(StoreReply::Missing { version: 0 }, |(v, b)| {
+                            StoreReply::Present {
+                                version: *v,
+                                bytes: b.clone(),
+                            }
+                        })
+                }
+                StoreCall::Write {
+                    name,
+                    expected,
+                    bytes: Some(bytes),
+                    ..
+                } => {
+                    if data.get(&name).map_or(0, |v| v.0) != expected {
+                        return StoreReply::Conflict;
+                    }
+                    data.insert(name, (expected + 1, bytes));
+                    StoreReply::Durable {
+                        version: expected + 1,
+                    }
+                }
+                StoreCall::Seal { .. } => StoreReply::Sealed,
+                _ => StoreReply::Refused,
+            }))
+        });
+        desktop.handle().block_on(async {
+            tokio::time::timeout(Duration::from_secs(8), async {
+                let cat = &desktop.catalog;
+                let flag = AtomicBool::new(false);
+                let mut args = json!({"user":"u","address":"node","op":"saveHost","tmux":false});
+                let mut card = cat.command(Op::SaveHost, &args, &flag).await.unwrap();
+                let first = cat.opening(&card, None).await.unwrap();
+                for field in ["id", "source", "revision"] {
+                    args[field] = card[field].clone();
+                }
+                args["name"] = "updated".into();
+                card = cat.command(Op::SaveHost, &args, &flag).await.unwrap();
+                assert!(cat.opening(&card, Some(&first)).await.is_ok());
+                assert_eq!(
+                    cat.command(Op::DeleteHost, &args, &flag).await,
+                    Err("conflict")
+                );
+                args["revision"] = card["revision"].clone();
+                args["address"] = "elsewhere".into();
+                let changed = cat.command(Op::SaveHost, &args, &flag).await.unwrap();
+                assert!(matches!(
+                    cat.opening(&changed, Some(&first)).await,
+                    Err("conflict")
+                ));
+                assert_eq!(
+                    cat.command(Op::Hosts, &json!({}), &flag).await.unwrap()["hosts"][0],
+                    changed
+                );
+                cat.command(Op::DeleteHost, &changed, &flag).await.unwrap();
+                assert!(cat.opening(&changed, None).await.is_err());
+                cat.finish().await;
+            })
+            .await
+            .unwrap()
+        });
+    }
+}
