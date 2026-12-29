@@ -1,0 +1,197 @@
+// Copyright (C) 2026 briqt
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use super::{BlockAnswer, Storage, dpapi};
+use moke_kernel::store::{Block, StoreCall, StoreReply};
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
+
+#[derive(Default)]
+pub(super) struct Round {
+    active: Option<u64>,
+    sealed: u64,
+    slots: HashMap<Block, Slot>,
+}
+
+#[derive(Default)]
+struct Slot {
+    observed: Option<u64>,
+    fence: u64,
+    last: Option<(u64, StoreReply)>,
+}
+
+fn file(name: Block) -> Option<&'static str> {
+    Some(match name {
+        Block::Hosts => "hosts.bin",
+        Block::Networks => "networks.bin",
+        Block::Keys => "keys.bin",
+        Block::Trust => "trust.bin",
+        Block::Layout => "layout.bin",
+        Block::Sync | Block::Transfers => return None,
+    })
+}
+
+fn version(bytes: &[u8]) -> u64 {
+    u64::from_le_bytes(Sha256::digest(bytes)[..8].try_into().unwrap()).max(1)
+}
+
+impl Storage {
+    /// Serialize answers, including late writes, with resolve and seal.
+    /// A fingerprint waiter is claimed only after the version check and
+    /// immediately before replacement. Other calls never invoke claim.
+    pub fn answer(&self, call: StoreCall, claim: impl FnOnce(u64) -> bool) -> BlockAnswer {
+        let reply = self.dispatch(call, claim);
+        BlockAnswer {
+            reply,
+            access: self.directory_access(),
+        }
+    }
+
+    fn dispatch(&self, call: StoreCall, claim: impl FnOnce(u64) -> bool) -> StoreReply {
+        use StoreReply::*;
+        let Ok(mut state) = self.round.lock() else {
+            return Io;
+        };
+        let (block, round) = match &call {
+            StoreCall::Seal { round } => {
+                if *round <= state.sealed {
+                    return Sealed;
+                }
+                if state.active.is_some_and(|active| active != *round) {
+                    return Refused;
+                }
+                *state = Round {
+                    sealed: *round,
+                    ..Default::default()
+                };
+                return Sealed;
+            }
+            StoreCall::Read { name, round }
+            | StoreCall::Write { name, round, .. }
+            | StoreCall::Resolve { name, round, .. } => (*name, *round),
+            StoreCall::Transfers { .. } => return Refused,
+        };
+        let Some(name) = file(block) else {
+            return Refused;
+        };
+        if round <= state.sealed || *state.active.get_or_insert(round) != round {
+            return Refused;
+        }
+        // Host edits and key deletion inspect the other block under the
+        // catalog's write guard. Keep that observation valid across processes
+        // until replacement, under the same filesystem lock as the writer.
+        let related = match block {
+            Block::Hosts => Some(Block::Keys),
+            Block::Keys => Some(Block::Hosts),
+            _ => None,
+        };
+        let dependency = related.and_then(|other| {
+            let seen = state.slots.get(&other)?.observed?;
+            Some((file(other)?, seen))
+        });
+        let slot = state.slots.entry(block).or_default();
+        match call {
+            StoreCall::Read { .. } => {
+                let reply = self.snapshot(name);
+                slot.observed = match &reply {
+                    Present { version, .. } | Missing { version } => Some(*version),
+                    _ => None,
+                };
+                reply
+            }
+            StoreCall::Resolve { commit, .. } => {
+                if let Some((id, reply)) = &slot.last
+                    && *id == commit
+                {
+                    return reply.clone();
+                }
+                slot.fence = slot.fence.max(commit);
+                NotApplied
+            }
+            StoreCall::Write {
+                commit,
+                expected,
+                bytes,
+                waiter,
+                ..
+            } => {
+                if commit <= slot.fence || waiter.is_some() && block != Block::Trust {
+                    return Refused;
+                }
+                if let Some((id, reply)) = &slot.last {
+                    if *id == commit {
+                        return reply.clone();
+                    }
+                    if *id > commit {
+                        return Refused;
+                    }
+                }
+                let Some(bytes) = bytes else {
+                    return Refused;
+                };
+                let reply = self.commit(name, expected, bytes.as_ref(), dependency, || {
+                    waiter.is_none_or(claim)
+                });
+                slot.last = Some((commit, reply.clone()));
+                slot.observed = None;
+                if let Some(other) = related.and_then(|b| state.slots.get_mut(&b)) {
+                    other.observed = None;
+                }
+                reply
+            }
+            StoreCall::Seal { .. } | StoreCall::Transfers { .. } => unreachable!(),
+        }
+    }
+
+    fn snapshot(&self, name: &str) -> StoreReply {
+        use StoreReply::*;
+        match self.read(name) {
+            Ok(None) => Missing { version: 0 },
+            Ok(Some(cipher)) => match dpapi::transform(name, &cipher, false) {
+                Ok(bytes) => Present {
+                    version: version(&cipher),
+                    bytes: bytes.into(),
+                },
+                Err(_) => Unreadable,
+            },
+            Err(_) => Io,
+        }
+    }
+
+    fn commit(
+        &self,
+        name: &str,
+        expected: u64,
+        data: &[u8],
+        dependency: Option<(&str, u64)>,
+        claim: impl FnOnce() -> bool,
+    ) -> StoreReply {
+        use StoreReply::*;
+        let Ok(_lock) = self.lock() else {
+            return Io;
+        };
+        match self.snapshot(name) {
+            Present { version, .. } | Missing { version } if version == expected => {}
+            Present { .. } | Missing { .. } => return Conflict,
+            error => return error,
+        }
+        if let Some((other, seen)) = dependency {
+            let Ok(current) = self.read(other) else {
+                return Io;
+            };
+            if current.as_deref().map_or(0, version) != seen {
+                return Conflict;
+            }
+        }
+        let Ok(cipher) = dpapi::transform(name, data, true) else {
+            return SealFailed;
+        };
+        match self.write(name, &cipher, claim) {
+            Ok(true) => Durable {
+                version: version(&cipher),
+            },
+            Ok(false) => Refused,
+            Err(_) => Io,
+        }
+    }
+}

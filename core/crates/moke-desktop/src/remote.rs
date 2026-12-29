@@ -1,0 +1,516 @@
+// Copyright (C) 2026 briqt
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Saved SSH destinations. A card, edit and reconnect all refer to the
+//! record the user saw, never a fresh lookup by display name.
+use moke_domain::{
+    EffectiveTarget, SshConfigContext, SshConfigDirectory, SshConfigFile, form_host, form_username,
+    ssh_config_directory, store::*,
+};
+use moke_kernel::{
+    Kernel,
+    control::{Admission, OperationId},
+    store::{Block, ReadState, Storage, StoreEdit, StoreStatus},
+};
+use moke_ssh::keys::storage_id;
+use sha2::{Digest, Sha256};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+use tokio::sync::{Mutex, MutexGuard, watch};
+
+mod config;
+mod keys;
+mod login;
+mod saved;
+use saved::*;
+pub mod sessions;
+pub use config::ConfigLogin;
+pub use keys::KeyInput;
+pub use login::{Login, Prompt};
+
+pub type Result<T> = std::result::Result<T, &'static str>;
+
+#[derive(Clone, Default, PartialEq)]
+pub struct Directory {
+    saved: Groups,
+    persistent: std::collections::HashSet<String>,
+    agents: std::collections::HashSet<String>,
+    configured: Groups,
+}
+type Groups = std::collections::HashMap<String, (String, moke_domain::RouteHost)>;
+
+impl Directory {
+    fn remember(&mut self, row: &Row) {
+        let h = &row.record;
+        if auth(row) == "agent" {
+            self.agents.insert(h.id.clone());
+        } else {
+            self.agents.remove(&h.id);
+        }
+        let label = if h.label.is_empty() {
+            &h.host
+        } else {
+            &h.label
+        };
+        if supported(h) && h.persistence == RestoreSessionPersistence::Tmux {
+            self.persistent.insert(h.id.clone());
+        } else {
+            self.persistent.remove(&h.id);
+        }
+        self.saved
+            .insert(h.id.clone(), (label.clone(), route_host(h)));
+    }
+    pub fn changed(&self, host: &Host) -> bool {
+        let changed = |h: &moke_domain::RouteHost, fields: &Value| {
+            self.group(h).1 || self.agents.contains(&h.id) != (fields["auth"] == "agent")
+        };
+        changed(&host.target.host, &host.card)
+            || host
+                .target
+                .jump
+                .as_ref()
+                .is_some_and(|j| changed(j, &host.card["jump"]))
+    }
+    pub fn group(&self, host: &moke_domain::RouteHost) -> (Option<&str>, bool) {
+        match self
+            .saved
+            .get(&host.id)
+            .or_else(|| self.configured.get(&host.id))
+        {
+            Some((label, live)) => (Some(label), live != host),
+            None => (None, true),
+        }
+    }
+}
+
+pub struct Catalog {
+    directory: watch::Sender<Directory>,
+    config: Option<config::Source>,
+    changes: watch::Sender<u64>,
+    store: Storage,
+    root: OperationId,
+    // Keep the last read, original record check and submit together. The
+    // block adapter also checks for a concurrent write by another process.
+    writes: Mutex<u64>,
+    // The platform must decline a stale write without triggering automatic
+    // retry. Tie the reason to this submission, including late disk replies.
+    conflict: std::sync::Mutex<Arc<AtomicBool>>,
+}
+
+#[derive(Clone)]
+pub struct Host {
+    pub card: Value,
+    pub target: EffectiveTarget,
+    pub lineage: u64,
+    pub config: Option<Arc<ConfigLogin>>,
+    pub remembered: Option<String>,
+}
+
+fn invalid_id() -> std::result::Result<String, Error> {
+    Err(Error::Unreadable)
+}
+
+fn encoded<T: Record>(record: &Stored<T>) -> moke_kernel::store::StoreBytes {
+    record.value().to_string().into_bytes().into()
+}
+
+fn now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as i64
+}
+
+pub struct HostWrite(Arc<AtomicBool>);
+impl HostWrite {
+    pub fn finish(self, reply: moke_kernel::store::StoreReply) -> moke_kernel::store::StoreReply {
+        use moke_kernel::store::StoreReply;
+        if matches!(reply, StoreReply::Conflict) {
+            self.0.store(true, Ordering::Release);
+            StoreReply::Refused
+        } else {
+            reply
+        }
+    }
+}
+
+impl Catalog {
+    pub fn open(kernel: &Kernel) -> Arc<Self> {
+        Self::start(kernel, None)
+    }
+    /// An isolated profile is a complete replacement for the user and system roots.
+    pub fn open_with_profile(kernel: &Kernel, test_home: Option<std::path::PathBuf>) -> Arc<Self> {
+        Self::start(kernel, Some(config::Source::new(test_home)))
+    }
+    pub fn config_changes(&self) -> watch::Receiver<u64> {
+        self.changes.subscribe()
+    }
+    fn start(kernel: &Kernel, config: Option<config::Source>) -> Arc<Self> {
+        let root = OperationId {
+            instance: kernel.port.instance(),
+            serial: 1 << 62,
+        };
+        assert_eq!(kernel.store.open(&kernel.port, root), Admission::Accepted);
+        Arc::new(Self {
+            store: kernel.store.clone(),
+            root,
+            writes: Mutex::new(root.serial),
+            conflict: Default::default(),
+            directory: watch::channel(Directory::default()).0,
+            changes: watch::channel(0).0,
+            config,
+        })
+    }
+    pub fn directory(&self) -> watch::Receiver<Directory> {
+        self.directory.subscribe()
+    }
+    pub async fn finish(&self) {
+        self.store.finish(self.root).await;
+    }
+    async fn read(&self, name: Block) -> Result<(moke_kernel::store::StoreBytes, u64)> {
+        let mut view = self
+            .store
+            .view(self.root, vec![name], false, true)
+            .await
+            .ok_or("read")?;
+        let b = view.blocks.pop().ok_or("read")?;
+        let bytes = match b.state {
+            ReadState::Values => b.bytes.ok_or("read")?,
+            ReadState::Missing => if name == Block::Trust {
+                b"{}".to_vec()
+            } else {
+                b"[]".to_vec()
+            }
+            .into(),
+            _ => return Err("read"),
+        };
+        Ok((bytes, view.lineage))
+    }
+    // A forced refresh can replace the physical version that a pending
+    // edit has already checked. Even read-only projections take the guard.
+    async fn hosts(&self, _guard: &MutexGuard<'_, u64>) -> Result<(Vec<Stored<RestoreHost>>, u64)> {
+        let (bytes, lineage) = self.read(Block::Hosts).await?;
+        let records = rows(bytes.as_ref(), storage_id, invalid_id).map_err(|_| "read")?;
+        let mut directory = Directory::default();
+        for row in &records {
+            directory.remember(row)
+        }
+        self.directory.send_if_modified(|known| {
+            if known.saved == directory.saved
+                && known.persistent == directory.persistent
+                && known.agents == directory.agents
+            {
+                return false;
+            }
+            known.saved = directory.saved;
+            known.agents = directory.agents;
+            known.persistent = directory.persistent;
+            true
+        });
+        Ok((records, lineage))
+    }
+    /// The caller takes a token before starting a physical host write.
+    pub fn host_write(&self) -> HostWrite {
+        HostWrite(self.conflict.lock().unwrap().clone())
+    }
+    async fn submit(&self, next: &mut u64, edit: StoreEdit, cancel: &AtomicBool) -> Result<()> {
+        if cancel.load(Ordering::Acquire) {
+            return Err("cancelled");
+        }
+        *next += 1;
+        let id = OperationId {
+            serial: *next,
+            ..self.root
+        };
+        let conflict = Arc::new(AtomicBool::new(false));
+        *self.conflict.lock().unwrap() = conflict.clone();
+        if self.store.submit(self.root, id, edit) != Admission::Accepted {
+            return Err("busy");
+        }
+        let result = self.store.result(self.root, id).await.ok_or("write")?;
+        use StoreStatus::*;
+        match result.status {
+            Saved | Unchanged | AlreadyDone => Ok(()),
+            Missing => Err("missing"),
+            Conflict => Err("conflict"),
+            Cancelled if conflict.load(Ordering::Acquire) => Err("conflict"),
+            Invalid => Err("invalid"),
+            DuplicateName => Err("keyExists"),
+            Busy => Err("busy"),
+            Unreadable => Err("read"),
+            _ => Err("write"),
+        }
+    }
+    pub async fn list(&self) -> Result<Value> {
+        let hosts = {
+            let guard = self.writes.lock().await;
+            self.hosts(&guard).await?.0
+        };
+        let mut out = json!({"hosts":hosts.iter().map(|h|card(h, &hosts)).collect::<Vec<_>>() });
+        if let Some(source) = &self.config {
+            out["config"] = json!([]);
+            if let Err(code) = source.list(self, hosts, &mut out).await {
+                out["configError"] = code.into();
+            }
+        }
+        Ok(out)
+    }
+    /// Project a single authorized source against the current saved hosts.
+    /// Its file names are metadata only. They are never opened by the catalog.
+    pub async fn configured_hosts(
+        &self,
+        files: Vec<SshConfigFile>,
+        context: SshConfigContext,
+        system_directory: String,
+    ) -> Result<SshConfigDirectory> {
+        let saved = {
+            let guard = self.writes.lock().await;
+            self.hosts(&guard).await?.0
+        };
+        tokio::task::spawn_blocking(move || {
+            ssh_config_directory(&files, &context, &system_directory, &saved)
+        })
+        .await
+        .map_err(|_| "read")?
+        .map_err(|_| "too_large")
+    }
+
+    pub async fn resolve(&self, reference: &Value) -> Result<Host> {
+        if reference["source"] == "config" {
+            let source = self.config.as_ref().ok_or("unsupported")?;
+            let (saved, lineage) = {
+                let guard = self.writes.lock().await;
+                self.hosts(&guard).await?
+            };
+            return source.resolve(saved, lineage, reference).await;
+        }
+        let guard = self.writes.lock().await;
+        self.saved(&guard, reference, None).await
+    }
+    /// An existing connection remains bound to the actual route. A new
+    /// open or an edit must still match the entire card revision.
+    pub async fn reconnect(&self, previous: &Host) -> Result<Host> {
+        if previous.config.is_some() {
+            return self.resolve(&previous.card).await;
+        }
+        let guard = self.writes.lock().await;
+        self.reconnect_locked(&guard, previous).await
+    }
+    async fn reconnect_locked(&self, guard: &MutexGuard<'_, u64>, previous: &Host) -> Result<Host> {
+        self.saved(guard, &previous.card, Some(previous)).await
+    }
+    pub async fn save(&self, args: &Value, cancel: &AtomicBool) -> Result<Value> {
+        let mut next = self.writes.lock().await;
+        let (rows, _) = self.hosts(&next).await?;
+        let (id, base) = if args.get("id").is_some() {
+            let existing = selected(&rows, args)?;
+            if existing.record.persistence == RestoreSessionPersistence::Tmux
+                && args.get("tmux").is_none()
+            {
+                return Err("unsupported");
+            }
+            (existing.record.id.clone(), Some(existing))
+        } else {
+            if args.get("revision").is_some() || args.get("source").is_some_and(|v| v != "saved") {
+                return Err("invalid");
+            }
+            (crate::new_id().map_err(|_| "write")?, None)
+        };
+        let entry = draft(args, id, base)?;
+        self.validate_refs(&next, &entry, &rows, args).await?;
+        let edit = StoreEdit::HostPut {
+            entry: encoded(&entry),
+            editing: base.is_some(),
+            base: base.map(encoded),
+        };
+        self.submit(&mut next, edit, cancel).await?;
+        self.directory.send_modify(|d| d.remember(&entry));
+        Ok(card(&entry, &rows))
+    }
+    pub async fn delete(&self, reference: &Value, cancel: &AtomicBool) -> Result<()> {
+        let mut next = self.writes.lock().await;
+        let (rows, _) = self.hosts(&next).await?;
+        let row = selected(&rows, reference)?;
+        self.submit(
+            &mut next,
+            StoreEdit::HostDelete {
+                id: row.record.id.clone(),
+            },
+            cancel,
+        )
+        .await?;
+        self.directory.send_modify(|d| {
+            d.saved.remove(&row.record.id);
+            d.persistent.remove(&row.record.id);
+            d.agents.remove(&row.record.id);
+        });
+        Ok(())
+    }
+    pub async fn touch(&self, reference: &Value) -> Result<()> {
+        if reference["source"] != "saved" {
+            return Err("unsupported");
+        }
+        let mut next = self.writes.lock().await;
+        let host = self.saved(&next, reference, None).await?;
+        let at = now();
+        self.submit(
+            &mut next,
+            StoreEdit::HostTouch {
+                id: host.target.host.id,
+                at,
+            },
+            &AtomicBool::new(false),
+        )
+        .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn persistence_is_part_of_the_card_revision_but_memory_is_private() {
+        let mut fields = json!({"name":"box","user":"user","address":"node"});
+        let plain = draft(&fields, "id".into(), None).unwrap();
+        fields["tmux"] = true.into();
+        let mut enabled = draft(&fields, "id".into(), None).unwrap();
+        let host = card(&enabled, &[]);
+        assert_eq!(host["tmux"], true);
+        assert!(matches!(selected(&[plain], &host), Err("conflict")));
+        enabled.record.tmux_session_name = "private".into();
+        enabled.record.tmux_target_stamp = "target".into();
+        assert_eq!(card(&enabled, &[]), host);
+        fields["tmux"] = "yes".into();
+        assert!(matches!(draft(&fields, "id".into(), None), Err("invalid")));
+    }
+
+    #[test]
+    fn a_card_cannot_be_reused_after_an_edit() {
+        let fields = json!({"name":"a","user":"person","address":"first"});
+        let mut row = draft(&fields, "id".into(), None).unwrap();
+        let saved = card(&row, &[]);
+        let frozen = route_host(&row.record);
+        let mut directory = Directory::default();
+        directory.remember(&row);
+        assert_eq!(directory.group(&frozen), (Some("a"), false));
+        row.record.last_connected_at = 123;
+        assert!(selected(std::slice::from_ref(&row), &saved).is_ok());
+        row.record.label = "new name".into();
+        directory.remember(&row);
+        assert_eq!(directory.group(&frozen), (Some("new name"), false));
+        row.record.host = "second".into();
+        directory.remember(&row);
+        assert_eq!(directory.group(&frozen), (Some("new name"), true));
+        assert!(matches!(
+            selected(std::slice::from_ref(&row), &saved),
+            Err("conflict")
+        ));
+        row.record.network_id = "other".into();
+        assert!(matches!(
+            selected(std::slice::from_ref(&row), &card(&row, &[])),
+            Err("unsupported")
+        ));
+    }
+
+    #[test]
+    fn refreshing_the_host_snapshot_waits_for_the_commit() {
+        use std::task::{Context, Waker};
+        // An unbound store rejects reads synchronously. If a refresh ever gets
+        // through the held edit guard it therefore completes on the first poll.
+        let catalog = Catalog {
+            store: Storage::default(),
+            root: OperationId {
+                instance: 1,
+                serial: 1,
+            },
+            writes: Mutex::new(1),
+            conflict: Default::default(),
+            directory: watch::channel(Directory::default()).0,
+            changes: watch::channel(0).0,
+            config: None,
+        };
+        let reference = json!({"source":"saved","id":"sample"});
+        let mut cx = Context::from_waker(Waker::noop());
+        let lock = catalog.writes.try_lock().unwrap();
+        let mut list = std::pin::pin!(catalog.list());
+        let mut resolve = std::pin::pin!(catalog.resolve(&reference));
+        assert!(list.as_mut().poll(&mut cx).is_pending());
+        assert!(resolve.as_mut().poll(&mut cx).is_pending());
+        drop(lock);
+        assert!(list.as_mut().poll(&mut cx).is_ready());
+        assert!(resolve.as_mut().poll(&mut cx).is_ready());
+    }
+
+    #[test]
+    fn directory_uses_the_saved_snapshot_without_importing_anything() {
+        use moke_kernel::{
+            control::Notice,
+            platform::{HostAnswer, HostRequest},
+            store::{StoreCall, StoreReply},
+        };
+        let kernel = Kernel::new();
+        let catalog = Catalog::open(&kernel);
+        let port = &kernel.port;
+        kernel.handle().block_on(async {
+            let serve = async {
+                loop {
+                    let batch = port.next_control().await.unwrap();
+                    assert!(port.ack(batch.instance, batch.sequence).await.unwrap());
+                    for item in batch.items {
+                        let Notice::Request { id, .. } = item else {
+                            continue;
+                        };
+                        let (HostRequest::Storage { call }, _) =
+                            port.host_request(id).await.unwrap().unwrap()
+                        else {
+                            panic!("unexpected request")
+                        };
+                        let reply = match call {
+                            StoreCall::Read {
+                                name: Block::Hosts, ..
+                            } => StoreReply::Present {
+                                version: 2,
+                                bytes: json!([{"id":"saved","host":"first","username":"demo"}])
+                                    .to_string()
+                                    .into_bytes()
+                                    .into(),
+                            },
+                            StoreCall::Seal { .. } => StoreReply::Sealed,
+                            _ => panic!("listing must not write or access another block"),
+                        };
+                        port.host_answer(id, HostAnswer::Storage { reply })
+                            .await
+                            .unwrap();
+                    }
+                }
+            };
+            let read = async {
+                let files = vec![SshConfigFile {
+                    name: r"C:\Desk\.ssh\config".into(),
+                    content: b"Host first\nHost other\n".to_vec(),
+                }];
+                let context = SshConfigContext {
+                    username: "demo".into(),
+                    ..Default::default()
+                };
+                let result = catalog
+                    .configured_hosts(files, context, r"C:\Site\ssh".into())
+                    .await
+                    .unwrap();
+                assert_eq!(result.represented[0].0, "saved");
+                assert_eq!(result.groups[0].1[0].names, ["other"]);
+                catalog.finish().await;
+            };
+            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                tokio::select! {_=serve=>unreachable!(),_=read=>()}
+            })
+            .await
+            .unwrap()
+        });
+    }
+}
+
+#[cfg(test)]
+mod prompt_tests;
