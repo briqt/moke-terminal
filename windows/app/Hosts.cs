@@ -85,6 +85,7 @@ public sealed partial class MainWindow
             allowRename = tmuxEnabled && info.Int("tmuxManage") == 1;
             checkDisconnect = tmuxEnabled;
             remoteEnabled = true;
+            FillMenu();
             HostsEntry.Visibility = Visibility.Visible;
             ReadHosts();
         }
@@ -170,6 +171,7 @@ public sealed partial class MainWindow
                 UpdateHostTargets();
                 if (!editingHost && savedHosts.Any(h => h.RouteNetwork != ""))
                     ReadNetworks(ok => { if (ok && browsing && !editingHost) DrawCards(); });
+                UpdateHostMenu(data);
                 if (previous == null || !previous.SequenceEqual(savedHosts) || !previousConfig.SequenceEqual(configuration)) UpdateDefault();
             }
             if (browsing && (previousError != listError || previousConfigError != configError ||

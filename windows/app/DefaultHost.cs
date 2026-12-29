@@ -51,6 +51,7 @@ public sealed partial class MainWindow
                 UpdateDefault();
                 RefreshShells();
                 if (browsing) DrawCards();
+                if (remoteEnabled && !hostWrite && !editingHost) ReadHosts();
             });
         });
     }
