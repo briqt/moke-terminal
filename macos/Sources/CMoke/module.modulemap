@@ -1,0 +1,4 @@
+module CMoke {
+    header "moke.h"
+    export *
+}
