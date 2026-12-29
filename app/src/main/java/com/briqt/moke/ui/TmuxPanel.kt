@@ -42,7 +42,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
@@ -377,10 +376,9 @@ private fun SessionListLayout(
     }
 }
 
-/** Use each complete button's single-line width, including its padding and icon. */
 @Composable
 private fun PickerActions(onShell: () -> Unit, canUseShell: Boolean, onCreate: () -> Unit, canCreate: Boolean) {
-    Layout(modifier = Modifier.fillMaxWidth(), content = {
+    ActionPair(8.dp) {
         val target = Modifier.heightIn(min = 48.dp)
         MokeButton(onShell, target, enabled = canUseShell, tonal = true) {
             Text(stringResource(R.string.tmux_plain_shell), textAlign = TextAlign.Center)
@@ -389,29 +387,6 @@ private fun PickerActions(onShell: () -> Unit, canUseShell: Boolean, onCreate: (
             Icon(MokeIcons.Add, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
             Spacer(Modifier.width(ButtonDefaults.IconSpacing))
             Text(stringResource(R.string.tmux_new), textAlign = TextAlign.Center)
-        }
-    }) { (shell, create), constraints ->
-        val width = constraints.maxWidth
-        val gap = 8.dp.roundToPx()
-        val available = width - gap
-        val first = shell.maxIntrinsicWidth(Constraints.Infinity)
-        val second = create.maxIntrinsicWidth(Constraints.Infinity)
-        if (first + second <= available) {
-            val split = (available / 2).coerceIn(first, available - second)
-            val left = shell.measure(Constraints.fixedWidth(split))
-            val right = create.measure(Constraints.fixedWidth(available - split))
-            val height = maxOf(left.height, right.height)
-            layout(width, height) {
-                left.placeRelative(0, (height - left.height) / 2)
-                right.placeRelative(split + gap, (height - right.height) / 2)
-            }
-        } else {
-            val top = shell.measure(Constraints.fixedWidth(width))
-            val bottom = create.measure(Constraints.fixedWidth(width))
-            layout(width, top.height + gap + bottom.height) {
-                top.placeRelative(0, 0)
-                bottom.placeRelative(0, top.height + gap)
-            }
         }
     }
 }
