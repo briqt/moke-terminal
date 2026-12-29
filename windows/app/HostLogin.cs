@@ -29,12 +29,12 @@ public sealed partial class MainWindow
         return field;
     }
 
-    private (Action<JsonObject> Apply, Action Refresh) EditLogin(StackPanel page, StackPanel credentials, StackPanel fields,
-        RemoteHost? original, ComboBox? multiplexer)
+    private (Action<JsonObject> Apply, Action Refresh, TextBox Startup, ComboBox Jump) EditLogin(StackPanel page, StackPanel credentials, StackPanel fields,
+        RemoteHost? original, ComboBox? multiplexer, TransportFields transport)
     {
         string[] modes = ["password", "key", "agent"];
         var auth = Choices(Strings.Authentication, modes.Select(Strings.AuthName).ToArray());
-        auth.SelectedIndex = Array.IndexOf(modes, original?.Auth ?? "password");
+        auth.SelectedIndex = Array.IndexOf(modes, original?.Telnet == true ? "password" : original?.Auth ?? "password");
         credentials.Children.Add(auth);
         var passwordNote = new TextBlock { Text = Strings.PasswordOnConnect, Style = StyleFor("Subtle"), TextWrapping = TextWrapping.Wrap };
         credentials.Children.Add(passwordNote);
@@ -193,7 +193,7 @@ public sealed partial class MainWindow
             choices.Clear();
             jump.Items.Add(Strings.NoMux);
             if (savedHosts != null)
-                foreach (var h in savedHosts.Where(h => h.Id != original?.Id))
+                foreach (var h in savedHosts.Where(h => h.Id != original?.Id && !h.Telnet))
                 {
                     choices.Add(h);
                     jump.Items.Add(h.Name == "" ? h.Target : $"{h.Name}  ·  {h.Target}");
@@ -203,9 +203,9 @@ public sealed partial class MainWindow
             jump.PlaceholderText = Strings.JumpMissing;
         }
         RefreshJumps();
-        credentials.Children.Add(jump);
+        fields.Children.Add(jump);
         var startup = HostField(Strings.Startup, original?.Startup ?? "");
-        fields.Children.Add(startup);
+
         if (multiplexer != null)
         {
             void UpdateCommand() => startup.IsEnabled = multiplexer.SelectedIndex == 0;
@@ -214,9 +214,12 @@ public sealed partial class MainWindow
         }
         void Apply(JsonObject args)
         {
-            args["auth"] = auth.SelectedIndex >= 0 ? modes[auth.SelectedIndex] : "";
-            args["keyId"] = keyId;
-            args["startupCommand"] = startup.Text;
+            if (!transport.Telnet)
+            {
+                args["auth"] = auth.SelectedIndex >= 0 ? modes[auth.SelectedIndex] : "";
+                args["keyId"] = keyId;
+                args["startupCommand"] = startup.Text;
+            }
             if (jump.SelectedIndex > 0)
             {
                 var selected = choices[jump.SelectedIndex - 1];
@@ -225,7 +228,7 @@ public sealed partial class MainWindow
             }
             else args["jumpHostId"] = jump.SelectedIndex == 0 ? "" : selectedId;
         }
-        return (Apply, RefreshJumps);
+        return (Apply, RefreshJumps, startup, jump);
     }
 
     private static Border KeyRemovalPrompt(string name, JsonElement users, bool changed, Action cancel, Action confirm)

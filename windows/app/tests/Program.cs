@@ -145,6 +145,15 @@ internal static unsafe class Program
             saved.SameEndpoint(saved with { Id = "b" }) || saved.SameEndpoint(saved with { User = "v" }) ||
             saved.SameEndpoint(saved with { Address = "other.invalid" }) || saved.SameEndpoint(saved with { Port = 2222 }))
             throw new Exception("Connected host mismatch");
+        var telnet = RemoteHost.Read(Parse("""
+            {"source":"saved","id":"a","revision":"r2","protocol":"telnet","auth":"none","address":"::1","port":23,"user":"",
+             "telnetCharset":"GB18030","telnetBackspace":"CTRL_H","loginCommand":"show"}
+            """)) ?? throw new Exception("Missing Telnet card");
+        if (!telnet.Telnet || telnet.Target != "[::1]" || telnet.Charset != "GB18030" || telnet.Login != "show" ||
+            RemoteHost.Draft(telnet,"","","old","::1","23",out var tn,false,true) != null || (string)tn["user"] != "" ||
+            saved.SameEndpoint(saved with {Protocol="mosh"}) ||
+            LoginQuestion.Read(Parse("""{"kind":"password","attempt":1,"ask":1,"user":"","address":"::1","port":23}"""),telnet)!=null)
+            throw new Exception("Telnet inherited SSH settings");
         var gateway = RemoteHost.Read(Parse("""
             {"source":"saved","id":"a","revision":"r2","address":"example.invalid","user":"u","port":22,
              "auth":"key","keyId":"one","startupCommand":"exec task","jumpHostId":"b","route":"via",
@@ -460,6 +469,9 @@ internal static unsafe class Program
             Console.WriteLine("ABI layout, session details, saved hosts and SSH input checks passed");
             return;
         }
+        Expect(Native.moke_switched_port("22", 2, 0, 1), 23);
+        Expect(Native.moke_switched_port("23", 2, 1, 0), 22);
+        Expect(Native.moke_switched_port("2200", 4, 0, 1), 0);
         Expect(Native.moke_measure(96, 120, 30, 21, out var normal));
         Expect(Native.moke_measure(192, 120, 30, 21, out var large));
         Expect((int)large.Width, (int)normal.Width * 2);

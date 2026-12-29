@@ -67,9 +67,11 @@ public sealed partial class MainWindow : Window
         catch (Exception e) { Native.OutputDebugString($"Window icon {e.HResult}"); }
         AutomationProperties.SetName(Terminal, Strings.Terminal);
         AutomationProperties.SetName(Panel, Strings.Output);
-        WindowBounds.Attach(hwnd, () => DispatcherQueue.TryEnqueue(() =>
+        WatchTransport();
+        WindowBounds.Attach(hwnd, resume => DispatcherQueue.TryEnqueue(() =>
         {
             if (host.Closing) return;
+            if (resume) { TransportEvent("resume"); return; }
             CaptionColors();
             UpdateBackdrop();
             Layout(Root.ActualWidth);
@@ -432,6 +434,7 @@ public sealed partial class MainWindow : Window
         pasteTarget = current?.Remote?.PasteTarget();
         menuAction = "";
         copy.IsEnabled = current?.HasSelection == true;
+        TelnetMenu();
         menu.ShowAt(Panel, point);
     }
     private void CaptionColors()

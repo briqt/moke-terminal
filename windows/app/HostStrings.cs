@@ -54,6 +54,27 @@ internal static partial class Strings
     internal static string UserName => Zh ? "用户名" : "Username";
     internal static string Address => Zh ? "主机地址" : "Host address";
     internal static string Port => Zh ? "端口" : "Port";
+    internal static string Protocol => Zh ? "连接方式" : "Protocol";
+    internal static string Charset => Zh ? "字符编码" : "Character encoding";
+    internal static string Backspace => Zh ? "退格键" : "Backspace key";
+    internal static string Del => Zh ? "标准（DEL）" : "Standard (DEL)";
+    internal static string CtrlH => Zh ? "Ctrl+H（^H）" : "Ctrl+H (^H)";
+    internal static string LoginCommand => Zh ? "登录后自动执行" : "Run on login";
+    internal static string ForwardPorts => Zh ? "转发端口" : "Forward ports";
+    internal static string TelnetWarning => Zh ? "Telnet 以明文传输全部内容，包括密码。" :
+        "Telnet sends everything, including passwords, in plain text.";
+    internal static string MoshJump => Zh ? "跳板机仅用于启动 mosh，之后本机直接与此主机通信。本机无法直接访问此主机时，请改用 SSH。" :
+        "The jump host only starts mosh. After that, this device talks to the host directly. If this device can't reach the host directly, use SSH.";
+    internal static string UseSsh => Zh ? "本次改用 SSH" : "Use SSH this time";
+    internal static string MoshWait(string code, int seconds) => code switch
+    {
+        "first" => Zh ? "等待服务器首次响应…" : "Waiting for the server's first response…",
+        "server" => Zh ? $"等待服务器响应 · {seconds} 秒" : $"Waiting for server response · {seconds} s",
+        "ack" => Zh ? $"等待输入确认 · {seconds} 秒" : $"Waiting for input confirmation · {seconds} s",
+        "offline" => Zh ? "网络不可用" : "Network unavailable",
+        "unreachable" => Zh ? "主机不可达" : "Host unreachable",
+        _ => ""
+    };
     internal static string Authentication => Zh ? "认证方式" : "Authentication";
     internal static string PrivateKey => Zh ? "私钥" : "Private key";
     internal static string AuthName(string auth) => auth switch
@@ -206,6 +227,12 @@ internal static partial class Strings
 
     internal static string HostError(string code) => code switch
     {
+        "moshNoReply" => Zh ? "未收到 mosh 服务器的 UDP 响应。请确认目标主机的 UDP 端口（默认 60000–61000）可以访问。" :
+            "No UDP response from the mosh server. Check that its UDP ports (60000–61000 by default) are reachable.",
+        "moshMissing" => Zh ? "远端未找到 mosh-server，请检查是否已安装，以及 PATH 是否包含它。" :
+            "The host could not find mosh-server. Check that it is installed and on PATH.",
+        "moshFailed" => Zh ? "无法启动 mosh。" : "Could not start mosh.",
+        "forwardPorts" => Zh ? "转发端口无效。" : "Invalid forward ports.",
         "user" => Zh ? "请填写用户名。" : "Enter a username.",
         "address" => Zh ? "请填写有效的主机地址。" : "Enter a valid host address.",
         "port" => Zh ? "请填写 1–65535 之间的端口。" : "Enter a port from 1 to 65535.",

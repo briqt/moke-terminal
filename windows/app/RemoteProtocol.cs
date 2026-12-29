@@ -26,21 +26,27 @@ internal sealed record RemoteHost(string Id, string Revision, string Name, strin
     internal string Auth { get; init; } = "password";
     internal string KeyId { get; init; } = "";
     internal string Startup { get; init; } = "";
+    internal string Protocol { get; init; } = "ssh";
+    internal bool Telnet => Protocol == "telnet";
+    internal string Charset { get; init; } = "UTF_8";
+    internal string Backspace { get; init; } = "DEL";
+    internal string Login { get; init; } = "";
+    internal string Forwards { get; init; } = "";
     internal string JumpId { get; init; } = "";
     internal JumpHost? Jump { get; init; }
-    internal string Destination(bool via) => via && Jump != null ? Jump.Target : Endpoint(User, Address, Port, true);
+    internal string Destination(bool via) => via && Jump != null ? Jump.Target : Endpoint(User, Address, Port, true, Telnet);
     internal bool Config => Source == "config";
     internal bool CanConnect => Mode == "native";
     internal string Label => Name.Length == 0 ? Address : Name;
-    internal string Target => Address == "" ? "" : Endpoint(User, Address, Port, false);
+    internal string Target => Address == "" ? "" : Endpoint(User, Address, Port, false, Telnet);
 
     internal string GroupLabel(IReadOnlyDictionary<string, string> names) =>
         names.GetValueOrDefault(Id) is { Length: > 0 } name ? name : Label;
 
-    internal static string Endpoint(string user, string address, int port, bool showPort)
+    internal static string Endpoint(string user, string address, int port, bool showPort, bool telnet = false)
     {
         if (address.Contains(':') && !address.StartsWith('[')) address = $"[{address}]";
-        return $"{user}@{address}" + (showPort || port != 22 ? $":{port}" : "");
+        return (telnet ? address : $"{user}@{address}") + (showPort || port != (telnet ? 23 : 22) ? $":{port}" : "");
     }
 
     internal static RemoteHost? Read(JsonElement item)
@@ -48,13 +54,17 @@ internal sealed record RemoteHost(string Id, string Revision, string Name, strin
         string source = item.Str("source");
         bool config = source == "config";
         string mode = config ? item.Str("mode") : "native";
-        if ((!config && (source != "saved" || item.Str("auth") is not ("password" or "key" or "agent"))) ||
+        string protocol = item.Str("protocol") is { Length: > 0 } name ? name : "ssh";
+        bool telnet = protocol == "telnet";
+        if (protocol is not ("ssh" or "mosh" or "telnet") || (config && protocol != "ssh")) return null;
+        if ((!config && (source != "saved" || (telnet ? item.Str("auth") != "none" :
+            item.Str("auth") is not ("password" or "key" or "agent")))) ||
             mode is not ("native" or "local" or "blocked") ||
             item.Str("id").Length == 0 || item.Str("revision").Length == 0) return null;
         if (config && (item.Str("name").Length == 0 || item.Str("file").Length == 0 ||
             item.Int("line") < 1 || item.Str("route").Length == 0)) return null;
         if (mode == "native" && (item.Int("port") is < 1 or > 65535 ||
-            item.Str("user").Length == 0 || item.Str("address").Length == 0)) return null;
+            (!telnet && item.Str("user").Length == 0) || item.Str("address").Length == 0)) return null;
         static string Names(JsonElement list) => list.ValueKind == JsonValueKind.Array
             ? string.Join(", ", list.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.String).Select(e => e.GetString()))
             : "";
@@ -66,11 +76,13 @@ internal sealed record RemoteHost(string Id, string Revision, string Name, strin
             item.Str("address"), item.Int("port"), item.Str("user"), last)
         {
             Source = source, Mode = mode, Reason = item.Str("reason"), Route = item.Str("route"),
+            Protocol = protocol, Charset = item.Str("telnetCharset"), Backspace = item.Str("telnetBackspace"),
+            Login = item.Str("loginCommand"), Forwards = item.Str("forwardPorts"),
             Auth = item.Str("auth"), KeyId = item.Str("keyId"), Startup = item.Str("startupCommand"),
             JumpId = jumpId,
             Jump = !config && jumpId != "" && jump.Str("id") == jumpId ?
                 new JumpHost(jump.Str("user"), jump.Str("address"), jump.Int("port")) : null,
-            Tmux = !config && item.Flag("tmux"),
+            Tmux = !config && !telnet && item.Flag("tmux"),
             File = item.Str("file"), Line = item.Int("line"), Aliases = Names(item.Field("aliases")),
             Unused = Names(item.Field("unused")), SystemGroup = item.Flag("system"), Hidden = item.Flag("hidden")
         };
@@ -78,20 +90,20 @@ internal sealed record RemoteHost(string Id, string Revision, string Name, strin
 
     // A label edit preserves the connection. A new destination with the same ID does not.
     internal bool SameEndpoint(RemoteHost? other) => other != null && Source == other.Source && Id == other.Id && Route == other.Route &&
-        User == other.User && Address == other.Address && Port == other.Port;
+        Protocol == other.Protocol && User == other.User && Address == other.Address && Port == other.Port;
 
     internal JsonObject Reference() => new() { ["source"] = Source, ["id"] = Id, ["revision"] = Revision };
 
     // Rust validates the complete record. Catch incomplete fields before sending, especially
     // ports that cannot be represented as a JSON integer.
     internal static string? Draft(RemoteHost? original, string name, string group, string user,
-        string address, string port, out JsonObject args, bool? tmux = null)
+        string address, string port, out JsonObject args, bool? tmux = null, bool telnet = false)
     {
         args = original?.Reference() ?? new();
         if (original?.Config == true || (original?.Tmux == true && tmux == null)) return "unsupported";
-        user = user.Trim();
+        user = telnet ? "" : user.Trim();
         address = address.Trim();
-        if (user.Length == 0 || user.Any(char.IsControl)) return "user";
+        if (!telnet && (user.Length == 0 || user.Any(char.IsControl))) return "user";
         if (address.Length == 0 || address.Any(c => char.IsWhiteSpace(c) || c is '/' or '\\' or '@' or '\0'))
             return "address";
         if (!ushort.TryParse(port.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out ushort number)
@@ -173,6 +185,7 @@ internal sealed record LoginQuestion(ulong Attempt, ulong Ask, bool Trust, strin
     {
         string kind = value.Str("kind");
         bool via = value.Flag("jump");
+        if (!via && host.Telnet) return null;
         var jump = via ? host.Jump : null;
         if (via && jump == null) return null;
         if (value.Number("attempt") == 0 || value.Number("ask") == 0 || kind is not ("trust" or "password" or "passphrase") ||

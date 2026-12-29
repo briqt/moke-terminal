@@ -66,7 +66,7 @@ public sealed partial class MainWindow
         void Check(JsonElement result)
         {
             var info = result.Field("data");
-            if (!result.Ok() || info.Int("abi") != Native.Abi || info.Int("remote") != 1 || info.Int("tmuxClose") != 1 || info.Int("savedLogin") != 1)
+            if (!result.Ok() || info.Int("abi") != Native.Abi || info.Int("remote") != 1 || info.Int("tmuxClose") != 1 || info.Int("savedLogin") != 1 || info.Int("transports") != 1)
             {
                 ShowError("remote", Strings.Incompatible);
                 return;
@@ -293,6 +293,8 @@ public sealed partial class MainWindow
                 if (target.JumpId != "")
                     hint = target.Jump == null ? Strings.JumpMissing : Strings.Via(
                         savedHosts?.Find(h => h.Id == target.JumpId)?.Label ?? target.Jump.Address);
+                if (target.Protocol != "ssh")
+                    hint = (target.Telnet ? "Telnet" : "mosh") + (hint.Length == 0 ? "" : "  ·  " + hint);
                 Cell(cells, HostCard(target.Id, target.Label, target.Target, hint, target),
                     i % span, offset + i / span);
                 ++i;

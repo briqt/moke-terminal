@@ -66,6 +66,8 @@ public sealed partial class MainWindow
         var address = HostField(Strings.Address, original?.Address ?? "", true);
         var port = HostField(Strings.Port, (original?.Port ?? 22).ToString());
         ComboBox? multiplexer = null;
+        TransportFields? transport = null;
+        Border? mux = null;
         Action<System.Text.Json.Nodes.JsonObject>? login = null;
         Action? refreshJumps = null;
         if (delete)
@@ -87,6 +89,7 @@ public sealed partial class MainWindow
             Cell(identity, name, 1);
             Cell(identity, group, 2);
             fields.Children.Add(identity);
+            transport = new TransportFields(fields, original);
             var endpoint = Columns(5);
             endpoint.ColumnDefinitions[1].Width = endpoint.ColumnDefinitions[3].Width = GridLength.Auto;
             endpoint.ColumnDefinitions[2].Width = new GridLength(2, GridUnitType.Star);
@@ -123,24 +126,30 @@ public sealed partial class MainWindow
                 multiplexer.SelectedIndex = original?.Tmux == true ? 1 : 0;
                 AutomationProperties.SetName(multiplexer, Strings.Multiplexer);
                 Cell(option, multiplexer, 1);
-                fields.Children.Add(new Border { Style = StyleFor("GroupStyle"), Child = option });
+                mux = new Border { Style = StyleFor("GroupStyle"), Child = option };
+                fields.Children.Add(mux);
             }
-            (login, refreshJumps) = EditLogin(page, credentials, fields, original, multiplexer);
-            page.SizeChanged += (_, e) =>
+            void LayoutFields()
             {
-                bool small = e.NewSize.Width < 548;
+                bool small = page.ActualWidth < 548;
+                bool single = !transport.Telnet && small;
                 fields.Margin = new Thickness(small ? 0 : 36, 0, 0, 0);
-                if (small && endpoint.RowDefinitions.Count == 1)
+                if (single && endpoint.RowDefinitions.Count == 1)
                     endpoint.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
                 Grid.SetColumnSpan(user, small ? 5 : 1);
-                at.Visibility = small ? Visibility.Collapsed : Visibility.Visible;
-                Grid.SetColumn(address, small ? 0 : 2);
-                Grid.SetColumnSpan(address, small ? 3 : 1);
-                int row = small ? 1 : 0;
+                at.Visibility = small || transport.Telnet ? Visibility.Collapsed : Visibility.Visible;
+                Grid.SetColumn(address, small || transport.Telnet ? 0 : 2);
+                Grid.SetColumnSpan(address, small || transport.Telnet ? 3 : 1);
+                int row = single ? 1 : 0;
                 Grid.SetRow(address, row);
                 Grid.SetRow(colon, row);
                 Grid.SetRow(port, row);
-            };
+            }
+            page.SizeChanged += (_, _) => LayoutFields();
+            var editor = EditLogin(page, credentials, fields, original, multiplexer, transport);
+            login = editor.Apply;
+            refreshJumps = editor.Refresh;
+            transport.Bind(fields, user, port, credentials, mux, editor.Startup, editor.Jump, LayoutFields);
         }
         var issue = new StackPanel { Spacing = 8, Visibility = Visibility.Collapsed };
         fields.Children.Add(issue);
@@ -218,14 +227,18 @@ public sealed partial class MainWindow
             System.Text.Json.Nodes.JsonObject args;
             if (delete) args = original!.Reference();
             else if (RemoteHost.Draft(original, name.Text, group.Text, user.Text, address.Text, port.Text, out args,
-                multiplexer?.SelectedIndex switch { 0 => false, 1 => true, _ => null }) is { } invalid)
+                transport!.Telnet ? false : multiplexer?.SelectedIndex switch { 0 => false, 1 => true, _ => null }, transport.Telnet) is { } invalid)
             {
                 Warning(invalid);
                 (invalid == "user" ? user : invalid == "address" ? address : port).Focus(FocusState.Programmatic);
                 return;
             }
 
-            if (!delete) login!(args);
+            if (!delete)
+            {
+                transport!.Apply(args);
+                login!(args);
+            }
 
             void Complete(JsonElement result)
             {

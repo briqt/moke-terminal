@@ -16,9 +16,9 @@ internal static unsafe partial class WindowBounds
     private static partial nint DefSubclassProc(nint window, uint message, nuint wParam, nint lParam);
 
     private static nint Callback => (nint)(delegate* unmanaged[Stdcall]<nint, uint, nuint, nint, nuint, nuint, nint>)&Bounds;
-    private sealed record Hooks(Action Changed, Action<bool> Ending);
+    private sealed record Hooks(Action<bool> Changed, Action<bool> Ending);
 
-    internal static void Attach(nint window, Action systemChanged, Action<bool> ending)
+    internal static void Attach(nint window, Action<bool> systemChanged, Action<bool> ending)
     {
         var handle = GCHandle.Alloc(new Hooks(systemChanged, ending));
         if (SetWindowSubclass(window, Callback, 1, (nuint)GCHandle.ToIntPtr(handle)) == 0) handle.Free();
@@ -40,9 +40,10 @@ internal static unsafe partial class WindowBounds
             catch (Exception e) { Native.OutputDebugString($"Session notification {e.HResult}"); }
             if (message == 0x11) return 1;
         }
-        else if (message is 0x15 or 0x1a or 0x7e or 0x31a or 0x2e0)
+        // WM_POWERBROADCAST / PBT_APMRESUMEAUTOMATIC also arrives without user input.
+        else if (message is 0x15 or 0x1a or 0x7e or 0x31a or 0x2e0 || (message == 0x218 && wParam == 0x12))
         {
-            try { ((Hooks)callback.Target!).Changed(); }
+            try { ((Hooks)callback.Target!).Changed(message == 0x218); }
             catch (Exception e) { Native.OutputDebugString($"Window change {e.HResult}"); }
         }
         nint result = DefSubclassProc(window, message, wParam, lParam);

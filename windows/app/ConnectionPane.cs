@@ -22,7 +22,7 @@ public sealed partial class MainWindow
     private Control? paneFocus;
     private PasswordBox? password;
     private (SessionRow? Row, ulong Attempt, ulong ServerQuestion, string Stage, LoginQuestion? Prompt,
-        bool Pending, bool Cancelling, string Error, string OldKey, string NewKey, bool Jump) pane;
+        bool Pending, bool Cancelling, string Error, string OldKey, string NewKey, bool Jump, string Wait) pane;
 
     private static string LoginError(Connection login, bool jump)
     {
@@ -33,10 +33,11 @@ public sealed partial class MainWindow
         return (via && login.Target.Jump != null ? Strings.JumpHost + "  " : "") + endpoint + "\n" + message;
     }
 
-    private bool StartConnection(SessionRow row, JsonObject? open = null)
+    private bool StartConnection(SessionRow row, JsonObject? open = null, bool useSsh = false)
     {
         long origin = navigationEpoch;
-        if (!host.SendTracked(open == null ? "restart" : "open", row.Id, open, result =>
+        var args = useSsh ? new JsonObject { ["useSsh"] = true, ["attempt"] = row.Remote!.Attempt } : open;
+        if (!host.SendTracked(open == null ? "restart" : "open", row.Id, args, result =>
         {
             var login = row.Remote!;
             login.Complete(result);
@@ -131,7 +132,8 @@ public sealed partial class MainWindow
         var stage = login?.Management != null ? "managing" : login?.Stage;
         var nextPane = login == null ? default :
             (row, login.Attempt, login.ServerQuestion, stage!, login.ActiveQuestion, login.Command != 0,
-                login.Cancelling, login.Error, row!.State.Str("oldFingerprint"), row.State.Str("newFingerprint"), row.State.Flag("jump"));
+                login.Cancelling, login.Error, row!.State.Str("oldFingerprint"), row.State.Str("newFingerprint"), row.State.Flag("jump"),
+                Strings.MoshWait(row.State.Str("moshWait"), row.State.Int("moshSeconds")));
         if (login is { Choosing: true } && pane.Row == row && pane.Attempt == login.Attempt && chooser != null)
         {
             pane = nextPane;
@@ -186,6 +188,16 @@ public sealed partial class MainWindow
             if (!cleared && login.Command == 0 && login.Error == "changed" &&
                 pane.OldKey.Length != 0 && pane.NewKey.Length != 0)
                 OfferFingerprintClear(row, login, Restart);
+            else if (login.Command == 0 && login.Error is "moshMissing" or "moshNoReply")
+            {
+                ulong attempt = login.Attempt;
+                ConnectionBar.Children.Add(Bar(message, false, (Strings.UseSsh, () =>
+                {
+                    if (current == row && login.Attempt == attempt && login.Command == 0 &&
+                        login.Stage == "disconnected" && !row.Hidden && host.Phase == ClosePhase.Ready)
+                        StartConnection(row, useSsh: true);
+                }), (Strings.Reconnect, Restart)));
+            }
             else if (login.Command == 0)
             {
                 ConnectionBar.Children.Add(Bar(message, false,
@@ -194,6 +206,8 @@ public sealed partial class MainWindow
             }
             else ConnectionBar.Children.Add(Bar(message, false));
         }
+        else if (login.Stage == "ready" && pane.Wait.Length != 0)
+            ConnectionBar.Children.Add(Bar(pane.Wait, false));
         else if (login.Stage != "ready" && login.Command != 0)
         {
             ulong command = login.Command;
