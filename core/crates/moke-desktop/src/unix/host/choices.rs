@@ -14,6 +14,21 @@ use crate::remote::{
 use moke_domain::{Destination, ListedSession, SessionListRow, TmuxSessionRef, tmux_catalog};
 use tokio::time::Instant;
 
+fn management_event(event: &'static str) -> &'static str {
+    match event {
+        "ask" => "manageAsk",
+        "dismiss" => "manageDismiss",
+        other => other,
+    }
+}
+
+#[test]
+fn management_keeps_independent_login_notices() {
+    assert_eq!(management_event("ask"), "manageAsk");
+    assert_eq!(management_event("dismiss"), "manageDismiss");
+    assert_eq!(management_event("trustNotSaved"), "trustNotSaved");
+}
+
 pub(super) struct Choice {
     request: Arc<Request>,
     command: Command,
@@ -134,15 +149,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                 move |event, mut body| {
                     body["ownerAttempt"] = original.unwrap_or_default().into();
                     body["command"] = id.into();
-                    shared.events.notify(
-                        view,
-                        if event == "ask" {
-                            "manageAsk"
-                        } else {
-                            "manageDismiss"
-                        },
-                        body,
-                    )
+                    shared.events.notify(view, management_event(event), body)
                 },
             );
             self.desktop.register(login.clone());
