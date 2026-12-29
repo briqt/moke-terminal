@@ -72,32 +72,7 @@ fn window_coordinates_and_drawing_surfaces_belong_to_windows() {
 #[test]
 fn two_writers_preserve_unknown_data_and_explicitly_reset_bad_fields() {
     use std::fs;
-    let root = std::env::temp_dir().join(crate::new_id().unwrap());
-    fs::create_dir(&root).unwrap();
-    #[cfg(windows)]
-    let (path, write) = {
-        use crate::windows::storage::Storage;
-        let a = Storage::open_profile(&root).unwrap();
-        let b = Storage::open_profile(&root).unwrap();
-        let write = move |which: bool, patch: Value| {
-            let edit = Patch::new(&patch, |_| Err("missing"))?;
-            let store = if which { &a } else { &b };
-            let loaded = store.apply_patch(edit).map_err(|_| "write")?;
-            Ok::<_, &str>(read(&loaded.settings))
-        };
-        (root.join(".moke/settings.json"), write)
-    };
-    #[cfg(unix)]
-    let (path, write) = {
-        use crate::unix::preferences::Preferences;
-        let p = root.join("config");
-        let a = Preferences::open_directory(&p).unwrap();
-        let b = Preferences::open_directory(&p).unwrap();
-        (p.join("settings.json"), move |which: bool, patch: Value| {
-            let store = if which { &a } else { &b };
-            store.set(&patch, None)
-        })
-    };
+    let (root, path, write) = writers();
     let seed = json!({"extraField":7,"terminal":{"confirmClose":"unknown","unrelated":true},
         "appearance":{"other":3},"shells":{"manual":[{"future":true}]}});
     fs::write(&path, seed.to_string()).unwrap();
@@ -128,4 +103,79 @@ fn two_writers_preserve_unknown_data_and_explicitly_reset_bad_fields() {
     drop(write);
     fs::remove_dir_all(root).unwrap();
     assert_eq!(doc["terminal"]["confirmClose"], true);
+}
+
+fn writers() -> (
+    std::path::PathBuf,
+    std::path::PathBuf,
+    impl Fn(bool, Value) -> Result<Value, &'static str>,
+) {
+    use std::fs;
+    let root = std::env::temp_dir().join(crate::new_id().unwrap());
+    fs::create_dir(&root).unwrap();
+    #[cfg(windows)]
+    let (path, write) = {
+        use crate::windows::storage::Storage;
+        let a = Storage::open_profile(&root).unwrap();
+        let b = Storage::open_profile(&root).unwrap();
+        let write = move |which: bool, patch: Value| {
+            let edit = Patch::new(&patch, |_| Err("missing"))?;
+            let store = if which { &a } else { &b };
+            let loaded = store.apply_patch(edit).map_err(|_| "write")?;
+            Ok::<_, &str>(read(&loaded.settings))
+        };
+        (root.join(".moke/settings.json"), write)
+    };
+    #[cfg(unix)]
+    let (path, write) = {
+        use crate::unix::preferences::Preferences;
+        let p = root.join("config");
+        let a = Preferences::open_directory(&p).unwrap();
+        let b = Preferences::open_directory(&p).unwrap();
+        (p.join("settings.json"), move |which: bool, patch: Value| {
+            let store = if which { &a } else { &b };
+            store.set(&patch, None)
+        })
+    };
+    (root, path, write)
+}
+
+#[test]
+fn resetting_the_default_shell_replaces_only_the_requested_bad_value() {
+    use std::fs;
+    let (root, path, write) = writers();
+    for bad in [
+        json!("unknown"),
+        json!({"default":42,"other":7}),
+        json!({"default":{"future":true},"other":7}),
+    ] {
+        let seed = json!({"shells":bad,"terminal":"future","other":9});
+        fs::write(&path, seed.to_string()).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        write(true, json!({"font":24})).unwrap();
+        let disk = || serde_json::from_slice::<Value>(&fs::read(&path).unwrap()).unwrap();
+        let preserved = disk();
+        if bad.is_object() {
+            assert_eq!(preserved["shells"]["default"], bad["default"]);
+        } else {
+            assert_eq!(preserved["shells"], bad);
+        }
+        let view = write(false, json!({"defaultShell":null})).unwrap();
+        assert!(view["defaultShell"].is_null());
+        let reset = disk();
+        assert_eq!(reset["shells"]["default"], "auto");
+        if bad.is_object() {
+            assert_eq!(reset["shells"]["other"], 7);
+        }
+        assert_eq!(reset["other"], 9);
+        assert_eq!(reset["terminal"], "future");
+        write(true, json!({"confirmClose":true})).unwrap();
+        assert_eq!(disk()["terminal"]["confirmClose"], true);
+    }
+    drop(write);
+    fs::remove_dir_all(root).unwrap();
 }

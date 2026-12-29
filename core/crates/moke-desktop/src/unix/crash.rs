@@ -7,7 +7,7 @@ mod emergency;
 #[cfg(test)]
 mod tests;
 
-use super::directory::Directory;
+use super::directory::{Directory, FileLock};
 use crate::{
     diagnostics::{self, Entry, Key},
     remote::Result,
@@ -15,7 +15,7 @@ use crate::{
 use moke_domain::crash::{LIMIT, MAX_BYTES, Report, allow_notice};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{fs::File, io, path::Path};
+use std::{io, path::Path};
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
 pub enum Architecture {
@@ -126,15 +126,6 @@ impl Capture {
     }
 }
 
-// A fork may keep a duplicate open until exec. Do not rely on the last
-// close to unlock an operation that has already returned to its caller.
-struct JournalLock(File);
-impl Drop for JournalLock {
-    fn drop(&mut self) {
-        let _ = self.0.unlock();
-    }
-}
-
 pub struct Journal(Directory);
 impl Journal {
     pub fn open_directory(path: &Path) -> io::Result<Self> {
@@ -149,10 +140,10 @@ impl Journal {
         emergency::install(&self.0, build)
     }
 
-    fn lock(&self) -> io::Result<JournalLock> {
+    fn lock(&self) -> io::Result<FileLock> {
         let file = self.0.file("store.lock", libc::O_RDWR | libc::O_CREAT)?;
         file.try_lock()?;
-        Ok(JournalLock(file))
+        Ok(FileLock(file))
     }
 
     fn entries(&self) -> io::Result<Vec<Key>> {

@@ -76,9 +76,12 @@ impl Opaque {
 
     /// Replacing even a default-valued field is an explicit edit.
     pub(super) fn edited(&mut self, keys: &Map<String, Value>) {
-        self.fields.retain(|(path,_)| {
-            !matches!(path.as_str(), "/terminal/confirmClose" if keys.contains_key("confirmClose"))
-                && !matches!(path.as_str(), "/terminal/newTabAtHome" if keys.contains_key("newTabAtHome"))
+        self.fields.retain(|(path, _)| match path.as_str() {
+            "/shells" | "/shells/default" => !keys.contains_key("defaultShell"),
+            "/terminal" => !keys.contains_key("confirmClose") && !keys.contains_key("newTabAtHome"),
+            "/terminal/confirmClose" => !keys.contains_key("confirmClose"),
+            "/terminal/newTabAtHome" => !keys.contains_key("newTabAtHome"),
+            _ => true,
         });
     }
 
