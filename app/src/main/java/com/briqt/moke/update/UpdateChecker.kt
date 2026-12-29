@@ -50,6 +50,9 @@ object UpdateChecker {
 
     private const val TAG_API = "https://api.github.com/repos/briqt/moke-terminal/releases/tags"
 
+    /** The longest answer about releases that is read. */
+    private const val RELEASES_LIMIT = 1024 * 1024L
+
     private val http by lazy {
         OkHttpClient.Builder()
             .connectTimeout(8, TimeUnit.SECONDS)
@@ -67,7 +70,7 @@ object UpdateChecker {
         withTimeoutOrNull(12_000) {
             try {
                 val (code, body) = client.get(if (includePrerelease) LIST_API else LATEST_API) {
-                    it.code to if (it.isSuccessful) it.body.string() else ""
+                    it.code to if (it.isSuccessful) it.text(RELEASES_LIMIT).orEmpty() else ""
                 }
                 val found = when (code) {
                     in 200..299 -> checkReleases(ReleaseSource.API, body, current, includePrerelease)
@@ -98,11 +101,7 @@ object UpdateChecker {
         withTimeoutOrNull(12_000) {
             try {
                 client.get(url, api = api) {
-                    if (!it.isSuccessful || it.body.contentLength() > limit) return@get null
-                    // Also bound chunked and transparently decompressed responses.
-                    val source = it.body.source()
-                    if (source.request(limit + 1)) return@get null
-                    parse(source.readByteArray().decodeToString(throwOnInvalidSequence = true))
+                    if (it.isSuccessful) it.text(limit)?.let(parse) else null
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -112,8 +111,21 @@ object UpdateChecker {
         }
     }
 
-    internal suspend fun contents(tag: String, client: OkHttpClient = http): ReleaseContents? =
-        panelFile(client, "$TAG_API/$tag", api = true, limit = 1024 * 1024L) { releaseContents(it, tag) }
+    /** The body, or null when it is longer than [limit] or not UTF-8. */
+    private fun Response.text(limit: Long): String? {
+        if (body.contentLength() > limit) return null
+        // Also bound chunked and transparently decompressed responses.
+        val source = body.source()
+        if (source.request(limit + 1)) return null
+        val bytes = source.readByteArray()
+        return runCatching { bytes.decodeToString(throwOnInvalidSequence = true) }.getOrNull()
+    }
+
+    internal suspend fun contents(tag: String, client: OkHttpClient = http): ReleaseContents? {
+        // Only a version makes an address.
+        if (releaseFiles(tag) == null) return null
+        return panelFile(client, "$TAG_API/$tag", api = true, limit = RELEASES_LIMIT) { releaseContents(it, tag) }
+    }
 
     internal suspend fun notes(
         tag: String, contents: ReleaseContents?, language: String, client: OkHttpClient = http,
@@ -147,7 +159,8 @@ object UpdateChecker {
 
     private suspend fun OkHttpClient.checkWebsite(current: String, previews: Boolean): UpdateCheck {
         if (previews) return get("$REPO_URL/releases.atom", api = false) {
-            if (it.isSuccessful) checkReleases(ReleaseSource.FEED, it.body.string(), current, true) else UpdateCheck.Unreadable
+            val feed = if (it.isSuccessful) it.text(RELEASES_LIMIT) else null
+            checkReleases(ReleaseSource.FEED, feed.orEmpty(), current, true)
         }
         // The redirect itself identifies the latest stable release.
         return get("$REPO_URL/releases/latest", api = false, followRedirects = false) { response ->

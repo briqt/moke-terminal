@@ -13,10 +13,17 @@ import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
+import okhttp3.ResponseBody
+import okhttp3.ResponseBody.Companion.asResponseBody
 import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Buffer
+import okio.Source
+import okio.Timeout
+import okio.buffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -33,7 +40,9 @@ class UpdateFallbackTest {
         previews: Boolean,
         json: String = "",
         web: Response.Builder.() -> Unit = { throw IOException("Unexpected fallback") },
-    ): UpdateStatus {
+    ): UpdateStatus = check(api, previews, json.toResponseBody(), web)
+
+    private fun check(api: Int, previews: Boolean, answer: ResponseBody, web: Response.Builder.() -> Unit): UpdateStatus {
         val calls = mutableListOf<Interceptor.Chain>()
         val old = object : ProxySelector() {
             override fun select(uri: URI) = error("Stale proxy")
@@ -43,7 +52,7 @@ class UpdateFallbackTest {
             val request = chain.request()
             calls += chain
             Response.Builder().request(request).protocol(Protocol.HTTP_2).message("").body("".toResponseBody())
-                .apply { if (calls.size == 1) code(api).body(json.toResponseBody()) else web() }.build()
+                .apply { if (calls.size == 1) code(api).body(answer) else web() }.build()
         }.build()
         val result = runBlocking { UpdateChecker.check("1.0.0", app, previews, client) }
         val apiUrl = "https://api.github.com/repos/briqt/moke-terminal/releases"
@@ -73,6 +82,25 @@ class UpdateFallbackTest {
         assertEquals(UpdateStatus.Available("v1.2.0-rc.3", "$releases/tag/v1.2.0-rc.3"), check(200, true, "$list"))
         val unreadable = UpdateStatus.Failed(app.localized(R.string.update_parse_failed))
         for (json in listOf("[]", "[${entry("nightly")}]", "<html/>")) assertEquals(json, unreadable, check(200, true, json))
+    }
+
+    @Test fun anEndlessAnswerIsNotReadToTheEnd() {
+        var read = 0L
+        fun endless() = object : Source {
+            override fun read(sink: Buffer, byteCount: Long): Long {
+                read += byteCount
+                if (read > 4 * 1024 * 1024) throw IOException("Read on and on")
+                sink.write(ByteArray(byteCount.toInt()) { ' '.code.toByte() })
+                return byteCount
+            }
+            override fun timeout() = Timeout.NONE
+            override fun close() = Unit
+        }.buffer().asResponseBody()
+        for ((api, error) in listOf(200 to app.localized(R.string.update_parse_failed), 403 to app.localized(R.string.sync_err_server, 403))) {
+            read = 0
+            assertEquals(UpdateStatus.Failed(error), check(api, true, if (api == 200) endless() else "".toResponseBody()) { code(200).body(endless()) })
+            assertTrue("$read", read in 1024 * 1024 + 1..1024 * 1024 + 64 * 1024)
+        }
     }
 
     @Test fun stableUsesTheRedirectAfterForbidden() {

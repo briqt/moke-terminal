@@ -77,5 +77,12 @@ class ReleaseNotesTest {
         }
         assertNull(UpdateChecker.contents(tag, client { release(tag) + " ".repeat(1024 * 1024) }))
         assertNull(UpdateChecker.contents(tag, client { "<html/>" }))
+        for (other in listOf("nightly", "v1.2.0/../v1.1.0")) {
+            val calls = mutableListOf<String>()
+            val client = client(calls) { release() }
+            assertNull(UpdateChecker.contents(other, client))
+            assertNull(UpdateChecker.notes(other, null, "en", client))
+            assertEquals(emptyList<String>(), calls)
+        }
     }
 }

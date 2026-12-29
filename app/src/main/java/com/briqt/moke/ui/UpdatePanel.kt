@@ -110,7 +110,7 @@ internal fun AppUpdate(installer: UpdateInstaller, work: () -> WorkInUse) {
         var contents by remember(update.tag) { mutableStateOf<ReleaseContents?>(null) }
         var notes by remember(update.tag) { mutableStateOf<ReleaseNotes?>(null) }
         var loading by remember(update.tag) { mutableStateOf(true) }
-        LaunchedEffect(update.tag) {
+        LaunchedEffect(update.tag, language) {
             contents = UpdateChecker.contents(update.tag)
             notes = UpdateChecker.notes(update.tag, contents, language)
             loading = false
