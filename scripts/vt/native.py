@@ -1,8 +1,7 @@
-"""Build the two static archives offline from pinned release files."""
+"""Build terminal archives offline from pinned release files."""
 import argparse
 import base64
 from contextlib import contextmanager
-import fcntl
 import hashlib
 import json
 import os
@@ -19,17 +18,23 @@ import zipfile
 HERE = Path(__file__).resolve().parent
 LOCK = json.loads((HERE / "inputs.lock.json").read_text())
 CACHE = Path(os.environ.get("MOKE_VT_ROOT", HERE.parents[1] / "build/vt-inputs")).resolve()
-HOST = {("Darwin", "arm64"): "aarch64-macos",
+HOST = {("Windows", "AMD64"): "x86_64-windows-msvc",
+        ("Darwin", "arm64"): "aarch64-macos",
         ("Linux", "x86_64"): "x86_64-linux-gnu"}.get((platform.system(), platform.machine()))
 if not HOST:
-    sys.exit("Expected macOS arm64 or Linux x86_64")
+    sys.exit("Expected Windows x64, macOS arm64 or Linux x86_64")
+WINDOWS = HOST == "x86_64-windows-msvc"
 MINI, ZIG = (LOCK[k] | LOCK[k][HOST] for k in ("minisign", "zig"))
+ZIG_DIR = Path(ZIG["url"]).name.removesuffix(".tar.xz").removesuffix(".zip")
 VT = LOCK["vt"]
 SIMD = next(p for p in LOCK["packages"] if p["name"] == "simdutf")
 OVERRIDE = SIMD["override"]
 
 
 def isolation():
+    if WINDOWS:
+        # Zig --system uses only the supplied package directory.
+        return []
     if HOST == "aarch64-macos":
         return ["sandbox-exec", "-p", "(version 1)(allow default)(deny network*)"
                 "(allow network* (local unix-socket)(remote unix-socket))"]
@@ -88,10 +93,10 @@ def snapshot(work, download):
 
 def authenticate(work):
     archive = work / Path(MINI["url"]).name
-    verifier = work / "minisign"
+    verifier = work / ("minisign.exe" if WINDOWS else "minisign")
     if archive.suffix == ".zip":
         with zipfile.ZipFile(archive) as z:
-            verifier.write_bytes(z.read("minisign"))
+            verifier.write_bytes(z.read("minisign-win64/x86_64/minisign.exe" if WINDOWS else "minisign"))
     else:
         with tarfile.open(archive) as t:
             verifier.write_bytes(t.extractfile("minisign-linux/x86_64/minisign").read())
@@ -129,7 +134,7 @@ def prepare(work, offline):
         for name in names:
             if name != "SHA256SUMS":
                 subprocess.run(["tar", "-xf", work / name, "-C", work], check=True)
-    zig = verify(work / Path(ZIG["url"]).name.removesuffix(".tar.xz") / "zig", ZIG["binary_sha256"])
+    zig = verify(work / ZIG_DIR / ("zig.exe" if WINDOWS else "zig"), ZIG["binary_sha256"])
     src = work / f"libghostty-vt-{VT['version']}"
     deps = src.with_name(src.name + "-deps")
     packages = json.loads((src / "deps/libghostty-vt-third-party.json").read_text())["third_party"]
@@ -158,7 +163,7 @@ def prepare(work, offline):
 
 def notices(work, src, dirs):
     simd = src / SIMD["path"]
-    zig = work / Path(ZIG["url"]).name.removesuffix(".tar.xz")
+    zig = work / ZIG_DIR
     header = (simd / "simdutf.h").read_text()
     start = header.index("/* From\nhttps://github.com/endorno/")
     extra = header[start:header.index("*/", start) + 2]
@@ -198,11 +203,11 @@ def build(work, output, host_only=False, *, android_only=False):
             verify(src / name, digest)
     os.environ["ZIG_GLOBAL_CACHE_DIR"] = str(work / "global")
     output.mkdir(parents=True)
-    (output / "NOTICES.txt").write_text(notices(work, src, dirs))
+    (output / "NOTICES.txt").write_bytes(notices(work, src, dirs).encode("utf-8"))
     verify(output / "NOTICES.txt", LOCK["notices_sha256"])
     shutil.copytree(src / "include/ghostty", output / "include/ghostty")
-    targets = [] if android_only else [("host", HOST)]
-    if not host_only:
+    targets = [] if android_only else [("windows" if WINDOWS else "host", HOST)]
+    if not host_only and not WINDOWS:
         targets.append(("android", "aarch64-linux-android.30"))
     for name, target in targets:
         prefix = work / name
@@ -212,11 +217,21 @@ def build(work, output, host_only=False, *, android_only=False):
                         "-Dstrip=true", "-j1", "--summary", "all"], cwd=src, check=True)
         dest = output / name
         dest.mkdir()
-        shutil.copyfile(prefix / "lib/libghostty-vt.a", dest / "libghostty-vt.a")
+        if WINDOWS:
+            # ghostty-vt.lib in the install prefix is the DLL import library.
+            shutil.copyfile(prefix / "lib/ghostty-vt-static.lib", dest / "ghostty-vt.lib")
+        else:
+            shutil.copyfile(prefix / "lib/libghostty-vt.a", dest / "libghostty-vt.a")
 
 
 @contextmanager
 def build_directory(work):
+    if WINDOWS:
+        with tempfile.TemporaryDirectory() as directory:
+            yield Path(directory)
+        return
+    import fcntl
+
     # Keep the same lock inode across builds, including during stale-tree cleanup.
     work.parent.mkdir(parents=True, exist_ok=True)
     lock = work.with_suffix(".pid")
@@ -247,7 +262,7 @@ def build_directory(work):
         owner.flush()
         work.mkdir(mode=0o700)
         try:
-            yield
+            yield work
         finally:
             shutil.rmtree(work)
             owner.truncate(0)
@@ -265,6 +280,8 @@ def native_digest(root, key):
 
 
 def build_native(output, host_only, cache_key, *, android_only=False):
+    if WINDOWS:
+        require(host_only and not cache_key, "use build-host without a cache on Windows")
     if android_only:
         require(not host_only and cache_key is None, "Android rebuild requires fresh inputs")
     # Only CI opts into the exact-key archive cache. Never reuse a compiler tree.
@@ -278,7 +295,7 @@ def build_native(output, host_only, cache_key, *, android_only=False):
         return
 
     work = HERE.parents[1] / "build/vt-work"
-    with build_directory(work):
+    with build_directory(work) as work:
         snapshot(work, False)
         authenticate(work)
         build(work, output, host_only, android_only=android_only)

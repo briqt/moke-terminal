@@ -26,6 +26,7 @@ fingerprint() {
       core/rust-toolchain.toml \
       scripts/build-rust-core.sh \
       scripts/fixtures/licenses/MPL-2.0.txt \
+      scripts/rust-notices.py \
       scripts/notices.py \
       scripts/verify-rust-core.sh
     find core/crates scripts/vt \( -type f -o -type l \) ! -name '*.pyc' -print0
