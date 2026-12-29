@@ -133,7 +133,7 @@ fn encoded<T: Record>(record: &Stored<T>) -> moke_kernel::store::StoreBytes {
     record.value().to_string().into_bytes().into()
 }
 
-fn now() -> i64 {
+pub(crate) fn now() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()

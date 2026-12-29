@@ -21,7 +21,7 @@ pub struct Profile {
 }
 
 pub(super) struct Options {
-    prefs: Option<Preferences>,
+    pub(super) prefs: Option<Preferences>,
     journal: Option<Journal>,
     pub data: Value,
 }
@@ -31,11 +31,14 @@ pub(super) const TEST_SHELL: &str = "/bin/zsh";
 #[cfg(target_os = "linux")]
 pub(super) const TEST_SHELL: &str = "/bin/bash";
 
-fn shells(isolated: bool) -> Result<local_shell::Catalog> {
+fn shells(isolated: bool, store: Option<&Preferences>) -> Result<local_shell::Catalog> {
     let mut prefs = Default::default();
     if isolated {
         let candidates = local_shell::unix_candidates([(TEST_SHELL.to_owned(), 0)], []);
         return Ok(local_shell::merge(&mut prefs, candidates, |_| None));
+    }
+    if let Some(store) = store {
+        prefs = store.shell_preferences().unwrap_or_default();
     }
     discover(&mut prefs).map_err(|_| "shell")
 }
@@ -71,17 +74,36 @@ impl Options {
                 let patch = &c.args["patch"];
                 let catalog = patch["defaultShell"]
                     .is_string()
-                    .then(|| shells(isolated))
+                    .then(|| shells(isolated, self.prefs.as_ref()))
                     .transpose()?;
                 prefs()?.set(patch, catalog.as_ref())?
             }
             Op::Shells => {
-                let catalog = shells(isolated)?;
-                let items: Vec<_> = catalog.shells.iter().filter(|s| s.program.is_some())
-                    .map(|s| json!({"id":identity(&s.id),"name":s.name.as_deref().or_else(||s.id.intrinsic_name())}))
+                let catalog = shells(isolated, self.prefs.as_ref())?;
+                let selected = self
+                    .prefs
+                    .as_ref()
+                    .and_then(|p| p.shell_preferences().ok())
+                    .unwrap_or_default()
+                    .default;
+                let menu = catalog.menu(&selected, &[]);
+                let items:Vec<_>=catalog.shells.iter().filter(|s|s.program.is_some()).map(|s|
+                    json!({"id":identity(&s.id),"name":s.name.as_deref().or_else(||s.id.intrinsic_name()),"hidden":s.hidden})
+                ).collect();
+                let ids: Vec<_> = menu
+                    .iter()
+                    .filter_map(|t| match t {
+                        local_shell::Target::Local(id) => Some(identity(id)),
+                        _ => None,
+                    })
                     .collect();
+                let default = match selected {
+                    local_shell::Target::Local(id) => Some(identity(&id)),
+                    local_shell::Target::Auto => catalog.automatic.as_ref().map(identity),
+                    _ => None,
+                };
                 return Ok(
-                    json!({"automatic":catalog.automatic.as_ref().map(identity),"items":items}),
+                    json!({"automatic":catalog.automatic.as_ref().map(identity),"default":default,"menu":ids,"items":items}),
                 );
             }
             Op::Crashes => return journal()?.crashes(),
@@ -137,7 +159,14 @@ impl<W> Window<'_, W> {
             Some(process) => process.directory().await,
             None => None,
         };
+        let explicit = args
+            .get("shell")
+            .map(|s| s.as_str().ok_or("invalid"))
+            .transpose()?;
         if let Some(home) = &self.isolated_home {
+            if explicit.is_some_and(|id| id != format!("unix:{TEST_SHELL}")) {
+                return Err("missing");
+            }
             #[cfg(target_os = "macos")]
             let switches = vec!["-f".into()];
             #[cfg(target_os = "linux")]
@@ -150,10 +179,14 @@ impl<W> Window<'_, W> {
             return Launch::isolated(home, cwd, TEST_SHELL.as_ref(), switches, version)
                 .map_err(|_| "shell");
         }
-        let catalog = shells(false)?;
-        let chosen = data["defaultShell"]
-            .as_str()
-            .and_then(|s| default_id(Some(&catalog), s).ok());
+        let catalog = shells(false, self.options.prefs.as_ref())?;
+        let chosen = if let Some(id) = explicit {
+            Some(default_id(Some(&catalog), id)?)
+        } else {
+            data["defaultShell"]
+                .as_str()
+                .and_then(|s| default_id(Some(&catalog), s).ok())
+        };
         let id = chosen
             .as_ref()
             .or(catalog.automatic.as_ref())

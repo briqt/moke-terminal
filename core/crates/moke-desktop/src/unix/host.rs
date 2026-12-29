@@ -555,7 +555,26 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             }
             Work::Update(view, attempt, snap, ack) => {
                 if let Some(p) = self.panes.get_mut(&view).filter(|p| p.attempt == attempt) {
+                    let opened = p.stage != Stage::Ready;
                     p.update(events, snap.as_deref());
+                    if opened
+                        && p.stage == Stage::Ready
+                        && let Some((login, _)) = &p.remote
+                    {
+                        let card = login.host.card.clone();
+                        if card["source"] == "config" {
+                            if let Some(id) = card["id"].as_str()
+                                && let Some(prefs) = &self.options.prefs
+                            {
+                                let _ = prefs.touch_config(id);
+                            }
+                        } else {
+                            let catalog = self.desktop.catalog.clone();
+                            tokio::spawn(async move {
+                                let _ = catalog.touch(&card).await;
+                            });
+                        }
+                    }
                     if let Some(s) = snap.as_ref() {
                         p.inspect_directory(&self.tx, s);
                     }
@@ -608,7 +627,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                         return Err("already_open");
                     }
                     self.high = view;
-                    if c.args.get("shell").is_some() || c.args.get("duplicate").is_some() {
+                    if c.args.get("duplicate").is_some() {
                         return Err("unsupported");
                     }
                     None
@@ -675,7 +694,19 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                 .save_with(&c.args, c.password, &c.cancel)
                 .await
                 .map(Some),
-            Op::Hosts | Op::SaveHost | Op::DeleteHost | Op::Keys | Op::DeleteKey => self
+            Op::Hosts => {
+                let mut list = self.desktop.catalog.list().await?;
+                if self
+                    .options
+                    .prefs
+                    .as_ref()
+                    .is_none_or(|p| p.host_menu(&mut list).is_err())
+                {
+                    crate::preferences::Settings::default().host_menu(&mut list);
+                }
+                Ok(Some(list))
+            }
+            Op::SaveHost | Op::DeleteHost | Op::Keys | Op::DeleteKey => self
                 .desktop
                 .catalog
                 .command(c.op, &c.args, &c.cancel)
