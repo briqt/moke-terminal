@@ -423,11 +423,11 @@ internal static unsafe class Program
             throw new Exception("Question mismatch");
         var bytes = new System.Buffers.ArrayBufferWriter<byte>();
         const string sample = " \u03BB\"\\ ";
-        login.Question.WritePassword(bytes, 7, sample);
+        login.Question.WritePassword(bytes, 7, sample, false);
         using (var doc = JsonDocument.Parse(bytes.WrittenMemory))
         {
             var command = doc.RootElement;
-            if (command.Str("op") != "answer" || command.Number("view") != 7 ||
+            if (command.Str("op") != "answer" || command.Number("view") != 7 || command.Flag("save") ||
                 command.Number("attempt") != 5 || command.Number("ask") != 9 || command.Str("value") != sample)
                 throw new Exception("Answer mismatch");
         }
@@ -435,6 +435,16 @@ internal static unsafe class Program
         LoginQuestion.Wipe(bytes);
         if (bytes.WrittenCount != 0 || bytes.GetSpan().ContainsAnyExcept((byte)0))
             throw new Exception("Password buffer was not fully erased");
+        // Refused, the same connection asks once more.
+        var again = Parse("""
+            {"attempt":5,"ask":10,"kind":"password","again":true,"address":"example.invalid","port":22,"user":"u"}
+            """);
+        if (login.Question.Again || !login.Dismiss(5, 9) || !login.Prompt(again) || !login.Question.Again)
+            throw new Exception("Missing second password question");
+        login.Question.WritePassword(bytes, 7, sample, true);
+        using (var doc = JsonDocument.Parse(bytes.WrittenMemory))
+            if (!doc.RootElement.Flag("save") || doc.RootElement.Number("ask") != 10)
+                throw new Exception("The password would not be saved");
         login.Cancel();
         if (login.Question != null || login.Prompt(password)) throw new Exception("Cancelled prompt returned");
         login.Complete(Parse("""{"status":"cancelled"}"""));

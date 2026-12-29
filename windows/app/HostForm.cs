@@ -12,12 +12,20 @@ namespace MokeTerminal;
 public sealed partial class MainWindow
 {
     private Control? editorFocus;
+    private PasswordBox? hostPassword;
     private StackPanel? editPage;
+
+    private void ClearHostPassword()
+    {
+        if (hostPassword != null) hostPassword.Password = "";
+        hostPassword = null;
+    }
 
     private void ShowList()
     {
         if (hostWrite) return;
         cancelKey = null;
+        ClearHostPassword();
         editorFocus = null;
         editPage = null;
         HostEditor.Content = null;
@@ -57,6 +65,7 @@ public sealed partial class MainWindow
         TransportFields? transport = null;
         Border? mux = null;
         Action<System.Text.Json.Nodes.JsonObject>? login = null;
+        Func<string?>? password = null;
         Action? refreshJumps = null;
         if (delete)
         {
@@ -135,6 +144,11 @@ public sealed partial class MainWindow
             surface.SizeChanged += (_, _) => LayoutFields();
             var editor = EditLogin(fields, credentials, original, multiplexer, transport, address);
             login = editor.Apply;
+            password = editor.Password;
+            // The saved password does not follow the host to another address.
+            void CheckRoute() => editor.Route(original != null && user.Text.Trim() == original.User &&
+                address.Text.Trim() == original.Address && port.Text.Trim() == original.Port.ToString());
+            foreach (var field in new[] { user, address, port }) field.TextChanged += (_, _) => CheckRoute();
             refreshJumps = editor.Refresh;
             transport.Bind(fields, user, port, credentials, mux, editor.Startup, editor.Jump, LayoutFields);
         }
@@ -261,7 +275,7 @@ public sealed partial class MainWindow
             ++hostRead;
             hostWrite = true;
             HostEditor.IsEnabled = false;
-            if (!host.Send(delete ? "deleteHost" : "saveHost", args: args, complete: Complete))
+            if (!(delete ? host.Send("deleteHost", args: args, complete: Complete) : host.SaveHost(args, password!(), Complete)))
             {
                 hostWrite = false;
                 HostEditor.IsEnabled = true;

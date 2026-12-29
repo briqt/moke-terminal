@@ -130,6 +130,10 @@ fn clear_memory(h: &mut RestoreHost) {
 /// Device-local authentication preference outside the portable host record.
 /// Editors that do not offer an agent omit this field.
 pub const USE_SSH_AGENT: &str = "useSshAgent";
+/// Device-local note of the route that a password was saved for, as
+/// [crate::tmux_target_stamp] identifies it. It holds nothing of the password.
+/// Editors that do not check the route omit this field.
+pub const PASSWORD_ROUTE: &str = "passwordRoute";
 
 pub fn put_host(
     rows: &mut Vec<Stored<RestoreHost>>,
@@ -161,6 +165,10 @@ pub fn put_host(
         if let Some(choice) = next.extra.get(USE_SSH_AGENT) {
             let enabled = choice.as_bool().ok_or(Error::Invalid)?;
             rows[i].extra.insert(USE_SSH_AGENT.into(), enabled.into());
+        }
+        if let Some(route) = next.extra.get(PASSWORD_ROUTE) {
+            let route = route.as_str().ok_or(Error::Invalid)?;
+            rows[i].extra.insert(PASSWORD_ROUTE.into(), route.into());
         }
     } else if draft.persistence != RestoreSessionPersistence::Tmux {
         clear_memory(draft)

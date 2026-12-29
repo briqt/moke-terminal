@@ -367,8 +367,24 @@ verification. Offer guidance to reconnect instead of another control login.
 A user-initiated credential prompt has the same 100-second deadline as initial
 login. An idle control connection that required manual credentials stays open
 until the session ends or the connection fails.
-A rejection asks for a password on the next login to that hop. A changed
-saved password or a successful login with the same password clears the mark.
+
+A server that refuses a password and still takes one is asked again on the
+same connection. The next `ask` for that hop carries `"again":true`. Tell the
+user that the password was refused and offer the same form. The saved password
+is then not tried again by itself until it changes or the same password
+succeeds.
+
+Send `"save":true` with the `value` of a password answer to keep it with the
+host. Offer this unchecked, for passwords only. It is written once the whole
+login has succeeded, into the encrypted host record, and is lost with the
+attempt otherwise. `passwordNotSaved` reports that the login succeeded and the
+write did not. A saved card has `passwordSaved:true` while the password fits
+its route: the same address, port, user, jump host and network, and both of
+these unchanged as well. On another route the login asks for a password.
+
+`saveHost` takes an optional `password`. A value replaces the saved one, an
+empty string clears it, and without the field it stays, unless the edit changes
+the route. Write this command straight into a wiped buffer like an answer.
 
 Telnet cards and edits use `telnetCharset` (`UTF_8` by default or `GB18030`)
 and `telnetBackspace` (`DEL` by default or `CTRL_H`). A mismatched attempt
@@ -406,7 +422,7 @@ key returns `keyChanged`, a missing one returns `keyMissing`.
 
 Key input is limited to 256 KiB. The optional passphrase unlocks an
 import or protects a generated key. Save it only for remember true.
-Never log saveKey or answer. No saved secret is returned to the caller.
+Never log saveKey, saveHost or answer. No saved secret is returned to the caller.
 A key write is independent of editing the host. Reload keys after success.
 
 A session and each question carry a boolean `jump`. True selects the

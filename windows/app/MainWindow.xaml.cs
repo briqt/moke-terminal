@@ -262,6 +262,9 @@ public sealed partial class MainWindow : Window
                     ShowError($"trustNotSaved-{id}-{jump}", Strings.TrustNotSaved(login.Target.Destination(jump)));
                 }
                 break;
+            case "passwordNotSaved":
+                ShowError("ssh", Strings.HostError(kind));
+                break;
             case "manageAsk":
             case "manageDismiss":
                 if (row.Remote?.ManageEvent(value, kind == "manageDismiss") == true)
@@ -513,6 +516,7 @@ public sealed partial class MainWindow : Window
         undoDeadline.Stop();
         CancelDrop();
         ResetNetworkPage();
+        ClearHostPassword();
         ClearLogin();
         ClearPaste();
         StopMaterial(flush);

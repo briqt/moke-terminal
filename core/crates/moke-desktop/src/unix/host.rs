@@ -160,7 +160,7 @@ impl<W: Wake + Send + Sync + 'static> Host<W> {
             return INVALID;
         }
         let prompt = match (op, secret.password, args.get("accept")) {
-            (Op::Answer, Some(s), None) => Some(Prompt::Password(s)),
+            (Op::Answer, Some(s), None) => Some(Prompt::entered(s, &args)),
             (Op::Answer, None, Some(Value::Bool(b))) => Some(Prompt::Trust(*b)),
             (Op::Answer, ..) | (_, Some(_), _) => return INVALID,
             _ => None,

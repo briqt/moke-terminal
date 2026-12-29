@@ -6,6 +6,7 @@ using System.Text.Json.Nodes;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
@@ -21,6 +22,7 @@ public sealed partial class MainWindow
     private readonly HashSet<uint> remoteKeys = [];
     private Control? paneFocus;
     private PasswordBox? password;
+    private CheckBox? savePassword;
     private (SessionRow? Row, ulong Attempt, ulong ServerQuestion, string Stage, LoginQuestion? Prompt,
         bool Pending, bool Cancelling, string Error, string Detail, string OldKey, string NewKey, bool Jump, string Wait, bool Control, bool Challenge) pane;
 
@@ -115,6 +117,7 @@ public sealed partial class MainWindow
     {
         if (password != null) password.Password = "";
         password = null;
+        savePassword = null;
         paneFocus = null;
         LoginPane.Visibility = Visibility.Collapsed;
         LoginFields.Children.Clear();
@@ -334,6 +337,12 @@ public sealed partial class MainWindow
         }
         else
         {
+            if (question.Again)
+            {
+                var refused = new TextBlock { Text = Strings.HostError("passwordRejected"), TextWrapping = TextWrapping.Wrap };
+                AutomationProperties.SetLiveSetting(refused, AutomationLiveSetting.Assertive);
+                LoginFields.Children.Add(refused);
+            }
             string label = question.Passphrase ? Strings.Passphrase : Strings.Password;
             password = new PasswordBox { Header = label, PasswordRevealMode = PasswordRevealMode.Hidden };
             AutomationProperties.SetName(password, label);
@@ -344,6 +353,11 @@ public sealed partial class MainWindow
                 if (!e.KeyStatus.WasKeyDown) Reply(true);
             };
             LoginFields.Children.Add(password);
+            if (!question.Passphrase)
+                LoginFields.Children.Add(savePassword = new CheckBox
+                {
+                    Content = Strings.RememberPassword, IsChecked = question.Again && row.Remote?.SavePassword == true
+                });
         }
         var accept = new Button { Content = question.Trust ? Strings.Trust : Strings.SignIn, Style = StyleFor("AccentButtonStyle") };
         var cancel = new Button { Content = Strings.Cancel };
@@ -381,7 +395,8 @@ public sealed partial class MainWindow
         {
             var field = password;
             if (field == null) return;
-            try { sent = host.SendPassword(row.Id, question, field.Password.AsSpan(), Complete); }
+            bool save = login.SavePassword = savePassword?.IsChecked == true;
+            try { sent = host.SendPassword(row.Id, question, field.Password.AsSpan(), save, Complete); }
             finally { field.Password = ""; }
         }
         if (sent)
