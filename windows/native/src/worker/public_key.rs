@@ -46,7 +46,13 @@ fn copying_a_saved_public_key_uses_the_injected_clipboard() {
                 copy_public_key(&desktop.catalog, &args, Default::default()).await,
                 Err("keyChanged")
             );
-            assert!(exchange(1, None, Default::default(), 0).await.unwrap() == "public");
+            assert!(
+                exchange(1, None, Default::default(), 0)
+                    .await
+                    .unwrap()
+                    .as_str()
+                    == "public"
+            );
             desktop.catalog.finish().await;
         })
         .await

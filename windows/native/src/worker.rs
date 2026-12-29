@@ -730,12 +730,12 @@ impl View {
                 other => other?,
             },
             Message::Key(k) => self.key(k).await?,
-            Message::Text(mut text) if !text.is_empty() => {
+            Message::Text(text) if !text.is_empty() => {
                 if paste {
                     self.start_transfer(Action::Text(text), 0, Default::default())
                         .await?;
                 } else {
-                    self.write(Input::Bytes(std::mem::take(&mut *text).into_bytes()))
+                    self.write_with(async |shell| shell.text(text).await)
                         .await?;
                 }
             }
@@ -860,6 +860,10 @@ impl View {
         }));
     }
     async fn write(&mut self, input: Input) -> Result<()> {
+        self.write_with(async |shell| shell.write(input, true).await)
+            .await
+    }
+    async fn write_with(&mut self, write: impl AsyncFnOnce(&Shell) -> Result<()>) -> Result<()> {
         let Some(shell) = &self.shell else {
             return Ok(());
         };
@@ -868,7 +872,7 @@ impl View {
         // refresh interval. Keep both eligible for immediate presentation.
         self.interactive = tokio::time::Instant::now() + self.period;
         timing::mark("write.begin");
-        shell.write(input, true).await?;
+        write(shell).await?;
         timing::mark("write.end");
         self.typed = true;
         self.changed_io();

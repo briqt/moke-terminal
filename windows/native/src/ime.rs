@@ -134,11 +134,7 @@ impl State {
             return;
         }
         self.selection.set((0, 0));
-        let mut value = moke_desktop::remote::InputText::new(String::with_capacity(text.len() * 3));
-        value.extend(
-            char::decode_utf16(text.iter().copied())
-                .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER)),
-        );
+        let value = crate::input_text_lossy(&text);
         let units = text.len();
         drop(text);
         self.send(Message::Text(value));

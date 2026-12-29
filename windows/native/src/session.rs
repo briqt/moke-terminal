@@ -283,6 +283,27 @@ impl Shell {
         self.context = context;
         Ok(())
     }
+    pub async fn text(&self, mut text: moke_desktop::remote::InputText) -> Result<()> {
+        let question = self.question;
+        if question == 0 {
+            return self
+                .write(Input::Bytes(std::mem::take(&mut *text).into_bytes()), true)
+                .await;
+        }
+        // Plain commits contain no editing keys or line endings. Keep the
+        // wiping owner in the turn until the kernel takes the answer, even
+        // when the session closes before the turn can run.
+        self.session
+            .turn(move |d| {
+                let _ = d.terminal().read_from(None);
+                d.paste_answer(question, std::mem::take(&mut *text))
+                    .map(|_| ())
+                    .map_err(|_| "input")
+            })
+            .await
+            .map_err(|_| "closed")?
+    }
+
     pub async fn write(&self, input: Input, follow: bool) -> Result<()> {
         self.send([input], follow).await
     }

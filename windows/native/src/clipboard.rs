@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use crate::session::Result;
+use moke_desktop::remote::InputText;
 use windows::Win32::{
     Foundation::*,
     System::{DataExchange::*, Memory::*},
@@ -33,7 +34,7 @@ pub async fn exchange(
     text: Option<String>,
     cancel: Arc<AtomicBool>,
     sequence: u32,
-) -> Result<String> {
+) -> Result<InputText> {
     if window == 0 {
         return Err("clipboard");
     }
@@ -60,7 +61,7 @@ pub(super) fn access(
     text: Option<String>,
     cancel: &AtomicBool,
     sequence: u32,
-) -> Result<String> {
+) -> Result<InputText> {
     unsafe {
         let hwnd = HWND(window as _);
         for wait in [0, 10, 20, 40, 80, 120] {
@@ -75,7 +76,7 @@ pub(super) fn access(
         Err("busy")
     }
 }
-fn exchange_open(text: Option<String>, cancel: &AtomicBool, sequence: u32) -> Result<String> {
+fn exchange_open(text: Option<String>, cancel: &AtomicBool, sequence: u32) -> Result<InputText> {
     unsafe {
         let _open = Open;
         if let Some(text) = text {
@@ -89,7 +90,7 @@ fn exchange_open(text: Option<String>, cancel: &AtomicBool, sequence: u32) -> Re
                     && EmptyClipboard().is_ok()
                     && SetClipboardData(UNICODE, Some(HANDLE(mem.0))).is_ok()
                 {
-                    return Ok(String::new());
+                    return Ok(InputText::default());
                 }
             }
             let _ = GlobalFree(Some(mem));
@@ -114,7 +115,7 @@ fn exchange_open(text: Option<String>, cancel: &AtomicBool, sequence: u32) -> Re
             let result = if length > LIMIT {
                 Err("too_large")
             } else {
-                Ok(String::from_utf16_lossy(&raw[..length]))
+                Ok(crate::input_text_lossy(&raw[..length]))
             };
             let _ = GlobalUnlock(mem);
             result

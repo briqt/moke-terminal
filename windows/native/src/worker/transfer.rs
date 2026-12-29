@@ -148,7 +148,6 @@ impl View {
                     )
                     .await
                     .map_err(|_| "clipboard")??
-                    .into()
                 }
             };
             if selection.is_some() {
