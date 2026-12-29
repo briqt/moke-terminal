@@ -78,6 +78,8 @@ fn desktop_session() {
     until("local prompt", || !screen.output().trim().is_empty());
     until("keyboard focus", || screen.context().is_some());
     let local = ui.focus.get();
+    paste_preview(&ui);
+    exit_during_close_check(&ui);
     let old = screen.context().unwrap();
     screen.preedit("zhong");
     assert!(screen.composing());
@@ -109,6 +111,12 @@ fn desktop_session() {
     capture(&ui, &dir, "fingerprint.png");
     c.answer.emit_clicked();
     until("password", || {
+        c.password.is_visible() && c.answer.is_sensitive()
+    });
+    cancel_login(&ui);
+    ui.show_form();
+    c.connect.emit_clicked();
+    until("password after cancel", || {
         c.password.is_visible() && c.answer.is_sensitive()
     });
     c.password.set_text(&secret);
@@ -163,6 +171,7 @@ fn desktop_session() {
     if env::var_os("MOKE_TEST_PAINT").is_some() {
         measure(&ui);
     }
+    c.password.set_text("unsubmitted");
     ui.window.close();
     until("close confirmation", || {
         ui.window.visible_dialog().is_some()
@@ -187,8 +196,71 @@ fn desktop_session() {
         .unwrap();
     close.emit_clicked();
     assert!(ui.closing.get());
+    assert!(c.password.text().is_empty());
     until("stopped", || ui.host.drained());
     assert!(!Path::new(&format!("/proc/{pid}")).exists());
+}
+
+fn paste_preview(ui: &Rc<Window>) {
+    enter(
+        ui,
+        r#"bind 'set enable-bracketed-paste off'; printf '%s %s\n' ready now"#,
+    );
+    until("unbracketed prompt", || {
+        ui.screen.output().contains("ready now")
+    });
+    ui.text(ui.focus.get(), "echo first\r\necho 中文\n", true);
+    until("paste preview", || ui.window.visible_dialog().is_some());
+    let dialog = ui
+        .window
+        .visible_dialog()
+        .unwrap()
+        .downcast::<adw::AlertDialog>()
+        .unwrap();
+    let preview = dialog
+        .extra_child()
+        .unwrap()
+        .downcast::<gtk::Label>()
+        .unwrap();
+    assert_eq!(preview.text(), "echo first\necho 中文");
+    until("paste dialog focus", || {
+        dialog.focus().is_some_and(|w| w.has_focus())
+    });
+    dialog.close();
+    until("paste dismissed", || {
+        ui.window.visible_dialog().is_none() && ui.screen.context().is_some()
+    });
+}
+
+fn exit_during_close_check(ui: &Rc<Window>) {
+    let original = ui.focus.get().view;
+    ui.open_pane(None);
+    until("second shell", || {
+        ui.screen.context().is_some() && !ui.screen.output().trim().is_empty()
+    });
+    let view = ui.focus.get().view;
+    assert_ne!(view, original);
+    // Submit both commands in the same UI turn. The exit necessarily precedes
+    // the foreground result, even if the worker completes both immediately.
+    ui.close(view);
+    ui.check_close(view);
+    until("foreground after exit", || {
+        ui.checking.get().is_none() && ui.panes.borrow().len() == 1
+    });
+    assert_eq!(ui.focus.get().view, original);
+    assert!(!ui.confirming.get());
+    assert!(ui.window.is_sensitive());
+    until("restored focus", || ui.screen.context().is_some());
+}
+
+fn cancel_login(ui: &Rc<Window>) {
+    let view = ui.focus.get().view;
+    ui.controls.password.set_text("not submitted");
+    ui.close(view);
+    assert!(ui.controls.password.text().is_empty());
+    until("cancelled login", || {
+        ui.focus.get().view != view && ui.screen.context().is_some()
+    });
 }
 
 fn measure(ui: &Window) {

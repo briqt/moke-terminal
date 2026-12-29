@@ -447,10 +447,15 @@ impl Window {
     pub(super) fn ask_paste(self: &Rc<Self>, view: u64, data: &Value) {
         let focus = self.focus.get();
         let token = data["token"].clone();
-        if focus.view != view || self.screen.focus() != Some(focus) {
+        let lines = data["first"]
+            .as_array()
+            .and_then(|items| items.iter().map(Value::as_str).collect::<Option<Vec<_>>>());
+        let Some(lines) = lines.filter(|lines| {
+            !lines.is_empty() && focus.view == view && self.screen.focus() == Some(focus)
+        }) else {
             self.request(json!({"op":"pasteDecision","view":view,"token":token,"accept":false}));
             return;
-        }
+        };
         let prompt = adw::AlertDialog::new(
             Some(tr("Paste multiple lines?", "粘贴多行文本？")),
             Some(tr(
@@ -459,13 +464,14 @@ impl Window {
             )),
         );
         let preview = line();
-        preview.set_text(data["first"].as_str().unwrap_or_default());
+        preview.set_text(&lines.join("\n"));
         preview.set_lines(4);
         preview.set_ellipsize(gtk::pango::EllipsizeMode::End);
         prompt.set_extra_child(Some(&preview));
         prompt.add_response("cancel", tr("Cancel", "取消"));
         prompt.add_response("paste", tr("Paste", "粘贴"));
         prompt.set_close_response("cancel");
+        prompt.set_default_response(Some("paste"));
         prompt.connect_response(
             None,
             glib::clone!(
