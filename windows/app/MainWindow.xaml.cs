@@ -488,6 +488,7 @@ public sealed partial class MainWindow : Window
         elapsed.Stop();
         placement.Stop();
         undoDeadline.Stop();
+        CancelDrop();
         ClearLogin();
         ClearPaste();
         StopMaterial(flush);
