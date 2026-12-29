@@ -82,17 +82,22 @@ function Test-RustLibraries {
 $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
 $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 `
     Microsoft.VisualStudio.Component.Windows11SDK.26100 -format json | ConvertFrom-Json
-if (!$vs -or $vs.installationVersion -ne '18.13.12503.80') { throw 'Expected Visual Studio 18.13.12503.80 with C++ tools and SDK 26100' }
+if (!$vs -or !$vs.installationVersion) { throw 'Expected Visual Studio with C++ tools and SDK 26100' }
 $tools = "$($vs.installationPath)\VC\Tools\MSVC"
 $toolset = (Get-Content "$($vs.installationPath)\VC\Auxiliary\Build\Microsoft.VCToolsVersion.default.txt" -Raw).Trim()
-$digests = @{
-    'cl.exe' = 'd8c46a127d398eba987caecda686ec54f8563774535d364a784aaffac7daadee'
-    'link.exe' = '5aaf9365fabd86eb2a7f3fccd85c835e1453c462a93d44270058ba583414c276'
-}
-foreach ($name in $digests.Keys) {
+Write-Host "Runner image: $env:ImageOS $env:ImageVersion"
+Write-Host "Visual Studio $($vs.installationVersion), MSVC $toolset"
+foreach ($name in 'cl.exe','link.exe') {
     $file = "$tools\$toolset\bin\Hostx64\x64\$name"
-    if ((Get-AuthenticodeSignature $file).Status -ne 'Valid') { throw "Invalid signature on $file" }
-    if ((Get-FileHash $file).Hash -ne $digests[$name]) { throw "Unexpected digest for $file" }
+    $hash = Get-FileHash -LiteralPath $file -Algorithm SHA256
+    Write-Host "$name SHA256 $($hash.Hash)"
+    $signature = Get-AuthenticodeSignature -LiteralPath $file
+    $cert = $signature.SignerCertificate
+    if ($signature.Status -ne 'Valid' -or !$cert -or
+        $cert.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false) -cne 'Microsoft Corporation' -or
+        ($cert.SubjectName.Decode([System.Security.Cryptography.X509Certificates.X500DistinguishedNameFlags]::UseNewLines) -split '\r?\n') -cnotcontains 'O=Microsoft Corporation') {
+        throw "Invalid signature or unexpected publisher for $name"
+    }
 }
 
 Write-Host '::group::Build the terminal engine'

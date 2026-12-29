@@ -122,14 +122,15 @@ does not upload crash reports. A forced termination may leave no record.
 ## Build on Windows x64
 
 Use a clean checkout with LF line endings. Install the C++ desktop workload
-for Visual Studio 2026 (18.13.12503.80), Windows SDK 26100, Git, Python 3.11 or newer, rustup,
+for Visual Studio, Windows SDK 26100, Git, Python 3.11 or newer, rustup,
 and PowerShell 7.4 or newer. From the repository root, run
 
 ```powershell
 pwsh -NoProfile -File scripts/windows/build.ps1 -Test
 ```
 
-The script selects the Rust toolchain from `core/rust-toolchain.toml` and
+The script checks the compiler and linker signatures and logs the toolset
+version and file digests. It selects the Rust toolchain from `core/rust-toolchain.toml` and
 downloads and verifies .NET SDK 10.0.405 and Inno Setup 6.7.4.
 It builds the terminal engine, the [native host](native/INTERFACE.md) and
 the Native AOT app, then stages the pinned console binaries and licenses.
