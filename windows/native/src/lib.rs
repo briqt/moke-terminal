@@ -146,6 +146,12 @@ enum Message {
     Shutdown,
     SaveKey(u64, Box<moke_desktop::remote::KeyInput>, Arc<AtomicBool>),
     Activation,
+    NetworkSave(
+        u64,
+        serde_json::Value,
+        moke_desktop::remote::InputText,
+        Arc<AtomicBool>,
+    ),
 }
 static SESSION_END: std::sync::LazyLock<moke_desktop::window::Fence> =
     std::sync::LazyLock::new(Default::default);
@@ -375,6 +381,25 @@ impl Host {
         if op == Op::Paste {
             args["sequence"] = clipboard_sequence().into();
         }
+        if op == Op::NetworkSave {
+            let flag = match self.shared.events.accept(id) {
+                Ok(f) => f,
+                Err(e) => return e,
+            };
+            if self
+                .tx
+                .send(Message::NetworkSave(
+                    id,
+                    args,
+                    secrets.password.unwrap_or_default(),
+                    flag,
+                ))
+                .is_err()
+            {
+                self.shared.events.finish(id, Err("closed"));
+            }
+            return OK;
+        }
         let prompt = match (op, secrets.password, args.get("accept")) {
             (Op::Answer, Some(password), None) => {
                 Some(moke_desktop::remote::Prompt::Password(password))
@@ -430,8 +455,11 @@ impl Host {
             return CLOSED;
         }
         self.shared.renew_window(Some(false));
-        let remaining = remaining_ms.min(SHUTDOWN_MS).saturating_sub(DRAIN_MARGIN_MS);
-        let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(remaining.into());
+        let remaining = remaining_ms
+            .min(SHUTDOWN_MS)
+            .saturating_sub(DRAIN_MARGIN_MS);
+        let deadline =
+            tokio::time::Instant::now() + std::time::Duration::from_millis(remaining.into());
         self.shared.shutdown.send_replace(Some(deadline));
         self.blur();
         self.shared.set_drawing(None);

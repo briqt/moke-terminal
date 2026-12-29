@@ -118,6 +118,7 @@ impl Hub {
                     .as_ref()
                     .and_then(|p| p.link.as_ref())
                     .map(|l| l.host.clone());
+                let networks = kernel.networks.clone();
                 tokio::spawn(async move {
                     let result = if let Some(host) = previous {
                         catalog.reconnect(&host).await.map(|mut next| {
@@ -130,6 +131,13 @@ impl Hub {
                         remote.resolve(&catalog).await
                     } else {
                         catalog.resolve(&reference).await
+                    };
+                    let result = match result {
+                        Ok(resolved) => networks
+                            .check_host(&resolved.target)
+                            .await
+                            .map(|()| resolved),
+                        Err(code) => Err(code),
                     };
                     let _ = tx.send(Start { view, id, result });
                 });
@@ -348,7 +356,7 @@ impl Hub {
                     started_at: v.id as i64,
                     last_activity_at: 0,
                 },
-                epoch: 0,
+                epoch: v.login.as_ref().map_or(0, |login| login.host.epoch as i64),
                 changed,
                 destination,
                 catalog,

@@ -75,7 +75,7 @@ impl Desktop {
             .with_interactive_credential_timeout(Duration::from_secs(100));
         kernel
             .port
-            .set_default_control("https://controlplane.tailscale.com".into());
+            .set_default_control(crate::remote::DEFAULT_CONTROL.into());
         let catalog = open_catalog(&kernel);
         let networks = Networks::new(&kernel);
         let sessions = Sessions::new(kernel.port.clone(), catalog.clone());
@@ -277,6 +277,17 @@ async fn respond(
     let answer = match port.host_request(id).await {
         Ok(Some((HostRequest::Net { call }, until))) => {
             disk.networks.answer(source, call, until).await
+        }
+        Ok(Some((HostRequest::NetworkRevoked { network, epoch }, _))) => {
+            let input = moke_domain::tmux_machine::TmuxInput::NetworkInvalidated {
+                network_id: network,
+                before_epoch: Some(epoch as i64),
+            };
+            if port.tmux_fact(input).await.is_ok() {
+                HostAnswer::Done
+            } else {
+                HostAnswer::Failed
+            }
         }
         Ok(Some((HostRequest::Storage { call }, _))) => {
             let reply = tokio::task::spawn_blocking(move || answer_store(disk, routes, call))

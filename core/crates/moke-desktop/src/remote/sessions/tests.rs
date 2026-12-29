@@ -24,6 +24,7 @@ fn host(enabled: bool) -> Host {
             jump: None,
             network: None,
         },
+        epoch: 0,
         lineage: 0,
         card: card(&saved, &[]),
         config: None,

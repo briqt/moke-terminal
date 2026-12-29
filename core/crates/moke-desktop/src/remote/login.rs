@@ -259,6 +259,7 @@ impl Login {
             return "conflict";
         }
         state.failure.unwrap_or(match error {
+            Some(Dial { code }) => moke_domain::network::codes::NetCode::parse(code).as_str(),
             Some(AuthFailed) if self.host.config.is_none() => {
                 let hop = if state.jump {
                     &self.host.card["jump"]
@@ -856,7 +857,7 @@ impl Login {
                 self.check(id, &self.state.lock().unwrap())?;
                 Ok(HostAnswer::Route {
                     target: host.target,
-                    epoch: 0,
+                    epoch: host.epoch,
                     lineage: host.lineage,
                 })
             }
@@ -1027,6 +1028,7 @@ fn finishing_an_independent_login_does_not_cancel_its_command() {
             card: card(&saved, &[]),
             config: None,
             remembered: None,
+            epoch: 0,
             lineage: 0,
             target: EffectiveTarget {
                 host: route_host(&saved.record),
