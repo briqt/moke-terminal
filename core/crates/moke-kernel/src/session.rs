@@ -818,9 +818,9 @@ async fn serve(
         if authorized == Some(false) {
             live.login = Login::default();
         }
-        let login_allowed = authorized == Some(true) && (!live.login.held || d.shell_chosen);
-        if login_allowed && let Some(bytes) = live.login.due(d.now())
-        {
+        let login_allowed =
+            authorized == Some(true) && (!live.login.held || d.shell_chosen) && !d.pasting();
+        if login_allowed && let Some(bytes) = live.login.due(d.now()) {
             d.generated(bytes, Source::Login);
         }
         d.expire_predictions();

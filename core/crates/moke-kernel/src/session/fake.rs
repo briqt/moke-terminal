@@ -3326,6 +3326,84 @@ async fn paste_checks_mode_visibility_and_withdrawal_at_dequeue() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn paste_keeps_other_input_out_until_its_closing_delimiter() {
+    bounded(async {
+        use moke_vt::engine::VtInput;
+        use std::sync::atomic::AtomicBool;
+        let port = port();
+        let fake = Fake::new();
+        fake.hold(true);
+        let mut live = fake.live();
+        live.login = Login::new("login".into(), false);
+        let session = open(&port, op(1), connector(async move { Ok(live) })).await;
+        until(&port, op(1), ready(op(1))).await;
+        fake.wait_writes(1).await;
+        fake.output(b"$ \x1b[?2004h");
+        fake.consumed(1).await;
+        let visible = Context {
+            visible: true,
+            epoch: 1,
+            ..Default::default()
+        };
+        let rev = session
+            .turn(move |d| {
+                d.context(visible, 1).unwrap();
+                d.encoding_revision()
+            })
+            .await
+            .unwrap();
+        let text = format!("{}\nnext", "x".repeat(2048));
+        let paste = session.prepare_paste(text, rev, visible).await.unwrap();
+        assert!(paste.preview().is_none());
+        let stop = Arc::<AtomicBool>::default();
+        let open = Arc::<AtomicBool>::default();
+        let mut sending = Box::pin(paste.send(stop.clone(), Default::default(), open.clone()));
+        // Poll only the opener. Leave the rest suspended while the writer
+        // takes it and another producer tries to insert its own delimiters.
+        assert!(
+            sending
+                .as_mut()
+                .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()))
+                .is_pending()
+        );
+        let other = || {
+            session.turn(|d| {
+                let paste = VtInput::Paste { text: "other".into() };
+                d.input(Input::Encode(paste, 1), Source::User)
+            })
+        };
+        let queued = other().await.unwrap();
+        tokio::time::advance(Duration::from_secs(1)).await;
+        fake.hold(false);
+        fake.wait_writes(2).await;
+        let claim = AttachClaim::new();
+        let file = session
+            .attach_insert("file".into(), visible, claim.clone())
+            .await;
+        let between = other().await.unwrap();
+        assert_eq!(sending.await, InputResult::Accepted);
+        let last = other().await.unwrap();
+        assert_eq!(session.end_paste(stop, open).await, InputResult::Accepted);
+        press(&session, 3).await;
+        let writes = release(&port, 1, &fake, &session, 5).await;
+        let chunk = |bytes| Write::Data(bytes, Source::Attachment(visible));
+        assert_eq!(
+            writes,
+            [
+                chunk(format!("\x1b[200~{}", "x".repeat(2042)).into_bytes()),
+                chunk(b"xxxxxx\rnext".into()),
+                Write::Data(b"\x1b[201~".into(), Source::User),
+                Write::Data(b"login\r".into(), Source::Login),
+                typed(3),
+            ]
+        );
+        assert_eq!([queued, file, between, last], [InputResult::Busy; 4]);
+        assert!(!claim.claimed());
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn paste_can_stop_after_the_first_chunk_without_splitting_utf8() {
     bounded(async {
         use std::sync::atomic::AtomicBool;
@@ -3489,11 +3567,11 @@ async fn paste_closes_only_the_original_bracket_even_if_input_is_full() {
                     session
                         .turn(|d| {
                             assert_eq!(
-                                d.input(Input::Bytes(vec![1; INPUT - 6]), Source::User),
+                                d.queue.admit(d.stage, vec![1; INPUT - 6], Source::User),
                                 InputResult::Accepted
                             );
                             assert_eq!(
-                                d.input(Input::Bytes(vec![2; 6]), Source::User),
+                                d.queue.admit(d.stage, vec![2; 6], Source::User),
                                 InputResult::Busy
                             );
                         })
