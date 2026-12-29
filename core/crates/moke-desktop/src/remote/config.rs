@@ -131,26 +131,36 @@ async fn verify_paths(
         .map_err(|_| "read")?
 }
 
+/// Reads a configuration away from the control thread, for as long as a disk may take.
+pub(super) async fn reading<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T> + Send + 'static,
+) -> Result<T> {
+    static CAP: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
+    let slot = CAP.try_acquire().map_err(|_| "busy")?;
+    let job = tokio::task::spawn_blocking(move || {
+        let _slot = slot;
+        work()
+    });
+    tokio::time::timeout(Duration::from_secs(5), job)
+        .await
+        .map_err(|_| "busy")?
+        .map_err(|_| "read")?
+}
+
 async fn scan(
     profile: Option<PathBuf>,
     mut saved: Vec<Stored<RestoreHost>>,
     observe: Option<tokio::sync::oneshot::Sender<Arc<Changes>>>,
 ) -> Result<(Snapshot, SshConfigDirectory)> {
-    static CAP: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
-    let slot = CAP.try_acquire().map_err(|_| "busy")?;
-    let job = tokio::task::spawn_blocking(move || {
-        let _slot = slot;
+    reading(move || {
         let snapshot = Snapshot::read(profile, |changes| {
             if let Some(tx) = observe {
                 let _ = tx.send(changes);
             }
         })?;
         // A record this client cannot use cannot stand in for a configuration card.
-        // Imported names can match an old destination. Keep live configuration
-        // entries available independently of those saved copies.
         saved.retain(|h| {
             supported(&h.record)
-                && h.record.ssh_config.is_none()
                 && h.record.host_protocol == RestoreHostProtocol::Ssh
                 && !h.record.use_mosh
         });
@@ -166,14 +176,14 @@ async fn scan(
             return Err("busy");
         }
         Ok((snapshot, directory))
-    });
-    tokio::time::timeout(Duration::from_secs(5), job)
-        .await
-        .map_err(|_| "busy")?
-        .map_err(|_| "read")?
+    })
+    .await
 }
 
 impl Source {
+    pub(super) fn profile(&self) -> Option<PathBuf> {
+        self.profile.clone()
+    }
     pub(super) fn isolated(&self) -> bool {
         self.profile.is_some()
     }
@@ -231,6 +241,10 @@ impl Source {
             {
                 host["aliases"] = json!(row.names);
             }
+            // Sessions opened from the entry before are still known by it.
+            let id = identity(row);
+            let host = route(&id, &row.target);
+            groups.insert(id, (row.names[0].clone(), host));
         }
         out["represented"] = directory.represented.len().into();
         for (group, rows) in &directory.groups {
@@ -350,6 +364,7 @@ fn select_card(
             directory
                 .code_hosts
                 .iter()
+                .chain(directory.represented.iter().map(|(_, row)| row))
                 .map(|row| (row, &SshConfigSource::Main, true)),
         );
     let mut matched = rows.filter(|(row, _, _)| identity(row) == id);

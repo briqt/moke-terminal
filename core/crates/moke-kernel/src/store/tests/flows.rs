@@ -4,8 +4,8 @@
 use super::*;
 use crate::platform::{HostAnswer, HostRequest};
 use moke_domain::{
-    RouteNetwork, RouteNetworkConfig, SshConfigAction, SshConfigChoice, SshConfigFile,
-    SshConfigImport, SshConfigPreview, SshConfigStatus,
+    RouteNetwork, RouteNetworkConfig, SshConfigAction, SshConfigChoice, SshConfigContext,
+    SshConfigFile, SshConfigImport, SshConfigPreview, SshConfigStatus,
     store::{json, parse},
 };
 
@@ -813,7 +813,8 @@ async fn a_flow_that_panics_ends_alone_and_the_storage_goes_on() {
             Block::Networks,
             (
                 1,
-                br#"[{"id":"n","kind":"TAILSCALE","name":"first","controlUrl":"control"}]"#.to_vec(),
+                br#"[{"id":"n","kind":"TAILSCALE","name":"first","controlUrl":"control"}]"#
+                    .to_vec(),
             ),
         )]);
         let expected = RouteNetwork {
@@ -1000,9 +1001,16 @@ async fn import() {
         content: b"Host a\n  HostName 10.0.0.1\n  IdentityFile ~/k\nHost b\n  ProxyJump a\n"
             .to_vec(),
     }];
+    let context = SshConfigContext {
+        username: "me".into(),
+        ..Default::default()
+    };
     let look = async || -> SshConfigPreview {
         let files = files.clone();
-        match store.preview_ssh_config(&p, root, files, "me".into()).await {
+        match store
+            .preview_ssh_config(&p, root, files, context.clone())
+            .await
+        {
             SshConfigReply::Ready { preview } => preview,
             _ => panic!("no preview"),
         }
@@ -1068,6 +1076,39 @@ async fn import() {
         look().await.groups[0].rows[0].status,
         SshConfigStatus::Imported
     );
+
+    // What a reader knows besides the text decides as well, and has to be there again to import.
+    let known = SshConfigContext {
+        system: vec![SshConfigFile {
+            name: "system".into(),
+            content: b"Host b\n  HostName 10.0.0.2\n".to_vec(),
+        }],
+        ..context.clone()
+    };
+    let reply = store.preview_ssh_config(&p, root, files.clone(), known.clone());
+    let SshConfigReply::Ready { preview } = reply.await else {
+        panic!("no preview")
+    };
+    assert_eq!(preview.groups[0].rows[1].address, "10.0.0.2");
+    let StoreEdit::SshConfigImport { mut request } = request(&preview) else {
+        unreachable!()
+    };
+    request.choices[0].action = SshConfigAction::Update;
+    let edit = StoreEdit::SshConfigImport {
+        request: request.clone(),
+    };
+    assert_eq!(run(edit).await.status, StoreStatus::Conflict);
+    serial.set(serial.get() + 1);
+    let next = id(serial.get());
+    assert_eq!(
+        store.import_ssh_config(root, next, request, known),
+        Admission::Accepted
+    );
+    let done = store.result(root, next).await.unwrap();
+    assert_eq!(done.status, StoreStatus::Saved);
+    let updated = done.imported.unwrap().updated;
+    assert_eq!(hosts()[2]["id"], json!(updated[0]));
+    assert_eq!(hosts()[2]["host"], "10.0.0.2");
 
     // The editor sends a host without what the import has noted on it.
     let edited = StoreEdit::HostPut {

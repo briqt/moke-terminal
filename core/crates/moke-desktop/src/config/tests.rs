@@ -4,8 +4,9 @@
 use super::{Roots, Snapshot};
 use crate::{control::Desktop, remote::Catalog};
 use moke_domain::{SshConfigDirectory, ssh_config_snapshot};
-use moke_kernel::store::{StoreCall, StoreReply};
-use std::{fs, path::PathBuf, time::Duration};
+use moke_kernel::store::{Block, StoreCall, StoreReply};
+use serde_json::json;
+use std::{collections::HashMap, fs, path::PathBuf, sync::atomic::AtomicBool, time::Duration};
 
 struct Profile {
     base: PathBuf,
@@ -61,6 +62,32 @@ impl Profile {
                     StoreCall::Read { .. } => StoreReply::Missing { version: 0 },
                     StoreCall::Seal { .. } => StoreReply::Sealed,
                     _ => panic!("a read-only listing cannot write to storage"),
+                }))
+            },
+        )
+    }
+    /// The same with a store that keeps what is written, in memory.
+    fn writable(&self) -> Desktop {
+        Desktop::new(
+            |kernel| Catalog::open_with_profile(kernel, Some(self.home.clone())),
+            || {
+                let mut kept = HashMap::<Block, (u64, Vec<u8>)>::new();
+                Some(Box::new(move |call, _| match call {
+                    StoreCall::Read { name, .. } => match kept.get(&name) {
+                        Some((version, bytes)) => StoreReply::Present {
+                            version: *version,
+                            bytes: bytes.clone().into(),
+                        },
+                        None => StoreReply::Missing { version: 0 },
+                    },
+                    StoreCall::Write { name, bytes, .. } => {
+                        let version = kept.get(&name).map_or(0, |b| b.0) + 1;
+                        let bytes = bytes.map_or_else(Vec::new, |b| b.as_ref().to_vec());
+                        kept.insert(name, (version, bytes));
+                        StoreReply::Durable { version }
+                    }
+                    StoreCall::Seal { .. } => StoreReply::Sealed,
+                    _ => panic!("unexpected call"),
                 }))
             },
         )
@@ -265,6 +292,97 @@ fn authenticated_connection_releases_both_watches_and_refuses_late_files() {
             let next = desktop.catalog.reconnect(&host).await.unwrap();
             assert!(next.config.unwrap().valid());
             desktop.catalog.finish().await;
+        })
+        .await
+        .unwrap()
+    });
+}
+
+#[test]
+fn an_imported_host_leads_where_its_card_did_and_takes_its_place() {
+    let p = Profile::new();
+    let config = concat!(
+        "Host web www\n HostName 10.0.0.1\n IdentityFile ~/.ssh/k\n",
+        "Host hop\n HostName 10.0.0.2\n ProxyJump web\n",
+        "Host odd\n ProxyCommand arbitrary\n",
+    );
+    fs::write(p.ssh.join("config"), config).unwrap();
+    fs::write(
+        p.system.join("ssh_config"),
+        "Host gate\n HostName gate.lan\nHost *\n User ops\n Port 2222\n",
+    )
+    .unwrap();
+    let desktop = p.writable();
+    let run = Default::default();
+    desktop.handle().block_on(async {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            let catalog = &desktop.catalog;
+            let list = catalog.list().await.unwrap();
+            let card = list["config"][0].clone();
+            let direct = catalog.resolve(&card).await.unwrap();
+            let run: &AtomicBool = &run;
+            let preview = catalog.preview_import(&json!({})).await.unwrap();
+            assert_eq!(preview["groups"][0]["rows"][0]["user"], "ops");
+            assert_eq!(preview["groups"][0]["rows"][2]["status"], "unsupported");
+            assert_eq!(preview["groups"][1]["system"], true);
+            let ask = |revision: &serde_json::Value| {
+                json!({"revision":revision,"choices":[{"row":1,"action":"add"}]})
+            };
+            // Something else was saved after the list was made.
+            let other = json!({"name":"other","address":"10.0.0.9","port":22,"user":"me"});
+            catalog.save(&other, run).await.unwrap();
+            let stale = catalog.import(&ask(&preview["revision"]), run).await;
+            assert_eq!(stale, Err("conflict"));
+            let preview = catalog.preview_import(&json!({})).await.unwrap();
+            // The jump host comes along.
+            let done = catalog.import(&ask(&preview["revision"]), run).await.unwrap();
+            assert_eq!((&done["added"], &done["updated"]), (&json!(2), &json!(0)));
+            assert_eq!(done["keys"][0]["names"], json!(["web"]));
+            let key = p.home.join(".ssh/k");
+            assert_eq!(done["keys"][0]["path"], key.to_str().unwrap());
+
+            let list = catalog.list().await.unwrap();
+            let hosts = list["hosts"].as_array().unwrap();
+            let saved = |name: &str| hosts.iter().find(|h| h["name"] == name).unwrap();
+            for field in ["address", "port", "user"] {
+                assert_eq!(saved("web")[field], card[field], "{field}");
+            }
+            let place = &direct.target.host.endpoint;
+            assert_eq!(saved("web")["address"], place.address);
+            assert_eq!(saved("hop")["jump"]["address"], place.address);
+            assert_eq!(saved("hop")["port"], 2222);
+            // One entry for each host: the saved one, which also answers to the names in the file.
+            assert_eq!(list["represented"], 2);
+            assert_eq!(saved("web")["aliases"], json!(["web", "www"]));
+            let left = list["config"].as_array().unwrap().iter();
+            assert_eq!(left.map(|c| &c["name"]).collect::<Vec<_>>(), ["odd", "gate"]);
+
+            // A session opened from the card keeps its name and can connect again.
+            let known = catalog.directory().borrow().clone();
+            assert_eq!(known.group(&direct.target.host), (Some("web"), false));
+            let again = catalog.reconnect(&direct).await.unwrap();
+            assert_eq!(again.target, direct.target);
+
+            // Changing the saved host does not bring back the entry it came from.
+            let mut edit = saved("web").clone();
+            let keep = ["source", "id", "revision", "name", "group", "user", "port"];
+            edit.as_object_mut()
+                .unwrap()
+                .retain(|k, _| keep.contains(&k.as_str()));
+            edit["address"] = "100.64.0.1".into();
+            edit["auth"] = "password".into();
+            catalog.save(&edit, run).await.unwrap();
+            assert_eq!(catalog.list().await.unwrap()["represented"], 2);
+
+            // Once the file says something else, both are listed and the import offers the change.
+            fs::write(p.ssh.join("config"), config.replace("10.0.0.1", "10.0.0.7")).unwrap();
+            let list = catalog.list().await.unwrap();
+            assert!(list["config"].as_array().unwrap().iter().any(|c| c["name"] == "web"));
+            let preview = catalog.preview_import(&json!({})).await.unwrap();
+            let row = &preview["groups"][0]["rows"][0];
+            assert_eq!((&row["status"], &row["checked"]), (&json!("changedBoth"), &json!(false)));
+            assert_eq!(row["changes"][0]["to"], "10.0.0.7");
+            catalog.finish().await;
         })
         .await
         .unwrap()

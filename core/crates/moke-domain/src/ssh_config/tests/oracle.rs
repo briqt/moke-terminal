@@ -124,6 +124,7 @@ impl Case {
                 local_user: user.into(),
                 home: home.into(),
                 system: vec![],
+                expansion: None,
             },
         }
     }
