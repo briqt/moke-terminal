@@ -8,13 +8,20 @@
 //! task reads [`Output`], one writes [`Input`], and [`Control`] resizes,
 //! reports the exit and closes the device. None of them blocks a runtime
 //! worker.
-//!
-//! Only Windows has an implementation so far, and elsewhere the crate is
-//! empty. Another system adds a module with the same items.
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "linux", target_os = "macos"))]
 
+#[cfg(unix)]
+mod unix;
+#[cfg(unix)]
+use unix::Inner;
+#[cfg(unix)]
+pub use unix::{Account, Foreground, Input, Output, Process, account, spawn, spawn_login};
+
+#[cfg(windows)]
 mod windows;
+#[cfg(windows)]
 use windows::Inner;
+#[cfg(windows)]
 pub use windows::{Input, Output, argument_text, spawn, spawn_raw, user_environment};
 
 use std::{ffi::OsString, io, path::PathBuf, sync::Arc};
@@ -27,6 +34,9 @@ pub struct Program {
     pub args: Vec<OsString>,
     /// `None` starts where this process runs.
     pub directory: Option<PathBuf>,
+    /// Supply the complete environment, without modifying the parent.
+    #[cfg(unix)]
+    pub clear_environment: bool,
     /// Added to the user environment, or replacing it by name.
     pub environment: Vec<(OsString, OsString)>,
 }
@@ -43,7 +53,7 @@ pub struct Size {
 pub struct Control(Arc<Inner>);
 
 impl Control {
-    /// The exit watcher holds a process handle for this control's lifetime.
+    /// The initial program's ID. It can be reused after exit.
     pub fn process_id(&self) -> u32 {
         self.0.process_id
     }
@@ -60,9 +70,7 @@ impl Control {
     pub fn finish(&self) {
         self.0.close(false);
     }
-    /// Closes the pseudo console on a background thread. The console host
-    /// notifies and ends programs attached to it; programs with their own
-    /// windows or consoles stay. Returns at once.
+    /// Requests hangup on the device worker. Returns at once.
     pub fn close(&self) {
         self.0.close(true);
     }
