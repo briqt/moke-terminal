@@ -51,6 +51,14 @@ a current report on the pane, the mode of the terminal alone decides. The
 opened from then on, so the wheel reaches their history. Turning it off leaves
 the sessions already changed as they are.
 
+Pointer action 5 is a hover update only. Supply the panel position on Ctrl
+press or movement, and clear Ctrl on release or exit. Ordinary motion remains
+separate for mouse tracking. Ctrl+left on a verified direct link consumes
+the click and emits a single `openLink` event with the full URL as its string
+value. Hand that value to the system URI launcher in the originating view.
+Never interpret it as a command. Double-click uses the kernel word gesture,
+which selects a complete recognized link or path before falling back to a word.
+
 ## Optional drawing surface
 
 When settings reports `drawingSurface: true`, a UI thread may call

@@ -451,6 +451,7 @@ impl Hub {
                     v.finish_transfer(Err("cancelled")).await;
                     v.drag = false;
                     v.click.cancel();
+                    v.hover = Default::default();
                     v.mouse_button = 0;
                 }
                 self.active = if window == 0 { 0 } else { view };

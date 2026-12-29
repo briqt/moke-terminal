@@ -26,6 +26,7 @@ use windows_numerics::Vector2;
 pub struct Scene {
     pub frame: Arc<Frame>,
     pub crop: i32,
+    pub underline: Arc<[moke_vt::Span]>,
     pub selection: Option<(Point, Point)>,
     pub highlights: moke_desktop::find::Highlights,
     pub size: Size,
@@ -100,7 +101,11 @@ pub async fn render(shared: Arc<Shared>, mut frames: tokio::sync::watch::Receive
                             serde_json::json!(target.token),
                         );
                     }
-                } else if first {
+                } else {
+                    *shared.presented.lock().unwrap() = Arc::downgrade(&next.frame);
+                    if !first {
+                        continue 'frame;
+                    }
                     shared.events.notify(
                         next.view,
                         "surfaceReady",
@@ -137,6 +142,7 @@ pub async fn render(shared: Arc<Shared>, mut frames: tokio::sync::watch::Receive
                     device.last = None;
                 }
                 device.present(&next)?;
+                *shared.presented.lock().unwrap() = Arc::downgrade(&next.frame);
                 if new {
                     *shared.chain.lock().unwrap_or_else(|e| e.into_inner()) =
                         Some((next.generation, device.chain.clone()));
@@ -268,6 +274,11 @@ impl Scene {
                     || self.frame.visible != old.frame.visible
                     || self.preedit != old.preedit
                     || self.focus != old.focus))
+            || (self.underline.as_ref(), self.frame.first)
+                != (old.underline.as_ref(), old.frame.first)
+                && [self, old]
+                    .iter()
+                    .any(|s| s.underline.iter().any(|span| span.row == n + s.frame.first))
             || (self.selection, self.frame.first) != (old.selection, old.frame.first)
                 && [self, old].iter().any(|s| {
                     s.selection
@@ -455,6 +466,7 @@ impl Device {
                     Arc::ptr_eq(&old.frame, &scene.frame)
                         && old.selection == scene.selection
                         && old.highlights == scene.highlights
+                        && old.underline == scene.underline
                         && old.preedit == scene.preedit
                         && old.focus == scene.focus
                 })
@@ -771,6 +783,12 @@ impl Painter<'_> {
                                 };
                                 self.fill(rect(x + dx, base + dy, 1., 1.), line_color, 1.);
                             }
+                        }
+                        _ if s.underline.iter().any(|span| {
+                            span.row == line + f.first && (span.start..span.end).contains(&c.col)
+                        }) =>
+                        {
+                            self.fill(rect(x, base, width, 1.), fg, 1.)
                         }
                         _ => {}
                     }
