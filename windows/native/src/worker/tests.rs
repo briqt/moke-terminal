@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use super::*;
+use moke_vt::engine::VtInput;
 use std::{cell::RefCell, time::Duration};
 
 // Do not read or replace the interactive user's clipboard.
@@ -352,7 +353,7 @@ fn the_multiplexer_gets_clicks_and_the_wheel_but_no_selection() {
             assert_eq!(SENT.take(), [at(2, true), at(2, false)]);
             // Another pane came to the front with the button down.
             view.point(event(1, 2), 0, quiet).await.unwrap();
-            view.click.cancel();
+            view.motion.cancel_click();
             view.point(event(2, 2), 0, None).await.unwrap();
             assert_eq!(SENT.take(), []);
             // The program has gone with its connection: nothing is left to tell.
@@ -609,7 +610,7 @@ fn ctrl_click_owns_only_the_link_and_its_release() {
                 .find(|e| e["event"] == "openLink")
                 .unwrap();
             assert_eq!(event, json!({"view":1,"event":"openLink","value":url}));
-            assert!(!v.drag && v.held.is_none());
+            assert!(!v.motion.dragging() && v.held.is_none());
             v.panel_pointer(
                 Pointer {
                     modifiers: 0,
@@ -622,7 +623,7 @@ fn ctrl_click_owns_only_the_link_and_its_release() {
             .unwrap();
             assert!(v.hover.spans.is_empty());
             v.panel_pointer(miss, 0, drawn).await.unwrap();
-            assert!(v.drag);
+            assert!(v.motion.dragging());
             v.close(&kernel).await;
         })
         .await
@@ -763,7 +764,7 @@ fn a_link_click_cannot_follow_a_pending_fractional_scroll_or_steal_shift() {
             v.cropped = 0;
             p.modifiers |= input::SHIFT;
             v.panel_pointer(p, 0, draw.clone()).await.unwrap();
-            assert!(!opened(&v) && v.drag);
+            assert!(!opened(&v) && v.motion.dragging());
             v.panel_pointer(Pointer { action: 2, ..p }, 0, Default::default())
                 .await
                 .unwrap();

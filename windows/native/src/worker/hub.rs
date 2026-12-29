@@ -443,10 +443,8 @@ impl Hub {
                         v.early.clear();
                     }
                     v.finish_transfer(Err("cancelled")).await;
-                    v.drag = false;
-                    v.click.cancel();
                     v.hover = Default::default();
-                    v.mouse_button = 0;
+                    v.motion = Motion::default();
                 }
                 self.active = if window == 0 { 0 } else { view };
                 if window != 0 && view != PREVIEW {

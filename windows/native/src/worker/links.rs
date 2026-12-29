@@ -33,7 +33,7 @@ fn route(p: Pointer, pressed: bool) -> Route {
 
 impl View {
     pub(super) fn crop_pixels(&self, frame: &Frame) -> i32 {
-        self.cropped * i32::from(frame.size.cell_height) / 120
+        i32::from(crop_pixels(self.cropped, frame.size.cell_height))
     }
 
     fn link_cell(&self, (x, y): (i32, i32)) -> Option<VtFrameCell> {

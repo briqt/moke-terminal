@@ -13,7 +13,7 @@ use moke_kernel::{
 
 use moke_vt::{
     Frame, Size,
-    engine::{Mutation, Place, VtInput, VtScrollRoute},
+    engine::{Mutation, VtInput, VtScrollRoute},
 };
 use std::{sync::Arc, time::Duration};
 
@@ -368,14 +368,13 @@ impl Shell {
             .map_err(|_| "closed")?
     }
     pub async fn scroll(&self, lines: i32, frame: &Frame) -> Result<()> {
-        let row = frame
-            .first
-            .saturating_sub(lines)
-            .clamp(-(frame.history as i32), 0);
-        let place = (row < 0).then_some(Place {
-            history_generation: self.history_generation,
-            position: frame.shift as i64 + i64::from(row),
-        });
+        let place = moke_desktop::pointer::place(
+            frame.first,
+            frame.history,
+            frame.shift as i64,
+            self.history_generation,
+            lines,
+        );
         self.session
             .turn(move |d| d.terminal().read_from(place))
             .await

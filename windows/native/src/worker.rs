@@ -7,9 +7,10 @@ use crate::{
     graphics::Scene,
     session::{Result, Shell},
 };
-use moke_domain::mouse::{self, LeftButton, MousePane, MouseScreen, Wheel};
+use moke_desktop::pointer::{self, Dispatch, Grid, Motion, PointerAction, advance, crop_pixels};
+use moke_domain::mouse::MousePane;
 use moke_kernel::session::{Input, Snapshot};
-use moke_vt::{Frame, Point, engine::VtInput};
+use moke_vt::{Frame, Point};
 use serde_json::json;
 use tokio::sync::watch;
 
@@ -173,10 +174,7 @@ struct View {
     held: Option<moke_kernel::selection::VtHeld>,
     serial: u64,
     hover: links::Hover,
-    drag: bool,
-    click: mouse::PendingClick,
-    mouse_button: u32,
-    wheel: i32,
+    motion: Motion,
     // Hidden part of the top row, measured in 120ths. Retain subpixel motion.
     cropped: i32,
     #[cfg(debug_assertions)]
@@ -256,10 +254,7 @@ impl View {
             held: None,
             serial: 0,
             hover: Default::default(),
-            drag: false,
-            click: Default::default(),
-            mouse_button: 0,
-            wheel: 0,
+            motion: Motion::default(),
             cropped: 0,
             #[cfg(debug_assertions)]
             device: 0,
@@ -335,7 +330,7 @@ impl View {
         self.early.clear();
         self.preedit.clear();
         self.consumed.clear();
-        self.click.cancel();
+        self.motion.cancel_click();
         if let Some(shell) = &mut self.shell
             && shell.bind_pane(sample).await.is_ok()
         {
@@ -824,7 +819,7 @@ impl View {
             self.anchor = None;
             self.end = None;
             self.held = None;
-            self.drag = false;
+            self.motion.cancel_drag();
         }
         if self.window != 0 && self.shared.selected.swap(active, Ordering::AcqRel) != active {
             self.shared
@@ -891,7 +886,7 @@ impl View {
         self.draw.send_replace(Some(Scene {
             palette: graphics::display_palette(&frame, palette),
             high_contrast: false,
-            crop: self.crop_pixels(&frame),
+            crop: i32::from(crop_pixels(self.cropped, frame.size.cell_height)),
             frame,
             selection: self.range(),
             highlights: self.find.marks.clone(),
@@ -1023,43 +1018,46 @@ impl View {
             return Ok(());
         };
         let g = f.size;
-        let x =
-            ((p.x - self.size.padding()) / i32::from(g.cell_width)).clamp(0, i32::from(g.cols) - 1);
-        let crop = self.crop_pixels(f);
-        let y = ((p.y - self.size.px(10) as i32 + crop) / i32::from(g.cell_height))
-            .clamp(0, i32::from(g.rows) - 1 + i32::from(crop > 0));
-        let cell = (x, y + f.first);
-        let shift = p.modifiers & input::SHIFT != 0;
-        let screen = MouseScreen {
-            reports: f.modes.mouse,
-            alternate: f.alternate,
+        let crop = crop_pixels(self.cropped, g.cell_height);
+        let grid = Grid::new(
+            crate::selection::BINDING,
+            self.shell.as_ref().map_or(0, |s| s.published),
+            f,
+            crop,
+        );
+        let event = pointer::Pointer {
+            action: match p.action {
+                0 => PointerAction::Move,
+                1 => PointerAction::Down,
+                2 => PointerAction::Up,
+                3 => PointerAction::Smooth,
+                4 => PointerAction::Lost,
+                _ => return Ok(()),
+            },
+            col: (p.x - self.size.padding()) / i32::from(g.cell_width),
+            row: (p.y - self.size.px(10) as i32 + i32::from(crop)) / i32::from(g.cell_height),
+            button: p.button as u8,
+            modifiers: (p.modifiers >> 1) as u8,
+            clicks: p.clicks.min(4) as u8,
+            lines: p.delta,
         };
-        if !f.modes.mouse {
-            self.mouse_button = 0;
-        }
-        let left = mouse::left_button(screen, shift, pane);
-        let turned = mouse::wheel(screen, shift);
-        let mouse = match p.action {
-            3 => turned == Wheel::Program,
-            1 if p.button == 1 => left == LeftButton::Program,
-            // Whoever got the press also gets what follows it.
-            _ if p.button == 1 => self.mouse_button != 0,
-            _ => f.modes.mouse && (!shift || self.mouse_button != 0) && !self.drag,
-        };
-        if p.action == 1 && p.button == 1 {
-            self.click.press(left, p.clicks, cell);
-        }
-        let mut steps = 1;
-        if p.action == 3 {
-            let factor = if mouse { 1 } else { input::wheel_lines(g.rows) };
-            if turned == Wheel::History {
-                self.wheel = 0;
-                let (lines, cropped) = advance(
-                    f.first,
-                    f.history,
-                    self.cropped,
-                    p.delta.saturating_mul(factor),
-                );
+        let (x, y) = grid.clamp(event);
+        match self
+            .motion
+            .route(grid, event, pane, self.held, || input::wheel_lines(g.rows))
+        {
+            Dispatch::Local(3) => {
+                let action = if self.end.is_some() && !self.shared.auto_copy.load(Ordering::Acquire)
+                {
+                    Action::Copy
+                } else {
+                    Action::Paste(sequence)
+                };
+                self.start_transfer(action, 0, Default::default()).await?;
+            }
+            Dispatch::Ignore | Dispatch::Local(_) => (),
+            Dispatch::History(units) => {
+                let (lines, cropped) = advance(f.first, f.history, self.cropped, units);
                 if lines != 0 {
                     let Some(shell) = &self.shell else {
                         return Ok(());
@@ -1072,132 +1070,40 @@ impl View {
                     self.refresh_hover().await;
                     self.paint();
                 }
-                return Ok(());
             }
-            self.wheel = self.wheel.saturating_add(p.delta.saturating_mul(factor));
-            let lines = (self.wheel / 120).clamp(-1024, 1024);
-            self.wheel %= 120;
-            if lines == 0 {
-                return Ok(());
-            }
-            steps = lines.unsigned_abs() as usize;
-            if turned == Wheel::Arrows {
-                let key = if lines > 0 { "DPAD_UP" } else { "DPAD_DOWN" };
-                return self
-                    .write(Input::Encode(
-                        VtInput::Physical {
-                            key: key.into(),
-                            modifiers: 0,
-                        },
-                        steps,
-                    ))
-                    .await;
-            }
-        }
-        if !mouse && p.button == 3 && p.action == 1 {
-            return self
-                .start_transfer(
-                    if self.end.is_some() && !self.shared.auto_copy.load(Ordering::Acquire) {
-                        Action::Copy
-                    } else {
-                        Action::Paste(sequence)
-                    },
-                    0,
-                    Default::default(),
-                )
-                .await;
-        }
-        let modifiers =
-            if p.modifiers & 8 != 0 { 16 } else { 0 } | if p.modifiers & 16 != 0 { 8 } else { 0 };
-        let encode = |code: u32, pressed, steps| {
-            Input::Encode(
-                VtInput::Mouse {
-                    button: (code | modifiers) as u8,
-                    x: x + 1,
-                    y: y + 1,
-                    pressed,
-                },
-                steps,
-            )
-        };
-        if mouse {
-            let button = match p.action {
-                3 => {
-                    if p.delta > 0 {
-                        64
-                    } else {
-                        65
-                    }
+            Dispatch::Arrows(input) => self.write(input).await?,
+            Dispatch::Report(input) => {
+                if let Some(shell) = &self.shell {
+                    shell.write(input, false).await?;
                 }
-                1 => {
-                    self.mouse_button = p.button;
-                    p.button.saturating_sub(1)
+            }
+            Dispatch::Click(inputs) => {
+                if let Some(shell) = &self.shell {
+                    shell.send(inputs, false).await?;
                 }
-                2 | 4 if self.mouse_button != 0 => std::mem::take(&mut self.mouse_button) - 1,
-                0 if f.modes.any_motion || (self.mouse_button != 0 && f.modes.button_motion) => {
-                    32 + if self.mouse_button == 0 {
-                        3
-                    } else {
-                        self.mouse_button - 1
-                    }
+            }
+            Dispatch::Begin(action) => self.gesture(Some((y + f.first, x, action))).await?,
+            Dispatch::Drag => {
+                if p.y < 0 || p.y >= self.size.height as i32 {
+                    self.scroll(if p.y < 0 { 1 } else { -1 }).await?;
                 }
-                _ => return Ok(()),
-            };
-            if let Some(shell) = &self.shell {
-                let pressed = !matches!(p.action, 2 | 4);
-                shell.write(encode(button, pressed, steps), false).await?;
-            }
-            return Ok(());
-        }
-        use moke_kernel::selection::{Granularity, Pointer as Gesture};
-        if p.action == 1 && p.button == 1 {
-            let unit = match p.clicks {
-                2 => Granularity::Word,
-                3 => Granularity::Line,
-                _ => Granularity::Character,
-            };
-            let action = match (shift, self.held) {
-                (true, Some(h)) => Gesture::Shift { id: h.id },
-                _ => Gesture::Start(unit),
-            };
-            self.gesture(Some((cell.1, x, action))).await?;
-            self.drag = true;
-            return Ok(());
-        }
-        match p.action {
-            0 => self.click.moved(cell),
-            4 => self.click.cancel(),
-            _ => (),
-        }
-        if self.drag && p.action == 0 {
-            if p.y < 0 || p.y >= self.size.height as i32 {
-                self.scroll(if p.y < 0 { 1 } else { -1 }).await?;
-            }
-            let Some(held) = self.held else { return Ok(()) };
-            let frame = self.frame.as_ref().unwrap();
-            if self.end.is_none()
-                && self.anchor.is_some_and(|m| {
-                    m.point(frame)
-                        == Point {
-                            row: y + frame.first,
-                            col: x as u16,
-                        }
-                })
-            {
-                return Ok(());
-            }
-            self.gesture(Some((y + frame.first, x, Gesture::Drag { id: held.id })))
+                let Some(held) = self.held else { return Ok(()) };
+                let frame = self.frame.as_ref().unwrap();
+                let point = Point {
+                    row: y + frame.first,
+                    col: x as u16,
+                };
+                if self.end.is_none() && self.anchor.is_some_and(|m| m.point(frame) == point) {
+                    return Ok(());
+                }
+                self.gesture(Some((
+                    point.row,
+                    x,
+                    moke_kernel::selection::Pointer::Drag { id: held.id },
+                )))
                 .await?;
-        } else if matches!(p.action, 2 | 4) {
-            let dragged = std::mem::take(&mut self.drag);
-            if self.click.release(cell)
-                && let Some(shell) = &self.shell
-            {
-                let both = [true, false].map(|pressed| encode(0, pressed, 1));
-                shell.send(both, false).await?;
-            } else if dragged && p.action == 2 {
-                self.auto_copy().await?;
             }
+            Dispatch::Finish => self.auto_copy().await?,
         }
         Ok(())
     }
@@ -1209,7 +1115,15 @@ impl View {
         let shell = self.shell.as_mut().ok_or("closed")?;
         let frame = self.frame.as_ref().ok_or("changed")?;
         self.serial += 1;
-        let range = match shell.gesture(frame, self.serial, at).await {
+        let range = match shell
+            .gesture(
+                frame,
+                crop_pixels(self.cropped, frame.size.cell_height),
+                self.serial,
+                at,
+            )
+            .await
+        {
             Ok(r) => r,
             Err(e) => {
                 self.select(false);
@@ -1247,23 +1161,4 @@ impl View {
         }
         Ok(())
     }
-}
-
-// The engine holds a content anchor at the first partially visible line.
-// The renderer only needs to translate the grid within that line.
-fn advance(first: i32, history: usize, cropped: i32, units: i32) -> (i32, i32) {
-    let from_bottom = (-first * 120 - cropped)
-        .saturating_add(units)
-        .clamp(0, history as i32 * 120);
-    let rows = (from_bottom + 119) / 120;
-    (first + rows, rows * 120 - from_bottom)
-}
-
-#[test]
-fn fine_scroll_keeps_the_fraction_when_changing_direction() {
-    assert_eq!(advance(0, 10, 0, 8), (1, 112));
-    assert_eq!(advance(-1, 10, 112, -4), (0, 116));
-    assert_eq!(advance(-1, 10, 116, -8), (-1, 0));
-    assert_eq!(advance(-1, 10, 112, 112), (0, 0));
-    assert_eq!(advance(-9, 10, 0, 240), (1, 0));
 }

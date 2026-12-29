@@ -22,6 +22,8 @@ mod device;
 pub mod diagnostics;
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub mod preferences;
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+pub mod pointer;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub mod unix;
 
