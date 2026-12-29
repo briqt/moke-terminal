@@ -19,18 +19,6 @@ internal unsafe partial interface IKeyHandler
     [PreserveSig] int OnTreeMessage(nint source, KeyMessage* msg, uint modifiers, byte* handled);
 }
 
-[StructLayout(LayoutKind.Sequential)]
-internal struct KeyMessage
-{
-    public nint Window;
-    public uint Message;
-    public nuint WParam;
-    public nint LParam;
-    public uint Time;
-    public int X, Y;
-    public uint Private;
-}
-
 [GeneratedComClass]
 internal sealed unsafe partial class TerminalKeys : IKeyHandler, IDisposable
 {

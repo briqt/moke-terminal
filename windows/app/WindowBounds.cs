@@ -8,13 +8,6 @@ namespace MokeTerminal;
 
 internal static unsafe partial class WindowBounds
 {
-    [StructLayout(LayoutKind.Sequential)]
-    private struct MinMaxInfo
-    {
-        public int ReservedX, ReservedY, MaxWidth, MaxHeight, MaxX, MaxY;
-        public int MinTrackWidth, MinTrackHeight, MaxTrackWidth, MaxTrackHeight;
-    }
-
     [LibraryImport("comctl32")]
     private static partial int SetWindowSubclass(nint window, nint callback, nuint id, nuint data);
     [LibraryImport("comctl32")]
