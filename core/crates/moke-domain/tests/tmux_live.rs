@@ -243,29 +243,39 @@ fn every_command_does_its_work_and_no_other_starts_a_server() {
         place.operate(rename(&other_target, &target.name)).code,
         TmuxWireCode::Exists
     );
-    // A second diagnostic must not be mistaken for an exact collision.
-    let error = place.run(&format!(
+    // Only the exact collision diagnostic, with or without the old client warning.
+    place.run(
         r#"mkdir "$TMPDIR/wrapper"
-REAL=$(command -v tmux) || exit 1
-export REAL
 cat > "$TMPDIR/wrapper/tmux" <<'END'
 #!/bin/sh
 for word do
     if [ "$word" = if-shell ]; then
-        printf 'duplicate session: other\n\n' >&2
+        printf '%s' "$DIAGNOSTIC" >&2
         exit 1
     fi
 done
 exec "$REAL" "$@"
 END
-chmod 700 "$TMPDIR/wrapper/tmux"
-PATH="$TMPDIR/wrapper:$PATH" {}"#,
-        rename(&target, "other").unwrap()
-    ));
-    assert_eq!(
-        tmux_parse_operation(&error).unwrap().code,
-        TmuxWireCode::Failed
+chmod 700 "$TMPDIR/wrapper/tmux""#,
     );
+    let collision = "no current client\nduplicate session: other\n";
+    for (diagnostic, code) in [
+        (collision.to_owned(), TmuxWireCode::Exists),
+        ("duplicate session: other\n\n".into(), TmuxWireCode::Failed),
+        (format!("extra\n{collision}"), TmuxWireCode::Failed),
+        (format!("{collision}\n"), TmuxWireCode::Failed),
+    ] {
+        let result = place.run(&format!(
+            r#"REAL=$(command -v tmux) DIAGNOSTIC={} PATH="$TMPDIR/wrapper:$PATH" {}"#,
+            quote(&diagnostic),
+            rename(&target, "other").unwrap()
+        ));
+        assert_eq!(
+            tmux_parse_operation(&result).unwrap().code,
+            code,
+            "{diagnostic:?}"
+        );
+    }
     let seen = place.read(None, Some(&target.server));
     assert_eq!((seen.kind, seen.sessions.len()), (TmuxWireKind::Ready, 2));
     assert_eq!(seen.server.as_ref(), Some(&target.server));
@@ -514,6 +524,15 @@ PATH="$TMPDIR/wrapper:$PATH" {}"#,
     let stale = open(&target, false, None, false).unwrap();
     let output = place.run(&format!("SHELL=/usr/bin/true; {stale}"));
     assert!(output.contains("tmux attach failed"), "{output}");
+    // With no client to supply a default session, a missing target must
+    // still leave the server and its other session intact.
+    let after = place.read(None, Some(&target.server));
+    assert_eq!(after.server, left.server);
+    assert_eq!(after.sessions, left.sessions);
+    assert_eq!(
+        place.operate(kill(&target, false)).code,
+        TmuxWireCode::Stale
+    );
     let last = TmuxSessionRef {
         server: target.server.clone(),
         id: left.sessions[0].id.clone(),
