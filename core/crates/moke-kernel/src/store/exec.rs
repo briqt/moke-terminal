@@ -5,7 +5,10 @@ use super::{host::Blobs, *};
 use crate::{control::OperationId, port::Port};
 use std::{
     collections::{HashMap, HashSet},
+    future::{Future, poll_fn},
+    panic::{AssertUnwindSafe, catch_unwind},
     sync::{Arc, atomic::Ordering},
+    task::Poll,
     time::Duration,
 };
 use tokio::{
@@ -259,6 +262,18 @@ impl<B: Blobs> Executor<B> {
             (network, epoch)
         });
     }
+    /// A panic in a flow costs that flow, never the storage it goes through. What
+    /// it asked for step by step is stored or not on its own, so the end is unknown.
+    fn begin(&mut self, id: OperationId, flow: impl Future<Output = StoreResult> + Send + 'static) {
+        self.tasks.spawn(async move {
+            let mut flow = Box::pin(flow);
+            let step = poll_fn(|cx| {
+                catch_unwind(AssertUnwindSafe(|| flow.as_mut().poll(cx)))
+                    .unwrap_or_else(|_| Poll::Ready(StoreStatus::Unknown.into()))
+            });
+            (id, step.await)
+        });
+    }
     async fn receive(&mut self, msg: Message) {
         match msg {
             Message::Cancelled => {}
@@ -288,13 +303,13 @@ impl<B: Blobs> Executor<B> {
                     cancel,
                 );
                 let gates = self.serial.clone();
-                self.tasks.spawn(async move {
+                self.begin(id, async move {
                     let mut session = match available {
                         Some(guard) => guard,
                         None => session.lock_owned().await,
                     };
                     let result = flow.backup(command, &mut session, gates).await;
-                    (id, result.unwrap_or_else(StoreResult::from))
+                    result.unwrap_or_else(StoreResult::from)
                 });
             }
             Message::Submit(id, edit, Some(cancel)) => {
@@ -321,8 +336,7 @@ impl<B: Blobs> Executor<B> {
                     self.backend.clone(),
                     cancel,
                 );
-                self.tasks
-                    .spawn(async move { (id, flow.run(*edit, lock).await) });
+                self.begin(id, async move { flow.run(*edit, lock).await });
             }
             Message::Step(step, tx) => {
                 if tx.is_closed() {
