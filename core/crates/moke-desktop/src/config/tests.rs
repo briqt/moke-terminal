@@ -149,10 +149,14 @@ fn user_and_system_roots_share_ordered_includes_and_deny_non_direct_connections(
             fs::write(parts.join("00.conf"), "Host box\n Port 2224\n").unwrap();
             updates.changed().await.unwrap();
             assert!(!config.valid());
-            assert_eq!(
-                desktop.catalog.reconnect(&host).await.err(),
-                Some("conflict")
-            );
+            // Windows reports one write several times. Reading in between is told to try again.
+            let refused = loop {
+                match desktop.catalog.reconnect(&host).await.err() {
+                    Some("busy") => tokio::task::yield_now().await,
+                    code => break code,
+                }
+            };
+            assert_eq!(refused, Some("conflict"));
             desktop.catalog.finish().await;
         })
         .await
