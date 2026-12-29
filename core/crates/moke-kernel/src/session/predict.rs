@@ -109,34 +109,32 @@ mod tests {
 
         let mut predictor = Predictor::default();
         let now = Duration::ZERO;
-        terminal.feed(b"\x1b[H").unwrap();
-        let mut line = Vec::new();
-        for (typed, end, interval) in [("a", 1, 40), ("b", 2, 90)] {
-            predictor.typed(typed.as_bytes(), end, now, &Screen::read(&mut terminal, 2).unwrap());
-            line.push(shadow(&predictor, &Screen::read(&mut terminal, 2).unwrap()));
-            let echo = format!("\x1b[1;4:3;31m{typed}");
-            terminal.feed(echo.as_bytes()).unwrap();
-            predictor.shown(end, interval, now, &Screen::read(&mut terminal, 2).unwrap());
-        }
-        // What was there before is no evidence, so only the second one counts.
-        assert_eq!(line, [None, None]);
         let red = screen.cell(at(0)).1;
         assert_eq!((red.fg, red.flags >> 8 & 7), (1, 3));
-        for (underlined, interval) in [(true, 90), (false, 40)] {
-            predictor.shown(2, interval, now, &Screen::read(&mut terminal, 2).unwrap());
+        terminal.feed(b"\x1b[H\x1b[K\x1b[1;4:3;31m$ ").unwrap();
+        let screen = Screen::read(&mut terminal, 2).unwrap();
+        predictor.shown(0, 90, now, &screen);
+        predictor.typed(b"a", 1, now, &screen);
+        assert!(shadow(&predictor, &screen).is_none());
+        terminal.feed(b"a").unwrap();
+        let screen = Screen::read(&mut terminal, 2).unwrap();
+        predictor.shown(1, 90, now, &screen);
+        predictor.typed(b"b", 2, now, &screen);
+        let due = predictor.due().unwrap();
+        for underlined in [false, true] {
             if underlined {
-                predictor.typed(b"c", 3, now, &Screen::read(&mut terminal, 2).unwrap());
+                predictor.expire(due);
             }
-            let shown = shadow(&predictor, &Screen::read(&mut terminal, 2).unwrap()).unwrap();
+            let shown = shadow(&predictor, &screen).unwrap();
             let flags = if underlined { red.flags & !(7 << 8) | 1 << 8 } else { red.flags };
             let cell = ShadowCell {
                 row: 0,
-                col: 2,
-                text: Some('c'),
+                col: 3,
+                text: Some('b'),
                 style: Style { flags, ..red },
             };
             assert_eq!(shown.cells, [cell]);
-            assert_eq!(shown.cursor, Some(Point { row: 0, col: 3 }));
+            assert_eq!(shown.cursor, Some(Point { row: 0, col: 4 }));
         }
     }
 }
