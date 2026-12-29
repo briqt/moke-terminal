@@ -351,6 +351,8 @@ internal sealed class Connection(RemoteHost target)
         Deferred = true;
         Stage = "disconnected";
     }
+    /// <summary>The built-in network that a default host turned out to need is starting.</summary>
+    internal bool AwaitingNetwork { get; private set; }
     internal ulong Command { get; private set; }
     internal ulong ClearedFingerprint { get; set; }
     internal ulong Attempt { get; private set; }
@@ -437,7 +439,7 @@ internal sealed class Connection(RemoteHost target)
 
     internal void Begin(ulong command)
     {
-        Deferred = false;
+        Deferred = AwaitingNetwork = false;
         Management = null;
         choosingFrom = null;
         Command = command;
@@ -481,8 +483,17 @@ internal sealed class Connection(RemoteHost target)
         Question = null;
     }
 
+    /// <summary>Only the resolved host says that it needs the network. That is no failure until the network has started.</summary>
+    internal bool AwaitNetwork(JsonElement result)
+    {
+        if (Attempt != 0 || Target.Lookup == null || result.Str("code") != "NOT_INITIALIZED") return false;
+        Command = 0;
+        return AwaitingNetwork = true;
+    }
+
     internal void Complete(JsonElement result)
     {
+        AwaitingNetwork = false;
         Command = 0;
         Question = null;
         Cancelling = false;

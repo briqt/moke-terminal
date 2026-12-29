@@ -19,7 +19,8 @@ public sealed partial class MainWindow
 
     private void RememberDefaultName()
     {
-        if (loading || defaultPending || savedHosts?.Find(h => h.Id == defaultId.Key)?.Label is not { } name || name == defaultHostName) return;
+        if (loading || defaultPending || defaultId.Source != "saved" ||
+            savedHosts?.Find(h => h.Id == defaultId.Key)?.Label is not { } name || name == defaultHostName) return;
         defaultHostName = name;
         Save("defaultHostName", name);
     }
@@ -30,7 +31,8 @@ public sealed partial class MainWindow
         var known = configuration.Find(defaultId.Names) ?? savedHosts?.Find(defaultId.Names);
         // This label is provisional. The native worker resolves the current
         // card before a new connection can present any login questions.
-        var label = known?.Label ?? (defaultId.Source == "config" ? defaultId.Key : Strings.UnavailableHost);
+        var label = known?.Label ?? (defaultId.Source == "config" ? defaultId.Key :
+            defaultHostName.Length > 0 ? defaultHostName : Strings.UnavailableHost);
         return new RemoteHost(known?.Id ?? defaultId.Key, "", label, "", "", 0, "", 0)
         {
             Source = known?.Source ?? defaultId.Source, Lookup = defaultId, Tmux = known?.Tmux ?? false
@@ -85,7 +87,7 @@ public sealed partial class MainWindow
         Entry(Strings.Auto(auto), OpenChoice.Shell(""));
         if (shells.Count > 0) Entry(Strings.LocalShells);
         foreach (var shell in shells) Entry(shell.Name, OpenChoice.Shell(shell.Id));
-        var hosts = (savedHosts ?? []).Concat(configuration.Where(h => !h.Hidden || OpenChoice.For(h) == defaultId)).ToList();
+        var hosts = (savedHosts ?? []).Concat(configuration.Where(h => !h.Hidden || defaultId.Names(h))).ToList();
         if (hosts.Count != 0) Entry(Strings.Hosts);
         foreach (var h in hosts)
             Entry(h.Config ? $"{h.Label} · {Strings.Configuration}" : h.Label, OpenChoice.For(h), h.CanConnect);
@@ -93,7 +95,8 @@ public sealed partial class MainWindow
         if (selected < 0)
         {
             selected = defaultChoices.Count;
-            Entry(DefaultHost()?.Label ?? Strings.Unavailable, defaultId, false);
+            // The name that a deleted host had would look like one to choose.
+            Entry(defaultId.Source == "saved" && DefaultGone ? Strings.UnavailableHost : DefaultHost()?.Label ?? Strings.Unavailable, defaultId, false);
         }
         shellChoice.SelectedIndex = selected;
         loading = wasLoading;

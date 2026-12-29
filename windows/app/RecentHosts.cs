@@ -20,7 +20,7 @@ public sealed partial class MainWindow
             ? menu.EnumerateArray().Select(OpenChoice.Read).ToArray() : [];
         if (entries.SequenceEqual(hostChoices) && !shellMenu.IsOpen) return;
         hostChoices = entries;
-        FillMenu();
+        FillMenu(menuIssue); // the hosts say nothing about the shells
     }
 
     private void AddChoice(string name, Action launch, OpenChoice? choice = null, int index = 0, bool isDefault = false)
