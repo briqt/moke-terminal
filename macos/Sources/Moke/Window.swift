@@ -24,6 +24,7 @@ import CMoke
     private var checking = false
     var canRequestQuit: Bool { !checking || closing }
     private var card: NSView?
+    private weak var passwordField: NSSecureTextField?
     private var inactive = false
     private var complete: (() -> Void)?
     private var cancel: (() -> Void)?
@@ -76,6 +77,7 @@ import CMoke
         host.failed = { [weak self] in self?.notice("busy") }
         host.stopped = { [weak self] in
             guard let self else { return }
+            self.retire()
             window.delegate = nil
             window.close()
             self.stopped()
@@ -97,14 +99,14 @@ import CMoke
         var command: Payload = ["op": "open", "view": row.id]
         if let target { command["host"] = target }
         row.openID = host.send(command) { [weak self, weak row] result in
-            guard let self, let row else { return }
+            guard let self, let row, !self.closing, self.rows.contains(row) else { return }
             row.openID = nil
             if !result.ok {
                 row.reason = result.string("code")
                 row.phase = "failed"
                 row.prompt = nil
                 self.updateSidebar()
-                if self.current === row { self.showState(row) }
+                if self.current === row && !self.checking { self.showState(row) }
             }
         }
         if row.openID == nil { row.phase = "failed"; showState(row) }
@@ -158,7 +160,10 @@ import CMoke
     }
 
     private func handle(_ message: Payload) {
-        guard let row = rows.first(where: { $0.id == message.number("view") }) else { return }
+        #if DEBUG
+        defer { inspect?(message) }
+        #endif
+        guard !closing, let row = rows.first(where: { $0.id == message.number("view") }) else { return }
         let value = message["value"] as? Payload ?? [:]
         switch message.string("event") {
         case "session":
@@ -193,18 +198,23 @@ import CMoke
                   accept: { answer(true) }, reject: { answer(false) })
         case "exit":
             rows.removeAll { $0 === row }
-            if current === row && !closing {
+            if current === row {
                 current = nil
-                if let next = rows.last { select(next) } else { finish() }
+                if let next = rows.last {
+                    // A pending inspection and its confirmation belong to
+                    // the departed row. Neither may close its replacement.
+                    let interrupted = checking
+                    inspection = nil
+                    checking = false
+                    select(next)
+                    if interrupted { cancelledQuit?() }
+                } else { finish() }
             }
         case "error":
-            if current === row && !closing && message.string("code") != "stale" { notice("failed") }
+            if current === row && message.string("code") != "stale" { notice("failed") }
         default: break
         }
         updateSidebar()
-        #if DEBUG
-        inspect?(message)
-        #endif
     }
 
     @objc func nextSession() {
@@ -259,15 +269,14 @@ import CMoke
                       row.prompt?.number("ask") == prompt.number("ask") else { return }
                 var command: Payload = ["op":"answer","view":row.id,"attempt":prompt.number("attempt"),"ask":prompt.number("ask")]
                 if trust { command["accept"] = true } else { command["value"] = password.stringValue }
-                password.stringValue = ""
                 self.dismiss()
                 self.host.send(command) { [weak self, weak row] reply in
-                    guard let self, let row, !reply.ok, self.current === row else { return }
+                    guard let self, let row, !reply.ok, self.current === row,
+                          !self.closing, !self.checking else { return }
                     self.showState(row)
                 }
             }, reject: { [weak self, weak row] in
                 guard let self, let row, let id = row.openID else { return }
-                password.stringValue = ""
                 self.dismiss()
                 self.host.cancel(id)
             })
@@ -352,17 +361,29 @@ import CMoke
         if !detail.isEmpty { notes.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
         content.view.addSubview(pane)
         card = pane
+        passwordField = fields.first { $0 is NSSecureTextField } as? NSSecureTextField
         complete = accept
         cancel = reject
         window.makeFirstResponder((fields.first as NSView?) ?? yes)
     }
     @objc private func acceptPanel() { complete?() }
     @objc private func rejectPanel() { cancel?() }
-    private func dismiss() {
-        card?.removeFromSuperview()
-        card = nil
+    private func clearPanel() {
         complete = nil
         cancel = nil
+        if let passwordField {
+            // The window shares its editor. Clear only the one still
+            // attached to this field, before removing it from the window.
+            passwordField.currentEditor()?.string = ""
+            passwordField.abortEditing()
+            passwordField.stringValue = ""
+            self.passwordField = nil
+        }
+        card?.removeFromSuperview()
+        card = nil
+    }
+    private func dismiss() {
+        clearPanel()
         enableInput()
         window.makeFirstResponder(terminal)
     }
@@ -407,9 +428,15 @@ import CMoke
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { decide([:]) }
     }
     private var inspection: UUID?
-    private func finish() {
+    private func retire() {
         closing = true
+        inspection = nil
+        checking = false
+        clearPanel()
         terminal.retire()
+    }
+    private func finish() {
+        retire()
         host.shutdown()
     }
 
