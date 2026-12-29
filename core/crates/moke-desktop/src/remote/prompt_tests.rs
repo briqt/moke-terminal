@@ -12,6 +12,8 @@ use moke_kernel::{
 };
 use std::{collections::HashMap, time::Duration};
 
+mod trust;
+
 fn desktop(trust: Value) -> Desktop {
     desktop_with_hosts(trust, Value::Null)
 }
@@ -26,6 +28,7 @@ fn with_trust_write(trust: Value, outcome: Write) -> Desktop {
 
 #[derive(Clone)]
 enum Write {
+    Persist { networks: Value },
     Reply(StoreReply),
     Winner(Value),
     Refreshed(Value),
@@ -37,6 +40,12 @@ fn store_desktop(trust: Value, hosts: Value, outcome: Write) -> Desktop {
         let outcome = outcome.clone();
         let mut disk: HashMap<Block, (u64, StoreBytes)> =
             [(Block::Trust, (1, trust.to_string().into_bytes().into()))].into();
+        if let Write::Persist { networks } = &outcome {
+            disk.insert(
+                Block::Networks,
+                (1, networks.to_string().into_bytes().into()),
+            );
+        }
         if !hosts.is_null() {
             disk.insert(Block::Hosts, (1, hosts.to_string().into_bytes().into()));
         }
@@ -76,6 +85,7 @@ fn store_desktop(trust: Value, hosts: Value, outcome: Write) -> Desktop {
                 name: Block::Trust,
                 waiter: Some(waiter),
                 expected,
+                bytes: Some(bytes),
                 ..
             } => {
                 let current = disk.get_mut(&Block::Trust).unwrap();
@@ -86,6 +96,12 @@ fn store_desktop(trust: Value, hosts: Value, outcome: Write) -> Desktop {
                     return StoreReply::Conflict;
                 }
                 assert!(claim(waiter));
+                if matches!(outcome, Write::Persist { .. }) {
+                    *current = (expected + 1, bytes);
+                    return StoreReply::Durable {
+                        version: expected + 1,
+                    };
+                }
                 if let Write::Cancel(cancel) = &outcome {
                     cancel.store(true, Ordering::Release);
                     return StoreReply::TrustRolledBack;
@@ -891,7 +907,7 @@ async fn check_credentials(d: &Desktop) {
 
 // Use a real session request so the store sees the kernel's single-use proof.
 fn verify_write(trust: Value, outcome: Write) -> (bool, bool, Vec<Value>, Value) {
-    use moke_kernel::session::{Membership, Seed, Text};
+    use moke_kernel::session::Membership;
     let first = trust["node:22"].is_null();
     let refresh = matches!(outcome, Write::Refreshed(_));
     let cancel = if let Write::Cancel(flag) = &outcome {
@@ -909,16 +925,7 @@ fn verify_write(trust: Value, outcome: Write) -> (bool, bool, Vec<Value>, Value)
             let login = Login::new(d.port.clone(), host, op.serial, d.catalog.clone(), cancel,
                 move |event, body| tx.send((event, body)).unwrap());
             d.register(login.clone());
-            let seed = Seed {
-                id: "verify".into(), target: login.host.target.clone(), epoch: 0,
-                text: Text {
-                    connecting: String::new(), failed: String::new(), errors: Default::default(),
-                    disconnected: String::new(), normal: String::new(), interrupted: String::new(),
-                    command_exit: String::new(),
-                },
-                size: moke_vt::Size { cols: 80, rows: 24, cell_width: 8, cell_height: 16 },
-                cursor: 0, palette: None, history: 100, forwards: vec![],
-            };
+            let seed = trust::seed(&login);
             let (tx, mut answer) = tokio::sync::oneshot::channel();
             let admitted = d.port.open_session(op, seed, Membership::Absent, Box::new(move |opening| {
                 Box::pin(async move {
