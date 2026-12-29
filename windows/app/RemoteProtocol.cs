@@ -9,10 +9,28 @@ using System.Text.Json.Nodes;
 
 namespace MokeTerminal;
 
+internal sealed record OpenChoice(string Source, string Key)
+{
+    internal static OpenChoice Shell(string id) => new("shell", id);
+    internal static OpenChoice For(RemoteHost host) => new(host.Source, host.Config ? host.Name : host.Id);
+    internal static OpenChoice Read(JsonElement value) =>
+        value.Str("sshConfig") is { Length: > 0 } alias ? new("config", alias) :
+        value.Str("host") is { Length: > 0 } id ? new("saved", id) :
+        Shell(value.ValueKind == JsonValueKind.String ? value.GetString()! : "");
+
+    internal JsonNode? Patch() => Source switch
+    {
+        "config" => new JsonObject { ["sshConfig"] = Key },
+        "saved" => new JsonObject { ["host"] = Key },
+        _ => Key == "" ? null : JsonValue.Create(Key)
+    };
+}
+
 internal sealed record RemoteHost(string Id, string Revision, string Name, string Group,
     string Address, int Port, string User, long Last)
 {
     internal string Source { get; init; } = "saved";
+    internal OpenChoice? Lookup { get; init; }
     internal string Route { get; init; } = "";
     internal string Mode { get; init; } = "native";
     internal string Reason { get; init; } = "";
@@ -99,7 +117,9 @@ internal sealed record RemoteHost(string Id, string Revision, string Name, strin
         Protocol == other.Protocol && User == other.User && Address == other.Address && Port == other.Port &&
         RouteNetwork == other.RouteNetwork;
 
-    internal JsonObject Reference() => new() { ["source"] = Source, ["id"] = Id, ["revision"] = Revision };
+    internal JsonObject Reference() => Lookup is { } choice
+        ? new() { ["source"] = Source, ["id"] = Id, ["name"] = Label, ["default"] = choice.Patch() }
+        : new() { ["source"] = Source, ["id"] = Id, ["revision"] = Revision };
 
     // Rust validates the complete record. Catch incomplete fields before sending, especially
     // ports that cannot be represented as a JSON integer.
@@ -492,6 +512,16 @@ internal sealed class Connection(RemoteHost target)
     internal bool Snapshot(JsonElement value)
     {
         if (value.Flag("restored") && value.Number("attempt") == 0) return Attempt == 0;
+        if (Target.Lookup is { } lookup)
+        {
+            var card = value.Field("card");
+            if (Attempt != 0 || value.Number("attempt") == 0 || lookup != OpenChoice.Read(card.Field("default")) ||
+                RemoteHost.Read(card) is not { } found || found.Source != lookup.Source ||
+                found.Id != value.Str("host") || found.Source != value.Str("source") ||
+                (found.Config ? found.Route != value.Str("route") : found.Id != lookup.Key)) return false;
+            Target = found;
+            Pending = found.Tmux;
+        }
         if (value.Str("source") != Target.Source || value.Str("host") != Target.Id ||
             (Target.Config && Target.Route != "" && value.Str("route") != Target.Route)) return false;
         var stage = value.Str("stage");

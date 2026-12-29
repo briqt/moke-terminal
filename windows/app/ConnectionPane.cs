@@ -85,7 +85,7 @@ public sealed partial class MainWindow
                     Report("login", result.Str("code"), row, LoginError(login, false, titled: false));
                 return;
             }
-            if (open != null && !result.Ok() && login.Attempt == 0)
+            if (open != null && !result.Ok() && login.Attempt == 0 && login.Target.Lookup == null)
             {
                 // A failed snapshot may replace an earlier starting snapshot in the poll queue.
                 string code = result.Str("code");
@@ -212,8 +212,9 @@ public sealed partial class MainWindow
         }
         else if (login.Stage == "disconnected")
         {
-            bool staleConfig = login.Target.Config && login.Error is "conflict" or "missing";
-            string message = staleConfig ? Strings.ConfigChanged : LoginError(login, pane.Jump);
+            bool staleConfig = login.Target.Config && login.Target.Lookup == null && login.Error is "conflict" or "missing";
+            string message = login.Target.Lookup is { Source: "config" } choice && login.Error == "missing"
+                ? Strings.MissingAlias(choice.Key) : staleConfig ? Strings.ConfigChanged : LoginError(login, pane.Jump);
             bool cleared = login.Attempt != 0 && login.ClearedFingerprint == login.Attempt;
             if (cleared) message = Strings.KeyCleared;
             void Restart()
@@ -236,7 +237,8 @@ public sealed partial class MainWindow
             }
             else if (login.Command == 0)
             {
-                (string, Action) next = staleConfig ? (Strings.Hosts, ShowHosts) : (Strings.Reconnect, Restart);
+                (string, Action) next = staleConfig ? (Strings.Hosts, ShowHosts) :
+                    (login.Target.Lookup == null ? Strings.Reconnect : Strings.Retry, Restart);
                 if (!cleared && pane.Detail.Length != 0) NotifyDetails(row, message, pane.Detail, next);
                 else NotifySession(row, message, next, (Strings.ClosePane, () => RequestClose(row)));
             }

@@ -170,6 +170,7 @@ public sealed partial class MainWindow
                 UpdateHostTargets();
                 if (!editingHost && savedHosts.Any(h => h.RouteNetwork != ""))
                     ReadNetworks(ok => { if (ok && browsing && !editingHost) DrawCards(); });
+                if (previous == null || !previous.SequenceEqual(savedHosts) || !previousConfig.SequenceEqual(configuration)) UpdateDefault();
             }
             if (browsing && (previousError != listError || previousConfigError != configError ||
                 previous == null || !previous.SequenceEqual(savedHosts!) || !previousConfig.SequenceEqual(configuration)
@@ -319,6 +320,7 @@ public sealed partial class MainWindow
                     var label = NetworkName(target.RouteNetwork);
                     hint = hint == "" ? label : hint + " · " + label;
                 }
+                if (OpenChoice.For(target) == defaultId) hint = hint == "" ? Strings.Default : $"{Strings.Default} · {hint}";
                 Cell(cells, HostCard(target.Id, target.Label, target.Target, hint, target),
                     i % span, offset + i / span);
                 ++i;
@@ -336,7 +338,7 @@ public sealed partial class MainWindow
         int count = savedHosts.Count + configuration.Count(h => showHidden || !h.Hidden);
         HostCount.Text = count == 0 ? "" : count.ToString();
         foreach (var row in sessions)
-            if (row.Remote is { } login)
+            if (row.Remote is { Target.Lookup: null } login)
                 row.ShowEndpoint(!(login.Target.Config ? configuration : savedHosts).Any(login.Target.SameEndpoint));
     }
 
@@ -429,6 +431,8 @@ public sealed partial class MainWindow
             };
             actions.Items.Add(item);
         }
+        if (target is { CanConnect: true } && OpenChoice.For(target) != defaultId)
+            ActionItem(Strings.SetDefault, () => SetDefault(OpenChoice.For(target)));
         if (target is { Config: true })
             ActionItem(Strings.Details, () => ShowDetails(target, open));
         else if (target != null)

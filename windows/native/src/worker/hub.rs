@@ -702,6 +702,7 @@ impl Hub {
             Op::Restart
                 if self.index(view).is_some_and(|i| {
                     self.views[i].login.is_some() || self.views[i].deferred_host().is_some()
+                        || self.views[i].item.get("default").is_some()
                 }) =>
             {
                 return self.request(kernel, job);

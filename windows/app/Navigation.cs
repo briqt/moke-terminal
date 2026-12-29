@@ -307,7 +307,6 @@ public sealed partial class MainWindow
             shells.Clear();
             foreach (var item in catalog.Field("items").EnumerateArray())
                 shells.Add((item.Str("id"), item.Str("name")));
-            Describe(Add, Strings.New(shells.Find(s => s.Id == catalog.Str("default")).Name ?? ""));
             UpdateDefault();
             FillMenu();
             if (browsing) DrawCards();

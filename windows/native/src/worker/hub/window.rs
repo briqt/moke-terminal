@@ -118,6 +118,10 @@ impl Hub {
                     return;
                 };
                 let v = &self.views[i];
+                // An unresolved default has no witnessed route to restore.
+                if v.item.get("default").is_some() && v.link.is_none() {
+                    continue;
+                }
                 let Some(pane) = Pane::snapshot(
                     v.restore.as_ref(),
                     v.link.as_deref(),

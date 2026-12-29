@@ -22,6 +22,8 @@ use tokio::sync::{Mutex, MutexGuard, watch};
 
 mod answer;
 mod config;
+mod defaults;
+pub use defaults::remote_default;
 mod keys;
 mod login;
 mod networks;
