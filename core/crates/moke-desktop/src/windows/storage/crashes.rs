@@ -2,9 +2,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Isolated from the settings lock, backup blocks and shell discovery.
+mod emergency;
 use super::{Storage, private};
 use crate::new_id;
 use crate::windows::crash::Capture;
+pub use emergency::Emergency;
 use moke_domain::crash::{LIMIT, MAX_BYTES, allow_notice};
 use serde_json::Value;
 use std::{
@@ -20,19 +22,19 @@ struct Key {
     id: String,
 }
 
+fn valid_id(s: &str) -> bool {
+    s.len() == 32
+        && s.bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
+
 impl Key {
     fn parse(name: &str) -> Option<Self> {
         let (time, id) = name
             .strip_prefix("report_")?
             .strip_suffix(".json")?
             .split_once('_')?;
-        if time.len() != 13
-            || !time.bytes().all(|b| b.is_ascii_digit())
-            || id.len() != 32
-            || !id
-                .bytes()
-                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-        {
+        if time.len() != 13 || !time.bytes().all(|b| b.is_ascii_digit()) || !valid_id(id) {
             return None;
         }
         Some(Self {
@@ -97,31 +99,34 @@ fn read_report(dir: &Storage, key: &Key) -> io::Result<Option<Value>> {
     Ok(Capture::read(&bytes, &key.id, &key.utc()?))
 }
 
+fn publish(dir: &Storage, capture: &Capture, time: u64, id: &str) -> io::Result<()> {
+    let key =
+        Key::parse(&format!("report_{time:013}_{id}.json")).ok_or(io::ErrorKind::InvalidData)?;
+    let bytes = capture
+        .encode(id, &key.utc()?)
+        .ok_or(io::ErrorKind::InvalidData)?;
+    // Do not grow the directory if a previous eviction still fails.
+    entries(dir)?;
+    dir.write(&key.name, &bytes, || true)?;
+    entries(dir)?;
+    Ok(())
+}
+
 impl Storage {
     pub fn record_crash(&self, capture: &Capture) -> io::Result<()> {
         let now = SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)
             .map_err(io::Error::other)?
-            .as_millis();
+            .as_millis() as u64;
         self.record_at(capture, now)
     }
 
-    fn record_at(&self, capture: &Capture, now: u128) -> io::Result<()> {
+    fn record_at(&self, capture: &Capture, now: u64) -> io::Result<()> {
         let dir = Storage::at(self.root.join("crashes"))?;
-        let _lock = dir.lock()?;
-        let key = Key::parse(&format!(
-            "report_{now:013}_{}.json",
-            new_id().map_err(|e| io::Error::other(e.to_string()))?
-        ))
-        .ok_or(io::ErrorKind::InvalidData)?;
-        let bytes = capture
-            .encode(&key.id, &key.utc()?)
-            .ok_or(io::ErrorKind::InvalidData)?;
-        // Do not grow the directory if a previous eviction still fails.
-        entries(&dir)?;
-        dir.write(&key.name, &bytes, || true)?;
-        entries(&dir)?;
-        Ok(())
+        // The panic hook may still be holding this lock on another thread.
+        let _lock = private::try_lock(&dir.root.join("store.lock"))?;
+        let id = new_id().map_err(|e| io::Error::other(e.to_string()))?;
+        publish(&dir, capture, now, &id)
     }
 
     /// Claim before presenting anything. A crash during presentation must
@@ -133,6 +138,7 @@ impl Storage {
         }
         let dir = Storage::at(path)?;
         let _lock = private::try_lock(&dir.root.join("store.lock"))?;
+        emergency::recover(&dir)?;
         let keys = entries(&dir)?;
         let Some(first) = keys.first() else {
             return Ok(None);
@@ -166,6 +172,7 @@ impl Storage {
         }
         let dir = Storage::at(path)?;
         let _lock = private::try_lock(&dir.root.join("store.lock"))?;
+        emergency::recover(&dir)?;
         let mut list = Vec::new();
         for key in entries(&dir)? {
             let report = read_report(&dir, &key).ok().flatten();
