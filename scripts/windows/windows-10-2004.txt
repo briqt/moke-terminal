@@ -28,6 +28,7 @@ mpr.dll
 mscms.dll
 msimg32.dll
 msvcrt.dll
+ncrypt.dll
 ninput.dll
 ntdll.dll
 ole32.dll
