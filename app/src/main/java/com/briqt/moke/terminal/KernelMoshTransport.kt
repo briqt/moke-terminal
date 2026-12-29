@@ -126,10 +126,9 @@ internal class KernelMoshTransport(
     }
 }
 
-private const val SERVER_MISSING = "MoshServerMissing"
 /** The server started, but its first screen never arrived. */
 private const val UNANSWERED = "Unanswered"
 
 /** Secure shell reached the host although mosh never did, so it is offered for this time. Not for a mosh connection that broke later. */
 internal fun moshRecovery(failureKey: String): NetworkRecovery? =
-    NetworkRecovery(RecoveryKind.USE_SSH).takeIf { failureKey == SERVER_MISSING || failureKey == UNANSWERED }
+    NetworkRecovery(RecoveryKind.USE_SSH).takeIf { moshSshRetry(failureKey) }

@@ -307,3 +307,38 @@ pub fn check_host_draft(d: &HostDraft) -> HostDraftCheck {
         errors,
     }
 }
+
+/// Preserve hand-edited ports, even when switching between SSH and mosh.
+pub fn switched_host_port(port: &str, was_telnet: bool, telnet: bool) -> Option<u16> {
+    match (was_telnet, telnet, port) {
+        (false, true, "22") => Some(23),
+        (true, false, "23") => Some(22),
+        _ => None,
+    }
+}
+
+/// An explicit SSH retry is offered only before the first mosh screen.
+pub fn mosh_ssh_retry(failure: &str) -> bool {
+    matches!(failure, "MoshServerMissing" | "Unanswered")
+}
+
+#[test]
+fn transport_changes_preserve_custom_ports_and_established_sessions() {
+    for (port, from, to, expected) in [
+        ("22", false, true, Some(23)),
+        ("23", true, false, Some(22)),
+        ("23", false, false, None),
+        ("22", true, true, None),
+        ("022", false, true, None),
+        ("2222", false, true, None),
+        ("", true, false, None),
+    ] {
+        assert_eq!(switched_host_port(port, from, to), expected);
+    }
+    for failure in ["MoshServerMissing", "Unanswered"] {
+        assert!(mosh_ssh_retry(failure));
+    }
+    for failure in ["", "MoshTimeout", "MoshUnparsed", "MoshConnectFailed:Limit", "Auth"] {
+        assert!(!mosh_ssh_retry(failure));
+    }
+}

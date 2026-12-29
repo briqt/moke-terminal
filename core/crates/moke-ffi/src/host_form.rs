@@ -123,3 +123,13 @@ pub fn form_username(text: String) -> bool {
 pub fn parse_forward_ports(text: String) -> ForwardPorts {
     domain::parse_forward_ports(&text)
 }
+
+#[uniffi::export]
+pub fn switched_host_port(port: String, was_telnet: bool, telnet: bool) -> Option<i32> {
+    domain::switched_host_port(&port, was_telnet, telnet).map(i32::from)
+}
+
+#[uniffi::export]
+pub fn mosh_ssh_retry(failure: String) -> bool {
+    domain::mosh_ssh_retry(&failure)
+}

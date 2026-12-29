@@ -49,6 +49,7 @@ import com.briqt.moke.core.uniffi.HostDraft
 import com.briqt.moke.core.uniffi.HostDraftError
 import com.briqt.moke.core.uniffi.LoadState
 import com.briqt.moke.core.uniffi.checkHostDraft
+import com.briqt.moke.core.uniffi.switchedHostPort
 import com.briqt.moke.data.AuthType
 import com.briqt.moke.data.Host
 import com.briqt.moke.data.HostProtocol
@@ -302,13 +303,12 @@ fun HostEditScreen(
                 options = listOf("SSH", "mosh", "Telnet"),
                 selectedIndex = if (isTelnet) 2 else if (useMosh) 1 else 0,
                 onSelect = { index ->
+                    switchedHostPort(port.trim(), isTelnet, index == 2)?.let { port = it.toString() }
                     if (index < 2) {
                         useMosh = index == 1
-                        if (isTelnet && port.trim() == "23") port = "22"
                         hostProtocol = HostProtocol.SSH
                     } else if (!isTelnet) {
                         hostProtocol = HostProtocol.TELNET
-                        if (port.trim() == "22") port = "23"
                         choosingDevice = false
                     }
                 },

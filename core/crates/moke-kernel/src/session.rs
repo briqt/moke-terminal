@@ -47,6 +47,7 @@ pub use status::{ProgramStatus, display_label};
 use std::sync::{Mutex, atomic::Ordering};
 use std::{pin::Pin, sync::Arc, time::Duration};
 pub use telnet::{TelnetCoding, TelnetOptions};
+pub use moke_telnet::{Backspace as TelnetBackspace, Charset as TelnetCharset};
 use tokio::sync::{mpsc, oneshot, watch};
 
 /// Rows a terminal keeps unless its host asks for another number.
@@ -158,6 +159,13 @@ impl Session {
     pub async fn cancel_approval(&self) -> Result<(), Closed> {
         self.turn(|d| d.approval_cancelled = true).await
     }
+    /// Direct sessions can roam even when the host has no network bridge.
+    pub fn path_changed(&self) {
+        if let Some(Some(control)) = self.driver.get() {
+            control.path_changed();
+        }
+    }
+
     pub fn begin_resume(&self, epoch: u64) {
         self.resume.send_if_modified(|s| {
             if epoch <= s.0 || (s.1 == Some(false) && self.driver.get().is_some()) {
@@ -170,6 +178,10 @@ impl Session {
             true
         });
     }
+    pub fn reviewing(&self, epoch: u64) -> bool {
+        *self.resume.borrow() == (epoch, None) && !self.stopped()
+    }
+
     pub fn reconcile_resume(&self, epoch: u64, authorized: bool) {
         self.resume.send_if_modified(|s| {
             if s.0 != epoch || s.1.is_some() {
