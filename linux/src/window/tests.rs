@@ -903,6 +903,9 @@ fn session_rows() {
             .len()
             == 6
     });
+    until("shell home directory", || {
+        ui.panes.borrow().iter().all(|p| p.session["idle"] == "~")
+    });
     let before = titles();
     capture(&ui, &dir, "six.png");
     for (n, view) in views.iter().enumerate() {
@@ -914,8 +917,24 @@ fn session_rows() {
         });
     }
     let last = views[5];
-    assert!(ui.edit_title(last));
+    let row = ui.panes.borrow()[5].row.clone();
+    ui.row_menu(last, &row, 40., 15.);
+    let menu = row
+        .last_child()
+        .unwrap()
+        .downcast::<gtk::Popover>()
+        .unwrap();
+    until("row menu", || menu.is_mapped());
+    menu.child()
+        .unwrap()
+        .downcast::<gtk::Button>()
+        .unwrap()
+        .emit_clicked();
     let field = ui.panes.borrow()[5].editor.clone();
+    until("editing the title", || {
+        gtk::prelude::WidgetExt::is_visible(&field)
+    });
+    capture(&ui, &dir, "edit-title.png");
     field.set_text("Build");
     field.emit_activate();
     until("rename", || {
@@ -929,7 +948,18 @@ fn session_rows() {
     assert!(ui.edit_title(last));
     field.set_text("");
     field.emit_activate();
-    until("restore automatic title", || titles()[4] != "Build");
+    until("restore automatic title", || {
+        titles()[4] != "Build" && ui.screen.context().is_some()
+    });
+    enter(&ui, "mkdir sources && cd sources");
+    until("directory title", || {
+        ui.title.title() == "sources"
+            && ui.panes.borrow()[4]
+                .row
+                .subtitle()
+                .is_some_and(|s| s.ends_with("/sources"))
+    });
+    capture(&ui, &dir, "directory-title.png");
     ui.shutdown();
     until("stopped", || ui.host.drained());
 }

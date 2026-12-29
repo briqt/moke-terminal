@@ -79,6 +79,24 @@ impl Window {
             }
         ));
         row.add_controller(click);
+        let context = gtk::GestureClick::new();
+        context.set_button(gdk::BUTTON_SECONDARY);
+        context.connect_pressed(glib::clone!(
+            #[weak(rename_to=ui)]
+            self,
+            #[weak]
+            row,
+            #[weak]
+            editor,
+            move |gesture, _, x, y| {
+                if gtk::prelude::WidgetExt::is_visible(&editor) {
+                    return;
+                }
+                gesture.set_state(gtk::EventSequenceState::Claimed);
+                ui.row_menu(view, &row, x, y);
+            }
+        ));
+        row.add_controller(context);
         editor.connect_activate(glib::clone!(
             #[weak(rename_to=ui)]
             self,
@@ -110,6 +128,30 @@ impl Window {
         editor
     }
 
+    pub(super) fn row_menu(self: &Rc<Self>, view: u64, row: &adw::ActionRow, x: f64, y: f64) {
+        let menu = gtk::Popover::new();
+        menu.set_parent(row);
+        menu.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+        let rename = gtk::Button::with_label(tr("Edit title", "修改标题"));
+        rename.add_css_class("flat");
+        rename.set_sensitive(self.panes.borrow().iter().any(|p| {
+            p.view == view && p.session["title"].is_string() && p.session["stage"] != "selecting"
+        }));
+        rename.connect_clicked(glib::clone!(
+            #[weak(rename_to=ui)]
+            self,
+            #[weak]
+            menu,
+            move |_| {
+                menu.popdown();
+                ui.edit_title(view);
+            }
+        ));
+        menu.set_child(Some(&rename));
+        menu.connect_closed(|p| p.unparent());
+        menu.popup();
+    }
+
     pub(super) fn edit_title(&self, view: u64) -> bool {
         let panes = self.panes.borrow();
         let Some(pane) = panes.iter().find(|p| {
@@ -120,10 +162,24 @@ impl Window {
         }) else {
             return false;
         };
+        let Some(attempt) = pane.session["attempt"].as_u64() else {
+            return false;
+        };
+        pane.edit_attempt.set(Some(attempt));
+        let custom = pane.session["userTitle"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
         let row = pane.row.clone();
         let editor = pane.editor.clone();
         drop(panes);
-        editor.set_text(&row.title());
+        editor.set_text(&custom);
+        let placeholder = row.title();
+        editor.set_placeholder_text(Some(if custom.is_empty() {
+            placeholder.as_str()
+        } else {
+            tr("Automatic title", "自动标题")
+        }));
         row.set_title("");
         row.set_subtitle("");
         editor.set_visible(true);
@@ -141,12 +197,18 @@ impl Window {
             return;
         };
         let text = pane.editor.text();
-        let changed = pane.session["title"] != text.as_str();
+        let Some(attempt) = pane.edit_attempt.take() else {
+            return;
+        };
+        let changed =
+            pane.session["attempt"] == attempt && pane.session["userTitle"] != text.as_str();
         pane.editor.set_visible(false);
         pane.display();
         drop(panes);
         if save && changed {
-            self.request(json!({"op":"rename","view":view,"title":text.as_str()}));
+            self.request(
+                json!({"op":"rename","view":view,"attempt":attempt,"title":text.as_str()}),
+            );
         }
         if save && self.focus.get().view == view {
             self.focus_input();
