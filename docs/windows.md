@@ -34,7 +34,7 @@ prompt for their passphrase at login unless you choose **Save passphrase**.
 Choose another saved SSH host as a single jump host. **Save and connect**
 checks each host key separately. Check the address and port on each prompt.
 A startup command runs on the destination when multiplexing is off.
-If a host key changes, the connection stops. After verifying the server,
+If a host key changes, Moke rejects the connection. After verifying the server,
 you can clear the saved fingerprint for that hop and reconnect manually.
 **Delete key** lists hosts that still need the selected key. Change their
 authentication settings before removing it.
@@ -42,10 +42,10 @@ authentication settings before removing it.
 **SSH configuration** lists read-only entries from your user and system SSH
 files. Supported direct connections can use configured keys. For entries
 marked **Local ssh required**, such as those using a jump host, run `ssh`
-in a local shell. Select an **Unavailable** entry to see why it cannot connect.
+in a local shell. Select an entry marked **Can't connect** to see why.
 
 On a saved SSH host, set **Terminal multiplexer** to **tmux**.
-After login, choose a remote session or **Use a regular shell** when offered. Open
+After login, select a remote session or **Use a plain shell** when offered. Open
 **Other remote sessions** under the host in the sidebar to switch sessions.
 
 When available, choose **New remote session** in either list. An empty list
@@ -93,15 +93,16 @@ Find includes local scrollback unless the bar says **Current screen only**.
 In **Settings → Terminal and input**, **Open menu** is the default right-click
 action with or without **Copy on selection**. **Copy or paste** copies selected
 text or pastes if nothing is selected, and becomes **Paste** when selections
-are copied automatically. Programs that capture the mouse receive regular
+are copied automatically. Programs in mouse mode receive regular
 right-clicks. Shift+right-click opens the terminal menu.
 
 In remote sessions opened from the app, the wheel scrolls the tmux history and
 dragging selects text on the visible screen. A click still reaches tmux. With
 several tmux panes in a window, or a program that uses the mouse, hold Shift to
-select. **tmux scrolling** turns on mouse mode for these sessions and adjusts
-the wheel bindings that still have their defaults. Turn it off to leave
-sessions opened later unchanged. The wheel then sends arrow keys there.
+select. **tmux scrolling** enables mouse mode for the remote session and
+adjusts the server's default tmux wheel bindings. These changes also affect
+other connections. Turning it off leaves existing changes in place. In new
+sessions, the wheel sends arrow keys instead.
 
 At a server login prompt, pasting supplies only the first line without a
 preview. Programs that request bracketed paste receive text directly.
@@ -110,7 +111,9 @@ preview in the current pane. Press Enter to paste or Escape to cancel.
 Ctrl+C stops the rest of a long paste.
 
 Open Settings from the sidebar to change the theme, transparency, font size,
-copy and paste behavior, default shell, starting folder and close prompts.
+copy and paste behavior and close prompts. Under **Terminal and input**,
+choose a shell with **Open by default**. Set its starting folder with
+**Starting folder for new sessions**.
 Changes apply immediately. Repeated font changes are saved together. The
 host stores these settings, the sidebar state and window bounds in the
 profile's `.moke` directory. Each launch starts a fresh session.
@@ -119,7 +122,7 @@ The appearance preview uses the terminal renderer without opening a shell.
 ## About and crash reports
 
 Open **Settings → About** for the app version, process architecture, project
-links and licenses.
+links, the **Changelog** and **Third-party licenses**.
 
 The app keeps up to five local crash reports in `.moke/crashes`. After an
 unexpected exit, open the notice or go to **Settings → About** to inspect
