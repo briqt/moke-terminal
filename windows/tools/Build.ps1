@@ -19,8 +19,13 @@ $env:PATH="$root\linker\bin;$env:PATH"
 [Diagnostics.Process]::GetCurrentProcess().PriorityClass='BelowNormal'
 New-Item -Type Directory -Force -Path $env:TEMP,$env:DOTNET_CLI_HOME | Out-Null
 $dotnet="$env:DOTNET_ROOT\dotnet.exe"
-if ((Get-AuthenticodeSignature $dotnet).Status -ne 'Valid' -or
-    (Get-AuthenticodeSignature "$root\linker\bin\link.exe").Status -ne 'Valid') {throw 'Invalid tool signature'}
+foreach ($tool in $dotnet,"$root\linker\bin\link.exe") {
+    $signature=Get-AuthenticodeSignature -LiteralPath $tool
+    if ($signature.Status -ne 'Valid' -or
+        $signature.SignerCertificate.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName,$false) -cne 'Microsoft Corporation') {
+        throw 'Invalid tool signature or publisher'
+    }
+}
 if ((& $dotnet --version) -ne '10.0.405'){throw 'Unexpected SDK version'}
 $lock=Join-Path (Split-Path $root) 'build.lock'
 $deadline=(Get-Date).AddMinutes(10)
