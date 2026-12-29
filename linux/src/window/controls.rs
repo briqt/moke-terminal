@@ -8,6 +8,11 @@ pub(super) struct Controls {
     pub form: gtk::Box,
     pub address: adw::EntryRow,
     pub user: adw::EntryRow,
+    pub name: adw::EntryRow,
+    pub save: gtk::Button,
+    pub reconnect: adw::Banner,
+    pub editing: RefCell<Option<Value>>,
+    pub cards: RefCell<Vec<Value>>,
     pub port: adw::SpinRow,
     pub connect: gtk::Button,
     saved: gtk::ListBox,
@@ -60,6 +65,8 @@ impl Controls {
             .selection_mode(gtk::SelectionMode::None)
             .css_classes(["boxed-list"])
             .build();
+        let name = adw::EntryRow::builder().title(tr("Name", "名称")).build();
+        fields.append(&name);
         fields.append(&address);
         fields.append(&port);
         fields.append(&user);
@@ -101,6 +108,16 @@ impl Controls {
         Self {
             form,
             saved,
+            name,
+            editing: RefCell::default(),
+            cards: RefCell::default(),
+            save: gtk::Button::with_label(tr("Save", "保存")),
+            reconnect: adw::Banner::builder()
+                .title(tr("Session ended.", "会话已结束。"))
+                .button_label(tr("Reconnect", "重新连接"))
+                .revealed(true)
+                .visible(false)
+                .build(),
             notice,
             section,
             address,
@@ -241,18 +258,31 @@ impl Window {
                 }
             ));
             buttons.append(&cancel);
+            if !login {
+                buttons.append(&c.save);
+            }
             buttons.append(action);
             box_.append(&buttons);
         }
+        c.save.connect_clicked(glib::clone!(
+            #[weak(rename_to=ui)]
+            self,
+            move |_| ui.submit_host(false)
+        ));
+        c.reconnect.connect_button_clicked(glib::clone!(
+            #[weak(rename_to=ui)]
+            self,
+            move |_| ui.restart()
+        ));
         c.connect.connect_clicked(glib::clone!(
             #[weak(rename_to=ui)]
             self,
-            move |_| ui.connect()
+            move |_| ui.submit_host(true)
         ));
         c.user.connect_entry_activated(glib::clone!(
             #[weak(rename_to=ui)]
             self,
-            move |_| ui.connect()
+            move |_| ui.submit_host(true)
         ));
         c.answer.connect_clicked(glib::clone!(
             #[weak(rename_to=ui)]
@@ -278,6 +308,7 @@ impl Window {
             content.append(&scroll);
         }
         content.append(&self.screen);
+        content.append(&c.reconnect);
         let main = adw::ToolbarView::new();
         main.add_top_bar(&bar);
         self.toast.set_child(Some(&content));
@@ -294,7 +325,7 @@ impl Window {
             Propagation::Proceed,
             move |_, key, _, state| {
                 use gdk::{Key, ModifierType as M};
-                if ui.confirming.get() {
+                if ui.window.visible_dialog().is_some() {
                     return Propagation::Proceed;
                 }
                 let mods = state & (M::CONTROL_MASK | M::SHIFT_MASK | M::ALT_MASK);
@@ -328,16 +359,16 @@ impl Window {
         self.controls.question.set(None);
         self.controls.ask.set_visible(false);
         self.screen.set_visible(false);
+        self.controls.reconnect.set_visible(false);
         let c = &self.controls;
         c.form.set_visible(true);
         c.address.grab_focus();
-        if self.profile.is_some() && self.listing.get().is_none() {
+        if self.listing.get().is_none() && self.saving.get().is_none() {
             c.section.set_visible(false);
             c.notice.set_visible(false);
             c.connect.set_sensitive(false);
+            c.save.set_sensitive(false);
             self.listing.set(self.request(json!({"op":"hosts"})));
-        } else if self.profile.is_none() {
-            self.set_temporary(true);
         }
     }
     fn set_temporary(&self, temporary: bool) {
@@ -376,21 +407,55 @@ impl Window {
             return;
         };
         self.set_temporary(
-            self.profile.as_ref().and_then(Profile::status) == Some(State::Temporary),
+            self.profile.is_none()
+                || self.profile.as_ref().and_then(Profile::status) == Some(State::Temporary),
         );
+        c.cards.replace(cards.clone());
         for card in cards {
+            let label = card["name"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .or_else(|| card["address"].as_str())
+                .unwrap_or_default();
             let row = adw::ActionRow::builder()
                 .use_markup(false)
                 .activatable(true)
-                .title(card["address"].as_str().unwrap_or_default())
+                .title(label)
                 .subtitle(format!(
-                    "{} · {}",
+                    "{}@{} · {}",
                     card["user"].as_str().unwrap_or_default(),
+                    card["address"].as_str().unwrap_or_default(),
                     card["port"]
                 ))
                 .title_lines(1)
                 .subtitle_lines(1)
                 .build();
+            let edit = gtk::Button::builder()
+                .icon_name("document-edit-symbolic")
+                .tooltip_text(tr("Edit", "编辑"))
+                .valign(gtk::Align::Center)
+                .css_classes(["flat"])
+                .build();
+            let item = card.clone();
+            edit.connect_clicked(glib::clone!(
+                #[weak(rename_to=ui)]
+                self,
+                move |_| ui.edit_host(Some(item.clone()))
+            ));
+            row.add_suffix(&edit);
+            let remove = gtk::Button::builder()
+                .icon_name("user-trash-symbolic")
+                .tooltip_text(tr("Delete", "删除"))
+                .valign(gtk::Align::Center)
+                .css_classes(["flat"])
+                .build();
+            let item = card.clone();
+            remove.connect_clicked(glib::clone!(
+                #[weak(rename_to=ui)]
+                self,
+                move |_| ui.delete_host(item.clone())
+            ));
+            row.add_suffix(&remove);
             let reference = card.clone();
             row.connect_activated(glib::clone!(
                 #[weak(rename_to=ui)]
@@ -401,32 +466,98 @@ impl Window {
         }
         c.section.set_visible(!cards.is_empty());
         c.connect.set_sensitive(true);
+        c.save.set_sensitive(true);
     }
+
+    pub(super) fn edit_host(&self, card: Option<Value>) {
+        let c = &self.controls;
+        let item = card.as_ref().unwrap_or(&Value::Null);
+        c.address
+            .set_text(item["address"].as_str().unwrap_or_default());
+        c.user.set_text(item["user"].as_str().unwrap_or_default());
+        c.name.set_text(item["name"].as_str().unwrap_or_default());
+        c.port.set_value(item["port"].as_f64().unwrap_or(22.));
+        if card.is_some() {
+            c.name.grab_focus();
+        }
+        c.editing.replace(card);
+    }
+
+    pub(super) fn delete_host(self: &Rc<Self>, card: Value) {
+        let dialog = adw::AlertDialog::new(
+            Some(tr("Delete host?", "删除主机？")),
+            Some(tr("This can't be undone.", "此操作无法撤销。")),
+        );
+        let label = line();
+        label.set_text(&format!(
+            "{}@{} · {}",
+            card["user"].as_str().unwrap_or_default(),
+            card["address"].as_str().unwrap_or_default(),
+            card["port"]
+        ));
+        dialog.set_extra_child(Some(&label));
+        dialog.add_response("cancel", tr("Cancel", "取消"));
+        dialog.add_response("delete", tr("Delete", "删除"));
+        dialog.set_close_response("cancel");
+        dialog.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
+        dialog.connect_response(
+            None,
+            glib::clone!(
+                #[weak(rename_to=ui)]
+                self,
+                move |_, answer| {
+                    if answer == "delete"
+                        && ui.controls.form.is_visible()
+                        && ui.saving.get().is_none()
+                    {
+                        let mut command = card.clone();
+                        command["op"] = "deleteHost".into();
+                        ui.save_action(command, false);
+                    }
+                }
+            ),
+        );
+        dialog.present(Some(&self.window));
+    }
+
     pub(super) fn cancel_form(&self) {
         if let Some(id) = self.listing.take() {
-            self.host.cancel(id);
+            self.retire(id);
         }
-        if let Some(id) = self.saving.take() {
-            self.host.cancel(id);
+        if let Some((id, _)) = self.saving.take() {
+            self.retire(id);
         }
-        self.controls.connect.set_sensitive(true);
+        self.controls.form.set_sensitive(true);
         self.controls.form.set_visible(false);
+        self.edit_host(None);
     }
-    fn connect(&self) {
+    fn submit_host(&self, connect: bool) {
         let c = &self.controls;
         if self.saving.get().is_some() || !c.form.is_visible() || !c.connect.is_sensitive() {
             return;
         }
-        let id = self.request(json!({
+        let mut command = json!({
             "op": "saveHost",
+            "name": c.name.text().as_str(),
             "address": c.address.text().as_str(),
             "user": c.user.text().as_str(),
             "port": c.port.value() as u16,
             "auth": "password",
             "tmux": false
-        }));
-        self.saving.set(id);
-        c.connect.set_sensitive(id.is_none());
+        });
+        if let Some(card) = c.editing.borrow().as_ref() {
+            for name in ["id", "revision", "source", "group"] {
+                command[name] = card[name].clone();
+            }
+        }
+        self.save_action(command, connect);
+    }
+    fn save_action(&self, command: Value, connect: bool) {
+        if let Some(id) = self.request(command) {
+            self.saving.set(Some((id, connect)));
+            gtk::prelude::GtkWindowExt::set_focus(&self.window, gtk::Widget::NONE);
+            self.controls.form.set_sensitive(false);
+        }
     }
 
     pub(super) fn focus_input(&self) {

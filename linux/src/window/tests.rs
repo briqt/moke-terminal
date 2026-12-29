@@ -104,6 +104,7 @@ fn desktop_session() {
         .set_text(&std::net::Ipv4Addr::LOCALHOST.to_string());
     c.user.set_text(&user);
     c.port.set_value(port.into());
+    until("host list", || c.connect.is_sensitive());
     c.connect.emit_clicked();
     until("fingerprint", || {
         c.question.get().is_some() && c.detail.is_visible()
@@ -116,7 +117,22 @@ fn desktop_session() {
     });
     cancel_login(&ui);
     ui.show_form();
-    c.connect.emit_clicked();
+    until("saved host", || {
+        c.connect.is_sensitive() && !c.cards.borrow().is_empty()
+    });
+    let saved = c.cards.borrow()[0].clone();
+    ui.edit_host(Some(saved));
+    c.name.set_text("Test");
+    c.save.emit_clicked();
+    until("host revision", || {
+        c.cards
+            .borrow()
+            .first()
+            .is_some_and(|h| h["name"] == "Test")
+    });
+    capture(&ui, &dir, "hosts.png");
+    let reference = c.cards.borrow()[0].clone();
+    ui.open_pane(Some(reference));
     until("password after cancel", || {
         c.password.is_visible() && c.answer.is_sensitive()
     });
@@ -133,6 +149,21 @@ fn desktop_session() {
     until("SSH output", || screen.output().contains("SSH 已连接"));
     assert!(!screen.output().contains("stale"));
     capture(&ui, &dir, "ssh.png");
+    enter(&ui, "exit");
+    until("disconnected", || c.reconnect.is_visible());
+    ui.restart();
+    until("new login attempt", || {
+        c.password.is_visible() && c.answer.is_sensitive()
+    });
+    assert_eq!(remote.view, ui.focus.get().view);
+    assert_ne!(remote.attempt, ui.focus.get().attempt);
+    c.password.set_text(&secret);
+    c.answer.emit_clicked();
+    until("reconnected", || screen.context().is_some());
+    enter(&ui, r#"printf '%s %s\n' 'SSH' 'reconnected'"#);
+    until("new remote shell", || {
+        screen.output().contains("SSH reconnected")
+    });
     screen.preedit("still composing");
     let other = screen.context().unwrap();
     ui.cycle(false);
@@ -294,7 +325,9 @@ fn exit_during_close_check(ui: &Rc<Window>) {
     ui.close(view);
     ui.check_close(view);
     until("foreground after exit", || {
-        ui.checking.get().is_none() && ui.panes.borrow().len() == 1
+        ui.checking.get().is_none()
+            && ui.retired.borrow().is_empty()
+            && ui.panes.borrow().len() == 1
     });
     assert_eq!(ui.focus.get().view, original);
     assert!(!ui.confirming.get());

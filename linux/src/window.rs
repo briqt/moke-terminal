@@ -60,7 +60,8 @@ pub struct Window {
     size: Cell<Option<Size>>,
     focus: Cell<Focus>,
     sequence: Cell<u64>,
-    saving: Cell<Option<u64>>,
+    retired: RefCell<std::collections::HashSet<u64>>,
+    saving: Cell<Option<(u64, bool)>>,
     listing: Cell<Option<u64>>,
     profile: Option<Profile>,
     checking: Cell<Option<(u64, u64)>>,
@@ -158,6 +159,7 @@ impl Window {
             size: Cell::default(),
             focus: Cell::default(),
             sequence: Cell::default(),
+            retired: RefCell::default(),
             saving: Cell::default(),
             listing: Cell::default(),
             profile,
@@ -401,7 +403,7 @@ impl Window {
         if let Some((id, target)) = self.checking.get()
             && target == view
         {
-            self.host.cancel(id);
+            self.retire(id);
             self.checking.set(None);
             self.window.set_sensitive(true);
         }
@@ -427,6 +429,9 @@ impl Window {
         self.title
             .set_subtitle(pane.group.as_deref().unwrap_or_default());
         let ready = pane.session["stage"] == "ready";
+        self.controls.reconnect.set_visible(
+            pane.session["stage"] == "disconnected" && !self.controls.form.is_visible(),
+        );
         let prompt = pane.prompt.clone();
         drop(panes);
         if self.controls.form.is_visible() {
@@ -510,6 +515,12 @@ impl Window {
         };
         match kind {
             "session" => {
+                if p.session["attempt"] != data["attempt"] {
+                    p.prompt = None;
+                    if self.focus.get().view == view {
+                        self.screen.accept(None);
+                    }
+                }
                 p.session = data.clone();
                 let stage = match data["stage"].as_str() {
                     Some("ready") if p.group.is_none() => tr("Running", "运行中"),
@@ -528,13 +539,17 @@ impl Window {
                     p.prompt = None;
                 }
             }
-            "trustNotSaved" if data["attempt"] == view => {
+            "trustNotSaved" if data["attempt"].is_u64() && data["attempt"] == p.session["attempt"] => {
+                drop(panes);
                 self.error(tr(
                     "Host fingerprint not saved. This key is trusted for this connection only.",
                     "主机指纹未保存，仅本次连接信任此密钥。",
                 ));
+                return;
             }
-            "ask" if data["attempt"] == view => p.prompt = Some(data.clone()),
+            "ask" if data["attempt"].is_u64() && data["attempt"] == p.session["attempt"] => {
+                p.prompt = Some(data.clone())
+            }
             "dismiss"
                 if p.prompt.as_ref().is_some_and(|q| {
                     q["attempt"] == data["attempt"] && q["ask"] == data["ask"]
@@ -553,16 +568,34 @@ impl Window {
         }
     }
 
+    fn retire(&self, id: u64) {
+        // A reply may already be queued when the foreground check is cancelled.
+        self.retired.borrow_mut().insert(id);
+        self.host.cancel(id);
+    }
     fn completed(self: &Rc<Self>, id: u64, event: Value) {
+        if self.retired.borrow_mut().remove(&id) {
+            return;
+        }
         let ok = event["status"] == "ok";
         if self.listing.get() == Some(id) {
             self.listing.set(None);
             self.hosts(if ok { Some(&event["data"]) } else { None });
-        } else if self.saving.get() == Some(id) {
+        } else if let Some((pending, connect)) = self.saving.get()
+            && pending == id
+        {
             self.saving.set(None);
-            self.controls.connect.set_sensitive(true);
-            if ok {
+            self.controls.form.set_sensitive(true);
+            if ok && connect {
                 self.open_pane(Some(event["data"].clone()));
+            } else if ok {
+                self.edit_host(None);
+                self.show_form();
+            } else if event["code"] == "conflict" || event["code"] == "missing" {
+                self.error(tr(
+                    "The host changed. Open it again.",
+                    "主机信息已变更，请重新打开。",
+                ));
             } else if event["code"] != "invalid" {
                 self.storage_error();
             } else {
@@ -576,8 +609,28 @@ impl Window {
         {
             self.finish_check(id, view, ok && event["data"]["state"] == "idle");
         } else if !ok && event["status"] != "cancelled" && event["status"] != "closed" {
-            let failed = self.panes.borrow().iter().any(|p| p.opening == id);
+            let mut panes = self.panes.borrow_mut();
+            let pane = panes.iter_mut().find(|p| p.opening == id);
+            let failed = pane.is_some();
+            if let Some(p) = pane {
+                p.session["stage"] = "disconnected".into();
+                p.prompt = None;
+                p.row.set_subtitle(if event["code"] == "changed" {
+                    tr("Host key changed", "主机密钥已变更")
+                } else {
+                    tr("Disconnected", "已断开")
+                });
+            }
+            drop(panes);
+            if failed {
+                self.refresh();
+            }
             self.error(match event["code"].as_str() {
+                Some("missing" | "conflict") => tr(
+                    "The host changed. Open it again.",
+                    "主机信息已变更，请重新打开。",
+                ),
+                Some("refused") => tr("Host key rejected.", "已拒绝主机密钥。"),
                 Some("changed") => tr(
                     "Server fingerprint changed. Connection refused.",
                     "服务器指纹已变更，已拒绝连接。",
@@ -590,6 +643,15 @@ impl Window {
                 _ if failed => tr("Unable to start session.", "无法启动会话。"),
                 _ => tr("Operation failed.", "操作失败。"),
             });
+        }
+    }
+    fn restart(&self) {
+        let view = self.focus.get().view;
+        if let Some(id) = self.request(json!({"op":"restart","view":view})) {
+            if let Some(p) = self.panes.borrow_mut().iter_mut().find(|p| p.view == view) {
+                p.opening = id;
+            }
+            self.controls.reconnect.set_visible(false);
         }
     }
     fn check_close(self: &Rc<Self>, view: u64) {
@@ -614,7 +676,7 @@ impl Window {
                 self,
                 move || {
                     if ui.checking.get() == Some((id, view)) {
-                        ui.host.cancel(id);
+                        ui.retire(id);
                         ui.finish_check(id, view, false);
                     }
                 }
