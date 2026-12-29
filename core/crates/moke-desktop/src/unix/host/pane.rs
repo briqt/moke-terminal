@@ -32,6 +32,12 @@ pub(super) struct Pane {
     pub dirty: bool,
     size: Size,
     last: Value,
+    pub list: Value,
+    pub remote_name: String,
+    pub destination: &'static str,
+    pub wait: Option<crate::remote::sessions::desktop::Attachment>,
+    pub proof: Option<crate::remote::sessions::CloseProof>,
+    pub picker: Option<(u64, Arc<Link>)>,
 }
 
 impl Pane {
@@ -40,6 +46,7 @@ impl Pane {
         c: &Command,
         reference: Option<&Value>,
         previous: Option<&Pane>,
+        staged: Option<Arc<Link>>,
     ) -> Result<Self> {
         let d = w.desktop;
         let view = c.view;
@@ -52,17 +59,18 @@ impl Pane {
         let mut seed = local_seed(format!("local-{attempt}"), w.size);
         let mut remote = None;
         let mut started = None;
-        let (name, port, membership, connector) = if let Some(reference) = reference {
+        let (name, port, membership, connector) = if reference.is_some() || staged.is_some() {
             let previous = previous
                 .and_then(|p| p.remote.as_ref())
                 .map(|(_, link)| link.as_ref());
-            let host = d
-                .catalog
-                .opening(reference, previous.map(|l| &l.host))
-                .await?;
-            if host.card["tmux"] == true {
-                return Err("unsupported");
-            }
+            let host = match &staged {
+                Some(link) => link.host.clone(),
+                None => {
+                    d.catalog
+                        .opening(reference.ok_or("invalid")?, previous.map(|l| &l.host))
+                        .await?
+                }
+            };
             let name = host.card["address"].as_str().ok_or("invalid")?.to_owned();
             let shared = w.shared.clone();
             let login = Login::new(
@@ -74,7 +82,10 @@ impl Pane {
                 move |event, body| shared.events.notify(view, event, body),
             );
             let port = login.port()?;
-            let link = d.sessions.open_link(host, previous).await?;
+            let link = match staged {
+                Some(link) => link,
+                None => d.sessions.open_link(host, previous).await?,
+            };
             let options = match link.options() {
                 Ok(options) => options,
                 Err(code) => {
@@ -177,6 +188,12 @@ impl Pane {
             dirty: false,
             question: 0,
             last: Value::Null,
+            list: Value::Null,
+            remote_name: String::new(),
+            destination: "pending",
+            wait: None,
+            proof: None,
+            picker: None,
         })
     }
 
@@ -188,7 +205,7 @@ impl Pane {
 
     pub fn publish<W: Wake>(&mut self, events: &Events<W>) {
         let (phase, stage) = match self.stage {
-            Stage::Ready => ("ready", "ready"),
+            Stage::Ready => ("ready", self.link().map_or("ready", |l| l.ready_stage())),
             Stage::Asking => ("starting", "asking"),
             Stage::Ended => ("ended", "disconnected"),
             s if s.terminal() => ("failed", "disconnected"),
@@ -197,7 +214,14 @@ impl Pane {
         let mut body = json!({"source":self.remote.as_ref().map_or("local",|(l,_)|l.host.card["source"].as_str().unwrap_or("saved")),
             "name":self.name,"title":self.name,"phase":phase,"stage":stage,"attempt":self.attempt,
             "question":self.question,"paneSample":0});
-        if let Some((login, _)) = &self.remote {
+        if let Some((login, link)) = &self.remote {
+            body["tmux"] = link.enabled.into();
+            body["paneSample"] = self.context.sample.into();
+            if link.enabled {
+                body["remoteList"] = self.list.clone();
+                body["remoteName"] = self.remote_name.clone().into();
+                body["destination"] = self.destination.into();
+            }
             body["jump"] = login.on_jump().into();
             body["host"] = login.host.card.clone();
             if let Some((saved, presented)) = login.change() {
@@ -217,6 +241,12 @@ impl Pane {
         self.stage = snap.map_or(Stage::Failed, |s| s.stage);
         self.question = snap.map_or(0, |s| s.question);
         self.dirty = snap.is_some();
+        if self.stage == Stage::Ready && self.link().is_some_and(|l| l.enabled) {
+            return;
+        }
+        if self.stage.terminal() {
+            self.wait = None;
+        }
         self.publish(events);
         if (self.stage == Stage::Ready || self.stage.terminal())
             && let Some((id, _)) = self.opening.take()

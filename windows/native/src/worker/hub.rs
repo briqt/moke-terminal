@@ -11,35 +11,7 @@ use crate::preferences::{self, Answer, Job, Reply};
 use std::{task::Poll, time::Duration};
 use tokio::time::Instant;
 
-// A remote attach can finish after the first observation. Retry early,
-// then leave room for one full kernel observation (ten seconds).
-pub(super) struct Attachment {
-    start: Instant,
-    retry: usize,
-}
-impl Attachment {
-    const READS: [u64; 4] = [150, 450, 1050, 2250];
-    const LIMIT: u64 = 11_000;
-    pub(super) fn new(start: Instant) -> Self {
-        Self { start, retry: 0 }
-    }
-    fn wake(&self) -> Instant {
-        self.start
-            + Duration::from_millis(Self::READS.get(self.retry).copied().unwrap_or(Self::LIMIT))
-    }
-    fn due(&mut self, now: Instant) -> Result<bool> {
-        if now >= self.start + Duration::from_millis(Self::LIMIT) {
-            return Err("connect");
-        }
-        if now < self.wake() {
-            return Ok(false);
-        }
-        while self.retry < Self::READS.len() && self.wake() <= now {
-            self.retry += 1;
-        }
-        Ok(true)
-    }
-}
+pub(super) use moke_desktop::remote::sessions::desktop::Attachment;
 
 pub(super) struct Hub {
     workspace: window::Workspace,
@@ -669,8 +641,13 @@ impl Hub {
             | Op::RemoteSelect => {
                 return self.choose(kernel, job).await;
             }
-            Op::Hosts | Op::DeleteHost | Op::SaveHost | Op::Keys | Op::ClearFingerprint
-            | Op::CopyPublicKey | Op::DeleteKey => {
+            Op::Hosts
+            | Op::DeleteHost
+            | Op::SaveHost
+            | Op::Keys
+            | Op::ClearFingerprint
+            | Op::CopyPublicKey
+            | Op::DeleteKey => {
                 return self.request(kernel, job);
             }
             Op::Open if job.args.get("host").is_some() => return self.request(kernel, job),
@@ -1149,17 +1126,6 @@ impl Hub {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn attachment_check_retries_early_and_stops_when_the_client_never_appears() {
-        let start = Instant::now();
-        let mut wait = Attachment::new(start);
-        assert_eq!(wait.due(start), Ok(false));
-        assert_eq!(wait.due(start + Duration::from_millis(160)), Ok(true));
-        assert_eq!(wait.due(start + Duration::from_millis(160)), Ok(false));
-        assert_eq!(wait.due(start + Duration::from_secs(4)), Ok(true));
-        assert_eq!(wait.due(start + Duration::from_secs(12)), Err("connect"));
-    }
 
     #[test]
     fn remote_management_requires_the_disconnect_handshake() {

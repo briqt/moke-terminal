@@ -3,6 +3,7 @@
 
 //! Single-window host. Kernel turns and process inspection run off the UI thread.
 //! A binding is fresh even when switching back to the same connection.
+mod choices;
 mod pane;
 use super::{Foreground, Launch};
 use crate::{
@@ -74,6 +75,7 @@ enum Work {
     Key(Focus, VtInput),
     Text(Focus, InputText, bool),
     Update(u64, u64, Option<Box<Snapshot>>, oneshot::Sender<()>),
+    Chosen(u64, Result<crate::remote::sessions::Answer>),
     Check,
 }
 
@@ -110,6 +112,8 @@ impl<W: Wake + Send + Sync + 'static> Host<W> {
                         open,
                     );
                     let mut config = desktop.catalog.config_changes();
+                    let mut remote = desktop.sessions.changes();
+                    let mut directory = desktop.catalog.directory();
                     let mut window = Window {
                         desktop: &desktop,
                         shared: &shared,
@@ -119,6 +123,7 @@ impl<W: Wake + Send + Sync + 'static> Host<W> {
                         high: 0,
                         attempt: 0,
                         failed: HashMap::new(),
+                        choices: HashMap::new(),
                         active: Focus::default(),
                         size: Size {
                             cols: 120,
@@ -136,7 +141,15 @@ impl<W: Wake + Send + Sync + 'static> Host<W> {
                             return;
                         }
                         while !shared.events.closing.load(Ordering::Acquire) {
+                            let wake=window.panes.values().filter_map(|p|p.wait.as_ref().map(|w|w.wake())).min();
                             let work = tokio::select! {
+                                Ok(())=remote.changed()=>Work::Check,
+                                Ok(())=directory.changed()=>{
+                                    let new=directory.borrow_and_update().clone();
+                                    desktop.sessions.directory_changed(&new).await;
+                                    Work::Check
+                                },
+                                _=async {match wake{Some(at)=>tokio::time::sleep_until(at).await,None=>std::future::pending().await}}=>Work::Check,
                                 work=rx.recv()=>match work {Some(work)=>work,None=>break},
                                 changed=config.changed()=>{
                                     if changed.is_err(){break}
@@ -318,6 +331,7 @@ struct Window<'a, W> {
     high: u64,
     attempt: u64,
     failed: HashMap<u64, Value>,
+    choices: HashMap<u64, choices::Choice>,
     active: Focus,
     size: Size,
     panes: HashMap<u64, Pane>,
@@ -331,6 +345,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         let events = &self.shared.events;
         match work {
             Work::Check => {}
+            Work::Chosen(id, outcome) => self.chosen(id, outcome).await,
             Work::Surface(focus, size) => {
                 if focus.view != self.active.view || focus.binding != self.active.binding {
                     if focus.view != 0 && focus.binding <= self.active.binding {
@@ -362,6 +377,13 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                 } else {
                     self.execute(c).await
                 };
+                if matches!(
+                    op,
+                    Op::RemoteSelect | Op::RemoteCreate | Op::RemoteRename | Op::RemoteRefresh
+                ) && matches!(result, Ok(None))
+                {
+                    return;
+                }
                 if matches!(op, Op::Open | Op::Restart) {
                     if let Err(code) = result {
                         if op == Op::Open
@@ -399,6 +421,20 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         }
     }
 
+    async fn install(&mut self, mut pane: Pane) {
+        let view = pane.view;
+        self.failed.remove(&view);
+        if self.active.view == view {
+            self.pending = None;
+            self.paste = None;
+            self.shared.image.lock().unwrap().take();
+            pane.show(true, self.active.binding, self.size).await;
+        }
+        pane.publish(&self.shared.events);
+        if let Some(previous) = self.panes.insert(view, pane) {
+            let _ = previous.close(self.desktop).await;
+        }
+    }
     async fn execute(&mut self, c: Command) -> Result<Option<Value>> {
         let view = c.view;
         match c.op {
@@ -429,30 +465,33 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                     old.and_then(|p| p.remote.as_ref().map(|(l, _)| &l.host.card))
                         .or_else(|| self.failed.get(&view).filter(|r| !r.is_null()))
                 };
-                let mut pane = Pane::open(self, &c, reference, old).await?;
-                self.failed.remove(&view);
-                if self.active.view == view {
-                    self.pending = None;
-                    self.paste = None;
-                    self.shared.image.lock().unwrap().take();
-                    pane.show(true, self.active.binding, self.size).await;
+                if c.op == Op::Open
+                    && let Some(reference) = reference
+                    && let Some(existing) = self.panes.values().find(|p| {
+                        p.link().is_some_and(|l| {
+                            l.pending()
+                                && !l.changed()
+                                && reference["id"] == l.host.card["id"]
+                                && reference["revision"] == l.host.card["revision"]
+                        })
+                    })
+                {
+                    self.shared
+                        .events
+                        .complete(c.id, Ok(Some(json!({"view":existing.view}))));
+                    self.shared.events.notify(view, "exit", Value::Null);
+                    return Ok(None);
                 }
-                pane.publish(&self.shared.events);
-                if let Some(previous) = self.panes.insert(view, pane) {
-                    let _ = previous.close(self.desktop).await;
-                }
+                let pane = Pane::open(self, &c, reference, old, None).await?;
+                self.install(pane).await;
                 Ok(None)
             }
-            Op::Hosts | Op::SaveHost | Op::DeleteHost | Op::Keys | Op::DeleteKey => {
-                if c.op == Op::SaveHost && c.args["tmux"] == true {
-                    return Err("unsupported");
-                }
-                self.desktop
-                    .catalog
-                    .command(c.op, &c.args, &c.cancel)
-                    .await
-                    .map(Some)
-            }
+            Op::Hosts | Op::SaveHost | Op::DeleteHost | Op::Keys | Op::DeleteKey => self
+                .desktop
+                .catalog
+                .command(c.op, &c.args, &c.cancel)
+                .await
+                .map(Some),
             Op::SaveKey => self
                 .desktop
                 .catalog
@@ -469,7 +508,36 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                 login.clear_rejected(&c.args, &c.cancel).await?;
                 Ok(None)
             }
+            Op::RemoteRefresh
+            | Op::RemoteSelect
+            | Op::RemoteCreate
+            | Op::RemoteRename
+            | Op::RemoteShell => self.choose(c).await,
+            Op::RemoteCloseCheck => {
+                let p = self
+                    .panes
+                    .get_mut(&view)
+                    .filter(|p| c.args["attempt"] == p.attempt)
+                    .ok_or("stale")?;
+                let proof = p.link().ok_or("stale")?.close_proof(
+                    !p.stage.terminal(),
+                    c.args["confirmClose"].as_bool().unwrap_or(true),
+                )?;
+                let data = proof.report();
+                p.proof = Some(proof);
+                Ok(Some(data))
+            }
             Op::Answer => {
+                if let Some(login) =
+                    self.management(view, c.args["attempt"].as_u64().ok_or("invalid")?)
+                {
+                    login.answer(
+                        login.attempt,
+                        c.args["ask"].as_u64().ok_or("invalid")?,
+                        c.prompt.ok_or("invalid")?,
+                    )?;
+                    return Ok(None);
+                }
                 let login = self
                     .panes
                     .get(&view)
@@ -505,6 +573,16 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                 ))
             }
             Op::Close => {
+                if let Some(p) = self.panes.get_mut(&view)
+                    && let Some(l) = p.link().filter(|l| l.enabled && !l.pending()).cloned()
+                {
+                    let token = c.args["closeToken"].as_str().ok_or("stale")?;
+                    if c.args["attempt"] != p.attempt
+                        || !p.proof.take().is_some_and(|proof| proof.accepts(token, &l))
+                    {
+                        return Err("stale");
+                    }
+                }
                 self.remove(view, "closed").await?;
                 Ok(Some(json!({"undo":false})))
             }
@@ -529,17 +607,22 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         if (self.active.view, self.active.binding) != (f.view, f.binding)
             || f.attempt != p.attempt
             || f.question != p.question
+            || p.stage == Stage::Ready
+                && p.link().is_some_and(|l| {
+                    l.ready_stage() != "ready" || l.pane_sample() != p.context.sample
+                })
             || !p.context.visible
             || !matches!(p.stage, Stage::Ready | Stage::Asking)
         {
             return Err("stale");
         }
         if p.remote.is_some()
-            && self
-                .shared
-                .events
-                .destination(f.view)
-                .is_none_or(|d| !d.allowed || d.attempt != f.attempt || d.question != f.question)
+            && self.shared.events.destination(f.view).is_none_or(|d| {
+                !d.allowed
+                    || d.attempt != f.attempt
+                    || d.question != f.question
+                    || d.sample != p.context.sample
+            })
         {
             return Err("stale");
         }
@@ -600,9 +683,16 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
     }
 
     async fn refresh(&mut self) {
-        let cancelled = self.panes.values().find(|p| p.cancelled()).map(|p| p.view);
-        if let Some(view) = cancelled {
+        while let Some(view) = self.panes.values().find(|p| p.cancelled()).map(|p| p.view) {
             let _ = self.remove(view, "cancelled").await;
+        }
+        if !self.choices.is_empty()
+            || self
+                .panes
+                .values()
+                .any(|p| p.link().is_some_and(|l| l.enabled))
+        {
+            self.sync_remote().await;
         }
         let active = self.active;
         let Some(p) = self.panes.get_mut(&active.view) else {
@@ -615,7 +705,14 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             let stamp = self.pending.take().unwrap();
             let _ = p.session.turn(move |d| d.confirm(stamp)).await;
         }
-        if !p.dirty || self.pending.is_some() || !p.context.visible {
+        if !p.dirty
+            || self.pending.is_some()
+            || p.stage == Stage::Ready
+                && p.link().is_some_and(|l| {
+                    l.ready_stage() != "ready" || l.pane_sample() != p.context.sample
+                })
+            || !p.context.visible
+        {
             return;
         }
         p.dirty = false;
@@ -657,6 +754,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
     }
 
     async fn close(&mut self) {
+        self.cancel_choices(true).await;
         for pane in self.panes.values() {
             pane.session.stop();
         }

@@ -133,40 +133,10 @@ impl Hub {
         let mut fresh = false;
         let mut can_replace = false;
         let mut original = None;
-        let stamp = job.args["generation"].as_i64().unwrap_or_default();
-        let identity = job.args["token"].as_str();
-        let operation = match job.op {
-            Op::RemoteCreate | Op::RemoteRename => {
-                let name = job.args["name"].as_str().ok_or("invalid")?;
-                let token = if job.op == Op::RemoteRename {
-                    Some(identity.ok_or("invalid")?)
-                } else {
-                    None
-                };
-                link.management(stamp, name, token)?
-            }
-            Op::RemoteSelect => {
-                Operation::Select(link.selection(stamp, identity.ok_or("invalid")?)?)
-            }
-            Op::RemoteRefresh => Operation::Refresh,
-            _ => return Err("unsupported"),
-        };
+        let operation = link.operation(job.op, &job.args)?;
         if matches!(operation, Operation::Select(_) | Operation::Create(_)) {
-            let suggested = if matches!(operation, Operation::Create(_)) {
-                v.remote_list["landing"].as_u64()
-            } else {
-                v.remote_list["items"]
-                    .as_array()
-                    .and_then(|rows| rows.iter().find(|row| row["token"].as_str() == identity))
-                    .and_then(|row| row["landing"].as_u64())
-            }
-            .ok_or("stale")?;
+            let (suggested, reuse_only) = operation.landing(&v.remote_list, &job.args)?;
             fresh = suggested == 0;
-            let reuse_only = job
-                .args
-                .get("reuseOnly")
-                .map_or(Some(false), Value::as_bool)
-                .ok_or("invalid")?;
             let attempt = job.args.get("targetAttempt");
             if job.op == Op::RemoteCreate && attempt.and_then(Value::as_u64).is_none() {
                 return Err("stale");

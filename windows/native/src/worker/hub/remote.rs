@@ -4,14 +4,11 @@
 use super::*;
 use moke_desktop::remote::{
     Host, Login,
-    sessions::{
-        Link,
-        projection::{state_name, token},
-    },
+    sessions::{Link, projection::state_name},
 };
 use moke_domain::{
-    Destination as Choice, Landing, ListedSession, ListingState, SessionGrouping, SessionListRow,
-    SessionSort, landing, remote_places, session_list, tmux_catalog,
+    Destination as Choice, ListedSession, ListingState, SessionGrouping, SessionListRow,
+    SessionSort, session_list, tmux_catalog,
 };
 
 pub(super) struct Start {
@@ -360,50 +357,17 @@ impl Hub {
             &[],
             &self.group_order,
         );
-        let front = views
-            .iter()
-            .position(|id| *id == self.active)
-            .map(|n| n as u32);
-        let front_id = front
-            .and_then(|i| projections[i as usize].as_ref())
-            .map(|p| p.connection.scope.connection_id.as_str());
-        let peers = projections
-            .iter()
-            .flatten()
-            .map(|p| p.connection.clone())
-            .collect::<Vec<_>>();
+        let mut lists = moke_desktop::remote::sessions::desktop::lists(
+            &views,
+            &all,
+            &projections,
+            self.active,
+            self.remote_management,
+        );
         for (n, id) in views.iter().enumerate() {
             let i = self.index(*id).unwrap();
             let v = &mut self.views[i];
             if let Some(p) = &projections[n] {
-                let catalog = all[n].catalog.as_ref().unwrap();
-                let state = if all[n].changed {
-                    ListingState::Offline
-                } else {
-                    catalog.state
-                };
-                let manage = state == ListingState::Known && self.remote_management;
-                let mut own_token = "";
-                let mut items = vec![];
-                if state == ListingState::Known {
-                    let places = remote_places(&peers, &p.connection.scope.connection_id, front_id);
-                    for ((row, place), key) in p.rows.iter().zip(places).zip(&catalog.keys) {
-                        let target = match landing(&all, n as u32, Some(key), front) {
-                            Landing::New => 0,
-                            Landing::Row { index } | Landing::Undecided { index } => {
-                                views[index as usize]
-                            }
-                        };
-                        let token = token(key);
-                        if manage && p.can_manage && p.own_token.as_ref() == Some(&token) {
-                            own_token = p.own_token.as_deref().unwrap_or_default();
-                        }
-                        items.push(json!({"token":token,"name":row.name,"doing":row.doing.as_deref().unwrap_or(""),
-                            "canManage":manage && p.can_manage,"windows":row.windows,"elsewhere":place.elsewhere,
-                            "ownClientsExcluded":row.clients > place.elsewhere,"here":place.here,"front":place.front,
-                            "selected":!place.here && p.remembered.as_ref()==Some(&row.name),"landing":target}));
-                    }
-                }
                 v.remote_name.clone_from(&p.name);
                 v.find.tmux = matches!(p.destination, Choice::Remote { .. });
                 v.destination = match &p.destination {
@@ -411,21 +375,7 @@ impl Hub {
                     Choice::Shell => "shell",
                     Choice::Remote { .. } => "remote",
                 };
-                let creation = match landing(&all, n as u32, None, front) {
-                    Landing::Undecided { index } => views[index as usize],
-                    _ => 0,
-                };
-                let can_create = manage && p.can_create;
-                let default_name = if can_create {
-                    p.default_name(&all[n].row.display_name)
-                } else {
-                    String::new()
-                };
-                v.remote_list = json!({
-                    "canCreate":can_create, "defaultName":default_name, "landing":creation,
-                    "ownToken":own_token, "state":state_name(state), "generation":p.generation,
-                    "busy":p.busy, "shell":p.shell && !all[n].changed, "ended":p.ended, "items":items
-                });
+                v.remote_list = lists[n].take();
             }
             v.publish(titles.entry(all[n].host.clone()).or_default());
         }

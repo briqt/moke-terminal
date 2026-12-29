@@ -9,6 +9,7 @@ pub use manage::Operation;
 mod closing;
 pub use closing::CloseProof;
 pub mod projection;
+pub mod desktop;
 use super::{Catalog, Directory, Host, Result};
 pub use actions::{Answer, Request};
 use moke_domain::{
