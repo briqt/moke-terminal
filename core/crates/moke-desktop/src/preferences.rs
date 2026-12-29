@@ -4,6 +4,7 @@
 //! The desktop settings contract. Validate the whole change before taking
 //! the write lock. Apply only the requested keys to the latest document.
 pub(crate) mod document;
+use crate::colors::{self, Contrast};
 use crate::local_shell::{Catalog, Preferences, ShellId, Target};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -70,6 +71,14 @@ fn valid(key: &str, v: &Value) -> bool {
         | "rightClickPaste" | "tmuxScroll" => v.is_boolean(),
         #[cfg(windows)]
         "window" => crate::windows::window_bounds(v),
+        "schemeDark" => v.as_str().is_some_and(|id| {
+            let s = colors::schemes();
+            s.pairs.iter().any(|p| p.dark == id) || s.more.iter().any(|m| m.id == id)
+        }),
+        "schemeLight" => v
+            .as_str()
+            .is_some_and(|id| colors::schemes().pairs.iter().any(|p| p.light == id)),
+        "contrast" => matches!(v.as_str(), Some("system" | "standard" | "high")),
         "theme" => matches!(v.as_str(), Some("system" | "dark" | "light")),
         "defaultShell" => v.is_null() || v.is_string(),
         _ => false,
@@ -87,12 +96,18 @@ pub fn read(s: &Settings) -> Value {
         data["window"] = Value::Null;
         data["drawingSurface"] = cfg!(debug_assertions).into();
     }
+    data["schemeDark"] = "default".into();
+    data["schemeLight"] = "default_light".into();
+    data["contrast"] = "system".into();
     data["terminalTransparent"] = false.into();
     data["terminalOpacity"] = 30.into();
     for key in [
         "terminalTransparent",
         "terminalOpacity",
         "theme",
+        "schemeDark",
+        "schemeLight",
+        "contrast",
         "transparent",
         "font",
         "rightClickPaste",
@@ -118,6 +133,28 @@ pub fn read(s: &Settings) -> Value {
         data["font"] = 21.into();
     }
     data
+}
+
+/// Resolve a settings snapshot using the actual appearance of this window.
+pub fn terminal_colors(settings: &Value, dark: bool, system_high: bool) -> (colors::Palette, bool) {
+    let (key, default) = if dark {
+        ("schemeDark", "default")
+    } else {
+        ("schemeLight", "default_light")
+    };
+    let id = settings[key]
+        .as_str()
+        .filter(|_| valid(key, &settings[key]))
+        .unwrap_or(default);
+    let contrast = match settings["contrast"].as_str() {
+        Some("standard") => Contrast::Standard,
+        Some("high") => Contrast::High,
+        _ => Contrast::System,
+    };
+    (
+        colors::palette(id, ""),
+        colors::resolve(contrast, system_high),
+    )
 }
 
 pub fn default_id(catalog: Option<&Catalog>, key: &str) -> Result<ShellId, &'static str> {

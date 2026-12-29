@@ -127,3 +127,44 @@ fn two_writers_preserve_unknown_data_and_explicitly_reset_bad_fields() {
     fs::remove_dir_all(root).unwrap();
     assert_eq!(doc["terminal"]["confirmClose"], true);
 }
+
+#[test]
+fn a_dark_only_choice_preserves_the_light_scheme() {
+    let mut s = Settings::default();
+    let defaults = read(&s);
+    assert_eq!(
+        terminal_colors(&defaults, true, true),
+        (colors::palette("default", ""), true)
+    );
+    assert_eq!(
+        terminal_colors(&defaults, false, false),
+        (colors::palette("default_light", ""), false)
+    );
+    for patch in [
+        json!({"schemeDark":"dracula","schemeLight":"alucard","contrast":"high"}),
+        json!({"schemeDark":"xterm"}),
+    ] {
+        Patch::new(&patch, |_| unreachable!())
+            .unwrap()
+            .apply(&mut s, &mut Default::default());
+    }
+    let current = read(&s);
+    assert_eq!(
+        terminal_colors(&current, false, false),
+        (colors::palette("alucard", ""), true)
+    );
+    assert_eq!(
+        terminal_colors(&current, true, false),
+        (colors::palette("xterm", ""), true)
+    );
+    for invalid in [
+        json!({"schemeDark":"alucard"}),
+        json!({"schemeLight":"nord"}),
+        json!({"schemeDark":"missing"}),
+        json!({"contrast":true}),
+    ] {
+        assert!(Patch::new(&invalid, |_| unreachable!()).is_err());
+    }
+    s.appearance.insert("schemeLight".into(), "future".into());
+    assert_eq!(read(&s)["schemeLight"], "default_light");
+}
