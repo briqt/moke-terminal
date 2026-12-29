@@ -34,7 +34,7 @@ func TestDesktopChild(t *testing.T) {
 			return real(c, s)
 		}
 	}
-	if !RunDesktop(os.Stdin, os.Stdout) {
+	if !RunDesktop(t.Context(), os.Stdin, os.Stdout) {
 		os.Exit(1)
 	}
 	os.Exit(0)
@@ -96,12 +96,61 @@ func (h *pipeHost) read() fields {
 	return frame
 }
 
+type peerList struct {
+	Peers []tailnet.Peer `json:"peers"`
+}
+
+type dialTicket struct {
+	Host     string `json:"host"`
+	Port     uint16 `json:"port"`
+	Username string `json:"username"`
+	Password string `json:"password"`
+}
+
+// Dynamic values vary by node and listener. Round-trip their examples
+// through the same payload types as the live calls.
+func checkReplyShape(t *testing.T, in, out fields) {
+	t.Helper()
+	var id uint64
+	var call string
+	if !in.get("id", &id) || !in.get("call", &call) {
+		t.Fatal("invalid sample call")
+	}
+	var reply string
+	var payload any
+	switch call {
+	case "OpenDial":
+		reply, payload = "Dial", new(dialTicket)
+	case "OpenRelay":
+		reply, payload = "Port", new(uint16)
+	case "RefreshLocalRelay":
+		reply, payload = "Backend", new(uint64)
+	case "Status":
+		reply, payload = "Json", new(statusJSON)
+	case "Peers":
+		reply, payload = "Json", new(peerList)
+	default:
+		t.Fatalf("unexpected dynamic sample %s", call)
+	}
+	if !out.get("value", payload) {
+		t.Fatalf("invalid %s payload", call)
+	}
+	data, err := json.Marshal(desktopReply{ID: id, Reply: reply, Value: payload})
+	var encoded fields
+	if err != nil || json.Unmarshal(data, &encoded) != nil || !reflect.DeepEqual(out, encoded) {
+		t.Fatalf("invalid %s example", call)
+	}
+}
+
 func TestDesktopExamples(t *testing.T) {
 	data, err := os.ReadFile("testdata/pipe.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var pairs []struct{ In, Out fields }
+	var pairs []struct {
+		In, Out fields
+		Shape   bool
+	}
 	if err := json.Unmarshal(data, &pairs); err != nil {
 		t.Fatal(err)
 	}
@@ -113,8 +162,13 @@ func TestDesktopExamples(t *testing.T) {
 	p := &desktopPipe{out: child, done: make(chan struct{}), pending: make(map[uint64]stateWaiter)}
 	defer p.close()
 	callbacks := pipeHost{t, peer, bufio.NewReader(peer), nil}
-	var calls, states int
+	var calls, states, shapes int
 	for i, pair := range pairs {
+		if pair.Shape {
+			checkReplyShape(t, pair.In, pair.Out)
+			shapes++
+			continue
+		}
 		if pair.In["id"] != nil {
 			host.send(pair.In)
 			if !reflect.DeepEqual(host.read(), pair.Out) {
@@ -155,7 +209,7 @@ func TestDesktopExamples(t *testing.T) {
 			t.Fatal("state reply not delivered")
 		}
 	}
-	if calls == 0 || states == 0 {
+	if calls == 0 || states == 0 || shapes == 0 {
 		t.Fatal("missing pipe examples")
 	}
 }
@@ -287,19 +341,12 @@ func TestDesktopTailnet(t *testing.T) {
 		}
 		<-tick.C
 	}
-	var visible struct {
-		Peers []tailnet.Peer `json:"peers"`
-	}
+	var visible peerList
 	if !call("Peers", "", "Json").get("value", &visible) || len(visible.Peers) != 1 ||
 		len(visible.Peers[0].IPs) == 0 || visible.Peers[0].IPs[0] != peer {
 		t.Fatal("missing peer")
 	}
-	var ticket struct {
-		Host     string `json:"host"`
-		Port     int    `json:"port"`
-		Username string `json:"username"`
-		Password string `json:"password"`
-	}
+	var ticket dialTicket
 	if !call("OpenDial", `,"file_root":"1:7"`, "Dial").get("value", &ticket) {
 		t.Fatal("missing dial")
 	}
