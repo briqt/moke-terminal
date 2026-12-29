@@ -1069,3 +1069,71 @@ fn background_trust_notice(ui: &Rc<Window>, dir: &Path, view: u64) {
         });
     }
 }
+
+#[test]
+#[ignore = "requires a disposable Wayland session with a virtual keyboard"]
+fn terminal_keys() {
+    let dir = PathBuf::from(env::var_os("MOKE_TEST_HOME").unwrap());
+    adw::init().unwrap();
+    let app = adw::Application::builder()
+        .flags(gio::ApplicationFlags::NON_UNIQUE)
+        .build();
+    app.register(gio::Cancellable::NONE).unwrap();
+    let ui = Window::open(&app, Some(dir.clone())).unwrap();
+    let screen = &ui.screen;
+    until("keyboard", || {
+        screen.context().is_some() && !screen.output().trim().is_empty()
+    });
+    enter(
+        &ui,
+        r#"stty raw -echo; printf '\033[?1049h\033[H%s %s' keys ready; IFS= read -r -d q keys; printf %s "$keys" >keys.bin; stty sane; printf '\033[?1049l%s %s\n' keys done"#,
+    );
+    until("alternate screen", || {
+        screen.output().contains("keys ready")
+    });
+    let mut input = std::process::Command::new("wtype");
+    for n in 1..=12 {
+        input.args(["-k", &format!("F{n}")]);
+    }
+    for (modifier, key) in [
+        ("shift", "F10"),
+        ("shift", "Page_Up"),
+        ("shift", "Page_Down"),
+        ("ctrl", "f"),
+        ("ctrl", "b"),
+        ("alt", "b"),
+    ] {
+        input.args(["-M", modifier, "-k", key, "-m", modifier]);
+    }
+    assert!(input.args(["-k", "q"]).status().unwrap().success());
+    until("keys delivered", || screen.output().contains("keys done"));
+    let actual = fs::read(dir.join("keys.bin")).unwrap();
+    assert_eq!(actual,b"\x1bOP\x1bOQ\x1bOR\x1bOS\x1b[15~\x1b[17~\x1b[18~\x1b[19~\x1b[20~\x1b[21~\x1b[23~\x1b[24~\x1b[21;2~\x1b[5;2~\x1b[6;2~\x06\x02\x1bb");
+    capture(&ui, &dir, "keys-delivered.png");
+    let send = |args: &[&str]| {
+        assert!(
+            std::process::Command::new("wtype")
+                .args(args)
+                .status()
+                .unwrap()
+                .success()
+        );
+    };
+    enter(
+        &ui,
+        r#"for i in {1..90}; do echo row$i; done; printf '%s %s\n' last line"#,
+    );
+    until("normal screen", || screen.output().contains("last line"));
+    capture(&ui, &dir, "keyboard-bottom.png");
+    send(&["-M", "shift", "-k", "Page_Up", "-m", "shift"]);
+    until("local history", || !screen.output().contains("last line"));
+    capture(&ui, &dir, "keyboard-history.png");
+    send(&["-M", "shift", "-k", "Page_Down", "-m", "shift"]);
+    until("current screen", || screen.output().contains("last line"));
+    send(&["-M", "ctrl", "-k", "F6", "-m", "ctrl"]);
+    until("leave terminal", || !screen.has_focus());
+    send(&["-k", "F6"]);
+    until("return to terminal", || screen.context().is_some());
+    ui.shutdown();
+    until("shutdown", || ui.host.drained());
+}

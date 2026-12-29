@@ -10,7 +10,7 @@ use gtk::{
     },
     prelude::*,
 };
-use moke_vt::engine::VtInput;
+use moke_vt::engine::{VtExtraKey, VtInput};
 
 pub fn install(view: &Terminal) {
     let keys = gtk::EventControllerKey::new();
@@ -38,6 +38,24 @@ pub fn install(view: &Terminal) {
             }
             if mods == control | shift && key.to_lower() == Key::c {
                 win.copy(false);
+                return Stop;
+            }
+            if key == Key::Menu && mods.is_empty() {
+                win.keyboard_menu(focus);
+                return Stop;
+            }
+            if mods == shift
+                && matches!(
+                    key,
+                    Key::Page_Up | Key::KP_Page_Up | Key::Page_Down | Key::KP_Page_Down
+                )
+                && let Some(rows) = view.history_page()
+            {
+                win.page(if matches!(key, Key::Page_Up | Key::KP_Page_Up) {
+                    rows
+                } else {
+                    -rows
+                });
                 return Stop;
             }
             if let (Some(im), Some(event)) = (view.context(), ctrl.current_event())
@@ -83,8 +101,19 @@ fn encode(key: Key, mods: Mod) -> Option<VtInput> {
         Key::Return | Key::KP_Enter => "ENTER",
         Key::Escape => "ESCAPE",
         Key::space if mods.contains(Mod::CONTROL_MASK) => "SPACE",
-        Key::Page_Up | Key::KP_Page_Up => "PAGE_UP",
-        Key::Page_Down | Key::KP_Page_Down => "PAGE_DOWN",
+        // Physical Shift+Page is reserved for local history in the VT.
+        // A program on the alternate screen needs the modified named key.
+        Key::Page_Up | Key::KP_Page_Up | Key::Page_Down | Key::KP_Page_Down => {
+            let name = if matches!(key, Key::Page_Up | Key::KP_Page_Up) {
+                "PageUp"
+            } else {
+                "PageDown"
+            };
+            return Some(VtInput::Extra {
+                key: VtExtraKey::Named { name: name.into() },
+                modifiers,
+            });
+        }
         Key::Home | Key::KP_Home => "MOVE_HOME",
         Key::End | Key::KP_End => "MOVE_END",
         Key::Left | Key::KP_Left => "DPAD_LEFT",

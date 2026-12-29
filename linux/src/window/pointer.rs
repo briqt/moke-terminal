@@ -152,6 +152,23 @@ impl Window {
         self.screen.add_controller(wheel);
     }
 
+    pub(crate) fn page(&self, lines: i32) {
+        self.point(
+            Action::Wheel,
+            self.mouse.position.get(),
+            0,
+            0,
+            gdk::ModifierType::SHIFT_MASK,
+            lines,
+        );
+    }
+    pub(crate) fn keyboard_menu(self: &Rc<Self>, focus: Focus) {
+        self.menu(
+            focus,
+            f64::from(self.screen.width()) / 2.,
+            f64::from(self.screen.height()) / 2.,
+        );
+    }
     pub(super) fn point(
         &self,
         action: Action,

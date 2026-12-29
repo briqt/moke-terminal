@@ -159,6 +159,11 @@ impl Terminal {
         self.cursor();
         self.queue_draw();
     }
+    pub fn history_page(&self) -> Option<i32> {
+        let slot = self.imp().image.borrow();
+        let image = slot.as_ref()?;
+        (!image.frame.alternate).then_some(i32::from(image.frame.size.rows))
+    }
     pub fn top_occupied(&self, top: i32, bottom: i32) -> bool {
         let slot = self.imp().image.borrow();
         let Some(image) = slot.as_ref() else {
