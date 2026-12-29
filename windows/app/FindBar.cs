@@ -78,6 +78,8 @@ public sealed partial class MainWindow
         {
             SetFocus(false);
             FindBar.Visibility = Visibility.Visible;
+            FindBar.UpdateLayout();
+            PlaceStrip();
             SubmitFind();
         }
         FindBox.Focus(FocusState.Programmatic);
@@ -130,6 +132,7 @@ public sealed partial class MainWindow
     {
         if (!Finding) return;
         FindBar.Visibility = Visibility.Collapsed;
+        PlaceStrip();
         if (notify && findQuery != 0)
             host.Send("findClose", bound, new() { ["query"] = findQuery }, _ => { });
         findQuery = 0;

@@ -5,7 +5,6 @@ using System.Text.Json;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
-using Microsoft.UI.Xaml.Controls;
 using System.Text.Json.Nodes;
 
 namespace MokeTerminal;
@@ -18,9 +17,6 @@ public sealed partial class MainWindow
     private readonly DispatcherTimer undoDeadline = new();
     private readonly List<(SessionRow Row, long Until)> undo = [];
     private SessionRow? restoring;
-    private readonly DispatcherTimer dismiss = new() { Interval = TimeSpan.FromSeconds(4) };
-    private readonly Dictionary<string, Grid> alerts = new();
-    private (ulong View, string Phase, string? Fallback, string Reason, bool Clean, string Name, string Code) noticeKey;
 
     private void SetupClosing()
     {
@@ -28,7 +24,6 @@ public sealed partial class MainWindow
         Cancel.Content = Strings.Cancel;
         Confirm.Click += (_, _) => CommitClose();
         Cancel.Click += (_, _) => CancelClose();
-        dismiss.Tick += (_, _) => { dismiss.Stop(); ClearError("temporary"); };
         undoDeadline.Tick += (_, _) => UpdateUndo();
     }
 
@@ -61,7 +56,7 @@ public sealed partial class MainWindow
                     RemoteClose.Read(data, attempt) is not { } proof)
                 {
                     CancelClose();
-                    ShowError("remoteClose", Strings.StaleSessions);
+                    Report("disconnect", result.Str("code") is { Length: > 0 } code ? code : "stale", row);
                     return;
                 }
                 disconnect = proof;
@@ -166,7 +161,7 @@ public sealed partial class MainWindow
         if (proof != null && (row.Remote?.Attempt != proof.Attempt || row.Remote.Pending || row.Remote.Command != 0))
         {
             CancelClose();
-            ShowError("remoteClose", Strings.StaleSessions);
+            Report("disconnect", "stale", row);
             return;
         }
         var args = proof?.Arguments(requireUndo) ?? (requireUndo ? new JsonObject { ["requireUndo"] = true } : null);
@@ -179,8 +174,7 @@ public sealed partial class MainWindow
             else if (requireUndo && result.Str("code") == "last") RequestClose(row, true);
             else
             {
-                if (proof != null) ShowError("remoteClose", Strings.ManageError(result.Str("code")));
-                else ShowError(result.Str("code"));
+                Report(proof != null ? "disconnect" : "close", result.Str("code"), row);
                 RestorePageFocus();
             }
         })) CancelClose();
@@ -236,11 +230,16 @@ public sealed partial class MainWindow
             Forget(entry.Row);
         }
         SideUndo.Children.Clear();
-        PaneUndo.Children.Clear();
-        if (undo.Count == 0) return;
+        if (undo.Count == 0) { Withdraw("undo"); return; }
         var row = undo[^1].Row;
-        var parent = compact ? PaneUndo : SideUndo;
-        parent.Children.Add(Bar(Strings.Closed(row.Caption), true, (Strings.Undo, () => Undo(row))));
+        string text = Strings.Closed(row.Caption);
+        // Without the sidebar its line goes over the terminal, for the same time.
+        if (compact) Notify(NoticeKind.Undo, "undo", text, actions: (Strings.Undo, () => Undo(row)));
+        else
+        {
+            Withdraw("undo");
+            SideUndo.Children.Add(Bar(text, true, (Strings.Undo, () => Undo(row))));
+        }
         if (restoring != null) return;
         undoDeadline.Interval = TimeSpan.FromMilliseconds(Math.Max(1, undo[0].Until - now));
         undoDeadline.Start();
@@ -272,7 +271,7 @@ public sealed partial class MainWindow
                     undo.RemoveAll(t => t.Row == row);
                     if (sessions.Contains(row) && row.Hidden) Forget(row);
                 }
-                ShowError(result.Str("code"));
+                Report("undo", result.Str("code"));
                 RestorePageFocus();
             }
             UpdateUndo();
@@ -284,133 +283,20 @@ public sealed partial class MainWindow
         }
     }
 
-    // Launch failures have an actionable, persistent notice on the affected view.
     private void LaunchResult(SessionRow row, JsonElement result, bool duplicate = false)
     {
-        if (result.Ok() || row.Hidden || !sessions.Contains(row)) return;
+        if (result.Ok() || !Alive(row)) return;
         var code = result.Str("code");
-        if (duplicate && code is ("busy" or "missing") && row.State.ValueKind == JsonValueKind.Undefined)
+        void Settle()
         {
-            // A rejection before creation has no session event. Allow queued state to arrive first.
-            DispatcherQueue.TryEnqueue(() =>
-            {
-                if (host.Closing || !sessions.Contains(row) || row.Hidden ||
-                    row.State.ValueKind != JsonValueKind.Undefined) return;
-                Remove(row, false);
-                ShowError(code);
-            });
-            return;
+            if (host.Closing || !Alive(row)) return;
+            // A session that was created shows at the bottom why it did not start.
+            bool created = row.State.ValueKind != JsonValueKind.Undefined;
+            if (!created && duplicate && code is ("busy" or "missing")) Remove(row, false);
+            Report(duplicate ? "duplicate" : "launch", code, inPlace: _ => { }, attached: created);
         }
-        if (code is not ("start" or "missing" or "denied" or "blocked")) ShowError(code);
-    }
-
-    private void UpdateNotice()
-    {
-        var row = current;
-        string phase = row?.State.Str("phase") ?? "";
-        var key = browsing || row == null || row.Remote != null ? default :
-            (row.Id, phase, row.Fallback, row.State.Str("reason"), row.State.Flag("clean"),
-                row.State.Str("name"), row.State.Field("detailCode").ToString());
-        if (key == noticeKey) return;
-        noticeKey = key;
-        Notices.Children.Clear();
-        if (browsing || row == null || row.Remote != null) return;
-        string name = row.State.Str("name");
-        void Restart(bool clean)
-        {
-            if (current != row || host.Closing) return;
-            FocusTerminal();
-            host.Send("restart", row.Id, new() { ["clean"] = clean }, result => LaunchResult(row, result));
-        }
-        if (phase == "failed")
-        {
-            var reason = row.State.Str("reason");
-            if (reason == "manual")
-            {
-                Notices.Children.Add(Bar(Strings.ManualShell, false, (Strings.Restart, () => Restart(false))));
-                return;
-            }
-            Notices.Children.Add(Bar(Strings.Failed(name, reason), false, (Strings.Retry, () => Restart(false)),
-                (Strings.Details, () =>
-                {
-                    string code = row.State.Field("detailCode").ToString();
-                    ShowError("details", code.Length > 0 ? Strings.ErrorNumber(code) : Strings.Help(reason));
-                })));
-        }
-        else if (phase == "ended")
-        {
-            var bar = row.State.Flag("clean")
-                ? Bar(Strings.Ended(name), false, (Strings.Restart, () => Restart(false)), (Strings.Clean, () => Restart(true)))
-                : Bar(Strings.Ended(name), false, (Strings.Restart, () => Restart(false)));
-            Notices.Children.Add(bar);
-        }
-        else if (row.Fallback is { } text)
-            Notices.Children.Add(Bar(text, false, (Strings.ChangeDefault, () => Settings(input)),
-                (Strings.Close, () => { row.Fallback = null; UpdateNotice(); FocusTerminal(); })));
-    }
-
-    private void ShowError(string code) => ShowError(code, Strings.Error(code));
-
-    private void ShowError(string code, string message)
-    {
-        bool transient = code is "no_text" or "path_quoting" or "clipboard" or "busy" or "changed" or "too_large" or "expired";
-        string key = transient ? "temporary" : code;
-        ClearError(key);
-        var bar = Bar(message, false, (Strings.Close, () =>
-        {
-            ClearError(key);
-            RestorePageFocus();
-        }));
-        alerts.Add(key, bar);
-        Errors.Children.Add(bar);
-        if (transient)
-        {
-            dismiss.Stop();
-            dismiss.Start();
-        }
-    }
-
-    private void ClearError(string key)
-    {
-        if (alerts.Remove(key, out var bar)) Errors.Children.Remove(bar);
-    }
-
-    private static Grid Bar(string message, bool small, params (string Label, Action Run)[] actions)
-    {
-        var grid = new Grid
-        {
-            Style = StyleFor(small ? "UndoStyle" : "BarStyle"),
-            ColumnSpacing = 6
-        };
-        grid.ColumnDefinitions.Add(new ColumnDefinition());
-        var text = new TextBlock
-        {
-            Text = message, FontSize = small ? 12 : 14, VerticalAlignment = VerticalAlignment.Center,
-            TextWrapping = small ? TextWrapping.NoWrap : TextWrapping.Wrap, TextTrimming = TextTrimming.CharacterEllipsis
-        };
-        AutomationProperties.SetLiveSetting(text, AutomationLiveSetting.Assertive);
-        text.Loaded += (_, _) =>
-        {
-            var peer = FrameworkElementAutomationPeer.FromElement(text) ?? FrameworkElementAutomationPeer.CreatePeerForElement(text);
-            peer?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
-        };
-        ToolTipService.SetToolTip(text, message);
-        grid.Children.Add(text);
-        foreach (var (label, run) in actions)
-        {
-            bool close = label == Strings.Close;
-            var action = new Button { Content = label, MinWidth = 0, MinHeight = 26, Padding = new Thickness(8, 3, 8, 3) };
-            if (small || close) action.Style = StyleFor("Quiet");
-            if (close)
-            {
-                action.Content = new FontIcon { Glyph = "\uE711", FontSize = 11 };
-                Describe(action, label);
-            }
-            action.Click += (_, _) => run();
-            Grid.SetColumn(action, grid.ColumnDefinitions.Count);
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            grid.Children.Add(action);
-        }
-        return grid;
+        // Allow queued state to arrive first.
+        if (row.State.ValueKind == JsonValueKind.Undefined) DispatcherQueue.TryEnqueue(Settle);
+        else Settle();
     }
 }

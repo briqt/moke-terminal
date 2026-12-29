@@ -188,9 +188,7 @@ internal static partial class Strings
     internal static string Fingerprint => Zh ? "主机指纹" : "Host fingerprint";
     internal static string PreviousKey => Zh ? "已保存" : "Saved";
     internal static string TargetHost => Zh ? "目标主机" : "Destination";
-    internal static string ChangedKey(string target) => Zh ?
-        $"{target} 的主机密钥与已保存的不同，可能不是同一台服务器，已拒绝连接。" :
-        $"The key of {target} differs from the saved one. This may be a different server. Connection rejected.";
+    internal static string CompareKeys => Zh ? "核实指纹" : "Compare fingerprints";
     internal static string CheckKey => Zh ? "仅当确认服务器更换过密钥时，才清除已保存的主机指纹。" :
         "Clear the saved fingerprint only if you know the server’s key was replaced.";
     internal static string ClearSavedKey => Zh ? "清除已保存的主机指纹" : "Clear saved host fingerprint";
@@ -216,5 +214,5 @@ internal static partial class Strings
         _ => Zh ? "正在连接…" : "Connecting…"
     };
 
-    internal static string HostError(string code) => Native.Message(code, Zh) ?? Error("");
+    internal static string HostError(string code) => Native.Message(code, Zh) ?? OperationFailed;
 }

@@ -57,6 +57,10 @@ int32_t moke_copy_report(uintptr_t window, const uint8_t *bytes, size_t len);
 // Zero means that the code has no text.
 int32_t moke_message(const uint8_t *code, size_t len, int32_t chinese, uint16_t *out, size_t units);
 
+// Where a failure of an operation is shown, on any thread and without a host.
+// 0 nowhere, 1 beside what it is about, 2 over the page.
+int32_t moke_notice(const uint8_t *place, size_t place_len, const uint8_t *code, size_t code_len, int32_t attached);
+
 // All calls on the creating UI thread. See INTERFACE.md for the lifetime protocol.
 int32_t moke_create(uint32_t abi, void *wake_event, Moke **out);
 int32_t moke_surface(Moke *, uint64_t view, void *window, void *panel);
@@ -66,6 +70,9 @@ int32_t moke_resize(Moke *, uint64_t view, const MokeSize *);
 // Optional composition path. The caller owns the returned ID2D1Device reference.
 int32_t moke_material_device(void **out);
 int32_t moke_material_resize(Moke *, uint64_t view, const MokeSize *, void *surface, uint32_t opacity, uint64_t token);
+// Whether a notice reaching that many pixels into the panel goes to its bottom,
+// 1, or its top, 0. Pass its place so far as was, or -1 for a new one.
+int32_t moke_strip(Moke *, uint64_t view, uint32_t reach, int32_t was);
 int32_t moke_window_active(Moke *, uint32_t active);
 int32_t moke_focus(Moke *, uint64_t view, void *input_window);
 // OK for an application shortcut, PASS for composition or AltGr. No key is sent.

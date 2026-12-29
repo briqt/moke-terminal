@@ -94,12 +94,7 @@ public sealed partial class MainWindow
 
     private bool ReplyPaste(PastePrompt prompt, bool accept) =>
         host.Send("pasteDecision", prompt.View, new() { ["token"] = prompt.Token, ["accept"] = accept },
-            result =>
-            {
-                if (accept && CanConfirm(prompt) && pendingPaste == null &&
-                    result.Str("status") == "error" && result.Str("code") is not ("stale" or "missing"))
-                    ShowError(result.Str("code"));
-            });
+            result => Report("paste", result.Str("code"), attached: accept && CanConfirm(prompt) && pendingPaste == null));
 
     private void ClearPaste()
     {

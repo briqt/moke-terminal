@@ -175,6 +175,9 @@ struct Shared {
     presented: Mutex<graphics::Presented>,
     inactive: Mutex<Arc<AtomicBool>>,
     cursor: AtomicU32,
+    /// The followed rows of the displayed picture, cursor before last.
+    /// No row is ABSENT.
+    followed: AtomicU32,
     mouse: AtomicU32,
     selected: AtomicBool,
     direct: AtomicBool,
@@ -241,6 +244,7 @@ impl Shared {
             presented: Default::default(),
             inactive: Default::default(),
             cursor: AtomicU32::new(0),
+            followed: AtomicU32::new(u32::MAX),
             mouse: AtomicU32::new(0),
             selected: AtomicBool::new(false),
             direct: AtomicBool::new(false),
@@ -248,6 +252,12 @@ impl Shared {
             retired: Mutex::default(),
         })
     }
+}
+
+const ABSENT: u16 = u16::MAX;
+fn pack_followed(w: moke_desktop::notice::Watched) -> u32 {
+    let [cursor, last] = [w.cursor, w.last].map(|row| u32::from(row.unwrap_or(ABSENT)));
+    cursor << 16 | last
 }
 
 type Sender = mpsc::UnboundedSender<Message>;
@@ -558,6 +568,7 @@ pub unsafe extern "C" fn moke_surface(
             h.size = Size::default();
             h.shared.mouse.store(0, Ordering::Release);
             h.shared.cursor.store(0, Ordering::Release);
+            h.shared.followed.store(u32::MAX, Ordering::Release);
             h.panel = IUnknown::from_raw_borrowed(&panel).cloned();
             h.window = window as usize;
             h.generation += 1;
@@ -615,6 +626,35 @@ pub unsafe extern "C" fn moke_message(
         text.len() as i32
     }))
     .unwrap_or(0)
+}
+/// Where a failure is shown: 0 nowhere, 1 in place, 2 over the page.
+/// Takes no host and runs on any thread.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn moke_notice(
+    place: *const u8,
+    place_len: usize,
+    code: *const u8,
+    code_len: usize,
+    attached: i32,
+) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        use moke_desktop::notice::{Route, route};
+        let read = |data: *const u8, len| {
+            if data.is_null() || len > 64 {
+                return None;
+            }
+            std::str::from_utf8(unsafe { slice::from_raw_parts(data, len) }).ok()
+        };
+        let (Some(place), Some(code)) = (read(place, place_len), read(code, code_len)) else {
+            return INVALID;
+        };
+        match route(place, code, attached != 0) {
+            Route::Silent => 0,
+            Route::InPlace => 1,
+            Route::Float => 2,
+        }
+    }))
+    .unwrap_or(PANIC)
 }
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn moke_measure(
@@ -783,6 +823,31 @@ unsafe fn resize(
                 h.shared.set_drawing(None);
             }
             status
+        })
+    }
+}
+/// Whether a notice over the panel goes to its bottom, 1, or its top, 0.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn moke_strip(h: *mut Host, view: u64, reach: u32, was: i32) -> i32 {
+    unsafe {
+        enter(h, |h| {
+            if reach > 16384 || !(-1..=1).contains(&was) || view != h.view {
+                return INVALID;
+            }
+            use moke_desktop::notice::{Rows, Watched, below};
+            let followed = h.shared.followed.load(Ordering::Acquire);
+            let row = |n: u32| Some(n as u16).filter(|n| *n != ABSENT);
+            let rows = Rows {
+                height: h.size.height as i32,
+                top: h.size.px(10) as i32,
+                cell: h.size.grid().cell_height.into(),
+            };
+            let watched = Watched {
+                cursor: row(followed >> 16),
+                last: row(followed),
+            };
+            let was = (was >= 0).then_some(was == 1);
+            i32::from(below(watched, rows, reach as i32, was))
         })
     }
 }
@@ -969,6 +1034,7 @@ pub unsafe extern "C" fn moke_poll(
                 h.shared.selected.store(false, Ordering::Release);
                 h.shared.mouse.store(0, Ordering::Release);
                 h.shared.cursor.store(0, Ordering::Release);
+                h.shared.followed.store(u32::MAX, Ordering::Release);
                 h.generation += 1;
                 h.shared.set_drawing(None);
                 h.size = Size::default();

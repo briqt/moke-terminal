@@ -36,6 +36,8 @@ internal sealed class Host
     internal Func<bool, ulong>? PrepareShutdown { get; set; }
     internal event Action<JsonElement>? Received;
     internal event Action? Stopped;
+    // The terminal may have been drawn since, without any message.
+    internal event Action? Drained;
     internal event Action<string>? Failed;
 
     internal static Host? Create(DispatcherQueue dispatcher)
@@ -261,7 +263,11 @@ internal sealed class Host
             Native.OutputDebugString($"Terminal event error {ex.GetType().Name} {ex.HResult}\n");
             Shutdown(flush: false);
         }
-        finally { polling = false; }
+        finally
+        {
+            polling = false;
+            if (!Closing) Drained?.Invoke();
+        }
     }
 
     private void Unregister(bool releaseWake)

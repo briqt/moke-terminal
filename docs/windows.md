@@ -68,8 +68,9 @@ prompt for their passphrase at login unless you choose **Save passphrase**.
 Choose another saved SSH host as a single jump host. **Save and connect**
 checks each host key separately. Check the address and port on each prompt.
 On a new connection, a startup command runs on the destination when multiplexing is off.
-If a host key changes, the connection is rejected. After verifying the server,
-you can clear the saved fingerprint for that hop and reconnect manually.
+If a host key changes, the connection is rejected. **Compare fingerprints** shows
+the saved and the new one. After verifying the server, you can clear the
+saved fingerprint for that hop and reconnect manually.
 **Delete key** lists affected hosts, including those that use the key through
 a jump host. Deleting the key keeps the hosts. Before reconnecting, select
 another key for the host or its jump host.

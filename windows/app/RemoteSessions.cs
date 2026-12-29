@@ -184,7 +184,7 @@ public sealed partial class MainWindow
     private void ClearRejectedName()
     {
         rejectedName = null;
-        ClearError("remoteName");
+        Withdraw("remoteName");
     }
 
     private void OfferRejectedName(SessionRow source, RejectedName draft, string message)
@@ -198,13 +198,7 @@ public sealed partial class MainWindow
             if (chooser?.Source == source) chooser.EditName(draft.Item, draft.Text);
             else BrowseRemotes(source.GroupId, compact || folded.Contains(source.GroupId) ? Toggle : source, source, draft: draft);
         }
-        var bar = Bar(message, false, (Strings.ContinueEditing, Continue), (Strings.Close, () =>
-        {
-            ClearRejectedName();
-            RestorePageFocus();
-        }));
-        alerts.Add("remoteName", bar);
-        Errors.Children.Add(bar);
+        Notify(NoticeKind.Session, "remoteName", message, close: ClearRejectedName, actions: (Strings.ContinueEditing, Continue));
     }
 
     private void ChooseRemote(RemoteChoices choices, RemoteCatalog catalog, RemoteItem? item, string? entered = null)
@@ -284,7 +278,10 @@ public sealed partial class MainWindow
                     RejectedName.Read(result, choices.Attempt, item, entered) is { } rejected &&
                     !source.Hidden && sessions.Contains(source) && rejected.Matches(source.Remote)) draft = rejected;
                 else if (StillShowing(choices)) choices.Error(message);
-                else if (follow || name != null) ShowError("ssh", message);
+                else if (follow || name != null)
+                    // The list it was entered in has gone. Say what this is about.
+                    Report("manage", code, attached: false,
+                        message: name == null ? message : Strings.RemoteChange(create, name) + "\n" + message);
             }
             if (fresh && login.Attempt == 0 && (!result.Ok() || result.Field("data").Number("view") != target.Id))
             {

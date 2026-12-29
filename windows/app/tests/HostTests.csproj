@@ -15,5 +15,6 @@
     <Compile Include="../HostStrings.cs" Link="HostStrings.cs" />
     <Compile Include="../Strings.cs" Link="Strings.cs" />
     <Compile Include="../Native.cs" Link="Native.cs" />
+    <EmbeddedResource Include="../MainWindow.xaml" LogicalName="MainWindow.xaml" />
   </ItemGroup>
 </Project>

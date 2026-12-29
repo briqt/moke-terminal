@@ -22,17 +22,23 @@ public sealed partial class MainWindow
     private Control? paneFocus;
     private PasswordBox? password;
     private (SessionRow? Row, ulong Attempt, ulong ServerQuestion, string Stage, LoginQuestion? Prompt,
-        bool Pending, bool Cancelling, string Error, string OldKey, string NewKey, bool Jump, string Wait, bool Control, bool Challenge) pane;
+        bool Pending, bool Cancelling, string Error, string OldKey, string NewKey, bool Jump, string Wait, bool Control, bool Challenge,
+        string Issue, bool Dismissed) pane;
+    // Closing the offer to log in again lasts until the session is next brought to the front.
+    private (SessionRow? Row, long Epoch) dismissedControl;
 
-    private string LoginError(Connection login, bool jump)
+    // The title names the host of the session in front. Name what failed
+    // when it is the hop before it, or when there is no such session.
+    private string LoginError(Connection login, bool jump, bool titled = true)
     {
         if (login.Target.RouteNetwork.Length != 0 && IsNetworkError(login.Error))
             return Strings.NetworkError(login.Error, NetworkName(login.Target.RouteNetwork));
         string message = Strings.HostError(login.Error);
         if (login.Target.Config || login.Target.Address == "" || login.Error is "" or "cancelled") return message;
-        bool via = jump || login.Error is "jumpKeyMissing" or "jumpUnsupported" or "jumpChain" or "jumpCycle";
-        string endpoint = login.Target.Destination(via);
-        return (via && login.Target.Jump != null ? Strings.JumpHost + "  " : "") + endpoint + "\n" + message;
+        bool via = login.Target.Jump != null &&
+            (jump || login.Error is "jumpKeyMissing" or "jumpUnsupported" or "jumpChain" or "jumpCycle");
+        if (titled && !via) return message;
+        return Strings.Concerning((via ? Strings.JumpHost + " " : "") + login.Target.Destination(via), message);
     }
 
     private bool StartConnection(SessionRow row, JsonObject? open = null, bool useSsh = false)
@@ -71,18 +77,18 @@ public sealed partial class MainWindow
             {
                 // A rejected open may retire its provisional view before the error arrives.
                 if (open != null && login.Attempt == 0 && result.Str("status") == "error")
-                    ShowError("ssh", LoginError(login, false));
+                    Report("login", result.Str("code"), row, LoginError(login, false, titled: false));
                 return;
             }
             if (open != null && !result.Ok() && login.Attempt == 0)
             {
                 // A failed snapshot may replace an earlier starting snapshot in the poll queue.
-                bool cancelled = result.Str("status") == "cancelled";
+                string code = result.Str("code");
                 DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
                 {
                     if (host.Closing || login.Attempt != 0 || login.Command != 0) return;
                     if (sessions.Contains(row)) Remove(row, false);
-                    if (!cancelled) ShowError("ssh", LoginError(login, false));
+                    Report("login", code, row, LoginError(login, false, titled: false));
                 });
                 return;
             }
@@ -116,12 +122,14 @@ public sealed partial class MainWindow
         if (password != null) password.Password = "";
         password = null;
         paneFocus = null;
+        closeComparison = null;
         LoginPane.Visibility = Visibility.Collapsed;
         LoginFields.Children.Clear();
         chooser = null;
         ChooseBody.Children.Clear();
         ChoosePane.Visibility = Visibility.Collapsed;
-        ConnectionBar.Children.Clear();
+        // UpdateHeader shows what is left.
+        notices.RemoveAll(n => n.Key is "session" or "control" && n.Row?.Remote != null);
     }
 
     private void ResetTerminalInput()
@@ -146,15 +154,21 @@ public sealed partial class MainWindow
         var nextPane = login == null ? default :
             (row, login.Attempt, login.ServerQuestion, stage!, login.ActiveQuestion, login.Command != 0,
                 login.Cancelling, login.Error, row!.State.Str("oldFingerprint"), row.State.Str("newFingerprint"), row.State.Flag("jump"),
-                Strings.MoshWait(row.State.Str("moshWait"), row.State.Int("moshSeconds")), login.ControlRequired, login.ControlChallenge);
+                row.State.Str("moshWait"), login.ControlRequired, login.ControlChallenge, login.ControlIssue,
+                dismissedControl == (row, navigationEpoch));
+        string wait = login == null ? "" : Strings.MoshWait(row!.State.Str("moshWait"), row.State.Int("moshSeconds"));
         if (login is { Choosing: true } && pane.Control == login.ControlRequired &&
-            pane.Challenge == login.ControlChallenge && pane.Row == row && pane.Attempt == login.Attempt && chooser != null)
+            pane.Challenge == login.ControlChallenge && pane.Issue == login.ControlIssue && pane.Row == row && pane.Attempt == login.Attempt && chooser != null)
         {
             pane = nextPane;
             UpdateChoices(chooser);
             return;
         }
-        if (pane == nextPane) return;
+        if (pane == nextPane)
+        {
+            if (wait.Length != 0 && login?.Stage == "ready") Notify(NoticeKind.Status, "session", wait, row);
+            return;
+        }
         bool sameQuestion = pane.Row == row && pane.Prompt != null && ReferenceEquals(pane.Prompt, login?.ActiveQuestion);
         if (sameQuestion) { pane = nextPane; return; }
         bool inputChanged = pane.Row != row || pane.Attempt != login?.Attempt ||
@@ -169,18 +183,18 @@ public sealed partial class MainWindow
         ClearLogin();
         Terminal.IsTabStop = Terminal.IsHitTestVisible = login == null || login.AcceptsInput;
         if (row == null || login == null) return;
-        if (login.Cancelling) ConnectionBar.Children.Add(Bar(Strings.Cancelling, false));
+        if (login.Cancelling) NotifySession(row, Strings.Cancelling);
         else if (login.ActiveQuestion is { } question) ShowQuestion(row, question);
         else if (login.Management is { } operation)
         {
-            ConnectionBar.Children.Add(Bar(Strings.RemoteChange(operation.Create, operation.Name), false,
-                (Strings.Cancel, () => { if (login.Management == operation) CancelConnection(row); })));
+            NotifySession(row, Strings.RemoteChange(operation.Create, operation.Name),
+                (Strings.Cancel, () => { if (login.Management == operation) CancelConnection(row); }));
         }
         else if (login.ControlPending)
         {
             ulong command = login.Command;
-            ConnectionBar.Children.Add(Bar(Strings.LoginStage("connecting"), false,
-                (Strings.Cancel, () => { if (login.Command == command) CancelConnection(row); })));
+            NotifySession(row, Strings.LoginStage("connecting"),
+                (Strings.Cancel, () => { if (login.Command == command) CancelConnection(row); }));
         }
         else if (login.Choosing)
         {
@@ -195,11 +209,6 @@ public sealed partial class MainWindow
             string message = staleConfig ? Strings.ConfigChanged : LoginError(login, pane.Jump);
             bool cleared = login.Attempt != 0 && login.ClearedFingerprint == login.Attempt;
             if (cleared) message = Strings.KeyCleared;
-            else if (login.Error == "changed")
-            {
-                if (pane.OldKey.Length != 0) message += $"\n{Strings.PreviousKey}  {pane.OldKey}";
-                if (pane.NewKey.Length != 0) message += $"\n{Strings.NewKey}  {pane.NewKey}";
-            }
             void Restart()
             {
                 if (current == row && !row.Hidden && host.Phase == ClosePhase.Ready &&
@@ -207,42 +216,44 @@ public sealed partial class MainWindow
             }
             if (!cleared && login.Command == 0 && login.Error == "changed" &&
                 pane.OldKey.Length != 0 && pane.NewKey.Length != 0)
-                OfferFingerprintClear(row, login, Restart);
+                OfferFingerprintClear(row, login, message, Restart);
             else if (login.Command == 0 && login.Error is "moshMissing" or "moshNoReply")
             {
                 ulong attempt = login.Attempt;
-                ConnectionBar.Children.Add(Bar(message, false, (Strings.UseSsh, () =>
+                NotifySession(row, message, (Strings.UseSsh, () =>
                 {
                     if (current == row && login.Attempt == attempt && login.Command == 0 &&
                         login.Stage == "disconnected" && !row.Hidden && host.Phase == ClosePhase.Ready)
                         StartConnection(row, useSsh: true);
-                }), (Strings.Reconnect, Restart)));
+                }), (Strings.Reconnect, Restart));
             }
             else if (login.Command == 0)
             {
-                ConnectionBar.Children.Add(Bar(message, false,
-                    staleConfig ? (Strings.Hosts, ShowHosts) : (Strings.Reconnect, Restart),
-                    (Strings.ClosePane, () => RequestClose(row))));
+                NotifySession(row, message, staleConfig ? (Strings.Hosts, ShowHosts) : (Strings.Reconnect, Restart),
+                    (Strings.ClosePane, () => RequestClose(row)));
             }
-            else ConnectionBar.Children.Add(Bar(message, false));
+            else NotifySession(row, message);
         }
-        else if (login.Stage == "ready" && pane.Wait.Length != 0)
-            ConnectionBar.Children.Add(Bar(pane.Wait, false));
+        else if (login.Stage == "ready" && wait.Length != 0) Notify(NoticeKind.Status, "session", wait, row);
         else if (login.Stage != "ready" && login.Command != 0)
         {
             ulong command = login.Command;
-            ConnectionBar.Children.Add(Bar(Strings.LoginStage(login.Stage), false,
-                (Strings.Cancel, () => { if (command == login.Command) CancelConnection(row); })));
+            NotifySession(row, Strings.LoginStage(login.Stage),
+                (Strings.Cancel, () => { if (command == login.Command) CancelConnection(row); }));
         }
-        if (login.ControlChallenge && login.Command == 0 && login.Stage is ("ready" or "selecting"))
-            ConnectionBar.Children.Add(Bar(Strings.ControlChallenge, false));
-        else if (login.ControlRequired && login.Command == 0 && login.Stage is ("ready" or "selecting"))
+        if ((login.ControlChallenge || login.ControlRequired) && login.Command == 0 &&
+            login.Stage is ("ready" or "selecting") && !pane.Dismissed)
         {
             ulong attempt = login.Attempt;
-            ConnectionBar.Children.Add(Bar(Strings.ControlLogin, false, (Strings.SignIn, () => LoginControl(row, attempt))));
+            string message = login.ControlChallenge ? Strings.ControlChallenge :
+                (login.ControlIssue.Length == 0 ? "" : login.ControlIssue + "\n") + Strings.ControlLogin;
+            (string, Action)[] actions = login.ControlChallenge ? [] : [(Strings.SignIn, () => LoginControl(row, attempt))];
+            Notify(NoticeKind.Offer, "control", message, row, close: () =>
+            {
+                dismissedControl = (row, navigationEpoch);
+                Withdraw("control");
+            }, actions: actions);
         }
-        if (ConnectionBar.Children.Count > 0 && ConnectionBar.Children[0] is Grid bar && bar.Children.Count > 1)
-            paneFocus = bar.Children[1] as Button;
         if (inputChanged && !settings && !modal && !shellMenu.IsOpen && !RemoteMenuOpen && !sessions.Any(s => s.Editing || s.MenuOpen))
         {
             Root.UpdateLayout();
@@ -349,10 +360,9 @@ public sealed partial class MainWindow
         if (!accept && !question.Trust) { CancelConnection(row); return; }
         void Complete(JsonElement result)
         {
-            if (result.Ok() || result.Str("code") == "stale" || !sessions.Contains(row) || row.Hidden ||
-                current != row || offTerminal || login.Command != command || login.Cancelling ||
+            if (result.Ok() || !Alive(row) || current != row || offTerminal || login.Command != command || login.Cancelling ||
                 login.Management != management || login.ActiveQuestion != null) return;
-            ShowError("ssh", Strings.HostError(result.Str("code")));
+            Report("answer", result.Str("code"), row);
         }
         bool sent;
         if (question.Trust)

@@ -82,7 +82,7 @@ public sealed partial class MainWindow
             {
                 if (page != editPage || Selected() != key || result.Ok()) return;
                 string code = result.Str("code");
-                errors.Children.Add(Bar(code == "clipboard" ? Strings.Error(code) : Strings.HostError(code), false));
+                errors.Children.Add(Bar(code == "clipboard" ? Strings.Notice("copy", code) : Strings.HostError(code), false));
             }
             host.Send("copyPublicKey", args: args, complete: Complete);
         };

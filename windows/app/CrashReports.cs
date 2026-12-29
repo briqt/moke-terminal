@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.Windows.Storage.Pickers;
 
@@ -23,12 +24,8 @@ public sealed partial class MainWindow
         {
             string id = result.Field("data").Str("reportId");
             if (id.Length == 0 || (settings && ReferenceEquals(options.Content, about))) return;
-            var bar = Bar(Strings.CrashDetected, false,
-                (Strings.ViewReport, () => Settings(about, id)),
-                (Strings.Close, () => { ClearError("crash"); RestorePageFocus(); }));
-            AutomationProperties.SetAutomationId(bar, "CrashNotice");
-            alerts.Add("crash", bar);
-            Errors.Children.Add(bar);
+            Notify(NoticeKind.Offer, "crash", Strings.CrashDetected, close: () => Withdraw("crash"),
+                actions: (Strings.ViewReport, () => Settings(about, id)));
         });
     }
 
@@ -97,24 +94,28 @@ public sealed partial class MainWindow
     private StackPanel ReportActions(string id, string text)
     {
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        var issue = ReportIssue();
+        void Fail(string code) => Report("report", code, inPlace: message => ShowIssue(issue, message));
         var copy = new Button { Content = Strings.Copy };
         var save = new Button { Content = Strings.Save };
         copy.Click += async (_, _) =>
         {
             copy.Content = Strings.Copy;
             copy.IsEnabled = false;
+            ShowIssue(issue, "");
             try
             {
                 if (await Task.Run(() => CopyReport(text))) copy.Content = Strings.ReportCopied;
-                else ShowError("clipboard");
+                else Fail("clipboard");
             }
-            catch (Exception) { ShowError("clipboard"); }
+            catch (Exception) { Fail("clipboard"); }
             finally { copy.IsEnabled = true; }
         };
         save.Click += async (_, _) =>
         {
             save.Content = Strings.Save;
             save.IsEnabled = false;
+            ShowIssue(issue, "");
             try
             {
                 var picker = new FileSavePicker(AppWindow.Id)
@@ -129,16 +130,32 @@ public sealed partial class MainWindow
                     save.Content = Strings.ReportSaved;
                 }
             }
-            catch (Exception) { ShowError("reportSave", Strings.SaveReportError); }
+            catch (Exception) { Fail("write"); }
             finally { save.IsEnabled = true; }
         };
         actions.Children.Add(copy);
         actions.Children.Add(save);
         actions.Children.Add(DeleteReportButton(id));
+        actions.Children.Add(issue);
         return actions;
     }
 
-    private Button DeleteReportButton(string id)
+    private static TextBlock ReportIssue()
+    {
+        var text = new TextBlock { Style = StyleFor("Subtle"), Visibility = Visibility.Collapsed };
+        AutomationProperties.SetLiveSetting(text, AutomationLiveSetting.Assertive);
+        return text;
+    }
+
+    private static void ShowIssue(TextBlock issue, string message)
+    {
+        issue.Text = message;
+        issue.Visibility = message.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        if (message.Length != 0) (FrameworkElementAutomationPeer.FromElement(issue) ??
+            FrameworkElementAutomationPeer.CreatePeerForElement(issue))?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+    }
+
+    private FrameworkElement DeleteReportButton(string id)
     {
         var confirm = new Button { Content = Strings.Delete };
         var cancel = new Button { Content = Strings.Cancel };
@@ -151,6 +168,7 @@ public sealed partial class MainWindow
         content.Children.Add(buttons);
         var flyout = new Flyout { Content = content };
         var delete = new Button { Content = Strings.Delete, Flyout = flyout };
+        var issue = ReportIssue();
         AutomationProperties.SetAutomationId(delete, "DeleteReport");
         AutomationProperties.SetAutomationId(confirm, "ConfirmDeleteReport");
         cancel.Click += (_, _) => flyout.Hide();
@@ -162,12 +180,14 @@ public sealed partial class MainWindow
             {
                 delete.IsEnabled = true;
                 if (!result.Ok() && result.Str("code") != "missing")
-                    ShowError("reportDelete", Strings.DeleteReportError);
+                    // An unaccepted request changed nothing either.
+                    Report("report", result.Str("code") is { Length: > 0 } code && code is not "busy" ? "delete" : "",
+                        inPlace: message => ShowIssue(issue, message));
                 else if (settings && ReferenceEquals(options.Content, about)) LoadReports(null);
             }
             if (!host.Send("deleteCrash", args: new() { ["reportId"] = id }, complete: Deleted))
                 Deleted(default);
         };
-        return delete;
+        return new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { delete, issue } };
     }
 }

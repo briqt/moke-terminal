@@ -51,6 +51,8 @@ public sealed partial class MainWindow
 
     private JsonElement Live(string id) => networkLive.GetValueOrDefault(id);
 
+    private void NetworkFailed(string code) => Report("network", code, message: Strings.NetworkError(code));
+
     private void EnsureNetwork(Action<bool> next)
     {
         if (networkReady) { next(true); return; }
@@ -61,7 +63,7 @@ public sealed partial class MainWindow
             networkReady = result.Ok();
             var waiting = networkWaiters.ToArray();
             networkWaiters.Clear();
-            if (!networkReady) ShowError("network", Strings.NetworkError(result.Str("code") == "read" ? "read" : "bridgeLost"));
+            if (!networkReady) NetworkFailed(result.Str("code") == "read" ? "read" : "bridgeLost");
             foreach (var callback in waiting) callback(networkReady);
         }
         if (!host.Send("networkOpen", complete: Done)) Done(default);
@@ -124,7 +126,7 @@ public sealed partial class MainWindow
                 ClearNetworkSecret();
                 networkLive.Clear();
                 if (data.Str("state") == "failed") networkTimer?.Stop();
-                ShowError("network", Strings.NetworkError(data.Str("state") == "failed" ? "bridgeLost" : "read"));
+                NetworkFailed(data.Str("state") == "failed" ? "bridgeLost" : "read");
             }
             else
             {

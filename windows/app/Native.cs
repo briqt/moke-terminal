@@ -56,6 +56,17 @@ internal static unsafe partial class Native
         int length = moke_message(code, (nuint)System.Text.Encoding.UTF8.GetByteCount(code), chinese ? 1 : 0, text, 512);
         return length is > 0 and <= 512 ? new string(text, 0, length) : null;
     }
+    [LibraryImport(Dll)] internal static partial int moke_strip(nint host, ulong view, uint reach, int was);
+    [LibraryImport(Dll, StringMarshalling = StringMarshalling.Utf8)]
+    private static partial int moke_notice(string place, nuint placeLength, string code, nuint codeLength, int attached);
+
+    internal static NoticeRoute Notice(string place, string code, bool attached)
+    {
+        int route = moke_notice(place, (nuint)System.Text.Encoding.UTF8.GetByteCount(place),
+            code, (nuint)System.Text.Encoding.UTF8.GetByteCount(code), attached ? 1 : 0);
+        // Rather say too much than swallow a failure.
+        return route is >= 0 and <= 2 ? (NoticeRoute)route : NoticeRoute.Float;
+    }
     [LibraryImport("kernel32", EntryPoint = "OutputDebugStringW", StringMarshalling = StringMarshalling.Utf16)]
     internal static partial void OutputDebugString(string message);
     [LibraryImport("kernel32", EntryPoint = "CreateMutexW", StringMarshalling = StringMarshalling.Utf16)]
@@ -72,3 +83,5 @@ internal static unsafe partial class Native
     [LibraryImport("shell32", StringMarshalling = StringMarshalling.Utf16)]
     internal static partial int SetCurrentProcessExplicitAppUserModelID(string id);
 }
+
+internal enum NoticeRoute { Silent, InPlace, Float }

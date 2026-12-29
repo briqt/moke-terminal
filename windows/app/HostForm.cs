@@ -252,11 +252,10 @@ public sealed partial class MainWindow
                 if (!andConnect) return;
                 if (saved == null || (original != null && saved.Id != original.Id))
                 {
-                    ShowError("ssh", Strings.HostError("conflict"));
+                    Report("hosts", "conflict", attached: browsing && !editingHost, inPlace: ShowHostIssue);
                     return;
                 }
                 if (host.Phase == ClosePhase.Ready) Open(target: saved);
-                else ShowError("ssh", Strings.HostError("busy"));
             }
             ++hostRead;
             hostWrite = true;
