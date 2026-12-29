@@ -38,7 +38,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.SubcomposeLayout
@@ -57,8 +59,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.briqt.moke.R
-import com.briqt.moke.update.ReleaseDetails
-import com.briqt.moke.update.ReleaseNotes
+import com.briqt.moke.core.uniffi.ReleaseContents
+import com.briqt.moke.core.uniffi.ReleaseNotes
 import com.briqt.moke.update.UpdateChecker
 import com.briqt.moke.update.UpdateInstaller
 import com.briqt.moke.update.UpdateRelease
@@ -104,14 +106,16 @@ internal fun AppUpdate(installer: UpdateInstaller, work: () -> WorkInUse) {
 
     AtTheFront(installer, state, panelOpen = release != null)
     release?.let { update ->
-        var details by remember(update.tag) { mutableStateOf<ReleaseDetails?>(null) }
-        var notes by remember(update.tag) { mutableStateOf<Map<String, ReleaseNotes>?>(null) }
+        val language = LocalConfiguration.current.locales[0]?.toLanguageTag().orEmpty()
+        var contents by remember(update.tag) { mutableStateOf<ReleaseContents?>(null) }
+        var notes by remember(update.tag) { mutableStateOf<ReleaseNotes?>(null) }
+        var loading by remember(update.tag) { mutableStateOf(true) }
         LaunchedEffect(update.tag) {
-            val page = UpdateChecker.details(update.tag)
-            details = page
-            notes = UpdateChecker.notes(update.tag, page)
+            contents = UpdateChecker.contents(update.tag)
+            notes = UpdateChecker.notes(update.tag, contents, language)
+            loading = false
         }
-        UpdateSheet(installer, update, state, work, details, notes)
+        UpdateSheet(installer, update, state, work, contents, notes, loading)
     }
 }
 
@@ -139,8 +143,9 @@ internal fun UpdateSheet(
     release: UpdateRelease,
     state: UpdateInstaller.State,
     work: () -> WorkInUse,
-    details: ReleaseDetails?,
-    notes: Map<String, ReleaseNotes>? = emptyMap(),
+    contents: ReleaseContents?,
+    notes: ReleaseNotes?,
+    loading: Boolean,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -148,7 +153,12 @@ internal fun UpdateSheet(
         runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull().orEmpty()
     }
     val inBrowser = { openWebUrl(context, release.pageUrl) }
-    val size = details?.packageBytes?.takeIf { it > 0 }?.let { Formatter.formatShortFileSize(context, it) }
+    var changelog by rememberSaveable(release.tag) { mutableStateOf(false) }
+    val body: @Composable ColumnScope.(String?) -> Unit = { notice ->
+        Notes(notes, loading, notice, changelog, { changelog = !changelog }, inBrowser)
+    }
+    val noPackage = contents != null && contents.packageBytes == null
+    val size = contents?.packageBytes?.takeIf { it > 0 }?.let { Formatter.formatShortFileSize(context, it) }
     val versions = listOfNotNull("v$current → ${release.tag}", size).joinToString(" · ")
 
     if (state == UpdateInstaller.State.NeedsPermission) {
@@ -209,10 +219,9 @@ internal fun UpdateSheet(
             when (state) {
                 UpdateInstaller.State.NeedsPermission -> Unit
                 UpdateInstaller.State.Idle -> {
-                    val offered = details?.hasPackage != false
-                    Notes(details, notes, if (offered) null else stringResource(R.string.update_no_package))
-                    if (offered) DownloadActions(R.string.update_download_install, { installer.start(release) }, inBrowser)
-                    else PanelButton(R.string.update_browser, inBrowser)
+                    body(if (noPackage) stringResource(R.string.update_no_package) else null)
+                    if (noPackage) PanelButton(R.string.update_browser, inBrowser)
+                    else DownloadActions(R.string.update_download_install, { installer.start(release) }, inBrowser)
                 }
                 is UpdateInstaller.State.Downloading -> {
                     MokeProgressBar(fraction = progressFraction(state.downloadedBytes, state.totalBytes))
@@ -228,7 +237,7 @@ internal fun UpdateSheet(
                     Note(R.string.update_verifying)
                 }
                 is UpdateInstaller.State.Ready -> {
-                    Notes(details, notes, if (state.replacesThisApp) interruption(work()) else null)
+                    body(if (state.replacesThisApp) interruption(work()) else null)
                     PanelButton(R.string.update_install, installer::install)
                 }
                 is UpdateInstaller.State.Installing -> {
@@ -244,7 +253,7 @@ internal fun UpdateSheet(
                     val why = failureText(state)
                     val kept = if (state.reason.keepsDownload) "\n" + stringResource(R.string.update_kept) else ""
                     InfoNote(why + kept, error = true)
-                    if (state.reason == UpdateInstaller.Failure.MISSING || details?.hasPackage == false) {
+                    if (state.reason == UpdateInstaller.Failure.MISSING || noPackage) {
                         PanelButton(R.string.update_browser, inBrowser)
                     } else {
                         DownloadActions(R.string.action_retry, { installer.start(release) }, inBrowser)
@@ -264,18 +273,28 @@ private fun interruption(work: WorkInUse): String? = when {
     else -> null
 }
 
+private const val CHANGELOG = "changelog"
+
+/** The summary, then the whole changelog once it is opened. All of it scrolls, the buttons below stay. */
 @Composable
 private fun ColumnScope.Notes(
-    details: ReleaseDetails?, translations: Map<String, ReleaseNotes>?, notice: String?,
+    notes: ReleaseNotes?, loading: Boolean, notice: String?, changelog: Boolean, onChangelog: () -> Unit, onPage: () -> Unit,
 ) {
-    val language = LocalConfiguration.current.locales[0]?.language
-    val full = translations?.get(if (language == "zh") "zh" else "en")
     val scroll = rememberLazyListState()
     val list: @Composable (String?) -> Unit = { inlineNotice ->
         LazyColumn(Modifier.fillMaxWidth(), state = scroll, verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (inlineNotice != null) item { InfoNote(inlineNotice) }
-            if (translations != null) releaseItems(full, details)
+            if (notes != null) releaseItems(notes, changelog, onChangelog)
+            // Moved so that its text lines up with the heading.
+            else if (!loading) item { RowsNote(stringResource(R.string.update_notes), Modifier.offset(x = -RowPad), onPage) }
         }
+    }
+    LaunchedEffect(changelog) {
+        if (!changelog) return@LaunchedEffect
+        withFrameNanos {}
+        // Opened from the lower edge, the changes would only show up below it.
+        val row = scroll.layoutInfo.visibleItemsInfo.find { it.key == CHANGELOG } ?: return@LaunchedEffect
+        if (row.offset + 2 * row.size > scroll.layoutInfo.viewportEndOffset) scroll.animateScrollToItem(row.index)
     }
     Box(Modifier.weight(1f, fill = false).fillMaxWidth()) {
         if (notice == null) list(null) else NotesWithNotice(notice, list)
@@ -306,17 +325,22 @@ private fun NotesWithNotice(notice: String, list: @Composable (String?) -> Unit)
     }
 }
 
-private fun LazyListScope.releaseItems(full: ReleaseNotes?, details: ReleaseDetails?) {
-    items(full?.highlights ?: details?.highlights.orEmpty()) { NoteItem(it, highlight = true) }
-    full?.sections?.forEach { section ->
+private fun LazyListScope.releaseItems(notes: ReleaseNotes, open: Boolean, onOpen: () -> Unit) {
+    items(notes.summary) { NoteItem(it, highlight = true) }
+    if (notes.changes.isEmpty()) return
+    item(CHANGELOG) {
+        HorizontalDivider(Modifier.padding(top = 6.dp))
+        ExpandRow(stringResource(R.string.about_changelog), open, inset = 0.dp, onClick = onOpen)
+    }
+    if (open) notes.changes.forEachIndexed { index, group ->
         item {
             Text(
-                section.title,
-                modifier = Modifier.padding(top = 8.dp).semantics { heading() },
+                group.title,
+                modifier = Modifier.padding(top = if (index == 0) 0.dp else 8.dp).semantics { heading() },
                 style = MaterialTheme.typography.titleSmall,
             )
         }
-        items(section.items) { NoteItem(it, highlight = false) }
+        items(group.items) { NoteItem(it, highlight = false) }
     }
 }
 

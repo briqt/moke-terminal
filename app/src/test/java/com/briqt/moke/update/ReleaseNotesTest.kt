@@ -1,6 +1,9 @@
 package com.briqt.moke.update
 
 import android.app.Application
+import com.briqt.moke.core.uniffi.ReleaseChanges
+import com.briqt.moke.core.uniffi.ReleaseContents
+import com.briqt.moke.core.uniffi.ReleaseNotes
 import java.io.IOException
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
@@ -9,7 +12,7 @@ import okhttp3.Response
 import okhttp3.ResponseBody.Companion.asResponseBody
 import okio.Buffer
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
+import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -20,52 +23,59 @@ import org.robolectric.annotation.Config
 class ReleaseNotesTest {
     private val tag = "v1.2.0-rc.2"
     private val notes = """
-        {"version":"1.2.0-rc.2","platforms":{
-          "windows":{"en":{"highlights":["Desktop"],"sections":[]}},
+        {"version":"1.2.0-rc.2","date":"2027-01-10","platforms":{
+          "windows":{"files":[],"en":{"summary":["Desktop"],"changes":[]}},
           "android":{
-            "en":{"highlights":["**Literal**"],"sections":[{"title":"Fixed","items":["A","B","C","D"]}]},
-            "zh":{"highlights":["重点"],"sections":[]}
+            "files":[{"arch":"arm64","kind":"apk","name":"moke-terminal-v1.2.0-rc.2.apk"}],
+            "en":{"summary":["**Literal**"],"changes":[{"type":"fixed","items":["A","B"]},{"type":"later","items":["C"]}]},
+            "zh":{"summary":["重点"],"changes":[{"type":"fixed","items":["甲"]}]}
           }
         }}
     """.trimIndent()
-    private val release = """
-        {"body":"- Old","assets":[{"name":"release-notes.json","browser_download_url":"https://example.invalid/other"}]}
-    """.trimIndent()
+
+    private fun release(vararg assets: String) = assets.joinToString(",", """{"body":"- Old","assets":[""", "]}") {
+        """{"name":"$it","size":28000000,"browser_download_url":"https://example.invalid/other"}"""
+    }
+
+    private fun client(calls: MutableList<String> = mutableListOf(), answer: (String) -> String?) =
+        OkHttpClient.Builder().addInterceptor { chain ->
+            val url = chain.request().url.toString()
+            calls += url
+            // No Content-Length: a size check on headers alone would accept anything.
+            val body = Buffer().writeUtf8(answer(url) ?: throw IOException()).asResponseBody()
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_2).code(200).message("").body(body).build()
+        }.build()
 
     @Test fun theAttachmentBelongsToOneReleaseAndOnlyAndroid() = runBlocking {
         val calls = mutableListOf<String>()
         val metadata = "https://api.github.com/repos/briqt/moke-terminal/releases/tags/$tag"
-        val client = OkHttpClient.Builder().addInterceptor { chain ->
-            val url = chain.request().url.toString()
-            calls += url
-            val body = if (url == metadata) release else notes
-            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_2).code(200).message("")
-                .body(Buffer().writeUtf8(body).asResponseBody()).build()
-        }.build()
-        val old = parseReleaseDetails("""{"body":"- Old","assets":[]}""", tag)
-        assertTrue(UpdateChecker.notes(tag, old, client).isEmpty())
-        val page = UpdateChecker.details(tag, client)
-        assertEquals(listOf("Old"), page?.highlights)
-        val result = UpdateChecker.notes(tag, page, client)
-        assertEquals(listOf(metadata, "${UpdateChecker.REPO_URL}/releases/download/$tag/release-notes.json"), calls)
-        assertEquals(ReleaseNotes(listOf("重点"), emptyList()), result["zh"])
-        val fixed = ReleaseNotes.Section("Fixed", listOf("A", "B", "C", "D"))
-        assertEquals(ReleaseNotes(listOf("**Literal**"), listOf(fixed)), result["en"])
+        val attachment = "${UpdateChecker.REPO_URL}/releases/download/$tag/release-notes.json"
+        var assets = arrayOf("moke-terminal-$tag.apk")
+        val client = client(calls) { if (it == metadata) release(*assets) else notes }
+        val old = UpdateChecker.contents(tag, client)
+        assertEquals(ReleaseContents(28_000_000, false), old)
+        assertNull(UpdateChecker.notes(tag, old, "en", client))
+        assertEquals(listOf(metadata), calls)
+
+        assets = arrayOf("moke-terminal-$tag-windows-x64-setup.exe", "release-notes.json")
+        val contents = UpdateChecker.contents(tag, client)
+        assertEquals(ReleaseContents(null, true), contents)
+        assertEquals(ReleaseNotes(listOf("重点"), listOf(ReleaseChanges("修复", listOf("甲")))),
+            UpdateChecker.notes(tag, contents, "zh-Hant-TW", client))
+        // The release could not be read, but its file may be there.
+        val english = ReleaseNotes(listOf("**Literal**"), listOf(ReleaseChanges("Fixed", listOf("A", "B"))))
+        assertEquals(english, UpdateChecker.notes(tag, null, "de-DE", client))
+        assertEquals(listOf(metadata, metadata, attachment, attachment), calls)
     }
 
-    @Test fun brokenOrOversizedNotesLeaveThePageSummaryAvailable() = runBlocking {
-        val page = parseReleaseDetails(release, tag)
-        for (data in listOf(null, "{}", notes + "not json", notes.replace("1.2.0", "1.1.0"), notes + " ".repeat(128 * 1024))) {
-            val client = OkHttpClient.Builder().addInterceptor { chain ->
-                if (data == null) throw IOException()
-                // No Content-Length: a size check on headers alone would accept this.
-                Response.Builder().request(chain.request()).protocol(Protocol.HTTP_2).code(200).message("")
-                    .body(Buffer().writeUtf8(data).asResponseBody()).build()
-            }.build()
-            assertTrue(UpdateChecker.notes(tag, page, client).isEmpty())
-            assertEquals(listOf("Old"), page.highlights)
+    @Test fun brokenOrOversizedNotesAreLeftOut() = runBlocking {
+        val contents = ReleaseContents(28_000_000, true)
+        val old = """{"version":"1.2.0-rc.2","platforms":{"android":{"en":{"highlights":["A"],"sections":[]}}}}"""
+        for (data in listOf(null, "{}", old, notes + "not json", notes.replace("1.2.0", "1.1.0"),
+            notes.replace("\"B\"", "null"), notes + " ".repeat(128 * 1024))) {
+            assertNull(UpdateChecker.notes(tag, contents, "en", client { data }))
         }
-        val partial = parseReleaseNotes(notes.replace("\"D\"", "null"), tag)
-        assertEquals(setOf("zh"), partial.keys)
+        assertNull(UpdateChecker.contents(tag, client { release(tag) + " ".repeat(1024 * 1024) }))
+        assertNull(UpdateChecker.contents(tag, client { "<html/>" }))
     }
 }

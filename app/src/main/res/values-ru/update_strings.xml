@@ -3,6 +3,7 @@
     <string name="about_changelog">Список изменений</string>
     <string name="update_download_install">Скачать и установить</string>
     <string name="update_browser">Скачать с GitHub</string>
+    <string name="update_notes">Посмотреть изменения версии</string>
     <string name="update_downloading_title">Загрузка %1$s</string>
     <string name="update_downloaded">%1$s из %2$s (%3$d%%)</string>
     <string name="update_downloaded_unknown">Загружено %1$s</string>

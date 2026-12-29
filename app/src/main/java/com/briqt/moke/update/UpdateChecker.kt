@@ -2,9 +2,15 @@ package com.briqt.moke.update
 
 import android.content.Context
 import com.briqt.moke.R
-import com.briqt.moke.core.uniffi.FfiReleaseCandidate
-import com.briqt.moke.core.uniffi.semverIsNewer
-import com.briqt.moke.core.uniffi.semverPickLatest
+import com.briqt.moke.core.uniffi.ReleaseContents
+import com.briqt.moke.core.uniffi.ReleaseNotes
+import com.briqt.moke.core.uniffi.ReleaseSource
+import com.briqt.moke.core.uniffi.UpdateCheck
+import com.briqt.moke.core.uniffi.checkReleases
+import com.briqt.moke.core.uniffi.isVersionNewer
+import com.briqt.moke.core.uniffi.releaseContents
+import com.briqt.moke.core.uniffi.releaseFiles
+import com.briqt.moke.core.uniffi.releaseNotes
 import com.briqt.moke.localized
 import com.briqt.moke.net.requestFailure
 import kotlinx.coroutines.CancellationException
@@ -17,15 +23,10 @@ import okhttp3.Callback
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
-import org.json.JSONArray
-import org.json.JSONObject
-import org.w3c.dom.Element
-import org.xml.sax.InputSource
 import java.io.IOException
 import java.net.Proxy
 import java.net.ProxySelector
 import java.util.concurrent.TimeUnit
-import javax.xml.parsers.DocumentBuilderFactory
 import kotlin.coroutines.resumeWithException
 
 /** 检查更新的结果状态。 */
@@ -37,18 +38,10 @@ sealed interface UpdateStatus {
     data class Failed(val message: String) : UpdateStatus
 }
 
-/** GitHub Releases 里的一条发布（只取判定所需字段）。 */
-data class ReleaseEntry(
-    val tag: String,
-    val url: String,
-    val prerelease: Boolean,
-    val draft: Boolean,
-)
-
 /** 静默检查发现的新版：tag + 该发布自己的页面地址（rc 与正式版各不相同，须一起记住）。 */
 data class UpdateInfo(val tag: String, val url: String)
 
-/** 从 GitHub Releases 查最新版并与当前版本比对（SemVer 比较与筛选由 Rust `moke-sync` 实现）。 */
+/** Asks GitHub about releases. What the answers mean is up to the core, `moke-domain::update`. */
 object UpdateChecker {
     const val REPO_URL = "https://github.com/briqt/moke-terminal"
     private const val LATEST_API = "https://api.github.com/repos/briqt/moke-terminal/releases/latest"
@@ -76,20 +69,20 @@ object UpdateChecker {
                 val (code, body) = client.get(if (includePrerelease) LIST_API else LATEST_API) {
                     it.code to if (it.isSuccessful) it.body.string() else ""
                 }
-                val entries = when (code) {
-                    in 200..299 -> if (includePrerelease) parseList(body) else listOf(parseOne(JSONObject(body)))
+                val found = when (code) {
+                    in 200..299 -> checkReleases(ReleaseSource.API, body, current, includePrerelease)
                     403, 429 -> {
                         limited = UpdateStatus.Failed(context.localized(R.string.sync_err_server, code))
-                        client.webReleases(includePrerelease)
+                        client.checkWebsite(current, includePrerelease)
                     }
                     404 -> return@withTimeoutOrNull UpdateStatus.Failed(context.localized(R.string.update_none))
                     else -> return@withTimeoutOrNull UpdateStatus.Failed(context.localized(R.string.sync_err_server, code))
                 }
-                val picked = pickLatest(entries, includePrerelease)
-                    ?: return@withTimeoutOrNull limited ?: UpdateStatus.Failed(context.localized(R.string.update_parse_failed))
-                val latest = picked.tag.removePrefix("v").removePrefix("V")
-                if (isNewer(latest, current)) UpdateStatus.Available(picked.tag, picked.url)
-                else UpdateStatus.UpToDate(current)
+                when (found) {
+                    is UpdateCheck.Newer -> UpdateStatus.Available(found.release.tag, found.release.page)
+                    UpdateCheck.Current -> UpdateStatus.UpToDate(current)
+                    UpdateCheck.Unreadable -> limited ?: UpdateStatus.Failed(context.localized(R.string.update_parse_failed))
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (e: Throwable) {
@@ -98,9 +91,9 @@ object UpdateChecker {
         } ?: limited ?: UpdateStatus.Failed(context.localized(R.string.update_timeout))
     }
 
-    /** Read optional panel data only from the repository, never a URL supplied in the JSON. */
+    /** Reads what the panel can do without. */
     private suspend fun <T> panelFile(
-        client: OkHttpClient, url: String, api: Boolean, limit: Long, parse: (String) -> T,
+        client: OkHttpClient, url: String, api: Boolean, limit: Long, parse: (String) -> T?,
     ): T? = withContext(Dispatchers.IO) {
         withTimeoutOrNull(12_000) {
             try {
@@ -119,17 +112,16 @@ object UpdateChecker {
         }
     }
 
-    suspend fun details(tag: String, client: OkHttpClient = http): ReleaseDetails? =
-        panelFile(client, "$TAG_API/$tag", api = true, limit = 1024 * 1024L) { parseReleaseDetails(it, tag) }
+    internal suspend fun contents(tag: String, client: OkHttpClient = http): ReleaseContents? =
+        panelFile(client, "$TAG_API/$tag", api = true, limit = 1024 * 1024L) { releaseContents(it, tag) }
 
     internal suspend fun notes(
-        tag: String, page: ReleaseDetails?, client: OkHttpClient = http,
-    ): Map<String, ReleaseNotes> {
+        tag: String, contents: ReleaseContents?, language: String, client: OkHttpClient = http,
+    ): ReleaseNotes? {
         // A rate-limited API can leave the public attachment accessible.
-        if (page?.hasNotes == false || !releaseTag.matches(tag)) return emptyMap()
-        return panelFile(client, "$REPO_URL/releases/download/$tag/$NOTES_FILE", api = false, limit = 128 * 1024L) {
-            parseReleaseNotes(it, tag)
-        }.orEmpty()
+        if (contents?.hasNotes == false) return null
+        val url = releaseFiles(tag)?.notesUrl ?: return null
+        return panelFile(client, url, api = false, limit = 128 * 1024L) { releaseNotes(it, tag, language) }
     }
 
     // Cancel the call even if it is still waiting for headers or reading the body.
@@ -153,86 +145,20 @@ object UpdateChecker {
             })
         }
 
-    private suspend fun OkHttpClient.webReleases(previews: Boolean): List<ReleaseEntry> {
+    private suspend fun OkHttpClient.checkWebsite(current: String, previews: Boolean): UpdateCheck {
         if (previews) return get("$REPO_URL/releases.atom", api = false) {
-            if (it.isSuccessful) parseFeed(it.body.string()) else emptyList()
+            if (it.isSuccessful) checkReleases(ReleaseSource.FEED, it.body.string(), current, true) else UpdateCheck.Unreadable
         }
         // The redirect itself identifies the latest stable release.
         return get("$REPO_URL/releases/latest", api = false, followRedirects = false) { response ->
-            if (!response.isRedirect) return@get emptyList()
-            val location = response.header("Location")?.let(response.request.url::resolve)
-            listOfNotNull(webRelease(location?.toString()))
+            val location = if (response.isRedirect) response.header("Location")?.let(response.request.url::resolve) else null
+            checkReleases(ReleaseSource.REDIRECT, location?.toString().orEmpty(), current, false)
         }
-    }
-
-    private val releaseTag = Regex("""v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?""")
-
-    private fun webRelease(url: String?): ReleaseEntry? {
-        val prefix = "$REPO_URL/releases/tag/"
-        if (url == null || !url.startsWith(prefix)) return null
-        val tag = url.removePrefix(prefix)
-        if (!releaseTag.matches(tag)) return null
-        return ReleaseEntry(tag, url, prerelease = '-' in tag, draft = false)
-    }
-
-    private const val ATOM = "http://www.w3.org/2005/Atom"
-
-    private fun parseFeed(xml: String): List<ReleaseEntry> {
-        require("<!DOCTYPE" !in xml)
-        val parser = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }.newDocumentBuilder()
-        val feed = parser.parse(InputSource(xml.reader())).documentElement
-        if (feed.namespaceURI != ATOM || feed.localName != "feed") return emptyList()
-
-        fun Element.children(name: String) = (0 until childNodes.length).mapNotNull { childNodes.item(it) as? Element }
-            .filter { it.namespaceURI == ATOM && it.localName == name }
-
-        return feed.children("entry").mapNotNull { entry ->
-            val link = entry.children("link").firstOrNull { it.getAttribute("rel") == "alternate" }
-            val release = webRelease(link?.getAttribute("href")) ?: return@mapNotNull null
-            // Bare tags also have release links, but their title is just the tag.
-            val title = entry.children("title").firstOrNull()?.textContent?.trim().orEmpty()
-            release.takeIf { title.isNotEmpty() && title != it.tag }
-        }
-    }
-
-    private fun parseOne(o: JSONObject) = ReleaseEntry(
-        tag = o.optString("tag_name").ifBlank { o.optString("name") },
-        url = o.optString("html_url").ifBlank { "$REPO_URL/releases" },
-        prerelease = o.optBoolean("prerelease", false),
-        draft = o.optBoolean("draft", false),
-    )
-
-    private fun parseList(body: String): List<ReleaseEntry> {
-        val arr = JSONArray(body)
-        return (0 until arr.length()).mapNotNull { i ->
-            runCatching { parseOne(arr.getJSONObject(i)) }.getOrNull()
-        }
-    }
-
-    /**
-     * 从若干发布里挑该提示哪一个。
-     *
-     * 不信任 GitHub 的返回顺序（按创建时间排，补发旧版本就会错位），一律按 SemVer 取最大者；
-     * draft 永不参与；[includePrerelease] 为假时排除预发布。
-     */
-    fun pickLatest(entries: List<ReleaseEntry>, includePrerelease: Boolean): ReleaseEntry? {
-        val picked = runCatching {
-            semverPickLatest(
-                entries.map { FfiReleaseCandidate(it.tag, it.url, it.prerelease, it.draft) },
-                includePrerelease,
-            )
-        }.getOrNull() ?: return null
-        return ReleaseEntry(
-            tag = picked.tag,
-            url = picked.url,
-            prerelease = picked.prerelease,
-            draft = picked.draft,
-        )
     }
 
     /** SemVer 优先级比较：a > b 返回 true；正式版高于相同核心版本的预发布版。任一为空或格式无效一律返回 false。 */
     fun isNewer(a: String?, b: String?): Boolean {
         if (a.isNullOrBlank() || b.isNullOrBlank()) return false
-        return runCatching { semverIsNewer(a, b) }.getOrDefault(false)
+        return runCatching { isVersionNewer(a, b) }.getOrDefault(false)
     }
 }

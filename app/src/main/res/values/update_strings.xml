@@ -3,6 +3,7 @@
     <string name="about_changelog">Changelog</string>
     <string name="update_download_install">Download and install</string>
     <string name="update_browser">Download from GitHub</string>
+    <string name="update_notes">View release notes</string>
     <string name="update_downloading_title">Downloading %1$s</string>
     <string name="update_downloaded">%1$s of %2$s (%3$d%%)</string>
     <string name="update_downloaded_unknown">%1$s downloaded</string>

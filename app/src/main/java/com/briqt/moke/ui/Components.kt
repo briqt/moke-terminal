@@ -75,8 +75,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.collapse
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.expand
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.liveRegion
@@ -603,6 +606,19 @@ internal fun RowsNote(text: String, modifier: Modifier = Modifier, onClick: (() 
         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
         textDecoration = if (onClick != null) androidx.compose.ui.text.style.TextDecoration.Underline else null,
     )
+}
+
+/** Shows or hides what follows it in the same place. */
+@Composable
+internal fun ExpandRow(text: String, open: Boolean, inset: Dp = RowPad, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(MokeShapes.card).clickable(role = Role.Button, onClick = onClick)
+            .semantics { if (open) collapse { onClick(); true } else expand { onClick(); true } }.heightIn(min = RowOneLine).padding(horizontal = inset),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(text, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+        Icon(if (open) MokeIcons.KeyboardArrowUp else MokeIcons.KeyboardArrowDown, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+    }
 }
 
 /** 墨色提示圆点（有新的、待处理的设置项）：直接采用 M3 官方 6dp 无字 Badge（确保在 BadgedBox 内命中右上角 6dp 标准圆点锚位，不触发大胶囊内缩）。 */

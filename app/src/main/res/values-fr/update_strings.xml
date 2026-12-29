@@ -3,6 +3,7 @@
     <string name="about_changelog">Journal des modifications</string>
     <string name="update_download_install">Télécharger et installer</string>
     <string name="update_browser">Télécharger depuis GitHub</string>
+    <string name="update_notes">Voir les notes de version</string>
     <string name="update_downloading_title">Téléchargement de %1$s</string>
     <string name="update_downloaded">%1$s sur %2$s (%3$d%%)</string>
     <string name="update_downloaded_unknown">%1$s téléchargés</string>

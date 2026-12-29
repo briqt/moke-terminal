@@ -15,13 +15,13 @@ import androidx.core.view.allViews
 import androidx.test.core.app.ApplicationProvider
 import com.briqt.moke.MokeApplication
 import com.briqt.moke.R
+import com.briqt.moke.core.uniffi.releaseFiles
 import com.briqt.moke.move.Exchange
 import com.briqt.moke.move.Moved
 import com.briqt.moke.move.Mover
 import com.briqt.moke.move.Part
 import com.briqt.moke.ui.theme.MokeTheme
 import com.briqt.moke.update.UpdateInstaller
-import com.briqt.moke.update.releasePackageUrl
 import java.time.Duration
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -129,7 +129,7 @@ class MoveDialogsTest {
 
         assertEquals("v0.3.0", lastLegacyRelease.tag)
         assertEquals("https://github.com/briqt/moke-terminal/releases/download/v0.3.0/moke-terminal-v0.3.0.apk",
-            releasePackageUrl(lastLegacyRelease.tag))
+            releaseFiles(lastLegacyRelease.tag)?.packageUrl)
     }
 
     @Test fun screen4bShowsSummaryOnlyMissingPermissionsAndUninstall() {

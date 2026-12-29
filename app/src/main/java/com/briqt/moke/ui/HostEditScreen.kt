@@ -32,8 +32,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.collapse
-import androidx.compose.ui.semantics.expand
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -600,18 +598,6 @@ private fun AddItem(text: Int, enabled: Boolean = true, onClick: () -> Unit) = M
     text = { Text(stringResource(text)) }, enabled = enabled, onClick = onClick,
     leadingIcon = { Icon(MokeIcons.Add, contentDescription = null, Modifier.size(20.dp)) },
 )
-
-@Composable
-private fun ExpandRow(text: String, open: Boolean, onClick: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clip(MokeShapes.card).clickable(role = Role.Button, onClick = onClick)
-            .semantics { if (open) collapse { onClick(); true } else expand { onClick(); true } }.heightIn(min = RowOneLine).padding(horizontal = RowPad),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(text, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-        Icon(if (open) MokeIcons.KeyboardArrowUp else MokeIcons.KeyboardArrowDown, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
-    }
-}
 
 private fun ListState<*>.loadState(): LoadState = when (this) {
     ListState.Loading -> LoadState.LOADING

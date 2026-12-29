@@ -3,6 +3,7 @@
     <string name="about_changelog">변경 내역</string>
     <string name="update_download_install">다운로드 및 설치</string>
     <string name="update_browser">GitHub에서 다운로드</string>
+    <string name="update_notes">릴리스 노트 보기</string>
     <string name="update_downloading_title">%1$s 다운로드 중</string>
     <string name="update_downloaded">%1$s / %2$s (%3$d%%)</string>
     <string name="update_downloaded_unknown">%1$s 다운로드됨</string>

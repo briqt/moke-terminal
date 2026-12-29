@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import androidx.core.content.FileProvider
 import com.briqt.moke.R
+import com.briqt.moke.core.uniffi.releaseFiles
 import com.briqt.moke.net.outOfSpace
 import com.briqt.moke.net.requestFailure
 import java.io.File
@@ -50,7 +51,8 @@ internal class UpdateInstaller(
     private val scope: CoroutineScope,
     /** Whether replacing this app now would cut a session or a transfer. */
     private val interrupts: () -> Boolean,
-    private val downloadUrl: (UpdateRelease) -> String = { releasePackageUrl(it.tag) },
+    /** Null when the release cannot have a package. */
+    private val downloadUrl: (UpdateRelease) -> String? = { releaseFiles(it.tag)?.packageUrl },
     private val readApk: (File) -> ApkIdentity? = { readApkIdentity(app.packageManager, it) },
     private val readOwnSigners: () -> List<String> = { readOwnSignerDigests(app.packageManager, app.packageName) },
     /** Whether [TERMINAL_PACKAGE] is installed beside this app, signed as this app is. */
@@ -301,7 +303,7 @@ internal class UpdateInstaller(
     }
 
     private suspend fun download(gen: Long, of: UpdateRelease) {
-        val url = downloadUrl(of)
+        val url = downloadUrl(of) ?: throw UpdateFailure(Failure.MISSING)
         dir.mkdirs()
         var restarted = false
         while (true) {

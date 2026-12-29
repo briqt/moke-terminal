@@ -65,6 +65,16 @@ class UpdateFallbackTest {
         assertEquals(UpdateStatus.Failed(app.localized(R.string.sync_err_server, 500)), check(500, true))
     }
 
+    @Test fun theListIsPickedByVersionNotByOrder() {
+        fun entry(tag: String, preview: Boolean = false, draft: Boolean = false) =
+            """{"tag_name":"$tag","html_url":"$releases/tag/$tag","prerelease":$preview,"draft":$draft}"""
+        val list = listOf(entry("v2.0.0", draft = true), entry("v1.0.1"), entry("v1.2.0-rc.2", preview = true),
+            entry("v1.2.0-rc.3", preview = true), entry("v1.1.0"), entry("nightly"))
+        assertEquals(UpdateStatus.Available("v1.2.0-rc.3", "$releases/tag/v1.2.0-rc.3"), check(200, true, "$list"))
+        val unreadable = UpdateStatus.Failed(app.localized(R.string.update_parse_failed))
+        for (json in listOf("[]", "[${entry("nightly")}]", "<html/>")) assertEquals(json, unreadable, check(200, true, json))
+    }
+
     @Test fun stableUsesTheRedirectAfterForbidden() {
         val url = "$releases/tag/v1.2.0"
         for (location in listOf(url, URI(url).path, "tag/v1.2.0")) {

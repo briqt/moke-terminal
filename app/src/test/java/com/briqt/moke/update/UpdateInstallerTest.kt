@@ -441,6 +441,13 @@ class UpdateInstallerTest {
         }
     }
 
+    /** Its address would not be one of a release. */
+    @Test fun nothingIsDownloadedForATagThatIsNoVersion() = runBlocking {
+        val installer = UpdateInstaller(app, scope, interrupts = { false }, otherInstalled = { false }, canInstallPackages = { true })
+        installer.download(UpdateRelease("v0.3.0/../nightly", release.pageUrl))
+        assertEquals(UpdateInstaller.Failure.MISSING, installer.awaitState<UpdateInstaller.State.Failed>().reason)
+    }
+
     @Test fun failuresSayWhy() = runBlocking {
         for ((status, reason) in listOf("404 Not Found" to UpdateInstaller.Failure.MISSING, "503 Unavailable" to UpdateInstaller.Failure.HTTP)) {
             LocalHttpServer { _, _, socket -> writeHttp(socket, status, mapOf("Content-Length" to "0"), ByteArray(0)) }.use { server ->
