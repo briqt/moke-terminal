@@ -186,7 +186,14 @@ impl Hub {
                 .flatten()
                 .min();
             let mut changed = true;
+            let page = self
+                .index(self.active)
+                .filter(|&i| self.views[i].find.paging && self.views[i].size.visible());
             tokio::select! {
+                _=std::future::ready(()), if page.is_some()=>{
+                    changed=false;
+                    self.views[page.unwrap()].find_page().await;
+                }
                 (batch,results)=probe::next(&mut self.queries)=>self.probed(batch,results),
                 Ok(())=changes.changed()=>{
                     let generation=*changes.borrow_and_update();
@@ -297,6 +304,7 @@ impl Hub {
                 v.removed = true;
             }
             v.sync_pane().await;
+            v.sync_find().await;
             if let Some(link) = v.link.as_ref().filter(|l| l.enabled) {
                 link.visibility(
                     &kernel.port,
@@ -425,6 +433,7 @@ impl Hub {
                 if let Some(i) = self.index(self.active) {
                     let v = &mut self.views[i];
                     v.window = 0;
+                    v.close_find().await;
                     v.focus = false;
                     let _ = v.sync_visibility().await;
                     if v.pasting() {
@@ -550,11 +559,18 @@ impl Hub {
         let Job { id, view, op, .. } = job;
         let mut data = json!({});
         match op {
+            Op::Find | Op::FindStep | Op::FindClose => {
+                let i = self
+                    .index(view)
+                    .filter(|_| self.active == view)
+                    .ok_or("stale")?;
+                self.views[i].find_command(id, op, &job.args).await?;
+            }
             Op::Info => {
                 if job.args["tmuxClose"] == 1 {
                     self.remote_management = true;
                     data = json!({"abi":ABI,"remote":1,"config":1,"tmux":1,
-                        "tmuxCreate":1,"tmuxManage":1,"tmuxClose":1});
+                        "tmuxCreate":1,"tmuxManage":1,"tmuxClose":1,"find":1});
                 } else {
                     data = json!({"abi":ABI,"remote":0});
                 }
@@ -1091,7 +1107,7 @@ mod tests {
             assert_eq!(
                 info,
                 json!({"abi":ABI,"remote":1,"config":1,"tmux":1,
-                "tmuxCreate":1,"tmuxManage":1,"tmuxClose":1})
+                "tmuxCreate":1,"tmuxManage":1,"tmuxClose":1,"find":1})
             );
             for op in [Op::RemoteCreate, Op::RemoteRename, Op::RemoteCloseCheck] {
                 assert_eq!(

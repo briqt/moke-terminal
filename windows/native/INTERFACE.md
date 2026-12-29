@@ -434,3 +434,38 @@ The check returns
 `closeToken`, `action` (ask or close), `name`, `otherClients`, `unknown`
 and `canEnd:false`. Only disconnect locally. A stale token requires
 another check.
+
+## Terminal find
+
+The extended info response includes `"find":1`. Enable find on a ready,
+attached terminal. Opening the editor changes keyboard focus only. Keep
+the same surface and grid. A find request has an ordinary positive command
+ID below 2^63. Reuse that number as the query handle for navigation and
+close. Send a fresh find request on every edit, including clearing the field.
+Use zero for both connection fields on a local shell.
+
+```json
+{"op":"find","view":2,"attempt":0,"paneSample":0,"text":"build"}
+{"op":"findStep","view":2,"query":42,"newer":false}
+{"op":"findClose","view":2,"query":42}
+```
+
+The command result acknowledges the change. Stale targets return `stale`.
+Find events replace unread find events for the view. Display only the current
+view and query. The first result selects the newest match. False moves toward
+older matches, true toward newer ones, wrapping at each end. Steps received
+while scanning apply on completion. Counts are one-based, with 0/0 for an
+empty result. Keep the previous count during a refresh of the same query.
+A pending or failed search has no new count. Errors are `limit` or `failed`.
+
+```json
+{"event":"find","view":2,"value":{"query":42,"screenOnly":false,"pending":true}}
+{"event":"find","view":2,"value":{"query":42,"screenOnly":false,"current":4,"total":5}}
+{"event":"find","view":2,"value":{"query":42,"screenOnly":true,"error":"limit"}}
+{"event":"find","view":2,"value":{"query":42,"closed":true}}
+```
+
+Detach, disconnect and a different pane or connection retire the query.
+A new grid or screen restarts it with the same text. Show the screen-only
+label when reported, including for empty text. Query text remains in
+memory. The renderer takes highlights from the confirmed frame.

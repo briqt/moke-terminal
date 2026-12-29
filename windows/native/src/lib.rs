@@ -17,6 +17,7 @@ fn clipboard_sequence() -> u32 {
     1
 }
 mod control;
+mod find;
 mod graphics;
 mod ime;
 mod input;

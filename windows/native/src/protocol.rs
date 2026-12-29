@@ -44,6 +44,9 @@ pub enum Op {
     FailDevice,
     #[cfg(debug_assertions)]
     Panic,
+    Find,
+    FindStep,
+    FindClose,
 }
 impl Op {
     pub fn parse(json: &[u8]) -> Option<(Self, u64, Value)> {
@@ -105,6 +108,13 @@ impl Op {
             }
             "open" => Self::Open,
             "close" => Self::Close,
+            "find"
+                if v["text"].is_string() && v["attempt"].is_u64() && v["paneSample"].is_u64() =>
+            {
+                Self::Find
+            }
+            "findStep" if v["query"].is_u64() && v["newer"].is_boolean() => Self::FindStep,
+            "findClose" if v["query"].is_u64() => Self::FindClose,
             "copy" => Self::Copy,
             "paste" => Self::Paste,
             "pasteDecision"
@@ -252,6 +262,7 @@ impl Events {
                 | "title"
                 | "directory"
                 | "selection"
+                | "find"
                 | "sections"
                 | "configChanged"
                 | "pasteConfirm"

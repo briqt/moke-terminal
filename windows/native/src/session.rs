@@ -322,14 +322,19 @@ impl Shell {
             .map_err(|_| "closed")?
             .map_err(|_| "scroll")
     }
-    pub async fn frame(&mut self) -> Result<Frame> {
+    pub async fn frame(
+        &mut self,
+        query: Option<(moke_desktop::find::Search, i32)>,
+    ) -> Result<(Frame, Option<crate::find::Update>)> {
         let session_id = self.id.clone();
         let count = self.size.rows as usize;
         let batch = (65536 / self.size.cols as usize).min(256);
-        let (frame, published) = self
+        let (frame, published, found) = self
             .session
             .turn(move |d| {
                 let t = d.terminal();
+                let mut found =
+                    query.map(|(q, covered)| crate::find::capture(t, q, count as i32, covered));
                 let first = t.reading().map_or(0, |r| r.row.min(0));
                 // Keep the lower edge available for a partially visible row.
                 let count = count + usize::from(first < 0);
@@ -361,16 +366,19 @@ impl Shell {
                         let stamp = snapshot.stamp().clone();
                         let id = stamp.frame_id;
                         d.confirm(stamp)?;
+                        if let Some(update) = &mut found {
+                            update.marks = snapshot.find_highlights().into();
+                        }
                         Ok(id)
                     })
                     .unwrap_or(0);
-                Ok::<_, moke_vt::Error>((f, published))
+                Ok::<_, moke_vt::Error>((f, published, found))
             })
             .await
             .map_err(|_| "closed")?
             .map_err(|_| "frame")?;
         self.published = published;
-        Ok(frame)
+        Ok((frame, found))
     }
 }
 
