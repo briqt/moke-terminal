@@ -719,6 +719,87 @@ mod tests {
     }
 
     #[test]
+    fn polling_a_new_destination_keeps_the_input_child() -> Result<()> {
+        use crate::{Host, OK, Wake, moke_focus, moke_poll};
+        use windows::Win32::{
+            System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize},
+            UI::WindowsAndMessaging::{
+                CreateWindowExW, DestroyWindow, WS_CHILD, WS_OVERLAPPEDWINDOW,
+            },
+        };
+        unsafe {
+            CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
+            let window = CreateWindowExW(
+                Default::default(),
+                w!("STATIC"),
+                None,
+                WS_OVERLAPPEDWINDOW,
+                0,
+                0,
+                80,
+                24,
+                None,
+                None,
+                None,
+                None,
+            )?;
+            let input = CreateWindowExW(
+                Default::default(),
+                w!("STATIC"),
+                None,
+                WS_CHILD,
+                0,
+                0,
+                80,
+                24,
+                Some(window),
+                None,
+                None,
+                None,
+            )?;
+            let mut host = Host::start(Wake(0)).unwrap();
+            host.view = 2;
+            host.window = window.0 as usize;
+            // A zero-sized surface only needs an IUnknown to accept focus.
+            let panel: ITextStoreACP = Store(State::new(input.0, host.tx.clone(), None)).into();
+            host.panel = Some(panel.cast()?);
+            assert_eq!(moke_focus(&mut host, 2, input.0), OK);
+            for (stage, question, sample) in [
+                ("asking", 1, 0),
+                ("asking", 2, 0),
+                ("ready", 0, 1),
+                ("ready", 0, 2),
+            ] {
+                let old = host.revoked.clone();
+                host.shared.events.notify(
+                    2,
+                    "session",
+                    serde_json::json!({
+                        "source":"saved", "attempt":3, "stage":stage,
+                        "question":question, "paneSample":sample
+                    }),
+                );
+                let mut data = [0; 512];
+                assert_eq!(
+                    moke_poll(&mut host, data.as_mut_ptr(), data.len(), &mut 0),
+                    OK
+                );
+                let state = &host.ime.as_ref().unwrap().state;
+                assert_eq!(state.window, input);
+                assert!(state.destination == host.shared.events.destination(2));
+                assert!(old.load(std::sync::atomic::Ordering::Acquire));
+            }
+            host.panel = None;
+            host.shutdown();
+            host.worker.take().unwrap().join().unwrap();
+            drop(panel);
+            DestroyWindow(window)?;
+            CoUninitialize();
+        }
+        Ok(())
+    }
+
+    #[test]
     fn a_binding_that_lets_go_late_leaves_the_window_to_the_next() -> Result<()> {
         use windows::Win32::{
             System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx},

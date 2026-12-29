@@ -212,7 +212,7 @@ pub struct Host {
     generation: u64,
     view: u64,
     size: Size,
-    focus: bool,
+    input_window: Option<ptr::NonNull<c_void>>,
     revoked: Arc<AtomicBool>,
     keys: input::Keys,
     ime: Option<ime::Context>,
@@ -239,7 +239,7 @@ impl Host {
             generation: 0,
             view: 0,
             size: Default::default(),
-            focus: false,
+            input_window: None,
             revoked: Default::default(),
             keys: Default::default(),
             ime: None,
@@ -272,11 +272,28 @@ impl Host {
     fn renew_focus(&mut self) -> i32 {
         self.revoked.store(true, Ordering::Release);
         self.revoked = Default::default();
-        self.post(Message::Focus(self.focus.then(|| self.revoked.clone())))
+        self.post(Message::Focus(
+            self.input_window.map(|_| self.revoked.clone()),
+        ))
+    }
+    fn set_focus(&mut self, input: Option<ptr::NonNull<c_void>>) -> i32 {
+        self.blur();
+        self.input_window = input;
+        if let Some(window) = input {
+            let target = self.shared.events.destination(self.view);
+            self.ime = ime::Context::new(window.as_ptr(), self.tx.clone(), target).ok();
+            if self.ime.is_none() {
+                self.shared
+                    .events
+                    .notify(self.view, "error", serde_json::json!("ime"));
+            }
+            self.layout();
+        }
+        self.renew_focus()
     }
     fn blur(&mut self) {
         self.revoked.store(true, Ordering::Release);
-        self.focus = false;
+        self.input_window = None;
         self.keys = Default::default();
         if let Some(mut ime) = self.ime.take() {
             ime.blur()
@@ -320,7 +337,7 @@ impl Host {
         // The picker and the resulting shell may share an attempt. A paste
         // issued before the ready snapshot was displayed must not cross it.
         if op == Op::Paste
-            && (!self.focus
+            && (self.input_window.is_none()
                 || self.view != view
                 || self
                     .shared
@@ -429,7 +446,7 @@ pub unsafe extern "C" fn moke_surface(
             if h.shared.events.closing.load(Ordering::Acquire) {
                 return CLOSED;
             }
-            if h.focus {
+            if h.input_window.is_some() {
                 h.blur();
                 let _ = h.post(Message::Focus(None));
             }
@@ -602,7 +619,11 @@ unsafe fn resize(
             {
                 h.shared.events.wake.signal();
             }
-            if s.visible() && !h.size.visible() && h.focus && h.revoked.load(Ordering::Acquire) {
+            if s.visible()
+                && !h.size.visible()
+                && h.input_window.is_some()
+                && h.revoked.load(Ordering::Acquire)
+            {
                 let _ = h.renew_focus();
             }
             h.size = s;
@@ -623,19 +644,7 @@ pub unsafe extern "C" fn moke_focus(h: *mut Host, view: u64, window: *mut c_void
             if view != h.view || h.panel.is_none() {
                 return INVALID;
             }
-            h.blur();
-            if !window.is_null() {
-                h.focus = true;
-                h.ime =
-                    ime::Context::new(window, h.tx.clone(), h.shared.events.destination(view)).ok();
-                h.layout();
-                if h.ime.is_none() {
-                    h.shared
-                        .events
-                        .notify(view, "error", serde_json::json!("ime"));
-                }
-            }
-            h.renew_focus()
+            h.set_focus(ptr::NonNull::new(window))
         })
     }
 }
@@ -664,7 +673,7 @@ pub unsafe extern "C" fn moke_key(h: *mut Host, view: u64, key: *const Key) -> i
             if !key.up() {
                 timing::mark("key")
             }
-            if !h.focus || h.view != view {
+            if h.input_window.is_none() || h.view != view {
                 return PASS;
             }
             let composing = h.ime.as_ref().is_some_and(|ime| ime.composing());
@@ -680,7 +689,7 @@ pub unsafe extern "C" fn moke_text(h: *mut Host, view: u64, data: *const u16, un
     unsafe {
         enter(h, |h| {
             timing::mark("text");
-            if !h.focus || h.view != view || data.is_null() || units > 1 << 20 {
+            if h.input_window.is_none() || h.view != view || data.is_null() || units > 1 << 20 {
                 return INVALID;
             }
             if h.ime.as_ref().is_some_and(|ime| ime.composing()) {
@@ -827,12 +836,8 @@ pub unsafe extern "C" fn moke_poll(
             let before = h.shared.events.destination(h.view);
             let result = h.shared.events.poll(dst, &mut *bytes);
             let after = h.shared.events.destination(h.view);
-            if h.focus && before != after {
-                h.blur();
-                h.focus = true;
-                h.ime = ime::Context::new(h.window as _, h.tx.clone(), after).ok();
-                let _ = h.renew_focus();
-                h.layout();
+            if h.input_window.is_some() && before != after {
+                let _ = h.set_focus(h.input_window);
             }
             result
         })
