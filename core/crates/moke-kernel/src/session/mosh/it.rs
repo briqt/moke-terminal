@@ -67,6 +67,7 @@ fn seed(id: &str) -> Seed {
 
 fn options() -> MoshOptions {
     MoshOptions {
+        control_login: None,
         startup: None,
         observer: None,
         suppress_login: true,

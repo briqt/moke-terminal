@@ -1017,6 +1017,44 @@ mod control {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn only_explicit_login_can_resume_commands_and_forwards_after_a_prompt() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let count = calls.clone();
+        let slot = Slot::new(
+            Box::new(move || {
+                let n = count.fetch_add(1, Ordering::AcqRel);
+                Box::pin(async move {
+                    match n {
+                        0 => Err(Unreached::Asks),
+                        1 => Err(Unreached::Failed),
+                        _ => {
+                            let conn = Arc::new(Fake::default());
+                            conn.release.send_replace(true);
+                            Ok(conn)
+                        }
+                    }
+                })
+            }),
+            8,
+            Duration::from_secs(45),
+            tokio::runtime::Handle::current(),
+        );
+        assert_eq!(slot.run("list".into()).await, Err(Unreached::Asks));
+        assert_eq!(slot.login().await, Err(Unreached::Failed));
+        for _ in 0..4 {
+            tokio::time::advance(Duration::from_secs(5)).await;
+            assert_eq!(slot.run("list".into()).await, Err(Unreached::Asks));
+            assert_eq!(slot.borrow().await.err(), Some(Unreached::Asks));
+        }
+        assert_eq!(calls.load(Ordering::Acquire), 2);
+        slot.login().await.unwrap();
+        assert_eq!(slot.run("list".into()).await.as_deref(), Ok("list"));
+        assert!(slot.borrow().await.is_ok());
+        assert_eq!(calls.load(Ordering::Acquire), 3);
+        slot.close();
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_connection_that_arrives_after_closing_is_closed() {
         let (dials, mut seen) = watch::channel(Vec::new());
         let (open, gate) = watch::channel(false);
@@ -1044,6 +1082,7 @@ mod admission {
 
     fn options() -> MoshOptions {
         MoshOptions {
+            control_login: None,
             startup: None,
             observer: None,
             suppress_login: true,

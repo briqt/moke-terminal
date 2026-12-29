@@ -13,9 +13,16 @@ use moke_kernel::{
 use std::{collections::HashMap, time::Duration};
 
 fn desktop(trust: Value) -> Desktop {
+    desktop_with_hosts(trust, Value::Null)
+}
+
+fn desktop_with_hosts(trust: Value, hosts: Value) -> Desktop {
     Desktop::new(Catalog::open, move || {
         let mut disk: HashMap<Block, (u64, StoreBytes)> =
             [(Block::Trust, (1, trust.to_string().into_bytes().into()))].into();
+        if !hosts.is_null() {
+            disk.insert(Block::Hosts, (1, hosts.to_string().into_bytes().into()));
+        }
         Some(Box::new(move |call, _| match call {
             StoreCall::Read { name, .. } => match disk.get(&name) {
                 Some((v, bytes)) => StoreReply::Present {
@@ -500,12 +507,14 @@ async fn transport_checks(d: &Desktop) {
         let mut id = request(d);
         id.owner.serial = background.attempt;
         id.generation = 2;
-        assert!(matches!(
-            background
-                .reply(id, HostRequest::Authenticate { jump: false }, u64::MAX)
-                .await,
-            HostAnswer::Failed
-        ));
+        let answer = background
+            .reply(id, HostRequest::Authenticate { jump: false }, u64::MAX)
+            .await;
+        if background.cleanup {
+            assert!(matches!(answer, HostAnswer::Failed));
+        } else {
+            assert!(matches!(answer, HostAnswer::AuthInput));
+        }
     }
     let mut edit = json!({"source":"saved","id":mosh["id"],"revision":mosh["revision"],
                 "address":"example.invalid","protocol":"telnet","telnetCharset":"GB18030",
@@ -632,5 +641,81 @@ async fn check_live_route(d: &Desktop) {
             "{change}"
         );
     }
+    cat.finish().await;
+}
+
+#[test]
+fn rejected_saved_password_prompts_next_time_only_for_the_rejected_hop() {
+    let d = desktop_with_hosts(
+        json!({}),
+        json!([
+            {"id":"via","host":"jump","username":"outer","password":"first"},
+            {"id":"target","host":"node","username":"inner","password":"second","jumpHostId":"via","useMosh":true}
+        ]),
+    );
+    d.handle().block_on(async {
+        tokio::time::timeout(Duration::from_secs(10), check_rejected_password(&d))
+            .await
+            .unwrap();
+    })
+}
+
+async fn check_rejected_password(d: &Desktop) {
+    let cat = &d.catalog;
+    let list = cat.list().await.unwrap();
+    let host = cat.resolve(&list["hosts"][1]).await.unwrap();
+    let login = Login::new(
+        d.port.clone(),
+        host.clone(),
+        1,
+        cat.clone(),
+        Default::default(),
+        |_, _| panic!("unexpected question"),
+    );
+    let password = |jump| HostRequest::Authenticate { jump };
+    let first = login.reply(request(d), password(true), u64::MAX).await;
+    assert!(matches!(first, HostAnswer::Password {value} if value=="first"));
+    assert_eq!(login.failure(Some(&moke_ssh::SshError::AuthFailed)), "auth");
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let next = Login::new(
+        d.port.clone(),
+        host,
+        2,
+        cat.clone(),
+        Default::default(),
+        move |event, value| {
+            if event == "ask" {
+                tx.send(value).unwrap();
+            }
+        },
+    );
+    let mut id = request(d);
+    id.owner.serial = 2;
+    let pending = next.reply(id, password(true), u64::MAX);
+    tokio::pin!(pending);
+    let question = tokio::select! {
+        _=&mut pending=>panic!("retried the rejected password"),
+        result=rx.recv()=>result.unwrap(),
+    };
+    assert_eq!(question["jump"], true);
+    next.answer(2, id.generation, Prompt::Password("new".to_string().into()))
+        .unwrap();
+    assert!(matches!(pending.await,HostAnswer::Password{value} if value=="new"));
+    id.generation += 1;
+    assert!(
+        matches!(next.reply(id,password(false),u64::MAX).await,HostAnswer::Password{value} if value=="second")
+    );
+    let unknown = moke_ssh::SshError::Io {
+        kind: moke_ssh::IoKind::UnknownHost,
+    };
+    assert_eq!(next.open_failure("", Some(&unknown)), "connect");
+    id.generation += 1;
+    assert!(matches!(
+        next.reply(id, HostRequest::Authenticated { approval: None }, u64::MAX)
+            .await,
+        HostAnswer::Done
+    ));
+    assert_eq!(next.open_failure("", Some(&unknown)), "moshResolve");
+    assert_eq!(next.open_failure("MoshTimeout", None), "moshTimeout");
     cat.finish().await;
 }

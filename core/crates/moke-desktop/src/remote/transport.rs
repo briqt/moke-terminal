@@ -99,6 +99,14 @@ impl Desktop {
             };
             self.register(guard);
             let settings = MoshOptions {
+                control_login: Some(Arc::new({
+                    let owner = Arc::downgrade(&login);
+                    move |error| {
+                        if let Some(login) = owner.upgrade() {
+                            login.control_login_needed(error);
+                        }
+                    }
+                })),
                 startup: options.startup,
                 observer: options.observer,
                 suppress_login: options.suppress_login,
@@ -185,6 +193,9 @@ impl Login {
                 } else {
                     "moshMissing"
                 };
+            }
+            if key == "MoshTimeout" {
+                return "moshTimeout";
             }
             if key.starts_with("Mosh") {
                 return "moshFailed";

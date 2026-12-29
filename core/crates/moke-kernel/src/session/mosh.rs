@@ -25,8 +25,13 @@ use slot::Slot;
 use std::net::SocketAddr;
 use std::sync::{Mutex, OnceLock, atomic::AtomicBool};
 
+/// Called after a control dial needs a credential or a replacement for one
+/// the server rejected. It must not block or start a dial itself.
+pub type ControlLogin = Arc<dyn Fn(&SshError) + Send + Sync>;
+
 /// How a mosh terminal starts, besides its seed.
 pub struct MoshOptions {
+    pub control_login: Option<ControlLogin>,
     pub startup: Option<String>,
     pub observer: Option<String>,
     pub suppress_login: bool,
@@ -199,8 +204,8 @@ impl Drop for Withdraw {
 }
 
 impl Dialer {
-    async fn connect(&self, keepalive: bool) -> Result<Arc<SshSession>, Unreached> {
-        let server = self.server.get().cloned().ok_or(Unreached::Failed)?;
+    async fn connect(&self, keepalive: bool) -> Result<Arc<SshSession>, SshError> {
+        let server = self.server.get().cloned().ok_or(SshError::Cancelled)?;
         let turn = self.prompts.clone().lock_owned().await;
         let (notices, mut progress) = mpsc::channel(4);
         let platform = Arc::new(Platform {
@@ -309,10 +314,23 @@ impl Port {
         cleanup.dial = session.dial.clone();
         cleanup.server = session.server.clone();
         let control = session.clone();
+        let report = options.control_login.clone();
         let slot: Arc<Slot<SshSession>> = Slot::new(
             Box::new(move || {
                 let control = control.clone();
-                Box::pin(async move { control.connect(true).await })
+                let report = report.clone();
+                Box::pin(async move {
+                    match control.connect(true).await {
+                        Ok(route) => Ok(route),
+                        Err(e @ (SshError::AuthInput | SshError::AuthFailed)) if report.is_some() => {
+                            if let Some(report) = report {
+                                report(&e);
+                            }
+                            Err(Unreached::Asks)
+                        }
+                        Err(e) => Err(e.into()),
+                    }
+                })
             }),
             OPENINGS,
             IDLE,
@@ -740,8 +758,19 @@ impl Start {
             dial: self.dial.lock().unwrap().clone(),
             server: self.server.get().cloned(),
             exit_notice: None,
-            extension: None,
+            extension: Some(self.slot),
         })
+    }
+}
+
+impl Session {
+    /// Reauthenticate the SSH control connection without restarting the
+    /// terminal, replacing its UDP keys or changing its forwarding rules.
+    pub async fn login_mosh_control(&self) -> Result<(), Unreached> {
+        let slot = self.extension().await
+            .and_then(|ext| ext.downcast::<Slot<SshSession>>().ok())
+            .ok_or(Unreached::Failed)?;
+        slot.login().await
     }
 }
 

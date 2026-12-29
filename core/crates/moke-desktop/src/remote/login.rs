@@ -28,6 +28,12 @@ struct Question {
     tx: oneshot::Sender<Prompt>,
 }
 
+struct ControlLogin {
+    command: u64,
+    cancelled: Arc<AtomicBool>,
+    abort: Option<oneshot::Sender<()>>,
+}
+
 struct ChangedKey {
     key: String,
     saved: String,
@@ -42,6 +48,9 @@ struct State {
     write: Option<(RequestId, u64)>,
     system: Option<Lookup>,
     authenticated: bool,
+    saved_password: Option<String>,
+    control_needed: bool,
+    control: Option<ControlLogin>,
     jump: bool,
     agent_problem: Option<&'static str>,
     failure: Option<&'static str>,
@@ -230,7 +239,10 @@ impl Login {
     }
     pub fn failure(&self, error: Option<&moke_ssh::SshError>) -> &'static str {
         use moke_ssh::SshError::*;
-        let state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap();
+        if matches!(error, Some(AuthFailed)) {
+            self.reject_saved(&mut state);
+        }
         if let Some(found) = state.system {
             if found.status == HostStatus::Revoked {
                 return "revoked";
@@ -258,10 +270,95 @@ impl Login {
             Some(AuthFailed | AuthInput) => "auth",
             Some(HostKeyChanged | OtherHostKey) => "changed",
             Some(HostKeyRejected) => "refused",
+            Some(Io {
+                kind: moke_ssh::IoKind::UnknownHost,
+            }) if state.authenticated
+                && self.host.uses_mosh()
+                && self.host.target.jump.is_some() =>
+            {
+                "moshResolve"
+            }
             _ if state.authenticated => "opening",
             _ => "connect",
         })
     }
+    fn reject_saved(&self, state: &mut State) {
+        if let Some(id) = state.saved_password.take() {
+            self.catalog.rejected_passwords.lock().unwrap().insert(id);
+        }
+    }
+
+    pub(super) fn control_login_needed(&self, error: &SshError) {
+        let mut state = self.state.lock().unwrap();
+        if self.cancelled() {
+            return;
+        }
+        if matches!(error, SshError::AuthFailed) {
+            self.reject_saved(&mut state);
+        }
+        if !state.control_needed {
+            state.control_needed = true;
+            (self.notify)("controlRequired", json!({"attempt":self.attempt}));
+        }
+    }
+
+    pub fn controlling(&self) -> bool {
+        self.state.lock().unwrap().control.is_some()
+    }
+
+    pub fn cancel_control(&self) {
+        let mut state = self.state.lock().unwrap();
+        if let Some(c) = &mut state.control
+            && c.cancelled.load(Ordering::Acquire)
+            && let Some(abort) = c.abort.take()
+        {
+            let _ = abort.send(());
+        }
+    }
+
+    pub async fn login_control(
+        &self,
+        session: &moke_kernel::session::Session,
+        command: u64,
+        cancelled: Arc<AtomicBool>,
+    ) -> Result<()> {
+        let (tx, rx) = oneshot::channel();
+        {
+            let mut state = self.state.lock().unwrap();
+            if self.cancelled() || cancelled.load(Ordering::Acquire) {
+                return Err("cancelled");
+            }
+            if !state.control_needed || state.control.is_some() || state.pending.is_some() {
+                return Err("stale");
+            }
+            state.failure = None;
+            state.control = Some(ControlLogin {
+                command,
+                cancelled,
+                abort: Some(tx),
+            });
+        }
+        let result = tokio::select! {
+            biased;
+            _ = session.stopping() => Err("closed"),
+            _ = rx => Err("cancelled"),
+            outcome = session.login_mosh_control() => outcome.map_err(|failure| match failure {
+                moke_kernel::session::Unreached::Asks => "auth",
+                moke_kernel::session::Unreached::OtherServer => "changed",
+                _ => "connect",
+            }),
+        };
+        let mut state = self.state.lock().unwrap();
+        state.control = None;
+        if let Some(q) = state.pending.take() {
+            self.dismiss(q.id);
+        }
+        if result.is_ok() {
+            state.control_needed = false;
+        }
+        result.map_err(|error| state.failure.take().unwrap_or(error))
+    }
+
     pub fn on_jump(&self) -> bool {
         self.state.lock().unwrap().jump
     }
@@ -326,7 +423,12 @@ impl Login {
     }
     pub fn answer(&self, attempt: u64, ask: u64, prompt: Prompt) -> Result<()> {
         let mut s = self.state.lock().unwrap();
-        if attempt != self.attempt || self.cancelled() {
+        if attempt != self.attempt
+            || self.cancelled()
+            || s.control
+                .as_ref()
+                .is_some_and(|c| c.cancelled.load(Ordering::Acquire))
+        {
             return Err("stale");
         }
         let q = s
@@ -387,8 +489,13 @@ impl Login {
         {
             let mut s = self.state.lock().unwrap();
             self.check(id, &s)?;
-            if s.authenticated && self.host.uses_mosh() {
-                // Background control dials cannot ask through a ready terminal.
+            if s.authenticated && self.host.uses_mosh() && s.control.is_none() {
+                return Err("authInput");
+            }
+            if s.control
+                .as_ref()
+                .is_some_and(|c| c.cancelled.load(Ordering::Acquire))
+            {
                 return Err("cancelled");
             }
             if s.pending.is_some() {
@@ -398,6 +505,9 @@ impl Login {
             let mut fields = json!({"attempt":self.attempt,"ask":id.generation,
                 "kind":kind,"jump":jump,
                 "address":e.address,"port":e.port,"user":e.username});
+            if let Some(c) = &s.control {
+                fields["command"] = c.command.into();
+            }
             if let Some((algorithm, fp)) = key {
                 fields["algorithm"] = algorithm.into();
                 fields["fingerprint"] = fp.into();
@@ -532,12 +642,23 @@ impl Login {
                     }
                     Zeroizing::new(std::mem::take(&mut row.record.password))
                 };
+                if self
+                    .catalog
+                    .rejected_passwords
+                    .lock()
+                    .unwrap()
+                    .contains(&hop.id)
+                {
+                    pass = Zeroizing::new(String::new());
+                }
                 if pass.is_empty() {
                     let Prompt::Password(input) = self.question(id, jump, "password", None).await?
                     else {
                         return Err("invalid");
                     };
                     pass = input;
+                } else {
+                    self.state.lock().unwrap().saved_password = Some(hop.id.clone());
                 }
                 (None, pass)
             }
@@ -629,6 +750,7 @@ impl Login {
                     if state.jump != jump {
                         state.agent_problem = None;
                     }
+                    state.saved_password = None;
                     state.jump = jump;
                 }
                 let host = if self.host.config.is_some() {
@@ -667,6 +789,7 @@ impl Login {
                 self.recheck().await?;
                 let mut state = self.state.lock().unwrap();
                 self.check(id, &state)?;
+                state.saved_password = None;
                 state.authenticated = true;
                 drop(state);
                 if let Some(config) = &self.host.config {
@@ -681,6 +804,7 @@ impl Login {
     pub async fn reply(&self, id: RequestId, request: HostRequest, deadline: u64) -> HostAnswer {
         match self.respond(id, request, deadline).await {
             Ok(answer) => answer,
+            Err("authInput") => HostAnswer::AuthInput,
             Err(code) => {
                 self.state.lock().unwrap().failure.get_or_insert(code);
                 if matches!(code, "refused" | "changed") {

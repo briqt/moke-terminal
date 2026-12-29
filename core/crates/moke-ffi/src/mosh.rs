@@ -65,6 +65,7 @@ impl Kernel {
             return Ok(Admission::Invalid);
         };
         let options = MoshOptions {
+            control_login: None,
             startup: spec.startup,
             observer: spec.observer,
             suppress_login: spec.suppress_login,

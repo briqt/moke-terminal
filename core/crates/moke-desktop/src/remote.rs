@@ -90,6 +90,8 @@ impl Directory {
 }
 
 pub struct Catalog {
+    // Remember only IDs for this process. Never cache the rejected secrets.
+    rejected_passwords: std::sync::Mutex<std::collections::HashSet<String>>,
     directory: watch::Sender<Directory>,
     config: Option<config::Source>,
     changes: watch::Sender<u64>,
@@ -163,6 +165,7 @@ impl Catalog {
             root,
             writes: Mutex::new(root.serial),
             conflict: Default::default(),
+            rejected_passwords: Default::default(),
             directory: watch::channel(Directory::default()).0,
             changes: watch::channel(0).0,
             config,
@@ -455,6 +458,7 @@ mod tests {
             },
             writes: Mutex::new(1),
             conflict: Default::default(),
+            rejected_passwords: Default::default(),
             directory: watch::channel(Directory::default()).0,
             changes: watch::channel(0).0,
             config: None,

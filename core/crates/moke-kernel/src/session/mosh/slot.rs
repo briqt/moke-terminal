@@ -113,6 +113,13 @@ pub(crate) async fn clean<C: Conn, D: Future<Output = Option<Arc<C>>>>(
 
 pub(crate) type Dial<C> = Box<dyn Fn() -> Io<Result<Arc<C>, Unreached>> + Send + Sync>;
 
+#[derive(PartialEq)]
+enum Use {
+    Poll,
+    Borrow,
+    Login,
+}
+
 struct State<C> {
     current: Option<Arc<C>>,
     holds: usize,
@@ -196,9 +203,13 @@ impl<C: Conn> Slot<C> {
         }
     }
 
-    /// `repeated` work does not dial for a while after another server
-    /// answered. It is told so again instead.
-    async fn connection(&self, repeated: bool) -> Result<Arc<C>, Unreached> {
+    /// Only an explicit login may retry a dial that needs input. Keep the
+    /// pause in place while dialing, including on cancellation or failure.
+    pub(crate) async fn login(&self) -> Result<(), Unreached> {
+        self.connection(Use::Login).await.map(|_| ())
+    }
+
+    async fn connection(&self, usage: Use) -> Result<Arc<C>, Unreached> {
         let live = |state: &State<C>| {
             state
                 .current
@@ -224,10 +235,13 @@ impl<C: Conn> Slot<C> {
             if let Some(conn) = live(&state) {
                 return Ok(conn);
             }
-            if repeated && state.elsewhere.is_some_and(|at| at.elapsed() < LOOK_AGAIN) {
+            if usage == Use::Poll && state.elsewhere.is_some_and(|at| at.elapsed() < LOOK_AGAIN) {
                 return Err(Unreached::OtherServer);
             }
-            if state.asks {
+            if usage == Use::Login && !state.asks {
+                return Err(Unreached::Failed);
+            }
+            if usage != Use::Login && state.asks {
                 return Err(Unreached::Asks);
             }
             state.holds = 0;
@@ -240,7 +254,7 @@ impl<C: Conn> Slot<C> {
         let mut state = self.state.lock().unwrap();
         let other = matches!(dialed, Err(Unreached::OtherServer));
         state.elsewhere = other.then(Instant::now);
-        state.asks = matches!(dialed, Err(Unreached::Asks));
+        state.asks = matches!(dialed, Err(Unreached::Asks)) || (state.asks && dialed.is_err());
         let fresh = dialed?;
         if state.closed {
             drop(state);
@@ -248,6 +262,9 @@ impl<C: Conn> Slot<C> {
             return Err(Unreached::Failed);
         }
         state.current = Some(fresh.clone());
+        if usage == Use::Login {
+            self.schedule(&mut state);
+        }
         Ok(fresh)
     }
 
@@ -362,7 +379,7 @@ impl<C: Conn> Slot<C> {
             state.timer += 1;
         }
         let _busy = Busy(self);
-        let conn = self.connection(true).await?;
+        let conn = self.connection(Use::Poll).await?;
         let before = conn.received();
         match conn.clone().run(script, permit).await {
             Ok(output) => output.ok_or(Unreached::Failed),
@@ -395,7 +412,7 @@ impl<C: Conn> Slot<C> {
                 }
             }
         }
-        let conn = self.connection(false).await?;
+        let conn = self.connection(Use::Borrow).await?;
         let mut state = self.state.lock().unwrap();
         if state.closed
             || !state

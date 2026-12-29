@@ -135,6 +135,8 @@ pub enum HostAnswer {
         passphrase: Option<String>,
     },
     Approval,
+    /// The host needs a person to enter a credential on this hop.
+    AuthInput,
     /// A local file and the descriptor handed over with it.
     File {
         resource: u64,
@@ -203,7 +205,7 @@ impl HostRequest {
                 | (Self::Verify { .. }, A::Verified { .. })
                 | (
                     Self::Authenticate { .. },
-                    A::Key { .. } | A::Password { .. } | A::Approval
+                    A::Key { .. } | A::Password { .. } | A::Approval | A::AuthInput
                 )
                 | (Self::Banner { .. } | Self::Authenticated { .. }, A::Done)
                 | (
@@ -893,6 +895,7 @@ impl AsyncHooks for Platform {
                 HostAnswer::Password { value } => Ok(Credential::Password(value)),
                 HostAnswer::Key { pem, passphrase } => Ok(Credential::Key { pem, passphrase }),
                 HostAnswer::Approval => Ok(Credential::None),
+                HostAnswer::AuthInput => Err(SshError::AuthInput),
                 _ => Err(SshError::Callback),
             }
         })
