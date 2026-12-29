@@ -75,7 +75,7 @@ public sealed partial class SessionRow : UserControl
         }
         Item(Strings.Rename, Edit);
         if (Remote == null) Item(Strings.Duplicate, () => Duplicate?.Invoke());
-        if (target?.Tmux == true)
+        if (target?.Tmux == true || target?.Lookup is { Source: "saved" })
         {
             remoteItem = new MenuFlyoutItem { Text = Strings.HostSessions, IsEnabled = false };
             remoteItem.Click += (_, _) => DispatcherQueue.TryEnqueue(() =>
@@ -163,6 +163,7 @@ public sealed partial class SessionRow : UserControl
     internal void Update(JsonElement value)
     {
         State = value.ValueKind == JsonValueKind.Undefined ? default : value.Clone();
+        if (remoteItem != null) remoteItem.Visibility = Remote?.Target.Tmux == true ? Visibility.Visible : Visibility.Collapsed;
         updated = Environment.TickCount64;
         RefreshState();
     }
@@ -206,10 +207,12 @@ public sealed partial class SessionRow : UserControl
             ? operation.Question != null ? Strings.LoginStage("login") : Strings.RemoteChange(operation.Create, operation.Name)
             : Remote?.Stage switch
         {
-            null or "ready" => Strings.Detail(State, (int)((Environment.TickCount64 - updated) / 1000)),
+            // Which host it is matters most while the remote session is still to be chosen.
+            null or "ready" or "selecting" => Strings.Detail(State, (int)((Environment.TickCount64 - updated) / 1000)),
             "disconnected" => Strings.Disconnected,
             var stage => Strings.LoginStage(stage)
         };
+        next = State.Str("detailBefore") + next + State.Str("detailAfter");
         if (next == fullDetail) return;
         fullDetail = next;
         FitPath();
@@ -221,7 +224,7 @@ public sealed partial class SessionRow : UserControl
         Detail.TextWrapping = Remote?.Stage == "trust" ? TextWrapping.Wrap : TextWrapping.NoWrap;
         Detail.Text = fullDetail;
         double width = DetailArea.ActualWidth;
-        if (width < 1 || fullDetail.Length == 0 || fullDetail != State.Str("directory")) return;
+        if (width < 1 || fullDetail.Length == 0 || fullDetail != State.Str("directory") && (fullDetail != State.Str("idle") || !fullDetail.Contains('/'))) return;
         bool Fits()
         {
             Detail.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));

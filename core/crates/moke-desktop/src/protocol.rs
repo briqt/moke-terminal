@@ -104,6 +104,9 @@ pub enum Op {
     NetworkCancel,
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     CopyDone,
+    ImportPreview,
+    Import,
+    UseKey,
 }
 /// Secret fields never enter the general JSON tree or a UI completion.
 pub struct Request {
@@ -189,6 +192,9 @@ impl Op {
             "set" if view == 0 && v["patch"].is_object() => Self::Set,
             "shells" if view == 0 => Self::Shells,
             "keys" if view == 0 => Self::Keys,
+            "importPreview" if view == 0 => Self::ImportPreview,
+            "import" if view == 0 => Self::Import,
+            "useKey" if view == 0 => Self::UseKey,
             "saveKey" if view == 0 => Self::SaveKey,
             "copyPublicKey" if view == 0 && v["window"].as_u64().is_some_and(|h| h != 0) => {
                 Self::CopyPublicKey

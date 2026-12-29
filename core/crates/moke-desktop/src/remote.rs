@@ -10,7 +10,8 @@ use moke_domain::{
 use moke_kernel::{
     Kernel,
     control::{Admission, OperationId},
-    store::{Block, ReadState, Storage, StoreEdit, StoreStatus},
+    port::Port,
+    store::{Block, ReadState, Storage, StoreEdit, StoreResult, StoreStatus},
 };
 use moke_ssh::keys::storage_id;
 use sha2::{Digest, Sha256};
@@ -23,6 +24,10 @@ use tokio::sync::{Mutex, MutexGuard, watch};
 mod answer;
 mod commands;
 mod config;
+mod defaults;
+mod import;
+pub(crate) use defaults::listed_default;
+pub use defaults::remote_default;
 mod keys;
 mod login;
 mod networks;
@@ -99,6 +104,7 @@ pub struct Catalog {
     config: Option<config::Source>,
     changes: watch::Sender<u64>,
     store: Storage,
+    port: Port,
     root: OperationId,
     // Keep the last read, original record check and submit together. The
     // block adapter also checks for a concurrent write by another process.
@@ -134,6 +140,20 @@ fn now() -> i64 {
         .as_millis() as i64
 }
 
+fn written(status: StoreStatus) -> Result<()> {
+    use StoreStatus::*;
+    match status {
+        Saved | Unchanged | AlreadyDone => Ok(()),
+        Missing => Err("missing"),
+        Conflict => Err("conflict"),
+        Invalid => Err("invalid"),
+        DuplicateName => Err("keyExists"),
+        Busy => Err("busy"),
+        Unreadable => Err("read"),
+        _ => Err("write"),
+    }
+}
+
 pub struct HostWrite(Arc<AtomicBool>);
 impl HostWrite {
     pub fn finish(self, reply: moke_kernel::store::StoreReply) -> moke_kernel::store::StoreReply {
@@ -166,6 +186,7 @@ impl Catalog {
         assert_eq!(kernel.store.open(&kernel.port, root), Admission::Accepted);
         Arc::new(Self {
             store: kernel.store.clone(),
+            port: kernel.port.clone(),
             root,
             writes: Mutex::new(root.serial),
             conflict: Default::default(),
@@ -204,7 +225,8 @@ impl Catalog {
     // edit has already checked. Even read-only projections take the guard.
     async fn hosts(&self, _guard: &MutexGuard<'_, u64>) -> Result<(Vec<Stored<RestoreHost>>, u64)> {
         let (bytes, lineage) = self.read(Block::Hosts).await?;
-        let records = rows::<RestoreHost>(bytes.as_ref(), storage_id, invalid_id).map_err(|_| "read")?;
+        let records =
+            rows::<RestoreHost>(bytes.as_ref(), storage_id, invalid_id).map_err(|_| "read")?;
         {
             let mut rejected = self.rejected_passwords.lock().unwrap();
             if !rejected.is_empty() {
@@ -247,6 +269,15 @@ impl Catalog {
         edit: StoreEdit,
         cancel: &AtomicBool,
     ) -> Result<StoreStatus> {
+        let done = self.submit_with(next, cancel, |id| self.store.submit(self.root, id, edit));
+        Ok(done.await?.status)
+    }
+    async fn submit_with(
+        &self,
+        next: &mut u64,
+        cancel: &AtomicBool,
+        send: impl FnOnce(OperationId) -> Admission,
+    ) -> Result<StoreResult> {
         if cancel.load(Ordering::Acquire) {
             return Err("cancelled");
         }
@@ -257,7 +288,7 @@ impl Catalog {
         };
         let conflict = Arc::new(AtomicBool::new(false));
         *self.conflict.lock().unwrap() = conflict.clone();
-        if self.store.submit(self.root, id, edit) != Admission::Accepted {
+        if send(id) != Admission::Accepted {
             return Err("busy");
         }
         let result = self.store.result(self.root, id).await.ok_or("write")?;
@@ -266,20 +297,10 @@ impl Catalog {
             // consumed any handshake proof. A second write is not authorized.
             return Err("conflict");
         }
-        Ok(result.status)
+        Ok(result)
     }
     async fn submit(&self, next: &mut u64, edit: StoreEdit, cancel: &AtomicBool) -> Result<()> {
-        use StoreStatus::*;
-        match self.submit_status(next, edit, cancel).await? {
-            Saved | Unchanged | AlreadyDone => Ok(()),
-            Missing => Err("missing"),
-            Conflict => Err("conflict"),
-            Invalid => Err("invalid"),
-            DuplicateName => Err("keyExists"),
-            Busy => Err("busy"),
-            Unreadable => Err("read"),
-            _ => Err("write"),
-        }
+        written(self.submit_status(next, edit, cancel).await?)
     }
     pub async fn list(&self) -> Result<Value> {
         self.list_sources(true).await
@@ -523,6 +544,7 @@ mod tests {
         // through the held edit guard it therefore completes on the first poll.
         let catalog = Catalog {
             store: Storage::default(),
+            port: Kernel::new().port.clone(),
             root: OperationId {
                 instance: 1,
                 serial: 1,

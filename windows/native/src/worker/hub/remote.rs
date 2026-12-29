@@ -39,19 +39,22 @@ impl Hub {
                     shared.events.finish(job.id, result);
                 });
             }
-            Op::Hosts
-            | Op::SaveHost
-            | Op::DeleteHost
-            | Op::Keys
-            | Op::CopyPublicKey
-            | Op::DeleteKey => {
+            Op::Hosts | Op::SaveHost | Op::DeleteHost | Op::Keys | Op::CopyPublicKey | Op::DeleteKey
+            | Op::ImportPreview | Op::Import | Op::UseKey => {
                 let shared = self.shared.clone();
                 tokio::spawn(async move {
                     let result = match job.op {
                         Op::CopyPublicKey => copy_public_key(&catalog, &job.args, job.cancel).await,
-                        Op::Hosts | Op::SaveHost | Op::DeleteHost | Op::Keys | Op::DeleteKey => {
+                        Op::Hosts => recent::list(&catalog).await,
+                        Op::SaveHost | Op::DeleteHost | Op::Keys | Op::DeleteKey => {
                             catalog.command(job.op, &job.args, &job.cancel).await
                         }
+                        Op::ImportPreview => catalog.preview_import(&job.args).await,
+                        Op::Import => catalog.import(&job.args, &job.cancel).await,
+                        Op::UseKey => catalog
+                            .use_key(&job.args, &job.cancel)
+                            .await
+                            .map(|_| json!({})),
                         _ => unreachable!(),
                     };
                     shared.events.complete(job.id, result.map(Some));
@@ -112,6 +115,8 @@ impl Hub {
                 tokio::spawn(async move {
                     let result = if let (None, Some(remote)) = (&previous, restored) {
                         remote.resolve(&catalog).await
+                    } else if let (None, Some(target)) = (&previous, reference.get("default")) {
+                        catalog.resolve_default(target).await
                     } else {
                         catalog.opening(&reference, previous.as_ref()).await.map(|mut next| {
                             if previous.is_some() && fallback {
@@ -183,7 +188,8 @@ impl Hub {
         let (host, link) = match resolved {
             Ok(pair) => pair,
             Err(code) => {
-                if v.restore_previous() {
+                if v.restore_previous() || v.item.get("default").is_some() {
+                    v.stage = "disconnected";
                     v.phase = "failed";
                     v.reason = code;
                 } else {
@@ -220,7 +226,11 @@ impl Hub {
         if login.host.uses_mosh() {
             self.serial += 1; // The guard is admitted together with this login.
         }
+        let default = v.item.get("default").cloned();
         v.item = login.host.card.clone();
+        if let Some(target) = default {
+            v.item["default"] = target;
+        }
         if v.restore.is_some()
             && let Some(fields) = v.item.as_object_mut()
         {
@@ -280,8 +290,7 @@ impl Hub {
         let mut views = vec![];
         let mut projections = vec![];
         let mut all = vec![];
-        let mut titles =
-            std::collections::HashMap::<String, moke_domain::desktop_session::Titles>::new();
+        let mut titles = Vec::new();
         for v in self
             .views
             .iter_mut()
@@ -309,6 +318,12 @@ impl Hub {
                     };
                     (target.host.id.clone(), name.to_owned(), key, changed)
                 }
+                None if v.item.get("default").is_some() => (
+                    v.item["id"].as_str().unwrap_or_default().to_owned(),
+                    v.item["name"].as_str().unwrap_or_default().to_owned(),
+                    String::new(),
+                    true,
+                ),
                 None if v.deferred_host().is_some() => {
                     let h = v.deferred_host().unwrap();
                     let label = v.item["name"]
@@ -377,8 +392,23 @@ impl Hub {
                     Choice::Remote { .. } => "remote",
                 };
                 v.remote_list = lists[n].take();
+            } else {
+                v.remote_name.clear();
             }
-            v.publish(titles.entry(all[n].host.clone()).or_default());
+            let pane = projections[n].as_ref().and_then(|p| p.pane.as_ref());
+            let label = v.row_text(pane);
+            let key = &all[n].row.target_key;
+            let target = if key.is_empty() {
+                v.item["id"].as_str().unwrap_or_default()
+            } else {
+                key
+            };
+            titles.push((v.id, target.to_owned(), label));
+        }
+        self.marks.apply(&mut titles);
+        for (id, _, text) in titles {
+            let i = self.index(id).unwrap();
+            self.views[i].publish(text);
         }
         self.group_order = groups.list.sections.iter().map(|g| g.key.clone()).collect();
         let mut sections:Vec<_>=groups.list.sections.into_iter().map(|g|json!({"host":g.key,"name":g.label,"views":g.rows.into_iter().map(|i|views[i as usize]).collect::<Vec<_>>() })).collect();

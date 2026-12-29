@@ -4,8 +4,10 @@
 //! The desktop settings contract. Validate the whole change before taking
 //! the write lock. Apply only the requested keys to the latest document.
 pub(crate) mod document;
+mod recent;
 use crate::colors::{self, Contrast};
 use crate::local_shell::{Catalog, Preferences, ShellId, Target};
+use crate::remote::remote_default;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
@@ -80,17 +82,21 @@ fn valid(key: &str, v: &Value) -> bool {
             .is_some_and(|id| colors::schemes().pairs.iter().any(|p| p.light == id)),
         "contrast" => matches!(v.as_str(), Some("system" | "standard" | "high")),
         "theme" => matches!(v.as_str(), Some("system" | "dark" | "light")),
-        "defaultShell" => v.is_null() || v.is_string(),
+        "defaultShell" => v.is_null() || v.is_string() || remote_default(v).is_some(),
+        // What to call a default host once its record is gone.
+        "defaultHostName" => v
+            .as_str()
+            .is_some_and(|name| name.len() <= 1024 && !name.chars().any(char::is_control)),
         _ => false,
     }
 }
 pub fn read(s: &Settings) -> Value {
-    let default = if let Target::Local(id) = &s.shells.default {
-        Some(identity(id))
-    } else {
-        None
+    let default = match &s.shells.default {
+        Target::Local(id) => identity(id).into(),
+        target @ (Target::Host(_) | Target::SshConfig(_)) => json!(target),
+        _ => Value::Null,
     };
-    let mut data = json!({"theme":"system","transparent":true,"font":21,"rightClickPaste":false,"copyOnSelect":false,"tmuxScroll":true,"restoreWindow":true,"defaultShell":default,"newTabAtHome":s.terminal.new_tab_at_home,"confirmClose":s.terminal.confirm_close,"sidebarWidth":248,"collapsed":false});
+    let mut data = json!({"theme":"system","transparent":true,"font":21,"rightClickPaste":false,"copyOnSelect":false,"tmuxScroll":true,"restoreWindow":true,"defaultShell":default,"newTabAtHome":s.terminal.new_tab_at_home,"confirmClose":s.terminal.confirm_close,"sidebarWidth":248,"collapsed":false,"defaultHostName":""});
     #[cfg(windows)]
     {
         data["window"] = Value::Null;
@@ -112,6 +118,7 @@ pub fn read(s: &Settings) -> Value {
         "font",
         "rightClickPaste",
         "copyOnSelect",
+        "defaultHostName",
         "tmuxScroll",
         "restoreWindow",
         "sidebarWidth",
@@ -121,7 +128,7 @@ pub fn read(s: &Settings) -> Value {
     ] {
         let fields = if matches!(
             key,
-            "copyOnSelect" | "rightClickPaste" | "tmuxScroll" | "restoreWindow"
+            "copyOnSelect" | "defaultHostName" | "rightClickPaste" | "tmuxScroll" | "restoreWindow"
         ) {
             &s.terminal.extra
         } else {
@@ -201,9 +208,10 @@ impl<'a> Patch<'a> {
             .as_object()
             .filter(|object| object.iter().all(|(k, v)| valid(k, v)))
             .ok_or("invalid")?;
-        let target = match values.get("defaultShell").and_then(Value::as_str) {
-            Some(key) => Target::Local(lookup(key)?),
-            None => Target::Auto,
+        let target = match values.get("defaultShell") {
+            Some(Value::String(key)) => Target::Local(lookup(key)?),
+            Some(Value::Null) | None => Target::Auto,
+            Some(value) => remote_default(value).ok_or("invalid")?,
         };
         Ok(Self {
             values,
@@ -220,7 +228,8 @@ impl<'a> Patch<'a> {
                 "newTabAtHome" => settings.terminal.new_tab_at_home = v == true,
                 "confirmClose" => settings.terminal.confirm_close = v == true,
                 "defaultShell" => settings.shells.default = self.target.clone(),
-                "copyOnSelect" | "rightClickPaste" | "tmuxScroll" | "restoreWindow" => {
+                "copyOnSelect" | "defaultHostName" | "rightClickPaste" | "tmuxScroll"
+                | "restoreWindow" => {
                     settings.terminal.extra.insert(k.clone(), v.clone());
                 }
                 #[cfg(windows)]

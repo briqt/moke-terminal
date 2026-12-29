@@ -34,7 +34,7 @@ public sealed partial class MainWindow
     private static readonly string[] themeIds = ["system", "light", "dark"];
     private bool loading = true;
     private int font = 21;
-    private string defaultId = "", savedDefault = "";
+
     private long defaultRevision, savedRevision;
     private bool defaultPending;
     private readonly DispatcherTimer fontDelay = new() { Interval = TimeSpan.FromMilliseconds(250) };
@@ -155,9 +155,10 @@ public sealed partial class MainWindow
         };
         shellChoice.SelectionChanged += (_, _) =>
         {
-            ToolTipService.SetToolTip(shellChoice, shellChoice.SelectedItem as string);
-            if (!loading && shellChoice.SelectedIndex >= 0 && shellChoice.SelectedIndex <= shells.Count)
-                SetDefault(shellChoice.SelectedIndex == 0 ? "" : shells[shellChoice.SelectedIndex - 1].Id);
+            ToolTipService.SetToolTip(shellChoice, (shellChoice.SelectedItem as ComboBoxItem)?.Content);
+            int index = shellChoice.SelectedIndex;
+            if (!loading && index >= 0 && index < defaultChoices.Count && defaultChoices[index] is { } choice)
+                SetDefault(choice);
         };
         folders.SelectionChanged += (_, _) => Save("newTabAtHome", folders.SelectedIndex == 1);
         restoreWindow.Toggled += (_, _) => Save("restoreWindow", restoreWindow.IsOn);
@@ -403,50 +404,6 @@ public sealed partial class MainWindow
         Save("font", font);
     }
 
-    private void SetDefault(string id)
-    {
-        if (host.Closing) return;
-        defaultId = id;
-        defaultPending = true;
-        long revision = ++defaultRevision;
-        Save("defaultShell", id == "" ? null : id, ok =>
-        {
-            if (host.Closing) return;
-            if (ok && revision > savedRevision)
-            {
-                savedDefault = id;
-                savedRevision = revision;
-            }
-            if (revision == defaultRevision) defaultPending = false;
-            if (defaultPending || (revision < defaultRevision && (!ok || revision < savedRevision))) return;
-            defaultId = savedDefault;
-            long displayedRevision = defaultRevision;
-            // Rebuild outside SelectionChanged even on synchronous rejection.
-            DispatcherQueue.TryEnqueue(() =>
-            {
-                if (host.Closing || displayedRevision != defaultRevision) return;
-                UpdateDefault();
-                RefreshShells();
-            });
-        });
-    }
-
-    private void UpdateDefault()
-    {
-        loading = true;
-        shellChoice.Items.Clear();
-        shellChoice.Items.Add(Strings.Auto(shells.Find(s => s.Id == catalog.Str("automatic")).Name ?? ""));
-        foreach (var shell in shells) shellChoice.Items.Add(shell.Name);
-        int i = shells.FindIndex(s => s.Id == defaultId);
-        if (defaultId != "" && i < 0)
-        {
-            shellChoice.Items.Add(new ComboBoxItem { Content = Strings.Unavailable, IsEnabled = false });
-            i = shells.Count;
-        }
-        shellChoice.SelectedIndex = i + 1;
-        loading = false;
-    }
-
     private void Restore(JsonElement data)
     {
         sidebarWidth = Math.Clamp(data.Int("sidebarWidth", 248), 200, 360);
@@ -463,7 +420,8 @@ public sealed partial class MainWindow
         autoCopy.IsOn = data.Flag("copyOnSelect");
         tmuxScroll.IsOn = data.Field("tmuxScroll").ValueKind != JsonValueKind.False;
         folders.SelectedIndex = data.Flag("newTabAtHome") ? 1 : 0;
-        defaultId = savedDefault = data.Str("defaultShell");
+        defaultId = savedDefault = OpenChoice.Read(data.Field("defaultShell"));
+        defaultHostName = data.Str("defaultHostName");
         ApplyTheme();
         var bounds = data.Field("window");
         uint dpi = Native.GetDpiForWindow(hwnd);

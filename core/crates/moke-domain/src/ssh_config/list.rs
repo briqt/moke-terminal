@@ -100,7 +100,10 @@ pub(super) struct Entry {
 
 pub(super) struct Listing {
     pub entries: Vec<Entry>,
+    /// The names of the files, those of the system last.
     pub files: Vec<String>,
+    /// How many of them are the user's.
+    pub users: usize,
     /// The main file.
     pub main: usize,
     pub missing: u32,
@@ -111,7 +114,27 @@ pub(super) fn read(
     files: &[SshConfigFile],
     context: &SshConfigContext,
 ) -> Result<Listing, SshConfigError> {
-    let sources = Sources::read(files, context)?;
+    let mut sources = Sources::read(files, context)?;
+    if let Some(found) = &context.expansion {
+        // The list of the hosts page and a connection read it in the same way. An import has to
+        // agree with both on where a host leads.
+        let root = found.system_directory.as_str();
+        let program = sources.directory(root, Some(&found.matches))?;
+        let mut names = Names::new(&program, context, files.len(), &sources);
+        let entries = names.entries()?;
+        return Ok(Listing {
+            entries,
+            files: sources
+                .files
+                .iter()
+                .map(|f| super::ssh_config_path(&f.name, root))
+                .collect(),
+            users: files.len(),
+            main: 0,
+            missing: program.cut.len() as u32,
+            skipped: sources.skipped_in_directory(&program, &names.unknown),
+        });
+    }
     let mut entries: Vec<Entry> = Vec::new();
     let mut main = None;
     let mut cut = HashSet::new();
@@ -129,6 +152,7 @@ pub(super) fn read(
     Ok(Listing {
         entries,
         files: sources.files.iter().map(|f| f.name.clone()).collect(),
+        users: files.len(),
         main: main.unwrap_or_default(),
         missing: sources.missing() + cut.len() as u32,
         skipped: sources.skipped(),
@@ -377,7 +401,7 @@ impl<'a> Names<'a> {
                 "AddKeysToAgent" | "UseKeychain" => true,
                 "IdentityFile" => keys.clone().next().is_none(),
                 "RemoteCommand" => runnable,
-                "LocalForward" => !self.program.directory && ports.iter().all(Option::is_some),
+                "LocalForward" => ports.iter().all(Option::is_some),
                 "RequestTTY" => value != "no",
                 "AddressFamily" => value == "any",
                 "SessionType" => value == "default",

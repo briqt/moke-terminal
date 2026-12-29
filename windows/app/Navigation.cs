@@ -32,7 +32,7 @@ public sealed partial class MainWindow
     private readonly StackPanel choices = new() { MinWidth = 260, Spacing = 2 };
     private JsonElement catalog;
     private readonly List<(string Id, string Name)> shells = [];
-    private string? launchChoice;
+    private Action? launchChoice;
 
     private static void Describe(FrameworkElement control, string name)
     {
@@ -90,7 +90,7 @@ public sealed partial class MainWindow
         shellMenu.FlyoutPresenterStyle = StyleFor("PickerStyle");
         shellMenu.Closed += (_, _) =>
         {
-            if (launchChoice is { } id) Open(id);
+            if (launchChoice is { } launch) launch();
             else if (expandOnce) FocusSidebar();
             else FocusTerminal();
             launchChoice = null;
@@ -287,7 +287,6 @@ public sealed partial class MainWindow
             shells.Clear();
             foreach (var item in catalog.Field("items").EnumerateArray())
                 shells.Add((item.Str("id"), item.Str("name")));
-            Describe(Add, Strings.New(shells.Find(s => s.Id == catalog.Str("default")).Name ?? ""));
             UpdateDefault();
             FillMenu();
             if (browsing) DrawCards();
@@ -296,7 +295,9 @@ public sealed partial class MainWindow
 
     private void ShowShells()
     {
+        FillMenu();
         shellMenu.ShowAt(Add);
+        if (remoteEnabled && !hostWrite && !editingHost) ReadHosts();
         RefreshShells();
     }
 
@@ -304,36 +305,8 @@ public sealed partial class MainWindow
     {
         choices.Children.Clear();
         foreach (var (id, name) in shells)
-        {
-            int n = choices.Children.Count + 1;
-            var content = new Grid { Padding = new Thickness(11, 4, 11, 4), ColumnSpacing = 10 };
-            var label = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
-            label.Children.Add(new ContentControl { Style = StyleFor("ConsoleIcon"), Width = 16, Height = 16 });
-            label.Children.Add(new TextBlock { Text = name, MaxWidth = 190, TextTrimming = TextTrimming.CharacterEllipsis });
-            if (id == catalog.Str("default"))
-                label.Children.Add(new Border
-                {
-                    Style = StyleFor("DefaultBadge"),
-                    Child = new TextBlock { Text = Strings.Default, Style = StyleFor("Subtle") }
-                });
-            content.ColumnDefinitions.Add(new ColumnDefinition());
-            content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            content.Children.Add(label);
-            string shortcut = n <= 9 ? $"Ctrl+Shift+{n}" : "";
-            var hint = new TextBlock { Text = shortcut, Style = StyleFor("Subtle") };
-            Grid.SetColumn(hint, 1);
-            content.Children.Add(hint);
-            var entry = new Button { Content = content, Style = StyleFor("Quiet"), MinHeight = 29 };
-            AutomationProperties.SetName(entry, name + (id == catalog.Str("default") ? " " + Strings.Default : ""));
-            AutomationProperties.SetAcceleratorKey(entry, shortcut);
-            entry.Click += (_, _) => { launchChoice = id; shellMenu.Hide(); };
-            var context = new MenuFlyout();
-            var change = new MenuFlyoutItem { Text = Strings.SetDefault };
-            change.Click += (_, _) => { SetDefault(id); shellMenu.Hide(); };
-            context.Items.Add(change);
-            entry.ContextFlyout = context;
-            choices.Children.Add(entry);
-        }
+            AddChoice(name, () => Open(id), OpenChoice.Shell(id), choices.Children.Count + 1);
+        AddHostChoices();
     }
 
     private readonly WindowShortcuts shortcuts = new();

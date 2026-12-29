@@ -14,8 +14,12 @@ It installs the terminal and the Windows App Runtime for the current user, witho
 
 ## Local sessions
 
-Click + for the default shell or use its dropdown to choose a shell.
-Right-click a choice to set the default. Double-click a session to edit its
+Click + to open the default, or use its dropdown to choose a shell or one of
+the last three hosts. The default can be a shell, a saved host or an entry of
+the SSH configuration. Set it by right-clicking a choice or a host card, or with
+**Settings → Terminal and input → Open by default**. If the default host
+is deleted or leaves the SSH configuration, the automatic shell opens instead.
+Double-click a session to edit its
 title. The session context menu also offers duplication and closing.
 Closing a session leaves five seconds to undo while another session is open.
 Closing the last session closes the window. When a program is running or its
@@ -37,7 +41,7 @@ The layout contains no passwords, terminal output or input history.
 Administrator windows use a separate layout. Closing a session removes it
 from the layout. Undo puts it back. Closing the whole window keeps the list.
 
-To clear the saved list and start with the default shell each time, turn off
+To clear the saved list and start with the default each time, turn off
 **Settings → Terminal and input → Restore previous window**. The app still
 remembers the window position.
 
@@ -83,6 +87,14 @@ another key for the host or its jump host.
 files. Supported direct connections can use configured keys. For entries
 marked **Local ssh required**, such as those using a jump host, run `ssh`
 in a local shell. Select an entry marked **Can't connect** to see why.
+
+To edit an entry, back it up or sync it, choose **Import** beside **SSH
+configuration**, or right-click one entry. **Add host → Import SSH
+configuration from a file** reads other files. The list shows which hosts are
+new, already imported or changed since the last import, and why some can't be
+imported. An update changes only the address, port, username and jump host.
+A changed host asks for its password again. Private keys are imported only
+when you choose to. The configuration files are never modified.
 
 On a saved SSH or mosh host, set **Terminal multiplexer** to **tmux**.
 After login, select a remote session or **Use a plain shell** when offered. Open

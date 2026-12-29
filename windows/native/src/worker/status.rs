@@ -3,7 +3,8 @@
 
 use super::*;
 use crate::shell::Foreground;
-use moke_domain::desktop_session::{self, Activity, Signal, Title, Titles};
+use moke_domain::desktop_session::{self, Activity, Signal};
+use moke_domain::{SessionRowInput, SessionRowText, session_row};
 use moke_kernel::session::{ProgramStatus, display_label};
 use moke_vt::{
     engine::EngineEffect,
@@ -29,6 +30,7 @@ pub(super) struct Status {
     pub changed: bool,
     shell_title: String,
     mosh_wait: Option<(&'static str, u64)>,
+    remote_directory: String,
 }
 impl Status {
     pub fn invalidate(&mut self) {
@@ -50,6 +52,19 @@ fn signal(p: &ProgramStatus) -> Signal {
         ProgramState::Done => Signal::Done,
         ProgramState::Failed => Signal::Failed,
     }
+}
+// WSL hides its foreground program, but its prompt names this computer.
+// Programs that reached another machine report that machine's name instead.
+fn prompt_user<'a>(title: &'a str, computer: &str) -> &'a str {
+    title
+        .split_once('@')
+        .filter(|(_, rest)| {
+            !computer.is_empty()
+                && rest
+                    .split_once(':')
+                    .is_some_and(|(host, _)| host.eq_ignore_ascii_case(computer))
+        })
+        .map_or("", |(user, _)| user)
 }
 fn displayed(bound: bool, visible: bool, keyboard: bool, foreground: bool) -> bool {
     bound && visible && (keyboard || foreground)
@@ -134,6 +149,7 @@ impl View {
         if current.unknown {
             if let Some(path) = &current.directory {
                 self.directory = path.clone();
+                s.shell_title.clone_from(&self.title);
                 s.changed |= current != s.foreground;
                 s.foreground = current;
             }
@@ -227,6 +243,18 @@ impl View {
                 s.changed = true;
             }
         }
+        if self.login.is_some()
+            && let Some(path) = update.events.iter().rev().find_map(|event| {
+                if let EngineEffect::Directory { uri, .. } = &event.effect {
+                    moke_domain::session_row_directory(uri)
+                } else {
+                    None
+                }
+            })
+        {
+            s.changed |= s.remote_directory != path;
+            s.remote_directory = path;
+        }
         if snapshot.title != self.title {
             let title = display_label(&snapshot.title);
             if self.title != title {
@@ -235,7 +263,73 @@ impl View {
             }
         }
     }
-    pub(super) fn publish(&mut self, titles: &mut Titles) {
+    pub(super) fn row_text(&self, pane: Option<&moke_domain::TmuxWirePane>) -> SessionRowText {
+        let s = &self.status;
+        let host = self.login.as_ref().map(|l| &l.host.target.host);
+        let wsl = host.is_none() && self.item["kind"] == "wsl";
+        let computer = if wsl {
+            std::env::var("COMPUTERNAME").unwrap_or_default()
+        } else {
+            String::new()
+        };
+        let user = host.map_or_else(
+            || prompt_user(&self.title, &computer),
+            |h| &h.endpoint.username,
+        );
+        let program_title = if !self.remote_name.is_empty() {
+            pane.map_or("", |p| p.title.as_str())
+        } else if let Some(report) = s.report.as_ref().filter(|r| !r.title.is_empty()) {
+            &report.title
+        } else if host.is_some() {
+            &self.title
+        } else {
+            let leaf = self.title.rsplit(['\\', '/']).next().unwrap_or("");
+            // At its prompt a shell describes itself. The row has better words.
+            if !wsl && s.foreground.program.is_empty()
+                || self.title == s.shell_title
+                || matches!(
+                    leaf.to_ascii_lowercase().as_str(),
+                    "cmd.exe"
+                        | "pwsh.exe"
+                        | "powershell.exe"
+                        | "bash.exe"
+                        | "wsl.exe"
+                        | "powershell"
+                        | "windows powershell"
+                )
+            {
+                ""
+            } else {
+                &self.title
+            }
+        };
+        session_row(SessionRowInput {
+            custom: &self.custom,
+            remote_session: &self.remote_name,
+            program_title,
+            directory: if host.is_none() {
+                // Only the launch directory of a WSL shell is known.
+                if user.is_empty() {
+                    self.visible_directory()
+                } else {
+                    ""
+                }
+            } else if self.remote_name.is_empty() {
+                &s.remote_directory
+            } else {
+                pane.and_then(|p| p.path.as_deref()).unwrap_or_default()
+            },
+            home: &self.home,
+            label: self.item["name"].as_str().unwrap_or("Shell"),
+            user,
+            address: host.map_or("", |h| &h.endpoint.address),
+            mosh: self.login.as_ref().is_some_and(|l| l.host.uses_mosh()),
+            telnet: host.is_some_and(|h| h.telnet),
+            ungrouped: false,
+        })
+    }
+
+    pub(super) fn publish(&mut self, text: SessionRowText) {
         let s = &self.status;
         let ended = matches!(self.phase, "ended" | "failed");
         let name = self.item["name"].as_str().unwrap_or("Shell");
@@ -246,37 +340,6 @@ impl View {
             .filter(|a| !a.is_empty())
             .unwrap_or(&s.foreground.program);
         let foreground = !s.foreground.program.is_empty();
-        let program_title = report
-            .map(|p| p.title.as_str())
-            .filter(|t| !t.is_empty())
-            .unwrap_or_else(|| {
-                let leaf = self.title.rsplit(['\\', '/']).next().unwrap_or("");
-                if !foreground
-                    || self.title == s.shell_title
-                    || matches!(
-                        leaf.to_ascii_lowercase().as_str(),
-                        "cmd.exe"
-                            | "pwsh.exe"
-                            | "powershell.exe"
-                            | "bash.exe"
-                            | "powershell"
-                            | "windows powershell"
-                    )
-                {
-                    ""
-                } else {
-                    &self.title
-                }
-            });
-        let title = titles.next_title(Title {
-            custom: &self.custom,
-            remote_session: &self.remote_name,
-            program_title,
-            directory,
-            home: &self.home,
-            fallback: name,
-            ungrouped_host: "",
-        });
         let row = desktop_session::decorate(Activity {
             report: report.map(signal),
             ended,
@@ -298,7 +361,13 @@ impl View {
             s.alert.as_deref().unwrap_or("")
         };
         let seconds = s.since.map(|t| t.elapsed().as_secs()).unwrap_or_default();
-        let mut value = json!({"title":title,"userTitle":self.custom,"shell":self.item["id"].as_str().unwrap_or(""),"name":name,"icon":self.item["icon"].as_str().unwrap_or(""),"clean":self.item["clean"]==true,"phase":if self.phase=="attaching"{"starting"}else{self.phase},"reason":self.reason,"detailCode":self.detail_code,"mark":row.mark,"bold":row.bold,"detail":row.detail,"directory":directory,"program":program,"message":message,"percent":s.percent,"exitCode":null});
+        let mut value = json!({"title":text.title,"idle":text.idle,"detailBefore":text.before,"detailAfter":text.after,"userTitle":self.custom,"shell":self.item["id"].as_str().unwrap_or(""),"name":name,"icon":self.item["icon"].as_str().unwrap_or(""),"clean":self.item["clean"]==true,"phase":if self.phase=="attaching"{"starting"}else{self.phase},"reason":self.reason,"detailCode":self.detail_code,"mark":row.mark,"bold":row.bold,"detail":row.detail,"directory":directory,"program":program,"message":message,"percent":s.percent,"exitCode":null});
+        if self.item.get("default").is_some() && self.login.is_some() {
+            value["card"] = self.item.clone();
+            if let Some(card) = value["card"].as_object_mut() {
+                card.remove("startupCommand");
+            }
+        }
         if self.restore.is_some() {
             value["restored"] = true.into();
             if self.login.is_some() {
@@ -392,7 +461,7 @@ fn window_visibility_survives_focus_moving_to_a_dialog() {
         ..Default::default()
     };
     let mark = |v: &mut View| {
-        v.publish(&mut Titles::default());
+        v.publish(v.row_text(None));
         v.last["mark"].as_str().unwrap().to_owned()
     };
     kernel.handle().block_on(async {
@@ -419,6 +488,83 @@ fn window_visibility_survives_focus_moving_to_a_dialog() {
     unsafe {
         DestroyWindow(hwnd).unwrap();
     }
+}
+
+#[test]
+fn a_local_row_follows_programs_but_not_the_title_of_an_idle_shell() {
+    let computer = std::env::var("COMPUTERNAME").unwrap();
+    let own = |path: &str| format!("dev@{}: {path}", computer.to_lowercase());
+    let (draw, _) = watch::channel(None);
+    let mut v = View::new(Shared::new(Wake(0)), draw);
+    v.home = r"C:\Users\dev".into();
+    v.directory = v.home.clone();
+    for (kind, program, title, want, idle) in [
+        (
+            "powerShell",
+            "",
+            "Administrator: PowerShell",
+            "Shell",
+            r"C:\Users\dev",
+        ),
+        (
+            "powerShell",
+            "claude",
+            "Fix the parser",
+            "Fix the parser",
+            r"C:\Users\dev",
+        ),
+        (
+            "gitBash",
+            "",
+            "MINGW64:/c/Users/dev",
+            "Shell",
+            r"C:\Users\dev",
+        ),
+        (
+            "wsl",
+            "",
+            r"C:\Windows\System32\wsl.exe",
+            "Shell",
+            r"C:\Users\dev",
+        ),
+        ("wsl", "", &own("~"), "Shell", "~"),
+        ("wsl", "", &own("/srv/api"), "api", "/srv/api"),
+        (
+            "wsl",
+            "",
+            "Fix the parser",
+            "Fix the parser",
+            r"C:\Users\dev",
+        ),
+        (
+            "wsl",
+            "",
+            "dev@elsewhere: ~",
+            "dev@elsewhere: ~",
+            r"C:\Users\dev",
+        ),
+    ] {
+        v.item = json!({"name":"Shell","kind":kind});
+        v.status.foreground.program = program.into();
+        v.title = title.into();
+        let row = v.row_text(None);
+        assert_eq!(
+            (row.title.as_str(), row.idle.as_str()),
+            (want, idle),
+            "{kind} {title}"
+        );
+    }
+    // The prompt left its title behind when this program started.
+    v.item = json!({"name":"Shell","kind":"gitBash"});
+    v.title = "MINGW64:/c/work".into();
+    let sample = |program: &str| Foreground {
+        program: program.into(),
+        directory: Some(r"C:\work".into()),
+        unknown: program.is_empty(),
+    };
+    v.apply_sample(sample(""));
+    v.apply_sample(sample("vim"));
+    assert_eq!(v.row_text(None).title, "work");
 }
 
 #[test]

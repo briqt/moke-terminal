@@ -220,3 +220,79 @@ fn a_dark_only_choice_preserves_the_light_scheme() {
     s.appearance.insert("schemeLight".into(), "future".into());
     assert_eq!(read(&s)["schemeLight"], "default_light");
 }
+
+#[test]
+fn remote_default_roundtrip_and_reset_do_not_require_a_shell() {
+    let mut settings = Settings::default();
+    for value in [
+        json!({"host":"id"}),
+        json!({"sshConfig":"build"}),
+        Value::Null,
+    ] {
+        Patch::new(&json!({"defaultShell":value}), |_| unreachable!())
+            .unwrap()
+            .apply(&mut settings, &mut Default::default());
+        assert_eq!(read(&settings)["defaultShell"], value);
+    }
+    assert_eq!(read(&settings)["defaultHostName"], "");
+    let name = json!({"defaultHostName":"web-01"});
+    Patch::new(&name, |_| unreachable!())
+        .unwrap()
+        .apply(&mut settings, &mut Default::default());
+    assert_eq!(read(&settings)["defaultHostName"], "web-01");
+    assert!(Patch::new(&json!({"defaultHostName":"a\nb"}), |_| unreachable!()).is_err());
+}
+
+#[test]
+fn new_menu_combines_source_timestamps_and_pins_only_an_absent_default() {
+    let mut settings = Settings::default();
+    settings.shells.default = Target::SshConfig("forge".into());
+    settings.touch_config("alias-id", 90);
+    settings.touch_config("gone", 120);
+    settings.touch_config("alias-id", 70);
+    let mut list = json!({
+        "hosts":[{"id":"one","last":40},{"id":"two","last":80},{"id":"three","last":100},{"id":"never","last":0}],
+        "config":[{"id":"alias-id","name":"alias","mode":"native"},{"id":"default-id","name":"forge","mode":"native"}]
+    });
+    settings.host_menu(&mut list);
+    assert_eq!(list["config"][0]["last"], 90);
+    assert_eq!(
+        list["menu"],
+        json!([{"sshConfig":"forge"},{"host":"three"},{"sshConfig":"alias"},{"host":"two"}])
+    );
+    settings.shells.default = Target::Host("two".into());
+    settings.host_menu(&mut list);
+    assert_eq!(
+        list["menu"],
+        json!([{"host":"three"},{"sshConfig":"alias"},{"host":"two"}])
+    );
+    // The default is listed once under each of its names, and as the saved host in its place.
+    settings.shells.default = Target::SshConfig("other".into());
+    list["config"][0]["aliases"] = json!(["other"]);
+    settings.host_menu(&mut list);
+    assert_eq!(
+        list["menu"],
+        json!([{"host":"three"},{"sshConfig":"alias"},{"host":"two"}])
+    );
+    list["config"][0]["aliases"] = json!([]);
+    list["hosts"][1]["aliases"] = json!(["other"]);
+    settings.host_menu(&mut list);
+    assert_eq!(
+        list["menu"],
+        json!([{"host":"three"},{"sshConfig":"alias"},{"host":"two"}])
+    );
+    list["hosts"][1]["last"] = 0.into();
+    settings.host_menu(&mut list);
+    assert_eq!(
+        list["menu"],
+        json!([{"host":"two"},{"host":"three"},{"sshConfig":"alias"},{"host":"one"}])
+    );
+    list["hosts"][1]["last"] = 80.into();
+    list["config"][0]["mode"] = "blocked".into();
+    settings.shells.default = Target::Host("two".into());
+    settings.host_menu(&mut list);
+    assert_eq!(
+        list["menu"],
+        json!([{"host":"three"},{"host":"two"},{"host":"one"}])
+    );
+}

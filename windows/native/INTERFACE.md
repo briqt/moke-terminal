@@ -159,7 +159,16 @@ On a normal window close use shutdown directly, without closing each view.
 Settings data, also the allowed patch fields (window is a complete object in
 physical pixels for the restored bounds, or null). Theme is system/light/dark,
 font in half points (12..72, 0 selects 21), sidebarWidth an integer 200..360, defaultShell null for
-automatic or an opaque menu ID. UI applies transparency, theme, window and
+automatic, a local menu ID, `{"host":"saved ID"}` or `{"sshConfig":"alias"}`.
+For a remote default use `open` with `host.default` set to that object,
+and source, id and name as provisional labels. The worker resolves a fresh
+card and includes it in the session event before questions. On a lookup
+failure retain the pane and retry with `restart`. When the default host was
+deleted or its alias is no longer in the SSH configuration, use `open` with
+`defaultGone:true` and no `host` instead. It opens the automatic shell and
+reports `host` in the fallback event. `defaultHostName` keeps the name of a
+saved default host for that text. Once connected the normal
+route checks apply. UI applies transparency, theme, window and
 sidebar settings. Resize the visible surface with the resolved theme and font.
 
 ```json
@@ -190,8 +199,9 @@ An explicit close never sends exit. A natural exit after input sends exit
 instead of leaving the session visible. Discard late events for removed views.
 
 ```json
-{"event":"session","view":2,"value":{"shell":"cmd","name":"Command Prompt","icon":"window_console_20_regular","clean":false,"title":"api · 2","userTitle":"","directory":"D:/api","phase":"ready","reason":"","detailCode":null,"mark":"none","bold":false,"detail":"directory","program":"","message":"","percent":null,"seconds":0,"exitCode":null}}
+{"event":"session","view":2,"value":{"shell":"cmd","name":"Command Prompt","icon":"window_console_20_regular","clean":false,"title":"api (2)","userTitle":"","directory":"D:/api","phase":"ready","reason":"","detailCode":null,"mark":"none","bold":false,"detail":"directory","program":"","message":"","percent":null,"seconds":0,"exitCode":null}}
 {"event":"fallback","view":2,"value":{"missing":"PowerShell","opened":"Windows PowerShell"}}
+{"event":"fallback","view":3,"value":{"host":true,"opened":"PowerShell"}}
 {"event":"storage","view":0,"value":"tooBroad"}
 ```
 
@@ -200,7 +210,10 @@ detail is directory, running, fullScreen, working, blocked, permission, answer,
 login, bell, notification, done, finished, failed, output, disconnected or ended.
 Show message first if nonempty. Otherwise working uses percent if present,
 then program. running uses program and seconds, fullScreen just program,
-done uses seconds, failed uses exitCode when present, output uses directory.
+done uses seconds, failed uses exitCode when present. For output or no status,
+use `idle` (display text only, defaulting to `directory`). Wrap the second line
+with `detailBefore` and `detailAfter` when present. Never use a title or idle
+text to launch a shell, navigate, or transfer a file.
 Storage warnings are tooBroad, unverified, recovered, read or write. Failed
 writes also return status error with code write. Surface these to the user.
 
@@ -339,6 +352,11 @@ hosts by source, id and revision, never by their display names.
 | `{"op":"answer","view":4,"attempt":5,"ask":8,"accept":true}` | Trust the displayed fingerprint. False rejects it. |
 | `{"op":"answer","view":4,"attempt":5,"ask":9,"value":"…"}` | Supply a password or passphrase for this question only. Never store this command or log its contents. |
 
+The hosts reply also contains `menu`, a list of remote targets in the same
+format as `defaultShell`. It includes the last three successful connections
+across both sources, preceded by the default host when otherwise absent.
+Configuration timestamps are local to the app. Never write them to SSH files.
+
 With `transports:1`, saved cards and `saveHost` carry `protocol` (`ssh`,
 `mosh` or `telnet`), `loginCommand` and, for SSH and mosh, `forwardPorts`.
 An omitted protocol keeps the previous choice or defaults to SSH for a new
@@ -408,6 +426,26 @@ The startup command is retained but inactive with tmux.
 | --- | --- |
 | `{"op":"keys"}` | A keys array of public summaries with id, name, algorithm, fingerprint and publicKey. |
 | `{"op":"saveKey","name":"…","method":"ed25519","remember":false}` | Generate and save a key. Returns one public summary. Also accepts rsa4096, file with path, or import with pem. |
+
+| `{"op":"importPreview"}` | What importing the SSH configuration would mean for the saved hosts. Add `files` with 1 to 32 paths the user picked to read those instead. |
+| `{"op":"import","revision":"…","choices":[{"row":1,"action":"add"}]}` | Carry out the choices in one write. Pass the same `files` as in the preview. Returns the counts `added` and `updated`, and `keys`. |
+| `{"op":"useKey","hosts":["…"],"keyId":"…"}` | Log in to these saved hosts with a stored key from now on. |
+
+The preview has `groups` of rows, each with a name or `system:true`. A row has an
+id, the name, address, port, user and `via`, and a `status`: new, imported,
+sameAsSaved, changed, changedBoth, sameName, needsUsername or unsupported. Only
+offer what `actions` lists, `add` or `update`, the usual one first. `checked` is
+the first choice. `brings` names the row of a jump host that comes along, and
+`waitsFor` one the user has to choose first. `changes` and `problem` explain the
+status. `codeHosts` are left out of the groups but can be chosen by id.
+
+The files are read again for the import. If the list would look different by
+then, nothing is written and the result is `conflict`. Show a new preview.
+These commands never write to the configuration. The private key files of the
+imported hosts are not read either. Each entry of `keys` names such a file, the
+IDs and names of the hosts that need it, and its path on this computer if known.
+Save the key with `saveKey`, or let the user select a stored one, and then send
+`useKey`.
 
 Pass the displayed id, name and fingerprint for key operations.
 `copyPublicKey` also takes the owner HWND as a positive integer named

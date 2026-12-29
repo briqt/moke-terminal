@@ -291,16 +291,19 @@ public sealed partial class MainWindow : Window
                 break;
             case "selection": row.HasSelection = value.GetBoolean(); break;
             case "fallback":
-                row.Fallback = Strings.Missing(value.Str("missing"), value.Str("opened"));
+                row.Fallback = value.Flag("host") ? Strings.DefaultGone(defaultId, defaultHostName, value.Str("opened"))
+                    : Strings.Missing(value.Str("missing"), value.Str("opened"));
                 UpdateHeader();
                 break;
             case "exit": Remove(row, false); break;
         }
     }
 
-    private void Open(string? shell = null, SessionRow? duplicate = null, RemoteHost? target = null)
+    // defaultGone opens the automatic shell in place of a default host that no longer exists.
+    private void Open(string? shell = null, SessionRow? duplicate = null, RemoteHost? target = null, bool defaultGone = false)
     {
         if (host.Phase != ClosePhase.Ready || keys == null || target?.CanConnect == false) return;
+        if (shell == null && duplicate == null && target == null && !(defaultGone |= DefaultGone)) target = DefaultHost();
         if (duplicate != null && (duplicate.Remote != null || duplicate.Hidden || !sessions.Contains(duplicate) ||
             duplicate.State.Str("shell").Length == 0))
         {
@@ -325,6 +328,7 @@ public sealed partial class MainWindow : Window
         var args = new JsonObject();
         if (current != null) args["after"] = current.Id;
         if (shell != null) args["shell"] = shell;
+        if (defaultGone) args["defaultGone"] = true;
         if (duplicate != null) args["duplicate"] = duplicate.Id;
         if (target != null) args["host"] = target.Reference();
         var row = InsertRow(target);

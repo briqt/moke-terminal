@@ -76,7 +76,7 @@ public sealed partial class MainWindow
                     ShowError("ssh", LoginError(login, false));
                 return;
             }
-            if (open != null && !result.Ok() && login.Attempt == 0)
+            if (open != null && !result.Ok() && login.Attempt == 0 && login.Target.Lookup == null)
             {
                 // A failed snapshot may replace an earlier starting snapshot in the poll queue.
                 bool cancelled = result.Str("status") == "cancelled";
@@ -87,6 +87,25 @@ public sealed partial class MainWindow
                     if (!cancelled) ShowError("ssh", LoginError(login, false));
                 });
                 return;
+            }
+            if (login is { Attempt: 0, Target.Lookup: not null } && !result.Ok() && current == row)
+            {
+                if (login.Error == "missing")
+                {
+                    // Keep one session open so that removing this one leaves the window alone.
+                    Open(defaultGone: true);
+                    if (current != row)
+                    {
+                        host.Send("close", row.Id, complete: _ => Remove(row, false));
+                        return;
+                    }
+                }
+                // Only the resolved host says that it needs the built-in network.
+                if (login.Error == "NOT_INITIALIZED" && !networkReady)
+                    EnsureNetwork(ok =>
+                    {
+                        if (ok && current == row && login is { Attempt: 0, Command: 0 }) StartConnection(row);
+                    });
             }
             row.RefreshState();
             UpdateHeader();
@@ -195,7 +214,7 @@ public sealed partial class MainWindow
         }
         else if (login.Stage == "disconnected")
         {
-            bool staleConfig = login.Target.Config && login.Error is "conflict" or "missing";
+            bool staleConfig = login.Target.Config && login.Target.Lookup == null && login.Error is "conflict" or "missing";
             string message = staleConfig ? Strings.ConfigChanged : LoginError(login, pane.Jump);
             bool cleared = login.Attempt != 0 && login.ClearedFingerprint == login.Attempt;
             if (cleared) message = Strings.KeyCleared;
@@ -225,7 +244,7 @@ public sealed partial class MainWindow
             else if (login.Command == 0)
             {
                 ConnectionBar.Children.Add(Bar(message, false,
-                    staleConfig ? (Strings.Hosts, ShowHosts) : (Strings.Reconnect, Restart),
+                    staleConfig ? (Strings.Hosts, ShowHosts) : (login.Target.Lookup == null ? Strings.Reconnect : Strings.Retry, Restart),
                     (Strings.ClosePane, () => RequestClose(row))));
             }
             else ConnectionBar.Children.Add(Bar(message, false));

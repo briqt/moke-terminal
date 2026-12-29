@@ -135,7 +135,7 @@ internal static partial class Strings
         string duration = seconds < 60 ? (Zh ? $"{seconds} 秒" : $"{seconds} s") :
             seconds < 3600 ? (Zh ? $"{seconds / 60} 分钟" : $"{seconds / 60} min") :
             Zh ? $"{seconds / 3600} 小时" : $"{seconds / 3600} h";
-        return state.Str("detail") switch
+        string detail = state.Str("detail") switch
         {
             "running" => $"{program} · {duration}",
             "fullScreen" => program,
@@ -154,7 +154,9 @@ internal static partial class Strings
             "failed" => Zh ? "失败" : "Failed",
             "disconnected" => Zh ? "已断开" : "Disconnected",
             "ended" => Zh ? "已结束" : "Ended",
-            _ => state.Str("directory")
+            _ => ""
         };
+        if (detail.Length != 0) return detail;
+        return state.Str("idle") is { Length: > 0 } idle ? idle : state.Str("directory");
     }
 }

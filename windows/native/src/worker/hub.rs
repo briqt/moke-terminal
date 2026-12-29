@@ -36,6 +36,7 @@ pub(super) struct Hub {
     finished: mpsc::UnboundedReceiver<choices::Finished>,
     sections: Vec<Value>,
     group_order: Vec<String>,
+    marks: moke_domain::SessionRowMarks,
     directory: moke_desktop::remote::Directory,
     cursor: usize,
     writes: usize,
@@ -106,6 +107,7 @@ impl Hub {
             finished,
             sections: vec![],
             group_order: vec![],
+            marks: Default::default(),
             directory: Default::default(),
             cursor: 0,
             writes: 0,
@@ -647,19 +649,15 @@ impl Hub {
             | Op::RemoteSelect => {
                 return self.choose(kernel, job).await;
             }
-            Op::Hosts
-            | Op::DeleteHost
-            | Op::SaveHost
-            | Op::Keys
-            | Op::ClearFingerprint
-            | Op::CopyPublicKey
-            | Op::DeleteKey => {
+            Op::Hosts | Op::DeleteHost | Op::SaveHost | Op::Keys | Op::ClearFingerprint
+            | Op::CopyPublicKey | Op::DeleteKey | Op::ImportPreview | Op::Import | Op::UseKey => {
                 return self.request(kernel, job);
             }
             Op::Open if job.args.get("host").is_some() => return self.request(kernel, job),
             Op::Restart
                 if self.index(view).is_some_and(|i| {
                     self.views[i].login.is_some() || self.views[i].deferred_host().is_some()
+                        || self.views[i].item.get("default").is_some()
                 }) =>
             {
                 return self.request(kernel, job);
@@ -1091,12 +1089,9 @@ impl Hub {
             .as_ref()
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_default();
-        if let Some(missing) = missing {
-            self.shared.events.notify(
-                view,
-                "fallback",
-                json!({"missing":missing,"opened":v.item["name"]}),
-            );
+        if let Some(mut missing) = missing {
+            missing["opened"] = v.item["name"].clone();
+            self.shared.events.notify(view, "fallback", missing);
         }
         self.serial += 1;
         let size = if v.size.visible() {

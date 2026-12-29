@@ -167,9 +167,13 @@ impl Kernel {
         files: Vec<SshConfigFile>,
         username: String,
     ) -> SshConfigReply {
+        let context = moke_domain::SshConfigContext {
+            username,
+            ..Default::default()
+        };
         crate::runtime::kernel()
             .store
-            .preview_ssh_config(&self.0, root, files, username)
+            .preview_ssh_config(&self.0, root, files, context)
             .await
     }
 }

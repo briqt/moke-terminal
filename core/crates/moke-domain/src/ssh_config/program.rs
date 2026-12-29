@@ -86,7 +86,7 @@ pub(super) struct Sources<'a> {
 /// The ordered files selected by a desktop reader. Indices are local to
 /// the respective user or system slice. An empty list is a verified absence;
 /// an absent pattern is unresolved and cannot authorize a direct route.
-#[derive(Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SshConfigMatches {
     pub user: std::collections::BTreeMap<String, Vec<usize>>,
     pub system: std::collections::BTreeMap<String, Vec<usize>>,
@@ -328,10 +328,19 @@ impl<'a> Sources<'a> {
         };
         self.skipped_where(self.users, |_, _, keyword| !expected(keyword))
     }
-    pub fn skipped_in_directory(&self, unknown: &HashSet<(usize, u32)>) -> Vec<SshConfigSkipped> {
-        self.skipped_where(self.files.len(), |file, line, _| {
+    /// The same for a program with an explicit root, leaving out files it never reaches.
+    pub fn skipped_in_directory(
+        &self,
+        program: &Program,
+        unknown: &HashSet<(usize, u32)>,
+    ) -> Vec<SshConfigSkipped> {
+        let steps = program.steps.iter();
+        let used: HashSet<_> = steps.map(|s| self.files[s.file].name.as_str()).collect();
+        let mut skipped = self.skipped_where(self.files.len(), |file, line, _| {
             unknown.contains(&(file, line))
-        })
+        });
+        skipped.retain(|s| used.contains(s.file.as_str()));
+        skipped
     }
     fn skipped_where(
         &self,

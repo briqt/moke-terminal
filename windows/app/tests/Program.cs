@@ -470,6 +470,86 @@ internal static unsafe class Program
             throw new Exception("Input carried across connection attempts");
     }
 
+    private static void CheckDefaultHosts()
+    {
+        void Check(bool actual, bool expected, string what) { if (actual != expected) throw new Exception(what); }
+        RemoteHost Host(string id, string source = "saved", string aliases = "") =>
+            new(id, "", id, "", "10.0.0.1", 22, "dev", 0) { Source = source, Aliases = aliases };
+        List<RemoteHost> saved = [Host("web")], entries = [Host("forge", "config")];
+        var host = new OpenChoice("saved", "web");
+        Check(host.Gone(saved, entries), false, "Listed default host");
+        Check(host.Gone(null, entries), false, "Unread host list");
+        Check(host.Gone([], entries), true, "Deleted default host");
+        Check(host.Gone([], null), true, "Deleted default host beside an unreadable configuration");
+        var alias = new OpenChoice("config", "forge");
+        Check(alias.Gone(saved, entries), false, "Listed default alias");
+        Check(alias.Gone(saved, null), false, "Unreadable configuration");
+        Check(alias.Gone(saved, []), true, "Default alias that left the configuration");
+        // The saved host with the same destination is listed instead of the entry.
+        Check(alias.Gone([Host("web", aliases: "build, forge")], []), false, "Represented default alias");
+        // An open session keeps its name after its entry was imported, but not once that host leads elsewhere.
+        var open = Host("forge", "config");
+        var imported = Host("web", aliases: "build, forge");
+        Check(open.ListedIn([], [open]), true, "Session of a listed entry");
+        Check(open.ListedIn([imported], []), true, "Session of an imported entry");
+        Check(open.ListedIn([imported with { Address = "10.0.0.2" }], []), false, "Imported host with another address");
+        Check(open.ListedIn([imported with { JumpId = "hop" }], []), false, "Imported host with a jump host");
+        Check(open.ListedIn([Host("web")], []), false, "Saved host that does not stand for the entry");
+        Check(Host("web").ListedIn([], [open]), false, "Session of a deleted host");
+        // Another name of an entry, for example after its names changed places.
+        Check(alias.Gone([], [Host("build", "config", "forge, ci")]), false, "Default alias that is not the first name");
+        Check(OpenChoice.Shell("cmd").Gone([], []), false, "Local default");
+        string text = Strings.DefaultGone(host, "web-01", "PowerShell");
+        if (!text.Contains(" web-01 ") || !text.Contains("PowerShell")) throw new Exception(text);
+        if (Strings.DefaultGone(host, "", "PowerShell").Contains("  ")) throw new Exception("Unnamed default host");
+        if (Strings.DefaultGone(alias, "web-01", "PowerShell") is var other && (!other.Contains(" forge ") || other.Contains("web-01")))
+            throw new Exception(other);
+    }
+
+    private static void CheckImportChoices()
+    {
+        static string Row(int id, string name, string status, string more = "") =>
+            $"{{\"id\":{id},\"name\":\"{name}\",\"address\":\"10.0.0.{id}\",\"port\":22,\"user\":\"dev\",\"status\":\"{status}\"{more}}}";
+        static JsonElement List(string revision, string rows, string hidden = "") => JsonDocument.Parse(
+            $"{{\"revision\":\"{revision}\",\"groups\":[{{\"name\":\"config\",\"rows\":[{rows}]}}],\"codeHosts\":[{hidden}]}}").RootElement;
+        const string add = ",\"checked\":true,\"actions\":[\"add\"]", either = ",\"actions\":[\"add\",\"update\"]";
+        var rows = string.Join(',', Row(0, "gate", "new", add), Row(1, "app", "new", add + ",\"brings\":0"),
+            Row(2, "nas", "sameName", either), Row(3, "inner", "new", ",\"actions\":[\"add\"],\"waitsFor\":2"), Row(4, "done", "imported"));
+        var list = List("a", rows, Row(5, "code", "new", add));
+        var choices = new ImportChoices(list);
+        string Taken() => string.Join(' ', choices.Taken.Select(r => $"{r.Name}:{choices.Action(r)}"));
+        void Check(string expected) { if (Taken() != expected) throw new Exception($"Import choices {Taken()}, not {expected}"); }
+        Check("gate:add app:add");
+        // The jump host stays as long as a host needs it.
+        choices.Set(choices.Row(0), false);
+        if (!choices.Held(choices.Row(0))) throw new Exception("Jump host left out");
+        Check("gate:add app:add");
+        choices.Set(choices.Row(1), false);
+        Check("");
+        if (choices.State(choices.Groups[0]) != false) throw new Exception("Group state");
+        // The user decides about a jump host with a known name before the host behind it can be chosen.
+        choices.Set(choices.Row(3), true);
+        if (choices.Open(choices.Row(3))) throw new Exception("Undecided jump host");
+        Check("");
+        choices.Pick(choices.Row(2), "update");
+        Check("nas:update inner:add");
+        if (choices.State(choices.Groups[0]) != null) throw new Exception("Mixed group state");
+        // A new list keeps the choices for rows that say the same.
+        choices = choices.On(List("b", string.Join(',', Row(0, "gate", "imported"), Row(1, "app", "new", add),
+            Row(2, "extra", "new", add), Row(3, "nas", "sameName", either), Row(4, "inner", "new", ",\"actions\":[\"add\"],\"waitsFor\":3"))));
+        Check("extra:add nas:update inner:add");
+        if (choices.Request().ToJsonString() != "[{\"row\":2,\"action\":\"add\"},{\"row\":3,\"action\":\"update\"},{\"row\":4,\"action\":\"add\"}]")
+            throw new Exception("Import request " + choices.Request().ToJsonString());
+        choices = new ImportChoices(list, "app");
+        Check("gate:add app:add");
+        choices = new ImportChoices(list, "done");
+        Check("");
+        // A hidden host is only listed when it was asked for.
+        choices = new ImportChoices(list, "code");
+        Check("code:add");
+        Expect(choices.Groups.Length, 2);
+    }
+
     private static void CheckSettingsKeys()
     {
         var keys = new WindowShortcuts();
@@ -511,6 +591,8 @@ internal static unsafe class Program
         CheckFileDrop();
         CheckDetail();
         CheckRemote();
+        CheckDefaultHosts();
+        CheckImportChoices();
         Expect(sizeof(Native.Size), 28);
         Expect(sizeof(Native.Pointer), 28);
         Expect(sizeof(Native.Key), 16);
