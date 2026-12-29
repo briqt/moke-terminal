@@ -15,6 +15,13 @@ impl Wake for Bell {
 fn a_returned_pane_discards_the_old_binding_and_reaps_the_login_shell() {
     let home = std::env::temp_dir().join(format!("moke-login-{}", crate::new_id().unwrap()));
     std::fs::create_dir(&home).unwrap();
+    struct Temporary(std::path::PathBuf);
+    impl Drop for Temporary {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let _temporary = Temporary(home.clone());
     let (tx, rx) = channel::sync_channel(1);
     let host = Host::new(Bell(tx), String::new(), Some(home.clone())).unwrap();
     let size = Size {
@@ -30,6 +37,15 @@ fn a_returned_pane_discards_the_old_binding_and_reaps_the_login_shell() {
         question: 0,
     };
     assert_eq!(host.surface(f, size), OK);
+    let empty = Size {
+        cols: 0,
+        rows: 0,
+        cell_width: 0,
+        cell_height: 0,
+    };
+    assert_eq!(host.surface(f, empty), INVALID);
+    assert_eq!(host.surface(Focus { view: 0, ..f }, empty), OK);
+    let f = Focus { binding: 2, ..f };
     assert_eq!(host.command(1, br#"{"op":"open","view":1}"#), OK);
     let deadline = Instant::now() + Duration::from_secs(12);
     let mut ready = false;
@@ -46,6 +62,8 @@ fn a_returned_pane_discards_the_old_binding_and_reaps_the_login_shell() {
             let value: Value = serde_json::from_slice(&bytes[..n]).unwrap();
             if value["id"] == 1 {
                 assert_eq!(value["status"], "ok");
+                assert!(host.take_frame().is_none());
+                assert_eq!(host.surface(f, size), OK);
                 ready = true;
             }
             if value["event"] == "error" {
@@ -64,7 +82,7 @@ fn a_returned_pane_discards_the_old_binding_and_reaps_the_login_shell() {
             host.presented(image.binding, image.serial);
             if ready && !sent && !text.trim().is_empty() {
                 assert_eq!(host.surface(Focus { view: 0, ..f }, size), OK);
-                let next = Focus { binding: 2, ..f };
+                let next = Focus { binding: 3, ..f };
                 assert_eq!(host.surface(next, size), OK);
                 assert_eq!(host.text(f, "lost", false), OK);
                 assert_eq!(host.text(next, "printf '中文%s\\n' ok", false), OK);
@@ -91,5 +109,4 @@ fn a_returned_pane_discards_the_old_binding_and_reaps_the_login_shell() {
     }
     assert!(shutdown);
     drop(host);
-    std::fs::remove_dir_all(home).unwrap();
 }

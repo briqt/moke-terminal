@@ -321,6 +321,11 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                     self.shared.image.lock().unwrap().take();
                 }
                 self.active = focus;
+                // Detaching hides the surface. The next shell still needs the
+                // last measured grid, even if it opens before another layout.
+                if focus.view == 0 {
+                    return;
+                }
                 self.size = size;
                 if let Some(p) = self.panes.get_mut(&focus.view) {
                     p.show(true, focus.binding, size).await;
