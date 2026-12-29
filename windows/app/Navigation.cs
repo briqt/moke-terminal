@@ -321,8 +321,11 @@ public sealed partial class MainWindow
         RefreshShells();
     }
 
+    private string menuIssue = "";
+
     private void FillMenu(string issue = "")
     {
+        menuIssue = issue;
         choices.Children.Clear();
         foreach (var (id, name) in shells)
             AddChoice(name, () => Open(id), OpenChoice.Shell(id), choices.Children.Count + 1);

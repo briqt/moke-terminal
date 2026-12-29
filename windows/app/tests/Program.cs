@@ -587,6 +587,26 @@ internal static unsafe class Program
             throw new Exception(other);
     }
 
+    private static void CheckNetworkWait()
+    {
+        var target = new RemoteHost("web", "", "web", "", "", 0, "", 0);
+        var needed = JsonDocument.Parse("""{"status":"error","code":"NOT_INITIALIZED"}""").RootElement;
+        var login = new Connection(target with { Lookup = new("saved", "web") });
+        login.Begin(1);
+        if (!login.AwaitNetwork(needed) || login is not { AwaitingNetwork: true, Stage: "connecting", Error: "", Command: 0 })
+            throw new Exception("A default host failed while its network was starting");
+        login.Begin(2);
+        if (login.AwaitingNetwork || login.AwaitNetwork(JsonDocument.Parse("""{"status":"error","code":"missing"}""").RootElement))
+            throw new Exception("Another failure waited for the network");
+        login.Complete(needed);
+        if (login is not { AwaitingNetwork: false, Stage: "disconnected", Error: "NOT_INITIALIZED" })
+            throw new Exception("A network that did not start left the row connecting");
+        // The network of a host that is not looked up is known, and started, before it connects.
+        login = new Connection(target);
+        login.Begin(1);
+        if (login.AwaitNetwork(needed)) throw new Exception("A listed host waited for its network");
+    }
+
     private static void CheckTitleEdits()
     {
         // The worker puts the remote session in front of whatever is saved here.
@@ -650,6 +670,7 @@ internal static unsafe class Program
         CheckRemote();
         CheckDefaultHosts();
         CheckTitleEdits();
+        CheckNetworkWait();
         Expect(sizeof(Native.Size), 28);
         Expect(sizeof(Native.Pointer), 28);
         Expect(sizeof(Native.Key), 16);

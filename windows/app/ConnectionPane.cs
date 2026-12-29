@@ -59,6 +59,18 @@ public sealed partial class MainWindow
         if (!host.SendTracked(open == null ? "restart" : "open", row.Id, args, result =>
         {
             var login = row.Remote!;
+            if (!networkReady && current == row && sessions.Contains(row) && login.AwaitNetwork(result))
+            {
+                UpdateHeader();
+                EnsureNetwork(ok =>
+                {
+                    if (!sessions.Contains(row) || login.Command != 0 || ok && current == row && StartConnection(row)) return;
+                    login.Complete(result);
+                    row.RefreshState();
+                    UpdateHeader();
+                });
+                return;
+            }
             login.Complete(result);
             if (open != null && login.Target.Tmux && result.Ok() &&
                 result.Field("data").Number("view") is var actual && actual != 0 && actual != row.Id)
@@ -94,7 +106,8 @@ public sealed partial class MainWindow
             }
             if (login is { Attempt: 0, Target.Lookup: not null } && !result.Ok() && current == row)
             {
-                if (login.Error == "missing")
+                // Another default may have been chosen while this one was looked up.
+                if (login.Error == "missing" && login.Target.Lookup == defaultId)
                 {
                     // Keep one session open so that removing this one leaves the window alone.
                     Open(defaultGone: true);
@@ -104,12 +117,6 @@ public sealed partial class MainWindow
                         return;
                     }
                 }
-                // Only the resolved host says that it needs the built-in network.
-                if (login.Error == "NOT_INITIALIZED" && !networkReady)
-                    EnsureNetwork(ok =>
-                    {
-                        if (ok && current == row && login is { Attempt: 0, Command: 0 }) StartConnection(row);
-                    });
             }
             row.RefreshState();
             UpdateHeader();
@@ -255,6 +262,7 @@ public sealed partial class MainWindow
             else NotifySession(row, message);
         }
         else if (login.Stage == "ready" && wait.Length != 0) Notify(NoticeKind.Status, "session", wait, row);
+        else if (login.AwaitingNetwork) NotifySession(row, Strings.LoginStage(login.Stage));
         else if (login.Stage != "ready" && login.Command != 0)
         {
             ulong command = login.Command;
