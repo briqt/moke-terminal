@@ -720,6 +720,7 @@ are `checking`, `notLoggedIn`, `connecting`, `waitingBrowser`, `waitingApproval`
 `expired`, `loggedIn` and `active`. An optional `login` carries an attempt number
 and a state of `busy`, `browser` or `failed`. A failed login has an `error` of
 kind `inUse`, `network` (bridge code) or `store` (storage status code).
+The optional `node` holds the current sample's `loginName`, `tailnet` and `ips`.
 No credentials or authorization URLs appear in this snapshot. A `read` error
 leaves the catalog unknown. Discard a `stale` result from a replaced root.
 

@@ -419,6 +419,9 @@ impl Networks {
             .map(|item| {
                 json!({"id":item.network,"running":item.running,"leases":item.leases,
                 "phase":item.phase.map(phase),"loggedIn":item.logged_in,"expired":item.expired,
+                "node":item.node.map(|(_,node)|json!({
+                    "loginName":node.login_name,"tailnet":node.tailnet,"ips":node.ips
+                })),
                 "login": item.login.map(login)})
             })
             .collect::<Vec<_>>();

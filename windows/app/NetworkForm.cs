@@ -86,7 +86,12 @@ public sealed partial class MainWindow
                 ulong attempt = flow.Number("attempt");
                 string state = NetworkState(live);
                 string error = flow.Str("code");
-                string key = $"{phase}/{state}/{attempt}/{error}";
+                var node = live.Field("node");
+                string identity = string.Join(" · ", new[] { node.Str("loginName"), node.Str("tailnet") }
+                    .Where(part => !string.IsNullOrWhiteSpace(part)).Distinct());
+                string addresses = node.Field("ips") is { ValueKind: JsonValueKind.Array } ips
+                    ? string.Join("  ", ips.EnumerateArray().Select(ip => ip.GetString())) : "";
+                string key = $"{phase}/{state}/{attempt}/{error}/{identity}/{addresses}";
                 if (previous == key) return;
                 previous = key;
                 bool canLogIn = phase is "notLoggedIn" or "expired" || row.Flag("invalidControl");
@@ -119,6 +124,9 @@ public sealed partial class MainWindow
                     status.Children.Add(NetworkAction(Strings.Net("action_cancel_login"), Cancel));
                 if (phase is "active" or "loggedIn")
                 {
+                    if (identity.Length != 0) status.Children.Add(NetworkNote(identity));
+                    if (addresses.Length != 0) status.Children.Add(new TextBlock
+                        { Text = addresses, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true });
                     status.Children.Add(NetworkNote(Strings.Net("net_logged_in_hint")));
                     status.Children.Add(NetworkAction(Strings.Net("action_logout"), () => Confirm(true)));
                 }
