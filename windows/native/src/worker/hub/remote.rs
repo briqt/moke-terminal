@@ -49,7 +49,8 @@ impl Hub {
                     shared.events.finish(job.id, result);
                 });
             }
-            Op::Hosts | Op::SaveHost | Op::DeleteHost | Op::Keys | Op::CopyPublicKey | Op::DeleteKey => {
+            Op::Hosts | Op::SaveHost | Op::DeleteHost | Op::Keys | Op::CopyPublicKey | Op::DeleteKey
+            | Op::ImportPreview | Op::Import | Op::UseKey => {
                 let shared = self.shared.clone();
                 tokio::spawn(async move {
                     let result = match job.op {
@@ -60,6 +61,12 @@ impl Hub {
                         Op::SaveHost => catalog.save(&job.args, &job.cancel).await,
                         Op::DeleteHost => catalog
                             .delete(&job.args, &job.cancel)
+                            .await
+                            .map(|_| json!({})),
+                        Op::ImportPreview => catalog.preview_import(&job.args).await,
+                        Op::Import => catalog.import(&job.args, &job.cancel).await,
+                        Op::UseKey => catalog
+                            .use_key(&job.args, &job.cancel)
                             .await
                             .map(|_| json!({})),
                         _ => unreachable!(),

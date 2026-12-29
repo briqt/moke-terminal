@@ -125,6 +125,12 @@ internal sealed record RemoteHost(string Id, string Revision, string Name, strin
         Protocol == other.Protocol && User == other.User && Address == other.Address && Port == other.Port &&
         RouteNetwork == other.RouteNetwork;
 
+    /// <summary>Whether the lists still lead to the same place, also through the saved host listed instead of an entry.</summary>
+    internal bool ListedIn(List<RemoteHost> saved, List<RemoteHost> configuration) =>
+        (Config ? configuration : saved).Exists(SameEndpoint) || Config && saved.Exists(h =>
+            OpenChoice.For(this).Names(h) && h is { Protocol: "ssh", JumpId: "", NetworkId: "" } &&
+            (h.User, h.Address, h.Port) == (User, Address, Port));
+
     internal JsonObject Reference() => Lookup is { } choice
         ? new() { ["source"] = Source, ["id"] = Id, ["name"] = Label, ["default"] = choice.Patch() }
         : new() { ["source"] = Source, ["id"] = Id, ["revision"] = Revision };

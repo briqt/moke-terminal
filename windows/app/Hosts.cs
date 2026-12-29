@@ -38,6 +38,9 @@ public sealed partial class MainWindow
         AutomationProperties.SetAcceleratorKey(HostsButton, "Ctrl+Shift+H");
         HostsButton.Click += (_, _) => ShowHosts();
         AddHost.Click += (_, _) => EditHost(null);
+        var importFile = new MenuFlyoutItem { Text = Strings.ImportFile };
+        importFile.Click += (_, _) => ImportFromFile();
+        AddHost.Flyout = new MenuFlyout { Items = { importFile } };
         HostSearch.TextChanged += (_, _) => DrawCards();
         HostPage.SizeChanged += (_, e) =>
         {
@@ -255,7 +258,20 @@ public sealed partial class MainWindow
         var visible = configuration.Where(h => !h.Hidden || showHidden).Where(MatchHost).ToList();
         if (configError.Length > 0 || visible.Count > 0 || (search == "" && represented > 0))
         {
-            HeadingFor(Strings.Configuration);
+            if (configuration.Count > 0 && search == "")
+            {
+                var heading = Columns(2);
+                heading.ColumnDefinitions[1].Width = GridLength.Auto;
+                heading.Margin = new Thickness(2, 12, 0, 4);
+                Cell(heading, new TextBlock { Text = Strings.Configuration, FontWeight = FontWeights.SemiBold,
+                    VerticalAlignment = VerticalAlignment.Center }, 0);
+                var import = new HyperlinkButton { Content = Strings.Import, Padding = new Thickness(8, 4, 8, 4) };
+                AutomationProperties.SetName(import, Strings.ImportTitle);
+                import.Click += (_, _) => ImportHosts();
+                Cell(heading, import, 1);
+                Cards.Children.Add(heading);
+            }
+            else HeadingFor(Strings.Configuration);
             if (configError.Length > 0)
                 Cards.Children.Add(Bar(Strings.ConfigurationError(configError), false, (Strings.Refresh, () => ReadHosts())));
             int hidden = configuration.Count(h => h.Hidden);
@@ -323,6 +339,7 @@ public sealed partial class MainWindow
                     var label = NetworkName(target.RouteNetwork);
                     hint = hint == "" ? label : hint + " · " + label;
                 }
+                if (target is { Config: false, Auth: "key", KeyId: "" }) hint = Strings.NeedsKey;
                 if (defaultId.Names(target)) hint = hint == "" ? Strings.Default : $"{Strings.Default} · {hint}";
                 Cell(cells, HostCard(target.Id, target.Label, target.Target, hint, target),
                     i % span, offset + i / span);
@@ -342,7 +359,7 @@ public sealed partial class MainWindow
         HostCount.Text = count == 0 ? "" : count.ToString();
         foreach (var row in sessions)
             if (row.Remote is { Target.Lookup: null } login)
-                row.ShowEndpoint(!(login.Target.Config ? configuration : savedHosts).Any(login.Target.SameEndpoint));
+                row.ShowEndpoint(!login.Target.ListedIn(savedHosts, configuration));
     }
 
     private void UpdateCardStatus()
@@ -437,7 +454,10 @@ public sealed partial class MainWindow
         if (target is { CanConnect: true } && !defaultId.Names(target))
             ActionItem(Strings.SetDefault, () => SetDefault(OpenChoice.For(target)));
         if (target is { Config: true })
+        {
+            ActionItem(Strings.Import, () => ImportHosts(target.Name));
             ActionItem(Strings.Details, () => ShowDetails(target, open));
+        }
         else if (target != null)
         {
             ActionItem(Strings.EditHost, () => EditHost(target));
