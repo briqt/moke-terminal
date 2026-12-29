@@ -19,12 +19,13 @@ HERE = Path(__file__).resolve().parent
 LOCK = json.loads((HERE / "inputs.lock.json").read_text())
 CACHE = Path(os.environ.get("MOKE_VT_ROOT", HERE.parents[1] / "build/vt-inputs")).resolve()
 HOST = {("Windows", "AMD64"): "x86_64-windows-msvc",
+        ("Windows", "ARM64"): "aarch64-windows-msvc",
         ("Darwin", "arm64"): "aarch64-macos",
         ("Linux", "aarch64"): "aarch64-linux-gnu",
         ("Linux", "x86_64"): "x86_64-linux-gnu"}.get((platform.system(), platform.machine()))
 if not HOST:
-    sys.exit("Expected Windows x64, macOS arm64 or Linux x86_64/aarch64")
-WINDOWS = HOST == "x86_64-windows-msvc"
+    sys.exit("Expected Windows x64/arm64, macOS arm64 or Linux x86_64/aarch64")
+WINDOWS = HOST.endswith("-windows-msvc")
 MINI, ZIG = (LOCK[k] | LOCK[k][HOST] for k in ("minisign", "zig"))
 ZIG_DIR = Path(ZIG["url"]).name.removesuffix(".tar.xz").removesuffix(".zip")
 VT = LOCK["vt"]
@@ -95,12 +96,12 @@ def snapshot(work, download):
 def authenticate(work):
     archive = work / Path(MINI["url"]).name
     verifier = work / ("minisign.exe" if WINDOWS else "minisign")
+    arch = HOST.split("-", 1)[0]
     if archive.suffix == ".zip":
         with zipfile.ZipFile(archive) as z:
-            verifier.write_bytes(z.read("minisign-win64/x86_64/minisign.exe" if WINDOWS else "minisign"))
+            verifier.write_bytes(z.read(f"minisign-win64/{arch}/minisign.exe" if WINDOWS else "minisign"))
     else:
         with tarfile.open(archive) as t:
-            arch = HOST.split("-", 1)[0]
             verifier.write_bytes(t.extractfile(f"minisign-linux/{arch}/minisign").read())
     verify(verifier, MINI["binary_sha256"]).chmod(0o700)
     for entry in (MINI, ZIG, VT):
@@ -208,7 +209,8 @@ def build(work, output, host_only=False, *, android_only=False):
     (output / "NOTICES.txt").write_bytes(notices(work, src, dirs).encode("utf-8"))
     verify(output / "NOTICES.txt", LOCK["notices_sha256"])
     shutil.copytree(src / "include/ghostty", output / "include/ghostty")
-    targets = [] if android_only else [("windows" if WINDOWS else "host", HOST)]
+    windows_dir = "windows-arm64" if HOST == "aarch64-windows-msvc" else "windows"
+    targets = [] if android_only else [(windows_dir if WINDOWS else "host", HOST)]
     if not host_only and not WINDOWS:
         targets.append(("android", "aarch64-linux-android.30"))
     for name, target in targets:
