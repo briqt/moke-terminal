@@ -67,12 +67,19 @@ case "$1" in
         wtype -s 60000 -k Shift_L &
         keyboard=$!
         timeout 10 bash -c 'until swaymsg -t get_inputs -r | grep -q keyboard; do sleep 0.1; done'
-        /usr/bin/moke-terminal &
+        # Only this test account is used. Bash reports when it can accept a
+        # command, separately from the creation of the PTY or the window.
+        PROMPT_COMMAND=": > $XDG_RUNTIME_DIR/prompt" /usr/bin/moke-terminal &
         pid=$!
         export pid
         timeout 15 bash -c 'until pgrep -P "$pid" -x bash >/dev/null; do sleep 0.1; done'
         child=$(pgrep -P "$pid" -x bash)
         [[ $child =~ ^[0-9]+$ ]]
+        timeout 15 bash -c 'until test -f "$XDG_RUNTIME_DIR/prompt"; do sleep 0.1; done' || {
+            echo "No initial shell prompt" >&2
+            exit 1
+        }
+        echo "Local shell reached its prompt"
         wtype -d 20 "echo ok > $XDG_RUNTIME_DIR/ready" -k Return
         timeout 10 bash -c 'until test -s "$XDG_RUNTIME_DIR/ready"; do sleep 0.1; done'
         wtype -M ctrl -M shift -k w -m shift -m ctrl
