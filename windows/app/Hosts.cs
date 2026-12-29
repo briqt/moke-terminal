@@ -13,7 +13,7 @@ namespace MokeTerminal;
 public sealed partial class MainWindow
 {
     private bool browsing => HostPage.Visibility == Visibility.Visible;
-    private bool editingHost => HostEditor.Visibility == Visibility.Visible;
+    private bool editingHost => networksVisible || HostEditor.Visibility == Visibility.Visible;
     private bool remoteEnabled, tmuxEnabled, hostWrite;
     private long hostRead;
     private int cardColumns;
@@ -29,6 +29,9 @@ public sealed partial class MainWindow
     {
         HostsLabel.Text = HostsTitle.Text = Strings.Hosts;
         AddHostLabel.Text = Strings.AddHost;
+        NetworkButton.Content = Strings.Net("menu_network");
+        NetworkButton.Click += (_, _) => ShowNetworks();
+        Describe(AddHost, Strings.AddHost);
         HostSearch.PlaceholderText = Strings.SearchHosts;
         AutomationProperties.SetName(HostSearch, Strings.SearchHosts);
         AutomationProperties.SetName(HostsButton, Strings.Hosts);
@@ -39,11 +42,12 @@ public sealed partial class MainWindow
         HostPage.SizeChanged += (_, e) =>
         {
             double width = e.NewSize.Width;
-            bool narrowTools = width < 560;
+            bool narrowTools = width < 690;
+            AddHostLabel.Visibility = width < 360 ? Visibility.Collapsed : Visibility.Visible;
             HostBody.Padding = width < 400 ? new Thickness(12, 16, 12, 16) : new Thickness(28, 16, 28, 24);
             Grid.SetRow(HostSearch, narrowTools ? 1 : 0);
             Grid.SetColumn(HostSearch, narrowTools ? 0 : 1);
-            Grid.SetColumnSpan(HostSearch, narrowTools ? 3 : 1);
+            Grid.SetColumnSpan(HostSearch, narrowTools ? 4 : 1);
             HostSearch.Width = narrowTools ? double.NaN : 280;
             int columns = width >= 912 ? 3 : width >= 624 ? 2 : 1;
             if (columns == cardColumns) return;
@@ -54,7 +58,8 @@ public sealed partial class MainWindow
         {
             if (e.Handled || hostWrite || modal || e.Key != VirtualKey.Escape) return;
             e.Handled = true;
-            if (cancelKey != null) cancelKey();
+            if (networksVisible) networkBack?.Invoke();
+            else if (cancelKey != null) cancelKey();
             else if (editingHost) ShowList();
             else if (HostSearch.Text.Length != 0) HostSearch.Text = "";
             else if (current != null) Switch(current);
@@ -88,7 +93,8 @@ public sealed partial class MainWindow
     private void FocusHosts()
     {
         if (!browsing || settings || modal || host.Closing) return;
-        if (editingHost) editorFocus?.Focus(FocusState.Programmatic);
+        if (networksVisible) networkFocus?.Focus(FocusState.Programmatic);
+        else if (editingHost) editorFocus?.Focus(FocusState.Programmatic);
         else HostSearch.Focus(FocusState.Programmatic);
     }
 
@@ -112,7 +118,8 @@ public sealed partial class MainWindow
             ReadHosts();
             RefreshShells();
         }
-        if (entering) EnterPage(editingHost ? HostEditor : HostList);
+        if (entering) EnterPage(networksVisible ? NetworkPanel : editingHost ? HostEditor : HostList);
+        WatchNetworks();
         FocusHosts();
     }
 
@@ -159,6 +166,8 @@ public sealed partial class MainWindow
                     }
                 }
                 UpdateHostTargets();
+                if (!editingHost && savedHosts.Any(h => h.RouteNetwork != ""))
+                    ReadNetworks(ok => { if (ok && browsing && !editingHost) DrawCards(); });
             }
             if (browsing && (previousError != listError || previousConfigError != configError ||
                 previous == null || !previous.SequenceEqual(savedHosts!) || !previousConfig.SequenceEqual(configuration)
@@ -295,6 +304,11 @@ public sealed partial class MainWindow
                         savedHosts?.Find(h => h.Id == target.JumpId)?.Label ?? target.Jump.Address);
                 if (target.Protocol != "ssh")
                     hint = (target.Telnet ? "Telnet" : "mosh") + (hint.Length == 0 ? "" : "  ·  " + hint);
+                if (target.RouteNetwork.Length != 0)
+                {
+                    var label = NetworkName(target.RouteNetwork);
+                    hint = hint == "" ? label : hint + " · " + label;
+                }
                 Cell(cells, HostCard(target.Id, target.Label, target.Target, hint, target),
                     i % span, offset + i / span);
                 ++i;

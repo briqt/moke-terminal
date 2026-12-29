@@ -33,6 +33,8 @@ internal sealed record RemoteHost(string Id, string Revision, string Name, strin
     internal string Login { get; init; } = "";
     internal string Forwards { get; init; } = "";
     internal string JumpId { get; init; } = "";
+    internal string NetworkId { get; init; } = "";
+    internal string RouteNetwork => JumpId == "" ? NetworkId : Jump?.NetworkId ?? "";
     internal JumpHost? Jump { get; init; }
     internal string Destination(bool via) => via && Jump != null ? Jump.Target : Endpoint(User, Address, Port, true, Telnet);
     internal bool Config => Source == "config";
@@ -79,9 +81,9 @@ internal sealed record RemoteHost(string Id, string Revision, string Name, strin
             Protocol = protocol, Charset = item.Str("telnetCharset"), Backspace = item.Str("telnetBackspace"),
             Login = item.Str("loginCommand"), Forwards = item.Str("forwardPorts"),
             Auth = item.Str("auth"), KeyId = item.Str("keyId"), Startup = item.Str("startupCommand"),
-            JumpId = jumpId,
+            NetworkId = item.Str("networkId"), JumpId = jumpId,
             Jump = !config && jumpId != "" && jump.Str("id") == jumpId ?
-                new JumpHost(jump.Str("user"), jump.Str("address"), jump.Int("port")) : null,
+                new JumpHost(jump.Str("user"), jump.Str("address"), jump.Int("port"), jump.Str("networkId")) : null,
             Tmux = !config && !telnet && item.Flag("tmux"),
             File = item.Str("file"), Line = item.Int("line"), Aliases = Names(item.Field("aliases")),
             Unused = Names(item.Field("unused")), SystemGroup = item.Flag("system"), Hidden = item.Flag("hidden")
@@ -90,7 +92,8 @@ internal sealed record RemoteHost(string Id, string Revision, string Name, strin
 
     // A label edit preserves the connection. A new destination with the same ID does not.
     internal bool SameEndpoint(RemoteHost? other) => other != null && Source == other.Source && Id == other.Id && Route == other.Route &&
-        Protocol == other.Protocol && User == other.User && Address == other.Address && Port == other.Port;
+        Protocol == other.Protocol && User == other.User && Address == other.Address && Port == other.Port &&
+        RouteNetwork == other.RouteNetwork;
 
     internal JsonObject Reference() => new() { ["source"] = Source, ["id"] = Id, ["revision"] = Revision };
 
@@ -170,7 +173,7 @@ internal sealed record RemoteCatalog(string State, ulong Generation, bool Busy, 
     }
 }
 
-internal sealed record JumpHost(string User, string Address, int Port)
+internal sealed record JumpHost(string User, string Address, int Port, string NetworkId = "")
 {
     internal string Target => RemoteHost.Endpoint(User, Address, Port, true);
 }

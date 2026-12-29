@@ -30,7 +30,7 @@ public sealed partial class MainWindow
     }
 
     private (Action<JsonObject> Apply, Action Refresh, TextBox Startup, ComboBox Jump) EditLogin(StackPanel page, StackPanel credentials, StackPanel fields,
-        RemoteHost? original, ComboBox? multiplexer, TransportFields transport)
+        RemoteHost? original, ComboBox? multiplexer, TransportFields transport, TextBox address)
     {
         string[] modes = ["password", "key", "agent"];
         var auth = Choices(Strings.Authentication, modes.Select(Strings.AuthName).ToArray());
@@ -204,6 +204,8 @@ public sealed partial class MainWindow
         }
         RefreshJumps();
         fields.Children.Add(jump);
+        var selectedNetwork = NetworkSelector(fields, page, original?.NetworkId ?? "", address,
+            jump, () => jump.SelectedIndex > 0 && jump.SelectedIndex <= choices.Count ? choices[jump.SelectedIndex - 1] : null);
         var startup = HostField(Strings.Startup, original?.Startup ?? "");
 
         if (multiplexer != null)
@@ -220,6 +222,7 @@ public sealed partial class MainWindow
                 args["keyId"] = keyId;
                 args["startupCommand"] = startup.Text;
             }
+            args["networkId"] = selectedNetwork();
             if (jump.SelectedIndex > 0)
             {
                 var selected = choices[jump.SelectedIndex - 1];

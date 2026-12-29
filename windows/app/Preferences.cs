@@ -338,6 +338,7 @@ public sealed partial class MainWindow
     private void SetSettingsVisible(bool show)
     {
         Preferences.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        WatchNetworks();
         SettingsBack.Visibility = Preferences.Visibility;
         Workspace.Visibility = Tools.Visibility = show ? Visibility.Collapsed : Visibility.Visible;
         // The window or font may have changed while the terminal was hidden.

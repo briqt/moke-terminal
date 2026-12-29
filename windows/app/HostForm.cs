@@ -146,7 +146,7 @@ public sealed partial class MainWindow
                 Grid.SetRow(port, row);
             }
             page.SizeChanged += (_, _) => LayoutFields();
-            var editor = EditLogin(page, credentials, fields, original, multiplexer, transport);
+            var editor = EditLogin(page, credentials, fields, original, multiplexer, transport, address);
             login = editor.Apply;
             refreshJumps = editor.Refresh;
             transport.Bind(fields, user, port, credentials, mux, editor.Startup, editor.Jump, LayoutFields);
@@ -175,7 +175,7 @@ public sealed partial class MainWindow
                 if (code is "missing" or "conflict") connect.IsEnabled = save.IsEnabled = false;
                 issue.Children.Add(Bar(Strings.HostError(code), false, (Strings.Refresh, Refresh)));
             }
-            else issue.Children.Add(Bar(Strings.HostError(code), false));
+            else issue.Children.Add(Bar(code is "networkMissing" or "networkRead" or "CONTROL_CHANGED" ? Strings.NetworkError(code) : Strings.HostError(code), false));
             issue.StartBringIntoView();
         }
 
