@@ -3,9 +3,9 @@
 
 //! Crash reports have no free-text input. Neither a message nor a formatted
 //! stack can reliably be distinguished from a command or terminal output.
+pub use crate::diagnostics::source_key;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 
 use moke_domain::crash::{MAX_BYTES, Report};
 
@@ -81,16 +81,6 @@ pub enum Fault {
 pub struct Capture {
     pub build: Build,
     pub fault: Fault,
-}
-
-fn digest(text: &str) -> u64 {
-    let bytes = Sha256::digest(text.as_bytes());
-    u64::from_be_bytes(bytes[..8].try_into().unwrap())
-}
-
-// The compiler may supply absolute paths. Keep only an opaque source key.
-pub fn source_key(file: &str) -> u64 {
-    digest(file.rsplit(['/', '\\']).next().unwrap_or_default())
 }
 
 impl Capture {

@@ -211,38 +211,54 @@ impl Storage {
         if bytes.len() as u64 > MAX {
             return Err(io::ErrorKind::InvalidInput.into());
         }
-        let leaf = CString::new(name)?;
-        let tmp = CString::new(crate::new_id().map_err(|_| io::ErrorKind::Other)?)?;
-        let mut file = at(
-            &self.directory,
-            &tmp,
-            libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL,
-        )?;
-        let dir = self.directory.as_raw_fd();
-        let result = (|| {
-            check(&file, false)?;
-            file.write_all(bytes)?;
-            file.sync_all()?;
-            moke_kernel::files::local::close(file.into())?;
+        replace(&self.directory, name, bytes, || {
             self.validate()?;
-            if !authorize() {
-                return Ok(false);
-            }
-            // SAFETY: both names are fixed leaves of the same held directory.
-            if unsafe { libc::renameat(dir, tmp.as_ptr(), dir, leaf.as_ptr()) } < 0 {
-                return Err(io::Error::last_os_error());
-            }
-            self.directory.sync_all()?;
-            Ok(true)
-        })();
-        if !matches!(result, Ok(true)) {
-            // SAFETY: the exclusive create succeeded. Remove only our staging leaf.
-            unsafe {
-                libc::unlinkat(dir, tmp.as_ptr(), 0);
-            }
-        }
-        result
+            Ok(authorize())
+        })
     }
+}
+
+/// Stage a private file, check close, then claim the replacement under
+/// the caller's lock. All names used here are relative to the held directory.
+pub(super) fn replace(
+    directory: &File,
+    name: &str,
+    bytes: &[u8],
+    authorize: impl FnOnce() -> io::Result<bool>,
+) -> io::Result<bool> {
+    if name.is_empty() || name.contains('/') || matches!(name, "." | "..") {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let leaf = CString::new(name)?;
+    let tmp = CString::new(crate::new_id().map_err(|_| io::ErrorKind::Other)?)?;
+    let mut file = at(
+        directory,
+        &tmp,
+        libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL,
+    )?;
+    let dir = directory.as_raw_fd();
+    let result = (|| {
+        check(&file, false)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        moke_kernel::files::local::close(file.into())?;
+        if !authorize()? {
+            return Ok(false);
+        }
+        // SAFETY: both names are fixed leaves of the same held directory.
+        if unsafe { libc::renameat(dir, tmp.as_ptr(), dir, leaf.as_ptr()) } < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        directory.sync_all()?;
+        Ok(true)
+    })();
+    if !matches!(result, Ok(true)) {
+        // SAFETY: the exclusive create succeeded. Remove only our staging leaf.
+        unsafe {
+            libc::unlinkat(dir, tmp.as_ptr(), 0);
+        }
+    }
+    result
 }
 
 #[cfg(test)]

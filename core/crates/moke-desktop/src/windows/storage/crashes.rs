@@ -16,34 +16,10 @@ use std::{
 };
 use windows_sys::Win32::Foundation::{FILETIME, SYSTEMTIME};
 
-struct Key {
-    name: String,
-    time: u64,
-    id: String,
-}
-
-fn valid_id(s: &str) -> bool {
-    s.len() == 32
-        && s.bytes()
-            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-}
+pub use crate::diagnostics::Entry;
+use crate::diagnostics::{Key, valid_id};
 
 impl Key {
-    fn parse(name: &str) -> Option<Self> {
-        let (time, id) = name
-            .strip_prefix("report_")?
-            .strip_suffix(".json")?
-            .split_once('_')?;
-        if time.len() != 13 || !time.bytes().all(|b| b.is_ascii_digit()) || !valid_id(id) {
-            return None;
-        }
-        Some(Self {
-            name: name.into(),
-            time: time.parse().ok()?,
-            id: id.into(),
-        })
-    }
-
     fn utc(&self) -> io::Result<String> {
         unsafe extern "system" {
             fn FileTimeToSystemTime(file: *const FILETIME, utc: *mut SYSTEMTIME) -> i32;
@@ -64,12 +40,6 @@ impl Key {
             t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, t.wMilliseconds
         ))
     }
-}
-
-pub struct Entry {
-    pub id: String,
-    /// Damaged and oversized reports remain individually deletable.
-    pub report: Option<Value>,
 }
 
 fn entries(dir: &Storage) -> io::Result<Vec<Key>> {
