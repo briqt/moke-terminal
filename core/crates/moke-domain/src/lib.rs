@@ -11,6 +11,7 @@ pub mod keyboard;
 mod lists;
 pub mod local_relay;
 pub mod local_shell;
+pub mod mouse;
 pub mod network;
 mod preview;
 mod remote_entry;
