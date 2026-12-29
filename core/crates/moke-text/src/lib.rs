@@ -171,7 +171,7 @@ mod recognize;
 mod url;
 
 pub use path::resolve_relative;
-pub use recognize::recognize_selection;
+pub use recognize::{recognize_pointer_word, recognize_selection};
 pub use url::forward_endpoint;
 
 pub fn free_selection_actions() -> Vec<TextAction> {

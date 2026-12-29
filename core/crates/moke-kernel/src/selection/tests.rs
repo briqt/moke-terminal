@@ -842,3 +842,28 @@ fn direct_link_respects_explicit_target_and_open_policy() {
         assert_eq!(link.map(|h| h.url), opens.then(|| target.to_owned()));
     }
 }
+
+#[test]
+fn pointer_paths_keep_drive_letters_and_shares_without_authorizing_preview() {
+    for path in [
+        r"C:\code\src\main.rs:7",
+        r"\\server\share\文件.txt",
+        r"D:\a b\test.txt",
+    ] {
+        let line = format!("see \"{path}\" here");
+        let l = Local::new(20, 4, line.as_bytes());
+        let pos = at(l.shot(), 0, 9);
+        let (_, old) = selected(run(press(&l, 1, pos, true, CAPS, none())));
+        assert!(old.is_none_or(|h| h.path.is_none()));
+        let (held, _) = selected(run(pointer(
+            &l,
+            2,
+            pos,
+            Pointer::Start(Granularity::Word),
+            CAPS,
+            none(),
+        )));
+        assert_eq!(copied(&l, held), path);
+        assert_eq!(acted(&l, held, none()).actions, [TextAction::Copy]);
+    }
+}
