@@ -8,6 +8,7 @@ pub mod control;
 pub mod find;
 pub mod protocol;
 pub mod remote;
+pub mod window;
 pub use moke_domain::local_shell;
 
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
