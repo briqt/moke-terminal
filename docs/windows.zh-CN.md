@@ -56,7 +56,7 @@ Windows 版目前为预览版，支持的功能见 [README](../README.zh-CN.md#�
 
 窗口较窄时，按 Ctrl+Shift+B 可让侧栏浮在终端上方，按 Esc 收起。
 
-按 F6 离开终端，再用 Tab 在窗口的各个控件之间移动，包括撤销和重试。焦点回到终端后，Tab 交给正在运行的程序。在设置页中按 Esc 时，先取消正在修改的标题，再离开设置。
+焦点在终端时，下表以外的按键都交给正在运行的程序，包括 Tab 和功能键。按 Ctrl+F6 离开终端，再用 Tab 在窗口的各个控件之间移动，包括撤销和重试。此时按 F6 或 Ctrl+F6 回到终端。在设置页中按 Esc 时，先取消正在修改的标题，再离开设置。
 
 | 操作 | 快捷键 |
 | --- | --- |
@@ -69,7 +69,11 @@ Windows 版目前为预览版，支持的功能见 [README](../README.zh-CN.md#�
 | 关闭会话 | Ctrl+Shift+W |
 | 显示或隐藏侧栏 | Ctrl+Shift+B |
 | 在终端中查找 | Ctrl+Shift+F |
-| 在终端与窗口控件之间移动焦点 | F6 |
+| 在终端与窗口控件之间移动焦点 | Ctrl+F6 |
+| 复制选中的文字 | Ctrl+Shift+C，选中文字时也可按 Ctrl+C |
+| 粘贴 | Ctrl+V、Ctrl+Shift+V 或 Shift+Insert |
+| 打开终端菜单 | 菜单键 |
+| 滚动本机的滚屏历史 | Shift+Page Up 或 Shift+Page Down |
 | 设置 | Ctrl+, |
 | 调整或重置字号 | Ctrl+加号、Ctrl+减号或 Ctrl+0 |
 

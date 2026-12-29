@@ -586,8 +586,7 @@ impl View {
     async fn action(&mut self, _kernel: &Kernel, msg: Message) -> Result<()> {
         // Keep Enter and typed text behind the paste. Interrupt and shutdown
         // must remain responsive even while waiting for clipboard data.
-        let interrupt = matches!(&msg, Message::Key(k)
-            if !k.up() && k.ctrl() && !k.alt() && !k.shift() && k.letter == Some('C'));
+        let interrupt = matches!(&msg, Message::Key(k) if !k.up() && k.interrupt());
         let paste = begins_paste(&msg);
         if self.waiting_for_paste() {
             if let Message::Key(k) = &msg
@@ -939,15 +938,7 @@ impl View {
         if !k.up() && k.letter == Some('C') && self.consumed.contains(&k.vk) {
             return Ok(());
         }
-        use moke_domain::keyboard::{TerminalShortcut::*, windows_shortcut};
-        let shortcut = windows_shortcut(
-            k.letter,
-            k.ctrl(),
-            k.shift(),
-            k.alt(),
-            self.end.is_some() && !self.pasting(),
-        );
-        if !k.up() && shortcut == Some(Interrupt) && self.pasting() {
+        if !k.up() && k.interrupt() && self.pasting() {
             self.finish_transfer(Err("cancelled")).await;
             self.early.clear();
             self.consumed.clear();
@@ -966,28 +957,19 @@ impl View {
             self.start_probe();
             return Ok(());
         }
-        if !k.up() && shortcut == Some(Copy) {
+        let alternate = self.frame.as_ref().is_some_and(|f| f.alternate);
+        if let Some(local) = k.local(self.end.is_some() && !self.pasting(), alternate) {
             self.consumed.insert(k.vk);
-            if self.end.is_none() {
-                return Ok(());
-            }
-            return self
-                .start_transfer(Action::Copy, 0, Default::default())
-                .await;
-        }
-        if !k.up()
-            && let Some(sequence) = k.paste
-        {
-            self.consumed.insert(k.vk);
-            return self
-                .start_transfer(Action::Paste(sequence), 0, Default::default())
-                .await;
-        }
-        if !k.up() && k.shift() && !k.ctrl() && !k.alt() && matches!(k.vk, 33 | 34) {
-            self.consumed.insert(k.vk);
-            return self
-                .scroll((i32::from(self.size.grid().rows) - 1) * if k.vk == 33 { 1 } else { -1 })
-                .await;
+            let action = match local {
+                input::Local::Copy if self.end.is_none() => return Ok(()),
+                input::Local::Copy => Action::Copy,
+                input::Local::Paste(sequence) => Action::Paste(sequence),
+                input::Local::Pages(pages) => {
+                    let rows = i32::from(self.size.grid().rows) - 1;
+                    return self.scroll(rows * pages).await;
+                }
+            };
+            return self.start_transfer(action, 0, Default::default()).await;
         }
         let input = input::encode(k);
         if k.up() || matches!(k.vk, 16..=18) {

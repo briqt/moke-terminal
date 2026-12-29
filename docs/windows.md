@@ -103,9 +103,11 @@ review it in **Hosts**.
 In narrow windows, Ctrl+Shift+B opens the sidebar over the terminal.
 Press Escape to dismiss it.
 
-Press F6 to leave the terminal and Tab through the window controls, including
-undo and retry actions. Once focus enters the terminal, Tab goes to the
-running program. Escape cancels a title edit before leaving Settings.
+While the terminal has focus, every key outside this table goes to the running
+program, including Tab and the function keys. Press Ctrl+F6 to leave the
+terminal, then Tab through the window controls, including undo and retry
+actions. Press F6 or Ctrl+F6 there to return. Escape cancels a title edit
+before leaving Settings.
 
 | Action | Shortcut |
 | --- | --- |
@@ -118,7 +120,11 @@ running program. Escape cancels a title edit before leaving Settings.
 | Close session | Ctrl+Shift+W |
 | Toggle sidebar | Ctrl+Shift+B |
 | Find in the terminal | Ctrl+Shift+F |
-| Move focus between terminal and window controls | F6 |
+| Move focus between terminal and window controls | Ctrl+F6 |
+| Copy the selection | Ctrl+Shift+C, or Ctrl+C with text selected |
+| Paste | Ctrl+V, Ctrl+Shift+V or Shift+Insert |
+| Open the terminal menu | Menu key |
+| Scroll local scrollback | Shift+Page Up or Shift+Page Down |
 | Settings | Ctrl+, |
 | Adjust or reset font size | Ctrl+Plus, Ctrl+Minus or Ctrl+0 |
 

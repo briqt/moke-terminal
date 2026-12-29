@@ -42,7 +42,39 @@ impl std::ops::Deref for Stroke {
         &self.raw
     }
 }
+/// What the terminal does with a press itself. Every other key goes to the program.
+#[derive(Debug, PartialEq)]
+pub enum Local {
+    Copy,
+    Paste(u32),
+    /// Whole pages of local scrollback, up when positive.
+    Pages(i32),
+}
 impl Stroke {
+    pub fn interrupt(&self) -> bool {
+        self.letter == Some('C') && self.ctrl() && !self.shift() && !self.alt()
+    }
+    pub fn local(&self, selected: bool, alternate: bool) -> Option<Local> {
+        use moke_domain::keyboard::{TerminalShortcut, windows_shortcut};
+        if self.up() {
+            return None;
+        }
+        if windows_shortcut(self.letter, self.ctrl(), self.shift(), self.alt(), selected)
+            == Some(TerminalShortcut::Copy)
+        {
+            return Some(Local::Copy);
+        }
+        if let Some(sequence) = self.paste {
+            return Some(Local::Paste(sequence));
+        }
+        match self.vk {
+            // A full-screen program has no local scrollback to show.
+            33 | 34 if self.shift() && !self.ctrl() && !self.alt() && !alternate => {
+                Some(Local::Pages(if self.vk == 33 { 1 } else { -1 }))
+            }
+            _ => None,
+        }
+    }
     fn resolve(k: Key, symbol: Option<char>) -> Self {
         let position = match k.scan_flags >> 16 & 255 {
             0x2e => Some('C'),
@@ -253,6 +285,39 @@ pub fn encode(k: Stroke) -> Input {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Copy, paste and local scrollback, and nothing else, stay in the terminal.
+    #[test]
+    fn every_other_key_goes_to_the_program() {
+        for (selected, alternate) in [(false, false), (true, false), (false, true), (true, true)] {
+            for vk in 1..255u32 {
+                for modifiers in (0..=28).step_by(4) {
+                    let symbol = (65..=90).contains(&vk).then(|| char::from(vk as u8));
+                    let stroke = Stroke::resolve(
+                        Key {
+                            message: 256,
+                            vk,
+                            scan_flags: 1,
+                            modifiers,
+                        },
+                        symbol,
+                    );
+                    let expected = match (modifiers, vk) {
+                        (12, 67) => Some(Local::Copy),
+                        (8, 67) if selected => Some(Local::Copy),
+                        (8 | 12, 86) | (4, 45) => Some(Local::Paste(1)),
+                        (4, 33) if !alternate => Some(Local::Pages(1)),
+                        (4, 34) if !alternate => Some(Local::Pages(-1)),
+                        _ => None,
+                    };
+                    assert_eq!(
+                        stroke.local(selected, alternate),
+                        expected,
+                        "key {vk} modifiers {modifiers}"
+                    );
+                }
+            }
+        }
+    }
     #[test]
     fn cyrillic_interrupt_uses_etx() {
         let stroke = Stroke::resolve(
