@@ -3,9 +3,15 @@
 # have separate lifecycles and are not part of the reproducibility comparison.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+files=(jniLibs/arm64-v8a/libmoke_core.so kotlin/com/briqt/moke/core/uniffi/moke_core.kt native/NOTICES.txt assets/notices/rust.txt)
+# Both release builders hash the same relative names in the same order.
+if [[ "$1" == digest ]]; then
+  cd "$2"
+  sha256sum "${files[@]}" | sha256sum | cut -d ' ' -f 1
+  exit 0
+fi
 bash scripts/verify-rust-core.sh check
 out=app/libs/rust-core
-files=(jniLibs/arm64-v8a/libmoke_core.so kotlin/com/briqt/moke/core/uniffi/moke_core.kt native/NOTICES.txt assets/notices/rust.txt)
 (cd "$out"; sha256sum "${files[@]}")
 
 case "$1" in
@@ -59,5 +65,5 @@ with zipfile.ZipFile(apk) as z:
 PY
     sha256sum "$2"
     ;;
-  *) echo "Usage: $0 rebuild | apk FILE" >&2; exit 1 ;;
+  *) echo "Usage: $0 rebuild | apk FILE | digest DIRECTORY" >&2; exit 1 ;;
 esac

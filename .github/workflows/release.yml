@@ -13,12 +13,46 @@ permissions:
 
 jobs:
   prepare:
+    permissions:
+      contents: read
+      actions: read
+      checks: read
     runs-on: ubuntu-latest
     steps:
       - &checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+
+      - name: Require successful main CI for the tagged commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          gh api graphql -f owner="$GITHUB_REPOSITORY_OWNER" -f repo="${GITHUB_REPOSITORY#*/}" \
+            -f sha="$(git rev-parse HEAD)" -f query='
+              query($owner: String!, $repo: String!, $sha: GitObjectID!) {
+                repository(owner: $owner, name: $repo) {
+                  object(oid: $sha) { ... on Commit {
+                    checkSuites(last: 20) { nodes {
+                      branch { name }
+                      workflowRun { event runNumber file { path } }
+                      conclusion
+                      checkRuns(first: 50) { nodes { name conclusion } }
+                    } }
+                  } }
+                }
+              }' | jq -er '
+                .data.repository.object.checkSuites.nodes
+                | map(select(.branch.name == "main" and .workflowRun.event == "push" and
+                             .workflowRun.file.path == ".github/workflows/ci.yml"))
+                | max_by(.workflowRun.runNumber) // error("No main CI run for this commit")
+                | (.checkRuns.nodes | map(select(.conclusion == "SUCCESS").name)) as $passed
+                | (["windows", "reproducible"] - $passed) as $missing
+                | if ($missing | length) > 0 then error("Main CI missing or unsuccessful: " + ($missing | join(", ")))
+                  elif .conclusion != "SUCCESS" then error("Main CI is not successful: " +
+                    ([.checkRuns.nodes[] | select(.conclusion != "SUCCESS").name] | join(", ")))
+                  else "Main CI passed (run \(.workflowRun.runNumber))" end'
 
       - name: Validate both versions and extract release notes
         run: |
@@ -34,36 +68,30 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
-  android:
+  core:
     needs: prepare
     runs-on: ubuntu-latest
     steps:
       - *checkout
-      - name: Set up JDK 25
-        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
-        with:
-          distribution: temurin
-          java-version: '25'
-
-      - name: Set up Android SDK
+      - &sdk
+        name: Set up Android SDK
         uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
 
-      - name: Grant execute permission for gradlew
-        run: chmod +x gradlew
-
       # 原生库不入库，发布时从锁定输入构建。
-      - name: Install NDK r30
+      - &ndk
+        name: Install NDK r30
         run: sdkmanager --install "ndk;30.0.16248370"
 
       # core（Rust）：版本与交叉编译目标取 core/rust-toolchain.toml，依赖由 core/Cargo.lock 锁定。
-      - name: Set up Rust
+      - &rust
+        name: Set up Rust
         working-directory: core
         run: |
           rustup toolchain install --no-self-update
           rustup target add aarch64-linux-android
-          rustup component add clippy
 
-      - name: Require network isolation for native builds
+      - &isolation
+        name: Require network isolation for native builds
         if: runner.os == 'Linux'
         run: |
           if [[ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]]; then
@@ -72,7 +100,8 @@ jobs:
           unshare --user --map-root-user --net true
 
       # Download and verify fresh inputs without restoring workflow caches.
-      - name: Fetch and verify pinned inputs
+      - &inputs
+        name: Fetch and verify pinned inputs
         run: |
           python3 scripts/vt/native.py fetch
           (cd core && cargo fetch --locked)
@@ -80,9 +109,44 @@ jobs:
       - name: Build host and Android libraries, headers and bindings
         run: ANDROID_NDK_HOME="$ANDROID_HOME/ndk/30.0.16248370" CARGO_NET_OFFLINE=true bash scripts/build-rust-core.sh
 
+      # 仅作为 Workflow Artifact 留存供离线 Native Tombstone 符号化，绝不附到公开 Release 资产。
+      - name: Archive unstripped Rust symbols (workflow artifact only)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: moke-terminal-${{ github.ref_name }}-symbols
+          path: build/rust-target/aarch64-linux-android/release/libmoke_core.so
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Preserve core links and fingerprints
+        run: tar -cf rust-core.tar app/libs/rust-core app/libs/rust-core-artifacts app/src/main/assets/build/NOTICES.txt
+
+      - name: Upload core and fingerprints
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: rust-core
+          path: rust-core.tar
+          if-no-files-found: error
+          retention-days: 1
+
+  rust:
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - *checkout
+      - *rust
+      - name: Install Clippy
+        working-directory: core
+        run: rustup component add clippy
+      - *isolation
+      - *inputs
+      - name: Build the host terminal library
+        run: python3 scripts/vt/native.py build-host build/vt-host
+
       - name: Rust tests and Clippy
         working-directory: core
         env:
+          MOKE_VT_NATIVE: ${{ github.workspace }}/build/vt-host
           CARGO_TARGET_DIR: ${{ github.workspace }}/build/rust-target
           CARGO_NET_OFFLINE: 'true'
         run: |
@@ -92,9 +156,39 @@ jobs:
       - name: Core layering
         run: python3 -I scripts/verify-core-layering.py
 
-      - name: Compare independently rebuilt core library, Kotlin bindings and notices
-        run: ANDROID_NDK_HOME="$ANDROID_HOME/ndk/30.0.16248370" bash scripts/verify-core-distribution.sh rebuild
+  reproducible:
+    needs: prepare
+    runs-on: ubuntu-latest
+    outputs:
+      digest: ${{ steps.core.outputs.digest }}
+    steps:
+      - *checkout
+      - *sdk
+      - *ndk
+      - *rust
+      - *isolation
+      - *inputs
+      - name: Independently build the distributed core, Kotlin bindings and notices
+        id: core
+        run: |
+          ANDROID_NDK_HOME="$ANDROID_HOME/ndk/30.0.16248370" CARGO_NET_OFFLINE=true bash scripts/build-rust-core.sh --distribution-only
+          digest=$(bash scripts/verify-core-distribution.sh digest build/distribution)
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
 
+  go:
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - *checkout
+      - &java
+        name: Set up JDK 25
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - *sdk
+      - *ndk
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
@@ -113,6 +207,46 @@ jobs:
           ANDROID_NDK_HOME="$ANDROID_HOME/ndk/30.0.16248370" bash scripts/build-netbridge.sh
           git diff --exit-code HEAD -- netbridge/go.mod netbridge/go.sum
 
+      - name: Preserve network bridge link and fingerprint
+        run: tar -cf netbridge.tar app/libs/netbridge.aar app/libs/netbridge-artifacts
+
+      - name: Upload network bridge and fingerprint
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: netbridge
+          path: netbridge.tar
+          if-no-files-found: error
+          retention-days: 1
+
+  android:
+    needs: [core, go]
+    runs-on: ubuntu-latest
+    outputs:
+      digest: ${{ steps.core.outputs.digest }}
+    steps:
+      - *checkout
+      - *java
+      - *sdk
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Download Android core
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: rust-core
+
+      - name: Download network bridge
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: netbridge
+
+      - name: Restore links and verify fingerprints
+        run: |
+          tar -xf rust-core.tar
+          tar -xf netbridge.tar
+          bash scripts/verify-rust-core.sh check
+          bash scripts/verify-netbridge.sh check
+
       - name: Decode signing keystore
         env:
           KS_B64: ${{ secrets.SIGNING_KEYSTORE_B64 }}
@@ -127,15 +261,6 @@ jobs:
           MOKE_CRASH_REPORT_URL: ${{ secrets.MOKE_CRASH_REPORT_URL }}
           MOKE_CRASH_REPORT_TOKEN: ${{ secrets.MOKE_CRASH_REPORT_TOKEN }}
         run: ./gradlew --no-build-cache assembleRelease --stacktrace
-
-      # 仅作为 Workflow Artifact 留存供离线 Native Tombstone 符号化，绝不附到公开 Release 资产。
-      - name: Archive unstripped Rust symbols (workflow artifact only)
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: moke-terminal-${{ github.ref_name }}-symbols
-          path: build/rust-target/aarch64-linux-android/release/libmoke_core.so
-          if-no-files-found: error
-          retention-days: 90
 
       # 守卫：确保全部原生库已打进 APK 且满足 16 KB (0x4000) 页对齐。
       - name: Verify native libs packaged & 16 KB aligned
@@ -169,6 +294,12 @@ jobs:
             https://github.com/briqt/moke-terminal/releases/download/v0.3.0/moke-terminal-v0.3.0.apk \
             --output "$RUNNER_TEMP/legacy.apk"
           echo "497ee83323ed0689a1a5045e03e27c1d4eac4ce649fcf5a3eefa821b9192dbd3  $RUNNER_TEMP/legacy.apk" | sha256sum -c -
+
+      - name: Record the verified Android core digest
+        id: core
+        run: |
+          digest=$(bash scripts/verify-core-distribution.sh digest app/libs/rust-core)
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
 
       - name: Archive release digests and signing certificate metadata
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -214,13 +345,23 @@ jobs:
           retention-days: 3
 
   publish:
-    needs: [prepare, android, windows]
+    needs: [prepare, core, rust, reproducible, go, android, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
       id-token: write
       attestations: write
     steps:
+      - name: Compare the packaged core, Kotlin bindings and notices with the independent build
+        env:
+          PACKAGED: ${{ needs.android.outputs.digest }}
+          REBUILT: ${{ needs.reproducible.outputs.digest }}
+        run: |
+          [[ "$PACKAGED" =~ ^[0-9a-f]{64}$ && "$PACKAGED" == "$REBUILT" ]] || {
+            echo "Missing or mismatched Android core digest" >&2
+            exit 1
+          }
+
       - name: Download release notes
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
