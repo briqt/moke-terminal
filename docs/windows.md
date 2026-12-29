@@ -25,6 +25,9 @@ individual sessions that still have an undo option.
 
 ## Restoring a window
 
+While a window is open, starting the app again brings that window to the
+front. An administrator window opens separately.
+
 By default, reopening the app restores the window position, session order,
 custom titles and selected session. Local shells start new processes in
 their previous folders when available. Open custom command profiles manually.

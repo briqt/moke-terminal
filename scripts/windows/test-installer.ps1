@@ -84,6 +84,9 @@ function Test-Window([bool]$Busy) {
             if ($timer.Elapsed.TotalSeconds -gt 45) { throw 'No shell directory' }
         } until ($location -and $location.Current.Name -eq $env:USERPROFILE)
         Write-Host "Shell ready after $($timer.ElapsedMilliseconds) ms"
+        $again = Start-Process $app -PassThru
+        if (!$again.WaitForExit(15000)) { $again.Kill(); throw 'A second start opened another window' }
+        if ($again.ExitCode -or $process.HasExited) { throw 'A second start did not use the open window' }
         if ($Busy) {
             $shell = Get-CimInstance Win32_Process -Filter "ParentProcessId=$($process.Id) AND Name='pwsh.exe'"
             if (!$shell -or [Windows.Automation.AutomationElement]::FocusedElement.Current.ProcessId -ne $process.Id) {

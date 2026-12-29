@@ -76,7 +76,7 @@ public sealed partial class MainWindow : Window
             UpdateBackdrop();
             Layout(Root.ActualWidth);
             Resize(true);
-        }), EndingSession);
+        }), EndingSession, () => !host.Closing);
         host.Failed += ShowError;
         host.Received += Receive;
         host.PrepareShutdown = PrepareShutdown;

@@ -15,8 +15,6 @@ public partial class App : Application
 
     public App()
     {
-        // Setup checks for this object. Each instance keeps a handle until process exit.
-        Native.CreateMutex(0, 0, "com.mokelabs.terminal.running");
         UnhandledException += (_, e) =>
         {
             if (Diagnostics.IsCompletedSuccessfully && Diagnostics.Result) CrashHandling.Record(e.Exception);

@@ -16,11 +16,14 @@ internal static unsafe partial class WindowBounds
     private static partial nint DefSubclassProc(nint window, uint message, nuint wParam, nint lParam);
 
     private static nint Callback => (nint)(delegate* unmanaged[Stdcall]<nint, uint, nuint, nint, nuint, nuint, nint>)&Bounds;
-    private sealed record Hooks(Action<bool> Changed, Action<bool> Ending);
+    private sealed record Hooks(Action<bool> Changed, Action<bool> Ending, Func<bool> Open);
 
-    internal static void Attach(nint window, Action<bool> systemChanged, Action<bool> ending)
+    // Another start of the app asks whether this window is still open for use.
+    internal static readonly uint ShowRequest = Native.RegisterWindowMessage("com.mokelabs.terminal.show");
+
+    internal static void Attach(nint window, Action<bool> systemChanged, Action<bool> ending, Func<bool> open)
     {
-        var handle = GCHandle.Alloc(new Hooks(systemChanged, ending));
+        var handle = GCHandle.Alloc(new Hooks(systemChanged, ending, open));
         if (SetWindowSubclass(window, Callback, 1, (nuint)GCHandle.ToIntPtr(handle)) == 0) handle.Free();
     }
 
@@ -46,6 +49,7 @@ internal static unsafe partial class WindowBounds
             try { ((Hooks)callback.Target!).Changed(message == 0x218); }
             catch (Exception e) { Native.OutputDebugString($"Window change {e.HResult}"); }
         }
+        else if (message == ShowRequest) return ((Hooks)callback.Target!).Open() ? 1 : 0;
         nint result = DefSubclassProc(window, message, wParam, lParam);
         if (message == GetMinMaxInfo && lParam != 0)
         {

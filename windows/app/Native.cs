@@ -58,6 +58,17 @@ internal static unsafe partial class Native
     [LibraryImport("user32")] internal static partial int IsZoomed(nint window);
     [LibraryImport("user32")] internal static partial int ShowWindow(nint window, int command);
     [LibraryImport("user32")] internal static partial int IsIconic(nint window);
+    [LibraryImport("user32")] internal static partial int IsWindow(nint window);
+    [LibraryImport("user32")] internal static partial int IsWindowVisible(nint window);
+    [LibraryImport("user32")] internal static partial uint GetWindowThreadProcessId(nint window, out uint process);
+    [LibraryImport("user32", EntryPoint = "FindWindowExW", StringMarshalling = StringMarshalling.Utf16)]
+    internal static partial nint FindWindowEx(nint parent, nint after, string? type, string? title);
+    [LibraryImport("user32")] internal static partial int SetForegroundWindow(nint window);
+    [LibraryImport("user32", EntryPoint = "RegisterWindowMessageW", StringMarshalling = StringMarshalling.Utf16)]
+    internal static partial uint RegisterWindowMessage(string name);
+    [LibraryImport("user32", EntryPoint = "SendMessageTimeoutW")]
+    internal static partial nint SendMessageTimeout(nint window, uint message, nuint wParam, nint lParam,
+        uint flags, uint milliseconds, out nint result);
     [LibraryImport("shell32", StringMarshalling = StringMarshalling.Utf16)]
     internal static partial int SetCurrentProcessExplicitAppUserModelID(string id);
 }
