@@ -90,30 +90,51 @@ fn lookup() -> io::Result<Account> {
     }
 }
 
+// Set close-on-exec as each endpoint opens. A concurrent program launch
+// must never inherit a newly allocated terminal, even briefly.
+fn pair() -> io::Result<(File, File)> {
+    #[cfg(target_os = "linux")]
+    use libc::ptsname_r;
+    #[cfg(target_os = "macos")]
+    unsafe extern "C" {
+        fn ptsname_r(fd: i32, name: *mut libc::c_char, size: usize) -> i32;
+    }
+
+    const FLAGS: i32 = libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC;
+    // SAFETY: the master remains open through slave lookup, the name buffer
+    // is valid for this call and only successful opens transfer ownership.
+    unsafe {
+        let fd = check(libc::posix_openpt(FLAGS))?;
+        let master = File::from_raw_fd(fd);
+        check(libc::grantpt(fd))?;
+        check(libc::unlockpt(fd))?;
+        #[cfg(target_os = "linux")]
+        {
+            let slave = libc::ioctl(fd, libc::TIOCGPTPEER as _, FLAGS);
+            if slave >= 0 {
+                return Ok((master, File::from_raw_fd(slave)));
+            }
+        }
+        let mut name = [0; libc::PATH_MAX as usize];
+        let status = check(ptsname_r(fd, name.as_mut_ptr(), name.len()))?;
+        if status != 0 {
+            return Err(io::Error::from_raw_os_error(status));
+        }
+        let slave = File::from_raw_fd(check(libc::open(name.as_ptr(), FLAGS))?);
+        Ok((master, slave))
+    }
+}
+
 pub(super) fn prepare(program: &Program, size: Size, login: bool) -> io::Result<(File, Command)> {
     let name = program
         .program
         .file_name()
         .filter(|_| program.program.is_absolute())
         .ok_or(io::ErrorKind::InvalidInput)?;
-    let (mut m, mut s) = (-1, -1);
-    // SAFETY: openpty initializes two owned descriptors on success. No
-    // name buffer is needed. Configure the slave before the first exec.
-    let (master, slave) = unsafe {
-        check(libc::openpty(
-            &mut m,
-            &mut s,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-        ))?;
-        (File::from_raw_fd(m), File::from_raw_fd(s))
-    };
+    let (master, slave) = pair()?;
+    let (m, s) = (master.as_raw_fd(), slave.as_raw_fd());
     // SAFETY: both files remain owned here. Only modify initialized termios.
     unsafe {
-        for fd in [m, s] {
-            check(libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC))?;
-        }
         let flags = check(libc::fcntl(m, libc::F_GETFL))?;
         check(libc::fcntl(m, libc::F_SETFL, flags | libc::O_NONBLOCK))?;
         let mut attrs = std::mem::MaybeUninit::uninit();

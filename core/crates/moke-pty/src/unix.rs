@@ -291,11 +291,16 @@ impl Worker {
             if self.output.is_closed() || (ended && eof) {
                 return Ok(());
             }
-            match self.socket.read(&mut [0; 256]) {
-                Ok(0) => return Ok(()),
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                Err(e) if e.kind() != io::ErrorKind::WouldBlock => return Err(e),
-                _ => {}
+            // Drain queued wakes before more I/O so a close behind them
+            // is observed in this same turn.
+            loop {
+                match self.socket.read(&mut [0; 256]) {
+                    Ok(0) => return Ok(()),
+                    Ok(_) => continue,
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                    Err(e) => return Err(e),
+                }
             }
             let fd = self.master.as_raw_fd();
             while !ended
