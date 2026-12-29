@@ -1,0 +1,558 @@
+// Copyright (C) 2026 briqt
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+mod controls;
+#[cfg(test)]
+mod tests;
+
+use crate::{paint::PAD, terminal::Terminal};
+use adw::prelude::*;
+use gtk::{
+    gdk, gio,
+    glib::{self, ControlFlow, Propagation},
+};
+use moke_desktop::{
+    protocol::{self, Wake},
+    unix::host::{Focus, Host},
+};
+use moke_vt::{Size, engine::VtInput};
+use serde_json::{Value, json};
+use std::{
+    cell::{Cell, RefCell},
+    io::{self, Write},
+    os::unix::net::UnixStream,
+    path::PathBuf,
+    rc::Rc,
+};
+
+pub(super) struct Bell(UnixStream);
+
+impl Wake for Bell {
+    fn signal(&self) {
+        // A full socket already has a wake pending. Never wait for the UI.
+        let _ = (&self.0).write(&[1]);
+    }
+}
+
+struct Pane {
+    view: u64,
+    group: Option<String>,
+    row: adw::ActionRow,
+    session: Value,
+    prompt: Option<Value>,
+    opening: u64,
+}
+
+pub struct Window {
+    pub(super) host: Host<Bell>,
+    pub(super) window: adw::ApplicationWindow,
+    split: adw::OverlaySplitView,
+    title: adw::WindowTitle,
+    list: gtk::ListBox,
+    screen: Terminal,
+    toast: adw::ToastOverlay,
+    controls: controls::Controls,
+    panes: RefCell<Vec<Pane>>,
+    size: Cell<Option<Size>>,
+    focus: Cell<Focus>,
+    sequence: Cell<u64>,
+    saving: Cell<Option<u64>>,
+    checking: Cell<Option<(u64, u64)>>,
+    closing: Cell<bool>,
+    confirming: Cell<bool>,
+}
+
+fn tr(en: &'static str, zh: &'static str) -> &'static str {
+    if glib::language_names()
+        .first()
+        .is_some_and(|s| s.starts_with("zh_CN") || s.starts_with("zh_Hans"))
+    {
+        zh
+    } else {
+        en
+    }
+}
+
+impl Window {
+    pub fn open(app: &adw::Application, home: Option<PathBuf>) -> io::Result<Rc<Self>> {
+        let (source, writer) = UnixStream::pair()?;
+        let source = gio::Socket::from_fd(source.into()).map_err(io::Error::other)?;
+        source.set_blocking(false);
+        writer.set_nonblocking(true)?;
+        let locale = glib::language_names()
+            .first()
+            .map(|s| s.to_string())
+            .unwrap_or_default();
+        let host = Host::new(Bell(writer), locale, home)?;
+        let screen = Terminal::new();
+        let grid = screen.grid();
+        let window = adw::ApplicationWindow::builder()
+            .application(app)
+            .title("Moke Terminal")
+            .default_width(248 + grid.width * 120 + 2 * PAD)
+            .default_height(48 + grid.height * 30 + 2 * PAD)
+            .width_request(440)
+            .height_request(360)
+            .build();
+        let split = adw::OverlaySplitView::builder()
+            .min_sidebar_width(248.)
+            .max_sidebar_width(248.)
+            .sidebar_width_unit(adw::LengthUnit::Px)
+            .build();
+        let narrow = adw::Breakpoint::new(adw::BreakpointCondition::new_length(
+            adw::BreakpointConditionLengthType::MaxWidth,
+            (248 + 80 * grid.width + 2 * PAD) as f64,
+            adw::LengthUnit::Px,
+        ));
+        narrow.add_setter(&split, "collapsed", Some(&true.to_value()));
+        window.add_breakpoint(narrow);
+        let owner = Rc::new(Self {
+            host,
+            window,
+            split,
+            screen,
+            title: adw::WindowTitle::new("Moke Terminal", ""),
+            list: gtk::ListBox::new(),
+            toast: adw::ToastOverlay::new(),
+            controls: controls::Controls::new(),
+            panes: RefCell::default(),
+            size: Cell::default(),
+            focus: Cell::default(),
+            sequence: Cell::default(),
+            saving: Cell::default(),
+            checking: Cell::default(),
+            closing: Cell::default(),
+            confirming: Cell::default(),
+        });
+        owner.setup();
+        owner.screen.install(&owner);
+        owner.window.connect_is_active_notify(glib::clone!(
+            #[weak]
+            owner,
+            move |_| owner.screen.sync_im()
+        ));
+        owner.window.connect_close_request(glib::clone!(
+            #[weak]
+            owner,
+            #[upgrade_or]
+            Propagation::Proceed,
+            move |_| {
+                owner.check_close(0);
+                Propagation::Stop
+            }
+        ));
+        owner.screen.connect_map(glib::clone!(
+            #[weak]
+            owner,
+            move |_| {
+                if owner.panes.borrow().is_empty() {
+                    owner.open_pane(None);
+                }
+            }
+        ));
+        let ui = owner.clone();
+        SocketExtManual::create_source(
+            &source,
+            glib::IOCondition::IN,
+            gio::Cancellable::NONE,
+            None,
+            glib::Priority::DEFAULT,
+            move |socket, _| {
+                let _ = socket.receive([0; 4096], gio::Cancellable::NONE);
+                ui.drain()
+            },
+        )
+        .attach(None);
+        owner.window.present();
+        owner.screen.grab_focus();
+        Ok(owner)
+    }
+
+    fn next(&self) -> u64 {
+        let n = self.sequence.get() + 1;
+        self.sequence.set(n);
+        n
+    }
+    fn error(&self, message: &str) {
+        self.toast.add_toast(adw::Toast::new(message));
+    }
+    fn submitted(&self, status: i32) -> bool {
+        if status == protocol::OK {
+            return true;
+        }
+        if !self.closing.get() {
+            self.error(tr("Unable to send. Try again.", "无法发送，请重试。"));
+        }
+        false
+    }
+    fn request(&self, command: Value) -> Option<u64> {
+        self.issue(command.to_string().as_bytes())
+    }
+    fn issue(&self, command: &[u8]) -> Option<u64> {
+        let id = self.next();
+        self.submitted(self.host.command(id, command)).then_some(id)
+    }
+
+    pub fn text(&self, f: Focus, text: &str, paste: bool) {
+        if !text.is_empty() && self.screen.focus() == Some(f) {
+            self.submitted(self.host.text(f, text, paste));
+        }
+    }
+    pub fn key(&self, f: Focus, key: VtInput) {
+        if self.screen.focus() == Some(f) {
+            self.submitted(self.host.key(f, key));
+        }
+    }
+    pub fn resize(self: &Rc<Self>, size: Size) {
+        if self.size.get() == Some(size) || self.closing.get() {
+            return;
+        }
+        let f = self.focus.get();
+        if f.view != 0 {
+            let status = self.host.surface(f, size);
+            if status == protocol::BUSY {
+                glib::timeout_add_local_once(
+                    std::time::Duration::from_millis(16),
+                    glib::clone!(
+                        #[weak(rename_to=ui)]
+                        self,
+                        move || ui.screen.resize()
+                    ),
+                );
+                return;
+            }
+            if !self.submitted(status) {
+                return;
+            }
+        }
+        self.size.set(Some(size));
+    }
+
+    fn open_pane(self: &Rc<Self>, card: Option<Value>) {
+        if self.closing.get() || self.checking.get().is_some() {
+            return;
+        }
+        self.screen.resize();
+        let view = self.next();
+        let group = card
+            .as_ref()
+            .map(|v| v["address"].as_str().unwrap_or_default().to_owned());
+        let label = card.as_ref().map_or_else(
+            || tr("Local", "本机").into(),
+            |v| format!("{} · {}", v["user"].as_str().unwrap_or_default(), v["port"]),
+        );
+        let row = adw::ActionRow::builder()
+            .use_markup(false)
+            .title(&label)
+            .subtitle(tr("Connecting…", "连接中…"))
+            .title_lines(1)
+            .subtitle_lines(1)
+            .activatable(true)
+            .build();
+        let close = gtk::Button::builder()
+            .icon_name("window-close-symbolic")
+            .tooltip_text(tr("Close session", "关闭会话"))
+            .valign(gtk::Align::Center)
+            .css_classes(["flat", "circular"])
+            .build();
+        close.connect_clicked(glib::clone!(
+            #[weak(rename_to=ui)]
+            self,
+            move |_| ui.check_close(view)
+        ));
+        row.add_suffix(&close);
+        let index = {
+            let mut panes = self.panes.borrow_mut();
+            let i = panes
+                .iter()
+                .rposition(|p| p.group == group)
+                .map_or(panes.len(), |i| i + 1);
+            panes.insert(
+                i,
+                Pane {
+                    view,
+                    group,
+                    row: row.clone(),
+                    session: Value::Null,
+                    prompt: None,
+                    opening: 0,
+                },
+            );
+            i
+        };
+        self.list.insert(&row, index as i32);
+        let mut command = json!({"op":"open","view":view});
+        if let Some(card) = card {
+            command["host"] = card;
+        }
+        if self.select(view)
+            && let Some(id) = self.request(command)
+        {
+            self.panes.borrow_mut()[index].opening = id;
+        } else {
+            self.remove(view);
+        }
+    }
+
+    fn select(self: &Rc<Self>, view: u64) -> bool {
+        if self.closing.get() || self.checking.get().is_some() {
+            return false;
+        }
+        let Some(row) = self
+            .panes
+            .borrow()
+            .iter()
+            .find(|p| p.view == view)
+            .map(|p| p.row.clone())
+        else {
+            return false;
+        };
+        if view != self.focus.get().view {
+            let focus = Focus {
+                view,
+                binding: self.next(),
+                ..Focus::default()
+            };
+            let grid = self.screen.grid();
+            let size = self.size.get().unwrap_or_else(|| {
+                grid.size(
+                    120 * grid.width + 2 * PAD,
+                    30 * grid.height + 2 * PAD,
+                    self.screen.scale_factor(),
+                )
+            });
+            if !self.submitted(self.host.surface(focus, size)) {
+                return false;
+            }
+            self.screen.clear();
+            self.focus.set(focus);
+        }
+        self.cancel_form();
+        self.list.select_row(Some(&row));
+        if self.split.is_collapsed() {
+            self.split.set_show_sidebar(false);
+        }
+        self.refresh();
+        self.focus_input();
+        true
+    }
+    pub fn cycle(self: &Rc<Self>, back: bool) {
+        let target = {
+            let panes = self.panes.borrow();
+            let Some(i) = panes.iter().position(|p| p.view == self.focus.get().view) else {
+                return;
+            };
+            let n = panes.len();
+            panes[if back { (i + n - 1) % n } else { (i + 1) % n }].view
+        };
+        self.select(target);
+    }
+    fn remove(self: &Rc<Self>, view: u64) {
+        let (pane, next) = {
+            let mut panes = self.panes.borrow_mut();
+            let Some(i) = panes.iter().position(|p| p.view == view) else {
+                return;
+            };
+            let pane = panes.remove(i);
+            (pane, panes.get(i).or_else(|| panes.last()).map(|p| p.view))
+        };
+        self.list.remove(&pane.row);
+        if self.focus.get().view == view {
+            self.screen.clear();
+            if let Some(next) = next {
+                self.select(next);
+            } else {
+                self.shutdown();
+            }
+        }
+    }
+    fn refresh(&self) {
+        let mut f = self.focus.get();
+        let panes = self.panes.borrow();
+        let Some(pane) = panes.iter().find(|p| p.view == f.view) else {
+            return;
+        };
+        f.attempt = pane.session["attempt"].as_u64().unwrap_or_default();
+        f.question = pane.session["question"].as_u64().unwrap_or_default();
+        self.focus.set(f);
+        self.title.set_title(&pane.row.title());
+        self.title
+            .set_subtitle(pane.group.as_deref().unwrap_or_default());
+        let ready = pane.session["stage"] == "ready";
+        let prompt = pane.prompt.clone();
+        drop(panes);
+        if self.controls.form.is_visible() {
+            return;
+        }
+        self.screen
+            .accept((ready && prompt.is_none() && !self.closing.get()).then_some(f));
+        self.show_prompt(prompt.as_ref());
+    }
+
+    fn drain(self: &Rc<Self>) -> ControlFlow {
+        // The worker publishes session identity before its image. Take the image
+        // first, then drain notifications before deciding whether to display it.
+        let image = self.host.take_frame();
+        let mut bytes = vec![0u8; 4096];
+        let mut n = 0;
+        loop {
+            match self.host.poll(&mut bytes, &mut n) {
+                protocol::EMPTY => break,
+                protocol::MORE => bytes.resize(n, 0),
+                protocol::OK => {
+                    let Ok(item) = serde_json::from_slice::<Value>(&bytes[..n]) else {
+                        self.shutdown();
+                        continue;
+                    };
+                    if item["event"] == "stopped" {
+                        self.window.destroy();
+                        return ControlFlow::Break;
+                    }
+                    if !self.closing.get() {
+                        self.receive(item);
+                    }
+                }
+                _ => {
+                    self.shutdown();
+                    break;
+                }
+            }
+        }
+        let f = self.focus.get();
+        if let Some(image) = image
+            && (image.view, image.binding, image.attempt) == (f.view, f.binding, f.attempt)
+        {
+            self.screen.set_image(image);
+        }
+        ControlFlow::Continue
+    }
+    fn receive(self: &Rc<Self>, event: Value) {
+        if let Some(id) = event["id"].as_u64() {
+            self.completed(id, event);
+            return;
+        }
+        let Some(view) = event["view"].as_u64() else {
+            return;
+        };
+        let data = &event["value"];
+        let kind = event["event"].as_str().unwrap_or_default();
+        if kind == "exit" {
+            self.remove(view);
+            return;
+        }
+        if kind == "pasteConfirm" {
+            self.ask_paste(view, data);
+            return;
+        }
+        let mut panes = self.panes.borrow_mut();
+        let Some(p) = panes.iter_mut().find(|p| p.view == view) else {
+            return;
+        };
+        match kind {
+            "session" => {
+                p.session = data.clone();
+                let stage = match data["stage"].as_str() {
+                    Some("ready") if p.group.is_none() => tr("Running", "运行中"),
+                    Some("ready") => tr("Connected", "已连接"),
+                    Some("disconnected") => tr("Disconnected", "已断开"),
+                    Some("asking") => tr("Sign in", "登录"),
+                    _ => tr("Connecting…", "连接中…"),
+                };
+                p.row.set_subtitle(stage);
+                if p.group.is_none()
+                    && let Some(name) = data["name"].as_str()
+                {
+                    p.row.set_title(name);
+                }
+                if data["stage"] == "disconnected" {
+                    p.prompt = None;
+                }
+            }
+            "ask" if data["attempt"] == view => p.prompt = Some(data.clone()),
+            "dismiss"
+                if p.prompt.as_ref().is_some_and(|q| {
+                    q["attempt"] == data["attempt"] && q["ask"] == data["ask"]
+                }) =>
+            {
+                p.prompt = None
+            }
+            "error" if event["code"] != "stale" => {
+                self.error(tr("Unable to update session.", "无法更新会话。"))
+            }
+            _ => return,
+        }
+        drop(panes);
+        if self.focus.get().view == view {
+            self.refresh();
+        }
+    }
+
+    fn completed(self: &Rc<Self>, id: u64, event: Value) {
+        let ok = event["status"] == "ok";
+        if self.saving.get() == Some(id) {
+            self.saving.set(None);
+            self.controls.connect.set_sensitive(true);
+            if ok {
+                self.open_pane(Some(event["data"].clone()));
+            } else {
+                self.error(tr(
+                    "Check the address, port and username.",
+                    "请检查地址、端口和用户名。",
+                ));
+            }
+        } else if let Some((check, view)) = self.checking.get()
+            && check == id
+        {
+            self.checking.set(None);
+            self.window.set_sensitive(true);
+            if ok && event["data"]["state"] == "idle" {
+                self.close(view);
+            } else {
+                self.confirm_close(view);
+            }
+        } else if !ok && event["status"] != "cancelled" && event["status"] != "closed" {
+            let failed = self.panes.borrow().iter().any(|p| p.opening == id);
+            self.error(match event["code"].as_str() {
+                Some("changed") => tr(
+                    "Server fingerprint changed. Connection refused.",
+                    "服务器指纹已变更，已拒绝连接。",
+                ),
+                Some("auth") => tr(
+                    "Sign-in failed. Check the username and password.",
+                    "登录失败，请检查用户名和密码。",
+                ),
+                Some("connect") => tr("Unable to connect to the server.", "无法连接到服务器。"),
+                _ if failed => tr("Unable to start session.", "无法启动会话。"),
+                _ => tr("Operation failed.", "操作失败。"),
+            });
+        }
+    }
+    fn check_close(self: &Rc<Self>, view: u64) {
+        if self.closing.get() || self.confirming.get() || self.checking.get().is_some() {
+            return;
+        }
+        let mut command = json!({"op":"foreground"});
+        if view > 0 {
+            command["view"] = view.into();
+        }
+        if let Some(id) = self.request(command) {
+            self.checking.set(Some((id, view)));
+            self.window.set_sensitive(false);
+        }
+    }
+    fn close(&self, view: u64) {
+        if view == 0 {
+            self.shutdown();
+        } else {
+            self.request(json!({"op":"close","view":view}));
+        }
+    }
+    fn shutdown(&self) {
+        if self.closing.replace(true) {
+            return;
+        }
+        self.screen.clear();
+        self.window.set_sensitive(false);
+        self.host.shutdown();
+    }
+}
