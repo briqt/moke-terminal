@@ -176,7 +176,8 @@ public sealed partial class SessionRow : UserControl
 
     internal void RefreshState()
     {
-        Label.Text = showEndpoint && Remote != null ? $"{Remote.Target.Target} · {Caption}" : Caption;
+        Label.Text = showEndpoint && Remote?.Target.Target is { Length: > 0 } endpoint
+            ? $"{endpoint} · {Caption}" : Caption;
         ToolTipService.SetToolTip(ActivateRow, showEndpoint ? Label.Text : null);
         Label.FontWeight = State.Flag("bold") ? FontWeights.SemiBold : FontWeights.Normal;
         var mark = Remote?.Deferred == true ? "none" : Remote?.Stage switch
