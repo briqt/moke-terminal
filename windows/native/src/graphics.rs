@@ -38,6 +38,42 @@ pub struct Scene {
     pub view: u64,
 }
 
+// Fine scrolling can present the same frame at several different offsets.
+#[derive(Clone, Default)]
+pub struct Presented {
+    frame: std::sync::Weak<Frame>,
+    crop: i32,
+    size: Size,
+    generation: u64,
+}
+
+impl Presented {
+    pub fn matches(&self, frame: &Arc<Frame>, crop: i32, size: Size, generation: u64) -> bool {
+        self.generation == generation
+            && self.size == size
+            && self.crop == crop
+            && self.frame.ptr_eq(&Arc::downgrade(frame))
+    }
+}
+
+impl From<&Scene> for Presented {
+    fn from(s: &Scene) -> Self {
+        Self {
+            frame: Arc::downgrade(&s.frame),
+            crop: s.crop,
+            size: s.size,
+            generation: s.generation,
+        }
+    }
+}
+
+impl Shared {
+    pub(super) fn show_frame(&self, scene: Option<&Scene>) {
+        *self.presented.lock().unwrap_or_else(|e| e.into_inner()) =
+            scene.map(Presented::from).unwrap_or_default();
+    }
+}
+
 pub fn bind(panel: &IUnknown, chain: Option<&IDXGISwapChain1>) -> Result<()> {
     // ISwapChainPanelNative, the first method after IUnknown is SetSwapChain.
     const IID: GUID = GUID::from_u128(0x63aad0b8_7c24_40ff_85a8_640d944cc325);
@@ -72,6 +108,7 @@ pub async fn render(shared: Arc<Shared>, mut frames: tokio::sync::watch::Receive
     let mut warned = false;
     'frame: while frames.changed().await.is_ok() {
         let Some(mut next) = frames.borrow_and_update().clone() else {
+            shared.show_frame(None);
             gpu = None;
             canvas.reset();
             shared
@@ -94,6 +131,7 @@ pub async fn render(shared: Arc<Shared>, mut frames: tokio::sync::watch::Receive
                 gpu = None;
                 let first = !canvas.current(&next);
                 if canvas.present(&next, &target).is_err() {
+                    shared.show_frame(None);
                     if canvas.fail(target.token) {
                         shared.events.notify(
                             next.view,
@@ -102,7 +140,7 @@ pub async fn render(shared: Arc<Shared>, mut frames: tokio::sync::watch::Receive
                         );
                     }
                 } else {
-                    *shared.presented.lock().unwrap() = Arc::downgrade(&next.frame);
+                    shared.show_frame(Some(&next));
                     if !first {
                         continue 'frame;
                     }
@@ -142,7 +180,7 @@ pub async fn render(shared: Arc<Shared>, mut frames: tokio::sync::watch::Receive
                     device.last = None;
                 }
                 device.present(&next)?;
-                *shared.presented.lock().unwrap() = Arc::downgrade(&next.frame);
+                shared.show_frame(Some(&next));
                 if new {
                     *shared.chain.lock().unwrap_or_else(|e| e.into_inner()) =
                         Some((next.generation, device.chain.clone()));
@@ -163,6 +201,7 @@ pub async fn render(shared: Arc<Shared>, mut frames: tokio::sync::watch::Receive
                 }
                 break;
             }
+            shared.show_frame(None);
             gpu = None;
             if delay >= 800 && !warned {
                 warned = true;

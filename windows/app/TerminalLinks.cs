@@ -23,7 +23,7 @@ public sealed partial class MainWindow
 
     private void LinkModifier(bool down)
     {
-        if (overPanel is not { } p || button != 0) return;
+        if (overPanel is not { } p || (down && button != 0)) return;
         p.Modifiers = down ? p.Modifiers | 8u : p.Modifiers & ~8u;
         TrackLink(p);
     }
@@ -31,7 +31,7 @@ public sealed partial class MainWindow
     private async void OpenLink(ulong view, string? target)
     {
         if (view != bound || !active || host.Closing || offTerminal || modal ||
-            !Uri.TryCreate(target, UriKind.Absolute, out var uri)) return;
+            !Uri.TryCreate(target, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https")) return;
         try { await Launcher.LaunchUriAsync(uri); }
         catch (Exception) { } // The system may have no registered handler.
     }

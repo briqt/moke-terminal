@@ -569,7 +569,6 @@ mod answer;
 
 #[test]
 fn ctrl_click_owns_only_the_link_and_its_release() {
-    use std::sync::Weak;
     let kernel = Kernel::new();
     kernel.handle().block_on(async {
         tokio::time::timeout(Duration::from_secs(15), async {
@@ -581,7 +580,7 @@ fn ctrl_click_owns_only_the_link_and_its_release() {
             .await
             .unwrap();
             let row = wait_for_line(&mut v, &format!("go {url}")).await;
-            let drawn = Arc::downgrade(v.frame.as_ref().unwrap());
+            let drawn = graphics::Presented::from(v.draw.borrow().as_ref().unwrap());
             let grid = v.size.grid();
             let event = |action, col| Pointer {
                 x: v.size.padding() + col * i32::from(grid.cell_width),
@@ -596,10 +595,10 @@ fn ctrl_click_owns_only_the_link_and_its_release() {
             let press = event(1, 8);
             let up = event(2, 8);
             let miss = event(1, 0);
-            v.panel_pointer(hover, 0, Weak::new()).await.unwrap();
+            v.panel_pointer(hover, 0, Default::default()).await.unwrap();
             assert_eq!(v.hover.spans[0].start, 3);
             v.panel_pointer(press, 0, drawn.clone()).await.unwrap();
-            v.panel_pointer(up, 0, Weak::new()).await.unwrap();
+            v.panel_pointer(up, 0, Default::default()).await.unwrap();
             let event = crate::tests::drain(&v.shared.events)
                 .into_iter()
                 .find(|e| e["event"] == "openLink")
@@ -612,7 +611,7 @@ fn ctrl_click_owns_only_the_link_and_its_release() {
                     ..hover
                 },
                 0,
-                Weak::new(),
+                Default::default(),
             )
             .await
             .unwrap();
@@ -708,6 +707,66 @@ fn dropped_files_and_clipboard_files_share_the_local_paste_path() {
                 Attachment::Image(Image::Png(vec![1])).arguments(None),
                 Err("stale")
             );
+            v.close(&kernel).await;
+        })
+        .await
+        .unwrap();
+    });
+}
+
+#[test]
+fn a_link_click_cannot_follow_a_pending_fractional_scroll_or_steal_shift() {
+    let kernel = Kernel::new();
+    kernel.handle().block_on(async {
+        tokio::time::timeout(Duration::from_secs(15), async {
+            let open = async |size: moke_vt::Size| {
+                let rows = "\r\n".repeat(usize::from(size.rows) - 2);
+                let text = format!(
+                    "\x1b[?1002h\x1b[?1006h\x1b[H\x1b[2J\
+                    https://example.org/one\r\nhttps://example.org/two\r\n{rows}ready"
+                );
+                Shell::sample(&kernel, 1, size, text.into_bytes()).await
+            };
+            let mut v = shown(open).await;
+            wait_for_line(&mut v, "ready").await;
+            v.scroll(1).await.unwrap();
+            let draw = graphics::Presented::from(v.draw.borrow().as_ref().unwrap());
+            let mut p = Pointer {
+                x: v.size.padding() + 4,
+                y: v.size.px(10) as i32 + i32::from(v.size.grid().cell_height) - 1,
+                action: 1,
+                modifiers: 8,
+                button: 1,
+                clicks: 1,
+                delta: 0,
+            };
+            let opened = |v: &View| {
+                crate::tests::drain(&v.shared.events)
+                    .iter()
+                    .any(|e| e["event"] == "openLink")
+            };
+            v.cropped = 60;
+            SENT.take();
+            v.panel_pointer(p, 0, draw.clone()).await.unwrap();
+            v.panel_pointer(Pointer { action: 2, ..p }, 0, Default::default())
+                .await
+                .unwrap();
+            assert!(!opened(&v));
+            assert_eq!(SENT.take().len(), 2);
+            v.cropped = 0;
+            p.modifiers |= input::SHIFT;
+            v.panel_pointer(p, 0, draw.clone()).await.unwrap();
+            assert!(!opened(&v) && v.drag);
+            v.panel_pointer(Pointer { action: 2, ..p }, 0, Default::default())
+                .await
+                .unwrap();
+            p.modifiers = 8;
+            v.panel_pointer(p, 0, draw).await.unwrap();
+            v.panel_pointer(Pointer { action: 2, ..p }, 0, Default::default())
+                .await
+                .unwrap();
+            assert!(opened(&v));
+            assert!(SENT.take().is_empty());
             v.close(&kernel).await;
         })
         .await
