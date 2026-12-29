@@ -14,6 +14,7 @@ fn host(enabled: bool) -> Host {
     let saved = draft(
         &json!({"address":"node","user":"test","tmux":enabled}),
         "saved".into(),
+        None,
     )
     .unwrap();
     Host {
@@ -23,7 +24,7 @@ fn host(enabled: bool) -> Host {
             network: None,
         },
         lineage: 0,
-        card: card(&saved.record),
+        card: card(&saved, &[]),
         config: None,
         remembered: None,
     }
@@ -402,9 +403,14 @@ fn a_recreated_name_is_selectable_but_never_preselected_after_a_missing_restore(
 fn display_edits_leave_the_route_live_but_disabling_persistence_revokes_it() {
     with_sessions(async |sessions| {
         let link = sessions.first(host(true)).await.unwrap();
-        let mut edited=draft(&json!({"address":"node","user":"test","tmux":true,"name":"renamed","group":"new group"}),"saved".into()).unwrap();
+        let mut edited = draft(
+            &json!({"address":"node","user":"test","tmux":true,"name":"renamed","group":"new group"}),
+            "saved".into(),
+            None,
+        )
+        .unwrap();
         let mut directory = Directory::default();
-        directory.remember(&edited.record);
+        directory.remember(&edited);
         sessions.directory_changed(&directory).await;
         let current = sessions
             .port
@@ -414,7 +420,7 @@ fn display_edits_leave_the_route_live_but_disabling_persistence_revokes_it() {
             .unwrap();
         assert!(current.can_open && !current.target_changed);
         edited.record.persistence = super::super::RestoreSessionPersistence::None;
-        directory.remember(&edited.record);
+        directory.remember(&edited);
         sessions.directory_changed(&directory).await;
         let current = sessions
             .port

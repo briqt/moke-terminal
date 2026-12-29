@@ -1,0 +1,158 @@
+// Copyright (C) 2026 briqt
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Public key summaries and the private, per-authentication read.
+use super::*;
+use moke_ssh::keys::{self as ssh, KeyAlgorithm, KeyError};
+use zeroize::Zeroizing;
+
+const LIMIT: usize = 256 * 1024;
+
+pub(super) fn problem(error: KeyError) -> &'static str {
+    match error {
+        KeyError::WrongPassphrase => "wrongPassphrase",
+        KeyError::PassphraseRequired => "passphraseRequired",
+        KeyError::Invalid | KeyError::Empty => "invalidKey",
+    }
+}
+
+fn summary(key: &RestoreKey) -> Value {
+    json!({"id":key.id, "name":key.name, "algorithm":key.algorithm_label,
+        "fingerprint":key.fingerprint, "publicKey":key.public_key})
+}
+
+fn read_file(path: &str) -> Result<Zeroizing<String>> {
+    use std::io::Read;
+    let file = std::fs::File::open(path).map_err(|_| "keyFile")?;
+    if !file.metadata().is_ok_and(|m| m.is_file()) {
+        return Err("keyFile");
+    }
+    let mut text = Zeroizing::new(String::new());
+    file.take((LIMIT + 1) as u64)
+        .read_to_string(&mut text)
+        .map_err(|_| "keyFile")?;
+    Ok(text)
+}
+
+fn create(mut input: Value) -> Result<RestoreKey> {
+    let take = |field: &mut Value| match field.take() {
+        Value::String(s) => Ok(Zeroizing::new(s)),
+        Value::Null => Ok(Default::default()),
+        _ => Err("invalidKey"),
+    };
+    let mut pass = take(&mut input["passphrase"])?;
+    let private = take(&mut input["pem"])?;
+    let name = input["name"].as_str().unwrap_or_default().trim();
+    if name.is_empty() || name.chars().any(char::is_control) {
+        return Err("keyName");
+    }
+    let info = match input["method"].as_str() {
+        Some("import" | "file") => {
+            let private = if input["method"] == "file" {
+                read_file(input["path"].as_str().ok_or("keyFile")?)?
+            } else {
+                private
+            };
+            if private.len() > LIMIT {
+                return Err("keySize");
+            }
+            ssh::inspect(&private, &pass, None).map_err(problem)?
+        }
+        Some(method @ ("ed25519" | "rsa4096")) if private.is_empty() => {
+            let algo = if method == "rsa4096" {
+                KeyAlgorithm::Rsa4096
+            } else {
+                KeyAlgorithm::Ed25519
+            };
+            ssh::generate(algo, &pass, name).map_err(|_| "generate")?
+        }
+        _ => return Err("invalidKey"),
+    };
+    Ok(RestoreKey {
+        id: crate::new_id().map_err(|_| "write")?,
+        name: name.to_owned(),
+        public_key: ssh::with_comment_if_blank(&info.public_key, &info.comment, name),
+        fingerprint: info.fingerprint,
+        algorithm_label: info.algorithm_label,
+        private_key_pem: info.private_key_pem,
+        passphrase: if input["remember"] == true {
+            std::mem::take(&mut *pass)
+        } else {
+            String::new()
+        },
+        created_at: now(),
+    })
+}
+
+impl Catalog {
+    pub(super) async fn stored_keys(
+        &self,
+        _guard: &MutexGuard<'_, u64>,
+    ) -> Result<Vec<Stored<RestoreKey>>> {
+        let (raw, _) = self.read(Block::Keys).await.map_err(|_| "keyRead")?;
+        moke_domain::store::keys(raw.as_ref(), storage_id, invalid_id).map_err(|_| "keyRead")
+    }
+    pub async fn list_keys(&self) -> Result<Value> {
+        let guard = self.writes.lock().await;
+        let rows = self.stored_keys(&guard).await?;
+        Ok(json!({"keys":rows.iter().map(|row| summary(&row.record)).collect::<Vec<_>>()}))
+    }
+    pub async fn save_key(&self, input: Value, cancel: &AtomicBool) -> Result<Value> {
+        if cancel.load(Ordering::Acquire) {
+            return Err("cancelled");
+        }
+        // Bound generation separately so it cannot block logins or disk operations.
+        static SLOT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+        let permit = SLOT.try_acquire().map_err(|_| "busy")?;
+        let record = tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            create(input)
+        })
+        .await
+        .map_err(|_| "invalidKey")??;
+        let result = summary(&record);
+        let entry = Stored {
+            record,
+            extra: Object::new(),
+        };
+        let mut guard = self.writes.lock().await;
+        self.read(Block::Keys).await.map_err(|_| "keyRead")?;
+        self.submit(
+            &mut guard,
+            StoreEdit::KeyPut {
+                entry: encoded(&entry),
+                editing: false,
+                base: None,
+            },
+            cancel,
+        )
+        .await?;
+        Ok(result)
+    }
+}
+
+#[test]
+fn android_key_round_trip_only_projects_public_fields() {
+    let key =
+        create(json!({"method":"ed25519","name":"local","passphrase":"protect","remember":true}))
+            .unwrap();
+    let raw = encode(&[Stored {
+        record: key.clone(),
+        extra: Object::new(),
+    }]);
+    let saved = &moke_domain::store::keys(&raw, storage_id, invalid_id).unwrap()[0].record;
+    assert!(saved == &key);
+    let view = summary(saved);
+    assert!(view.get("privateKeyPem").is_none() && view.get("passphrase").is_none());
+    assert!(
+        view["publicKey"]
+            .as_str()
+            .unwrap()
+            .starts_with("ssh-ed25519 ")
+    );
+    let mut input = json!({"method":"import","name":"second","pem":saved.private_key_pem,"passphrase":"incorrect"});
+    assert!(matches!(create(input.clone()), Err("wrongPassphrase")));
+    input["passphrase"] = key.passphrase.into();
+    let imported = create(input).unwrap();
+    assert!(imported.passphrase.is_empty() && imported.fingerprint == saved.fingerprint);
+}

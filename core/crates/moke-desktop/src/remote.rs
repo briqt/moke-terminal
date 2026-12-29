@@ -21,7 +21,10 @@ use std::sync::{
 use tokio::sync::{Mutex, MutexGuard, watch};
 
 mod config;
+mod keys;
 mod login;
+mod saved;
+use saved::*;
 pub mod sessions;
 pub use config::ConfigLogin;
 pub use login::{Login, Prompt};
@@ -32,12 +35,19 @@ pub type Result<T> = std::result::Result<T, &'static str>;
 pub struct Directory {
     saved: Groups,
     persistent: std::collections::HashSet<String>,
+    agents: std::collections::HashSet<String>,
     configured: Groups,
 }
 type Groups = std::collections::HashMap<String, (String, moke_domain::RouteHost)>;
 
 impl Directory {
-    fn remember(&mut self, h: &RestoreHost) {
+    fn remember(&mut self, row: &Row) {
+        let h = &row.record;
+        if auth(row) == "agent" {
+            self.agents.insert(h.id.clone());
+        } else {
+            self.agents.remove(&h.id);
+        }
         let label = if h.label.is_empty() {
             &h.host
         } else {
@@ -50,6 +60,17 @@ impl Directory {
         }
         self.saved
             .insert(h.id.clone(), (label.clone(), route_host(h)));
+    }
+    pub fn changed(&self, host: &Host) -> bool {
+        let changed = |h: &moke_domain::RouteHost, fields: &Value| {
+            self.group(h).1 || self.agents.contains(&h.id) != (fields["auth"] == "agent")
+        };
+        changed(&host.target.host, &host.card)
+            || host
+                .target
+                .jump
+                .as_ref()
+                .is_some_and(|j| changed(j, &host.card["jump"]))
     }
     pub fn group(&self, host: &moke_domain::RouteHost) -> (Option<&str>, bool) {
         match self
@@ -90,111 +111,15 @@ fn invalid_id() -> std::result::Result<String, Error> {
     Err(Error::Unreadable)
 }
 
-fn encoded(record: &Stored<RestoreHost>) -> moke_kernel::store::StoreBytes {
+fn encoded<T: Record>(record: &Stored<T>) -> moke_kernel::store::StoreBytes {
     record.value().to_string().into_bytes().into()
 }
 
-fn supported(h: &RestoreHost) -> bool {
-    h.host_protocol == RestoreHostProtocol::Ssh
-        && h.auth_type == RestoreAuthType::Password
-        && !h.use_mosh
-        && [
-            &h.network_id,
-            &h.jump_host_id,
-            &h.key_id,
-            &h.password,
-            &h.private_key_pem,
-            &h.passphrase,
-            &h.startup_command,
-            &h.login_command,
-            &h.forward_ports,
-        ]
-        .iter()
-        .all(|s| s.is_empty())
-        && h.ssh_config.is_none()
-}
-
-fn card(h: &RestoreHost) -> Value {
-    // Timestamps change on connection and do not invalidate an open form.
-    // Neither secrets nor a digest derived from them belong in a card.
-    let mut fields = json!({"source":"saved","id":h.id,"name":h.label,"group":h.group,
-        "user":h.username,"address":h.host,"port":h.port,
-        "tmux":h.persistence == RestoreSessionPersistence::Tmux,
-        "auth":if supported(h) {"password"}else{"unsupported"}});
-    fields["revision"] = format!("{:x}", Sha256::digest(fields.to_string())).into();
-    fields["last"] = h.last_connected_at.into();
-    fields
-}
-
-fn selected(mut rows: Vec<Stored<RestoreHost>>, reference: &Value) -> Result<Stored<RestoreHost>> {
-    if reference["source"] != "saved" {
-        return Err("unsupported");
-    }
-    let id = reference["id"]
-        .as_str()
-        .filter(|s| !s.is_empty())
-        .ok_or("invalid")?;
-    let i = rows
-        .iter()
-        .position(|h| h.record.id == id)
-        .ok_or("missing")?;
-    let chosen = rows.swap_remove(i);
-    if rows.iter().any(|h| h.record.id == id)
-        || card(&chosen.record)["revision"] != reference["revision"]
-    {
-        return Err("conflict");
-    }
-    if !supported(&chosen.record) {
-        return Err("unsupported");
-    }
-    Ok(chosen)
-}
-
-fn draft(args: &Value, id: String) -> Result<Stored<RestoreHost>> {
-    let text = |key: &str| args[key].as_str().unwrap_or("").trim();
-    let port = args
-        .get("port")
-        .map_or(Some(22), Value::as_u64)
-        .filter(|p| (1..=65535).contains(p))
-        .ok_or("invalid")?;
-    if !form_host(text("address"))
-        || !form_username(text("user"))
-        || ["address", "name", "group", "user"]
-            .iter()
-            .any(|k| text(k).chars().any(char::is_control))
-    {
-        return Err("invalid");
-    }
-    if args.as_object().ok_or("invalid")?.keys().any(|k| {
-        !matches!(
-            k.as_str(),
-            "op" | "source"
-                | "id"
-                | "revision"
-                | "address"
-                | "port"
-                | "name"
-                | "user"
-                | "group"
-                | "auth"
-                | "tmux"
-        )
-    }) || args.get("auth").is_some_and(|v| v != "password")
-    {
-        return Err("unsupported");
-    }
-    let tmux = args
-        .get("tmux")
-        .map_or(Some(false), Value::as_bool)
-        .ok_or("invalid")?;
-    Stored::decode(
-        json!({"id":id,"label":text("name"),"group":text("group"),"host":text("address"),
-        "username":text("user"),"port":port,
-        "persistence":if tmux { "TMUX" } else { "NONE" }}),
-        storage_id,
-        invalid_id,
-    )
-    .map_err(|_| "invalid")
+fn now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as i64
 }
 
 pub struct HostWrite(Arc<AtomicBool>);
@@ -269,13 +194,17 @@ impl Catalog {
         let records = rows(bytes.as_ref(), storage_id, invalid_id).map_err(|_| "read")?;
         let mut directory = Directory::default();
         for row in &records {
-            directory.remember(&row.record)
+            directory.remember(row)
         }
         self.directory.send_if_modified(|known| {
-            if known.saved == directory.saved && known.persistent == directory.persistent {
+            if known.saved == directory.saved
+                && known.persistent == directory.persistent
+                && known.agents == directory.agents
+            {
                 return false;
             }
             known.saved = directory.saved;
+            known.agents = directory.agents;
             known.persistent = directory.persistent;
             true
         });
@@ -307,6 +236,8 @@ impl Catalog {
             Conflict => Err("conflict"),
             Cancelled if conflict.load(Ordering::Acquire) => Err("conflict"),
             Invalid => Err("invalid"),
+            DuplicateName => Err("keyExists"),
+            Busy => Err("busy"),
             Unreadable => Err("read"),
             _ => Err("write"),
         }
@@ -316,7 +247,7 @@ impl Catalog {
             let guard = self.writes.lock().await;
             self.hosts(&guard).await?.0
         };
-        let mut out = json!({"hosts":hosts.iter().map(|h|card(&h.record)).collect::<Vec<_>>() });
+        let mut out = json!({"hosts":hosts.iter().map(|h|card(h, &hosts)).collect::<Vec<_>>() });
         if let Some(source) = &self.config {
             out["config"] = json!([]);
             if let Err(code) = source.list(self, hosts, &mut out).await {
@@ -355,7 +286,7 @@ impl Catalog {
             return source.resolve(saved, lineage, reference).await;
         }
         let guard = self.writes.lock().await;
-        self.resolve_locked(&guard, reference).await
+        self.saved(&guard, reference, None).await
     }
     /// An existing connection remains bound to the actual route. A new
     /// open or an edit must still match the entire card revision.
@@ -368,77 +299,42 @@ impl Catalog {
     }
     async fn reconnect_locked(&self, guard: &MutexGuard<'_, u64>, previous: &Host) -> Result<Host> {
         if previous.card["tmux"] != true || previous.config.is_some() {
-            return self.resolve_locked(guard, &previous.card).await;
+            return self.saved(guard, &previous.card, None).await;
         }
-        let (hosts, lineage) = self.hosts(guard).await?;
-        let mut rows = hosts
-            .into_iter()
-            .filter(|r| r.record.id == previous.target.host.id);
-        let row = rows.next().ok_or("missing")?.record;
-        if rows.next().is_some()
-            || !supported(&row)
-            || row.persistence != RestoreSessionPersistence::Tmux
-            || route_host(&row) != previous.target.host
-            || previous.target.jump.is_some()
-            || previous.target.network.is_some()
-        {
-            return Err("conflict");
-        }
-        Self::saved(row, lineage)
-    }
-    async fn resolve_locked(&self, guard: &MutexGuard<'_, u64>, reference: &Value) -> Result<Host> {
-        let (hosts, lineage) = self.hosts(guard).await?;
-        Self::saved(selected(hosts, reference)?.record, lineage)
-    }
-    fn saved(h: RestoreHost, lineage: u64) -> Result<Host> {
-        if !form_host(&h.host) || !form_username(&h.username) || !(1..=65535).contains(&h.port) {
-            return Err("invalid");
-        }
-        Ok(Host {
-            card: card(&h),
-            config: None,
-            remembered: (h.persistence == RestoreSessionPersistence::Tmux
-                && !h.tmux_session_name.is_empty()
-                && h.tmux_target_stamp
-                    == moke_domain::tmux_target_stamp(&route_host(&h), None, None))
-            .then(|| h.tmux_session_name.clone()),
-            target: EffectiveTarget {
-                host: route_host(&h),
-                jump: None,
-                network: None,
-            },
-            lineage,
-        })
+        self.saved(guard, &previous.card, Some(previous)).await
     }
     pub async fn save(&self, args: &Value, cancel: &AtomicBool) -> Result<Value> {
         let mut next = self.writes.lock().await;
+        let (rows, _) = self.hosts(&next).await?;
         let (id, base) = if args.get("id").is_some() {
-            let existing = selected(self.hosts(&next).await?.0, args)?;
+            let existing = selected(&rows, args)?;
             if existing.record.persistence == RestoreSessionPersistence::Tmux
                 && args.get("tmux").is_none()
             {
                 return Err("unsupported");
             }
-            (existing.record.id.clone(), Some(encoded(&existing)))
+            (existing.record.id.clone(), Some(existing))
         } else {
             if args.get("revision").is_some() || args.get("source").is_some_and(|v| v != "saved") {
                 return Err("invalid");
             }
             (crate::new_id().map_err(|_| "write")?, None)
         };
-        let entry = draft(args, id)?;
+        let entry = draft(args, id, base)?;
+        self.validate_refs(&next, &entry, &rows, args).await?;
         let edit = StoreEdit::HostPut {
             entry: encoded(&entry),
             editing: base.is_some(),
-            base,
+            base: base.map(encoded),
         };
         self.submit(&mut next, edit, cancel).await?;
-        self.directory.send_modify(|d| d.remember(&entry.record));
-        Ok(card(&entry.record))
+        self.directory.send_modify(|d| d.remember(&entry));
+        Ok(card(&entry, &rows))
     }
     pub async fn delete(&self, reference: &Value, cancel: &AtomicBool) -> Result<()> {
         let mut next = self.writes.lock().await;
-        let row = selected(self.hosts(&next).await?.0, reference)?;
+        let (rows, _) = self.hosts(&next).await?;
+        let row = selected(&rows, reference)?;
         self.submit(
             &mut next,
             StoreEdit::HostDelete {
@@ -450,6 +346,7 @@ impl Catalog {
         self.directory.send_modify(|d| {
             d.saved.remove(&row.record.id);
             d.persistent.remove(&row.record.id);
+            d.agents.remove(&row.record.id);
         });
         Ok(())
     }
@@ -458,11 +355,8 @@ impl Catalog {
             return Err("unsupported");
         }
         let mut next = self.writes.lock().await;
-        let host = self.resolve_locked(&next, reference).await?;
-        let at = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_err(|_| "write")?
-            .as_millis() as i64;
+        let host = self.saved(&next, reference, None).await?;
+        let at = now();
         self.submit(
             &mut next,
             StoreEdit::HostTouch {
@@ -481,43 +375,43 @@ mod tests {
     #[test]
     fn persistence_is_part_of_the_card_revision_but_memory_is_private() {
         let mut fields = json!({"name":"box","user":"user","address":"node"});
-        let plain = draft(&fields, "id".into()).unwrap();
+        let plain = draft(&fields, "id".into(), None).unwrap();
         fields["tmux"] = true.into();
-        let mut enabled = draft(&fields, "id".into()).unwrap();
-        let host = card(&enabled.record);
+        let mut enabled = draft(&fields, "id".into(), None).unwrap();
+        let host = card(&enabled, &[]);
         assert_eq!(host["tmux"], true);
-        assert!(matches!(selected(vec![plain], &host), Err("conflict")));
+        assert!(matches!(selected(&[plain], &host), Err("conflict")));
         enabled.record.tmux_session_name = "private".into();
         enabled.record.tmux_target_stamp = "target".into();
-        assert_eq!(card(&enabled.record), host);
+        assert_eq!(card(&enabled, &[]), host);
         fields["tmux"] = "yes".into();
-        assert!(matches!(draft(&fields, "id".into()), Err("invalid")));
+        assert!(matches!(draft(&fields, "id".into(), None), Err("invalid")));
     }
 
     #[test]
     fn a_card_cannot_be_reused_after_an_edit() {
         let fields = json!({"name":"a","user":"person","address":"first"});
-        let mut row = draft(&fields, "id".into()).unwrap();
-        let saved = card(&row.record);
+        let mut row = draft(&fields, "id".into(), None).unwrap();
+        let saved = card(&row, &[]);
         let frozen = route_host(&row.record);
         let mut directory = Directory::default();
-        directory.remember(&row.record);
+        directory.remember(&row);
         assert_eq!(directory.group(&frozen), (Some("a"), false));
         row.record.last_connected_at = 123;
-        assert!(selected(vec![row.clone()], &saved).is_ok());
+        assert!(selected(std::slice::from_ref(&row), &saved).is_ok());
         row.record.label = "new name".into();
-        directory.remember(&row.record);
+        directory.remember(&row);
         assert_eq!(directory.group(&frozen), (Some("new name"), false));
         row.record.host = "second".into();
-        directory.remember(&row.record);
+        directory.remember(&row);
         assert_eq!(directory.group(&frozen), (Some("new name"), true));
         assert!(matches!(
-            selected(vec![row.clone()], &saved),
+            selected(std::slice::from_ref(&row), &saved),
             Err("conflict")
         ));
         row.record.network_id = "other".into();
         assert!(matches!(
-            selected(vec![row.clone()], &card(&row.record)),
+            selected(std::slice::from_ref(&row), &card(&row, &[])),
             Err("unsupported")
         ));
     }

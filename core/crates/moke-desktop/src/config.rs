@@ -6,7 +6,11 @@ use moke_domain::{SshConfigContext, SshConfigFile};
 use std::{path::PathBuf, sync::Arc};
 
 #[cfg(windows)]
-pub(crate) use crate::windows::config::{Approved, Changes};
+pub(crate) use crate::windows::config::{Approved, Changes, isolated_agent};
+#[cfg(not(windows))]
+pub(crate) fn isolated_agent() -> moke_ssh::Agent {
+    moke_ssh::Agent::Disabled
+}
 #[cfg(not(windows))]
 mod unavailable;
 #[cfg(not(windows))]
