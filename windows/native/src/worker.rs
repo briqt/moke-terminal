@@ -666,6 +666,9 @@ impl View {
                 if self.id == PREVIEW && s.visible() {
                     let grid = s.grid();
                     let mut sample = moke_vt::Terminal::new(grid, 512).map_err(|_| "frame")?;
+                    sample
+                        .set_palette(moke_domain::colors::palette("default", "").table())
+                        .map_err(|_| "frame")?;
                     let content = concat!(
                         "\x1b[1;32muser@host\x1b[0m:\x1b[34m~/app\x1b[0m$ ls\r\n",
                         "\x1b[34msrc\x1b[0m  README.md  \x1b[32mdeploy.sh\x1b[0m  \x1b[36m笔记.md\x1b[0m\r\n",
@@ -845,7 +848,15 @@ impl View {
         if self.shared.cursor.swap(cursor, Ordering::AcqRel) != cursor {
             self.shared.events.wake.signal()
         }
+        let id = if self.size.light == 0 {
+            "default"
+        } else {
+            "default_light"
+        };
+        let palette = moke_domain::colors::palette(id, "");
         self.draw.send_replace(Some(Scene {
+            palette: graphics::display_palette(&frame, palette),
+            high_contrast: false,
             crop: self.cropped * i32::from(frame.size.cell_height) / 120,
             frame,
             selection: self.range(),

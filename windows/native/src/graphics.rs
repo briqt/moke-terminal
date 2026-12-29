@@ -25,6 +25,8 @@ use windows_numerics::Vector2;
 #[derive(Clone)]
 pub struct Scene {
     pub frame: Arc<Frame>,
+    pub palette: moke_domain::colors::Palette,
+    pub high_contrast: bool,
     pub crop: i32,
     pub selection: Option<(Point, Point)>,
     pub highlights: moke_desktop::find::Highlights,
@@ -187,6 +189,13 @@ pub async fn render(shared: Arc<Shared>, mut frames: tokio::sync::watch::Receive
 }
 
 type Rgb = [u8; 3];
+fn channels(rgb: u32) -> Rgb {
+    let [_, r, g, b] = rgb.to_be_bytes();
+    [r, g, b]
+}
+fn packed([r, g, b]: Rgb) -> u32 {
+    u32::from_be_bytes([0, r, g, b])
+}
 fn system(index: Gdi::SYS_COLOR_INDEX) -> Rgb {
     let [r, g, b, _] = unsafe { Gdi::GetSysColor(index) }.to_le_bytes();
     [r, g, b]
@@ -211,42 +220,43 @@ fn point(x: f32, y: f32) -> Vector2 {
     Vector2 { X: x, Y: y }
 }
 
+// Preserve ANSI entries changed by the terminal program. The seed is the
+// shared default, even when this window is showing the light palette.
+pub fn display_palette(
+    frame: &Frame,
+    mut palette: moke_domain::colors::Palette,
+) -> moke_domain::colors::Palette {
+    let seed = moke_domain::colors::palette("default", "");
+    for (index, base) in seed.ansi.into_iter().enumerate() {
+        let current = packed(frame.colors[index]);
+        if current != base {
+            palette.ansi[index] = current;
+        }
+    }
+    palette
+}
+
 impl Scene {
     fn paper(&self) -> Rgb {
         if self.size.light == 2 {
             return system(Gdi::COLOR_WINDOW);
         }
-        if self.size.light != 0 {
-            [252; 3]
-        } else {
-            [0; 3]
-        }
+        channels(self.palette.bg)
     }
     fn ink(&self) -> Rgb {
         if self.size.light == 2 {
             return system(Gdi::COLOR_WINDOWTEXT);
         }
-        if self.size.light != 0 {
-            [43, 44, 46]
-        } else {
-            [248; 3]
-        }
+        channels(self.palette.fg)
     }
     fn palette(&self, index: i32, default: Rgb) -> Rgb {
         if self.size.light == 2 {
             return default;
         }
-        if self.size.light != 0 && (0..16).contains(&index) {
-            const LIGHT: [u32; 16] = [
-                0x2b2c2e, 0xa6244a, 0x2f6b3c, 0x8a5200, 0x2f5fa8, 0x6e4a8e, 0x1f6674, 0x6f6e68,
-                0x5b5b58, 0xc22f57, 0x2a7a40, 0x9a5b00, 0x2f6bc4, 0x8253ab, 0x1c7585, 0x2b2c2e,
-            ];
-            let [_, r, g, b] = LIGHT[index as usize].to_be_bytes();
-            return [r, g, b];
-        }
         match index {
             -1 => default,
-            0..=255 => self.frame.colors[index as usize],
+            0..=15 => channels(self.palette.ansi[index as usize]),
+            16..=255 => self.frame.colors[index as usize],
             _ => [(index >> 16) as u8, (index >> 8) as u8, index as u8],
         }
     }
@@ -440,6 +450,8 @@ impl Device {
             scene.size.light == 2
                 || old.size != scene.size
                 || old.crop != scene.crop
+                || old.palette != scene.palette
+                || old.high_contrast != scene.high_contrast
                 || old.frame.colors != f.colors
                 || old.frame.size != f.size
                 || old.frame.modes.reverse != f.modes.reverse
@@ -644,6 +656,20 @@ impl Painter<'_> {
     }
 
     fn row(&mut self, s: &Scene, row: &moke_vt::Row, line: i32, y: f32) -> Result<()> {
+        if s.high_contrast && s.size.light != 2 {
+            self.draw_row::<true>(s, row, line, y)
+        } else {
+            self.draw_row::<false>(s, row, line, y)
+        }
+    }
+
+    fn draw_row<const HIGH: bool>(
+        &mut self,
+        s: &Scene,
+        row: &moke_vt::Row,
+        line: i32,
+        y: f32,
+    ) -> Result<()> {
         let f = &s.frame;
         let w = f.size.cell_width as f32;
         let h = f.size.cell_height as f32;
@@ -743,6 +769,14 @@ impl Painter<'_> {
                     continue;
                 }
                 if flags & 32 == 0 {
+                    if HIGH {
+                        fg = channels(moke_vt::engine::high_contrast(
+                            style,
+                            &c.text,
+                            packed(fg),
+                            packed(bg),
+                        ));
+                    }
                     self.glyph(&c.text, (flags & 3) as usize, point(x, y), width, h, fg)?;
                     if flags & 64 != 0 {
                         self.fill(rect(x, y + (h / 2.).round(), width, 1.), fg, 1.)
