@@ -1,6 +1,7 @@
 // Copyright (C) 2026 briqt
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#nullable enable annotations
 using System.Text;
 using System.Text.Json;
 using MokeTerminal;
@@ -89,6 +90,24 @@ internal static unsafe class Program
         Expect(Native.moke_destroy(host));
         Console.WriteLine($"panic={panic}, results={count}, {string.Join(", ", statuses)}");
     }
+    private static void CheckFileDrop()
+    {
+        static string? Error(string json)
+        {
+            using var doc = JsonDocument.Parse(json);
+            return doc.RootElement.FileDropError();
+        }
+        if (Error("""{"status":"ok"}""") != null ||
+            Error("""{"status":"cancelled"}""") != null ||
+            Error("""{"status":"closed"}""") != null ||
+            Error("""{"status":"error","code":"stale"}""") != null ||
+            Error("""{"status":"error","code":"missing"}""") != null ||
+            Error("""{"status":"error","code":"path_quoting"}""") != "path_quoting" ||
+            Error("""{"status":"error","code":"too_large"}""") != "too_large" ||
+            Error("""{"status":"error","code":"busy"}""") != "busy")
+            throw new Exception("Unexpected file drop error");
+    }
+
     private static void CheckDetail()
     {
         static string Detail(string json)
@@ -428,6 +447,7 @@ internal static unsafe class Program
         var drop = WindowLayout.Hit(80, 2, 28, 28, 1.125);
         Expect(add.X + add.Width, drop.X);
         Expect(add.Y + add.Height, 34);
+        CheckFileDrop();
         CheckDetail();
         CheckRemote();
         Expect(sizeof(Native.Size), 28);

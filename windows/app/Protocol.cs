@@ -1,6 +1,7 @@
 // Copyright (C) 2026 briqt
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#nullable enable
 using System.Text.Json;
 
 namespace MokeTerminal;
@@ -18,4 +19,12 @@ internal static class Protocol
     internal static bool Flag(this JsonElement item, string key)
         => item.Field(key).ValueKind == JsonValueKind.True;
     internal static bool Ok(this JsonElement result) => result.Str("status") == "ok";
+
+    // A drop can lose its target while the worker is preparing the paths.
+    internal static string? FileDropError(this JsonElement result)
+    {
+        if (result.Str("status") != "error") return null;
+        var code = result.Str("code");
+        return code is "stale" or "missing" ? null : code;
+    }
 }
