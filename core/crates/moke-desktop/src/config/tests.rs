@@ -265,3 +265,96 @@ fn authenticated_connection_releases_both_watches_and_refuses_late_files() {
         .unwrap()
     });
 }
+
+#[test]
+fn a_missing_user_config_still_lists_system_hosts() {
+    let p = Profile::new();
+    fs::write(p.system.join("ssh_config"), "Host site\n User ops\n").unwrap();
+    fs::remove_dir(&p.ssh).unwrap();
+    let listed = || {
+        let dir = p.directory();
+        assert_eq!(dir.groups.len(), 1);
+        assert_eq!(dir.groups[0].0, moke_domain::SshConfigSource::System);
+        assert_eq!(dir.groups[0].1[0].names, ["site"]);
+    };
+    let absent = p.snapshot().unwrap();
+    listed();
+    fs::create_dir(&p.ssh).unwrap();
+    assert!(!absent.changes.valid());
+    let empty = p.snapshot().unwrap();
+    listed();
+    fs::write(p.ssh.join("config"), "").unwrap();
+    assert!(!empty.changes.valid());
+    listed();
+}
+
+fn check_incomplete_system(p: &Profile, failure: &str) {
+    fs::write(
+        p.ssh.join("config"),
+        "Host app\n User guest\n IdentityFile none\n",
+    )
+    .unwrap();
+    let desktop = p.desktop();
+    desktop.handle().block_on(async {
+        tokio::time::timeout(Duration::from_secs(8), async {
+            let catalog = &desktop.catalog;
+            let list = catalog.list().await.unwrap();
+            assert!(list.get("configError").is_none(), "{list}");
+            let cards = list["config"].as_array().unwrap();
+            assert_eq!(cards.len(), 1, "{list}");
+            let card = &cards[0];
+            assert_eq!(card["name"], "app");
+            assert_eq!(card["port"], 22);
+            assert_eq!(card["file"], "~/.ssh/config");
+            assert_eq!(card["mode"], "local");
+            assert_eq!(card["reason"], "systemConfigUnreadable");
+            assert!(card["reasonFile"].as_str().unwrap().ends_with(failure));
+            assert!(catalog.resolve(card).await.is_err());
+            // Removing the broken system source cannot promote a stale card.
+            fs::remove_file(p.system.join("ssh_config")).unwrap();
+            assert!(matches!(catalog.resolve(card).await, Err("conflict")));
+            let restored = catalog.list().await.unwrap();
+            assert_eq!(restored["config"][0]["mode"], "native");
+            assert!(catalog.resolve(&restored["config"][0]).await.is_ok());
+            catalog.finish().await;
+        })
+        .await
+        .unwrap()
+    });
+}
+
+#[test]
+fn an_unreadable_system_include_preserves_only_user_cards_for_display() {
+    let p = Profile::new();
+    fs::write(
+        p.system.join("ssh_config"),
+        "Host partial\nHost *\n Port 2222\n Include broken.conf\n",
+    )
+    .unwrap();
+    fs::write(p.system.join("broken.conf"), b"bad\0data").unwrap();
+    check_incomplete_system(&p, "/ssh/broken.conf");
+}
+
+#[cfg(unix)]
+#[test]
+fn system_permission_failures_and_link_loops_keep_user_cards_local() {
+    use std::os::unix::fs::symlink;
+    let p = Profile::new();
+    let root = p.system.join("ssh_config");
+    let check = || {
+        fs::write(&root, "Include route.conf\n").unwrap();
+        check_incomplete_system(&p, "/ssh/route.conf");
+    };
+    let route = p.system.join("route.conf");
+    fs::write(&route, "Port 2222\n").unwrap();
+    unix::mode(&route, 0o664);
+    check();
+    // SAFETY: getuid takes no arguments. Root can read mode 000.
+    if unsafe { libc::getuid() } != 0 {
+        unix::mode(&route, 0o000);
+        check();
+    }
+    fs::remove_file(&route).unwrap();
+    symlink("route.conf", &route).unwrap();
+    check();
+}

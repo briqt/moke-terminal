@@ -14,6 +14,9 @@ use std::{
 };
 
 impl Snapshot {
+    pub fn for_listing(_: Option<PathBuf>, _: impl FnOnce(Arc<Changes>)) -> Result<Self> {
+        Err("unsupported")
+    }
     pub fn read(_: Option<PathBuf>, _: impl FnOnce(Arc<Changes>)) -> Result<Self> {
         Err("unsupported")
     }
