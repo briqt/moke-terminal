@@ -261,6 +261,8 @@ public final class TerminalView extends View {
 
     public TerminalView(Context context, AttributeSet attributes) { // NO_UCD (unused code)
         super(context, attributes);
+        // Once a key was pressed, the system tints a focused view. That would lie over every color here.
+        setDefaultFocusHighlightEnabled(false);
         mGestureRecognizer = new GestureAndScaleRecognizer(context, new GestureAndScaleRecognizer.Listener() {
             @Override public void onTap(MotionEvent event) {
                 if (mEmulator == null || checkInputContext()) return;
