@@ -72,6 +72,15 @@ impl Drop for Profile {
     }
 }
 
+/// On Windows the signal arrives on another thread, a moment after the change.
+fn reported(valid: impl Fn() -> bool) {
+    let start = std::time::Instant::now();
+    while valid() {
+        assert!(start.elapsed().as_secs() < 5, "change not reported");
+        std::thread::yield_now();
+    }
+}
+
 #[test]
 fn user_and_system_roots_share_ordered_includes_and_deny_non_direct_connections() {
     let p = Profile::new();
@@ -176,8 +185,8 @@ fn a_selected_identity_and_its_adjacent_files_are_bound_to_the_snapshot() {
     );
     fs::rename(&key, p.ssh.join("old")).unwrap();
     fs::write(&key, b"second").unwrap();
+    reported(|| permit.valid());
     assert!(permit.open(&key).is_err());
-    assert!(!permit.valid());
 }
 
 #[cfg(unix)]
@@ -280,11 +289,11 @@ fn a_missing_user_config_still_lists_system_hosts() {
     let absent = p.snapshot().unwrap();
     listed();
     fs::create_dir(&p.ssh).unwrap();
-    assert!(!absent.changes.valid());
+    reported(|| absent.changes.valid());
     let empty = p.snapshot().unwrap();
     listed();
     fs::write(p.ssh.join("config"), "").unwrap();
-    assert!(!empty.changes.valid());
+    reported(|| empty.changes.valid());
     listed();
 }
 

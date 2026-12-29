@@ -22,6 +22,7 @@ use std::{
         io::AsRawHandle,
     },
     path::{Component, Path, PathBuf, Prefix},
+    sync::{OnceLock, mpsc},
 };
 use windows_sys::Win32::{
     Foundation::{INVALID_HANDLE_VALUE, WAIT_TIMEOUT},
@@ -241,6 +242,31 @@ pub(super) fn check_launcher(directory: &Path, script: &str) -> io::Result<()> {
     Ok(())
 }
 
+/// Windows cancels the pending request of a notification when the thread that asked for it ends, and
+/// signals the handle as if the directory had changed. Configurations are read on pool threads that
+/// end after a few idle seconds, so one thread that stays asks for all of them.
+fn first_change(path: &Path, flags: u32) -> Option<isize> {
+    type Ask = (Vec<u16>, u32, mpsc::Sender<isize>);
+    static ASKS: OnceLock<Option<mpsc::Sender<Ask>>> = OnceLock::new();
+    let asks = ASKS.get_or_init(|| {
+        let (asks, asked) = mpsc::channel::<Ask>();
+        let run = move || {
+            for (path, flags, reply) in asked {
+                // SAFETY: a terminated local directory name.
+                let handle = unsafe { FindFirstChangeNotificationW(path.as_ptr(), 0, flags) };
+                let _ = reply.send(handle as isize);
+            }
+        };
+        let thread = std::thread::Builder::new().name("config-watch".into());
+        thread.spawn(run).ok().map(|_| asks)
+    });
+    let (reply, handle) = mpsc::channel();
+    let ask = (wide(path.as_os_str()), flags, reply);
+    asks.as_ref()?.send(ask).ok()?;
+    let handle = handle.recv().ok()?;
+    (handle != INVALID_HANDLE_VALUE as isize).then_some(handle)
+}
+
 /// A signalled handle stays signalled. The old generation can never become valid again.
 #[derive(Default)]
 pub(crate) struct Changes(HashMap<(PathBuf, u32), isize>);
@@ -277,14 +303,8 @@ impl Changes {
         if self.0.len() >= 64 {
             return Err("too_large");
         }
-        // SAFETY: a terminated local directory name. The returned notification
-        // is owned here until the last snapshot is dropped.
-        let handle =
-            unsafe { FindFirstChangeNotificationW(wide(path.as_os_str()).as_ptr(), 0, flags) };
-        if handle == INVALID_HANDLE_VALUE {
-            return Err("read");
-        }
-        self.0.insert(key, handle as isize);
+        // The returned notification is owned here until the last snapshot is dropped.
+        self.0.insert(key, first_change(path, flags).ok_or("read")?);
         Ok(())
     }
     pub fn valid(&self) -> bool {
@@ -552,6 +572,15 @@ mod tests {
         }
     }
 
+    /// The signal arrives on the thread that asked for it, a moment after the change.
+    fn reported(changes: &Changes) {
+        let start = std::time::Instant::now();
+        while changes.valid() {
+            assert!(start.elapsed().as_secs() < 5, "change not reported");
+            std::thread::yield_now();
+        }
+    }
+
     #[test]
     fn a_missing_system_folder_does_not_watch_unrelated_application_writes() {
         let temp = Temp::new();
@@ -567,7 +596,22 @@ mod tests {
         fs::rename(app.join("temporary"), app.join("trust.bin")).unwrap();
         assert!(snapshot.changes.valid());
         fs::create_dir(home.join("ProgramData")).unwrap();
-        assert!(!snapshot.changes.valid());
+        reported(&snapshot.changes);
+    }
+    #[test]
+    fn a_watch_outlives_the_thread_that_read_the_configuration() {
+        let temp = Temp::new();
+        let _store = super::super::storage::Storage::open_profile(&temp.0).unwrap();
+        let home = temp.0.join(".moke");
+        let ssh = home.join(".ssh");
+        fs::create_dir(&ssh).unwrap();
+        fs::write(ssh.join("config"), b"Host box\n IdentityFile none\n").unwrap();
+        // Joining waits until Windows has cancelled what the thread left pending.
+        let read = std::thread::spawn(move || Snapshot::read(Some(home), |_| {}).unwrap());
+        let snapshot = read.join().unwrap();
+        assert!(snapshot.changes.valid());
+        fs::write(ssh.join("config"), b"Host box\n").unwrap();
+        reported(&snapshot.changes);
     }
     #[test]
     fn absolute_paths_can_vary_the_case_of_existing_profile_folders() {
