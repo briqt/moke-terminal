@@ -599,6 +599,10 @@ internal static unsafe class Program
         Expect(Native.moke_switched_port("22", 2, 0, 1), 23);
         Expect(Native.moke_switched_port("23", 2, 1, 0), 22);
         Expect(Native.moke_switched_port("2200", 4, 0, 1), 0);
+        if (Native.Message("hostRefused", false) != "The host refused the connection." ||
+            Native.Message("hostRefused", true) != "目标主机拒绝连接。" || Native.Message("no such code", false) != null ||
+            Strings.HostError("config.permission") != Strings.HostError("permission"))
+            throw new Exception("Wrong error text");
         Expect(Native.moke_measure(96, 120, 30, 21, out var normal));
         Expect(Native.moke_measure(192, 120, 30, 21, out var large));
         Expect((int)large.Width, (int)normal.Width * 2);

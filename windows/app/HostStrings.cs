@@ -18,14 +18,7 @@ internal static partial class Strings
         : (Zh ? $"已隐藏 {count} 台代码托管主机" : count == 1 ? "1 code hosting entry hidden" : $"{count} code hosting entries hidden");
     internal static string Represented(int count) => Zh ? $"{count} 台与已保存的主机相同" :
         count == 1 ? "1 matches a saved host" : $"{count} match saved hosts";
-    internal static string ConfigurationError(string reason) => reason switch
-    {
-        "permission" => Zh ? "无法确认 SSH 配置的文件权限。请检查文件及引用。" : "Couldn't verify permissions. Check the SSH configuration and included files.",
-        "too_large" => Zh ? "SSH 配置过大，无法读取。" : "The SSH configuration is too large to read.",
-        "unsupported" => Zh ? "部分 SSH 配置项不受支持。" : "Some SSH configuration options aren't supported.",
-        "busy" => Zh ? "SSH 配置正在更新，请稍后重试。" : "The SSH configuration is changing. Try again shortly.",
-        _ => Zh ? "无法读取 SSH 配置。" : "Couldn't read the SSH configuration."
-    };
+    internal static string ConfigurationError(string reason) => HostError("config." + reason);
     internal static string ShowConfig(int count, bool expanded) => expanded
         ? (Zh ? "收起" : "Collapse") : Zh ? $"显示 {count} 台主机" : $"Show {count} hosts";
     internal static string ConfigReason(string mode, string reason, string file)
@@ -167,23 +160,14 @@ internal static partial class Strings
     internal static string RemoteChange(bool create, string name) =>
         create ? (Zh ? $"新建远端会话「{name}」" : $"Create remote session “{name}”") :
             Zh ? $"将远端会话重命名为「{name}」" : $"Rename remote session to “{name}”";
-    internal static string ManageError(string code) => code switch
-    {
-        "exists" => Zh ? "已有同名的远端会话。" : "A remote session with this name already exists.",
-        "invalid" => Zh ? "请填写远端会话名，不能包含点或冒号。" :
-            "Enter a remote session name without dots or colons.",
-        "unknown" => Zh ? "无法确认操作结果。请刷新远端会话列表。" :
-            "Couldn't confirm the result. Refresh the remote session list.",
-        "stale" => StaleSessions,
-        _ => HostError(code)
-    };
+    internal static string ManageError(string code) => HostError("manage." + code);
     internal static string EndedRemote => Zh ? "远端会话已结束。" : "The remote session has ended.";
     internal static string SearchRemote => Zh ? "搜索远端会话" : "Search remote sessions";
     internal static string NoneFound => Zh ? "无匹配的远端会话" : "No matching remote sessions";
     internal static string LastOpened => Zh ? "上次打开" : "Last opened";
     internal static string AlreadyOpen => Zh ? "已打开" : "Opened";
     internal static string CurrentRemote => Zh ? "当前" : "Current";
-    internal static string StaleSessions => Zh ? "远端会话已变更，请重新选择。" : "Remote sessions changed. Select again.";
+    internal static string StaleSessions => ManageError("stale");
     internal static string RemoteDetails(RemoteItem item)
     {
         string windows = item.Windows <= 1 ? "" : Zh ? $"{item.Windows} 个窗口" : $"{item.Windows} windows";
@@ -263,61 +247,5 @@ internal static partial class Strings
         _ => Zh ? "正在连接…" : "Connecting…"
     };
 
-    internal static string HostError(string code) => code switch
-    {
-        "moshNoReply" => Zh ? "未收到 mosh 服务器的 UDP 响应。请确认目标主机的 UDP 端口（默认 60000–61000）可以访问。" :
-            "No UDP response from the mosh server. Check that its UDP ports (60000–61000 by default) are reachable.",
-        "moshMissing" => Zh ? "远端未找到 mosh-server，请检查是否已安装，以及 PATH 是否包含它。" :
-            "mosh-server wasn't found on the host. Check that it is installed and in PATH.",
-        "moshResolve" => Zh ? "本机无法解析目标主机名。mosh 需要直连目标主机，请改用 SSH。" :
-            "Couldn't resolve the destination hostname on this device. mosh needs a direct connection. Use SSH instead.",
-        "moshTimeout" => Zh ? "mosh-server 响应超时。" : "mosh-server timed out.",
-        "moshFailed" => Zh ? "无法启动 mosh。" : "Couldn't start mosh.",
-        "forwardPorts" => Zh ? "转发端口无效。" : "Invalid forward ports.",
-        "user" => Zh ? "请填写用户名。" : "Enter a username.",
-        "address" => Zh ? "请填写有效的主机地址。" : "Enter a valid host address.",
-        "port" => Zh ? "请填写 1–65535 之间的端口。" : "Enter a port from 1 to 65535.",
-        "permission" or "too_large" => ConfigurationError(code),
-        "revoked" => Zh ? "主机密钥已撤销，已拒绝连接。" : "The host key was revoked. Connection rejected.",
-        "unverified" => Zh ? "无法验证主机密钥，已拒绝连接。" : "Couldn't verify the host key. Connection rejected.",
-        "changed" => Zh ? "主机密钥已变更，可能不是同一台服务器，已拒绝连接。" :
-            "The host key changed. This may be a different server. Connection rejected.",
-        "refused" => Zh ? "未信任此主机的密钥，连接已取消。" : "The host key wasn't trusted. Connection cancelled.",
-        "jumpCycle" => Zh ? "跳板机形成循环。" : "The jump hosts form a loop.",
-        "jumpChain" => Zh ? "仅支持一台跳板机。" : "Only one jump host is supported.",
-        "jumpMissing" => Zh ? "跳板机已删除。请重新选择。" : "The jump host was deleted. Select another host.",
-        "jumpUnsupported" => Zh ? "不支持此跳板机的连接设置。" : "This jump host’s connection settings are unsupported.",
-        "jumpKeyMissing" => Zh ? "未找到跳板机的私钥。" : "The jump host’s private key is missing.",
-        "selectKey" => Zh ? "请选择私钥。" : "Select a private key.",
-        "keyChanged" => Zh ? "密钥已变更。请重新选择。" : "The key has changed. Select it again.",
-        "keyMissing" => Zh ? "未找到私钥。请重新选择。" : "Private key not found. Select another key.",
-        "keyFile" => Zh ? "无法读取私钥文件。" : "Couldn't read the private key file.",
-        "keyRead" => Zh ? "无法读取已保存的密钥。" : "Couldn't read saved keys.",
-        "keyName" => Zh ? "请填写密钥名称。" : "Enter a key name.",
-        "keySize" => Zh ? "私钥超过 256 KiB。" : "The private key exceeds 256 KiB.",
-        "keyExists" => Zh ? "密钥名称已使用。" : "This key name is already in use.",
-        "wrongPassphrase" => Zh ? "私钥口令错误。" : "Incorrect key passphrase.",
-        "passphraseRequired" => Zh ? "请输入私钥口令。" : "Enter the key passphrase.",
-        "invalidKey" => Zh ? "私钥无效或格式不受支持。" : "Invalid or unsupported private key.",
-        "generate" => Zh ? "无法生成密钥。" : "Couldn't generate a key.",
-        "keyRejected" => Zh ? "服务器未接受此密钥。" : "The server didn't accept the key.",
-        "agentLogin" => Zh ? "无法使用密钥代理登录。" : "Couldn't log in with the SSH agent.",
-        "agentUnavailable" => Zh ? "无法连接密钥代理。" : "Couldn't reach the SSH agent.",
-        "agentEmpty" => Zh ? "密钥代理中暂无密钥。" : "The SSH agent has no keys.",
-        "agentRefused" => Zh ? "密钥代理拒绝签名。" : "The SSH agent declined to sign.",
-        "opening" => Zh ? "登录成功，无法打开终端。" : "Logged in, but couldn't open a terminal.",
-        "auth" => Zh ? "SSH 认证失败，请检查用户名和登录凭据。" : "SSH authentication failed. Check the username and credentials.",
-        "write" => Zh ? "无法保存更改。" : "Couldn't save changes.",
-        "read" => Zh ? "无法读取主机数据。" : "Couldn't read host data.",
-        "conflict" => Zh ? "主机信息已变更。请刷新主机列表。" : "Host details changed. Refresh the host list.",
-        "missing" => Zh ? "未找到此主机。请刷新主机列表。" : "Host not found. Refresh the host list.",
-        "unsupported" => Zh ? "不支持此主机的连接设置。" : "The connection settings for this host are unsupported.",
-        "invalid" => Zh ? "主机信息无效。请检查输入。" : "Invalid host details. Check the fields.",
-        "busy" => Error("busy"),
-        "cancelled" => Zh ? "已取消连接。" : "Connection cancelled.",
-        "timeout" or "stale" => Zh ? "登录已超时。" : "Login timed out.",
-        "connect" => Zh ? "无法连接到主机。" : "Couldn't connect to the host.",
-        "" => Zh ? "连接已断开。" : "Disconnected.",
-        _ => Zh ? "操作失败。" : "Operation failed."
-    };
+    internal static string HostError(string code) => Native.Message(code, Zh) ?? Error("");
 }

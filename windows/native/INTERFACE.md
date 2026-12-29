@@ -236,6 +236,20 @@ Status codes are OK (0), EMPTY (1), MORE (2), PASS (3), VERSION (-1),
 INVALID argument (-2), CLOSED (-3), BUSY (-4), caught PANIC (-5) and
 platform failure FAILED (-6). Non-null pointers must be valid and aligned.
 
+## Error texts
+
+`moke_message(code, len, chinese, out, units)` returns the shared text for an
+error code, in Chinese for a nonzero flag and in English otherwise. The code
+is UTF-8 and the text UTF-16 without a terminator. The result is the length of
+the text. It is copied when `units` is large enough, and zero means the code has
+no text. The call needs no host and may run on any thread. Do not word these
+codes in the app.
+
+Some codes mean something else in one place. Prefix them with `config.` for
+`configError` and `manage.` for creating, renaming or closing a remote
+session. Without a text of its own the prefixed code gets the common one. An
+empty code is a plain disconnect.
+
 ## Program clipboard writes
 
 The kernel accepts only complete OSC 52 writes within its 1 MiB limit.

@@ -1,6 +1,7 @@
 // Copyright (C) 2026 briqt
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#nullable enable
 using System.Runtime.InteropServices;
 
 [assembly: DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
@@ -45,6 +46,16 @@ internal static unsafe partial class Native
     [LibraryImport(Dll, StringMarshalling = StringMarshalling.Utf16)]
     internal static partial int moke_switched_port(string port, nuint units, int wasTelnet, int telnet);
     [LibraryImport(Dll)] internal static partial int moke_measure(uint dpi, uint cols, uint rows, uint font, out Size result);
+    [LibraryImport(Dll, StringMarshalling = StringMarshalling.Utf8)]
+    private static partial int moke_message(string code, nuint length, int chinese, char* text, nuint units);
+
+    // The desktop layer words its error codes for every platform.
+    internal static string? Message(string code, bool chinese)
+    {
+        char* text = stackalloc char[512];
+        int length = moke_message(code, (nuint)System.Text.Encoding.UTF8.GetByteCount(code), chinese ? 1 : 0, text, 512);
+        return length is > 0 and <= 512 ? new string(text, 0, length) : null;
+    }
     [LibraryImport("kernel32", EntryPoint = "OutputDebugStringW", StringMarshalling = StringMarshalling.Utf16)]
     internal static partial void OutputDebugString(string message);
     [LibraryImport("kernel32", EntryPoint = "CreateMutexW", StringMarshalling = StringMarshalling.Utf16)]
