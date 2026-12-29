@@ -7,6 +7,7 @@ mod choices;
 mod find;
 mod mouse;
 mod pane;
+mod profile;
 use super::{Foreground, Launch};
 pub use crate::pointer::{Pointer, PointerAction};
 use crate::{
@@ -26,6 +27,7 @@ use moke_vt::{
 use mouse::Drawn;
 pub use mouse::Highlight;
 use pane::Pane;
+pub use profile::Profile;
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -112,6 +114,16 @@ impl<W: Wake + Send + Sync + 'static> Host<W> {
         isolated_home: Option<PathBuf>,
         open: impl Fn() -> Option<crate::control::Store> + Send + Sync + 'static,
     ) -> std::io::Result<Self> {
+        Self::with_profile(wake, locale, isolated_home, None, open)
+    }
+
+    pub fn with_profile(
+        wake: W,
+        locale: String,
+        isolated_home: Option<PathBuf>,
+        profile: Option<Profile>,
+        open: impl Fn() -> Option<crate::control::Store> + Send + Sync + 'static,
+    ) -> std::io::Result<Self> {
         let shared = Arc::new(Shared {
             events: Events::new(wake),
             image: Mutex::default(),
@@ -124,6 +136,7 @@ impl<W: Wake + Send + Sync + 'static> Host<W> {
             let tx = tx.clone();
             move || {
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let options = profile::Options::open(profile);
                     let desktop = Desktop::new(
                         |kernel| Catalog::open_with_profile(kernel, isolated_home.clone()),
                         open,
@@ -133,6 +146,7 @@ impl<W: Wake + Send + Sync + 'static> Host<W> {
                     let mut directory = desktop.catalog.directory();
                     let mut window = Window {
                         desktop: &desktop,
+                        options,
                         shared: &shared,
                         tx,
                         locale,
@@ -395,6 +409,7 @@ pub fn temporary_store() -> crate::control::Store {
 
 struct Window<'a, W> {
     desktop: &'a Desktop,
+    options: profile::Options,
     shared: &'a Arc<Shared<W>>,
     tx: mpsc::Sender<Work>,
     locale: String,
@@ -590,6 +605,15 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                 self.install(pane).await;
                 Ok(None)
             }
+            Op::Settings
+            | Op::Set
+            | Op::Shells
+            | Op::Crashes
+            | Op::CrashNotice
+            | Op::DeleteCrash => self
+                .options
+                .command(&c, self.isolated_home.is_some())
+                .map(Some),
             Op::Hosts | Op::SaveHost | Op::DeleteHost | Op::Keys | Op::DeleteKey => self
                 .desktop
                 .catalog

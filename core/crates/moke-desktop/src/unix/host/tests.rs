@@ -433,3 +433,84 @@ fn a_queued_find_step_uses_the_confirmed_page_and_preserves_the_grid() {
     }
     assert!(shutdown);
 }
+
+#[test]
+fn settings_and_diagnostics_use_the_supplied_directories_without_a_saved_host_store() {
+    let home = std::env::temp_dir().join(format!("moke-options-{}", crate::new_id().unwrap()));
+    std::fs::create_dir(&home).unwrap();
+    let settings = home.join("settings");
+    let crashes = home.join("crashes");
+    for pass in 0..3 {
+        let (tx, rx) = channel::sync_channel(1);
+        let profile = Profile {
+            settings: settings.clone(),
+            crashes: crashes.clone(),
+            build: None,
+        };
+        let host = Host::with_profile(
+            Bell(tx),
+            String::new(),
+            Some(home.clone()),
+            Some(profile),
+            || None,
+        )
+        .unwrap();
+        let mut id = 0;
+        let mut call = |body: Value| {
+            id += 1;
+            assert_eq!(host.command(id, &serde_json::to_vec(&body).unwrap()), OK);
+            let deadline = Instant::now() + Duration::from_secs(8);
+            let mut bytes = [0; 4096];
+            loop {
+                rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                    .unwrap();
+                let mut n = 0;
+                while host.poll(&mut bytes, &mut n) == OK {
+                    let reply: Value = serde_json::from_slice(&bytes[..n]).unwrap();
+                    if reply["id"] == id {
+                        return reply;
+                    }
+                }
+            }
+        };
+        let menu = call(json!({"op":"shells"}));
+        let automatic = &menu["data"]["automatic"];
+        assert_eq!(*automatic, format!("unix:{}", profile::TEST_SHELL));
+        let read = call(json!({"op":"settings"}));
+        if pass == 0 {
+            assert_eq!(read["data"]["defaultShell"], Value::Null);
+            assert_eq!(
+                call(json!({"op":"set","patch":{"defaultShell":automatic,"tmuxScroll":false}}))["status"],
+                "ok"
+            );
+            assert_eq!(
+                call(
+                    json!({"op":"set","patch":{"defaultShell":"unix:/missing","tmuxScroll":true}})
+                )["code"],
+                "missing"
+            );
+        } else if pass == 1 {
+            assert_eq!(read["data"]["defaultShell"], *automatic);
+            assert_eq!(read["data"]["tmuxScroll"], false);
+            std::fs::write(settings.join("settings.json"), b"{").unwrap();
+        } else {
+            assert_eq!(read["code"], "read");
+            assert_eq!(
+                call(json!({"op":"set","patch":{"font":32}}))["code"],
+                "read"
+            );
+            assert_eq!(std::fs::read(settings.join("settings.json")).unwrap(), b"{");
+        }
+        assert_eq!(call(json!({"op":"crashes"}))["data"]["reports"], json!([]));
+        assert_eq!(
+            call(json!({"op":"crashNotice"}))["data"],
+            json!({"reportId":null})
+        );
+        assert_ne!(
+            call(json!({"op":"deleteCrash","reportId":"../settings"}))["status"],
+            "ok"
+        );
+        host.shutdown();
+    }
+    std::fs::remove_dir_all(home).unwrap();
+}

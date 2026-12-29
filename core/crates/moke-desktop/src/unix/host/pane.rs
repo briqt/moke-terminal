@@ -24,7 +24,7 @@ pub(super) struct Pane {
     pub opening: Option<(u64, Flag)>,
     pub remote: Option<(Arc<Login>, Arc<Link>)>,
     started: Option<Started>,
-    process: Option<Process>,
+    pub process: Option<Process>,
     monitor: tokio::task::JoinHandle<()>,
     pub context: Context,
     pub stage: Stage,
@@ -114,22 +114,7 @@ impl Pane {
             remote = Some((login, link));
             (name, port, membership, connector)
         } else {
-            let launch = if let Some(home) = &w.isolated_home {
-                #[cfg(target_os = "macos")]
-                let (program, args) = ("/bin/zsh", vec!["-f".into()]);
-                #[cfg(target_os = "linux")]
-                let (program, args) = ("/bin/bash", vec!["--noprofile".into(), "--norc".into()]);
-                Launch::isolated(
-                    home,
-                    home,
-                    program.as_ref(),
-                    args,
-                    env!("CARGO_PKG_VERSION"),
-                )
-            } else {
-                Launch::automatic(env!("CARGO_PKG_VERSION"), &w.locale)
-            }
-            .map_err(|_| "shell")?;
+            let launch = w.launch(&c.args).await?;
             let name = launch.name.clone();
             let (membership, connector, receipt) = launch.link_observed();
             started = Some(receipt);
@@ -248,6 +233,7 @@ impl Pane {
         if self.cancelled() {
             return;
         }
+        self.collect_process();
         self.stage = snap.map_or(Stage::Failed, |s| s.stage);
         self.question = snap.map_or(0, |s| s.question);
         self.dirty |= snap.is_some();
@@ -385,16 +371,19 @@ impl Pane {
             .await
             .map_err(|_| "closed")?
     }
-    pub async fn foreground(&mut self) -> Foreground {
-        if self.stage.terminal() {
-            return Foreground::Idle;
-        }
+    fn collect_process(&mut self) {
         if let Some(started) = &mut self.started
             && let Ok(process) = started.try_recv()
         {
             self.process = process.ok();
             self.started = None;
         }
+    }
+    pub async fn foreground(&mut self) -> Foreground {
+        if self.stage.terminal() {
+            return Foreground::Idle;
+        }
+        self.collect_process();
         if let Some(p) = &self.process {
             p.foreground().await
         } else {

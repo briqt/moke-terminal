@@ -273,7 +273,10 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                     .map(|p| p.view);
                 match (reuse, c.target.as_ref()) {
                     (Some(actual), Some(t)) if link.reuse(t).is_ok() => {
-                        self.desktop.sessions.track(&link, true).await;
+                        self.desktop
+                            .sessions
+                            .track(&link, self.options.data["tmuxScroll"] == true)
+                            .await;
                         Ok(actual)
                     }
                     _ => Err("stale"),
@@ -369,7 +372,10 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                         p.session.stop();
                         completed.push((id, command, Err(code)));
                     } else {
-                        self.desktop.sessions.track(&link, true).await;
+                        self.desktop
+                            .sessions
+                            .track(&link, self.options.data["tmuxScroll"] == true)
+                            .await;
                         completed.push((id, command, Ok(Some(json!({"view":id})))));
                         if link.ready_stage() == "ready"
                             && let Some(old) = p.picker.take()
