@@ -1,7 +1,7 @@
 // Copyright (C) 2026 briqt
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use moke_domain::colors::{self, Contrast, ExtraScheme, SchemePair, TerminalSchemes};
+use moke_domain::colors::{self, ExtraScheme, SchemePair, TerminalSchemes};
 
 #[uniffi::remote(Record)]
 pub struct SchemePair {
@@ -29,13 +29,6 @@ pub struct TerminalPalette {
     pub bg: u32,
 }
 
-#[uniffi::remote(Enum)]
-pub enum Contrast {
-    System,
-    Standard,
-    High,
-}
-
 #[uniffi::export]
 pub fn terminal_schemes() -> TerminalSchemes {
     colors::schemes().clone()
@@ -59,11 +52,6 @@ pub fn terminal_color_table(id: String, tone: String) -> Vec<i32> {
         .into_iter()
         .map(|[r, g, b]| i32::from_be_bytes([255, r, g, b]))
         .collect()
-}
-
-#[uniffi::export]
-pub fn resolve_contrast(setting: Contrast, system_high: bool) -> bool {
-    colors::resolve(setting, system_high)
 }
 
 #[cfg(all(test, feature = "vt"))]

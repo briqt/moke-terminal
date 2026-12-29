@@ -5,7 +5,7 @@
 //! the write lock. Apply only the requested keys to the latest document.
 pub(crate) mod document;
 mod recent;
-use crate::colors::{self, Contrast};
+use crate::colors;
 use crate::local_shell::{Catalog, Preferences, ShellId, Target};
 use crate::remote::remote_default;
 use serde::{Deserialize, Serialize};
@@ -70,7 +70,7 @@ fn valid(key: &str, v: &Value) -> bool {
         "terminalTransparent" => v.is_boolean(),
         "sidebarWidth" => matches!(v.as_u64(), Some(200..=360)),
         "collapsed" | "transparent" | "newTabAtHome" | "confirmClose" | "copyOnSelect"
-        | "rightClickPaste" | "tmuxScroll" | "restoreWindow" => v.is_boolean(),
+        | "rightClickPaste" | "tmuxScroll" | "restoreWindow" | "highContrast" => v.is_boolean(),
         #[cfg(windows)]
         "window" => crate::windows::window_bounds(v),
         "schemeDark" => v.as_str().is_some_and(|id| {
@@ -80,7 +80,6 @@ fn valid(key: &str, v: &Value) -> bool {
         "schemeLight" => v
             .as_str()
             .is_some_and(|id| colors::schemes().pairs.iter().any(|p| p.light == id)),
-        "contrast" => matches!(v.as_str(), Some("system" | "standard" | "high")),
         "theme" => matches!(v.as_str(), Some("system" | "dark" | "light")),
         "defaultShell" => v.is_null() || v.is_string() || remote_default(v).is_some(),
         // What to call a default host once its record is gone.
@@ -104,7 +103,7 @@ pub fn read(s: &Settings) -> Value {
     }
     data["schemeDark"] = "default".into();
     data["schemeLight"] = "default_light".into();
-    data["contrast"] = "system".into();
+    data["highContrast"] = false.into();
     data["terminalTransparent"] = false.into();
     data["terminalOpacity"] = 30.into();
     for key in [
@@ -113,7 +112,7 @@ pub fn read(s: &Settings) -> Value {
         "theme",
         "schemeDark",
         "schemeLight",
-        "contrast",
+        "highContrast",
         "transparent",
         "font",
         "rightClickPaste",
@@ -158,7 +157,9 @@ pub fn read(s: &Settings) -> Value {
     data
 }
 
-/// Resolve a settings snapshot using the actual appearance of this window.
+/// The colors of a settings snapshot for the actual appearance of this window,
+/// and whether text is adjusted for high contrast. Either the user or the
+/// system asks for that.
 pub fn terminal_colors(settings: &Value, dark: bool, system_high: bool) -> (colors::Palette, bool) {
     let (key, default) = if dark {
         ("schemeDark", "default")
@@ -169,14 +170,9 @@ pub fn terminal_colors(settings: &Value, dark: bool, system_high: bool) -> (colo
         .as_str()
         .filter(|_| valid(key, &settings[key]))
         .unwrap_or(default);
-    let contrast = match settings["contrast"].as_str() {
-        Some("standard") => Contrast::Standard,
-        Some("high") => Contrast::High,
-        _ => Contrast::System,
-    };
     (
         colors::palette(id, ""),
-        colors::resolve(contrast, system_high),
+        system_high || settings["highContrast"] == true,
     )
 }
 

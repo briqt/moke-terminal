@@ -193,7 +193,7 @@ fn a_dark_only_choice_preserves_the_light_scheme() {
         (colors::palette("default_light", ""), false)
     );
     for patch in [
-        json!({"schemeDark":"dracula","schemeLight":"alucard","contrast":"high"}),
+        json!({"schemeDark":"dracula","schemeLight":"alucard","highContrast":true}),
         json!({"schemeDark":"xterm"}),
     ] {
         Patch::new(&patch, |_| unreachable!())
@@ -213,7 +213,7 @@ fn a_dark_only_choice_preserves_the_light_scheme() {
         json!({"schemeDark":"alucard"}),
         json!({"schemeLight":"nord"}),
         json!({"schemeDark":"missing"}),
-        json!({"contrast":true}),
+        json!({"highContrast":"system"}),
     ] {
         assert!(Patch::new(&invalid, |_| unreachable!()).is_err());
     }

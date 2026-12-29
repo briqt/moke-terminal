@@ -151,22 +151,6 @@ pub fn palette(id: &str, tone: &str) -> Palette {
     colors
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Contrast {
-    #[default]
-    System,
-    Standard,
-    High,
-}
-
-pub fn resolve(setting: Contrast, system_high: bool) -> bool {
-    match setting {
-        Contrast::System => system_high,
-        Contrast::Standard => false,
-        Contrast::High => true,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -211,15 +195,6 @@ mod tests {
             assert_eq!(p.table()[258], [255; 3]);
             p.bg = light;
             assert_eq!(p.table()[258], [0; 3]);
-        }
-    }
-
-    #[test]
-    fn only_system_follows_the_platform() {
-        for high in [false, true] {
-            assert_eq!(resolve(Contrast::System, high), high);
-            assert!(!resolve(Contrast::Standard, high));
-            assert!(resolve(Contrast::High, high));
         }
     }
 }

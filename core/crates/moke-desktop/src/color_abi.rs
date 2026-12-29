@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use crate::{
-    colors::{self, Contrast},
+    colors,
     protocol::{INVALID, OK, PANIC},
 };
 use std::{
@@ -42,16 +42,6 @@ unsafe extern "C" fn moke_palette(id: *const c_char, tone: *const c_char, out: *
     .unwrap_or(PANIC)
 }
 
-#[unsafe(no_mangle)]
-extern "C" fn moke_resolve_contrast(setting: u32, system_high: u32) -> u32 {
-    let setting = match setting {
-        1 => Contrast::Standard,
-        2 => Contrast::High,
-        _ => Contrast::System,
-    };
-    colors::resolve(setting, system_high != 0).into()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -75,8 +65,5 @@ mod tests {
             unsafe { moke_palette(ptr::null(), c"".as_ptr(), dst.as_mut_ptr()) },
             INVALID
         );
-        assert_eq!(moke_resolve_contrast(0, 1), 1);
-        assert_eq!(moke_resolve_contrast(1, 1), 0);
-        assert_eq!(moke_resolve_contrast(2, 0), 1);
     }
 }
