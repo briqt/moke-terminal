@@ -14,6 +14,8 @@ extension Dictionary where Key == String, Value == Any {
 
 private final class Doorbell: @unchecked Sendable {
     let source = DispatchSource.makeUserDataAddSource(queue: .main)
+    var profile: Profile?
+    deinit { profile?.cleanup() }
 }
 
 private nonisolated func signalDesktop(_ context: UInt) {
@@ -54,13 +56,38 @@ private final class Endpoint {
     var stopped: (() -> Void)?
     var failed: (() -> Void)?
 
-    init?(isolatedHome: String? = nil) {
+    init?(isolatedHome: String? = nil, testKey: Data? = nil) {
         let bell = endpoint.bell
         bell.source.setEventHandler { [weak self] in self?.drain() }
         bell.source.activate()
         let context = UInt(bitPattern: Unmanaged.passUnretained(bell).toOpaque())
-        endpoint.handle = moke_create(MOKE_ABI, signalDesktop, context, Locale.current.identifier, isolatedHome)
+        guard let profile = Profile(isolated: isolatedHome) else { bell.source.cancel(); return nil }
+        bell.profile = profile
+        let build = isolatedHome == nil ? Self.buildInfo() : MokeBuild()
+        #if DEBUG
+        var key = testKey ?? Data((0..<32).map { _ in UInt8.random(in: 0...255) })
+        guard key.count == 32 else { bell.source.cancel(); return nil }
+        defer { key.resetBytes(in: key.startIndex..<key.endIndex) }
+        endpoint.handle = key.withUnsafeBytes {
+            moke_create(MOKE_ABI, signalDesktop, context, Locale.current.identifier, profile.home, profile.data,
+                        nil, $0.bindMemory(to: UInt8.self).baseAddress, build)
+        }
+        #else
+        endpoint.handle = moke_create(MOKE_ABI, signalDesktop, context, Locale.current.identifier, nil,
+                                      profile.data, unlockProfile, nil, build)
+        #endif
         guard handle != nil else { bell.source.cancel(); return nil }
+    }
+
+    private static func buildInfo() -> MokeBuild {
+        let info = Bundle.main.infoDictionary
+        let code = UInt64(info?["CFBundleVersion"] as? String ?? "") ?? 0
+        let version = (info?["MokeReleaseVersion"] as? String ?? "")
+            .split(whereSeparator: { !$0.isNumber }).compactMap { UInt16($0) } + [0, 0, 0, 0]
+        let os = ProcessInfo.processInfo.operatingSystemVersion
+        return MokeBuild(code: code, version: (version[0], version[1], version[2], version[3]),
+                         os: (UInt16(clamping: os.majorVersion), UInt16(clamping: os.minorVersion),
+                              UInt16(clamping: os.patchVersion)))
     }
 
     @discardableResult
@@ -71,15 +98,33 @@ private final class Endpoint {
         let result = data.withUnsafeBytes {
             moke_command(handle, nextID, $0.bindMemory(to: UInt8.self).baseAddress, $0.count)
         }
-        guard result == MOKE_OK else { failed?(); return nil }
+        guard result == MOKE_OK else { return nil }
         completions[nextID] = completion
         return nextID
     }
+    private func check(_ result: Int32) {
+        if result < 0 && result != MOKE_BUSY { failed?() }
+    }
+    private var appearanceRetry: Task<Void, Never>?
+    func appearance(dark: Bool, high: Bool) {
+        appearanceRetry?.cancel()
+        guard let handle else { return }
+        let result = moke_appearance(handle, dark ? 1 : 0, high ? 1 : 0)
+        if result == MOKE_BUSY {
+            appearanceRetry = Task { [weak self] in
+                do { try await Task.sleep(for: .milliseconds(30)) } catch { return }
+                self?.appearance(dark: dark, high: high)
+            }
+        } else { check(result) }
+    }
     func surface(_ focus: MokeFocus, _ size: MokeSize) {
-        if let handle, moke_surface(handle, focus, size) != MOKE_OK { failed?() }
+        if let handle { check(moke_surface(handle, focus, size)) }
+    }
+    func pointer(_ focus: MokeFocus, _ serial: UInt64, _ event: MokePointer) {
+        if let handle { check(moke_pointer(handle, focus, serial, event)) }
     }
     func key(_ focus: MokeFocus, _ key: UInt16, _ scalar: UInt32, _ modifiers: UInt8) {
-        if let handle, moke_key(handle, focus, key, scalar, modifiers) < 0 { failed?() }
+        if let handle { check(moke_key(handle, focus, key, scalar, modifiers)) }
     }
     func text(_ focus: MokeFocus, _ value: String, paste: Bool) {
         guard let handle, !value.isEmpty else { return }
@@ -87,7 +132,7 @@ private final class Endpoint {
         let result = copy.withUTF8 {
             moke_text(handle, focus, $0.baseAddress, $0.count, paste ? 1 : 0)
         }
-        if result != MOKE_OK { failed?() }
+        check(result)
     }
     func presented(_ binding: UInt64, _ serial: UInt64) {
         if let handle { moke_presented(handle, binding, serial) }

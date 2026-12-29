@@ -1,0 +1,434 @@
+// Copyright (C) 2026 briqt
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import AppKit
+
+extension NSSecureTextField {
+    func discardSecret() {
+        // The field editor can be shared with other controls in this window.
+        currentEditor()?.string = ""
+        abortEditing()
+        stringValue = ""
+    }
+}
+
+// The host draft remains in its parent editor while key changes commit
+// independently. Only public summaries survive the operation.
+@MainActor final class Credentials: NSStackView {
+    static let labelWidth = ["authMethod", "startupCommand", "jumpHost", "address", "hostName", "user", "keyLabel", "keyMethod", "passphrase"]
+        .map { NSTextField(labelWithString: label($0)).fittingSize.width }.max() ?? 0
+    private let host: Host
+    private let auth = NSPopUpButton()
+    private let password = NSSecureTextField()
+    private let clearPassword = NSButton(checkboxWithTitle: label("clearPassword"), target: nil, action: nil)
+    private let passwordLine = NSStackView()
+    private let jump = NSPopUpButton()
+    private let picker = NSPopUpButton()
+    private let options = NSStackView()
+    private let keyInfo = NSTextField(wrappingLabelWithString: "")
+    private let add = HostButton(label("addKey"))
+    private let copy = HostButton(label("copyPublic"))
+    private let delete = HostButton(label("deleteKey"))
+    private let message = NSTextField(wrappingLabelWithString: "")
+    private var chosenID: String
+    private var operation: UInt64?
+    private var token: UUID?
+    private var activeEditor: NSStackView?
+    private weak var passphrase: NSSecureTextField?
+    private var chooser: NSOpenPanel?
+    private var ready = false
+    var changed: (() -> Void)?
+
+    init(host: Host, draft: Payload?, candidates: [Payload]) {
+        self.host = host
+        chosenID = draft?.string("keyId") ?? ""
+        super.init(frame: .zero)
+        orientation = .vertical
+        alignment = .leading
+        spacing = 10
+        for (code, key) in [("password", "password"), ("key", "privateKey"), ("agent", "agent")] {
+            auth.addItem(withTitle: label(key))
+            auth.lastItem?.representedObject = code
+        }
+        auth.selectItem(at: auth.indexOfItem(withRepresentedObject: draft?.string("auth") ?? "password"))
+        auth.target = self
+        auth.action = #selector(updateAuth)
+        picker.target = self
+        picker.action = #selector(selectKey)
+        for (button, title) in [(auth, "authMethod"), (picker, "privateKey"), (jump, "jumpHost")] {
+            button.setAccessibilityLabel(label(title))
+            button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            button.setContentHuggingPriority(.defaultLow, for: .horizontal)
+            button.cell?.lineBreakMode = .byTruncatingMiddle
+        }
+        jump.target = self
+        jump.action = #selector(jumpChanged)
+        jump.addItem(withTitle: label("direct"))
+        let via = draft?.string("jumpHostId") ?? ""
+        for card in candidates where card.string("id") != draft?.string("id") && card.string("jumpHostId").isEmpty {
+            let item = NSMenuItem(title: card.hostName + " · " + card.endpoint, action: nil, keyEquivalent: "")
+            item.representedObject = card
+            jump.menu?.addItem(item)
+            if card.string("id") == via { jump.select(item) }
+        }
+        if !via.isEmpty && jump.indexOfSelectedItem <= 0 {
+            jump.addItem(withTitle: hostError("jumpMissing"))
+            jump.select(jump.lastItem)
+        }
+        let grid = NSGridView(views: [[NSTextField(labelWithString: label("authMethod")), auth],
+                                      [NSTextField(labelWithString: label("jumpHost")), jump]])
+        grid.column(at: 0).width = Self.labelWidth
+        grid.column(at: 0).xPlacement = .trailing
+        grid.column(at: 1).xPlacement = .fill
+        grid.rowSpacing = 10
+        addFullWidth(grid)
+        let saved = draft?["passwordSaved"] as? Bool == true
+        password.placeholderString = label(saved ? "replacePassword" : "optionalPassword")
+        password.setAccessibilityLabel(label("password"))
+        password.cell?.isScrollable = true
+        password.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        password.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        passwordLine.addArrangedSubview(password)
+        if saved { passwordLine.addArrangedSubview(clearPassword) }
+        clearPassword.target = self
+        clearPassword.action = #selector(toggleClearPassword)
+        addFullWidth(passwordLine)
+        options.orientation = .vertical
+        options.alignment = .leading
+        options.spacing = 8
+        let selection = NSStackView(views: [picker, add])
+        let actions = NSStackView(views: [copy,delete])
+        [selection,keyInfo,actions].forEach { options.addArrangedSubview($0) }
+        selection.widthAnchor.constraint(equalTo: options.widthAnchor).isActive = true
+        keyInfo.widthAnchor.constraint(equalTo: options.widthAnchor).isActive = true
+        for text in [keyInfo, message] {
+            text.font = .systemFont(ofSize: 12)
+            text.lineBreakMode = .byCharWrapping
+            text.isSelectable = true
+            text.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        }
+        keyInfo.textColor = .secondaryLabelColor
+        addFullWidth(options)
+        addFullWidth(message)
+        add.invoke = { [weak self] in self?.addKey() }
+        copy.invoke = { [weak self] in self?.copyPublic() }
+        delete.invoke = { [weak self] in self?.removeKey() }
+        message.isHidden = true
+        options.isHidden = true
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    private func addFullWidth(_ view: NSView) {
+        addArrangedSubview(view)
+        view.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
+    }
+
+    private var method: String? { auth.selectedItem?.representedObject as? String }
+    private var selected: Payload? { picker.selectedItem?.representedObject as? Payload }
+    var editingKey: Bool { activeEditor != nil }
+    var canSubmit: Bool {
+        method != nil && activeEditor == nil && operation == nil &&
+            (method != "key" || (ready && selected != nil)) &&
+            (jump.indexOfSelectedItem == 0 || jump.selectedItem?.representedObject is Payload)
+    }
+
+    func apply(to request: inout Payload) -> Bool {
+        guard canSubmit, let method else { return false }
+        request["auth"] = method
+        if method == "key" { request["keyId"] = chosenID }
+        if method == "password" {
+            if clearPassword.state == .on { request["password"] = "" }
+            else if !password.stringValue.isEmpty { request["password"] = password.stringValue }
+            password.discardSecret()
+        }
+        if let via = jump.selectedItem?.representedObject as? Payload {
+            request["jumpHostId"] = via.string("id")
+            request["jumpRevision"] = via.string("revision")
+        } else { request["jumpHostId"] = "" }
+        return true
+    }
+
+    func setSaving(_ saving: Bool) {
+        password.isEnabled = !saving && clearPassword.state != .on
+        clearPassword.isEnabled = !saving
+        auth.isEnabled = !saving
+        jump.isEnabled = !saving
+        options.isHidden = saving || method != "key"
+    }
+
+    func retire() {
+        password.discardSecret()
+        token = nil
+        if let operation { host.cancel(operation) }
+        operation = nil
+        let open = chooser
+        chooser = nil
+        open?.cancel(nil)
+        passphrase?.discardSecret()
+        activeEditor?.removeFromSuperview()
+        activeEditor = nil
+    }
+
+    func cancelEditor() {
+        retire()
+        updateAuth()
+    }
+
+    private func tell(_ text: String = "") {
+        message.stringValue = text
+        message.isHidden = text.isEmpty
+        changed?()
+    }
+
+    private func send(_ body: Payload, completion: @escaping (Payload) -> Void) {
+        guard operation == nil else { return }
+        let id = UUID()
+        token = id
+        operation = host.send(body) { [weak self] reply in
+            guard let self, self.token == id else { return }
+            self.token = nil
+            self.operation = nil
+            completion(reply)
+        }
+        if operation == nil {
+            token = nil
+            completion(["code":"busy"])
+        }
+        changed?()
+    }
+
+    @objc private func jumpChanged() { changed?() }
+
+    @objc private func toggleClearPassword() {
+        password.discardSecret()
+        password.isEnabled = clearPassword.state != .on
+    }
+
+    @objc func updateAuth() {
+        retire()
+        passwordLine.isHidden = method != "password"
+        clearPassword.state = .off
+        password.isEnabled = true
+        tell()
+        options.isHidden = method != "key"
+        guard method == "key" else { return }
+        reload()
+    }
+
+    private func reload() {
+        ready = false
+        picker.isEnabled = false
+        picker.removeAllItems()
+        picker.addItem(withTitle: label("loading"))
+        keyInfo.isHidden = true
+        copy.isHidden = true
+        delete.isHidden = true
+        add.title = label("addKey")
+        add.isEnabled = false
+        send(["op":"keys"]) { [weak self] reply in
+            guard let self else { return }
+            picker.removeAllItems()
+            add.isEnabled = true
+            guard reply.ok, let list = reply.data["keys"] as? [Payload] else {
+                picker.addItem(withTitle: label("keyList"))
+                add.title = label("retry")
+                tell(hostError(reply.string("code"), defaultKey:"keyRead"))
+                return
+            }
+            picker.addItem(withTitle: chosenID.isEmpty ? label("pickKey") : hostError("keyMissing"))
+            for summary in list {
+                let item = NSMenuItem(title: summary.string("name") + " · " + summary.string("algorithm"),
+                                      action: nil, keyEquivalent: "")
+                item.representedObject = summary
+                picker.menu?.addItem(item)
+                if summary.string("id") == chosenID { picker.select(item) }
+            }
+            picker.isEnabled = true
+            ready = true
+            refreshSelection()
+        }
+    }
+
+    @objc private func selectKey() {
+        chosenID = selected?.string("id") ?? ""
+        refreshSelection()
+    }
+    private func refreshSelection() {
+        keyInfo.stringValue = selected?.string("fingerprint") ?? ""
+        keyInfo.isHidden = selected == nil
+        copy.isHidden = selected == nil
+        delete.isHidden = selected == nil
+        tell()
+    }
+
+    private func copyPublic() {
+        guard let line = selected?.string("publicKey"), !line.isEmpty,
+              line.rangeOfCharacter(from: .controlCharacters) == nil else { tell(hostError("invalidKey")); return }
+        let board = NSPasteboard.general
+        board.clearContents()
+        if !board.setString(line, forType: .string) { tell(label("copyFailed")) }
+    }
+
+    private func beginEditor(_ title: String) -> NSStackView {
+        activeEditor?.removeFromSuperview()
+        let banner = NSTextField(labelWithString: label(title))
+        banner.font = .systemFont(ofSize: 14, weight: .semibold)
+        let stack = NSStackView(views: [banner])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 10
+        activeEditor = stack
+        options.isHidden = true
+        addFullWidth(stack)
+        tell()
+        return stack
+    }
+
+    private func removeKey(revision: String? = nil) {
+        guard let selected, operation == nil else { return }
+        let key = selected.filter { ["id","name","fingerprint"].contains($0.key) }
+        let stack = beginEditor("deleteKey")
+        let cancel = HostButton(label("cancel")) { [weak self] in self?.cancelEditor() }
+        cancel.keyEquivalent = "\u{1b}"
+        let detail = NSTextField(wrappingLabelWithString: label("loading"))
+        detail.lineBreakMode = .byCharWrapping
+        detail.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        stack.addArrangedSubview(detail)
+        detail.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        let buttons = NSStackView(views: [cancel])
+        stack.addArrangedSubview(buttons)
+        window?.makeFirstResponder(cancel)
+        var request = key
+        request["op"] = "deleteKey"
+        request["confirm"] = revision != nil
+        request["usersRevision"] = revision
+        send(request) { [weak self, weak detail, weak buttons] reply in
+            guard let self, let detail, let buttons else { return }
+            guard reply.ok, let users = reply.data["users"] as? [Payload] else {
+                detail.stringValue = hostError(reply.string("code"), defaultKey: "write")
+                self.changed?()
+                return
+            }
+            if reply.data["deleted"] as? Bool == true {
+                self.chosenID = ""
+                self.cancelEditor()
+                return
+            }
+            let identity = selected.string("name") + "\n" + selected.string("fingerprint")
+            let current = reply.data.string("usersRevision")
+            guard !current.isEmpty, reply.data["deleted"] as? Bool == false else {
+                detail.stringValue = hostError("write")
+                self.changed?()
+                return
+            }
+            var note = [identity]
+            if !users.isEmpty {
+                note.append(String(format: label("keyUsers"), users.count) + "\n" +
+                    users.map { $0.hostName + " · " + $0.endpoint }.joined(separator:"\n"))
+            }
+            note.append(label("deleteKeyNote"))
+            detail.stringValue = note.joined(separator:"\n\n")
+            let remove = HostButton(label("delete")) { [weak self] in self?.removeKey(revision: current) }
+            remove.hasDestructiveAction = true
+            buttons.addArrangedSubview(remove)
+            self.changed?()
+        }
+    }
+
+    @objc private func inputMethodChanged(_ sender: NSPopUpButton) {
+        passphrase?.discardSecret()
+        tell()
+    }
+
+    private func addKey() {
+        if !ready { reload(); return }
+        let stack = beginEditor("addKey")
+        let name = NSTextField()
+        name.placeholderString = label("keyLabel")
+        let secret = NSSecureTextField()
+        secret.placeholderString = label("passphrase")
+        passphrase = secret
+        let method = NSPopUpButton()
+        name.setAccessibilityLabel(label("keyLabel"))
+        secret.setAccessibilityLabel(label("passphrase"))
+        method.setAccessibilityLabel(label("keyMethod"))
+        for control in [name,secret,method] as [NSControl] {
+            control.setContentHuggingPriority(.defaultLow, for: .horizontal)
+            control.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        }
+        name.cell?.isScrollable = true
+        secret.cell?.isScrollable = true
+        for (code, title) in [("ed25519","Ed25519"), ("rsa4096","RSA 4096"),
+                              ("file",label("keyFileMethod")), ("import",label("keyPasteMethod"))] {
+            method.addItem(withTitle: title)
+            method.lastItem?.representedObject = code
+        }
+        let remember = NSButton(checkboxWithTitle: label("rememberPass"), target: nil, action: nil)
+        let controls = NSGridView(views: [[NSTextField(labelWithString:label("keyLabel")), name],
+                                         [NSTextField(labelWithString:label("keyMethod")), method],
+                                         [NSTextField(labelWithString:label("passphrase")), secret],
+                                         [NSGridCell.emptyContentView, remember]])
+        controls.column(at: 0).width = Self.labelWidth
+        controls.column(at: 0).xPlacement = .trailing
+        controls.column(at: 1).xPlacement = .fill
+        controls.rowSpacing = 8
+        stack.addArrangedSubview(controls)
+        controls.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        let cancel = HostButton(label("cancel")) { [weak self] in self?.cancelEditor() }
+        cancel.keyEquivalent = "\u{1b}"
+        let save = HostButton(label("saveKey"))
+        save.keyEquivalent = "\r"
+        method.target = self
+        method.action = #selector(inputMethodChanged(_:))
+        let buttons = NSStackView(views: [cancel, save])
+        stack.addArrangedSubview(buttons)
+        let submit: (String, URL?) -> Void = { [weak self, weak save] code, file in
+            guard let self, self.operation == nil else { return }
+            var request: Payload = ["op":"saveKey","name":name.stringValue,"method":code,"remember":remember.state == .on]
+            if code == "file" {
+                guard let file else { return }
+                request["path"] = file.path
+            } else if code == "import" {
+                // The Finder offers the name of a copied file as text, which is not a key.
+                guard !TerminalView.holdsFile(.general) else { self.tell(label("keyIsFile")); return }
+                guard let pem = TerminalView.pasteText(from: .general) else { return }
+                guard pem.utf8.count <= 256 * 1024 else { self.tell(hostError("keySize")); return }
+                request["pem"] = pem
+            }
+            request["passphrase"] = secret.stringValue
+            secret.discardSecret()
+            save?.isEnabled = false
+            for control in [name, secret, method, remember] as [NSControl] { control.isEnabled = false }
+            self.send(request) { [weak self, weak save] result in
+                guard let self else { return }
+                save?.isEnabled = true
+                for control in [name, secret, method, remember] as [NSControl] { control.isEnabled = true }
+                guard result.ok, !result.data.string("id").isEmpty else {
+                    self.tell(hostError(result.string("code"),defaultKey:"write"))
+                    return
+                }
+                self.chosenID = result.data.string("id")
+                self.cancelEditor()
+            }
+        }
+        save.invoke = { [weak self] in
+            guard let self, let code = method.selectedItem?.representedObject as? String else { return }
+            guard code == "file" else { submit(code,nil); return }
+            guard let window = self.window, self.chooser == nil else { return }
+            let panel = NSOpenPanel()
+            panel.canChooseDirectories = false
+            panel.allowsMultipleSelection = false
+            panel.prompt = label("chooseKey")
+            self.chooser = panel
+            panel.beginSheetModal(for: window) { [weak self, weak panel] response in
+                guard let self, let panel, self.chooser === panel else { return }
+                self.chooser = nil
+                guard response == .OK, panel.url?.isFileURL == true else { return }
+                submit(code,panel.url)
+            }
+        }
+        changed?()
+        window?.makeFirstResponder(name)
+        stack.scrollToVisible(stack.bounds)
+    }
+}

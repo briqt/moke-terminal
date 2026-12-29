@@ -4,6 +4,14 @@
 import AppKit
 import CMoke
 
+@MainActor private final class PaneArea: NSView {
+    var changed: (() -> Void)?
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        changed?()
+    }
+}
+
 @MainActor final class Workspace: NSObject, NSWindowDelegate, NSToolbarDelegate {
     let window: NSWindow
     let host: Host
@@ -14,8 +22,18 @@ import CMoke
     private(set) var terminal = TerminalView()
     private(set) var rows = [SessionRow]()
     private(set) var current: SessionRow?
+    private(set) var hostsPage: HostsView?
+    private(set) var findBar: FindBar?
+    private var copyOnSelection = false
+    private var quickRightClick = false
+    private var confirmClose = true
+    private var halfPoints = 21
+    private var transparent = true
+    private var copyTicket: UUID?
     private var nextView: UInt64 = 0
     private var binding: UInt64 = 0
+    private var navigation: UInt64 = 0
+    private var remotePopup: NSPopover?
     private var prefersSidebar = true
     private var narrow = false
     private var sidebarWidth: CGFloat = 248
@@ -23,14 +41,17 @@ import CMoke
     private var closing = false
     private var checking = false
     var canRequestQuit: Bool { !checking || closing }
+    let feedback = Notice()
     private var card: NSView?
     private weak var passwordField: NSSecureTextField?
     private var inactive = false
+    private weak var paste: PasteAnswer?
     private var complete: (() -> Void)?
     private var cancel: (() -> Void)?
     private var stopped: () -> Void
     #if DEBUG
     var awaitingConfirmation: Bool { checking && card != nil && inspection == nil }
+    var asking: Bool { card != nil }
     func respond(_ yes: Bool) { if yes { acceptPanel() } else { rejectPanel() } }
     var inspect: ((Payload) -> Void)?
     var snapshot: ((Screen) -> Void)?
@@ -47,7 +68,8 @@ import CMoke
         window.isReleasedWhenClosed = false
         window.tabbingMode = .disallowed
         window.minSize = NSSize(width: 440, height: 360)
-        content.view = NSView()
+        let area = PaneArea()
+        content.view = area
         content.view.wantsLayer = true
         content.view.layer?.backgroundColor = NSColor.black.cgColor
         split.splitView.isVertical = true
@@ -71,10 +93,18 @@ import CMoke
         split.splitView.setPosition(248, ofDividerAt: 0)
         window.center()
         window.delegate = self
+        area.changed = { [weak self] in self?.refreshAppearance() }
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(refreshAppearance),
+            name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+        refreshAppearance()
+        sidebar.otherSessions = { [weak self] row, anchor in self?.showOthers(row, anchor) }
+        sidebar.showHosts = { [weak self] in self?.connect() }
+        sidebar.rename = { [weak self] row in self?.editTitle(row) }
         sidebar.choose = { [weak self] row in self?.select(row) }
         host.event = { [weak self] in self?.handle($0) }
         host.receive = { [weak self] in self?.display($0) }
-        host.failed = { [weak self] in self?.notice("busy") }
+        host.failed = { [weak self] in if self?.hostsPage == nil { self?.notice(hostError("operation")) } }
         host.stopped = { [weak self] in
             guard let self else { return }
             self.retire()
@@ -84,36 +114,128 @@ import CMoke
         }
     }
 
+    func applySettings(_ data: Payload) {
+        let theme = data.string("theme")
+        NSApp.appearance = theme == "light" ? NSAppearance(named: .aqua) :
+                           theme == "dark" ? NSAppearance(named: .darkAqua) : nil
+        window.appearance = NSApp.appearance
+        copyOnSelection = data["copyOnSelect"] as? Bool == true
+        quickRightClick = data["rightClickPaste"] as? Bool == true
+        confirmClose = data["confirmClose"] as? Bool != false
+        transparent = data["transparent"] as? Bool != false
+        halfPoints = Int(data.number("font"))
+        updateInput()
+        refreshAppearance()
+        updateSidebarWidth()
+    }
+
+    @objc private func refreshAppearance() {
+        guard !closing else { return }
+        let dark = window.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        let system = NSWorkspace.shared
+        host.appearance(dark: dark, high: system.accessibilityDisplayShouldIncreaseContrast)
+        let clear = transparent && !system.accessibilityDisplayShouldReduceTransparency
+        sidebar.view.wantsLayer = true
+        window.effectiveAppearance.performAsCurrentDrawingAppearance {
+            sidebar.view.layer?.backgroundColor = clear ? nil : NSColor.windowBackgroundColor.cgColor
+        }
+    }
+
+    private func updateInput() {
+        terminal.halfPoints = halfPoints
+        terminal.autoCopy = copyOnSelection
+        terminal.quickRightClick = quickRightClick
+    }
+
     private var focus: MokeFocus {
-        MokeFocus(view: current?.id ?? 0, binding: binding, attempt: current?.id ?? 0,
+        MokeFocus(view: current?.id ?? 0, binding: binding, attempt: current?.attempt ?? 0,
                   question: current?.question ?? 0)
     }
 
     @objc func newShell() { open(nil) }
     func open(_ target: Payload?) {
         guard !closing, !checking else { return }
+        if let target, target.fromConfig && (!target.isConfigHost || target.string("mode") != "native") { return }
         nextView += 1
+        let previous = current
         let row = SessionRow(nextView, host: target)
         rows.append(row)
         select(row)
-        var command: Payload = ["op": "open", "view": row.id]
-        if let target { command["host"] = target }
+        var command: Payload = ["op":"open", "view":row.id]
+        if let target { command["host"] = target.reference }
+        else if let previous, previous.hostID == nil {
+            command["after"] = previous.id
+            command["sourceAttempt"] = previous.attempt
+        }
+        submit(command, row: row, previous: previous)
+    }
+
+    @objc func reconnect() { restart(ssh: false) }
+    @objc func reconnectOverSSH() { restart(ssh: true) }
+    private func restart(ssh: Bool) {
+        guard let row = current, row.hostID != nil, row.stage == "disconnected",
+              row.openID == nil, !row.clearing, hostsPage == nil, !closing, !checking else { return }
+        row.restarting = true
+        row.phase = "starting"
+        row.stage = "connecting"
+        row.prompt = nil
+        dismiss()
+        updateSidebar()
+        var command: Payload = ["op":"restart", "view":row.id]
+        if ssh {
+            command["useSsh"] = true
+            command["attempt"] = row.attempt
+        }
+        submit(command, row: row)
+    }
+
+    private func submit(_ command: Payload, row: SessionRow, previous: SessionRow? = nil) {
+        let origin = navigation
         row.openID = host.send(command) { [weak self, weak row] result in
-            guard let self, let row, !self.closing, self.rows.contains(row) else { return }
+            guard let self, let row, !self.closing, self.rows.contains(row),
+                  row.openID == result.number("id") else { return }
             row.openID = nil
-            if !result.ok {
-                row.reason = result.string("code")
+            if !result.ok { self.connectionFailed(row, result.string("code")) }
+            else if let actual = self.rows.first(where: { $0.id == result.data.number("view") && $0.hostID == row.hostID }),
+                    actual !== row, self.current === row, self.navigation == origin {
+                self.select(actual)
+            } else if row.selecting && self.current === row { self.showState(row) }
+        }
+        if row.openID == nil {
+            if row.restarting {
+                row.restarting = false
                 row.phase = "failed"
-                row.prompt = nil
-                self.updateSidebar()
-                if self.current === row && !self.checking { self.showState(row) }
+                row.stage = "disconnected"
+                updateSidebar()
+                showState(row)
+            } else {
+                rows.removeAll { $0 === row }
+                current = previous
+                if let previous { select(previous) } else { connect() }
             }
         }
-        if row.openID == nil { row.phase = "failed"; showState(row) }
+    }
+
+    private func connectionFailed(_ row: SessionRow, _ reason: String) {
+        row.restarting = false
+        row.reason = reason
+        row.phase = "failed"
+        row.stage = "disconnected"
+        row.prompt = nil
+        updateSidebar()
+        if current === row && hostsPage == nil && !checking {
+            enableInput()
+            showState(row)
+        }
     }
 
     func select(_ row: SessionRow) {
         guard !checking, !closing, rows.contains(row) else { return }
+        navigation &+= 1
+        remotePopup?.close()
+        remotePopup = nil
+        hostsPage?.retire()
+        hostsPage = nil
         dismiss()
         current = row
         bind()
@@ -122,18 +244,37 @@ import CMoke
     }
 
     private func bind() {
+        hideFind()
+        copyTicket = nil
         terminal.retire()
         terminal.removeFromSuperview()
         binding += 1
         let next = TerminalView()
         terminal = next
+        updateInput()
         next.frame = content.view.bounds
         next.autoresizingMask = [.width, .height]
         content.view.addSubview(next, positioned: .below, relativeTo: nil)
+        feedback.bind(next)
+        showStatus()
         let target = focus
         next.sendKey = { [weak host] in host?.key(target, $0, $1, $2) }
         next.sendText = { [weak host] in host?.text(target, $0, paste: $1) }
-        next.presented = { [weak host] in host?.presented(target.binding, $0) }
+        next.sendPointer = { [weak self] serial, event in
+            guard let self, self.binding == target.binding else { return }
+            if event.action == 0 { self.copyTicket = nil }
+            self.host.pointer(target, serial, event)
+        }
+        next.copyText = { [weak self] in self?.copySelection(to: .general) }
+        next.selectText = { [weak self] in self?.selectAllText() }
+        next.showSearch = { [weak self] in self?.showFind() }
+        if let retained = current?.retained {
+            // The frozen frame belongs to the previous binding. Its display
+            // must not acknowledge a new candidate with the same serial.
+            next.image = retained
+        } else {
+            next.presented = { [weak host] in host?.presented(target.binding, $0) }
+        }
         next.resized = { [weak host] size in host?.surface(target, size) }
         next.hiddenInput = target.question != 0
         next.updateSize()
@@ -143,17 +284,21 @@ import CMoke
 
     private func enableInput() {
         let stage = current?.stage
-        terminal.acceptsInput = !inactive && !closing && !checking && card == nil && (stage == "ready" || stage == "asking")
+        terminal.acceptsInput = hostsPage == nil && !inactive && !closing && !checking && card == nil && (stage == "ready" || stage == "asking")
     }
     private func updateSidebar() {
-        window.title = current?.title ?? label("app")
+        window.title = hostsPage != nil ? label("hosts") : current?.sessionTitle ?? label("app")
         sessionTitle.stringValue = window.title
-        sidebar.update(rows, current: current)
+        sidebar.update(rows, current: current, showingHosts: hostsPage != nil)
+        hostsPage?.update(rows)
     }
     private func display(_ screen: Screen) {
-        guard screen.frame.view == current?.id, screen.frame.binding == binding,
-              screen.frame.attempt == current?.id else { return }
+        guard !closing, hostsPage == nil, let row = current, screen.frame.view == row.id,
+              screen.frame.binding == binding, screen.frame.attempt == row.attempt,
+              row.retained == nil, !row.restarting else { return }
         terminal.image = screen
+        feedback.position()
+        if row.stage == "disconnected" && row.hostID != nil { row.retained = screen }
         #if DEBUG
         snapshot?(screen)
         #endif
@@ -163,47 +308,148 @@ import CMoke
         #if DEBUG
         defer { inspect?(message) }
         #endif
+        if message.string("event") == "configChanged" {
+            if !inactive && !checking && !closing { hostsPage?.refreshSource() }
+            return
+        }
         guard !closing, let row = rows.first(where: { $0.id == message.number("view") }) else { return }
         let value = message["value"] as? Payload ?? [:]
         switch message.string("event") {
+        case "find":
+            guard current === row, let bar = findBar, terminal.findQuery != 0,
+                  value.number("query") == terminal.findQuery else { return }
+            if value["closed"] as? Bool == true { hideFind(send:false) }
+            else { bar.update(value) }
+            return
+        case "selectionReady":
+            if copyOnSelection, current === row, let f = terminal.shown?.frame,
+               value.number("attempt") == row.attempt, value.number("question") == row.question,
+               value.number("binding") == binding, value.number("serial") == f.serial,
+               value.number("selection") == f.selection, value.number("revision") == f.revision {
+                copySelection(to:.general, clear:false)
+            }
+            return
         case "session":
-            guard value.number("attempt") == row.id else { return }
-            if !value.string("name").isEmpty && value.string("source") == "local" { row.title = value.string("name") }
-            let rebind = row.question != value.number("question")
+            let attempt = value.number("attempt")
+            let rollback = value.number("rollbackFrom") == row.attempt && row.attempt > 0 &&
+                attempt == row.previousAttempt && value.string("stage") == "disconnected"
+            guard attempt != 0, rollback || (attempt >= row.attempt && attempt != row.retiredAttempt &&
+                  (!row.restarting || attempt > row.attempt)) else { return }
+            let changed = row.attempt != attempt
+            let selecting = row.selecting
+            if changed {
+                if rollback { row.retiredAttempt = row.attempt }
+                row.previousAttempt = row.attempt
+                row.attempt = attempt
+                row.managing = false
+                row.remoteError = ""
+                row.warnings.removeAll()
+                row.restarting = false
+                row.reason = ""
+                row.clearing = false
+                row.jump = false
+                if row.prompt?.number("attempt") != attempt { row.prompt = nil }
+            }
+            if !value.string("title").isEmpty { row.title = value.string("title") }
+            row.userTitle = value.string("userTitle")
+            row.automaticTitle = value.string("automaticTitle")
+            row.idle = value.string("idle")
+            var rebind = changed || row.question != value.number("question") ||
+                row.paneSample != value.number("paneSample")
+            row.failureDetail = value.string("failureDetail")
             row.phase = value.string("phase")
             row.stage = value.string("stage")
             row.question = value.number("question")
-            if current === row {
+            row.waiting = SessionRow.waiting(value.string("moshWait"), seconds: value.number("moshSeconds"))
+            if row.tmux {
+                row.destination = value.string("destination")
+                row.remoteName = value.string("remoteName")
+                row.paneSample = value.number("paneSample")
+                row.remote = RemoteList(row.otherSource ? value["remoteList"] as? Payload ?? [:] : [:])
+                if let popup = remotePopup?.contentViewController?.view as? RemotePicker, popup.source === row {
+                    if popup.attempt == row.attempt && row.otherSource { popup.update() }
+                    else { remotePopup?.close() }
+                }
+            }
+            if let jump = value["jump"] as? Bool { row.jump = jump }
+            row.oldFingerprint = value.string("oldFingerprint")
+            row.newFingerprint = value.string("newFingerprint")
+            if !value.string("reason").isEmpty { row.reason = value.string("reason") }
+            if row.stage == "disconnected" {
+                row.prompt = nil
+                if row.hostID != nil && current === row && terminal.image?.frame.view == row.id {
+                    row.retained = terminal.image
+                }
+            }
+            if row.retained != nil && (row.stage == "ready" || row.stage == "asking") {
+                row.retained = nil
+                rebind = true
+            }
+            if current === row && hostsPage == nil {
+                if row.stage != "ready" { hideFind() }
+                if (changed || (selecting && !row.selecting && card is RemotePicker)) && !checking { dismiss() }
                 if rebind { bind() }
                 enableInput()
-                if row.stage == "disconnected" && !checking { showState(row) }
+                if !checking && (row.stage == "disconnected" || (changed && row.prompt != nil) ||
+                    (row.selecting && row.prompt == nil && (card == nil || card is RemotePicker))) {
+                    showState(row)
+                }
             }
-        case "trustNotSaved":
-            guard value.number("attempt") == row.id else { return }
-            row.trustNotSaved = true
-        case "ask":
-            guard value.number("attempt") == row.id else { return }
+        case "trustNotSaved", "passwordNotSaved":
+            guard let source = row.warningSource(value) else { return }
+            let note = source + " · " + hostError(message.string("event"))
+            if !row.warnings.contains(note) { row.warnings.append(note) }
+            if current === row, card == nil, hostsPage == nil { showStatus() }
+            return
+        case "ask", "manageAsk":
+            let attempt = value.number("attempt")
+            guard attempt != 0 else { return }
+            if message.string("event") == "manageAsk" {
+                guard value["command"] != nil, row.acceptsPrompt(value),
+                      row.managementAttempt == 0 || row.managementAttempt == attempt else { return }
+                row.managementAttempt = attempt
+            } else {
+                guard value["command"] == nil, attempt >= row.attempt, attempt != row.retiredAttempt,
+                      !row.restarting || attempt > row.attempt else { return }
+            }
+            guard row.matches(value) else {
+                if let id = row.openID { host.cancel(id) }
+                if current === row && !checking && hostsPage == nil { notice(hostError("conflict")) }
+                return
+            }
             row.prompt = value
-            if row === current && !checking { showState(row) }
-        case "dismiss":
-            if row.prompt?.number("ask") == value.number("ask"), value.number("attempt") == row.id {
+            if row === current && row.acceptsPrompt(value) && !checking && hostsPage == nil { showState(row) }
+        case "dismiss", "manageDismiss":
+            if row.samePrompt(value) {
                 row.prompt = nil
-                if row === current && !checking { dismiss() }
+                if row === current && !checking && hostsPage == nil {
+                    dismiss()
+                    if row.selecting { showState(row) }
+                }
             }
         case "pasteConfirm":
-            guard current === row && !checking else { return }
-            let preview = (value["first"] as? [String] ?? []).joined(separator: "\n")
-            let answer = { [weak self] (yes: Bool) in
-                self?.dismiss()
-                _ = self?.host.send(["op":"pasteDecision", "view":row.id, "token":value.number("token"), "accept":yes])
+            let token = value.number("token")
+            if value["closed"] as? Bool == true {
+                if let paste, paste.view == row.id, paste.token == token { dismiss() }
+                return
             }
-            panel(label("pasteTitle"), detail: preview, confirm: label("paste"),
-                  accept: { answer(true) }, reject: { answer(false) })
+            let answer = PasteAnswer(host, view: row.id, token: token)
+            guard current === row && !checking && hostsPage == nil else { return }
+            let preview = (value["first"] as? [String] ?? []).joined(separator: "\n")
+            let lines = value.number("lines")
+            panel(lines == 1 ? label("pasteLine") : String(format: label("pasteTitle"), lines),
+                  detail: label("pasteNote") + "\n\n" + preview, confirm: label("paste"),
+                  accept: { [weak self] in answer.give(true); self?.dismiss() },
+                  reject: { [weak self] in self?.dismiss() })
+            paste = answer
         case "exit":
+            if let picker = remotePopup?.contentViewController?.view as? RemotePicker, picker.source === row { remotePopup?.close() }
             rows.removeAll { $0 === row }
             if current === row {
                 current = nil
-                if let next = rows.last {
+                if hostsPage != nil && !checking {
+                    current = rows.last
+                } else if let next = rows.last {
                     // A pending inspection and its confirmation belong to
                     // the departed row. Neither may close its replacement.
                     let interrupted = checking
@@ -214,10 +460,39 @@ import CMoke
                 } else { finish() }
             }
         case "error":
-            if current === row && message.string("code") != "stale" { notice("failed") }
+            let code = message.string("code")
+            if current === row && !["busy", "stale", "changed", "cancelled", "closed"].contains(code) {
+                notice(hostError("operation"))
+            }
         default: break
         }
         updateSidebar()
+        showStatus()
+    }
+
+    func rename(_ row: SessionRow, title: String) {
+        guard !closing, !checking, rows.contains(row), row.attempt > 0 else { return }
+        host.send(["op":"rename", "view":row.id, "attempt":row.attempt, "title":title]) { [weak self] reply in
+            if !reply.ok && reply.string("code") != "stale" { self?.notice(hostError("operation")) }
+        }
+    }
+    private func editTitle(_ row: SessionRow) {
+        guard !checking, !closing, rows.contains(row), row.attempt > 0, window.attachedSheet == nil else { return }
+        let attempt = row.attempt
+        let panel = NSAlert()
+        panel.messageText = label("editTitle")
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 288, height: 24))
+        field.stringValue = row.userTitle
+        // The name of a remote session stays in front of what is typed here.
+        field.placeholderString = [row.automaticTitle, row.remoteName].first { !$0.isEmpty } ?? label("automaticTitle")
+        panel.accessoryView = field
+        panel.addButton(withTitle: label("save"))
+        panel.addButton(withTitle: label("cancel"))
+        panel.window.initialFirstResponder = field
+        panel.beginSheetModal(for: window) { [weak self, weak row] answer in
+            guard let self, let row, row.attempt == attempt, answer == .alertFirstButtonReturn else { return }
+            self.rename(row, title: field.stringValue)
+        }
     }
 
     @objc func nextSession() {
@@ -229,7 +504,8 @@ import CMoke
         side.isCollapsed.toggle()
         if !narrow { prefersSidebar = !side.isCollapsed }
     }
-    func windowDidResize(_ note: Notification) {
+    func windowDidResize(_ note: Notification) { updateSidebarWidth(); feedback.position() }
+    private func updateSidebarWidth() {
         if !side.isCollapsed { sidebarWidth = max(200, sidebar.view.bounds.width) }
         let width = sidebarWidth
         let compact = split.view.bounds.width - width - 1 < 80 * terminal.grid.width + 2 * terminal.grid.inset
@@ -240,14 +516,16 @@ import CMoke
     }
     func windowDidResignKey(_ note: Notification) {
         inactive = true
+        copyTicket = nil
         terminal.acceptsInput = false
     }
     func windowDidBecomeKey(_ note: Notification) {
         inactive = false
-        if current != nil && card == nil && !closing { bind() }
+        if !checking && !closing { hostsPage?.refreshSource() }
+        if current != nil && hostsPage == nil && card == nil && !closing { bind() }
     }
     func windowDidChangeOcclusionState(_ note: Notification) {
-        guard !closing, current != nil, window.isVisible || window.isMiniaturized else { return }
+        guard !closing, hostsPage == nil, current != nil, window.isVisible || window.isMiniaturized else { return }
         if window.occlusionState.contains(.visible) {
             bind()
         } else {
@@ -259,70 +537,195 @@ import CMoke
     // All questions live in the originating pane. Changing selection replaces
     // that pane's input client, never the connection or the underlying prompt.
     private func showState(_ row: SessionRow) {
-        if let prompt = row.prompt {
+        guard hostsPage == nil, !checking, !closing, row === current else { return }
+        if let prompt = row.prompt, row.acceptsPrompt(prompt) {
             let trust = prompt.string("kind") == "trust"
+            let passphrase = prompt.string("kind") == "passphrase"
             let password = NSSecureTextField()
-            password.placeholderString = label("password")
-            var detail = prompt.string("user") + "@" + prompt.string("address") + " · " + String(prompt.number("port"))
-            if row.trustNotSaved { detail += "\n" + label("trustNotSaved") }
-            panel(trust ? label("verify") : label("login"),
-                  detail: trust ? detail + "\n" + prompt.string("algorithm") + "\n" + prompt.string("fingerprint") + "\n" + label("temporary") : detail,
-                  fields: trust ? [] : [password], confirm: label(trust ? "trust" : "connect"),
+            let save = NSButton(checkboxWithTitle: label("savePassword"), target: nil, action: nil)
+            let canSave = !trust && !passphrase && !row.fromConfig
+            let retry = prompt["again"] as? Bool == true ? "\n" + hostError("passwordRejected") : ""
+            password.placeholderString = label(passphrase ? "passphrase" : "password")
+            let detail = (prompt["jump"] as? Bool == true ? label("jumpHost") + " · " : "") + prompt.endpoint
+            panel(trust ? label("verify") : label(passphrase ? "passphrase" : "login"),
+                  detail: trust ? detail + "\n" + prompt.string("algorithm") + "\n" + prompt.string("fingerprint") + "\n" + label("verifyNote") : detail + retry,
+                  fields: trust ? [] : [password], accessory: canSave ? save : nil, confirm: label(trust ? "trust" : "connect"),
                   accept: { [weak self, weak row] in
                 guard let self, let row, self.current === row,
-                      row.prompt?.number("ask") == prompt.number("ask") else { return }
+                      row.samePrompt(prompt) else { return }
                 var command: Payload = ["op":"answer","view":row.id,"attempt":prompt.number("attempt"),"ask":prompt.number("ask")]
-                if trust { command["accept"] = true } else { command["value"] = password.stringValue }
+                if trust { command["accept"] = true }
+                else {
+                    command["value"] = password.stringValue
+                    if canSave && save.state == .on { command["save"] = true }
+                }
                 self.dismiss()
-                self.host.send(command) { [weak self, weak row] reply in
+                let result: (Payload) -> Void = { [weak self, weak row] reply in
                     guard let self, let row, !reply.ok, self.current === row,
-                          !self.closing, !self.checking else { return }
+                          row.samePrompt(prompt), !self.closing, !self.checking else { return }
                     self.showState(row)
                 }
+                if self.host.send(command, completion: result) == nil { result([:]) }
             }, reject: { [weak self, weak row] in
-                guard let self, let row, let id = row.openID else { return }
+                guard let self, let row, self.current === row, let id = row.openID,
+                      row.samePrompt(prompt) else { return }
                 self.dismiss()
                 self.host.cancel(id)
             })
-        } else if row.phase == "failed" || row.phase == "ended" {
-            panel(row.detail, detail: "", confirm: label("close"), accept: { [weak self] in
-                self?.dismiss()
-                self?.closeCurrent()
-            })
+        } else if row.stage == "disconnected" {
+            showDisconnect(row)
+        } else if row.selecting {
+            if let picker = card as? RemotePicker, picker.source === row, picker.attempt == row.attempt {
+                picker.update()
+            } else {
+                clearPanel()
+                let picker = remotePicker(row, inline:true)
+                picker.frame = content.view.bounds
+                picker.autoresizingMask = [.width, .height]
+                content.view.addSubview(picker)
+                card = picker
+                enableInput()
+                picker.showFocus()
+            }
         }
+
+    }
+
+    private func showStatus() {
+        guard !closing, !checking, hostsPage == nil, let row = current, card == nil else { return }
+        if row.stage == "disconnected" { return }
+        let status = !row.waiting.isEmpty ? row.waiting :
+            (row.hostID != nil && row.phase == "starting" && row.prompt == nil ? label("connecting") : nil)
+        feedback.connection(status)
+        if row.phase == "ready", !row.warnings.isEmpty {
+            feedback.show(row.warnings.joined(separator: "  ·  "))
+            row.warnings.removeAll()
+        }
+    }
+
+    private func showDisconnect(_ row: SessionRow) {
+        clearPanel()
+        terminal.acceptsInput = false
+        let changed = row.reason == "changed" && !row.oldFingerprint.isEmpty && !row.newFingerprint.isEmpty
+        var actions = [NSButton(title: label("close"), target: self, action: #selector(closeCurrent))]
+        if !row.failureDetail.isEmpty && !changed {
+            actions = [HostButton(label("failureDetails")) { [weak self, weak row] in
+                guard let self, let row, self.current === row, row.stage == "disconnected" else { return }
+                self.panel(row.detail, detail: row.failureDetail, confirm: label("ok"), accept: { [weak self] in
+                    self?.dismiss()
+                    self?.showState(row)
+                })
+            }]
+        }
+        if changed {
+            let clear = NSButton(title: label("clearPin"), target: self, action: #selector(confirmClear))
+            clear.isEnabled = !row.clearing
+            actions.append(clear)
+        } else if row.hostID != nil {
+            let stale = row.fromConfig && row.reason == "conflict"
+            let retry = NSButton(title: label(stale ? "hosts" : "reconnect"), target: self,
+                                 action: stale ? #selector(connect) : #selector(reconnect))
+            if ["moshMissing", "moshNoReply"].contains(row.reason) {
+                let ssh = NSButton(title: label("useSSH"), target: self, action: #selector(reconnectOverSSH))
+                ssh.isEnabled = row.openID == nil && !row.clearing
+                actions.append(ssh)
+            }
+            retry.isEnabled = row.openID == nil && !row.clearing
+            actions.append(retry)
+        }
+        feedback.ended((row.jump ? row.hopName + " · " : "") + row.detail, actions: actions)
+    }
+
+    private func fingerprintDetails(_ row: SessionRow) -> String {
+        [row.hopName, row.detail, label("previousFingerprint") + " " + row.oldFingerprint,
+         label("presentedFingerprint") + " " + row.newFingerprint].joined(separator: "\n")
+    }
+
+    @objc private func confirmClear() {
+        guard let row = current, row.reason == "changed", !row.clearing,
+              !row.oldFingerprint.isEmpty, !row.newFingerprint.isEmpty, hostsPage == nil,
+              !checking, !closing else { return }
+        let attempt = row.attempt
+        let saved = row.oldFingerprint
+        let presented = row.newFingerprint
+        let jump = row.jump
+        let currentPin = { [weak row] in
+            guard let row else { return false }
+            return row.attempt == attempt && row.jump == jump &&
+                row.oldFingerprint == saved && row.newFingerprint == presented
+        }
+        panel(label("confirmClearPin"), detail: fingerprintDetails(row) + "\n\n" + label("clearNote"),
+              confirm: label("clear"), destructive: true, accept: { [weak self, weak row] in
+            guard let self, let row, self.current === row, currentPin(), !row.clearing else { return }
+            row.clearing = true
+            self.showDisconnect(row)
+            let result: (Payload) -> Void = { [weak self, weak row] reply in
+                guard let self, let row, currentPin(), self.rows.contains(row) else { return }
+                row.clearing = false
+                if reply.ok {
+                    row.reason = "clearedPin"
+                    row.oldFingerprint = ""
+                    row.newFingerprint = ""
+                }
+                self.updateSidebar()
+                guard self.current === row, self.hostsPage == nil, !self.checking, !self.closing else { return }
+                if reply.ok { self.showDisconnect(row) }
+                else {
+                    self.panel(hostError("clearFailed"), detail: hostError(reply.string("code"), defaultKey: "conflict"),
+                               confirm: label("ok"), accept: { [weak self, weak row] in
+                        if let self, let row, self.current === row { self.showState(row) }
+                    })
+                }
+            }
+            let command: Payload = ["op":"clearFingerprint","view":row.id,"attempt":attempt,"jump":jump,"saved":saved]
+            if self.host.send(command, completion: result) == nil { result(["code":"busy"]) }
+        }, reject: { [weak self, weak row] in
+            if let self, let row, self.current === row { self.showState(row) }
+        })
     }
 
     @objc func connect() {
         guard !checking && !closing else { return }
-        let address = NSTextField()
-        let user = NSTextField()
-        let port = NSTextField(string: "22")
-        for (field, key) in [(address,"address"),(user,"user"),(port,"port")] {
-            field.placeholderString = label(key)
-            field.setAccessibilityLabel(label(key))
+        if hostsPage != nil { updateSidebar(); return }
+        navigation &+= 1
+        remotePopup?.close()
+        remotePopup = nil
+        hideFind()
+        clearPanel()
+        feedback.removeFromSuperview()
+        terminal.retire()
+        terminal.isHidden = true
+        host.surface(MokeFocus(view: 0, binding: binding, attempt: 0, question: 0), MokeSize())
+        let page = HostsView(host: host)
+        page.frame = content.view.bounds
+        page.autoresizingMask = [.width, .height]
+        page.open = { [weak self, weak page] card in
+            guard let self, let page, self.hostsPage === page else { return }
+            self.open(card)
         }
-        panel(label("ssh"), detail: label("ephemeral"), fields: [address,user,port], confirm: label("connect"),
-              accept: { [weak self] in
-            guard let self else { return }
-            let request: Payload = ["op":"saveHost","address":address.stringValue,
-                                    "port":Int(port.stringValue) ?? 0,"user":user.stringValue]
-            self.dismiss()
-            self.host.send(request) { [weak self] reply in
-                if reply.ok { self?.open(reply.data) } else { self?.notice("invalid") }
-            }
-        }, reject: { [weak self] in self?.dismiss() })
+        page.back = { [weak self, weak page] in
+            guard let self, let page, self.hostsPage === page else { return }
+            if let current = self.current { self.select(current) }
+            else { self.newShell() }
+        }
+        hostsPage = page
+        content.view.addSubview(page)
+        updateSidebar()
+        page.reload()
     }
 
-    private func notice(_ key: String) {
-        guard !closing && !checking else { return }
-        panel(label(key), detail: "", confirm: label("ok"), accept: { [weak self] in self?.dismiss() })
+    private func notice(_ text: String) {
+        guard !closing, !checking, hostsPage == nil else { return }
+        feedback.show(text)
     }
 
-    private func panel(_ title: String, detail: String, fields: [NSTextField] = [], confirm: String,
-                       accept: @escaping () -> Void, reject: (() -> Void)? = nil) {
+    /// Return confirms, except where that would end or delete something: there it cancels.
+    private func panel(_ title: String, detail: String, fields: [NSTextField] = [], accessory: NSView? = nil, confirm: String,
+                       destructive: Bool = false, accept: @escaping () -> Void, reject: (() -> Void)? = nil) {
         dismiss()
         terminal.acceptsInput = false
-        let pane = NSVisualEffectView()
+        let pane = PanelView()
+        pane.escape = reject
         pane.material = .contentBackground
         pane.blendingMode = .withinWindow
         pane.frame = content.view.bounds
@@ -345,14 +748,17 @@ import CMoke
             stack.addArrangedSubview(field)
             field.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         }
+        if let accessory { stack.addArrangedSubview(accessory) }
         let actions = NSStackView()
+        let yes = NSButton(title: confirm, target: self, action: #selector(acceptPanel))
+        yes.hasDestructiveAction = destructive
+        var standard = yes
         if reject != nil {
             let no = NSButton(title: label("cancel"), target: self, action: #selector(rejectPanel))
-            no.keyEquivalent = "\u{1b}"
+            if destructive { standard = no }
             actions.addArrangedSubview(no)
         }
-        let yes = NSButton(title: confirm, target: self, action: #selector(acceptPanel))
-        yes.keyEquivalent = "\r"
+        standard.keyEquivalent = "\r"
         actions.addArrangedSubview(yes)
         stack.addArrangedSubview(actions)
         pane.addSubview(stack)
@@ -365,10 +771,11 @@ import CMoke
         if !detail.isEmpty { notes.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
         content.view.addSubview(pane)
         card = pane
+        feedback.connection(nil)
         passwordField = fields.first { $0 is NSSecureTextField } as? NSSecureTextField
         complete = accept
         cancel = reject
-        window.makeFirstResponder((fields.first as NSView?) ?? yes)
+        window.makeFirstResponder((fields.first as NSView?) ?? standard)
     }
     @objc private func acceptPanel() { complete?() }
     @objc private func rejectPanel() { cancel?() }
@@ -376,11 +783,7 @@ import CMoke
         complete = nil
         cancel = nil
         if let passwordField {
-            // The window shares its editor. Clear only the one still
-            // attached to this field, before removing it from the window.
-            passwordField.currentEditor()?.string = ""
-            passwordField.abortEditing()
-            passwordField.stringValue = ""
+            passwordField.discardSecret()
             self.passwordField = nil
         }
         card?.removeFromSuperview()
@@ -389,14 +792,23 @@ import CMoke
     private func dismiss() {
         clearPanel()
         enableInput()
-        window.makeFirstResponder(terminal)
+        if hostsPage == nil { window.makeFirstResponder(terminal); showStatus() }
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool { requestClose(); return false }
-    @objc func closeCurrent() { requestClose(one: rows.count > 1) }
+    @objc func closeCurrent() {
+        if let hostsPage { hostsPage.back?() }
+        else if let row = current, row.tmux {
+            if let id = row.openID { host.cancel(id); return }
+            if row.destination == "pending" || row.attempt == 0 { closePending(row) }
+            else { disconnect(row) }
+        } else { requestClose(one: rows.count > 1) }
+    }
     var cancelledQuit: (() -> Void)?
     func requestClose(one: Bool = false) {
         guard !closing, !checking else { return }
+        remotePopup?.close()
+        hostsPage?.suspendRequests()
         checking = true
         terminal.acceptsInput = false
         let row = one ? current : nil
@@ -417,13 +829,14 @@ import CMoke
                     self.host.send(["op":"close","view":row.id])
                 } else { self.finish() }
             }
-            if !running && !unknown { close(); return }
+            if (one && self.rows.count > 1 && !self.confirmClose) || (!running && !unknown) { close(); return }
             self.panel(label(one ? "closeSession" : "closeWindow"),
                        detail: label(running ? "running" : "unknown"), confirm: label("close"),
-                       accept: close, reject: { [weak self] in
+                       destructive: true, accept: close, reject: { [weak self] in
                 guard let self else { return }
                 self.checking = false
                 self.dismiss()
+                self.hostsPage?.resumeRequests()
                 if let row = self.current { self.showState(row) }
                 self.cancelledQuit?()
             })
@@ -434,9 +847,15 @@ import CMoke
     private var inspection: UUID?
     private func retire() {
         closing = true
+        feedback.removeFromSuperview()
+        remotePopup?.close()
+        remotePopup = nil
         inspection = nil
         checking = false
         clearPanel()
+        hideFind(send:false)
+        hostsPage?.retire()
+        hostsPage = nil
         terminal.retire()
     }
     private func finish() {
@@ -472,5 +891,362 @@ import CMoke
         item.action = action
         item.target = self
         return item
+    }
+}
+
+/// The answer to one question about a paste. The terminal waits for it, so whatever drops it
+/// unanswered has refused: another panel, another session, or a window that can't ask now.
+@MainActor private final class PasteAnswer {
+    let view: UInt64
+    let token: UInt64
+    private let host: Host
+    private var given = false
+
+    init(_ host: Host, view: UInt64, token: UInt64) {
+        self.host = host
+        self.view = view
+        self.token = token
+    }
+    // Only this window holds it, on the main thread.
+    deinit { MainActor.assumeIsolated { give(false) } }
+
+    func give(_ yes: Bool) {
+        guard !given else { return }
+        given = true
+        host.send(["op":"pasteDecision", "view":view, "token":token, "accept":yes])
+    }
+}
+
+/// Escape cancels whichever button Return belongs to.
+private final class PanelView: NSVisualEffectView {
+    var escape: (() -> Void)?
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.keyCode == 53, let escape { escape(); return true }
+        return super.performKeyEquivalent(with: event)
+    }
+}
+
+extension Workspace {
+    private func remotePicker(_ source: SessionRow, inline: Bool) -> RemotePicker {
+        let picker = RemotePicker(source, inline: inline)
+        picker.close = { [weak self, weak picker] in
+            guard let self, let picker else { return }
+            if inline {
+                if self.card === picker && self.current === source { self.closeCurrent() }
+            } else { self.remotePopup?.close() }
+        }
+        picker.action = { [weak self, weak picker] operation, generation in
+            guard let self, let picker else { return }
+            self.chooseRemote(picker, operation, generation)
+        }
+        return picker
+    }
+
+    private func showOthers(_ row: SessionRow, _ anchor: NSView) {
+        guard !checking, !closing, rows.contains(row), row.otherSource else { return }
+        remotePopup?.close()
+        let picker = remotePicker(row, inline: false)
+        let controller = NSViewController()
+        controller.view = picker
+        let popup = NSPopover()
+        popup.behavior = .transient
+        popup.contentViewController = controller
+        popup.contentSize = NSSize(width: 430, height: 380)
+        remotePopup = popup
+        popup.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxX)
+        picker.showFocus()
+    }
+
+    private func chooseRemote(_ picker: RemotePicker, _ operation: RemoteAction, _ generation: UInt64) {
+        let source = picker.source
+        let list = source.remote
+        guard !checking, !closing, rows.contains(source), source.otherSource,
+              source.attempt == picker.attempt, source.openID == nil, !list.busy,
+              list.generation == generation,
+              picker.inline ? card === picker : (remotePopup?.isShown == true &&
+                                                 remotePopup?.contentViewController?.view === picker)
+        else { picker.showError(hostError("manage.stale")); return }
+        var command: Payload = ["attempt":source.attempt,"generation":generation]
+        var landing = source.id
+        var management = false
+        var follow = false
+        switch operation {
+        case .refresh:
+            command["op"] = "remoteRefresh"
+        case .shell:
+            guard picker.inline, list.shell, source.selecting else { picker.showError(hostError("manage.stale")); return }
+            command["op"] = "remoteShell"
+        case .select(let token):
+            guard let item = list.item(token) else { picker.showError(hostError("manage.stale")); return }
+            command["op"] = "remoteSelect"
+            command["token"] = token
+            landing = item.number("landing")
+            follow = true
+        case .create(let name):
+            guard list.canCreate else { picker.showError(hostError("manage.stale")); return }
+            command["op"] = "remoteCreate"
+            command["name"] = name
+            landing = list.landing
+            management = true
+            follow = true
+        case .rename(let token, let name):
+            guard list.item(token)?["canManage"] as? Bool == true else { picker.showError(hostError("manage.stale")); return }
+            command["op"] = "remoteRename"
+            command["token"] = token
+            command["name"] = name
+            management = true
+        }
+        let fresh = landing == 0
+        let target: SessionRow
+        let original = current
+        if fresh {
+            nextView += 1
+            target = SessionRow(nextView, host: source.target)
+            rows.append(target)
+        } else if let row = rows.first(where: { $0.id == landing && $0.hostID == source.hostID }),
+                  row.tmux, row.openID == nil, !row.disconnecting {
+            target = row
+        } else { picker.showError(hostError("manage.stale")); return }
+        command["view"] = target.id
+        let before = target.attempt
+        let reuse = !fresh && target.destination != "pending" && target.stage != "disconnected"
+        if follow {
+            command["sourceView"] = source.id
+            command["targetAttempt"] = before
+            if !management { command["reuseOnly"] = reuse }
+        }
+        if fresh || ((management || (follow && !reuse)) && (current !== target || hostsPage != nil)) {
+            select(target)
+        }
+        let origin = navigation
+        target.managementAttempt = 0
+        target.managing = management
+        target.remoteError = ""
+        let complete: (Payload) -> Void = { [weak self, weak target, weak source, weak picker] result in
+            guard let self, let target, !self.closing, self.rows.contains(target),
+                  target.openID == result.number("id") || (target.openID == nil && result["id"] == nil) else { return }
+            target.openID = nil
+            target.managing = false
+            if target.prompt?["command"] != nil {
+                target.prompt = nil
+                if self.current === target && !self.checking { self.dismiss() }
+            }
+            let active = self.navigation == origin && !self.checking && self.hostsPage == nil
+            let actual = self.rows.first { $0.id == result.data.number("view") && $0.hostID == target.hostID }
+            if fresh && target.attempt == 0 && (!result.ok || actual !== target) {
+                self.rows.removeAll { $0 === target }
+                if self.current === target {
+                    if let original, self.rows.contains(original) { self.select(original) }
+                    else if let next = self.rows.last { self.select(next) }
+                    else { self.finish() }
+                }
+            }
+            if result.ok {
+                if active && follow, let actual { self.select(actual) }
+                else if active && self.current === target && target.selecting && management {
+                    self.clearPanel()
+                    self.showState(target)
+                }
+            } else if target.attempt != before && target.stage == "disconnected" {
+                self.connectionFailed(target,result.string("code"))
+            } else if result.string("status") != "cancelled", result.string("code") != "busy",
+                      let source, self.rows.contains(source) {
+                let key = result.string("code")
+                let text = management && result["notApplied"] as? Bool != true ?
+                    hostError("manage.unknown") : hostError("manage." + key, defaultKey: "manage.stale")
+                source.remoteError = text
+                if active && self.current === source {
+                    if let picker, self.card === picker { picker.showError(text) }
+                    else if source.selecting { self.showState(source); (self.card as? RemotePicker)?.showError(text) }
+                    else {
+                        self.notice(text)
+                    }
+                }
+            }
+            if self.current === target && !self.checking && target.selecting && self.card == nil { self.showState(target) }
+            (self.card as? RemotePicker)?.update()
+            (self.remotePopup?.contentViewController?.view as? RemotePicker)?.update()
+            self.updateSidebar()
+        }
+        target.openID = host.send(command,completion:complete)
+        if target.openID == nil { complete(["code":"busy","notApplied":true]); return }
+        if !picker.inline && (follow || management) { remotePopup?.close() }
+        picker.update()
+        updateSidebar()
+    }
+
+    private func closePending(_ row: SessionRow) {
+        guard !checking, !closing, !row.disconnecting, row === current else { return }
+        row.disconnecting = true
+        let finished: (Payload) -> Void = { [weak self, weak row] reply in
+            guard let self, let row, self.rows.contains(row), !self.closing else { return }
+            row.disconnecting = false
+            if !reply.ok && self.current === row && !self.checking {
+                self.remoteCloseError(row)
+            }
+        }
+        if host.send(["op":"close","view":row.id], completion: finished) == nil { finished([:]) }
+    }
+
+    private func remoteCloseError(_ row: SessionRow) {
+        dismiss()
+        showState(row)
+        notice(hostError("manage.stale"))
+    }
+
+    private func disconnect(_ row: SessionRow) {
+        guard !checking, !closing, !row.disconnecting else { return }
+        checking = true
+        terminal.acceptsInput = false
+        let attempt = row.attempt
+        let ticket = UUID()
+        inspection = ticket
+        let decide: (Payload) -> Void = { [weak self, weak row] reply in
+            guard let self, let row, self.inspection == ticket, self.current === row else { return }
+            self.inspection = nil
+            let token = reply.data.string("closeToken")
+            let action = reply.data.string("action")
+            guard reply.ok, !token.isEmpty, row.attempt == attempt, ["ask","close"].contains(action) else {
+                self.checking = false
+                self.remoteCloseError(row)
+                return
+            }
+            let commit = { [weak self, weak row] in
+                guard let self, let row, self.current === row else { return }
+                self.checking = false
+                self.dismiss()
+                guard row.attempt == attempt else { self.remoteCloseError(row); return }
+                row.disconnecting = true
+                self.terminal.acceptsInput = false
+                let finished: (Payload) -> Void = { [weak self, weak row] result in
+                    guard let self, let row, self.rows.contains(row), !self.closing else { return }
+                    row.disconnecting = false
+                    if !result.ok && self.current === row && !self.checking { self.remoteCloseError(row) }
+                }
+                let command: Payload = ["op":"close","view":row.id,"attempt":attempt,"closeToken":token]
+                if self.host.send(command,completion:finished) == nil { finished([:]) }
+            }
+            if action == "close" { commit(); return }
+            let text = reply.data["unknown"] as? Bool == true ? label("remoteUncertain") :
+                [row.group, reply.data.string("name")].filter { !$0.isEmpty }.joined(separator:" · ") + "\n" +
+                label(row.destination == "remote" ? "disconnectRemote" : "disconnectPlain")
+            self.panel(label("askDisconnect"),detail:text,confirm:label("disconnect"),
+                       destructive:true,accept:commit,reject:{ [weak self, weak row] in
+                guard let self, let row else { return }
+                self.checking = false
+                self.dismiss()
+                self.showState(row)
+            })
+        }
+        let command: Payload = ["op":"remoteCloseCheck","view":row.id,"attempt":attempt,"confirmClose":confirmClose || rows.count <= 1]
+        if host.send(command,completion:decide) == nil { decide([:]) }
+        DispatchQueue.main.asyncAfter(deadline:.now() + 1.5) { decide([:]) }
+    }
+}
+
+extension Workspace {
+    private func selectedGrid() -> Payload? {
+        guard let row = current, row.stage == "ready", row.question == 0, hostsPage == nil,
+              !inactive, !checking, !closing, card == nil, terminal.acceptsInput,
+              window.firstResponder === terminal, let screen = terminal.shown else { return nil }
+        let f = screen.frame
+        guard f.view == row.id, f.binding == binding, f.attempt == row.attempt else { return nil }
+        return ["view":row.id, "binding":binding, "attempt":row.attempt, "question":row.question,
+                "serial":f.serial, "selection":f.selection, "revision":f.revision, "paneSample":row.paneSample]
+    }
+
+    func copySelection(to board: NSPasteboard, clear: Bool = true) {
+        guard var request = selectedGrid(), request.number("selection") != 0,
+              board.name != .general || window.isKeyWindow else { return }
+        request["op"] = "copy"
+        let ticket = UUID()
+        copyTicket = ticket
+        let before = board.changeCount
+        host.send(request) { [weak self] result in
+            guard let self, self.copyTicket == ticket else { return }
+            self.copyTicket = nil
+            guard result.ok, let text = result.data["text"] as? String,
+                  let current = self.selectedGrid(), board.changeCount == before,
+                  board.name != .general || self.window.isKeyWindow,
+                  ["view","binding","attempt","question","paneSample","selection","revision"].allSatisfy({
+                      current.number($0) == request.number($0)
+                  }),
+                  result.data.number("selection") == request.number("selection"),
+                  result.data.number("revision") == request.number("revision") else { return }
+            // Blank cells alone must not replace what was copied before.
+            if !text.isEmpty {
+                board.clearContents()
+                guard board.setString(text, forType:.string) else {
+                    self.notice(label("copyTextFailed"))
+                    return
+                }
+            }
+            guard clear else { return }
+            var done = request
+            done["op"] = "copyDone"
+            self.host.send(done)
+        }
+    }
+
+    private func selectAllText() {
+        guard var request = selectedGrid() else { return }
+        copyTicket = nil
+        request["op"] = "selectAll"
+        host.send(request)
+    }
+
+    @objc func showFind() {
+        guard !checking, !closing, !inactive, card == nil, hostsPage == nil,
+              current?.stage == "ready", terminal.acceptsInput else { return }
+        if let bar = findBar { window.makeFirstResponder(bar.field); bar.field.selectText(nil); return }
+        terminal.discardComposition()
+        let bar = FindBar(view: focus.view)
+        let width = min(410, max(1, content.view.bounds.width - 16))
+        bar.frame = NSRect(x:content.view.bounds.width - width - 8, y:content.view.bounds.height - 52,
+                           width:width,height:44)
+        bar.autoresizingMask = [.minXMargin,.minYMargin]
+        content.view.addSubview(bar)
+        findBar = bar
+        let target = focus
+        let sample = current?.paneSample ?? 0
+        terminal.hideSearch = { [weak self] in self?.hideFind() }
+        bar.dismiss = terminal.hideSearch
+        bar.changed = { [weak self, weak bar] text in
+            guard let self, let bar, self.findBar === bar, self.binding == target.binding,
+                  self.terminal.acceptsInput else { return }
+            let grid = self.terminal.grid
+            let covered = max(0, Int(ceil((self.content.view.bounds.height - bar.frame.minY - grid.inset) / grid.height)))
+            bar.reset()
+            let request: Payload = ["op":"find", "view":target.view,"binding":target.binding,
+                                    "attempt":target.attempt,"paneSample":sample,"text":text,"coveredRows":covered]
+            let query = self.host.send(request) { [weak self, weak bar] reply in
+                guard let self, let bar, self.findBar === bar, !reply.ok,
+                      self.terminal.findQuery == reply.number("id") else { return }
+                self.terminal.findQuery = 0
+                bar.showError("findFailed")
+            }
+            self.terminal.findQuery = query ?? 0
+            if query == nil { bar.showError("findFailed") }
+        }
+        bar.step = { [weak self, weak bar] newer in
+            guard let self, let bar, self.findBar === bar, self.binding == target.binding,
+                  self.terminal.acceptsInput, self.terminal.findQuery != 0, !bar.field.stringValue.isEmpty else { return }
+            self.host.send(["op":"findStep","view":target.view,"query":self.terminal.findQuery,"newer":newer])
+        }
+        window.makeFirstResponder(bar.field)
+    }
+
+    func hideFind(send: Bool = true) {
+        guard let bar = findBar else { return }
+        let query = terminal.findQuery
+        terminal.findQuery = 0
+        terminal.hideSearch = nil
+        findBar = nil
+        bar.removeFromSuperview()
+        if send && query != 0 {
+            host.send(["op":"findClose","view":bar.viewID,"query":query])
+        }
+        if !closing && !checking && card == nil && hostsPage == nil { window.makeFirstResponder(terminal) }
     }
 }

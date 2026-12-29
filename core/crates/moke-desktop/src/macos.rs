@@ -6,7 +6,10 @@
 mod frame;
 use crate::{
     protocol::*,
-    unix::host::{Focus, Host},
+    unix::{
+        crash::{Architecture, Build},
+        host::{Focus, Host, Profile},
+    },
 };
 use moke_vt::{Size, engine::VtInput};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -24,6 +27,15 @@ impl Wake for Signal {
     }
 }
 type App = Host<Signal>;
+const MAC_ABI: u32 = 7;
+#[repr(C)]
+#[derive(Default)]
+struct BuildInfo {
+    code: u64,
+    version: [u16; 4],
+    os: [u16; 3],
+}
+
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 
 #[unsafe(no_mangle)]
@@ -33,11 +45,15 @@ unsafe extern "C" fn moke_create(
     context: usize,
     locale: *const c_char,
     home: *const c_char,
+    directory: *const c_char,
+    unlock: Option<extern "C" fn(u8, *mut u8) -> i32>,
+    test_key: *const u8,
+    info: BuildInfo,
 ) -> *mut App {
     let Some(wake) = wake else {
         return ptr::null_mut();
     };
-    if abi != ABI || locale.is_null() || ACTIVE.swap(true, Ordering::AcqRel) {
+    if abi != MAC_ABI || locale.is_null() || ACTIVE.swap(true, Ordering::AcqRel) {
         return ptr::null_mut();
     }
     let app = catch_unwind(|| {
@@ -51,9 +67,61 @@ unsafe extern "C" fn moke_create(
             }
             Some(path)
         };
-        Host::new(Signal(wake, context), locale, isolated)
-            .ok()
-            .map(|h| Box::into_raw(Box::new(h)))
+        if directory.is_null() {
+            return None;
+        }
+        let path = PathBuf::from(unsafe { CStr::from_ptr(directory) }.to_str().ok()?);
+        if !path.is_absolute() {
+            return None;
+        }
+        let test = if test_key.is_null() {
+            if isolated.is_some() || unlock.is_none() {
+                return None;
+            }
+            None
+        } else {
+            if !cfg!(debug_assertions) || isolated.is_none() || unlock.is_some() {
+                return None;
+            }
+            let mut key = zeroize::Zeroizing::new([0u8; 32]);
+            key.copy_from_slice(unsafe { slice::from_raw_parts(test_key, 32) });
+            Some(key)
+        };
+        let profile = Profile {
+            settings: path.join("settings"),
+            crashes: path.join("crashes"),
+            build: (info.code != 0).then_some(Build {
+                version: info.version,
+                version_code: info.code,
+                os: info.os,
+                arch: Architecture::Arm64,
+                debug: cfg!(debug_assertions),
+            }),
+        };
+        Host::with_profile(
+            Signal(wake, context),
+            locale,
+            isolated,
+            Some(profile),
+            move || {
+                let key = test.clone();
+                crate::unix::storage::Storage::with_key(&path, move |create| {
+                    if let Some(key) = &key {
+                        return Ok(key.clone());
+                    }
+                    let mut key = zeroize::Zeroizing::new([0u8; 32]);
+                    let unlock = unlock.ok_or(std::io::ErrorKind::PermissionDenied)?;
+                    if unlock(u8::from(create), key.as_mut_ptr()) != 0 {
+                        return Err(std::io::ErrorKind::PermissionDenied.into());
+                    }
+                    Ok(key)
+                })
+                .ok()
+                .map(|s| s.into_store())
+            },
+        )
+        .ok()
+        .map(|h| Box::into_raw(Box::new(h)))
     });
     if let Ok(Some(h)) = app {
         h
@@ -115,6 +183,11 @@ struct Grid {
     width: u16,
     height: u16,
 }
+#[unsafe(no_mangle)]
+extern "C" fn moke_appearance(app: *const App, dark: u8, high: u8) -> i32 {
+    enter(app, |h| h.appearance(dark != 0, high != 0))
+}
+
 #[unsafe(no_mangle)]
 extern "C" fn moke_surface(app: *const App, focus: Focus, g: Grid) -> i32 {
     enter(app, |h| {
@@ -184,6 +257,7 @@ fn key(code: u16, scalar: u32, modifiers: u8) -> Option<VtInput> {
         109 => "F10",
         103 => "F11",
         111 => "F12",
+        49 if modifiers & 4 != 0 => "SPACE",
         _ if modifiers & 4 != 0 => {
             // Physical letter shortcuts also work under non-Latin layouts.
             let letter = match code {
@@ -207,6 +281,46 @@ fn key(code: u16, scalar: u32, modifiers: u8) -> Option<VtInput> {
     Some(VtInput::Physical {
         key: name.into(),
         modifiers,
+    })
+}
+
+#[repr(C)]
+struct PointerEvent {
+    col: i32,
+    row: i32,
+    lines: i32,
+    action: u8,
+    button: u8,
+    clicks: u8,
+    modifiers: u8,
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn moke_pointer(app: *const App, focus: Focus, serial: u64, event: PointerEvent) -> i32 {
+    use crate::unix::host::{Pointer, PointerAction::*};
+    enter(app, |h| {
+        let action = match event.action {
+            0 => Down,
+            1 => Move,
+            2 => Up,
+            3 => Wheel,
+            4 => Lost,
+            5 => Smooth,
+            _ => return INVALID,
+        };
+        h.pointer(
+            focus,
+            serial,
+            Pointer {
+                action,
+                col: event.col,
+                row: event.row,
+                lines: event.lines,
+                button: event.button,
+                clicks: event.clicks,
+                modifiers: event.modifiers,
+            },
+        )
     })
 }
 
@@ -286,14 +400,44 @@ fn control_letters_use_keyboard_positions_even_with_another_layout() {
 #[test]
 fn nullable_c_inputs_and_abandonment_do_not_strand_the_host() {
     extern "C" fn signal(_: usize) {}
+    extern "C" fn denied(_: u8, _: *mut u8) -> i32 {
+        -1
+    }
     let null = ptr::null_mut();
     let f = Focus::default();
     unsafe {
-        assert!(moke_create(ABI, None, 0, c"en".as_ptr(), ptr::null()).is_null());
-        assert!(moke_create(ABI, Some(signal), 0, ptr::null(), ptr::null()).is_null());
+        assert!(
+            moke_create(
+                MAC_ABI,
+                None,
+                0,
+                c"en".as_ptr(),
+                ptr::null(),
+                c"/unused".as_ptr(),
+                Some(denied),
+                ptr::null(),
+                BuildInfo::default(),
+            )
+            .is_null()
+        );
+        assert!(
+            moke_create(
+                MAC_ABI,
+                Some(signal),
+                0,
+                ptr::null(),
+                ptr::null(),
+                ptr::null(),
+                None,
+                ptr::null(),
+                BuildInfo::default(),
+            )
+            .is_null()
+        );
         assert_eq!(moke_destroy(null), INVALID);
         assert_eq!(moke_abandon(null), INVALID);
         assert_eq!(moke_cancel(null, 1), INVALID);
+        assert_eq!(moke_appearance(null, 0, 0), INVALID);
         assert_eq!(moke_command(null, 1, b"x".as_ptr(), 1), INVALID);
         assert_eq!(moke_text(null, f, b"x".as_ptr(), 1, 0), INVALID);
         assert_eq!(moke_key(null, f, 0, 0, 0), INVALID);
@@ -315,7 +459,17 @@ fn nullable_c_inputs_and_abandonment_do_not_strand_the_host() {
         moke_presented(null, 0, 0);
         frame::test_null(null);
         for _ in 0..2 {
-            let app = moke_create(ABI, Some(signal), 0, c"en".as_ptr(), ptr::null());
+            let app = moke_create(
+                MAC_ABI,
+                Some(signal),
+                0,
+                c"en".as_ptr(),
+                ptr::null(),
+                c"/unused".as_ptr(),
+                Some(denied),
+                ptr::null(),
+                BuildInfo::default(),
+            );
             assert!(!app.is_null());
             assert_eq!(moke_destroy(app), BUSY);
             assert_eq!(moke_command(app, 1, ptr::null(), 1), INVALID);

@@ -5,6 +5,7 @@ import AppKit
 
 @main @MainActor final class App: NSObject, NSApplicationDelegate {
     private var workspace: Workspace?
+    private var settings: Settings?
     private var terminating = false
     private var finished = false
     static func main() {
@@ -41,9 +42,19 @@ import AppKit
             self.terminating = false
             NSApp.reply(toApplicationShouldTerminate: false)
         }
+        let settings = Settings(host: host) { [weak controller] in controller?.applySettings($0) }
+        self.settings = settings
         NSApp.mainMenu = menu(controller)
-        controller.window.makeKeyAndOrderFront(nil)
-        controller.newShell()
+        settings.load()
+        settings.checkCrashNotice { [weak self, weak controller] id in
+            guard let self, let controller, !self.terminating, !self.finished else { return }
+            controller.window.makeKeyAndOrderFront(nil)
+            controller.newShell()
+            guard let id else { return }
+            controller.feedback.crash { [weak self] in
+                self?.settings?.showAbout(reportID: id)
+            }
+        }
     }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard !finished, let workspace else { return .terminateNow }
@@ -55,6 +66,17 @@ import AppKit
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         workspace?.window.makeKeyAndOrderFront(nil)
         return false
+    }
+
+    @objc private func preferences() { settings?.showWindow(nil) }
+    @objc private func about() { settings?.showAbout() }
+    @objc private func enlarge() { settings?.changeFont(by: 2) }
+    @objc private func reduce() { settings?.changeFont(by: -2) }
+    @objc private func restoreFont() { settings?.changeFont(by: 0) }
+    @objc private func closeCurrent() {
+        guard let key = NSApp.keyWindow else { return }
+        if key === workspace?.window { workspace?.closeCurrent() }
+        else { key.performClose(nil) }
     }
 
     private func menu(_ owner: Workspace) -> NSMenu {
@@ -73,23 +95,33 @@ import AppKit
             item.target = target
         }
         let app = section("app")
+        add(app,"prefs.aboutApp",#selector(about),"",self)
+        app.addItem(.separator())
+        add(app,"prefs.settings",#selector(preferences),",",self)
+        app.addItem(.separator())
         add(app,"hide",#selector(NSApplication.hide(_:)),"h",NSApp)
         add(app,"quit",#selector(NSApplication.terminate(_:)),"q",NSApp)
         let file = section("file")
         add(file,"new",#selector(Workspace.newShell),"t",owner,[.command,.shift])
-        add(file,"ssh",#selector(Workspace.connect),"k",owner)
+        add(file,"hosts",#selector(Workspace.connect),"h",owner,[.command,.shift])
         file.addItem(.separator())
-        add(file,"close",#selector(Workspace.closeCurrent),"w",owner)
+        add(file,"close",#selector(closeCurrent),"w",self)
         let edit = section("edit")
         add(edit,"cut",#selector(NSText.cut(_:)),"x")
         add(edit,"copy",#selector(NSText.copy(_:)),"c")
         add(edit,"paste",#selector(NSText.paste(_:)),"v")
         add(edit,"all",#selector(NSText.selectAll(_:)),"a")
+        edit.addItem(.separator())
+        add(edit,"find",#selector(Workspace.showFind),"f",owner)
         let view = section("view")
+        add(view,"prefs.larger",#selector(enlarge),"+",self)
+        add(view,"prefs.smaller",#selector(reduce),"-",self)
+        add(view,"prefs.actual",#selector(restoreFont),"0",self)
+        view.addItem(.separator())
         add(view,"sidebar",#selector(Workspace.toggleSidebar),"b",owner,[.command,.shift])
         add(view,"full",#selector(NSWindow.toggleFullScreen(_:)),"f",owner.window,[.command,.control])
         let windows = section("window")
-        add(windows,"minimize",#selector(NSWindow.performMiniaturize(_:)),"m",owner.window)
+        add(windows,"minimize",#selector(NSWindow.performMiniaturize(_:)),"m")
         add(windows,"next",#selector(Workspace.nextSession),"\t",owner,.control)
         NSApp.windowsMenu = windows
         return main

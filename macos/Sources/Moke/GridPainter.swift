@@ -27,6 +27,7 @@ private struct Glyph: Hashable {
 // fresh buffer so older command buffers keep exactly the pixels they bound.
 private final class Atlas {
     let width: Int, height: Int
+    let size: CGFloat
     let storage: MTLBuffer
     private let stride: Int
     private let fonts: [CTFont]
@@ -35,14 +36,14 @@ private final class Atlas {
     private let capacity: Int
     var remaining: Int { capacity - slots.count - 1 }
 
-    init?(_ device: MTLDevice, width: Int, height: Int, capacity: Int = 2048) {
+    init?(_ device: MTLDevice, width: Int, height: Int, size: CGFloat, capacity: Int = 2048) {
         self.width = width
         self.height = height
         self.capacity = capacity
         stride = 2 * width * height * 4
         guard let buffer = device.makeBuffer(length: capacity * stride, options: .storageModeShared) else { return nil }
         storage = buffer
-        let size = CGFloat(height) * 20 / 27
+        self.size = size
         var font = CTFontCreateWithName("Menlo" as CFString, size, nil)
         if let url = Bundle.main.url(forResource: "jetbrains_mono", withExtension: "ttf"),
            let provider = CGDataProvider(url: url as CFURL), let cg = CGFont(provider) {
@@ -145,36 +146,38 @@ private final class Atlas {
         queue = q
     }
 
-    private func build(_ frame: MokeFrame, _ atlas: Atlas, _ words: UnsafeMutablePointer<SIMD4<UInt32>>) -> Bool {
+    private func build(_ frame: MokeFrame, _ query: UInt64, _ atlas: Atlas, _ words: UnsafeMutablePointer<SIMD4<UInt32>>) -> Bool {
         guard let cells = frame.cells, let text = frame.text else { return false }
         let count = Int(frame.cols) * Int(frame.rows)
         var tail: UInt32 = 0
         for i in 0..<count {
             let c = cells[i]
-            var tile = tail
+            var tile = i % Int(frame.cols) == 0 ? 0 : tail
             tail = 0
             if c.columns != 0 {
                 guard let index = atlas.index(c, text) else { return false }
                 tile = index * 2
                 if c.columns == 2 { tail = tile + 1 }
             }
-            words[i] = SIMD4(tile, c.foreground, c.background, UInt32(c.flags))
+            let mark: UInt32 = (c.highlight == 1 || (query != 0 && query == frame.find_query)) ? UInt32(c.highlight) : 0
+            words[i] = SIMD4(tile, c.foreground, c.background, UInt32(c.flags) | (mark << 16))
         }
         return true
     }
 
-    func encode(_ frame: MokeFrame, to output: MTLTexture, grid: GridMetrics, scale: CGFloat) -> MTLCommandBuffer? {
+    func encode(_ frame: MokeFrame, to output: MTLTexture, grid: GridMetrics, scale: CGFloat, query: UInt64 = 0) -> MTLCommandBuffer? {
         let cw = Int((grid.width * scale).rounded()), ch = Int((grid.height * scale).rounded())
         let count = Int(frame.cols) * Int(frame.rows)
         guard count > 0, let buffer = device.makeBuffer(length: count * 16, options: .storageModeShared) else { return nil }
         let words = buffer.contents().bindMemory(to: SIMD4<UInt32>.self, capacity: count)
-        if atlas?.width != cw || atlas?.height != ch {
-            atlas = Atlas(device, width: cw, height: ch)
+        let size = grid.points * scale
+        if atlas?.width != cw || atlas?.height != ch || atlas?.size != size {
+            atlas = Atlas(device, width: cw, height: ch, size: size)
         }
-        if let cache = atlas, !build(frame, cache, words) {
+        if let cache = atlas, !build(frame, query, cache, words) {
             let capacity = min(32768, max(2048, count + 1))
-            guard let replacement = Atlas(device, width: cw, height: ch, capacity: capacity),
-                  build(frame, replacement, words) else { return nil }
+            guard let replacement = Atlas(device, width: cw, height: ch, size: size, capacity: capacity),
+                  build(frame, query, replacement, words) else { return nil }
             atlas = replacement
         }
         guard let atlas, let command = queue.makeCommandBuffer(),
@@ -182,14 +185,16 @@ private final class Atlas {
         var dims = SIMD4(UInt32(cw), UInt32(ch), UInt32(frame.cols), UInt32(frame.rows))
         var cursor = SIMD4(UInt32(frame.x), UInt32(frame.y), frame.visible == 0 ? 0 : UInt32(frame.shape) + 1,
                            UInt32((grid.inset * scale).rounded()))
-        var paper = frame.background
+        var viewport = SIMD4(frame.background, UInt32(frame.crop), UInt32(frame.terminal_rows), UInt32(frame.high_contrast))
         encoder.setComputePipelineState(pipeline)
         encoder.setTexture(output, index: 0)
         encoder.setBuffer(atlas.storage, offset: 0, index: 0)
         encoder.setBuffer(buffer, offset: 0, index: 1)
         encoder.setBytes(&dims, length: 16, index: 2)
         encoder.setBytes(&cursor, length: 16, index: 3)
-        encoder.setBytes(&paper, length: 4, index: 4)
+        encoder.setBytes(&viewport, length: 16, index: 4)
+        var caret = frame.cursor
+        encoder.setBytes(&caret, length: 4, index: 5)
         encoder.dispatchThreads(MTLSize(width: output.width, height: output.height, depth: 1),
                                 threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1))
         encoder.endEncoding()
@@ -200,14 +205,17 @@ private final class Atlas {
     #include <metal_stdlib>
     using namespace metal;
     float3 rgb(uint v) { return float3((v >> 16) & 255, (v >> 8) & 255, v & 255) / 255.0; }
+    bool bright(float3 v) { return dot(v, float3(299, 587, 114)) * 255 > 128000; }
     kernel void grid(texture2d<float,access::write> output [[texture(0)]],
                      device const uchar4 *atlas [[buffer(0)]], device const uint4 *cells [[buffer(1)]],
                      constant uint4 &d [[buffer(2)]], constant uint4 &cursor [[buffer(3)]],
-                     constant uint &paper [[buffer(4)]], uint2 pos [[thread_position_in_grid]]) {
+                     constant uint4 &viewport [[buffer(4)]], constant uint &ink [[buffer(5)]], uint2 pos [[thread_position_in_grid]]) {
         uint2 xy = pos - cursor.w;
+        bool below = xy.y >= viewport.z * d.y;
+        xy.y += viewport.y;
         uint2 cell = xy / d.xy;
-        if (any(pos < cursor.w) || any(cell >= d.zw)) {
-            output.write(float4(rgb(paper),1),pos);
+        if (below || any(pos < cursor.w) || any(cell >= d.zw)) {
+            output.write(float4(rgb(viewport.x),1),pos);
             return;
         }
         uint2 p = xy % d.xy;
@@ -215,12 +223,19 @@ private final class Atlas {
         uint offset = (c.x/2*d.y+p.y)*d.x*2 + (c.x%2)*d.x + p.x;
         float4 sampleColor = float4(atlas[offset])/255.0;
         float3 fg = rgb(c.y), bg = rgb(c.z);
+        switch (c.w >> 16) {
+            case 1: bg = rgb(0x385a80); fg = float3(1); break;
+            case 2: bg = rgb(0x704e18); fg = float3(1); break;
+            case 3: bg = rgb(0xf1c76e); fg = viewport.w ? float3(0) : rgb(0x141516); break;
+        }
         uint pen = max(1u,d.y/18);
         bool bar = p.x < pen, low = p.y >= d.y-pen;
         if (cursor.z && all(cursor.xy==cell) && (cursor.z==2 || (cursor.z==1 && bar)
             || (cursor.z==3 && low) || (cursor.z==4 && (bar || low || p.y<pen || p.x>=d.x-pen)))) {
-            float3 contrast = dot(bg,float3(.2126,.7152,.0722)) > .5 ? float3(0) : float3(1);
-            fg=bg; bg=contrast;
+            float3 caret = rgb(ink);
+            if (bright(caret) == bright(bg)) caret = float3(bright(bg) ? 0 : 1);
+            fg = viewport.w ? float3(bright(caret) ? 0 : 1) : bg;
+            bg = caret;
         }
         bool color = sampleColor.r != sampleColor.g || sampleColor.r != sampleColor.b;
         float3 v = bg*(1-sampleColor.a) + (color ? sampleColor.rgb : fg*sampleColor.a);

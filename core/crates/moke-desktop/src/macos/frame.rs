@@ -16,7 +16,7 @@ struct Cell {
     background: u32,
     flags: u16,
     columns: u8,
-    reserved: u8,
+    highlight: u8,
 }
 
 struct Storage {
@@ -31,6 +31,8 @@ struct Screen {
     attempt: u64,
     serial: u64,
     background: u32,
+    /// The one that the program sees, see `moke_vt::engine::caret`.
+    cursor: u32,
     cols: u16,
     rows: u16,
     x: u16,
@@ -40,6 +42,50 @@ struct Screen {
     cells: *const Cell,
     text: *const u8,
     bytes: usize,
+    crop: u16,
+    terminal_rows: u16,
+    selection: u64,
+    revision: u64,
+    find_query: u64,
+    high_contrast: u8,
+    alternate: u8,
+}
+
+fn paint_cells<const HIGH: bool>(frame: &moke_vt::Frame, cells: &mut [Cell], text: &mut Vec<u8>) {
+    let cols = frame.size.cols;
+    let paint = grid_paint(frame);
+    for (r, row) in frame.rows.iter().enumerate() {
+        for cell in &row.cells {
+            let i = r * usize::from(cols) + usize::from(cell.col);
+            if matches!(cell.width, Width::Tail | Width::Padding) {
+                continue;
+            }
+            let (foreground, background, flags) = paint(cell.style);
+            let foreground = if HIGH {
+                moke_vt::engine::high_contrast(cell.style, &cell.text, foreground, background)
+            } else {
+                foreground
+            };
+            let columns = if cell.width == Width::Double { 2 } else { 1 };
+            cells[i] = Cell {
+                offset: text.len() as u32,
+                length: cell.text.len() as u32,
+                foreground,
+                background,
+                flags,
+                columns,
+                highlight: 0,
+            };
+            text.extend_from_slice(cell.text.as_bytes());
+            if columns == 2 && cell.col + 1 < cols {
+                cells[i + 1] = Cell {
+                    length: 0,
+                    columns: 0,
+                    ..cells[i]
+                };
+            }
+        }
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -52,12 +98,18 @@ unsafe extern "C" fn moke_frame(app: *const App, out: *mut Screen) -> *mut Stora
             return ptr::null_mut();
         };
         let frame = image.frame;
-        let (cols, rows) = (frame.size.cols, frame.size.rows);
+        let cols = frame.size.cols;
+        let Ok(rows) = u16::try_from(frame.rows.len()) else {
+            return ptr::null_mut();
+        };
         if rows < 2 || cols < 2 {
             return ptr::null_mut();
         }
-        let colors = frame.colors;
-        let background = u32::from_be_bytes([255, colors[257][0], colors[257][1], colors[257][2]]);
+        let color = |index: usize| {
+            let [r, g, b] = frame.colors[index];
+            u32::from_be_bytes([255, r, g, b])
+        };
+        let background = color(if frame.modes.reverse { 256 } else { 257 });
         let count = usize::from(cols) * usize::from(rows);
         let mut cells = vec![
             Cell {
@@ -67,34 +119,23 @@ unsafe extern "C" fn moke_frame(app: *const App, out: *mut Screen) -> *mut Stora
             count
         ];
         let mut text = Vec::with_capacity(count);
-        let paint = grid_paint(&frame);
-        for (r, row) in frame.rows.iter().enumerate() {
-            for cell in &row.cells {
-                let i = r * usize::from(cols) + usize::from(cell.col);
-                if matches!(cell.width, Width::Tail | Width::Padding) {
-                    continue;
-                }
-                let (foreground, background, flags) = paint(cell.style);
-                let columns = if cell.width == Width::Double { 2 } else { 1 };
-                cells[i] = Cell {
-                    offset: text.len() as u32,
-                    length: cell.text.len() as u32,
-                    foreground,
-                    background,
-                    flags,
-                    columns,
-                    reserved: 0,
-                };
-                text.extend_from_slice(cell.text.as_bytes());
-                if columns == 2 && cell.col + 1 < cols {
-                    cells[i + 1] = Cell {
-                        length: 0,
-                        columns: 0,
-                        ..cells[i]
-                    };
+        if image.high_contrast {
+            paint_cells::<true>(&frame, &mut cells, &mut text);
+        } else {
+            paint_cells::<false>(&frame, &mut cells, &mut text);
+        }
+        for mark in image.highlights {
+            let start = usize::from(mark.row) * usize::from(cols);
+            if mark.row >= rows || mark.start > mark.end || mark.end > cols {
+                continue;
+            }
+            for cell in &mut cells[start + usize::from(mark.start)..start + usize::from(mark.end)] {
+                if cell.highlight != 1 && (mark.kind == 1 || mark.kind > cell.highlight) {
+                    cell.highlight = mark.kind;
                 }
             }
         }
+        let (selection, revision) = image.selection.unwrap_or_default();
         let y = frame.cursor.row - frame.first;
         let screen = Screen {
             view: image.view,
@@ -102,6 +143,7 @@ unsafe extern "C" fn moke_frame(app: *const App, out: *mut Screen) -> *mut Stora
             attempt: image.attempt,
             serial: image.serial,
             background,
+            cursor: color(258),
             cols,
             rows,
             x: frame.cursor.col,
@@ -111,6 +153,13 @@ unsafe extern "C" fn moke_frame(app: *const App, out: *mut Screen) -> *mut Stora
             cells: cells.as_ptr(),
             text: text.as_ptr(),
             bytes: text.len(),
+            crop: image.crop,
+            terminal_rows: frame.size.rows,
+            selection,
+            revision,
+            find_query: image.find_query.unwrap_or_default(),
+            high_contrast: image.high_contrast.into(),
+            alternate: frame.alternate.into(),
         };
         unsafe { out.write(screen) };
         Box::into_raw(Box::new(Storage { cells, text }))

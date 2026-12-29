@@ -6,7 +6,7 @@ import PackageDescription
 
 let package = Package(
     name: "Moke",
-    platforms: [.macOS(.v13)],
+    platforms: [.macOS(.v15)],
     targets: [
         .systemLibrary(name: "CMoke"),
         .executableTarget(name: "Moke", dependencies: ["CMoke"],

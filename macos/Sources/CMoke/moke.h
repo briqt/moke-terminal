@@ -4,43 +4,59 @@
 #include <stdint.h>
 #include <stddef.h>
 
-#define MOKE_ABI 3u
-enum { MOKE_OK = 0, MOKE_EMPTY = 1, MOKE_MORE = 2 };
+#define MOKE_ABI 7u
+enum { MOKE_OK = 0, MOKE_EMPTY = 1, MOKE_MORE = 2, MOKE_BUSY = -4 };
 
 // Borrowed UTF-8 JSON for the lifetime of the library, or NULL on failure.
 // pairs: [{name,dark,light}], more: [{name,id}].
 const char *moke_schemes(void);
+// Returns the length in UTF-16 units. Zero means no message for that code.
+int32_t moke_message(const uint8_t *code, size_t len, int32_t chinese, uint16_t *out, size_t units);
 // NUL-terminated UTF-8 id and tone ("" for ink). Writes 0xRRGGBB values
 // for ANSI 0..15, foreground and background. Returns MOKE_OK on success.
 int32_t moke_palette(const char *id, const char *tone, uint32_t out[18]);
 
 typedef struct Moke Moke;
+typedef struct { uint64_t code; uint16_t version[4], os[3]; } MokeBuild;
 typedef struct MokeImage MokeImage;
 typedef struct { uint16_t cols, rows, width, height; } MokeSize;
 typedef struct { uint64_t view, binding, attempt, question; } MokeFocus;
 typedef struct {
     uint32_t offset, length, foreground, background;
     uint16_t flags;
-    uint8_t columns, reserved;
+    uint8_t columns, highlight;
 } MokeCell;
 typedef struct {
     uint64_t view, binding, attempt, serial;
-    uint32_t background;
+    // 0xAARRGGBB. The cursor gives way to black or white on a cell as dark or bright as itself.
+    uint32_t background, cursor;
     uint16_t cols, rows, x, y;
     uint8_t visible, shape;
     const MokeCell *cells;
     const uint8_t *text;
     size_t bytes;
+    uint16_t crop, terminal_rows;
+    uint64_t selection, revision, find_query;
+    uint8_t high_contrast, alternate;
 } MokeFrame;
+
+typedef struct {
+    int32_t col, row, lines;
+    uint8_t action, button, clicks, modifiers;
+} MokePointer;
 
 // Single UI owner. Wake may only signal the event source, on any thread.
 // Keep context alive through stopped and destroy. All input buffers are borrowed.
-Moke *moke_create(uint32_t abi, void (*wake)(uintptr_t), uintptr_t context, const char *locale, const char *isolated_home);
+Moke *moke_create(uint32_t abi, void (*wake)(uintptr_t), uintptr_t context, const char *locale, const char *isolated_home,
+                  const char *directory, int32_t (*unlock)(uint8_t create, uint8_t *key32), const uint8_t *test_key32,
+                  MokeBuild build);
 int32_t moke_command(Moke *, uint64_t id, const uint8_t *, size_t);
 int32_t moke_cancel(Moke *, uint64_t id);
 int32_t moke_poll(Moke *, uint8_t *, size_t capacity, size_t *bytes);
+int32_t moke_appearance(Moke *, uint8_t dark, uint8_t system_high);
 int32_t moke_surface(Moke *, MokeFocus, MokeSize);
 int32_t moke_text(Moke *, MokeFocus, const uint8_t *, size_t, uint8_t paste);
+int32_t moke_pointer(Moke *, MokeFocus, uint64_t serial, MokePointer);
 int32_t moke_key(Moke *, MokeFocus, uint16_t code, uint32_t scalar, uint8_t modifiers);
 // One retained image until release. Confirm only after drawing this binding.
 MokeImage *moke_frame(Moke *, MokeFrame *out);

@@ -28,6 +28,117 @@ import Network
         catch { log("Check failed \(error)"); exit(1) }
     }
 
+    private static func checkKeys(_ input: TerminalView, alternate: Bool = false) throws {
+        let send = input.sendKey
+        let text = input.sendText
+        let point = input.sendPointer
+        defer { input.sendKey = send; input.sendText = text; input.sendPointer = point }
+        var actual = [String]()
+        input.sendKey = { actual.append("\($0)/\($2)") }
+        input.sendText = { value, _ in actual.append(value) }
+        input.sendPointer = { _, event in actual.append(event.lines > 0 ? "up" : "down") }
+        func press(_ code: UInt16, _ scalar: Int, _ flags: NSEvent.ModifierFlags) throws {
+            let chars = String(Unicode.Scalar(scalar)!)
+            let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+                                        timestamp: 0, windowNumber: input.window?.windowNumber ?? 0, context: nil,
+                                        characters: chars, charactersIgnoringModifiers: chars,
+                                        isARepeat: false, keyCode: code)!
+            if !input.performKeyEquivalent(with: event) { input.keyDown(with: event) }
+        }
+        let keys: [UInt16] = [122,120,99,118,96,97,98,100,101,109,103,111]
+        for (i, key) in keys.enumerated() { try press(key, 0xf704 + i, .function) }
+        try press(109, 0xf70d, [.shift, .function])
+        try press(0, 97, .control)
+        try press(123, 0xf702, [.option, .function])
+        try press(116, 0xf72c, [.shift, .function])
+        try press(121, 0xf72d, [.shift, .function])
+        let expected = keys.map { "\($0)/0" } + ["109/2", "0/4", "123/8"]
+        try require(actual == expected + (alternate ? ["116/2","121/2"] : ["up","down"]), "terminal keys: \(actual)")
+    }
+
+    private static func checkStorage(_ home: URL) throws {
+        let profile = home.appendingPathComponent("reopen")
+        try FileManager.default.createDirectory(at: profile, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        let key = Data((0..<32).map { _ in UInt8.random(in: 0...255) })
+        var saved = Payload()
+        for lap in 0..<3 {
+            guard let host = Host(isolatedHome: profile.path, testKey: lap == 1 ? Data(repeating: 0, count: 32) : key)
+            else { throw Failure.failed("profile") }
+            var stopped = false
+            host.stopped = { stopped = true }
+            func call(_ message: Payload) throws -> Payload {
+                var result: Payload?
+                try require(host.send(message) { result = $0 } != nil, "admission")
+                try wait("catalog reply") { result != nil }
+                return result!
+            }
+            if lap == 0 {
+                let changed = try call(["op":"set", "patch":["font":27, "rightClickPaste":true] as Payload])
+                try require(changed.ok && changed.data.number("font") == 27, "save font")
+                try require(try !call(["op":"set", "patch":["font":11]]).ok, "invalid font")
+            } else {
+                let data = try call(["op":"settings"]).data
+                try require(data.number("font") == 27 && data["rightClickPaste"] as? Bool == true, "reload settings")
+            }
+            try require((try call(["op":"crashes"]).data["reports"] as? [Payload])?.isEmpty == true, "isolated reports")
+            let request: Payload = ["op":"saveHost", "address":"fixture.invalid", "user":"tester"]
+            if lap == 0 {
+                let created = try call(request)
+                try require(created.ok, "save")
+                saved = created.data
+                let generated = try call(["op":"saveKey","name":"Fixture", "method":"ed25519","remember":false])
+                try require(generated.ok && !generated.data.string("publicKey").isEmpty && generated.data["pem"] == nil, "generate")
+                var keyed = request
+                keyed["auth"] = "key"
+                keyed["address"] = "key.invalid"
+                keyed["keyId"] = generated.data.string("id")
+                let intermediary = try call(keyed)
+                try require(intermediary.ok, "key host")
+                var destination = request
+                destination["address"] = "target.invalid"
+                destination["jumpHostId"] = intermediary.data.string("id")
+                destination["jumpRevision"] = intermediary.data.string("revision")
+                let target = try call(destination)
+                try require(target.ok && target.data.string("jumpHostId") == intermediary.data.string("id"), "jump host")
+                var removal = generated.data
+                removal["op"] = "deleteKey"
+                removal["confirm"] = true
+                let blocked = try call(removal)
+                try require((blocked.data["users"] as? [Payload])?.count == 2 && blocked.data["deleted"] as? Bool == false, "direct and indirect key users")
+                for card in [target.data, intermediary.data] {
+                    var remove = card.reference
+                    remove["op"] = "deleteHost"
+                    try require(try call(remove).ok, "remove reference")
+                }
+                removal["usersRevision"] = blocked.data.string("usersRevision")
+                let latest = try call(removal)
+                try require(latest.data["deleted"] as? Bool == false &&
+                            (latest.data["users"] as? [Payload])?.isEmpty == true, "changed users need a fresh confirmation")
+                removal["usersRevision"] = latest.data.string("usersRevision")
+                try require(try call(removal).data["deleted"] as? Bool == true, "remove unused key")
+            } else if lap == 1 {
+                try require(try !call(["op":"hosts"]).ok, "unavailable store")
+                try require(try !call(request).ok, "do not overwrite")
+            } else {
+                let list = try call(["op":"hosts"]).data["hosts"] as? [Payload]
+                try require(list?.first?.string("revision") == saved.string("revision"), "reopen")
+                var edit = request.merging(saved.reference) { _, b in b }
+                edit["name"] = "Edited"
+                let changed = try call(edit)
+                try require(changed.ok && changed.data.string("name") == "Edited", "edit")
+                var delete = saved.reference
+                delete["op"] = "deleteHost"
+                try require(try !call(delete).ok, "stale delete")
+                delete["revision"] = changed.data.string("revision")
+                try require(try call(delete).ok, "delete")
+                try require((try call(["op":"hosts"]).data["hosts"] as? [Payload])?.isEmpty == true, "empty after delete")
+            }
+            host.shutdown()
+            try wait("profile closed") { stopped }
+        }
+        log("Save, unavailable key, reopen, edit and delete passed")
+    }
+
     private static func exercise() throws {
         let args = CommandLine.arguments
         try require(args.count == 3 || args.count == 6, "output directory, optional port, user and fingerprint")
@@ -37,6 +148,7 @@ import Network
                                                  attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: home) }
         try Host.checkOwnership(home: home.path)
+        try checkStorage(home)
         guard let host = Host(isolatedHome: home.path), GridPainter.shared != nil else { throw Failure.failed("startup") }
         var stopped = false
         let workspace = Workspace(host: host) { stopped = true }
@@ -48,21 +160,47 @@ import Network
         workspace.inspect = { value in
             if value.string("event") == "error" { errors.append(value.string("code")) }
         }
-        workspace.snapshot = { [weak host] screen in
+        workspace.snapshot = { [weak workspace] screen in
             let f = screen.frame
             if let bytes = f.text { text = String(decoding: UnsafeBufferPointer(start: bytes, count: f.bytes), as: UTF8.self) }
-            host?.presented(f.binding, f.serial)
+            workspace?.terminal.didPresent(screen)
         }
+        var applied: Payload?
+        let settings = Settings(host: host) { [weak workspace] data in
+            applied = data
+            workspace?.applySettings(data)
+        }
+        settings.load()
+        var checked = false
+        settings.checkCrashNotice { id in checked = id == nil }
+        try wait("startup settings and diagnostics") { applied != nil && checked }
         workspace.newShell()
         try wait("local prompt") { workspace.current?.stage == "ready" && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         guard let original = workspace.current else { throw Failure.failed("initial view") }
         let input = workspace.terminal
+        try checkKeys(input)
+        let originalCols = input.shown?.frame.cols ?? 0
+        settings.changeFont(by: 2)
+        settings.changeFont(by: 2)
+        try wait("font reflow") { applied?.number("font") == 25 &&
+            input.shown?.frame.cols == input.grid.size(input.bounds, scale: workspace.window.backingScaleFactor).cols &&
+            (input.shown?.frame.cols ?? 0) < originalCols }
+        settings.changeFont(by: 0)
+        try wait("font reset") { applied?.number("font") == 21 && input.shown?.frame.cols == originalCols }
+        try require(settings.window?.isVisible == false, "background settings")
+        log("Settings, diagnostics, font reflow and reset passed")
         func command(_ line: String) {
             workspace.terminal.sendText?(line, false)
             workspace.terminal.sendKey?(36, 13, 0)
         }
         command("stty -echo; export PS1='~ %% '; clear; case $0 in -*) printf 'login %s\\n' ok;; esac")
         try wait("login mode") { text.contains("login ok") }
+        command("printf '\\033[?1049hfull screen'; read -r line; printf '\\033[?1049l'")
+        try wait("alternate screen") { input.shown?.frame.alternate == 1 }
+        try checkKeys(input, alternate: true)
+        command("")
+        try wait("return from alternate") { input.shown?.frame.alternate == 0 }
+        log("F1–F12, Shift+F10, Control, Option and page routing passed")
         let replacement = NSRange(location: NSNotFound, length: 0)
         input.setMarkedText("zhong", selectedRange: .init(location: 5, length: 0), replacementRange: replacement)
         try require(input.hasMarkedText() && input.markedRange().length == 5 && !text.contains("zhong"), "preedit")
@@ -76,17 +214,162 @@ import Network
         try wait("Chinese input") { text.contains("本机 · 中文 ·") }
         command("clear; printf '登录 Shell · %s\\n' \"$token\"; stty size; printf '\\033[36m%s\\033[0m\\n' '┌──────────────────────────────┐' '│  session 01       connected  │' '└──────────────────────────────┘'; printf 'rows %s\\n' ready")
         try wait("box drawing") { text.contains("rows ready") && text.contains("connected") }
+        command("printf '\\nAa 012345 MW | x x x ✔x ✓x ★x | 终端  END\\n'")
+        try wait("icon samples") { text.contains("终端  END") }
         try capture(workspace, directory.appendingPathComponent("local.png"))
+        guard let plain = input.shown?.frame else { throw Failure.failed("plain frame") }
+        // A program chooses the cursor. It is drawn like that as long as it stands out from the paper.
+        let light = plain.background & 0xff > 128
+        let own: UInt32 = light ? 0xc04000 : 0xffd040
+        command("printf '\\033[2 q\\033]12;#%06x\\007\\033[?5h' \(own)")
+        try wait("colors of the program") { input.shown.map { $0.frame.cursor & 0xffffff == own && $0.frame.background != plain.background } == true }
+        let reversed = try colors(workspace)
+        try require(reversed.margin == input.shown!.frame.background & 0xffffff, "margin of a reversed screen")
+        try require(reversed.cursor == (light ? 0xffffff : 0), "cursor on a reversed screen \(String(reversed.cursor, radix: 16))")
+        command("printf '\\033[?5l'")
+        try wait("screen as before") { input.shown?.frame.background == plain.background }
+        let drawn = try colors(workspace)
+        try require(drawn.cursor == own && drawn.margin == plain.background & 0xffffff,
+                    "cursor of the program \(String(drawn.cursor, radix: 16))")
+        command("printf '\\033]112\\007\\033[0 q'")
+        try wait("cursor as before") { input.shown?.frame.cursor == plain.cursor }
+        let cols = input.shown?.frame.cols
+        workspace.showFind()
+        guard let bar = workspace.findBar else { throw Failure.failed("find bar") }
+        bar.field.stringValue = "中文"
+        bar.changed?("中文")
+        try wait("find result") { bar.count.stringValue == "1/1" && input.shown?.frame.find_query == input.findQuery }
+        try require(input.shown?.frame.cols == cols, "stable grid")
+        workspace.hideFind()
+        try wait("remove matches") { input.shown?.frame.find_query == 0 }
+        guard let frame = input.shown?.frame else { throw Failure.failed("shown frame") }
+        let focus = MokeFocus(view: frame.view, binding: frame.binding, attempt: frame.attempt, question: 0)
+        for action: UInt8 in [0,2] {
+            host.pointer(focus, frame.serial, MokePointer(col: 0, row: 0, lines: 0, action: action,
+                                                         button: 1, clicks: 3, modifiers: 2))
+        }
+        try wait("line selection") { (input.shown?.frame.selection ?? 0) > 0 }
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        workspace.copySelection(to: board)
+        try wait("copy receipt") { input.shown?.frame.selection == 0 }
+        try require(board.string(forType: .string)?.contains("中文") == true, "copied Chinese line")
+        guard let below = input.shown?.frame else { throw Failure.failed("frame below") }
+        board.clearContents()
+        board.setString("kept", forType: .string)
+        for action: UInt8 in [0,2] {
+            host.pointer(focus, below.serial, MokePointer(col: Int32(below.cols) - 1, row: Int32(below.rows) - 1, lines: 0,
+                                                          action: action, button: 1, clicks: 2, modifiers: 2))
+        }
+        try wait("blank selection") { (input.shown?.frame.selection ?? 0) > 0 }
+        workspace.copySelection(to: board)
+        try wait("blank receipt") { input.shown?.frame.selection == 0 }
+        try require(board.string(forType: .string) == "kept", "blank cells keep the clipboard")
+        board.clearContents()
+        try require(TerminalView.pasteText(from: board) == nil, "empty clipboard")
+        board.setString("", forType: .string)
+        try require(TerminalView.pasteText(from: board) == nil, "empty string")
+        board.clearContents()
+        board.setData(Data([1, 2]), forType: .png)
+        try require(TerminalView.pasteText(from: board) == nil, "non-text clipboard")
+        // As the Finder writes a copied file.
+        let file = NSPasteboardItem()
+        file.setString(home.appendingPathComponent("notes.txt").absoluteString, forType: .fileURL)
+        file.setString("notes.txt", forType: .string)
+        board.clearContents()
+        board.writeObjects([file])
+        try require(TerminalView.holdsFile(board), "a file is not a key")
+        let area = input.frame
+        let before = input.shown?.frame
+        let inspect = workspace.inspect
+        workspace.inspect = nil
+        for code in ["busy", "stale", "changed"] {
+            host.event?(["event":"error", "view":original.id, "code":code])
+            try require(workspace.feedback.superview == nil && input.acceptsInput, "quiet transient")
+        }
+        for _ in 0..<2 { host.event?(["event":"error", "view":original.id, "code":"too_large"]) }
+        workspace.inspect = inspect
+        try require(workspace.content.view.subviews.filter { $0 is Notice }.count == 1 &&
+                    workspace.window.firstResponder === input && area == input.frame &&
+                    before?.rows == input.shown?.frame.rows && before?.cols == input.shown?.frame.cols,
+                    "notification preserves terminal and focus")
+        try capture(workspace, directory.appendingPathComponent("notice.png"))
+        try require(abs(workspace.feedback.frame.midX - input.frame.midX) < 1, "center notice")
+        workspace.feedback.dismiss()
+        command("clear; printf 'top %s' ready")
+        try wait("top row") { text.contains("top ready") && (input.shown?.frame.y ?? 4) < 2 }
+        let states = ["first", "server", "ack", "offline", "unreachable"].map { SessionRow.waiting($0, seconds: 12) }
+        try require(Set(states).count == 5 && !states.contains("") && SessionRow.waiting("", seconds: 0).isEmpty &&
+                    states.map { $0.contains("12") } == [false, true, true, false, false], "mosh states")
+        workspace.feedback.connection(states[1])
+        try require(workspace.feedback.frame.minY == 10 && area == input.frame, "notice avoids input")
+        try capture(workspace, directory.appendingPathComponent("waiting.png"))
+        workspace.feedback.connection(nil)
+        log("Empty clipboard, silent transient states and stable notification geometry passed")
+        log("Find, confirmed selection and isolated copy passed")
         input.setMarkedText("pending", selectedRange: .init(location: 7, length: 0), replacementRange: replacement)
+        try require(input.attributedSubstring(forProposedRange: .init(location: 0, length: 7), actualRange: nil)?.string == "pending",
+                    "marked text")
+        input.hiddenInput = true
+        try require(input.attributedSubstring(forProposedRange: .init(location: 0, length: 7), actualRange: nil) == nil &&
+                    input.inputContext?.allowedInputSourceLocales == [NSAllRomanInputSourcesLocaleIdentifier],
+                    "nothing seen or learned while a server asks")
+        input.hiddenInput = false
+        try require(input.inputContext != nil && input.inputContext?.allowedInputSourceLocales == nil, "input methods return")
         log("Login, marked text, commit and geometry passed")
+        let ssh = home.appendingPathComponent(".ssh")
+        try FileManager.default.createDirectory(at: ssh, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let source = ssh.appendingPathComponent("config")
+        let body = "Host sample\n  IdentityFile none\nHost via\n  ProxyJump sample\nHost far\n  ProxyJump via\n"
+        try body.write(to: source, atomically: true, encoding: .utf8)
+        workspace.connect()
+        try wait("read SSH configuration") { workspace.hostsPage?.configured.count == 3 }
+        guard let rows = workspace.hostsPage?.configured, rows.map({ $0.string("mode") }) == ["native", "native", "local"],
+              (rows[1]["jump"] as? Payload)?.hostName == "sample" else { throw Failure.failed("configuration modes") }
+        try require(rows[2].string("reason") == "JumpChain" && rows[2].configReason == sharedText("config.JumpChain"),
+                    "reason in words")
+        let renamed = body.replacingOccurrences(of: "sample", with: "another")
+        try renamed.write(to: source, atomically: true, encoding: .utf8)
+        try wait("configuration notification") { workspace.hostsPage?.configured.first?.string("name") == "another" }
+        try require(try String(contentsOf: source, encoding: .utf8) == renamed, "read-only source")
+        // Another process that holds the store, or a keychain that waits for its password, holds up
+        // the hosts and nothing else.
+        var stored = false
+        let first: Payload = ["op":"saveHost", "address":"127.0.0.1", "port":22, "user":"check", "tmux":false]
+        host.send(first) { stored = $0.ok }
+        try wait("first host") { stored }
+        let lock = Darwin.open(home.appendingPathComponent("profile/store.lock").path, O_RDWR)
+        try require(lock >= 0 && flock(lock, LOCK_EX) == 0, "take the store")
+        defer { close(lock) }
+        stored = false
+        var listed = false
+        host.send(["op":"saveHost", "address":"127.0.0.2", "port":22, "user":"check", "tmux":false]) { stored = $0.ok }
+        host.send(["op":"hosts"]) { listed = $0.ok }
+        workspace.select(original)
+        try wait("back while the store is held") { workspace.terminal.shown?.frame.view == original.id }
+        let begun = ContinuousClock.now
+        command("clear; printf 'typed %s\\n' meanwhile")
+        try wait("typing while the store is held") { text.contains("typed meanwhile") }
+        let took = ContinuousClock.now - begun
+        try require(took < .seconds(1) && !stored && !listed, "nothing waits for the store: \(took)")
+        try capture(workspace, directory.appendingPathComponent("held.png"))
+        flock(lock, LOCK_UN)
+        try wait("the store in the end") { stored && listed }
+        log("Typing went on in \(took) while the store was held")
+        workspace.select(original)
+        log("Isolated SSH cards, unavailable routes and replacement notification passed")
+        var fixturePassword = ""
         if args.count == 6 {
             guard let port = UInt16(args[3]), isatty(STDIN_FILENO) == 0, let password = readLine() else {
                 throw Failure.failed("fixture")
             }
+            fixturePassword = password
             var saved: Payload?
             host.send(["op":"saveHost", "address":IPv4Address.loopback.debugDescription, "port":Int(port), "user":args[4]]) { saved = $0 }
             try wait("create host") { saved != nil }
             guard let saved, saved.ok else { throw Failure.failed("host") }
+            workspace.connect()
+            try wait("saved cards") { workspace.hostsPage?.cards?.contains(where: { $0.string("id") == saved.data.string("id") }) == true }
             workspace.open(saved.data)
             for kind in ["trust","password"] {
                 try wait(kind) { workspace.current?.prompt?.string("kind") == kind }
@@ -104,13 +387,60 @@ import Network
         try wait("second output") { text.contains("session 02") && text.contains("远端 · ok") }
         try require(!text.contains("leak"), "late commit")
         try capture(workspace, directory.appendingPathComponent("second.png"))
+        if args.count == 6, let row = workspace.current {
+            let old = row.attempt
+            let bounds = workspace.terminal.frame
+            host.event?(["event":"trustNotSaved","view":row.id,"value":["attempt":old+1,"jump":false] as Payload])
+            try require(workspace.feedback.superview == nil, "ignore unrelated trust warning")
+            host.event?(["event":"trustNotSaved","view":row.id,"value":["attempt":old,"jump":false] as Payload])
+            try require(workspace.feedback.text.contains(row.hopName) && workspace.window.firstResponder === workspace.terminal,
+                        "addressed trust notice without another question")
+            try capture(workspace, directory.appendingPathComponent("unsaved.png"))
+            workspace.feedback.dismiss()
+            command("exit")
+            try wait("disconnected") { row.stage == "disconnected" }
+            try require(workspace.terminal.frame == bounds, "end actions leave grid in place")
+            try capture(workspace, directory.appendingPathComponent("ended.png"))
+            workspace.reconnect()
+            try wait("new prompt") { row.attempt > old && row.prompt?.string("kind") == "password" }
+            guard let prompt = row.prompt else { throw Failure.failed("restart prompt") }
+            var stale: Payload?
+            host.send(["op":"answer", "view":row.id, "attempt":old, "ask":prompt.number("ask"), "value":""]) { stale = $0 }
+            try wait("late credential") { stale != nil }
+            try require(stale?.string("code") == "stale", "old attempt rejected")
+            host.send(["op":"answer","view":row.id,"attempt":row.attempt,"ask":prompt.number("ask"),"value":fixturePassword,"save":true])
+            try wait("restart") { row.stage == "ready" && workspace.terminal.image != nil }
+            command("printf 'restarted %s\\n' ok")
+            try wait("new connection") { text.contains("restarted ok") }
+            var card: Payload?
+            host.send(["op":"hosts"]) { reply in
+                card = (reply.data["hosts"] as? [Payload])?.first { $0.string("id") == row.hostID }
+            }
+            try wait("saved credential") { card?["passwordSaved"] as? Bool == true }
+            try require(card?["password"] == nil, "never return password")
+            let previous = row.attempt
+            command("exit")
+            try wait("second disconnect") { row.stage == "disconnected" }
+            workspace.reconnect()
+            try wait("saved credential reopens") { row.attempt > previous && row.stage == "ready" }
+            var clear = card!.reference
+            for key in ["address","port","name","user","auth","tmux"] { clear[key] = card?[key] }
+            clear["op"] = "saveHost"
+            clear["password"] = ""
+            var cleared: Payload?
+            host.send(clear) { cleared = $0 }
+            try wait("clear saved password") { cleared != nil }
+            try require(cleared?.ok == true && cleared?.data["passwordSaved"] as? Bool != true,
+                        "clear password " + (cleared?.string("code") ?? ""))
+            log("Same pane, stale answer rejection, encrypted password reuse and clear passed")
+        }
         workspace.select(original)
         try wait("return to original") { workspace.terminal.image != nil }
         command("printf 'return %s\\n' \"$token\"")
         try wait("same process") { text.contains("return 中文") }
         try require(!text.contains("pending") && !text.contains("leak"), "abandoned composition")
         try capture(workspace, directory.appendingPathComponent("return.png"))
-        workspace.window.setContentSize(NSSize(width: 640, height: 432))
+        workspace.window.setContentSize(NSSize(width: 504, height: 432))
         workspace.windowDidResize(Notification(name: NSWindow.didResizeNotification))
         workspace.split.view.layoutSubtreeIfNeeded()
         workspace.terminal.updateSize()
@@ -123,6 +453,30 @@ import Network
         try wait("wide") { !workspace.side.isCollapsed && (workspace.terminal.image?.frame.cols ?? 0) >= 80 }
         log("Switch, late commit and return passed")
         try checkPasswordDismissal(workspace, original)
+        for _ in workspace.rows.count..<6 {
+            workspace.newShell()
+            try wait("ready for rename") { workspace.current?.stage == "ready" && workspace.terminal.image != nil }
+        }
+        command("clear; printf 'session %s\\n' six; stty size; printf 'tabs %s\\n' ready")
+        try wait("last prompt") { text.contains("tabs ready") }
+        let six = workspace.rows
+        try wait("distinct rows") { Set(six.map(\.sessionTitle)).count == 6 }
+        try capture(workspace, directory.appendingPathComponent("six.png"))
+        let savedTitle = six[5].sessionTitle
+        workspace.rename(six[5], title: "Notes")
+        try wait("renamed") { six[5].sessionTitle == "Notes" }
+        try capture(workspace, directory.appendingPathComponent("renamed.png"))
+        workspace.rename(six[5], title: "")
+        try wait("automatic title") { six[5].sessionTitle == savedTitle }
+        for row in six[2...] {
+            workspace.select(row)
+            workspace.closeCurrent()
+            try wait("close extra session") { !workspace.rows.contains(row) }
+            if workspace.rows.count > 2 { try require(six[5].sessionTitle == savedTitle, "stable copy number") }
+        }
+        workspace.select(original)
+        try wait("original ready") { workspace.terminal.image != nil }
+        log("Six distinct rows, rename, restore and stable copy numbers passed")
         command("sh -c 'printf \"foreground %s\\n\" running; exec cat'")
         try wait("foreground") { text.contains("foreground running") }
         workspace.closeCurrent()
@@ -133,8 +487,11 @@ import Network
         command("printf 'interrupt %s\\n' ok")
         try wait("interrupt") { text.contains("interrupt ok") }
         log("Running asks, cancellation and Control-C passed")
+        command("mkdir -p test-cwd && cd test-cwd && printf 'changed %s\\n' directory")
+        try wait("new directory") { text.contains("changed directory") && original.sessionTitle == "test-cwd" }
         try checkExitDuringClose(workspace) { text.contains("closing running") }
         workspace.select(original)
+        try checkPasteQuestion(workspace, directory) { text }
         workspace.closeCurrent()
         try wait("idle closes") { workspace.rows.count == 1 }
         if args.count == 6 {
@@ -155,7 +512,7 @@ import Network
 
     private static func editPassword(_ workspace: Workspace) throws -> (NSSecureTextField, NSText) {
         guard let row = workspace.current else { throw Failure.failed("login session") }
-        let question: Payload = ["attempt":row.id, "ask":1, "kind":"password"]
+        let question: Payload = ["attempt":row.attempt, "ask":1, "kind":"password"]
         workspace.host.event?(["event":"ask", "view":row.id, "value":question])
         guard let editor = workspace.window.firstResponder as? NSText,
               let field = editor.delegate as? NSSecureTextField else { throw Failure.failed("password editor") }
@@ -168,7 +525,7 @@ import Network
         for switching in [true, false] {
             let (field, editor) = try editPassword(workspace)
             if switching { workspace.nextSession() }
-            else { workspace.host.event?(["event":"dismiss", "view":row.id, "value":["attempt":row.id,"ask":1]]) }
+            else { workspace.host.event?(["event":"dismiss", "view":row.id, "value":["attempt":row.attempt,"ask":1]]) }
             try require(field.stringValue.isEmpty && editor.string.isEmpty, "discard password")
             if switching { workspace.select(row) }
         }
@@ -186,7 +543,7 @@ import Network
             var cancelled = false
             workspace.cancelledQuit = { cancelled = true }
             if confirming {
-                workspace.terminal.sendText?("sh -c 'printf \"closing %s\\n\" running; exec cat'", false)
+                workspace.terminal.sendText?("test \"${PWD##*/}\" = test-cwd && sh -c 'printf \"closing %s\\n\" running; exec cat'", false)
                 workspace.terminal.sendKey?(36, 13, 0)
                 try wait("busy shell", until: running)
                 workspace.requestClose()
@@ -204,11 +561,66 @@ import Network
         }
     }
 
-    private static func capture(_ workspace: Workspace, _ url: URL) throws {
-        guard let painter = GridPainter.shared, let f = workspace.terminal.image?.frame,
-              let view = workspace.window.contentView?.superview else { throw Failure.failed("frame") }
-        view.layoutSubtreeIfNeeded()
+    /// Whatever takes the question about a paste away, the terminal takes keys again.
+    private static func checkPasteQuestion(_ workspace: Workspace, _ directory: URL, text: () -> String) throws {
+        guard let row = workspace.current else { throw Failure.failed("paste target") }
+        workspace.terminal.sendText?("sh -c 'printf \"reads %s\\n\" lines; exec cat'", false)
+        workspace.terminal.sendKey?(36, 13, 0)
+        try wait("reads lines") { text().contains("reads lines") }
+        func key(_ code: UInt16, _ character: String) throws {
+            guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                               windowNumber: workspace.window.windowNumber, context: nil,
+                                               characters: character, charactersIgnoringModifiers: character,
+                                               isARepeat: false, keyCode: code) else { throw Failure.failed("key") }
+            _ = workspace.window.performKeyEquivalent(with: event)
+        }
+        func paste() { workspace.terminal.sendText?("pasted one\npasted two\n", true) }
+        func types(_ word: String) throws {
+            workspace.terminal.sendText?(word, false)
+            workspace.terminal.sendKey?(36, 13, 0)
+            try wait(word) { text().contains(word) }
+            try require(!text().contains("pasted"), "nothing pasted")
+        }
+        paste()
+        try wait("paste asks") { workspace.asking }
+        try capture(workspace, directory.appendingPathComponent("paste.png"))
+        workspace.requestClose()
+        try wait("close asks instead") { workspace.awaitingConfirmation }
+        try capture(workspace, directory.appendingPathComponent("close.png"))
+        // Return stays with Cancel where something would be lost.
+        try key(36, "\r")
+        try require(!workspace.asking && workspace.rows.contains(row), "return keeps the window")
+        try types("replaced")
+        paste()
+        workspace.requestClose()
+        try wait("close asks first") { workspace.awaitingConfirmation }
+        try key(53, "\u{1b}")
+        try require(!workspace.asking && workspace.rows.contains(row), "escape keeps the window")
+        try types("refused")
+        paste()
+        try wait("paste asks again") { workspace.asking }
+        workspace.connect()
+        workspace.select(row)
+        try types("left")
+        paste()
+        try wait("paste asks at last") { workspace.asking }
+        // The host takes a question back that nobody seems to see.
+        workspace.terminal.sendKey?(36, 13, 0)
+        try wait("question taken back") { !workspace.asking }
+        paste()
+        try wait("paste asks for good") { workspace.asking }
+        workspace.respond(true)
+        try wait("pasted") { text().contains("pasted one") && text().contains("pasted two") }
+        workspace.terminal.sendKey?(8, 99, 4)
+        workspace.terminal.sendText?("printf 'left %s\\n' cat", false)
+        workspace.terminal.sendKey?(36, 13, 0)
+        try wait("shell again") { text().contains("left cat") }
+        log("Paste question replaced, refused, taken back and answered")
+    }
+
+    private static func draw(_ workspace: Workspace) throws -> NSBitmapImageRep {
         let terminal = workspace.terminal
+        guard let painter = GridPainter.shared, let f = terminal.image?.frame else { throw Failure.failed("frame") }
         let scale = workspace.window.backingScaleFactor
         let width = Int(terminal.bounds.width * scale)
         let height = Int(terminal.bounds.height * scale)
@@ -216,16 +628,40 @@ import Network
         desc.usage = .shaderWrite
         desc.storageMode = .shared
         guard let texture = painter.device.makeTexture(descriptor: desc),
-              let buffer = painter.encode(f, to: texture, grid: terminal.grid, scale: scale),
+              let buffer = painter.encode(f, to: texture, grid: terminal.grid, scale: scale, query: terminal.findQuery),
               let grid = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height,
                                           bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
                                           colorSpaceName: .deviceRGB, bytesPerRow: 4 * width, bitsPerPixel: 32),
-              let pixels = grid.bitmapData, let picture = view.bitmapImageRepForCachingDisplay(in: view.bounds),
-              let ctx = NSGraphicsContext(bitmapImageRep: picture) else { throw Failure.failed("offscreen") }
+              let pixels = grid.bitmapData else { throw Failure.failed("offscreen") }
         buffer.commit()
         buffer.waitUntilCompleted()
         try require(buffer.status == .completed, "GPU")
         texture.getBytes(pixels, bytesPerRow: width * 4, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
+        return grid
+    }
+
+    /// The color of the cursor and of the margin, as 0xRRGGBB.
+    private static func colors(_ workspace: Workspace) throws -> (cursor: UInt32, margin: UInt32) {
+        let grid = try draw(workspace)
+        let terminal = workspace.terminal
+        guard let f = terminal.image?.frame, let pixels = grid.bitmapData else { throw Failure.failed("frame") }
+        let scale = workspace.window.backingScaleFactor
+        func pixel(_ x: CGFloat, _ y: CGFloat) -> UInt32 {
+            let at = pixels + Int(y * scale) * grid.bytesPerRow + Int(x * scale) * 4
+            return UInt32(at[0]) << 16 | UInt32(at[1]) << 8 | UInt32(at[2])
+        }
+        let metrics = terminal.grid
+        return (pixel(metrics.inset + (CGFloat(f.x) + 0.5) * metrics.width,
+                      metrics.inset + (CGFloat(f.y) + 0.5) * metrics.height), pixel(1, 1))
+    }
+
+    private static func capture(_ workspace: Workspace, _ url: URL) throws {
+        let terminal = workspace.terminal
+        guard let view = workspace.window.contentView?.superview else { throw Failure.failed("frame") }
+        view.layoutSubtreeIfNeeded()
+        let grid = try draw(workspace)
+        guard let picture = view.bitmapImageRepForCachingDisplay(in: view.bounds),
+              let ctx = NSGraphicsContext(bitmapImageRep: picture) else { throw Failure.failed("offscreen") }
         view.cacheDisplay(in: view.bounds, to: picture)
         let area = terminal.convert(terminal.bounds, to: view)
         NSGraphicsContext.saveGraphicsState()
@@ -233,6 +669,13 @@ import Network
         let dest = NSRect(x: area.minX, y: view.isFlipped ? view.bounds.height - area.maxY : area.minY,
                           width: area.width, height: area.height)
         grid.draw(in: dest)
+        for overlay in workspace.content.view.subviews where overlay !== terminal && !overlay.isHidden {
+            guard let layer = overlay.bitmapImageRepForCachingDisplay(in: overlay.bounds) else { continue }
+            overlay.cacheDisplay(in: overlay.bounds, to: layer)
+            let area = overlay.convert(overlay.bounds, to: view)
+            layer.draw(in: NSRect(x: area.minX, y: view.isFlipped ? view.bounds.height - area.maxY : area.minY,
+                                  width: area.width, height: area.height))
+        }
         NSGraphicsContext.restoreGraphicsState()
         guard let png = picture.representation(using: .png, properties: [:]) else { throw Failure.failed("png") }
         try png.write(to: url)

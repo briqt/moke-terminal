@@ -6,9 +6,14 @@ import MetalKit
 import CMoke
 
 struct GridMetrics {
-    let width: CGFloat = 8
-    let height: CGFloat = 18
+    let width, height, points: CGFloat
     let inset: CGFloat = 12
+
+    init(halfPoints: Int = 21, scale: CGFloat = 1) {
+        points = CGFloat(halfPoints) / 2
+        width = ceil(points * 0.6 * scale) / scale
+        height = ceil(points * 1.35 * scale) / scale
+    }
 
     func size(_ bounds: NSRect, scale: CGFloat) -> MokeSize {
         let cols = min(1024, max(2, (bounds.width - 2 * inset) / width))
@@ -21,14 +26,42 @@ struct GridMetrics {
 // A new input client belongs to each binding. Delayed callbacks from an
 // abandoned input context can never acquire the identity of the next client.
 @MainActor final class TerminalView: MTKView, @preconcurrency NSTextInputClient {
-    let grid = GridMetrics()
+    private(set) var grid = GridMetrics()
+    var halfPoints = 21 {
+        didSet {
+            if oldValue != halfPoints {
+                losePointer()
+                updateSize()
+                needsDisplay = true
+            }
+        }
+    }
+    var quickRightClick = false
+    var autoCopy = false
     var sendText: ((String, Bool) -> Void)?
+    var sendPointer: ((UInt64, MokePointer) -> Void)?
+    var copyText: (() -> Void)?
+    var selectText: (() -> Void)?
+    var showSearch: (() -> Void)?
+    var hideSearch: (() -> Void)?
+    var findQuery: UInt64 = 0 { didSet { if oldValue != findQuery { needsDisplay = true } } }
+    private(set) var shown: Screen?
+    private var scrolling = false
+    private var wheelRemainder: CGFloat = 0
+    private var drag: UInt8 = 0
+    private var tracking: NSTrackingArea?
+    private var retryScheduled = false
     var sendKey: ((UInt16, UInt32, UInt8) -> Void)?
     var presented: ((UInt64) -> Void)?
     var resized: ((MokeSize) -> Void)?
-    var hiddenInput = false
+    /// While a server asks here, nothing that is typed may be seen, nor learned by an input method.
+    var hiddenInput = false {
+        didSet {
+            inputContext?.allowedInputSourceLocales = hiddenInput ? [NSAllRomanInputSourcesLocaleIdentifier] : nil
+        }
+    }
     var acceptsInput = false {
-        didSet { if !acceptsInput { discardComposition() } }
+        didSet { if !acceptsInput { losePointer(); discardComposition() } }
     }
     var image: Screen? {
         didSet {
@@ -58,8 +91,14 @@ struct GridMetrics {
     override var isFlipped: Bool { true }
 
     func retire() {
-        active = false
         acceptsInput = false
+        active = false
+        shown = nil
+        sendPointer = nil
+        copyText = nil
+        selectText = nil
+        showSearch = nil
+        hideSearch = nil
         sendText = nil
         sendKey = nil
         presented = nil
@@ -67,7 +106,9 @@ struct GridMetrics {
     }
 
     func updateSize() {
-        resized?(grid.size(bounds, scale: window?.backingScaleFactor ?? 1))
+        let scale = window?.backingScaleFactor ?? 1
+        grid = GridMetrics(halfPoints: halfPoints, scale: scale)
+        resized?(grid.size(bounds, scale: scale))
         inputContext?.invalidateCharacterCoordinates()
     }
     override func setFrameSize(_ newSize: NSSize) {
@@ -79,8 +120,8 @@ struct GridMetrics {
         updateSize()
         needsDisplay = true
     }
-    override func mouseDown(with event: NSEvent) { window?.makeFirstResponder(self) }
     override func resignFirstResponder() -> Bool {
+        losePointer()
         discardComposition()
         return super.resignFirstResponder()
     }
@@ -97,7 +138,19 @@ struct GridMetrics {
         guard writable else { return }
         let flags = event.modifierFlags
         if flags.contains(.command) { super.keyDown(with: event); return }
+        if !hasMarkedText(), event.keyCode == 53, let hideSearch { hideSearch(); return }
+        if !hasMarkedText(), [116, 121].contains(event.keyCode),
+           flags.intersection([.shift, .option, .control]) == .shift,
+           let f = shown?.frame, f.alternate == 0 {
+            let rows = max(1, Int32(f.terminal_rows) - 1)
+            sendPointer?(f.serial, MokePointer(col: 0, row: 0, lines: event.keyCode == 116 ? rows : -rows,
+                                             action: 3, button: 0, clicks: 0, modifiers: 2))
+            return
+        }
+        // Keep normal layout input (including Option characters) with the
+        // input method. Function keys must not become private-use text.
         if !hasMarkedText() && (flags.contains(.control) ||
+            [122,120,99,118,96,97,98,100,101,109,103,111,116,121].contains(event.keyCode) ||
             (flags.contains(.option) && [36, 51, 76, 123, 124, 125, 126].contains(event.keyCode))) {
             forward(event)
             return
@@ -111,8 +164,7 @@ struct GridMetrics {
 
     private func forward(_ event: NSEvent) {
         let flags = event.modifierFlags
-        let mods: UInt8 = (flags.contains(.shift) ? 2 : 0) | (flags.contains(.control) ? 4 : 0)
-            | (flags.contains(.option) ? 8 : 0)
+        let mods = modifiers(flags)
         let scalar = event.charactersIgnoringModifiers?.unicodeScalars.first?.value ?? 0
         sendKey?(event.keyCode, scalar, mods)
     }
@@ -175,14 +227,16 @@ struct GridMetrics {
     }
 
     private var cursor: NSPoint {
-        let x = grid.inset + CGFloat(image?.frame.x ?? 0) * grid.width
-        let y = grid.inset + CGFloat(image?.frame.y ?? 0) * grid.height
+        let f = (shown ?? image)?.frame
+        let x = grid.inset + CGFloat(f?.x ?? 0) * grid.width
+        let y = grid.inset + CGFloat(f?.y ?? 0) * grid.height -
+            CGFloat(f?.crop ?? 0) / (window?.backingScaleFactor ?? 1)
         return NSPoint(x: min(x, max(0, bounds.width - grid.width)),
                        y: min(y, max(0, bounds.height - grid.height)))
     }
     private var preedit: NSAttributedString {
         NSAttributedString(string: hiddenInput ? "" : marked.string, attributes: [
-            .font: NSFont.monospacedSystemFont(ofSize: 13, weight: .regular),
+            .font: NSFont.monospacedSystemFont(ofSize: grid.points, weight: .regular),
             .foregroundColor: NSColor.textColor, .backgroundColor: NSColor.textBackgroundColor,
             .underlineStyle: NSUnderlineStyle.single.rawValue
         ])
@@ -210,11 +264,27 @@ struct GridMetrics {
                                                     CGPoint(x: p.x - preeditOrigin.x, y: 0))
         return index == kCFNotFound ? NSNotFound : index
     }
+    static func holdsFile(_ board: NSPasteboard) -> Bool {
+        board.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
+    }
+    static func pasteText(from board: NSPasteboard) -> String? {
+        guard let text = board.string(forType: .string), !text.isEmpty else { return nil }
+        return text
+    }
     @objc func paste(_ sender: Any?) {
-        guard writable, let text = NSPasteboard.general.string(forType: .string) else { return }
+        guard writable, window?.isKeyWindow == true, window?.firstResponder === self,
+              let text = Self.pasteText(from: .general),
+              writable, window?.isKeyWindow == true, window?.firstResponder === self else { return }
         discardComposition()
         sendText?(text, true)
     }
+    func didPresent(_ screen: Screen) {
+        guard active, screen === image, shown !== screen else { return }
+        shown = screen
+        inputContext?.invalidateCharacterCoordinates()
+        presented?(screen.frame.serial)
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         guard let screen = image, let painter = GridPainter.shared else { return }
         let scale = window?.backingScaleFactor ?? 1
@@ -227,14 +297,140 @@ struct GridMetrics {
         preeditLayer.frame = CGRect(origin: preeditOrigin, size: CGSize(width: ceil(preedit.size().width), height: grid.height))
         CATransaction.commit()
         guard let drawable = currentDrawable,
-              let command = painter.encode(screen.frame, to: drawable.texture, grid: grid, scale: scale) else { return }
+              let command = painter.encode(screen.frame, to: drawable.texture, grid: grid, scale: scale,
+                                          query: findQuery) else {
+            if active && !retryScheduled && window?.occlusionState.contains(.visible) == true {
+                retryScheduled = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+                    guard let self else { return }
+                    self.retryScheduled = false
+                    if self.active && self.image?.frame.serial == serial { self.needsDisplay = true }
+                }
+            }
+            return
+        }
         if rendered != serial {
             rendered = serial
             drawable.addPresentedHandler { [weak self] _ in
-                DispatchQueue.main.async { self?.presented?(serial) }
+                DispatchQueue.main.async {
+                    guard let self, let frame = self.image, frame.frame.serial == serial else { return }
+                    self.didPresent(frame)
+                }
             }
         }
         command.present(drawable)
         command.commit()
+    }
+}
+
+extension TerminalView {
+    private func modifiers(_ flags: NSEvent.ModifierFlags) -> UInt8 {
+        (flags.contains(.shift) ? 2 : 0) | (flags.contains(.control) ? 4 : 0) | (flags.contains(.option) ? 8 : 0)
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(rect: .zero, options: [.activeInKeyWindow, .mouseMoved, .inVisibleRect],
+                                  owner: self, userInfo: nil)
+        tracking = area
+        addTrackingArea(area)
+    }
+
+    private func losePointer() {
+        if drag != 0, let f = shown?.frame {
+            sendPointer?(f.serial, MokePointer(col:0,row:0,lines:0,action:4,button:drag,clicks:0,modifiers:0))
+        }
+        drag = 0
+        scrolling = false
+        wheelRemainder = 0
+    }
+
+    private func pointer(_ event: NSEvent, action: UInt8, button: UInt8, lines: Int32 = 0) {
+        guard writable, !hiddenInput, let f = shown?.frame else { return }
+        if action == 0 {
+            guard window?.makeFirstResponder(self) == true else { return }
+            drag = button
+        }
+        if action == 2 {
+            guard button == drag else { return }
+            drag = 0
+        }
+        if action == 1 && button != drag { return }
+        let point = convert(event.locationInWindow, from: nil)
+        let scale = window?.backingScaleFactor ?? 1
+        let x = floor((point.x - grid.inset) / grid.width)
+        let y = point.y - grid.inset
+        let row: Int32
+        if y < 0 { row = -1 }
+        else if y >= CGFloat(f.terminal_rows) * grid.height { row = Int32(f.rows) }
+        else { row = Int32(floor((y + CGFloat(f.crop) / scale) / grid.height)) }
+        let count: UInt8 = action == 0 ? UInt8(clamping: event.clickCount) : 0
+        let col = Int32(min(CGFloat(f.cols), max(-1, x)))
+        sendPointer?(f.serial, MokePointer(col:col,row:row,lines:lines,action:action,button:button,
+                                           clicks:count,modifiers:modifiers(event.modifierFlags)))
+    }
+
+    override func mouseDown(with event: NSEvent) { pointer(event, action:0, button:1) }
+    override func mouseDragged(with event: NSEvent) { pointer(event, action:1, button:1) }
+    override func mouseUp(with event: NSEvent) { pointer(event, action:2, button:1) }
+    override func mouseMoved(with event: NSEvent) { pointer(event, action:1, button:0) }
+    override func otherMouseDown(with event: NSEvent) {
+        if event.buttonNumber == 2 { pointer(event, action:0, button:2) }
+    }
+    override func otherMouseDragged(with event: NSEvent) {
+        if event.buttonNumber == 2 { pointer(event, action:1, button:2) }
+    }
+    override func otherMouseUp(with event: NSEvent) {
+        if event.buttonNumber == 2 { pointer(event, action:2, button:2) }
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        guard writable, !hiddenInput, shown != nil else { return }
+        if event.phase.contains(.cancelled) || event.momentumPhase.contains(.cancelled) {
+            scrolling = false
+            wheelRemainder = 0
+            return
+        }
+        // A new input client never adopts momentum from the previous pane.
+        if !event.momentumPhase.isEmpty && !scrolling { return }
+        if event.momentumPhase.isEmpty {
+            if event.phase.contains(.began) { wheelRemainder = 0 }
+            scrolling = true
+        }
+        let precise = event.hasPreciseScrollingDeltas
+        let value = event.scrollingDeltaY * (precise ? 120 / grid.height : 1) + wheelRemainder
+        guard let lines = Int32(exactly: value.rounded(.towardZero)) else { return }
+        wheelRemainder = value - CGFloat(lines)
+        if event.momentumPhase.contains(.ended) { scrolling = false; wheelRemainder = 0 }
+        if lines != 0 { pointer(event, action:precise ? 5 : 3, button:0, lines:lines) }
+    }
+
+    @objc func copy(_ sender: Any?) { if writable { copyText?() } }
+    override func selectAll(_ sender: Any?) { if writable { selectText?() } }
+    @objc private func beginFind(_ sender: Any?) { if writable { showSearch?() } }
+
+    override func rightMouseDown(with event: NSEvent) {
+        guard quickRightClick, !event.modifierFlags.contains(.shift) else {
+            super.rightMouseDown(with: event)
+            return
+        }
+        guard writable, window?.makeFirstResponder(self) == true else { return }
+        if !autoCopy && !hiddenInput && (shown?.frame.selection ?? 0) != 0 { copyText?() }
+        else { paste(nil) }
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        guard writable, window?.makeFirstResponder(self) == true else { return nil }
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        let actions = [("copy", #selector(copy(_:)), "c"), ("paste", #selector(paste(_:)), "v"),
+                       ("all", #selector(selectAll(_:)), "a"), ("find", #selector(beginFind(_:)), "f")]
+        for (key,selector,shortcut) in actions {
+            let item = menu.addItem(withTitle:label(key), action:selector, keyEquivalent:shortcut)
+            item.target = self
+            item.isEnabled = key == "paste" || (!hiddenInput && (key != "copy" || (shown?.frame.selection ?? 0) != 0))
+        }
+        return menu
     }
 }
