@@ -93,7 +93,7 @@ public sealed partial class MainWindow : Window
             if (backdropConfig != null) backdropConfig.IsInputActive = active;
             if (active)
             {
-                DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.High, RestoreFocus);
+                DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.High, RestoreAfterActivation);
                 if (browsing) ConfigurationChanged();
             }
             else SetFocus(false);
@@ -499,7 +499,7 @@ public sealed partial class MainWindow : Window
 
     private void SetFocus(bool on)
     {
-        if (!on) { ++dropRevision; ClearPaste(); }
+        if (!on) { CancelDrop(); ClearPaste(); }
         if (!attached || host.Closing || (on && (expandOnce || offTerminal || modal || !CanType))) return;
         var input = Native.GetFocus();
         if (on && input == 0 && Native.IsChild(hwnd, lastInput) != 0) input = lastInput;
@@ -519,16 +519,20 @@ public sealed partial class MainWindow : Window
             if (current?.Remote != null) awaitingTextKey = true;
         }
         focus = on;
+        if (on && active) dropFocus?.TrySetResult(true);
         high = default;
     }
-    private void GotTerminal(object sender, RoutedEventArgs args) => SetFocus(active);
+    private void GotTerminal(object sender, RoutedEventArgs args)
+    {
+        if (active) SetFocus(true);
+    }
     private void LostTerminal(object sender, RoutedEventArgs args) => SetFocus(false);
 
     private void Character(UIElement sender, CharacterReceivedRoutedEventArgs e)
     {
         if (!focus || host.Closing || !CanType || !active || modal || offTerminal) return;
         if (pendingPaste != null || awaitingTextKey) { e.Handled = true; return; }
-        ++dropRevision;
+        CancelDrop();
         char c = e.Character;
         if (char.IsControl(c)) return;
         if (char.IsHighSurrogate(c)) { high = c; return; }
