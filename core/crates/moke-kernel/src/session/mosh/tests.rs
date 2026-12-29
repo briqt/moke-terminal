@@ -788,6 +788,133 @@ mod control {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn a_keyboard_interactive_login_survives_idle_control_retirement() {
+        use crate::control::Notice;
+        use crate::platform::{HostAnswer, HostRequest};
+        use crate::rules::{Context, InputResult, Source, Stage};
+        use crate::session::{Connector, Input, fake};
+        use moke_ssh::{
+            Hop,
+            hooks::{AsyncHooks, Question},
+        };
+        use tokio::sync::oneshot;
+
+        fake::bounded(async {
+            let port = fake::port();
+            let entered = Arc::new(AtomicBool::new(false));
+            let slot = Slot::new(
+                Box::new(|_| Box::pin(async { Err(Unreached::Asks) })),
+                8,
+                Duration::from_secs(45),
+                entered.clone(),
+                tokio::runtime::Handle::current(),
+            );
+            let (show, visible) = oneshot::channel();
+            let connector: Connector = Box::new(move |opening| {
+                Box::pin(async move {
+                    visible.await.unwrap();
+                    let platform = opening.platform;
+                    let answer = platform
+                        .ask_user(
+                            Hop::Target,
+                            Question {
+                                lead: String::new(),
+                                prompt: "Code: ".into(),
+                                echo: false,
+                            },
+                        )
+                        .await?;
+                    assert_eq!(answer.as_str(), "123456");
+                    super::super::finish_login(&platform, Some(&entered)).await?;
+                    Ok(fake::Fake::new().live())
+                })
+            });
+            let session = fake::open(&port, fake::op(1), connector).await;
+            session
+                .turn(|d| {
+                    d.context(
+                        Context {
+                            visible: true,
+                            epoch: 1,
+                            ..Context::default()
+                        },
+                        0,
+                    )
+                })
+                .await
+                .unwrap()
+                .unwrap();
+            show.send(()).unwrap();
+            let mut after = 0;
+            loop {
+                let snapshot = session.next(after).await.unwrap();
+                after = snapshot.through;
+                if snapshot.stage == Stage::Asking {
+                    assert_eq!(
+                        session
+                            .turn(move |d| d.typed(
+                                snapshot.question,
+                                Input::Bytes(b"123456\r".to_vec()),
+                                Source::User
+                            ))
+                            .await
+                            .unwrap(),
+                        InputResult::Accepted
+                    );
+                    break;
+                }
+            }
+            let batch = port.next_control().await.unwrap();
+            assert!(port.ack(batch.instance, batch.sequence).await.unwrap());
+            let request = batch
+                .items
+                .iter()
+                .find_map(|item| match item {
+                    Notice::Request { id, .. } => Some(*id),
+                    _ => None,
+                })
+                .unwrap();
+            assert!(matches!(
+                port.host_request(request).await.unwrap(),
+                Some((HostRequest::Authenticated { .. }, _))
+            ));
+            port.host_answer(request, HostAnswer::Done).await.unwrap();
+            loop {
+                let snapshot = session.next(after).await.unwrap();
+                after = snapshot.through;
+                if snapshot.stage == Stage::Ready {
+                    break;
+                }
+            }
+            let conn = Arc::new(Fake::default());
+            conn.release.send_replace(true);
+            slot.put(conn.clone());
+            session
+                .turn(|d| {
+                    d.context(
+                        Context {
+                            visible: false,
+                            epoch: 2,
+                            ..Context::default()
+                        },
+                        0,
+                    )
+                })
+                .await
+                .unwrap()
+                .unwrap();
+            tokio::task::yield_now().await;
+            tokio::time::advance(Duration::from_secs(46)).await;
+            tokio::task::yield_now().await;
+            assert_eq!(slot.run("list".into()).await.as_deref(), Ok("list"));
+            slot.close();
+            assert_eq!(conn.closes.load(Ordering::Acquire), 1);
+            session.stop();
+        })
+        .await;
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn an_entered_credential_keeps_an_idle_control_until_close() {
         let entered = Arc::new(AtomicBool::new(false));
         let slot = Slot::new(
@@ -1111,7 +1238,6 @@ mod admission {
     fn options() -> MoshOptions {
         MoshOptions {
             control_login: None,
-            entered: Default::default(),
             startup: None,
             observer: None,
             suppress_login: true,

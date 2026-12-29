@@ -168,6 +168,8 @@ pub enum HostAnswer {
         reply: crate::network::bridge::NetReply,
     },
     Done,
+    /// Authentication succeeded with a credential entered in a host form.
+    FormAnswered,
     Failed,
     Failure {
         message: String,
@@ -208,6 +210,7 @@ impl HostRequest {
                     A::Key { .. } | A::Password { .. } | A::Approval | A::AuthInput
                 )
                 | (Self::Banner { .. } | Self::Authenticated { .. }, A::Done)
+                | (Self::Authenticated { .. }, A::FormAnswered)
                 | (
                     Self::FileOpen { .. } | Self::FileCreate { .. },
                     A::File { .. } | A::Refused { .. }
@@ -343,6 +346,8 @@ pub(crate) const RETRY: Duration = Duration::from_secs(1);
 /// whose request showed it. A dismissal that arrives after the dial ended
 /// finds nothing.
 pub struct DialApproval {
+    /// Evidence for this dial only. The answer itself belongs to the SSH client.
+    pub(crate) terminal_answered: AtomicBool,
     dismissed: watch::Sender<bool>,
     requests: Mutex<Vec<OperationId>>,
     registry: Approvals,
@@ -350,6 +355,7 @@ pub struct DialApproval {
 impl DialApproval {
     pub fn new(port: &Port) -> Arc<Self> {
         Arc::new(Self {
+            terminal_answered: AtomicBool::new(false),
             dismissed: watch::Sender::new(false),
             requests: Mutex::default(),
             registry: port.approvals.clone(),
@@ -944,11 +950,14 @@ impl AsyncHooks for Platform {
             answer,
         });
         let notices = self.notices.clone();
+        let dial = self.approval.clone();
         Box::pin(async move {
             let sent = notices.send(asked).await;
             sent.map_err(|_| SshError::Cancelled)?;
             let entered = entered.await.map_err(|_| SshError::AuthInput)?;
-            entered.ok_or(SshError::Cancelled)
+            let answer = entered.ok_or(SshError::Cancelled)?;
+            dial.terminal_answered.store(true, Ordering::Release);
+            Ok(answer)
         })
     }
 }

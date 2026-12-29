@@ -52,6 +52,7 @@ struct State {
     saved_password: Option<(String, u64)>,
     confirmed: Vec<(String, u64)>,
     needs_credential: bool,
+    form_answered: bool,
     control_needed: bool,
     control: Option<ControlLogin>,
     jump: bool,
@@ -68,7 +69,6 @@ pub struct Login {
     cancel: Arc<AtomicBool>,
     stopped: AtomicBool,
     pub(crate) cleanup: bool,
-    pub(super) entered: Arc<AtomicBool>,
     state: Lock<State>,
     notify: Box<dyn Fn(&'static str, Value) + Send + Sync>,
 }
@@ -90,7 +90,6 @@ impl Login {
             cancel,
             stopped: AtomicBool::new(false),
             cleanup: false,
-            entered: Default::default(),
             state: Default::default(),
             notify: Box::new(notify),
         })
@@ -106,7 +105,6 @@ impl Login {
             cancel: Default::default(),
             stopped: AtomicBool::new(false),
             cleanup: true,
-            entered: Default::default(),
             state: Default::default(),
             notify: Box::new(|_, _| {}),
         })
@@ -472,7 +470,7 @@ impl Login {
             if let Some(control) = &mut s.control {
                 control.deadline = None;
             }
-            self.entered.store(true, Ordering::Release);
+            s.form_answered = true;
         }
         q.tx.send(prompt).map_err(|_| "stale")
     }
@@ -774,6 +772,7 @@ impl Login {
             HostRequest::Prepare => {
                 let mut state = self.state.lock().unwrap();
                 state.needs_credential = false;
+                state.form_answered = false;
                 state.confirmed.clear();
                 Ok(HostAnswer::Commands {
                     startup: self.host.card["startupCommand"]
@@ -850,11 +849,16 @@ impl Login {
                     }
                 }
                 state.authenticated = true;
+                let entered = state.form_answered && self.host.uses_mosh();
                 drop(state);
                 if let Some(config) = &self.host.config {
                     config.finish();
                 }
-                Ok(HostAnswer::Done)
+                Ok(if entered {
+                    HostAnswer::FormAnswered
+                } else {
+                    HostAnswer::Done
+                })
             }
             HostRequest::Banner { .. } => Ok(HostAnswer::Done),
             _ => Err("unsupported"),

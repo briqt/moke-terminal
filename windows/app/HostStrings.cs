@@ -65,8 +65,8 @@ internal static partial class Strings
         "Telnet sends everything, including passwords, in plain text.";
     internal static string MoshJump => Zh ? "跳板机仅用于启动 mosh，之后本机直接与此主机通信。本机无法直接访问此主机时，请改用 SSH。" :
         "The jump host only starts mosh. After that, this device talks to the host directly. If this device can't reach the host directly, use SSH.";
-    internal static string ControlChallenge => Zh ? "SSH 控制连接不支持主机要求的额外验证。请重新连接主机。" :
-        "The SSH control connection can't handle the additional verification this host requires. Reconnect to the host.";
+    internal static string ControlChallenge => Zh ? "主机要求额外验证，须重新连接才能恢复远端会话列表和端口转发。mosh 终端可继续使用。" :
+        "This host requires additional verification. Reconnect to restore the remote session list and port forwarding. Your mosh terminal is still available.";
     internal static string ControlLogin => Zh ? "重新登录 SSH 以恢复远端会话列表和端口转发。mosh 终端可继续使用。" :
         "Log in to SSH again to restore the remote session list and port forwarding. Your mosh terminal is still available.";
     internal static string UseSsh => Zh ? "本次改用 SSH" : "Use SSH this time";

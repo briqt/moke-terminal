@@ -100,7 +100,6 @@ impl Desktop {
             };
             self.register(guard);
             let settings = MoshOptions {
-                entered: login.entered.clone(),
                 control_login: Some(Arc::new({
                     let owner = Arc::downgrade(&login);
                     move |error| {

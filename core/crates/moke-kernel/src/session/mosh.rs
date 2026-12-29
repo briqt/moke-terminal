@@ -32,8 +32,6 @@ pub type ControlLogin = Arc<dyn Fn(&SshError) + Send + Sync>;
 /// How a mosh terminal starts, besides its seed.
 pub struct MoshOptions {
     pub control_login: Option<ControlLogin>,
-    /// Set when opening this connection has required user-entered credentials.
-    pub entered: Arc<AtomicBool>,
     pub startup: Option<String>,
     pub observer: Option<String>,
     pub suppress_login: bool,
@@ -205,13 +203,30 @@ impl Drop for Withdraw {
     }
 }
 
+/// Decide once, after a successful login and the host's final route check.
+/// Both a credential form and a terminal answer can prevent unattended redial.
+async fn finish_login(platform: &Platform, entered: Option<&AtomicBool>) -> Result<(), SshError> {
+    let reply = platform.ask(platform.authenticated()).await?;
+    if let Some(entered) = entered
+        && (matches!(reply, HostAnswer::FormAnswered)
+            || platform.approval.terminal_answered.load(Ordering::Acquire))
+    {
+        entered.store(true, Ordering::Release);
+    }
+    Ok(())
+}
+
 impl Dialer {
-    async fn connect(&self, keepalive: bool, interactive: bool) -> Result<Arc<SshSession>, SshError> {
+    async fn connect(
+        &self,
+        keepalive: bool,
+        interactive: Option<Arc<AtomicBool>>,
+    ) -> Result<Arc<SshSession>, SshError> {
         let server = self.server.get().cloned().ok_or(SshError::Cancelled)?;
         let turn = self.prompts.clone().lock_owned().await;
         let (notices, mut progress) = mpsc::channel(4);
         let mut port = self.port.clone();
-        port.credential_prompt = interactive;
+        port.credential_prompt = interactive.is_some();
         let platform = Arc::new(Platform {
             port,
             root: self.root,
@@ -246,7 +261,7 @@ impl Dialer {
             let connect = SshConnect::with_provider(address, jump, options, hooks)
                 .with_dial_host(dial_host);
             let route = connect.connect(executor).await?;
-            dialing.ask(dialing.authenticated()).await?;
+            finish_login(&dialing, interactive.as_deref()).await?;
             Ok(route)
         };
         tokio::pin!(dial);
@@ -319,10 +334,13 @@ impl Port {
         cleanup.server = session.server.clone();
         let control = session.clone();
         let report = options.control_login.clone();
+        let entered = Arc::new(AtomicBool::new(false));
+        let on_login = entered.clone();
         let slot: Arc<Slot<SshSession>> = Slot::new(
             Box::new(move |interactive| {
                 let control = control.clone();
                 let report = report.clone();
+                let interactive = interactive.then(|| on_login.clone());
                 Box::pin(async move {
                     match control.connect(true, interactive).await {
                         Ok(route) => Ok(route),
@@ -338,7 +356,7 @@ impl Port {
             }),
             OPENINGS,
             IDLE,
-            options.entered.clone(),
+            entered,
             self.handle.clone(),
         );
         #[cfg(test)]
@@ -395,7 +413,7 @@ async fn settle(
                 // Prefer a connection that is still authenticated; otherwise
                 // this guard's own root can still authenticate after the session.
                 // Another server than the one it ran on has nothing to clean up.
-                let dial = async || dialer.connect(false, false).await.ok();
+                let dial = async || dialer.connect(false, None).await.ok();
                 slot::clean(slot.take(), dial, script, by).await;
                 cell.report(Event::CleanedUp);
             }
@@ -594,7 +612,8 @@ impl Start {
         ).with_dial_host(dial_host);
         let route = Arc::new(connect.connect(self.executor.clone()).await?);
         let _ = self.server.set(route.host_keys());
-        platform.ask(platform.authenticated()).await?;
+        let entered = self.options.control_login.as_ref().map(|_| self.slot.entered.as_ref());
+        finish_login(&platform, entered).await?;
         // Directly, datagrams go to the address this connection reached, which
         // the server binds to; through a jump host, to the target as this
         // device resolves it, before anything runs.

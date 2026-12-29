@@ -66,7 +66,6 @@ impl Kernel {
         };
         let options = MoshOptions {
             control_login: None,
-            entered: Default::default(),
             startup: spec.startup,
             observer: spec.observer,
             suppress_login: spec.suppress_login,

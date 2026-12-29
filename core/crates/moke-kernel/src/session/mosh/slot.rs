@@ -141,7 +141,7 @@ pub(crate) struct Slot<C: Conn> {
     /// Shared by command channels and forwards on this connection.
     openings: Arc<Semaphore>,
     idle: Duration,
-    entered: Arc<AtomicBool>,
+    pub(super) entered: Arc<AtomicBool>,
     handle: tokio::runtime::Handle,
 }
 

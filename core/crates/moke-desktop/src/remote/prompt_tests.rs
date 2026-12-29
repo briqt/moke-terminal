@@ -713,7 +713,7 @@ async fn check_rejected_password(d: &Desktop) {
     assert!(matches!(
         next.reply(id, HostRequest::Authenticated { approval: None }, u64::MAX)
             .await,
-        HostAnswer::Done
+        HostAnswer::FormAnswered
     ));
     assert_eq!(next.open_failure("", Some(&unknown)), "moshResolve");
     assert_eq!(next.open_failure("MoshTimeout", None), "moshTimeout");
@@ -781,12 +781,11 @@ async fn check_credentials(d: &Desktop) {
         )
         .unwrap();
     assert!(matches!(expected.await, HostAnswer::Password { .. }));
-    assert!(second.entered.load(Ordering::Acquire));
     assert!(!cat.rejected_passwords.lock().unwrap().is_empty());
     id.generation += 1;
     assert!(matches!(
         second.reply(id, accepted.clone(), u64::MAX).await,
-        HostAnswer::Done
+        HostAnswer::FormAnswered
     ));
     assert!(cat.rejected_passwords.lock().unwrap().is_empty());
     let third = login(3);
