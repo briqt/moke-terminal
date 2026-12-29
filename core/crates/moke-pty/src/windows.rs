@@ -250,15 +250,24 @@ fn command_line(program: &Program, raw: &OsStr) -> Vec<u16> {
 struct Attributes(Vec<usize>);
 impl Attributes {
     fn new(count: u32) -> io::Result<Self> {
+        use windows_sys::Win32::Foundation::ERROR_INSUFFICIENT_BUFFER;
         let mut bytes = 0;
-        // SAFETY: the first call only reports the size, which the second gets.
+        // SAFETY: the null query reports the required size by failing. Only
+        // a successfully initialized, pointer-aligned buffer owns a list.
         unsafe {
-            InitializeProcThreadAttributeList(null_mut(), count, 0, &mut bytes);
-            let mut list = Self(vec![0; bytes.div_ceil(size_of::<usize>())]);
-            if InitializeProcThreadAttributeList(list.raw(), count, 0, &mut bytes) == 0 {
+            if InitializeProcThreadAttributeList(null_mut(), count, 0, &mut bytes) != 0 {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+            let error = io::Error::last_os_error();
+            if error.raw_os_error() != Some(ERROR_INSUFFICIENT_BUFFER as i32) || bytes == 0 {
+                return Err(error);
+            }
+            let mut buffer = vec![0usize; bytes.div_ceil(size_of::<usize>())];
+            let list = buffer.as_mut_ptr().cast();
+            if InitializeProcThreadAttributeList(list, count, 0, &mut bytes) == 0 {
                 return Err(io::Error::last_os_error());
             }
-            Ok(list)
+            Ok(Self(buffer))
         }
     }
     fn raw(&mut self) -> LPPROC_THREAD_ATTRIBUTE_LIST {
