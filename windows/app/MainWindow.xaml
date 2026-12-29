@@ -28,10 +28,10 @@
                         </Canvas>
                     </Viewbox>
                     <TextBlock x:Name="SessionTitle" Grid.Column="1" FontSize="12"
-                               VerticalAlignment="Center" Foreground="{ThemeResource Ink}"
+                               VerticalAlignment="Center" Margin="0,-2,0,2" Foreground="{ThemeResource Ink}"
                                TextTrimming="CharacterEllipsis"/>
                     <TextBlock x:Name="Location" Grid.Column="2" FontSize="12"
-                               VerticalAlignment="Center" Foreground="{ThemeResource Muted}"
+                               VerticalAlignment="Center" Margin="0,-2,0,2" Foreground="{ThemeResource Muted}"
                                TextTrimming="CharacterEllipsis"/>
                 </Grid>
             </Grid>
@@ -165,10 +165,10 @@
                         AllowDrop="True" DragOver="FilesOver" Drop="FilesDropped"
                         PointerPressed="Pressed" PointerReleased="Released" PointerMoved="Moved"
                         PointerWheelChanged="Wheel" PointerCaptureLost="LostPointer">
-                        <Border Background="Transparent" CornerRadius="8,0,0,0"
-                                BorderThickness="1,1,0,0" BorderBrush="{ThemeResource Edge}">
+                        <Border x:Name="TerminalEdge" Background="Transparent"
+                                BorderBrush="{ThemeResource Edge}">
                             <Grid>
-                                <Border x:Name="TerminalPaper" Background="{ThemeResource Paper}" CornerRadius="8,0,0,0"/>
+                                <Border x:Name="TerminalPaper" Background="{ThemeResource Paper}"/>
                                 <SwapChainPanel x:Name="Panel"/>
                                 <Border x:Name="TerminalPlane" IsHitTestVisible="False"/>
                             </Grid>
@@ -227,15 +227,15 @@
                             </ScrollViewer>
                         </Border>
                     </Grid>
-                    <Border x:Name="LoginPane" Background="{ThemeResource Paper}" CornerRadius="8,0,0,0"
-                            BorderThickness="1,1,0,0" BorderBrush="{ThemeResource Edge}" Visibility="Collapsed">
+                    <Border x:Name="LoginPane" Background="{ThemeResource Paper}"
+                            BorderBrush="{ThemeResource Edge}" Visibility="Collapsed">
                         <ScrollViewer IsTabStop="False" HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto">
                             <StackPanel x:Name="LoginFields" Padding="16,28,16,16" Spacing="12" MaxWidth="640"
                                         HorizontalAlignment="Left"/>
                         </ScrollViewer>
                     </Border>
-                    <Border x:Name="ChoosePane" Background="{ThemeResource Paper}" CornerRadius="8,0,0,0"
-                            BorderThickness="1,1,0,0" BorderBrush="{ThemeResource Edge}" Visibility="Collapsed"
+                    <Border x:Name="ChoosePane" Background="{ThemeResource Paper}"
+                            BorderBrush="{ThemeResource Edge}" Visibility="Collapsed"
                             Padding="24,28,24,16">
                         <Grid x:Name="ChooseBody" MaxWidth="480" HorizontalAlignment="Left" VerticalAlignment="Top"/>
                     </Border>
@@ -266,8 +266,7 @@
                 </Grid>
                 <Border x:Name="OptionsLayer" Grid.Row="1" Grid.Column="1"
                         Background="{ThemeResource LayerFillColorDefaultBrush}"
-                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                        BorderThickness="1,1,0,0" CornerRadius="8,0,0,0">
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
                     <ScrollViewer x:Name="options" IsTabStop="False"
                                   HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled"
                                   HorizontalContentAlignment="Stretch" VerticalContentAlignment="Top"/>

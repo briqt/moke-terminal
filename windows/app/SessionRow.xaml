@@ -17,7 +17,7 @@
                 <StackPanel Grid.Column="1" VerticalAlignment="Center">
                     <TextBlock x:Name="Label" FontSize="14" LineHeight="20" TextTrimming="CharacterEllipsis"
                                Foreground="{ThemeResource Ink}"/>
-                    <Grid x:Name="DetailArea">
+                    <Grid x:Name="DetailArea" Visibility="Collapsed">
                         <TextBlock x:Name="Detail" FontSize="12" LineHeight="16" TextTrimming="CharacterEllipsis"
                                    Foreground="{ThemeResource Muted}"/>
                     </Grid>
