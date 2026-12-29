@@ -461,6 +461,11 @@ jobs:
       # Keep the LF bytes covered by the terminal input hashes.
       - run: git config --global core.autocrlf false
       - *checkout
+      - name: Set up the network helper toolchain
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: netbridge/go.mod
+          cache-dependency-path: netbridge/go.sum
       - name: Build and test the x64 application and installer
         run: ./scripts/windows/build.ps1 -Test
       - name: Install, launch, reinstall and uninstall
