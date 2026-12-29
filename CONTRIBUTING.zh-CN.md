@@ -19,7 +19,7 @@
 |---|---|
 | `app/` | Android 应用：Jetpack Compose 界面、会话宿主，以及文件、通知、Keystore 等系统能力（Kotlin） |
 | `terminal-view/` | 终端视图：绘制、手势与文字输入，改自 Termux（Java） |
-| `core/` | 各系统共用的 Rust 工作区：Android 上编译为 `libmoke_core.so`，Windows 上链接进宿主库 |
+| `core/` | 共用 Rust 内核：Android 上编译为 `libmoke_core.so`，Windows 上链接进宿主库 |
 | `netbridge/` | 内置网络：Tailscale 节点、代理与 mosh 的 UDP 中继（Go） |
 | `webviewer/` | 文件预览与文本编辑页面（JavaScript），构建产物已入库，位于 `app/src/main/assets/viewer/` |
 | `windows/app/` | Windows 应用：WinUI 3 界面（C#） |
@@ -37,20 +37,20 @@
 | `moke-sync` | 备份加密、恢复规划与版本比较 |
 | `moke-domain` | 主机、路由、tmux、文件传输、网络与存储记录的规则 |
 | `moke-kernel` | 会话、端口转发、文件传输、存储与网络的运行时 |
-| `moke-pty` | 电脑端的本机伪终端，目前只有 Windows |
-| `moke-desktop` | 电脑端共用的部分：本机 Shell、已保存的主机、SSH 配置、设置与崩溃记录，目前只有 Windows |
+| `moke-pty` | 桌面平台的本机伪终端，目前支持 Windows |
+| `moke-desktop` | 桌面共用层：本机 Shell、主机、SSH 配置、设置与崩溃记录，目前支持 Windows |
 | `moke-ffi`、`moke-bindgen` | Kotlin 绑定及其生成器（UniFFI） |
 
 `scripts/verify-core-layering.py` 检查这些模块之间的依赖方向。
 
-## 各系统的构建入口
+## 各平台构建
 
-| 系统 | 构建环境 | 从哪里开始 |
+| 平台 | 构建环境 | 文档 |
 |---|---|---|
 | Android | macOS 或 Linux | 下文[构建条件](#构建条件)至[Release 构建](#release-构建) |
 | Windows | Windows x64 | [windows/README.md](windows/README.md)（英文） |
 
-macOS 与 Linux 版开发中，暂无构建方法。
+macOS 与 Linux 版正在开发，暂无构建说明。
 
 ## 构建条件
 
@@ -74,7 +74,7 @@ export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/30.0.16248370"
 
 ## 终端引擎构建输入
 
-宿主支持安装 Xcode 命令行工具的 Apple 芯片 Mac，以及安装 C 编译器的 x86_64 GNU/Linux。Android 目标为 arm64、API 30。Rust 默认启用 `vt`，将 libghostty-vt 静态链入核心库。宿主测试也需要相应的头文件与宿主静态库。
+宿主支持安装 Xcode 命令行工具的 Apple 芯片 Mac，以及安装 C 编译器的 x86_64 GNU/Linux。Android 目标为 arm64、API 30。Rust 默认启用 `vt`，将 libghostty-vt 静态链入内核库。宿主测试也需要相应的头文件与宿主静态库。
 
 ```bash
 python3 scripts/vt/native.py fetch
@@ -85,7 +85,7 @@ python3 scripts/vt/native.py fetch
 
 构建使用 [simdutf 官方 9.2.1 发布包](https://github.com/simdutf/simdutf/releases/tag/v9.2.1) 覆盖内嵌源码，修复 GHSA-pw55-7mm7-cvhh 和 GHSA-2hcf-vh97-g9vq。该标签和提交未签名，输入锁固定 GitHub 发布页提供的 `singleheader.zip`、`simdutf.cpp`、`simdutf.h` 三项 SHA-256。待 libghostty-vt 内置这两项修复后移除覆盖。
 
-离线复建时保留上述下载文件和 Cargo 缓存。第二条命令使用新项目目录和独立编译目录，逐字节比较 Android 核心库、Kotlin 绑定与声明。
+离线复建时保留上述下载文件和 Cargo 缓存。第二条命令使用新项目目录和独立编译目录，逐字节比较 Android 内核库、Kotlin 绑定与声明。
 
 ```bash
 CARGO_NET_OFFLINE=true bash scripts/build-rust-core.sh
@@ -94,9 +94,9 @@ bash scripts/verify-core-distribution.sh rebuild
 
 Zig 通过 `--system` 从本地目录解析依赖。macOS 使用 `sandbox-exec` 禁止联网。Linux 允许非特权用户命名空间时使用独立网络命名空间。若系统禁用此功能，脚本会告警，此时只保证离线解析依赖。如需强制断网，请在禁用网络的容器中构建。
 
-## 核心模块、网络桥接与 Debug 构建
+## 内核、内置网络与 Debug 构建
 
-每次应用构建都需要 Rust 核心模块与 Go 网络桥接产物。先按[上文](#终端引擎构建输入)获取终端引擎输入，再执行：
+每次应用构建都需要 Rust 内核与 Go 内置网络的产物。先按[上文](#终端引擎构建输入)获取终端引擎输入，再执行：
 
 ```bash
 bash scripts/build-rust-core.sh
@@ -128,7 +128,7 @@ bash scripts/verify-core-distribution.sh apk app/build/outputs/apk/release/app-r
 bash scripts/verify-elf-alignment.sh apk app/build/outputs/apk/release/app-release.apk
 ```
 
-APK 字体校验按内容核对随包资源，拒绝缺失、额外或内容不符的字体。另两项分别校验核心库与许可文本，以及全部原生库的 16 KB 对齐。Release APK 位于 `app/build/outputs/apk/release/`。发布签名通过 `MOKE_KEYSTORE`、`MOKE_KEYSTORE_PASSWORD`、`MOKE_KEY_ALIAS`、`MOKE_KEY_PASSWORD` 配置；本地未配置签名时会使用 debug 密钥，不能替代固定签名的公开发布包。
+APK 字体校验按内容核对随包资源，拒绝缺失、额外或内容不符的字体。另两项分别校验内核库与许可文本，以及全部原生库的 16 KB 对齐。Release APK 位于 `app/build/outputs/apk/release/`。发布签名通过 `MOKE_KEYSTORE`、`MOKE_KEYSTORE_PASSWORD`、`MOKE_KEY_ALIAS`、`MOKE_KEY_PASSWORD` 配置；本地未配置签名时会使用 debug 密钥，不能替代固定签名的公开发布包。
 
 分发时须遵守 [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES.zh-CN.md#分发义务) 中的许可与对应源码义务，包括 native 组件及其链接依赖。
 
@@ -148,9 +148,9 @@ python3 -I scripts/test-release-metadata.py
 
 以上是 Android 与共用内核的检查，Windows 的检查见 [windows/README.md](windows/README.md#checks)。不带模块前缀的 Gradle 任务覆盖全部模块。Rust 测试链接 `scripts/build-rust-core.sh` 构建的宿主库，请先运行该脚本。Clippy 需在 `core/` 中执行 `rustup component add clippy` 安装。Go race 测试需要主机 C 编译器。
 
-CI 并行构建 Rust 核心和 Go 网络桥接，同时执行 Rust 测试、Clippy 与模块依赖方向检查。网络桥接任务包含 Go race 测试。两项构建完成后，CI 组装 Debug APK，执行 JVM 测试与 Android Lint，再校验 APK 的随包字体、16 KB 对齐、核心库和声明文件。旧版应用另跑一次 Android Lint。Windows 任务构建应用与安装程序，执行 Rust 与 C# 测试，再安装、启动、覆盖安装并卸载。
+CI 并行构建 Rust 内核和 Go 内置网络，同时执行 Rust 测试、Clippy 与模块依赖方向检查。内置网络任务包含 Go race 测试。两项构建完成后，CI 组装 Debug APK，执行 JVM 测试与 Android Lint，再校验 APK 的随包字体、16 KB 对齐、内核库和声明文件。旧版应用另跑一次 Android Lint。Windows 任务构建应用与安装程序，执行 Rust 与 C# 测试，再安装、启动、覆盖安装并卸载。
 
-拉取请求只读取构建缓存，只有推送到 `main` 时才写入缓存。推送到 `main` 和发版时还会独立重建核心，逐字节比对 Android 核心库、Kotlin 绑定和声明文件。
+拉取请求只读取构建缓存，只有推送到 `main` 时才写入缓存。推送到 `main` 和发版时还会独立重建内核，逐字节比对 Android 内核库、Kotlin 绑定和声明文件。
 
 Android 仪器测试工作流每周在模拟器上运行一次，也可手动启动。
 
@@ -162,7 +162,7 @@ Android 仪器测试工作流每周在模拟器上运行一次，也可手动启
 
 ## 代码约定
 
-- 协议、连接规则、传输与存储数据放在 `core/`，各系统遵循同一套规则。`app/` 负责界面与 Android 系统能力，并实现 `terminal-view/` 的 `TerminalSession`、`TerminalEngine` 与 `DrawSource` 接口。`windows/` 负责 Windows 的界面、绘制与系统能力。
+- 协议、连接规则、传输与存储数据放在 `core/`，各平台遵循同一套规则。`app/` 负责界面与 Android 系统能力，并实现 `terminal-view/` 的 `TerminalSession`、`TerminalEngine` 与 `DrawSource` 接口。`windows/` 负责 Windows 的界面、绘制与系统能力。
 - 尽量减少对内置 Apache-2.0 模块 `terminal-view/` 的修改，必要改动在模块 README 中说明。
 - 构建时会拒绝 `core/` 与 `netbridge/` 引入 GPL、AGPL 或 LGPL 依赖，可选用宽松许可的 Rust crate 除外。改动涉及 [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES.zh-CN.md) 所列组件时，同步更新中英两版。
 - 随 APK 提供的许可文本由构建脚本从 Rust、Go 与文件查看器依赖的锁定源码中收集。Android 库、字体与 `terminal-view/` 的文本在 `app/src/main/assets/notices/app.txt` 中维护，修改后须对照上游许可核对，并更新 `scripts/app-notices.sha256`。以下情况构建会失败：找不到组件自身的许可；组件没有版权行且未在 `scripts/notices.py` 中注明；其中登记的文件或版权行不见了；没有列出某个 Android 库的组名。这些检查不能发现缺少的每一份文件和上游的全部署名，也看不出已列出的组中新增组件的许可是否不同，新增和升级依赖时须人工核对源码。

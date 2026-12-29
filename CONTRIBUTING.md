@@ -19,7 +19,7 @@ Do not include passwords, private keys, tokens or other sensitive information in
 |---|---|
 | `app/` | Android app: Jetpack Compose interface, session hosting, and system services such as files, notifications and the Keystore (Kotlin) |
 | `terminal-view/` | Terminal view: drawing, gestures and text input; adapted from Termux (Java) |
-| `core/` | Rust workspace shared by every platform: built into `libmoke_core.so` for Android and linked into the Windows host |
+| `core/` | Shared Rust core: built into `libmoke_core.so` for Android and linked into the Windows host |
 | `netbridge/` | Built-in network: Tailscale nodes, proxies and the UDP relay for mosh (Go) |
 | `webviewer/` | File preview and text editor page (JavaScript); the built bundle is checked in under `app/src/main/assets/viewer/` |
 | `windows/app/` | Windows app: WinUI 3 interface (C#) |
@@ -38,19 +38,19 @@ Crates in `core/crates/`:
 | `moke-domain` | Rules for hosts, routes, tmux, file transfers, networks and stored records |
 | `moke-kernel` | Runtime for sessions, port forwarding, file transfers, storage and networks |
 | `moke-pty` | Local pseudoterminals for desktop platforms; Windows so far |
-| `moke-desktop` | What desktop apps share: local shells, saved hosts, SSH config, settings and crash records; Windows so far |
+| `moke-desktop` | Desktop layer: local shells, saved hosts, SSH config, settings and crash records; Windows so far |
 | `moke-ffi`, `moke-bindgen` | Kotlin bindings and their generator (UniFFI) |
 
 `scripts/verify-core-layering.py` checks the dependency direction between these crates.
 
 ## Building each platform
 
-| Platform | Build on | Start at |
+| Platform | Build host | Documentation |
 |---|---|---|
 | Android | macOS or Linux | [Build requirements](#build-requirements) below, through [Release build](#release-build) |
 | Windows | Windows x64 | [windows/README.md](windows/README.md) |
 
-macOS and Linux apps are in development and have no build yet.
+The macOS and Linux apps are in development and have no build instructions yet.
 
 ## Build requirements
 

@@ -1,4 +1,4 @@
-# Moke Terminal on Android
+# Android guide
 
 **English** · [简体中文](android.zh-CN.md)
 
@@ -33,13 +33,13 @@ Install `mosh-server` on the remote host and make sure the device can reach its 
 - **SSH jump hosts**: the jump host only carries the SSH connection that starts mosh. UDP traffic goes straight from the device to the target, which must be directly reachable.
 - **Scrollback**: mosh synchronizes the current screen, so output that scrolls by quickly may be missing from the local history. Use tmux on the remote host to keep the full history.
 
-## Know when a program is waiting
+## Session alerts
 
-When a program rings the terminal bell or sends a notification in a session you are not viewing, the app marks that session in the list and sends you a notification. Alerts are on by default. You can turn them off with **Alert notifications** under **Settings → Terminal & input**. Android also has to allow notifications from the app.
+When a program in a background session rings the terminal bell or sends a notification, the app marks that session in the list and sends you a system notification. Alerts are on by default. You can turn them off with **Alert notifications** under **Settings → Terminal & input**. Android also has to allow notifications from the app.
 
 Programs that report their own status (OSC 7501) need no bell. The list shows whether they are working, waiting, finished or failed, and you get an alert for all but the first. mosh and tmux 3.8 or earlier do not pass these reports on, so the bell is still needed there.
 
-If a program is waiting and you get no alert:
+If no alert arrives, check the following:
 
 - **Have the program ring the bell**: many programs do not do so by default. Look for the notification method in the program's own settings and choose the terminal bell. With default settings, tmux and mosh pass on the bell but drop other notifications.
 - **Test it**: run `sleep 5; printf '\a'` and switch to another session or app before it finishes. If you get an alert, the program is not ringing the bell.
@@ -50,7 +50,7 @@ If a program is waiting and you get no alert:
 
 How long a session lasts depends on the network and on Android background restrictions. If sessions drop in the background or with the screen off, make sure **Ignore battery optimizations** and **Keep awake in background** are on under **Settings → Terminal & input**.
 
-## Limits and details
+## Other notes
 
 - **Telnet** uses `UTF-8` or `GB18030`, and also works over proxies, built-in Tailscale and SSH jump hosts. It is unencrypted and has no file, port forwarding or tmux features.
 - **Proxies** can be HTTP, HTTPS, SOCKS4 or SOCKS5, selected per host.

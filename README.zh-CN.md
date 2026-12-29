@@ -2,17 +2,15 @@
 
 # Moke Terminal
 
-**原生终端：本机 Shell、SSH、mosh 与 Telnet，内置 Tailscale。**<br/>
-同一个 Rust 内核，每个系统各用自己的界面技术写一套界面。
-
-Android 已发布，Windows 为预览版，macOS 与 Linux 开发中。
+**跨平台原生终端，支持本机 Shell、SSH、mosh 与 Telnet，内置 Tailscale。**<br/>
+共用 Rust 内核，各平台采用原生界面。
 
 [![CI](https://github.com/briqt/moke-terminal/actions/workflows/ci.yml/badge.svg)](https://github.com/briqt/moke-terminal/actions/workflows/ci.yml)
 [![正式版](https://img.shields.io/github/v/release/briqt/moke-terminal?sort=semver&label=%E6%AD%A3%E5%BC%8F%E7%89%88)](https://github.com/briqt/moke-terminal/releases/latest)
 [![预览版](https://img.shields.io/github/v/release/briqt/moke-terminal?include_prereleases&sort=semver&label=%E9%A2%84%E8%A7%88%E7%89%88)](https://github.com/briqt/moke-terminal/releases?q=prerelease%3Atrue)
-[![许可](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
+[![许可证](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
 
-[安装](#安装) · [支持的系统](#支持的系统) · [功能](#功能) · [架构](#架构) · [使用说明](#使用说明)
+[平台支持](#平台支持) · [安装](#安装) · [功能](#功能) · [架构](#架构) · [文档](#文档)
 
 [English](README.md) · **简体中文**
 
@@ -21,85 +19,90 @@ Android 已发布，Windows 为预览版，macOS 与 Linux 开发中。
 
 </div>
 
-## 支持的系统
+## 平台支持
 
-| 系统 | 状态 | 获取 |
+| 平台 | 状态 | 下载 |
 |---|---|---|
-| Android 手机与平板<br/><sub>Android 11+，arm64-v8a</sub> | 已发布 | [最新正式版][stable] |
-| Windows<br/><sub>Windows 10 2004+，x64</sub> | 预览 | [预览版][pre] |
-| macOS | 开发中 | |
-| Linux | 开发中 | |
-| iPhone 与 iPad | 计划中 | |
-| 鸿蒙 | 计划中 | |
-
-「开发中」指已经动工，暂无可安装的版本；「计划中」尚未编写代码。以上均不设日期。
+| Android<br/><sub>Android 11+，arm64-v8a</sub> | 正式版 | [最新正式版][stable] |
+| Windows<br/><sub>Windows 10 2004+，x64</sub> | 预览版 | [最新预览版][pre] |
+| macOS | 开发中 | — |
+| Linux | 开发中 | — |
+| iOS、iPadOS | 计划中 | — |
+| HarmonyOS | 计划中 | — |
 
 ## 安装
 
-- **Android**：从[最新正式版][stable]下载 `moke-terminal-<tag>.apk`，按系统提示安装。已安装 0.3.0 或更早版本时请保留旧版，见[从旧版应用迁移](docs/android.zh-CN.md#从旧版应用迁移)。
-- **Windows 预览版**：从最新的[预览版][pre]下载 `moke-terminal-<tag>-windows-x64-setup.exe`。仅为当前用户安装，无需管理员权限。程序尚未签名，系统可能提示未知发布者；开启「智能应用控制」的电脑会拦截安装程序。
-
-预览版的发布页同时提供两个系统的文件。Android 版可在应用内更新，默认只检查正式版，也可开启预览版。
+- **Android**：下载 `moke-terminal-<tag>.apk` 并安装。从 0.3.0 及更早版本升级时，请先阅读[从旧版应用迁移](docs/android.zh-CN.md#从旧版应用迁移)。
+- **Windows**：下载 `moke-terminal-<tag>-windows-x64-setup.exe` 并运行。仅为当前用户安装，无需管理员权限。安装程序尚未签名，系统可能提示未知发布者；启用「智能应用控制」的电脑会拦截安装。
 
 <details>
-<summary>检查安装包的构建来源</summary>
+<summary>验证安装包</summary>
 
-发布的文件附有构建来源证明，可用 GitHub CLI 检查：
+发布文件附有构建来源证明（SLSA Provenance），可使用 GitHub CLI 验证：
 
 ```bash
 gh attestation verify moke-terminal-<tag>.apk --repo briqt/moke-terminal
 ```
 
-自 0.3.1-rc.4 起，每个版本另附 `SHA256SUMS.txt`，列出各文件的 SHA-256 校验值。v0.3.0-rc.1 及更早的版本在仓库改名前构建：文件名为 `moke-<tag>.apk`，仓库写 `briqt/moke`。
+自 0.3.1-rc.4 起，每个版本同时提供 `SHA256SUMS.txt`。v0.3.0-rc.1 及更早版本使用旧仓库名构建：文件名为 `moke-<tag>.apk`，验证时仓库填写 `briqt/moke`。
 
 </details>
 
 ## 功能
 
-| | Android | Windows 预览版 |
+| | Android | Windows |
 |---|---|---|
-| 本机 Shell | – | PowerShell、命令提示符、WSL、Git Bash |
-| SSH | 密码、密钥或 Tailscale SSH 登录，可经跳板机 | 密码、密钥或密钥代理登录，可经一台跳板机 |
-| SSH 配置 | 从文件或粘贴的内容导入 | 自动列出其中的主机，不修改该文件 |
-| SSH 密钥 | 生成或导入，多台主机可共用 | 生成或导入，多台主机可共用 |
-| mosh | 内置客户端 | – |
-| Telnet | ✓ | – |
-| Tailscale 与代理 | 内置，不占用系统 VPN | – |
-| 远端会话（tmux） | 打开、新建、重命名、结束 | 打开、新建、重命名 |
-| 会话列表 | 按主机分组；程序等你时标记并通知 | 按主机分组；标记需要处理的会话 |
-| 远端文件（SFTP） | 浏览、断点续传、预览、编辑 | – |
-| 端口转发 | ✓ | – |
+| 本机 Shell | — | PowerShell、命令提示符、WSL、Git Bash |
+| SSH 认证 | 密码、SSH 密钥、Tailscale SSH | 密码、SSH 密钥、密钥代理 |
+| SSH 跳板机 | ✓ | ✓ |
+| SSH 密钥管理 | 生成、导入 | 生成、导入 |
+| SSH 配置文件 | 导入 | 自动读取，不修改原文件 |
+| mosh | ✓ | — |
+| Telnet | ✓ | — |
+| 内置 Tailscale | ✓ | — |
+| 代理 | HTTP、HTTPS、SOCKS4、SOCKS5 | — |
+| tmux 远端会话 | 打开、新建、重命名、结束 | 打开、新建、重命名 |
+| 会话提醒 | 列表标记、系统通知 | 列表标记 |
+| 远端文件（SFTP） | 浏览、断点续传、预览、编辑 | — |
+| 端口转发 | ✓ | — |
 | 滚屏历史查找 | ✓ | ✓ |
-| 链接与上传 | 打开链接，预览远端路径，粘贴或分享文件即可上传 | – |
-| 加密的配置备份 | 存到 WebDAV 服务器或文件 | – |
-| 应用内更新 | ✓ | – |
-| 外观 | 浅色与深色，五种色调，可跟随壁纸；字体与配色 | 浅色与深色，透明效果，字号 |
-| 语言 | 14 种，多数为机器翻译 | 简体中文、英语 |
+| 链接与路径识别 | ✓ | — |
+| 图片与文件粘贴上传 | ✓ | — |
+| 加密配置备份 | WebDAV、本机文件 | — |
+| 应用内更新 | ✓ | — |
+| 外观 | 浅色与深色、色调、字体、配色方案 | 浅色与深色、透明效果、字号 |
+| 界面语言 | 14 种 | 简体中文、英语 |
 
-本页按当前源码编写，部分功能可能只在预览版中提供。各版本的内容见[更新日志](CHANGELOG.zh-CN.md)。
+功能以当前源码为准，部分仅在预览版中提供，详见[更新日志](CHANGELOG.zh-CN.md)。
 
-保存的密码与私钥加密存储，密钥由系统保管：Android 上是 Android Keystore，Windows 上是当前用户的数据保护。无需注册账号，应用不收集使用数据。崩溃报告只存在本机，Android 版可由你决定是否发送。
+## 隐私与安全
 
-## 程序等你时收到提醒
+- 密码、私钥与网络凭据加密存储，加密密钥由 Android Keystore 或 Windows DPAPI 保护。
+- 无需注册账号，不收集使用数据。
+- 崩溃报告仅保存在本机。Android 版可由用户选择是否发送。
 
-不在查看的会话中，有程序响铃或发出通知时，列表会标记该会话。Android 版还会发送系统通知。
+<a id="程序等你时收到提醒"></a>
 
-许多程序默认不响铃。请在程序自己的设置中把通知方式选为终端响铃，再测试：运行 `sleep 5; printf '\a'`，并在结束前切换到其他会话。Android 上仍未收到提醒时，见[排查步骤](docs/android.zh-CN.md#程序等你时收到提醒)。
+## 会话提醒
+
+后台会话中的程序响铃或发送通知时，会话列表会标记该会话，Android 版同时发送系统通知。
+
+多数程序默认不响铃，需在程序设置中将通知方式设为终端响铃。可运行 `sleep 5; printf '\a'` 并切换到其他会话进行测试。更多说明见 [Android 使用文档](docs/android.zh-CN.md#会话提醒)。
 
 ## 架构
 
 ```mermaid
 flowchart TB
-    android["<b>Android</b><br/>Kotlin · Compose"]
+    android["<b>Android</b><br/>Kotlin · Jetpack Compose"]
     windows["<b>Windows</b><br/>C# · WinUI 3"]
     later["<b>macOS · Linux</b><br/>开发中"]:::pending
 
-    desktop["<b>桌面层</b> · Rust<br/>本机 Shell · SSH 配置"]
-    core["<b>共用内核</b> · Rust<br/>会话与 tmux<br/>文件 · 存储规则<br/>终端引擎<br/>SSH · SFTP · mosh · Telnet"]
-    net["<b>网络模块</b> · Go<br/>Tailscale · 代理"]
+    desktop["<b>桌面共用层</b> · Rust<br/>本机 Shell · SSH 配置"]
+    core["<b>共用内核</b> · Rust<br/>会话管理 · tmux<br/>文件传输 · 数据存储<br/>终端引擎<br/>SSH · SFTP · mosh · Telnet"]
+    net["<b>内置网络</b> · Go<br/>Tailscale · 代理"]
 
     android --->|UniFFI| core
-    windows -->|C 接口| desktop
+    windows -->|C ABI| desktop
     later -.-> desktop
     desktop --> core
     core --> net
@@ -107,44 +110,45 @@ flowchart TB
     classDef pending stroke-dasharray: 5 5
 ```
 
-实线是代码中已有的部分。Windows 预览版尚未包含网络模块。
+<sub>虚线为开发中的部分。Windows 版尚未集成内置网络。</sub>
 
-| 部分 | 技术 |
+- **共用内核**：协议、终端仿真、文件传输与会话管理由 Rust 实现，各平台共用同一份代码。
+- **原生界面**：各平台使用原生 UI 框架，不采用网页套壳或跨平台 UI 框架。仅 Android 的文件预览与编辑器使用系统 WebView。
+- **增量渲染**：内核复用未变化的行。Windows 版由独立线程渲染，仅在可见内容变化时重绘。
+
+### 技术栈
+
+| 模块 | 技术栈 |
 |---|---|
-| Android 界面 | Kotlin 与 Jetpack Compose，终端视图用 Canvas 绘制 |
-| Windows 界面 | C# 与 WinUI 3，预先编译为本机代码；终端用 Direct2D 与 DirectWrite 绘制 |
-| macOS 界面（开发中） | Swift 与 AppKit |
-| Linux 界面（开发中） | Rust，GTK 4 与 libadwaita |
-| 绑定 | Kotlin 经 UniFFI，Windows 经一组 C 接口 |
-| 内核 | Rust；SSH 与 SFTP 基于 russh，终端仿真基于 libghostty-vt，mosh 客户端为独立实现 |
-| 网络模块 | Go，基于 Tailscale 的 tsnet |
-| Windows 本机 Shell | ConPTY |
+| Android | Kotlin、Jetpack Compose，终端视图使用 Canvas 绘制 |
+| Windows | C#、WinUI 3、Native AOT，终端视图使用 Direct2D 与 DirectWrite 绘制 |
+| macOS（开发中） | Swift、AppKit |
+| Linux（开发中） | Rust、GTK 4、libadwaita |
+| 共用内核 | Rust，SSH 与 SFTP 基于 russh，终端仿真基于 libghostty-vt，mosh 客户端为独立实现 |
+| 内置网络 | Go，基于 Tailscale tsnet |
+| 语言绑定 | UniFFI（Kotlin）、C ABI（Windows） |
+| 本机伪终端 | ConPTY（Windows） |
 
-这些选择与速度和手感的关系：
+目录结构与构建方法见 [CONTRIBUTING](CONTRIBUTING.zh-CN.md#目录结构)。
 
-- 协议、终端仿真和文件传输都是编译后的 Rust 代码，各系统共用同一份。
-- 终端与外围界面都是原生的，不由网页或跨平台界面框架绘制，输入法、滚动和窗口的表现与系统其他应用一致。Android 上的文件预览与编辑器是例外，使用系统 WebView。
-- 内核每次交出完整的一帧，未变化的行直接复用。Windows 上由单独的线程绘制，可见画面变化时才重绘，未显示的会话不绘制。
+## 文档
 
-目录结构与各系统的构建方法见 [CONTRIBUTING](CONTRIBUTING.zh-CN.md#目录结构)。
-
-## 使用说明
-
-- [Android](docs/android.zh-CN.md)：从旧版应用迁移、内置 Tailscale、mosh、提醒、后台保持连接
-- [Windows](docs/windows.zh-CN.md)：本机 Shell、SSH 主机、远端会话、快捷键、复制与粘贴
+- [Android 使用文档](docs/android.zh-CN.md)
+- [Windows 使用文档](docs/windows.zh-CN.md)
 - [更新日志](CHANGELOG.zh-CN.md)
+- [参与贡献](CONTRIBUTING.zh-CN.md)
 
 ## 反馈
 
-欢迎通过 [issue](https://github.com/briqt/moke-terminal/issues) 反馈问题、提出建议。安全问题请按 [SECURITY](SECURITY.md) 私下报告。不接受外部 Pull Request，原因见 [CONTRIBUTING](CONTRIBUTING.zh-CN.md)。
+问题反馈与功能建议请提交 [Issue](https://github.com/briqt/moke-terminal/issues)，安全漏洞请按[安全策略](SECURITY.md)私下报告。本项目不接受外部 Pull Request，说明见 [CONTRIBUTING](CONTRIBUTING.zh-CN.md#反馈)。
 
 ## 社区
 
 [学 AI，上 Linux DO](https://linux.do/)
 
-## 许可
+## 许可证
 
-Moke Terminal 采用 **GPL-3.0-or-later**，见 [LICENSE](LICENSE)。内置的 `terminal-view/` 模块采用 Apache-2.0。各目录适用的许可见 [COPYRIGHT.md](COPYRIGHT.md)，第三方组件、字体及其许可见 [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES.zh-CN.md)。分发时须遵守各组件许可及对应源码提供义务。
+Moke Terminal 以 **GPL-3.0-or-later** 发布，见 [LICENSE](LICENSE)。`terminal-view/` 模块采用 Apache-2.0。各目录的许可见 [COPYRIGHT](COPYRIGHT.md)，第三方组件见 [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES.zh-CN.md)。
 
 [stable]: https://github.com/briqt/moke-terminal/releases/latest
 [pre]: https://github.com/briqt/moke-terminal/releases?q=prerelease%3Atrue

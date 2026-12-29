@@ -1,8 +1,8 @@
-# Moke Terminal on Windows
+# Windows guide
 
 **English** · [简体中文](windows.zh-CN.md)
 
-The Windows app is a preview. The [feature table](../README.md#features) and the [changelog](../CHANGELOG.md) say what it has and what is still missing.
+The Windows app is a preview. See the [README](../README.md#features) and the [changelog](../CHANGELOG.md) for supported features.
 
 ## Install and update
 

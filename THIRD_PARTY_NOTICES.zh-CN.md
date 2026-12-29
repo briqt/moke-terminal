@@ -8,7 +8,7 @@ Moke Terminal 包含以下组件，各自保留版权与许可。本页只列主
 |---|---|---|
 | Android 库、终端视图与字体 | [`assets/notices/app.txt`](app/src/main/assets/notices/app.txt) | `gradle/libs.versions.toml`，字体见下文 |
 | 终端引擎 | `assets/build/NOTICES.txt` | [`scripts/vt/inputs.lock.json`](scripts/vt/inputs.lock.json) |
-| Rust 核心 | `assets/notices/rust.txt` | `core/Cargo.lock` 与 Rust 工具链 |
+| Rust 内核 | `assets/notices/rust.txt` | `core/Cargo.lock` 与 Rust 工具链 |
 | 内置网络 | `assets/notices/go.txt` | `netbridge/go.mod` 与 `netbridge/go.sum` |
 | 文件查看器 | [`assets/viewer/NOTICES.txt`](app/src/main/assets/viewer/NOTICES.txt) | `webviewer/package-lock.json` |
 
@@ -31,7 +31,7 @@ Moke Terminal 包含以下组件，各自保留版权与许可。本页只列主
 | uucode 0.2.0 | MIT 与 Unicode-3.0，含 Björn Höhrmann 的代码 |
 | 由 [Unicode 18.0.0](https://www.unicode.org/Public/18.0.0/ucd/extracted/DerivedGeneralCategory.txt) 数据生成的符号表 | Unicode-3.0 |
 
-### Rust 核心
+### Rust 内核
 
 | 组件 | 许可 | 用途 |
 |---|---|---|
@@ -77,7 +77,7 @@ Moke Terminal 包含以下组件，各自保留版权与许可。本页只列主
 
 ### Windows 应用
 
-Windows 应用使用上文的终端引擎与 Rust 核心，不含内置网络、终端视图和文件查看器。安装程序将许可文本放在程序旁的 `licenses/` 目录，可在「设置 → 关于」中查看：`rust.txt` 对应 Rust 代码，`terminal.txt` 对应终端引擎，其余为下列各包自带的文件。版本锁定在 `windows/app/packages.lock.json`、`windows/native/Cargo.lock` 与 `scripts/windows/stage-conpty.py`。
+Windows 应用使用上文的终端引擎与 Rust 内核，不含内置网络、终端视图和文件查看器。安装程序将许可文本放在程序旁的 `licenses/` 目录，可在「设置 → 关于」中查看：`rust.txt` 对应 Rust 代码，`terminal.txt` 对应终端引擎，其余为下列各包自带的文件。版本锁定在 `windows/app/packages.lock.json`、`windows/native/Cargo.lock` 与 `scripts/windows/stage-conpty.py`。
 
 | 组件 | 许可 |
 |---|---|
