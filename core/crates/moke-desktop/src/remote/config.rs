@@ -13,22 +13,34 @@ use std::{path::PathBuf, time::Duration};
 
 /// A fresh instance for each open or restart. Never send options to the UI.
 pub struct ConfigLogin {
-    pub peer: SshConfigPeer,
-    pub identities: Identities,
-    pub known_hosts: KnownHosts,
-    pub strict: &'static str,
-    pub remember: bool,
-    pub public_key: bool,
-    pub keyboard_interactive: bool,
-    pub password: bool,
+    host: ConfigHop,
+    jump: Option<ConfigHop>,
     profile: Option<PathBuf>,
     revision: String,
     access: std::sync::Mutex<Option<Access>>,
 }
 
+/// What the configuration says of one hop by its own name.
+pub struct ConfigHop {
+    pub identities: Identities,
+    pub known_hosts: KnownHosts,
+    pub strict: &'static str,
+    pub remember: bool,
+}
+
 struct Access {
     changes: Arc<Changes>,
-    credentials: Arc<Approved>,
+    /// The files of each hop by themselves, so that none is read for the other one.
+    host: Arc<Approved>,
+    jump: Option<Arc<Approved>>,
+}
+
+impl Access {
+    fn valid(&self) -> bool {
+        self.changes.valid()
+            && self.host.valid()
+            && self.jump.as_ref().is_none_or(|files| files.valid())
+    }
 }
 
 impl ConfigLogin {
@@ -38,8 +50,16 @@ impl ConfigLogin {
         let access = access.as_ref().unwrap();
         (
             Arc::downgrade(&access.changes),
-            Arc::downgrade(&access.credentials),
+            Arc::downgrade(&access.host),
         )
+    }
+
+    pub fn hop(&self, jump: bool) -> Option<&ConfigHop> {
+        if jump {
+            self.jump.as_ref()
+        } else {
+            Some(&self.host)
+        }
     }
 
     /// No callbacks or disk access at the commit point.
@@ -48,7 +68,7 @@ impl ConfigLogin {
             .lock()
             .unwrap()
             .as_ref()
-            .is_some_and(|a| a.changes.valid() && a.credentials.valid())
+            .is_some_and(Access::valid)
     }
 
     /// The host card can outlive authentication. Drop its watches and
@@ -58,18 +78,20 @@ impl ConfigLogin {
         drop(access);
     }
 
-    /// Called on the SSH file worker, never on the control thread.
-    pub fn open_file(&self, path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    /// A file for logging in to one of the hops. Called on the SSH file worker, never on the
+    /// control thread.
+    pub fn open_file(&self, jump: bool, path: &std::path::Path) -> std::io::Result<std::fs::File> {
         if !self.valid() {
             return Err(std::io::ErrorKind::PermissionDenied.into());
         }
-        let permit = self
-            .access
-            .lock()
-            .unwrap()
-            .as_ref()
-            .map(|a| a.credentials.clone())
-            .ok_or(std::io::ErrorKind::PermissionDenied)?;
+        let permit = {
+            let access = self.access.lock().unwrap();
+            let hop = access.as_ref().and_then(|a| match jump {
+                true => a.jump.as_ref(),
+                false => Some(&a.host),
+            });
+            hop.cloned().ok_or(std::io::ErrorKind::PermissionDenied)?
+        };
         let file = permit.open(path)?;
         if !self.valid() {
             return Err(std::io::ErrorKind::PermissionDenied.into());
@@ -82,12 +104,7 @@ impl ConfigLogin {
             return Err("conflict");
         }
         let (snapshot, directory) = scan(self.profile.clone(), vec![], None).await?;
-        verify_paths(
-            snapshot.roots,
-            self.identities.clone(),
-            self.known_hosts.clone(),
-        )
-        .await?;
+        verify_paths(snapshot.roots, &self.host, self.jump.as_ref()).await?;
         if !self.valid() || directory.revision != self.revision {
             return Err("conflict");
         }
@@ -114,14 +131,19 @@ impl Drop for Source {
     }
 }
 
+/// The files of the host and of its jump host.
 async fn verify_paths(
     roots: Roots,
-    identities: Identities,
-    known_hosts: KnownHosts,
-) -> Result<Arc<Approved>> {
+    host: &ConfigHop,
+    jump: Option<&ConfigHop>,
+) -> Result<(Arc<Approved>, Option<Arc<Approved>>)> {
     static SLOTS: Semaphore = Semaphore::const_new(READS);
+    let files = |hop: &ConfigHop| (hop.identities.clone(), hop.known_hosts.clone());
+    let (host, jump) = (files(host), jump.map(files));
     reading(&SLOTS, move || {
-        roots.check_credentials(&identities, &known_hosts)
+        let check =
+            |(keys, known): (Identities, KnownHosts)| roots.check_credentials(&keys, &known);
+        Ok((check(host)?, jump.map(check).transpose()?))
     })
     .await
 }
@@ -248,9 +270,7 @@ impl Source {
                 host["aliases"] = json!(row.names);
             }
             // Sessions opened from the entry before are still known by it.
-            let id = identity(row);
-            let host = route(&id, &row.target);
-            groups.insert(id, (row.names[0].clone(), host));
+            enter(&mut groups, &identity(row), row);
         }
         out["represented"] = directory.represented.len().into();
         for (group, rows) in &directory.groups {
@@ -317,20 +337,14 @@ impl Source {
             return Err("conflict");
         }
         let (snapshot, directory) = scan(self.profile.clone(), saved, None).await?;
-        let (card, peer) = select_card(&snapshot, &directory, reference)?;
-        let options = Settings::new(&snapshot.roots, &peer)?;
-        let credentials = verify_paths(
-            snapshot.roots,
-            options.identities.clone(),
-            options.hosts.clone(),
-        )
-        .await?;
-        let target = EffectiveTarget {
-            host: route(id, &peer),
-            jump: None,
-            network: None,
+        let (card, target, host, jump) = select_card(&snapshot, &directory, reference)?;
+        let (host_files, jump_files) = verify_paths(snapshot.roots, &host, jump.as_ref()).await?;
+        let access = Access {
+            changes: snapshot.changes,
+            host: host_files,
+            jump: jump_files,
         };
-        if !snapshot.changes.valid() || !credentials.valid() {
+        if !access.valid() {
             return Err("conflict");
         }
         Ok(Host {
@@ -343,19 +357,9 @@ impl Source {
             config: Some(Arc::new(ConfigLogin {
                 profile: self.profile.clone(),
                 revision: directory.revision,
-                access: std::sync::Mutex::new(Some(Access {
-                    changes: snapshot.changes,
-                    credentials,
-                })),
-                peer,
-                identities: options.identities,
-                known_hosts: options.hosts,
-                strict: options.strict,
-                remember: options.remember,
-                // Non-default authentication orders and filters are delegated by the directory.
-                public_key: true,
-                password: true,
-                keyboard_interactive: true,
+                access: std::sync::Mutex::new(Some(access)),
+                host,
+                jump,
             })),
         })
     }
@@ -366,7 +370,7 @@ fn select_card(
     snapshot: &Snapshot,
     directory: &SshConfigDirectory,
     reference: &Value,
-) -> Result<(Value, SshConfigPeer)> {
+) -> Result<(Value, EffectiveTarget, ConfigHop, Option<ConfigHop>)> {
     let id = reference["id"].as_str().ok_or("invalid")?;
     let rows = directory
         .groups
@@ -398,7 +402,8 @@ fn select_card(
     if card["mode"] != "native" {
         return Err("unsupported");
     }
-    Ok((card, row.target.clone()))
+    let (host, jump) = settings(&snapshot.roots, row).map_err(|_| "unsupported")?;
+    Ok((card, way(id, row), host, jump))
 }
 
 fn hash(value: Value) -> String {
@@ -416,21 +421,56 @@ fn identity(row: &ConfiguredHost) -> String {
     format!("config-{token}")
 }
 
-fn route(id: &str, peer: &SshConfigPeer) -> RouteHost {
-    let place = &peer.place;
-    RouteHost {
-        id: id.into(),
+/// Where an entry leads, and the jump host on the way. The same name can be another place for
+/// another entry, so a jump host is only known by the entry that uses it.
+fn way(id: &str, row: &ConfiguredHost) -> EffectiveTarget {
+    let route = |id: String, peer: &SshConfigPeer, jump_id: String| RouteHost {
+        id,
         endpoint: RouteEndpoint {
-            address: place.address.clone(),
-            port: place.port,
-            username: place.username.clone(),
+            address: peer.place.address.clone(),
+            port: peer.place.port,
+            username: peer.place.username.clone(),
         },
         telnet: false,
         use_mosh: false,
         auth: RouteAuth::Password,
-        jump_id: String::new(),
+        jump_id,
         network_id: String::new(),
+    };
+    let jump = row.via.first().map(|(_, peer)| {
+        let id = format!("{id}-jump");
+        route(id, peer, String::new())
+    });
+    let jump_id = jump.as_ref().map_or_else(String::new, |j| j.id.clone());
+    EffectiveTarget {
+        host: route(id.into(), &row.target, jump_id),
+        jump,
+        network: None,
     }
+}
+
+/// The name and the place of an entry and its jump host. False if it is there already.
+fn enter(groups: &mut Groups, id: &str, row: &ConfiguredHost) -> bool {
+    let target = way(id, row);
+    if let (Some(jump), Some((name, _))) = (target.jump, row.via.first()) {
+        groups.insert(jump.id.clone(), (name.clone(), jump));
+    }
+    let entry = (row.names[0].clone(), target.host);
+    groups.insert(id.to_owned(), entry).is_none()
+}
+
+/// What each hop goes by, or the jump host and the setting that cannot be carried out here.
+fn settings<'a>(
+    roots: &Roots,
+    row: &'a ConfiguredHost,
+) -> std::result::Result<(ConfigHop, Option<ConfigHop>), (&'a str, &'static str)> {
+    let host = ConfigHop::new(roots, &row.target).map_err(|key| ("", key))?;
+    let jump = match row.via.as_slice() {
+        [] => None,
+        [(name, peer)] => Some(ConfigHop::new(roots, peer).map_err(|key| (name.as_str(), key))?),
+        _ => return Err(("", "JumpChain")),
+    };
+    Ok((host, jump))
 }
 
 fn describe(
@@ -442,9 +482,8 @@ fn describe(
     groups: &mut Groups,
 ) -> Result<Value> {
     let id = identity(row);
-    let host = route(&id, &row.target);
     let name = &row.names[0];
-    if groups.insert(id.clone(), (name.clone(), host)).is_some() {
+    if !enter(groups, &id, row) {
         return Err("conflict");
     }
     let p = &row.target.place;
@@ -466,18 +505,17 @@ fn describe(
     let revision = hash(json!([revision, id, route]));
     let reason = |p: &moke_domain::SshConfigProblem| match &p.reason {
         SshConfigReason::Setting { name } | SshConfigReason::Line { name, .. } => name.clone(),
-        SshConfigReason::JumpChain { .. } => "ProxyJump".into(),
+        SshConfigReason::JumpChain { .. } => "JumpChain".into(),
         SshConfigReason::JumpLoop => "JumpLoop".into(),
         SshConfigReason::Refused { .. } => "RefuseConnection".into(),
     };
-    let (mode, why) = match &row.usage {
-        _ if snapshot.system_failure.is_some() => ("local", "systemConfigUnreadable".into()),
-        SshConfigUse::Blocked(p) => ("blocked", reason(p)),
-        SshConfigUse::Local(p) => ("local", reason(p)),
-        SshConfigUse::Evaluated => match Settings::new(&snapshot.roots, &row.target) {
-            Ok(_) if row.via.is_empty() => ("native", String::new()),
-            Ok(_) => ("local", "ProxyJump".into()),
-            Err(key) => ("local", key.to_owned()),
+    let (mode, why, at) = match &row.usage {
+        _ if snapshot.system_failure.is_some() => ("local", "systemConfigUnreadable".into(), ""),
+        SshConfigUse::Blocked(p) => ("blocked", reason(p), p.jump.as_str()),
+        SshConfigUse::Local(p) => ("local", reason(p), p.jump.as_str()),
+        SshConfigUse::Evaluated => match settings(&snapshot.roots, row) {
+            Ok(_) => ("native", String::new(), ""),
+            Err((jump, key)) => ("local", key.to_owned(), jump),
         },
     };
     let label = if let SshConfigSource::Included(label) = group {
@@ -493,16 +531,21 @@ fn describe(
     if let Some(path) = &snapshot.system_failure {
         card["reasonFile"] = path.as_str().into();
     }
+    if !at.is_empty() {
+        card["reasonJump"] = at.into();
+    }
+    if mode == "native"
+        && let (Some(jump), Some((name, _))) = (way(&id, row).jump, row.via.first())
+    {
+        let place = jump.endpoint;
+        card["jumpHostId"] = jump.id.clone().into();
+        card["jump"] = json!({"id":jump.id,"name":name,"address":place.address,
+            "port":place.port,"user":place.username});
+    }
     Ok(card)
 }
 
-struct Settings {
-    identities: Identities,
-    hosts: KnownHosts,
-    strict: &'static str,
-    remember: bool,
-}
-impl Settings {
+impl ConfigHop {
     fn new(roots: &Roots, peer: &SshConfigPeer) -> Result<Self> {
         let options = &peer.options;
         let option = |key| {
@@ -588,7 +631,7 @@ impl Settings {
         }
         Ok(Self {
             identities,
-            hosts,
+            known_hosts: hosts,
             strict,
             remember,
         })
@@ -632,7 +675,10 @@ mod tests {
         .unwrap();
         let files = |name: &str| {
             let row = dir.groups[0].1.iter().find(|r| r.names[0] == name).unwrap();
-            Settings::new(&roots, &row.target).unwrap().identities.files
+            ConfigHop::new(&roots, &row.target)
+                .unwrap()
+                .identities
+                .files
         };
         assert_eq!(
             files("a"),
@@ -679,13 +725,14 @@ mod tests {
         let local = describe(1, &mut groups);
         assert_eq!(local["mode"], "local");
         assert!(!local.to_string().contains("arbitrary"));
-        let settings = Settings::new(&snapshot.roots, &rows[0].target).unwrap();
+        let settings = ConfigHop::new(&snapshot.roots, &rows[0].target).unwrap();
         assert_eq!(settings.strict, "yes");
         assert!(matches!(settings.identities.agent, Agent::Disabled));
         assert_eq!(
             settings.identities.files.unwrap(),
             [home.join(".ssh/private-one"), home.join(".ssh/private-two")]
         );
-        assert!(settings.hosts.files.iter().all(|p| p.starts_with(&home)));
+        let known = &settings.known_hosts.files;
+        assert!(known.iter().all(|p| p.starts_with(&home)));
     }
 }

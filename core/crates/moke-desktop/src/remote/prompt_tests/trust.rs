@@ -4,7 +4,7 @@
 use super::*;
 use moke_kernel::session::{Membership, Seed, Text};
 
-pub(super) fn seed(login: &Login) -> Seed {
+pub(crate) fn seed(login: &Login) -> Seed {
     Seed {
         id: format!("verify-{}", login.attempt),
         target: login.host.target.clone(),
@@ -55,8 +55,7 @@ fn routed_desktop(trust: Value) -> Desktop {
 }
 
 async fn pins(d: &Desktop) -> Value {
-    let (bytes, _) = d.catalog.read(Block::Trust).await.unwrap();
-    parse(bytes.as_ref()).unwrap()
+    d.catalog.pins().await
 }
 
 // Exercise the session proof, desktop prompt, durable store and credential

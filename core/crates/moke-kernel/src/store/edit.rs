@@ -460,10 +460,10 @@ impl StoreEdit {
                         serial: *serial,
                     };
                     let entry = port.gates.inspect(id).ok_or(StoreStatus::Cancelled)?;
-                    let p = entry.proof;
-                    let alias = entry.configured.as_ref().and_then(|s| s.alias.as_deref());
-                    let actual = crate::port::route_fingerprint_key(&p.target, p.jump, alias)
-                        .ok_or(Error::Invalid)?;
+                    let p = &entry.proof;
+                    let actual =
+                        crate::port::route_fingerprint_key(&p.target, p.jump, entry.alias())
+                            .ok_or(Error::Invalid)?;
                     if actual != *key {
                         return Err(StoreStatus::Cancelled.into());
                     }
@@ -486,7 +486,7 @@ impl StoreEdit {
                         }
                     }
                     waiter = Some(*serial);
-                    Some((id, p.fingerprint))
+                    Some((id, entry.proof.fingerprint))
                 } else {
                     None
                 };

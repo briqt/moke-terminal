@@ -193,11 +193,18 @@ fn a_literal_key_path_does_not_gain_a_directory_separator() {
             let host = desktop.catalog.resolve(&list["config"][0]).await.unwrap();
             let approval = host.config.unwrap();
             assert_eq!(
-                approval.identities.files.as_ref().unwrap(),
+                approval
+                    .hop(false)
+                    .unwrap()
+                    .identities
+                    .files
+                    .as_ref()
+                    .unwrap(),
                 std::slice::from_ref(&literal)
             );
-            approval.open_file(&literal).unwrap();
-            assert!(approval.open_file(&p.ssh.join("key/file")).is_err());
+            approval.open_file(false, &literal).unwrap();
+            let other = p.ssh.join("key/file");
+            assert!(approval.open_file(false, &other).is_err());
             desktop.catalog.finish().await;
         })
         .await

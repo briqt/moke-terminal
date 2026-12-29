@@ -6,7 +6,7 @@ use moke_domain::{HostKeyDecision, host_key_decision};
 use moke_kernel::{
     control::RequestId,
     platform::{HostAnswer, HostRequest},
-    port::{ConfiguredSsh, Port, route_fingerprint_key},
+    port::{ConfiguredHop, ConfiguredSsh, Port, route_fingerprint_key},
 };
 use moke_ssh::{
     Agent, Hop, IoKind, SshError,
@@ -241,7 +241,10 @@ impl Login {
             return Err("conflict");
         }
         let target = self.host.target.clone();
-        if target.jump.is_some() || target.network.is_some() || self.host.card["mode"] != "native" {
+        if target.jump.is_some() != config.hop(true).is_some()
+            || target.network.is_some()
+            || self.host.card["mode"] != "native"
+        {
             return Err("unsupported");
         }
         let root = OperationId {
@@ -249,28 +252,38 @@ impl Login {
             serial: self.attempt,
         };
         let current = Arc::downgrade(self);
-        let config_for_open = config.clone();
+        let settings = |jump| {
+            let hop = config.hop(jump)?;
+            let config = config.clone();
+            Some(ConfiguredHop {
+                alias: hop.known_hosts.alias.clone(),
+                remember: hop.remember,
+                // Other orders and filters are left to the local client.
+                auth: ConfiguredAuth {
+                    public_key: true,
+                    keyboard_interactive: true,
+                    password: true,
+                },
+                open_file: Arc::new(move |path| config.open_file(jump, path)),
+            })
+        };
         let source = ConfiguredSsh {
             root,
             target: target.clone(),
-            alias: config.known_hosts.alias.clone(),
-            remember: config.remember,
-            auth: ConfiguredAuth {
-                public_key: config.public_key,
-                keyboard_interactive: config.keyboard_interactive,
-                password: config.password,
-            },
+            host: settings(false).ok_or("unsupported")?,
+            jump: settings(true),
             current: Arc::new(move || current.upgrade().is_some_and(|login| login.live())),
-            open_file: Arc::new(move |path| config_for_open.open_file(path)),
         };
         let owner = Arc::downgrade(self);
         let resolver = Arc::new(
             move |op: OperationId, expected: &EffectiveTarget, hop: Hop| {
                 let login = owner.upgrade().ok_or(SshError::Cancelled)?;
-                if op != root || expected != &target || hop != Hop::Target || !login.live() {
+                if op != root || expected != &target || !login.live() {
                     return Err(SshError::Cancelled);
                 }
-                let settings = login.host.config.as_ref().ok_or(SshError::Callback)?;
+                let jump = hop == Hop::Jump;
+                let config = login.host.config.as_ref();
+                let settings = config.and_then(|c| c.hop(jump)).ok_or(SshError::Callback)?;
                 let waiter = owner.clone();
                 Ok(Some(LocalSsh {
                     known_hosts: settings.known_hosts.clone(),
@@ -762,7 +775,10 @@ impl Login {
         deadline: u64,
     ) -> Result<HostAnswer> {
         self.recheck().await?;
-        let config = self.host.config.as_ref();
+        let config = match &self.host.config {
+            Some(config) => Some(config.hop(jump).ok_or("conflict")?),
+            None => None,
+        };
         let alias = config.and_then(|c| c.known_hosts.alias.as_deref());
         let key = route_fingerprint_key(&self.host.target, jump, alias).ok_or("conflict")?;
         let system = if config.is_some() {

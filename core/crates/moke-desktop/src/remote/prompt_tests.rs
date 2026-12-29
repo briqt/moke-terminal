@@ -12,7 +12,7 @@ use moke_kernel::{
 };
 use std::{collections::HashMap, time::Duration};
 
-mod trust;
+pub(crate) mod trust;
 
 fn desktop(trust: Value) -> Desktop {
     desktop_with_hosts(trust, Value::Null)

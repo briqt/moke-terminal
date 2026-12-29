@@ -224,6 +224,11 @@ impl Catalog {
         };
         Ok((bytes, view.lineage))
     }
+    /// The fingerprints that are kept, by the names they are kept under.
+    #[cfg(test)]
+    pub(crate) async fn pins(&self) -> Value {
+        parse(self.read(Block::Trust).await.unwrap().0.as_ref()).unwrap()
+    }
     // A forced refresh can replace the physical version that a pending
     // edit has already checked. Even read-only projections take the guard.
     async fn hosts(&self, _guard: &MutexGuard<'_, u64>) -> Result<(Vec<Stored<RestoreHost>>, u64)> {
@@ -707,6 +712,6 @@ mod failure_tests;
 #[cfg(test)]
 mod password_tests;
 #[cfg(test)]
-mod prompt_tests;
+pub(crate) mod prompt_tests;
 #[cfg(test)]
 mod wipe_tests;

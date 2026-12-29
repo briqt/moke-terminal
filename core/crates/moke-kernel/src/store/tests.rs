@@ -343,48 +343,197 @@ pub(super) fn route_cache() -> (exec::Cache, moke_domain::RouteHost) {
     (c, h)
 }
 
+fn configured_hop(alias: Option<&str>, remember: bool) -> crate::port::ConfiguredHop {
+    crate::port::ConfiguredHop {
+        alias: alias.map(str::to_owned),
+        remember,
+        auth: Default::default(),
+        open_file: Arc::new(|_| unreachable!()),
+    }
+}
+
+/// A host at port 2200, over a jump host at port 2201 if there is one.
+fn configured_route(jump: bool) -> moke_domain::EffectiveTarget {
+    let mut host = route_cache().1;
+    host.endpoint.address = "example.invalid".into();
+    host.endpoint.port = 2200;
+    let jump = jump.then(|| {
+        host.jump_id = "via".into();
+        let mut via = route_cache().1;
+        via.id = "via".into();
+        via.endpoint.address = "gate.invalid".into();
+        via.endpoint.port = 2201;
+        via
+    });
+    moke_domain::EffectiveTarget {
+        host,
+        jump,
+        network: None,
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn another_operation_or_route_cannot_request_configured_trust() {
     use crate::platform::HostRequest;
-    use crate::port::{ConfiguredSsh, Unanswered};
-    let target = moke_domain::EffectiveTarget {
-        host: route_cache().1,
-        jump: None,
-        network: None,
+    use crate::port::{ConfiguredSsh, Port, Unanswered};
+    use moke_domain::EffectiveTarget;
+    let register = |target: &EffectiveTarget, jump: bool| {
+        port().with_configured_ssh(ConfiguredSsh {
+            root: id(10),
+            target: target.clone(),
+            host: configured_hop(None, true),
+            jump: jump.then(|| configured_hop(None, true)),
+            current: Arc::new(|| true),
+        })
     };
-    let mut changed = target.clone();
-    changed.host.endpoint.port += 1;
-    let p = port().with_configured_ssh(ConfiguredSsh {
-        root: id(10),
-        target: target.clone(),
-        alias: None,
-        remember: true,
-        auth: Default::default(),
-        current: Arc::new(|| true),
-        open_file: Arc::new(|_| unreachable!()),
-    });
-    for (op, route, epoch, jump) in [
-        (id(11), target.clone(), 0, false),
-        (id(10), changed, 0, false),
-        (id(10), target.clone(), 1, false),
-        (id(10), target, 0, true),
-    ] {
+    let refused = async |p: &Port, op, route: &EffectiveTarget, epoch, jump| {
         let request = HostRequest::Verify {
             jump,
             algorithm: "key".into(),
             fingerprint: "new".into(),
             legacy: None,
         };
-        let result = p
-            .ask_with_proof(
-                op,
-                request,
-                Some((Arc::new(route), epoch)),
-                Some(Duration::from_secs(1)),
-                |_| panic!("must not register a proof"),
-            )
-            .await;
-        assert!(matches!(result, Err(Unanswered::Refused)));
+        let route = Some((Arc::new(route.clone()), epoch));
+        let limit = Some(Duration::from_secs(1));
+        let result = p.ask_with_proof(id(op), request, route, limit, |_| {
+            panic!("must not register a proof")
+        });
+        assert!(matches!(result.await, Err(Unanswered::Refused)));
+    };
+    let (direct, over) = (configured_route(false), configured_route(true));
+    let edited = |edit: fn(&mut EffectiveTarget, &mut moke_domain::RouteHost)| {
+        let mut route = configured_route(true);
+        let mut via = route.jump.take().unwrap();
+        edit(&mut route, &mut via);
+        route.jump = Some(via);
+        route
+    };
+    for (target, jump) in [(&direct, false), (&over, false), (&over, true)] {
+        let p = register(target, target.jump.is_some());
+        refused(&p, 11, target, 0, jump).await;
+        refused(&p, 10, target, 1, jump).await;
+        for route in [&direct, &over] {
+            if route != target {
+                refused(&p, 10, route, 0, jump).await;
+            }
+        }
+        // A difference at either hop, whichever the question is about.
+        for route in [
+            edited(|t, _| t.host.endpoint.port += 1),
+            edited(|_, via| via.endpoint.port += 1),
+            edited(|_, via| via.endpoint.username += "x"),
+            edited(|_, via| via.use_mosh = true),
+        ] {
+            refused(&p, 10, &route, 0, jump).await;
+        }
+    }
+    refused(&register(&direct, false), 10, &direct, 0, true).await;
+    // Not even if it was registered like this.
+    refused(&register(&over, false), 10, &over, 0, true).await;
+    refused(&register(&direct, true), 10, &direct, 0, false).await;
+    for route in [
+        edited(|_, via| via.network_id = "net".into()),
+        edited(|_, via| via.jump_id = "more".into()),
+        edited(|_, via| via.telnet = true),
+        edited(|t, _| t.host.jump_id = "other".into()),
+        edited(|t, via| {
+            t.host.jump_id.clear();
+            via.id.clear();
+        }),
+    ] {
+        for jump in [false, true] {
+            refused(&register(&route, true), 10, &route, 0, jump).await;
+        }
+    }
+}
+
+/// Neither the name nor the answer for one hop is good for the other one.
+#[tokio::test(start_paused = true)]
+async fn a_configured_fingerprint_is_only_written_for_the_hop_that_showed_it() {
+    use crate::platform::HostRequest;
+    use crate::port::{ConfiguredSsh, route_fingerprint_key};
+
+    let target = configured_route(true);
+    let key = |jump, alias| route_fingerprint_key(&target, jump, alias).unwrap();
+    assert_eq!(key(true, None), "gate.invalid:2201");
+    assert_eq!(key(true, Some("Gate")), "gate:22");
+    assert_eq!(key(false, None), "example.invalid:2200");
+    for (jump, written, remember, expected) in [
+        (true, "gate:22", (true, false), StoreStatus::Saved),
+        (true, "gate:22", (false, true), StoreStatus::Cancelled),
+        (
+            true,
+            "gate.invalid:2201",
+            (true, true),
+            StoreStatus::Cancelled,
+        ),
+        (true, "alias:22", (true, true), StoreStatus::Cancelled),
+        (
+            true,
+            "example.invalid:2200",
+            (true, true),
+            StoreStatus::Cancelled,
+        ),
+        (false, "alias:22", (false, true), StoreStatus::Saved),
+        (false, "alias:22", (true, false), StoreStatus::Cancelled),
+        (false, "gate:22", (true, true), StoreStatus::Cancelled),
+        (
+            false,
+            "gate.invalid:2201",
+            (true, true),
+            StoreStatus::Cancelled,
+        ),
+    ] {
+        let p = port();
+        let source = p.clone().with_configured_ssh(ConfiguredSsh {
+            root: id(10),
+            target: target.clone(),
+            host: configured_hop(Some("Alias"), remember.1),
+            jump: Some(configured_hop(Some("Gate"), remember.0)),
+            current: Arc::new(|| true),
+        });
+        let (tx, waiter) = oneshot::channel();
+        let route = Arc::new(target.clone());
+        let pending = tokio::spawn(async move {
+            let request = HostRequest::Verify {
+                jump,
+                algorithm: "key".into(),
+                fingerprint: "new".into(),
+                legacy: None,
+            };
+            let limit = Some(Duration::from_secs(12));
+            source
+                .ask_with_proof(id(10), request, Some((route, 0)), limit, |id| {
+                    tx.send(id).unwrap();
+                })
+                .await
+        });
+        let op = waiter.await.unwrap();
+        let command = StoreEdit::TrustSet {
+            key: written.into(),
+            expected: None,
+            waiter: Some(op.serial),
+        };
+        let (store, root) = (Storage::default(), id(1));
+        let mut rx = start(&store, &p, root);
+        assert_eq!(store.submit(root, id(2), command), Admission::Accepted);
+        let (_, tx) = next(&mut rx).await;
+        let bytes = b"{}".to_vec().into();
+        answer(tx, StoreReply::Present { version: 1, bytes });
+        if expected == StoreStatus::Saved {
+            let (call, tx) = next(&mut rx).await;
+            let StoreCall::Write { bytes, .. } = call else {
+                panic!("{written}")
+            };
+            let record = format!(r#"{{"{written}":"new"}}"#);
+            assert_eq!(bytes.unwrap().as_ref(), record.as_bytes());
+            answer(tx, StoreReply::Durable { version: 2 });
+        }
+        let result = store.result(root, id(2)).await.unwrap();
+        assert_eq!(result.status, expected, "{jump} {written} {remember:?}");
+        pending.abort();
+        let _ = pending.await;
+        finish(&store, root, &mut rx).await;
     }
 }
 
@@ -404,27 +553,18 @@ async fn configured_fingerprint_writes_need_a_live_verified_source_not_a_saved_h
         "expired",
     ] {
         let p = port();
-        let mut host = route_cache().1;
-        host.endpoint.address = "example.invalid".into();
-        host.endpoint.port = 2200;
-        let target = moke_domain::EffectiveTarget {
-            host,
-            jump: None,
-            network: None,
-        };
+        let target = configured_route(false);
         let live = Arc::new(AtomicBool::new(true));
         let current = live.clone();
-        let alias = Some("Alias".to_owned());
-        let key = route_fingerprint_key(&target, false, alias.as_deref()).unwrap();
+        let alias = Some("Alias");
+        let key = route_fingerprint_key(&target, false, alias).unwrap();
         assert_eq!(key, "alias:22");
         let source = p.clone().with_configured_ssh(ConfiguredSsh {
             root: id(10),
             target: target.clone(),
-            alias,
-            remember: case != "off",
-            auth: Default::default(),
+            host: configured_hop(alias, case != "off"),
+            jump: None,
             current: Arc::new(move || current.load(Ordering::Acquire)),
-            open_file: Arc::new(|_| unreachable!()),
         });
         let (tx, waiter) = oneshot::channel();
         let pending = tokio::spawn(async move {

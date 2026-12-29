@@ -5,7 +5,7 @@ use super::*;
 use crate::{
     control::OperationId,
     platform::{HostAnswer, HostRequest},
-    port::{ConfiguredSsh, Port, Unanswered},
+    port::{ConfiguredHop, ConfiguredSsh, Port, Unanswered},
 };
 use std::sync::Arc;
 
@@ -115,10 +115,17 @@ pub(super) struct Registered {
 }
 
 impl Registered {
+    fn hop<'a>(&self, source: &'a ConfiguredSsh) -> Option<&'a ConfiguredHop> {
+        source.hop(self.proof.jump)
+    }
+    /// The name that is configured for the hop whose key was shown.
+    pub(super) fn alias(&self) -> Option<&str> {
+        self.hop(self.configured.as_ref()?)?.alias.as_deref()
+    }
     fn live(&self, now: impl FnOnce() -> std::time::Duration) -> bool {
         self.configured
             .as_ref()
-            .is_none_or(|source| source.remember && (source.current)())
+            .is_none_or(|source| self.hop(source).is_some_and(|h| h.remember) && (source.current)())
             && now() < self.proof.deadline
     }
 }

@@ -34,21 +34,29 @@ pub type LocalSshResolver = dyn Fn(OperationId, &moke_domain::EffectiveTarget, m
     + Send
     + Sync;
 
-/// A single direct connection. The source owner must revoke this snapshot
-/// when the effective settings change. `current` only reads in-memory state,
-/// without blocking, performing I/O or calling back into the kernel.
+/// A connection to a host, over a jump host if `target` has one. The source
+/// owner must revoke this snapshot when the effective settings change.
+/// `current` only reads in-memory state, without blocking, performing I/O or
+/// calling back into the kernel.
 pub struct ConfiguredSsh {
     pub root: OperationId,
     pub target: moke_domain::EffectiveTarget,
+    pub host: ConfiguredHop,
+    pub jump: Option<ConfiguredHop>,
+    pub current: Arc<dyn Fn() -> bool + Send + Sync>,
+}
+
+/// The settings of one hop. They never apply to the other one.
+pub struct ConfiguredHop {
     pub alias: Option<String>,
     pub remember: bool,
     pub auth: moke_ssh::local::ConfiguredAuth,
-    pub current: Arc<dyn Fn() -> bool + Send + Sync>,
     pub open_file: Arc<moke_ssh::local::OpenFile>,
 }
 
-/// Only the first SSH hop is reached through the selected network.
-/// A configured alias replaces the complete lookup name, including the port.
+/// Only the first SSH hop is reached through the selected network. The alias
+/// that is configured for the hop replaces the complete lookup name, including
+/// the port.
 pub fn route_fingerprint_key(
     target: &moke_domain::EffectiveTarget,
     jump: bool,
@@ -65,13 +73,21 @@ pub fn route_fingerprint_key(
         .filter(|_| jump || target.jump.is_none())
         .map(|n| n.id.as_str());
     let endpoint = &hop.endpoint;
-    Some(match alias.filter(|s| !jump && !s.is_empty()) {
+    Some(match alias.filter(|s| !s.is_empty()) {
         Some(name) => moke_domain::fingerprint_key(&name.to_ascii_lowercase(), 22, network),
         None => moke_domain::fingerprint_key(&endpoint.address, endpoint.port, network),
     })
 }
 
 impl ConfiguredSsh {
+    pub(crate) fn hop(&self, jump: bool) -> Option<&ConfiguredHop> {
+        if jump {
+            self.jump.as_ref()
+        } else {
+            Some(&self.host)
+        }
+    }
+
     pub(crate) fn accepts(
         &self,
         root: OperationId,
@@ -79,16 +95,25 @@ impl ConfiguredSsh {
         epoch: u64,
         jump: bool,
     ) -> bool {
+        let plain = |host: &moke_domain::RouteHost| {
+            host.network_id.is_empty() && !host.telnet && !host.use_mosh
+        };
+        let way = match (&target.jump, &self.jump) {
+            (None, None) => target.host.jump_id.is_empty() && !jump,
+            (Some(via), Some(_)) => {
+                !via.id.is_empty()
+                    && target.host.jump_id == via.id
+                    && via.jump_id.is_empty()
+                    && plain(via)
+            }
+            _ => false,
+        };
         self.root == root
-            && !jump
             && epoch == 0
             && self.target == *target
-            && target.jump.is_none()
             && target.network.is_none()
-            && target.host.jump_id.is_empty()
-            && target.host.network_id.is_empty()
-            && !target.host.telnet
-            && !target.host.use_mosh
+            && plain(&target.host)
+            && way
             && (self.current)()
     }
 }

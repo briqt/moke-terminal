@@ -739,11 +739,14 @@ impl Platform {
 }
 
 impl AsyncHooks for Platform {
-    fn configured_auth(&self, _: Hop) -> Option<moke_ssh::local::ConfiguredAuth> {
-        self.port.configured_ssh.as_ref().map(|source| source.auth)
+    fn configured_auth(&self, hop: Hop) -> Option<moke_ssh::local::ConfiguredAuth> {
+        let source = self.port.configured_ssh.as_ref()?;
+        // Without settings of its own, none of the methods is allowed.
+        Some(source.hop(hop == Hop::Jump).map(|hop| hop.auth).unwrap_or_default())
     }
-    fn configured_files(&self, _: Hop) -> Option<Arc<moke_ssh::local::OpenFile>> {
-        self.port.configured_ssh.as_ref().map(|source| source.open_file.clone())
+    fn configured_files(&self, hop: Hop) -> Option<Arc<moke_ssh::local::OpenFile>> {
+        let source = self.port.configured_ssh.as_ref()?;
+        Some(source.hop(hop == Hop::Jump)?.open_file.clone())
     }
 
     fn local_ssh(&self, hop: Hop) -> Result<Option<moke_ssh::local::LocalSsh>, SshError> {
@@ -754,7 +757,8 @@ impl AsyncHooks for Platform {
         };
         if let Some(source) = &self.port.configured_ssh {
             let local = settings.as_ref().ok_or(SshError::Callback)?;
-            if local.known_hosts.alias != source.alias || local.identities.is_none() {
+            let own = source.hop(hop == Hop::Jump).ok_or(SshError::Callback)?;
+            if local.known_hosts.alias != own.alias || local.identities.is_none() {
                 return Err(SshError::Callback);
             }
             self.check_configured_source(hop)?;

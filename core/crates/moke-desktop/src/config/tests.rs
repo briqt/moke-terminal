@@ -139,6 +139,11 @@ fn user_and_system_roots_share_ordered_includes_and_deny_non_direct_connections(
             "Host box\n Port 3001\n",
             "Host other\n ProxyCommand arbitrary\n",
             "Host hop\n ProxyJump box\n",
+            "Host far\n ProxyJump hop\n",
+            "Host left\n ProxyJump right\nHost right\n ProxyJump left\n",
+            "Host behind\n ProxyJump other\n",
+            "Host closed\n ProxyJump disabled\n",
+            "Host agent\n ProxyJump agent-gw\nHost agent-gw\n IdentityAgent /run/agent\n",
             "Host disabled\n RefuseConnection denied\n",
             "Host unresolved\n Include %n.conf\n",
         ),
@@ -173,14 +178,22 @@ fn user_and_system_roots_share_ordered_includes_and_deny_non_direct_connections(
             assert_eq!(card("box")["port"], 2201);
             assert_eq!(card("site")["system"], true);
             assert_eq!(card("site")["port"], 2223);
-            for (name, mode, reason) in [
-                ("other", "local", "ProxyCommand"),
-                ("hop", "local", "ProxyJump"),
-                ("disabled", "blocked", "RefuseConnection"),
-                ("unresolved", "blocked", "Include"),
+            assert_eq!(card("hop")["mode"], "native");
+            assert_eq!(card("hop")["jump"]["user"], "first");
+            for (name, mode, reason, at) in [
+                ("other", "local", "ProxyCommand", None),
+                ("far", "local", "JumpChain", None),
+                ("left", "blocked", "JumpLoop", None),
+                ("behind", "local", "ProxyCommand", Some("other")),
+                ("closed", "blocked", "RefuseConnection", Some("disabled")),
+                ("agent", "local", "IdentityAgent", Some("agent-gw")),
+                ("disabled", "blocked", "RefuseConnection", None),
+                ("unresolved", "blocked", "Include", None),
             ] {
-                assert_eq!(card(name)["mode"], mode);
-                assert_eq!(card(name)["reason"], reason);
+                assert_eq!(card(name)["mode"], mode, "{name}");
+                assert_eq!(card(name)["reason"], reason, "{name}");
+                assert_eq!(card(name)["reasonJump"].as_str(), at, "{name}");
+                assert!(card(name)["jump"].is_null());
                 assert_eq!(
                     desktop.catalog.resolve(card(name)).await.err(),
                     Some("unsupported")
@@ -190,7 +203,9 @@ fn user_and_system_roots_share_ordered_includes_and_deny_non_direct_connections(
             let host = desktop.catalog.resolve(card("box")).await.unwrap();
             let config = host.config.as_ref().unwrap();
             config.recheck().await.unwrap();
-            assert!(config.identities.files.as_ref().unwrap().is_empty());
+            let own = config.hop(false).unwrap();
+            assert!(own.identities.files.as_ref().unwrap().is_empty());
+            assert!(config.hop(true).is_none());
             let mut updates = desktop.catalog.config_changes();
             fs::write(parts.join("00.conf"), "Host box\n Port 2224\n").unwrap();
             updates.changed().await.unwrap();
@@ -239,6 +254,7 @@ fn a_selected_identity_and_its_adjacent_files_are_bound_to_the_snapshot() {
     assert!(permit.open(&key).is_err());
 }
 
+mod jump;
 #[cfg(unix)]
 mod unix;
 
@@ -310,7 +326,7 @@ fn authenticated_connection_releases_both_watches_and_refuses_late_files() {
             assert!(changes.upgrade().is_none() && files.upgrade().is_none());
             assert_eq!(
                 config
-                    .open_file(&p.ssh.join("known_hosts"))
+                    .open_file(false, &p.ssh.join("known_hosts"))
                     .unwrap_err()
                     .kind(),
                 std::io::ErrorKind::PermissionDenied
