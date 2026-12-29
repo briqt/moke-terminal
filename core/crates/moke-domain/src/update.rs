@@ -18,6 +18,9 @@ pub use version::is_version_newer;
 /// Where releases are published. Every address given out starts with it.
 pub const REPOSITORY: &str = "https://github.com/briqt/moke-terminal";
 
+/// The longest text about releases that is read.
+const LIMIT: usize = 1024 * 1024;
+
 /// A published version and its page.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Release {
@@ -73,6 +76,9 @@ pub fn check_releases(
     current: &str,
     previews: bool,
 ) -> UpdateCheck {
+    if text.len() > LIMIT {
+        return UpdateCheck::Unreadable;
+    }
     let found = match source {
         ReleaseSource::Api => api(text, previews),
         ReleaseSource::Feed => feed::releases(text),

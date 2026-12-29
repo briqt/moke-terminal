@@ -6,7 +6,7 @@
 
 use serde_json::Value;
 
-use super::{REPOSITORY, version};
+use super::{LIMIT, REPOSITORY, version};
 
 const NOTES: &str = "release-notes.json";
 
@@ -82,9 +82,12 @@ pub fn release_files(tag: &str, target: PackageTarget) -> Option<ReleaseFiles> {
     })
 }
 
-/// Reads the API's JSON of the release `tag`. None if it is not a release.
+/// Reads the API's JSON of the release `tag`. None if it is not a release, or too long.
 pub fn release_contents(json: &str, tag: &str, target: PackageTarget) -> Option<ReleaseContents> {
     let package = release_files(tag, target)?.package;
+    if json.len() > LIMIT {
+        return None;
+    }
     let Ok(Value::Object(release)) = serde_json::from_str(json) else {
         return None;
     };

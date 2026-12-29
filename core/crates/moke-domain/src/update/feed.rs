@@ -6,7 +6,6 @@
 
 use super::Release;
 
-const LIMIT: usize = 1024 * 1024;
 const ATOM: &str = "http://www.w3.org/2005/Atom";
 
 struct Tag<'a> {
@@ -30,7 +29,7 @@ pub(super) fn releases(xml: &str) -> Vec<Release> {
 }
 
 fn read(xml: &str) -> Option<Vec<Release>> {
-    if xml.len() > LIMIT || xml.contains("<!DOCTYPE") {
+    if xml.contains("<!DOCTYPE") {
         return None;
     }
     let mut releases = Vec::new();
@@ -55,7 +54,8 @@ fn read(xml: &str) -> Option<Vec<Release>> {
             instruction.split_once("?>")?.1
         } else if let Some(end) = markup.strip_prefix('/') {
             let (name, rest) = end.split_once('>')?;
-            if open.pop()? != name.trim_ascii_end() {
+            let name = name.trim_ascii_end();
+            if open.pop()? != name {
                 return None;
             }
             if name == "entry" && open == ["feed"] {
@@ -92,27 +92,35 @@ fn read(xml: &str) -> Option<Vec<Release>> {
     (started && open.is_empty()).then_some(releases)
 }
 
-/// Reads a start tag, from its name on. A `>` may be part of an attribute.
+/// Reads a start tag, from its name on. A `>` may be part of an attribute, but a `<` never is: one that
+/// is not closed would otherwise run on into the elements after it.
 fn start_tag(markup: &str) -> Option<(Tag<'_>, &str)> {
     let end = markup.find(|c: char| c.is_ascii_whitespace() || matches!(c, '>' | '/'))?;
     let (name, mut rest) = markup.split_at(end);
+    let in_name = |c: char| !c.is_ascii_whitespace() && !matches!(c, '>' | '/' | '=');
+    let named = |name: &str| !name.is_empty() && name.chars().all(in_name);
     let mut attributes = Vec::new();
     loop {
         rest = rest.trim_ascii_start();
         let end = rest.strip_prefix('>').map(|rest| (false, rest));
         if let Some((closed, rest)) = end.or_else(|| Some((true, rest.strip_prefix("/>")?))) {
+            let whole = !markup[..markup.len() - rest.len()].contains('<');
             let tag = Tag {
                 name,
                 attributes,
                 closed,
             };
-            return Some((tag, rest));
+            return (whole && named(name)).then_some((tag, rest));
         }
         let (key, value) = rest.split_once('=')?;
         let value = value.trim_ascii_start();
         let quote = value.chars().next().filter(|c| matches!(c, '"' | '\''))?;
         let (value, after) = value[1..].split_once(quote)?;
-        attributes.push((key.trim_ascii_end(), value));
+        let key = key.trim_ascii_end();
+        if !named(key) {
+            return None;
+        }
+        attributes.push((key, value));
         rest = after;
     }
 }

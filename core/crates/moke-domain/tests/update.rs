@@ -261,6 +261,65 @@ fn a_feed_that_is_not_whole_is_not_read() {
     }
 }
 
+#[test]
+fn an_entry_never_takes_over_the_link_or_title_of_another() {
+    // The first is a tag without a release, so only the second may be offered.
+    let two = atom(&[atom_entry("v2.0.0", "v2.0.0"), atom_entry("v1.1.0", "Moke")].concat());
+    for name in ["entry", "title", "content"] {
+        let spaced = two.replace(&format!("</{name}>"), &format!("</{name} \n>"));
+        assert_eq!(feed(&spaced), newer("v1.1.0"), "{name}");
+    }
+    // Each of these runs on into what follows it.
+    for broken in [
+        "<x a=\"1\" <y>",
+        "<x <y>",
+        "<x a=\"1>",
+        "<x a>",
+        "<x a='1' b>",
+        "<x / a=\"1\">",
+        "<x=\"1\">",
+        "< x>",
+        "<>",
+        "<></>",
+    ] {
+        for before in ["<title>v2.0.0", "</title>", "<content"] {
+            let bad = two.replacen(before, &format!("{broken}{before}"), 1);
+            assert_eq!(feed(&bad), UpdateCheck::Unreadable, "{broken} {before}");
+            // Also where the broken element seems to be closed.
+            let bad = bad.replacen("</entry>", "</x></entry>", 1);
+            assert_eq!(
+                feed(&bad),
+                UpdateCheck::Unreadable,
+                "{broken} {before} </x>"
+            );
+        }
+    }
+    // The quote ends in the next title, and every element that is left is closed.
+    let runaway = format!(
+        r#"<entry><link rel="alternate" href="{}"/><title>v2.0.0<x a="1></title></entry>
+<entry><link rel='alternate' href='{}'/><title>"></x>Moke</title></entry>"#,
+        page("v2.0.0"),
+        page("v1.1.0")
+    );
+    assert_eq!(feed(&atom(&runaway)), UpdateCheck::Unreadable);
+}
+
+#[test]
+fn only_so_much_is_read() {
+    let limit = 1024 * 1024;
+    let padded = |text: &str, length: usize| format!("{text}{}", " ".repeat(length - text.len()));
+    let release = entry("v1.1.0").to_string();
+    let xml = atom(&atom_entry("v1.1.0", "Moke Terminal v1.1.0"));
+    for (source, text) in [(ReleaseSource::Api, &release), (ReleaseSource::Feed, &xml)] {
+        let check = |length| check_releases(source, &padded(text, length), "1.0.0", true);
+        assert_eq!(check(limit), newer("v1.1.0"));
+        assert_eq!(check(limit + 1), UpdateCheck::Unreadable);
+    }
+    let contents = |length| release_contents(&padded(&release, length), "v1.1.0", APK);
+    assert!(contents(limit).is_some());
+    assert_eq!(contents(limit + 1), None);
+}
+
 /// Written by scripts/release-metadata.py --json from a sample changelog with every kind of change.
 const NOTES: &str = include_str!("fixtures/update/release-notes.json");
 
