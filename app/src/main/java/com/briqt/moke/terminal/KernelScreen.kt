@@ -300,7 +300,7 @@ internal class KernelScreen(
                     val extra = minOf(-first, row - first + (if (offset > 0f) 1 else 0) + more)
                     val shift = if (row == 0) null else topShift
                     val q = VtFrameRequest(id, owner, owner, first, shift, extra.toUInt(),
-                        old?.stamp?.frameId ?: 0L, 0L, 0u)
+                        old?.stamp?.frameId ?: 0L, 0L, 0u, highContrast = TerminalPalette.highContrast)
                     try {
                         val image = withContext(Dispatchers.Default) {
                             reader.read(q, old) { native.framePart(it) }.also { native.confirm(it.stamp) }

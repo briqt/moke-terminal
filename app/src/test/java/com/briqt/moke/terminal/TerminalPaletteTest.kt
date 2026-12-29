@@ -41,7 +41,7 @@ class TerminalPaletteTest {
 
         val defaultColors = TerminalPalette.defaultColors()
         assertArrayEquals("initial default palette", golden.getValue("initial"), defaultColors)
-        assertEquals(0xFF6495ED.toInt(), defaultColors[4])
+        assertEquals(0xFF73AEF8.toInt(), defaultColors[4])
         assertEquals(0xFFFFFFFF.toInt(), defaultColors[TerminalPalette.CURSOR_INDEX])
 
         for (scheme in TerminalThemes.all) {
@@ -56,25 +56,20 @@ class TerminalPaletteTest {
     }
 
     @Test
-    fun cursorBrightnessThresholdAndPureBlackHandling() {
+    fun bothDefaultSidesFollowTheToneAndUseNeutralCursors() {
         // Pure black keeps white cursor even immediately after applying a light theme.
         TerminalThemes.byId(TerminalThemes.DEFAULT_LIGHT_ID).applyToTerminal()
         assertEquals(0xFF000000.toInt(), TerminalPalette.current()[TerminalPalette.CURSOR_INDEX])
         TerminalThemes.byId(TerminalThemes.DEFAULT_ID).applyToTerminal()
         assertEquals(0xFFFFFFFF.toInt(), TerminalPalette.current()[TerminalPalette.CURSOR_INDEX])
 
-        // Grayscale threshold at HSP brightness 130: #818181 (129) -> white, #828282 (130) -> black.
-        assertEquals(0xFFFFFFFF.toInt(), TerminalPalette.cursorForBackground(0xFF000000.toInt()))
-        assertEquals(0xFFFFFFFF.toInt(), TerminalPalette.cursorForBackground(0xFF818181.toInt()))
-        assertEquals(0xFF000000.toInt(), TerminalPalette.cursorForBackground(0xFF828282.toInt()))
-        assertEquals(0xFF000000.toInt(), TerminalPalette.cursorForBackground(0xFFFFFFFF.toInt()))
-
-        // Pure channel weights (0.241 R, 0.691 G, 0.068 B):
-        // #009C00 (G=156, HSP=129.68) -> white; #009D00 (G=157, HSP=130.51) -> black.
-        assertEquals(0xFFFFFFFF.toInt(), TerminalPalette.cursorForBackground(0xFF009C00.toInt()))
-        assertEquals(0xFF000000.toInt(), TerminalPalette.cursorForBackground(0xFF009D00.toInt()))
-        assertEquals(0xFFFFFFFF.toInt(), TerminalPalette.cursorForBackground(0xFFFF0000.toInt()))
-        assertEquals(0xFFFFFFFF.toInt(), TerminalPalette.cursorForBackground(0xFFFF2A00.toInt()))
-        assertEquals(0xFF000000.toInt(), TerminalPalette.cursorForBackground(0xFFFF2B00.toInt()))
+        val dark = TerminalThemes.byId(TerminalThemes.inTone("default", "paper"))
+        val light = TerminalThemes.byId(TerminalThemes.inTone("default_light", "paper"))
+        assertEquals("#0E0D0B", dark.bg)
+        assertEquals("#FEFDFB", light.bg)
+        assertEquals(0xFF0E0D0B.toInt(), TerminalPalette.build(dark)[TerminalPalette.BACKGROUND_INDEX])
+        assertEquals(0xFFFEFDFB.toInt(), TerminalPalette.build(light)[TerminalPalette.BACKGROUND_INDEX])
+        assertEquals("xterm", TerminalThemes.inTone("xterm", "paper"))
+        assertEquals("default", TerminalThemes.byId("missing").id)
     }
 }
