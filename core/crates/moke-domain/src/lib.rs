@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 mod attachment;
+pub mod crash;
 pub mod desktop_session;
 mod extra_keys;
 mod host_form;

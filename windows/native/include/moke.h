@@ -35,6 +35,14 @@ typedef struct {
     uint32_t clicks;              // left DOWN only, 0/1 single, 2 word, 3 line
 } MokePointer;
 
+// Process lifetime. Install once before UI initialization. The failure
+// callback can run on any thread, with at most 32 borrowed image offsets.
+int32_t moke_diagnostics_start(uint32_t abi, uint64_t version, uint64_t os, uint32_t debug);
+int32_t moke_managed_failure(uint32_t kind, uint32_t code, const uint32_t *frames, size_t count);
+
+// Blocking clipboard write on a background thread, with borrowed UTF-8.
+int32_t moke_copy_report(uintptr_t window, const uint8_t *bytes, size_t len);
+
 // All calls on the creating UI thread. See INTERFACE.md for the lifetime protocol.
 int32_t moke_create(uint32_t abi, void *wake_event, Moke **out);
 int32_t moke_surface(Moke *, uint64_t view, void *window, void *panel);

@@ -240,11 +240,11 @@ impl Hub {
             }
             self.settle(kernel, changed).await;
         }
-        // A window placement patch can precede shutdown in the same UI
+        // A settings change or deletion can precede shutdown in the same UI
         // turn. Forward those already accepted and give the ordered writer
         // a bounded chance to commit before retiring its reply channel.
         while let Ok(message) = rx.try_recv() {
-            if matches!(message, Message::Command(_, _, Op::Set, _, _)) {
+            if matches!(message, Message::Command(_, _, op, _, _) if op.is_preference_write()) {
                 self.message(kernel, message).await;
             }
         }
@@ -254,7 +254,7 @@ impl Hub {
                 let Some(reply) = self.answers.recv().await else {
                     break;
                 };
-                if reply.op == Op::Set {
+                if reply.op.is_preference_write() {
                     self.answer(kernel, reply).await;
                 }
             }
@@ -628,9 +628,14 @@ impl Hub {
                     .await?;
                 return Ok(None);
             }
-            Op::Shells | Op::Set | Op::Settings => {
+            Op::Shells
+            | Op::Set
+            | Op::Settings
+            | Op::Crashes
+            | Op::CrashNotice
+            | Op::DeleteCrash => {
                 self.jobs.send(job).map_err(|_| "closed")?;
-                if op == Op::Set {
+                if op.is_preference_write() {
                     self.writes += 1;
                 }
                 return Ok(None);
@@ -947,7 +952,7 @@ impl Hub {
             answer,
             warnings,
         } = reply;
-        if op == Op::Set {
+        if op.is_preference_write() {
             self.writes -= 1;
         }
         for warning in warnings {
@@ -973,7 +978,7 @@ impl Hub {
                         }
                     }
                 }
-                if op != Op::Shells {
+                if matches!(op, Op::Settings | Op::Set) {
                     self.shared
                         .direct
                         .store(value["rightClickPaste"] == true, Ordering::Release);
@@ -1252,6 +1257,51 @@ mod tests {
             );
         })
     }
+    #[test]
+    #[cfg(debug_assertions)]
+    #[ignore = "requires a fresh MOKE_TEST_HOME"]
+    fn shutdown_finishes_a_queued_crash_deletion() {
+        use moke_desktop::windows::crash::{Architecture, Build, Capture, Fault};
+        use moke_desktop::windows::storage::Storage;
+        let home = preferences::test_home().unwrap();
+        let store = Storage::open_profile(&home).unwrap();
+        store
+            .record_crash(&Capture {
+                build: Build {
+                    version: [0, 1, 0, 0],
+                    os: [10, 0, 1],
+                    arch: Architecture::X64,
+                    debug: true,
+                },
+                fault: Fault::Native { code: 1 },
+            })
+            .unwrap();
+        let id = store.crashes().unwrap().remove(0).id;
+        let kernel = Kernel::new();
+        let (draw, _frames) = watch::channel(None);
+        let shared = Shared::new(Wake(0));
+        let mut hub = Hub::new(shared.clone(), draw);
+        let (tx, rx) = mpsc::unbounded_channel();
+        let flag = shared.events.accept(1).unwrap();
+        tx.send(Message::Command(
+            0,
+            1,
+            Op::DeleteCrash,
+            flag,
+            json!({"reportId":id}),
+        ))
+        .unwrap();
+        shared.events.closing.store(true, Ordering::Release);
+        kernel.handle().block_on(async {
+            tokio::time::timeout(Duration::from_secs(5), hub.run(&kernel, rx))
+                .await
+                .unwrap();
+        });
+        let events = crate::tests::drain(&shared.events);
+        assert!(events.iter().any(|v| v["id"] == 1 && v["status"] == "ok"));
+        assert!(store.crashes().unwrap().is_empty());
+    }
+
     #[test]
     fn stalled_close_check_keeps_serving_commands_and_times_out_unknown() {
         let kernel = Kernel::new();

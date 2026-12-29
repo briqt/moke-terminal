@@ -59,12 +59,12 @@ impl Jobs {
     }
 
     /// Retire discovery and preparation first. A write already inside the
-    /// service keeps its single writer. Otherwise transfer unclaimed patches
+    /// service keeps its single writer. Otherwise transfer unclaimed writes
     /// to a separate writer, in order and exactly once.
     pub fn prioritize_writes(&self) {
         let mut p = self.pending.lock().unwrap();
-        p.queue.retain(|j| j.op == Op::Set);
-        if p.active == Some(Op::Set) || p.queue.is_empty() {
+        p.queue.retain(|j| j.op.is_preference_write());
+        if p.active.is_some_and(Op::is_preference_write) || p.queue.is_empty() {
             return;
         }
         let jobs = std::mem::take(&mut p.queue);
@@ -406,6 +406,10 @@ impl Service {
         let args = &j.args;
         if self.storage.is_none() || j.op == Op::Settings {
             self.load()
+        }
+        if matches!(j.op, Op::CrashNotice | Op::Crashes | Op::DeleteCrash) {
+            let store = self.storage.as_ref().ok_or("read")?;
+            return super::diagnostics::command(store, j.op, args).map(Answer::Data);
         }
         if j.op == Op::Settings {
             if let Some(language) = args["language"].as_str() {

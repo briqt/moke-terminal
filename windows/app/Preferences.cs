@@ -61,8 +61,8 @@ public sealed partial class MainWindow
             navigation.Orientation = small ? Orientation.Horizontal : Orientation.Vertical;
             navigation.Width = small ? double.NaN : 212;
             navigation.Margin = small ? new Thickness(8) : new Thickness(4, 12, 4, 0);
-            appearanceButton.MaxWidth = inputButton.MaxWidth = small
-                ? Math.Max(0, e.NewSize.Width - navigation.Margin.Left - navigation.Margin.Right - navigation.Spacing) / 2
+            appearanceButton.MaxWidth = inputButton.MaxWidth = aboutButton.MaxWidth = small
+                ? Math.Max(0, e.NewSize.Width - navigation.Margin.Left - navigation.Margin.Right - navigation.Spacing * 2) / 3
                 : navigation.Width;
             Grid.SetColumnSpan(navigation, small ? 2 : 1);
             Grid.SetRowSpan(navigation, small ? 1 : 2);
@@ -70,7 +70,7 @@ public sealed partial class MainWindow
             Grid.SetColumnSpan(OptionsLayer, small ? 2 : 1);
             OptionsLayer.CornerRadius = new CornerRadius(small ? 0 : 8, 0, 0, 0);
             OptionsLayer.BorderThickness = new Thickness(small ? 0 : 1, 1, 0, 0);
-            appearance.Margin = input.Margin = new Thickness(small ? 16 : 32);
+            appearance.Margin = input.Margin = about.Margin = new Thickness(small ? 16 : 32);
         };
         void Page(Button button, Border selection, StackPanel page, string title, FrameworkElement icon)
         {
@@ -86,7 +86,7 @@ public sealed partial class MainWindow
             Grid.SetColumn(label, 1);
             item.Children.Add(label);
             button.Content = item;
-            button.Click += (_, _) => Settings(page == input);
+            button.Click += (_, _) => Settings(page);
             var row = new Grid();
             selection.Style = StyleFor("SelectionIndicator");
             selection.IsHitTestVisible = false;
@@ -97,6 +97,9 @@ public sealed partial class MainWindow
         }
         Page(appearanceButton, appearanceHighlight, appearance, Strings.Appearance, new FontIcon { Glyph = "\uE790", FontSize = 16 });
         Page(inputButton, inputHighlight, input, Strings.Input, new ContentControl { Style = StyleFor("ConsoleGlyph"), Width = 16, Height = 16 });
+        Page(aboutButton, aboutHighlight, about, Strings.About, new FontIcon { Glyph = "\uE946", FontSize = 16 });
+        AutomationProperties.SetName(aboutButton, Strings.About);
+        AutomationProperties.SetAutomationId(aboutButton, "AboutPage");
         AutomationProperties.SetName(preview, Strings.Preview);
         preview.SizeChanged += (_, _) => Resize();
         var sample = new Grid();
@@ -286,7 +289,10 @@ public sealed partial class MainWindow
         entrance.Begin();
     }
 
-    private void Settings(bool terminalPage)
+    private Button CurrentSettingsButton => ReferenceEquals(options.Content, about) ? aboutButton :
+        ReferenceEquals(options.Content, input) ? inputButton : appearanceButton;
+
+    private void Settings(StackPanel page, string? reportId = null)
     {
         if (host.Closing || modal) return;
         bool entering = !settings;
@@ -296,17 +302,23 @@ public sealed partial class MainWindow
             SetFocus(false);
             SetSettingsVisible(true);
         }
-        options.Content = terminalPage ? input : appearance;
+        options.Content = page;
         options.ChangeView(null, 0, null, true);
-        appearanceButton.Style = StyleFor(terminalPage ? "SubtleButtonStyle" : "SelectedPreferencePage");
-        inputButton.Style = StyleFor(terminalPage ? "SelectedPreferencePage" : "SubtleButtonStyle");
-        appearanceHighlight.Visibility = terminalPage ? Visibility.Collapsed : Visibility.Visible;
-        inputHighlight.Visibility = terminalPage ? Visibility.Visible : Visibility.Collapsed;
+        void Select(Button button, Border highlight)
+        {
+            bool selected = button == CurrentSettingsButton;
+            button.Style = StyleFor(selected ? "SelectedPreferencePage" : "SubtleButtonStyle");
+            highlight.Visibility = selected ? Visibility.Visible : Visibility.Collapsed;
+        }
+        Select(appearanceButton, appearanceHighlight);
+        Select(inputButton, inputHighlight);
+        Select(aboutButton, aboutHighlight);
+        if (page == about) ShowAbout(reportId);
         UpdateHeader();
         Root.UpdateLayout();
-        Bind(terminalPage ? 0 : Native.Preview, terminalPage ? null : preview);
+        Bind(page == appearance ? Native.Preview : 0, page == appearance ? preview : null);
         if (entering) EnterPage(navigation);
-        (entering ? SettingsBack : terminalPage ? inputButton : appearanceButton).Focus(FocusState.Programmatic);
+        (entering ? SettingsBack : CurrentSettingsButton).Focus(FocusState.Programmatic);
     }
 
     // Hide the whole split view. Its selected page, editor and pane preference

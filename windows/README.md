@@ -106,6 +106,18 @@ host stores these settings, the sidebar state and window bounds in the
 profile's `.moke` directory. Each launch starts a fresh session.
 The appearance preview uses the terminal renderer without opening a shell.
 
+## About and crash reports
+
+Open **Settings → About** for the app version, process architecture, project
+links and licenses. Package the repository `LICENSE`, component notices in
+`licenses/*.txt` (including `rust.txt` and `terminal.txt`) and the staged
+`conpty/LICENSE.txt` beside the executable.
+
+The app keeps up to five local crash reports in `.moke/crashes`. After an
+unexpected exit, open the notice or go to **Settings → About** to inspect
+a report. You can copy its JSON, save a file or delete the record. The app
+does not upload crash reports. A forced termination may leave no record.
+
 ## Native build inputs
 
 Set `MOKE_VT_NATIVE` to a directory containing `include/ghostty/vt.h` and the

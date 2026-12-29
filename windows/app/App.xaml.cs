@@ -9,7 +9,13 @@ public partial class App : Application
 {
     private Host? host;
     private MainWindow? window;
-    public App() => InitializeComponent();
+    public App()
+    {
+        if (CrashHandling.Install())
+            UnhandledException += (_, e) => CrashHandling.Record(e.Exception);
+        InitializeComponent();
+    }
+
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
         Native.SetCurrentProcessExplicitAppUserModelID("com.mokelabs.terminal");

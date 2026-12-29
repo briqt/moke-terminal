@@ -50,8 +50,15 @@ pub enum Op {
     Keys,
     SaveKey,
     ClearFingerprint,
+    CrashNotice,
+    Crashes,
+    DeleteCrash,
 }
 impl Op {
+    pub fn is_preference_write(self) -> bool {
+        matches!(self, Self::Set | Self::DeleteCrash)
+    }
+
     pub fn parse(json: &[u8]) -> Option<(Self, u64, Value)> {
         let v: Value = serde_json::from_slice(json).ok()?;
         let view = match v.get("view") {
@@ -66,6 +73,9 @@ impl Op {
             "keys" if view == 0 => Self::Keys,
             "saveKey" if view == 0 => Self::SaveKey,
             "hosts" if view == 0 => Self::Hosts,
+            "crashNotice" if view == 0 => Self::CrashNotice,
+            "crashes" if view == 0 => Self::Crashes,
+            "deleteCrash" if view == 0 && v["reportId"].is_string() => Self::DeleteCrash,
             "saveHost" if view == 0 => Self::SaveHost,
             "deleteHost" if view == 0 => Self::DeleteHost,
             "answer" if view > 0 && v["ask"].is_u64() && v["attempt"].is_u64() => Self::Answer,

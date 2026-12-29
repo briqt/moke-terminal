@@ -122,7 +122,7 @@ public sealed partial class MainWindow
             DismissSidebar();
             ReturnToPage();
         };
-        SettingsButton.Click += (_, _) => Settings(false);
+        SettingsButton.Click += (_, _) => Settings(appearance);
         Splitter.Children.Add(new SidebarGrip());
         Splitter.PointerPressed += (_, e) =>
         {
@@ -432,7 +432,7 @@ public sealed partial class MainWindow
         (12, 0x57) when !offTerminal => () => { if (current != null) RequestClose(current); },
         (12, 0x42) => ToggleSidebar,
         (12, 0x4A) => () => Cycle(1, true),
-        (8, 188) => () => Settings(false),
+        (8, 188) => () => Settings(appearance),
         (8 or 12, 187 or 107) => () => ChangeFont(font + 1),
         (8, 189 or 109) => () => ChangeFont(font - 1),
         (8, 48 or 96) => () => ChangeFont(21),

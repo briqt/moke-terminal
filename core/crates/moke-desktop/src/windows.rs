@@ -4,6 +4,7 @@
 //! Blocking Windows operations. Run on a worker, never the window thread.
 mod batch;
 pub(crate) mod config;
+pub mod crash;
 mod discover;
 mod registry;
 pub mod shell;
