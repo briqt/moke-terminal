@@ -592,7 +592,10 @@ fn ctrl_click_owns_only_the_link_and_its_release() {
             assert_eq!(v.hover.spans[0].start, 3);
             v.panel_pointer(press, 0, drawn.clone()).await.unwrap();
             v.panel_pointer(up, 0, Weak::new()).await.unwrap();
-            let event = crate::tests::drain(&v.shared.events).into_iter().find(|e| e["event"] == "openLink").unwrap();
+            let event = crate::tests::drain(&v.shared.events)
+                .into_iter()
+                .find(|e| e["event"] == "openLink")
+                .unwrap();
             assert_eq!(event, json!({"view":1,"event":"openLink","value":url}));
             assert!(!v.drag && v.held.is_none());
             v.panel_pointer(
@@ -612,5 +615,57 @@ fn ctrl_click_owns_only_the_link_and_its_release() {
         })
         .await
         .unwrap();
+    });
+}
+
+#[test]
+fn osc52_writes_once_only_in_the_receiving_visibility_epoch() {
+    use moke_vt::engine::Mutation;
+    let kernel = Kernel::new();
+    kernel.handle().block_on(async {
+        tokio::time::timeout(Duration::from_secs(15), async {
+            let mut v = command_view(&kernel).await;
+            v.sync_visibility().await.unwrap();
+            let session = v.shell.as_ref().unwrap().session.clone();
+            let output = |bytes, visible, visibility_epoch| {
+                let session = session.clone();
+                async move {
+                    session
+                        .turn(move |d| {
+                            d.terminal().apply_mutation(
+                                "local-1".into(),
+                                Mutation::Feed {
+                                    bytes,
+                                    visible,
+                                    visibility_epoch,
+                                },
+                            )
+                        })
+                        .await
+                        .unwrap()
+                        .unwrap()
+                        .events
+                }
+            };
+            TEXT.with(|t| t.replace("old".into()));
+            for payload in ["?".into(), "A".repeat(1 << 20)] {
+                let events = output(format!("\x1b]52;c;{payload}\x07").into_bytes(), true, 1).await;
+                assert!(events.is_empty());
+            }
+            let request = b"\x1b]52;c;bmV3\x07";
+            let events = output(request.to_vec(), true, 1).await;
+            v.program_copy(&events).await;
+            TEXT.with(|t| assert_eq!(t.replace("later".into()), "new"));
+            let old = Arc::downgrade(&v.shell.as_ref().unwrap().visibility_owner);
+            v.shell.as_mut().unwrap().visibility(false).await.unwrap();
+            assert!(output(request.to_vec(), false, 2).await.is_empty());
+            v.shell.as_mut().unwrap().visibility(true).await.unwrap();
+            assert!(old.upgrade().is_none());
+            v.program_copy(&events).await;
+            TEXT.with(|t| assert_eq!(t.borrow().as_str(), "later"));
+            v.close(&kernel).await;
+        })
+        .await
+        .unwrap()
     });
 }

@@ -20,7 +20,7 @@ impl Drop for Open {
 
 use std::{
     sync::{
-        Arc,
+        Arc, Weak,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
@@ -35,6 +35,23 @@ pub async fn exchange(
     cancel: Arc<AtomicBool>,
     sequence: u32,
 ) -> Result<InputText> {
+    start(window, text, cancel, sequence, None)?
+        .await
+        .map_err(|_| "clipboard")?
+}
+
+// Program writes are best effort. Do not queue behind a blocked owner.
+pub fn offer(window: usize, text: String, cancel: Arc<AtomicBool>, owner: Weak<()>) {
+    drop(start(window, Some(text), cancel, 0, Some(owner)));
+}
+
+fn start(
+    window: usize,
+    text: Option<String>,
+    cancel: Arc<AtomicBool>,
+    sequence: u32,
+    owner: Option<Weak<()>>,
+) -> Result<tokio::sync::oneshot::Receiver<Result<InputText>>> {
     if window == 0 {
         return Err("clipboard");
     }
@@ -45,7 +62,16 @@ pub async fn exchange(
     let start = std::thread::Builder::new()
         .name("clipboard".into())
         .spawn(move || {
-            let result = access(window, text, &cancel, sequence);
+            let current = || {
+                use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, IsIconic};
+                !cancel.load(Ordering::Acquire)
+                    && owner.as_ref().is_none_or(|lease| {
+                        let hwnd = HWND(window as _);
+                        lease.strong_count() != 0
+                            && unsafe { GetForegroundWindow() == hwnd && !IsIconic(hwnd).as_bool() }
+                    })
+            };
+            let result = access(window, text, &current, sequence);
             ACTIVE.store(false, Ordering::Release);
             let _ = tx.send(result);
         });
@@ -53,30 +79,34 @@ pub async fn exchange(
         ACTIVE.store(false, Ordering::Release);
         return Err("clipboard");
     }
-    rx.await.map_err(|_| "clipboard")?
+    Ok(rx)
 }
 
 pub(super) fn access(
     window: usize,
     text: Option<String>,
-    cancel: &AtomicBool,
+    current: &dyn Fn() -> bool,
     sequence: u32,
 ) -> Result<InputText> {
     unsafe {
         let hwnd = HWND(window as _);
         for wait in [0, 10, 20, 40, 80, 120] {
             std::thread::sleep(Duration::from_millis(wait));
-            if cancel.load(Ordering::Acquire) {
+            if !current() {
                 return Err("cancelled");
             }
             if OpenClipboard(Some(hwnd)).is_ok() {
-                return exchange_open(text, cancel, sequence);
+                return exchange_open(text, current, sequence);
             }
         }
         Err("busy")
     }
 }
-fn exchange_open(text: Option<String>, cancel: &AtomicBool, sequence: u32) -> Result<InputText> {
+fn exchange_open(
+    text: Option<String>,
+    current: &dyn Fn() -> bool,
+    sequence: u32,
+) -> Result<InputText> {
     unsafe {
         let _open = Open;
         if let Some(text) = text {
@@ -86,7 +116,7 @@ fn exchange_open(text: Option<String>, cancel: &AtomicBool, sequence: u32) -> Re
             if !dst.is_null() {
                 dst.copy_from_nonoverlapping(data.as_ptr(), data.len());
                 let _ = GlobalUnlock(mem);
-                if !cancel.load(Ordering::Acquire)
+                if current()
                     && EmptyClipboard().is_ok()
                     && SetClipboardData(UNICODE, Some(HANDLE(mem.0))).is_ok()
                 {

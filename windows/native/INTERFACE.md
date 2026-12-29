@@ -223,6 +223,13 @@ Status codes are OK (0), EMPTY (1), MORE (2), PASS (3), VERSION (-1),
 INVALID argument (-2), CLOSED (-3), BUSY (-4), caught PANIC (-5) and
 platform failure FAILED (-6). Non-null pointers must be valid and aligned.
 
+## Program clipboard writes
+
+The kernel accepts only complete OSC 52 writes within its 1 MiB limit.
+The host rechecks the originating session and visibility epoch, then writes
+on the clipboard thread while the window is still in front. No retries
+across visibility changes, clipboard queries, replies or UI events.
+
 ## Text paste
 
 Keyboard shortcuts, menu paste, direct right clicks and text commits containing
