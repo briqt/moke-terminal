@@ -4,10 +4,10 @@
 //! Installed once for the lifetime of the process, independently of Host.
 //! The faulting thread never opens a file, serializes, or takes a store lock.
 use crate::{ABI, BUSY, FAILED, INVALID, OK, VERSION, guard, preferences::test_home};
-use moke_desktop::windows::storage::Storage;
-use moke_domain::crash::{
+use moke_desktop::windows::crash::{
     Architecture, Build, Capture, Fault, MAX_FRAMES, ManagedClass, source_key,
 };
+use moke_desktop::windows::storage::Storage;
 use std::{
     ffi::c_void,
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},

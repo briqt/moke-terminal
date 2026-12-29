@@ -1243,8 +1243,8 @@ mod tests {
     #[cfg(debug_assertions)]
     #[ignore = "requires a fresh MOKE_TEST_HOME"]
     fn shutdown_finishes_a_queued_crash_deletion() {
+        use moke_desktop::windows::crash::{Architecture, Build, Capture, Fault};
         use moke_desktop::windows::storage::Storage;
-        use moke_domain::crash::{Architecture, Build, Capture, Fault};
         let home = preferences::test_home().unwrap();
         let store = Storage::open_profile(&home).unwrap();
         store

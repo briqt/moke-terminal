@@ -4,7 +4,8 @@
 //! Isolated from the settings lock, backup blocks and shell discovery.
 use super::{Storage, private};
 use crate::new_id;
-use moke_domain::crash::{Capture, LIMIT, MAX_BYTES, allow_notice};
+use crate::windows::crash::Capture;
+use moke_domain::crash::{LIMIT, MAX_BYTES, allow_notice};
 use serde_json::Value;
 use std::{
     fs,
@@ -87,6 +88,15 @@ fn entries(dir: &Storage) -> io::Result<Vec<Key>> {
     Ok(keys)
 }
 
+// Keep directory and lock errors distinct from a single unreadable body.
+fn read_report(dir: &Storage, key: &Key) -> io::Result<Option<Value>> {
+    let mut bytes = Vec::new();
+    private::read(&dir.root.join(&key.name))?
+        .take(MAX_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    Ok(Capture::read(&bytes, &key.id, &key.utc()?))
+}
+
 impl Storage {
     pub fn record_crash(&self, capture: &Capture) -> io::Result<()> {
         let now = SystemTime::now()
@@ -156,17 +166,12 @@ impl Storage {
         }
         let dir = Storage::at(path)?;
         let _lock = private::try_lock(&dir.root.join("store.lock"))?;
-        entries(&dir)?
-            .into_iter()
-            .map(|key| {
-                let mut bytes = Vec::new();
-                private::read(&dir.root.join(&key.name))?
-                    .take(MAX_BYTES as u64 + 1)
-                    .read_to_end(&mut bytes)?;
-                let report = Capture::read(&bytes, &key.id, &key.utc()?);
-                Ok(Entry { id: key.id, report })
-            })
-            .collect()
+        let mut list = Vec::new();
+        for key in entries(&dir)? {
+            let report = read_report(&dir, &key).ok().flatten();
+            list.push(Entry { id: key.id, report });
+        }
+        Ok(list)
     }
 
     pub fn delete_crash(&self, id: &str) -> io::Result<()> {
@@ -184,7 +189,7 @@ impl Storage {
 #[cfg(test)]
 #[test]
 fn crash_journal_survives_interruption_and_suppresses_replay() {
-    use moke_domain::crash::{Architecture, Build, Fault};
+    use crate::windows::crash::{Architecture, Build, Fault};
     let temp = std::env::temp_dir().join(new_id().unwrap());
     let capture = Capture {
         build: Build {
@@ -231,6 +236,12 @@ fn crash_journal_survives_interruption_and_suppresses_replay() {
     )
     .unwrap();
     assert!(reopened.crashes().unwrap()[0].report.is_none());
+    let path = dir.join(format!("report_1700000011000_{id}.json"));
+    let unreadable = temp.join("another-name");
+    fs::hard_link(&path, &unreadable).unwrap();
+    let list = reopened.crashes().unwrap();
+    assert!(list[0].report.is_none() && list[1].report.is_some());
+    fs::remove_file(unreadable).unwrap();
     reopened.delete_crash(&id).unwrap();
     assert_eq!(store.crashes().unwrap().len(), 4);
     assert!(store.crash_notice().unwrap().is_none());

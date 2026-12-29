@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "reportId": "12345678123456781234567812345678",
+  "platform": "windows",
+  "appVersion": "0.1.0.0",
+  "versionCode": 4294967296,
+  "buildType": "release",
+  "osVersion": "10.0.26100",
+  "abi": "x64",
+  "kind": "native_crash",
+  "createdAt": "2026-01-01T00:00:00.000Z",
+  "fingerprint": "c94bde3332f0c097",
+  "summary": "SEH 0xC0000005",
+  "breadcrumbs": [],
+  "stackTrace": ""
+}
