@@ -62,7 +62,8 @@ impl ConfigLogin {
         }
     }
 
-    /// No callbacks or disk access at the commit point.
+    /// No callbacks at the commit point, and no file is read. On macOS and Linux a few names are
+    /// looked up again after something happened in a folder on the way to one.
     pub fn valid(&self) -> bool {
         self.access
             .lock()

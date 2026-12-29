@@ -20,7 +20,49 @@ fn name(s: &OsStr) -> Result<CString> {
     CString::new(s.as_bytes()).map_err(|_| "unsupported")
 }
 
-fn target(parent: &File, leaf: &CStr) -> Result<PathBuf> {
+/// What a name in a folder stands for.
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct Found {
+    id: (u64, u64),
+    /// Only the bits that tell the type. An opened file or folder tells more.
+    kind: libc::mode_t,
+    owner: u32,
+    /// Where a link leads. Its number alone can come up again for another.
+    target: Option<PathBuf>,
+}
+
+/// None if there is nothing by that name.
+pub(super) fn look(folder: &File, leaf: &CStr) -> io::Result<Option<Found>> {
+    let mut status = std::mem::MaybeUninit::uninit();
+    // SAFETY: leaf is one terminated path component. The status is only read on success.
+    let status = unsafe {
+        if libc::fstatat(
+            folder.as_raw_fd(),
+            leaf.as_ptr(),
+            status.as_mut_ptr(),
+            libc::AT_SYMLINK_NOFOLLOW,
+        ) < 0
+        {
+            let error = io::Error::last_os_error();
+            return if error.kind() == io::ErrorKind::NotFound {
+                Ok(None)
+            } else {
+                Err(error)
+            };
+        }
+        status.assume_init()
+    };
+    let kind = status.st_mode & libc::S_IFMT;
+    let target = (kind == libc::S_IFLNK).then(|| target(folder, leaf));
+    Ok(Some(Found {
+        id: (status.st_dev as u64, status.st_ino as u64),
+        kind,
+        owner: status.st_uid,
+        target: target.transpose()?,
+    }))
+}
+
+fn target(parent: &File, leaf: &CStr) -> io::Result<PathBuf> {
     let mut bytes = vec![0; libc::PATH_MAX as usize + 1];
     // SAFETY: readlinkat writes at most the supplied capacity, without a NUL.
     let n = unsafe {
@@ -32,10 +74,10 @@ fn target(parent: &File, leaf: &CStr) -> Result<PathBuf> {
         )
     };
     if n < 0 {
-        return Err(io_error(io::Error::last_os_error()));
+        return Err(io::Error::last_os_error());
     }
     if n as usize == bytes.len() {
-        return Err("too_large");
+        return Err(io::ErrorKind::InvalidData.into());
     }
     bytes.truncate(n as usize);
     Ok(OsString::from_vec(bytes).into())
@@ -107,6 +149,20 @@ fn component_pattern(text: &str) -> Result<CString> {
     name(pattern.as_ref())
 }
 
+/// Of the folders that a walk starts from, only this one of the system may be a link.
+fn may_be_link(root: &Path) -> bool {
+    root == Path::new("/etc")
+}
+
+/// What stands at the start of a walk, by the same rule as it is opened.
+pub(super) fn base_metadata(root: &Path) -> io::Result<std::fs::Metadata> {
+    if may_be_link(root) {
+        std::fs::metadata(root)
+    } else {
+        std::fs::symlink_metadata(root)
+    }
+}
+
 impl Scan {
     pub(super) fn walk(
         &mut self,
@@ -117,8 +173,8 @@ impl Scan {
         let root = scope.base;
         let mut left: VecDeque<_> =
             parts(path.strip_prefix(root).map_err(|_| "unsupported")?).collect();
-        // /etc itself can be a system link. All later steps use the pinned directory.
-        let flags = if root == Path::new("/etc") {
+        // All later steps use the pinned directory.
+        let flags = if may_be_link(root) {
             libc::O_DIRECTORY
         } else {
             libc::O_DIRECTORY | libc::O_NOFOLLOW
@@ -128,8 +184,8 @@ impl Scan {
             .custom_flags(flags)
             .open(root)
             .map_err(io_error)?;
+        self.changes.base(&base, root).map_err(io_error)?;
         if scope.system_owner.is_some() {
-            self.changes.watch(&base).map_err(io_error)?;
             scope.check(&base, &base.metadata().map_err(io_error)?)?;
         }
         let mut dirs = vec![base];
@@ -146,41 +202,18 @@ impl Scan {
                 continue;
             }
             let parent = dirs.last().ok_or("permission")?;
-            self.changes.watch(parent).map_err(io_error)?;
             let leaf = name(&part)?;
-            let mut status = std::mem::MaybeUninit::uninit();
-            // SAFETY: leaf is one terminated path component. The metadata is
-            // read only on success, and checked against the subsequent open.
-            let status = unsafe {
-                if libc::fstatat(
-                    parent.as_raw_fd(),
-                    leaf.as_ptr(),
-                    status.as_mut_ptr(),
-                    libc::AT_SYMLINK_NOFOLLOW,
-                ) < 0
-                {
-                    let e = io::Error::last_os_error();
-                    return if e.kind() == io::ErrorKind::NotFound {
-                        Ok(None)
-                    } else {
-                        Err(io_error(e))
-                    };
-                }
-                status.assume_init()
+            let Some(found) = self.changes.look(parent, &leaf).map_err(io_error)? else {
+                return Ok(None);
             };
-            let ty = status.st_mode & libc::S_IFMT;
-            if ty == libc::S_IFLNK {
+            let ty = found.kind;
+            if let Some(link) = &found.target {
                 links += 1;
                 // Symlink mode bits do not protect the link. Check its owner
                 // and the pinned parent that controls replacement instead.
-                if links > 32
-                    || scope
-                        .system_owner
-                        .is_some_and(|owner| status.st_uid != owner)
-                {
+                if links > 32 || scope.system_owner.is_some_and(|owner| found.owner != owner) {
                     return Err("permission");
                 }
-                let link = target(parent, &leaf)?;
                 let link = if link.is_absolute() {
                     dirs.truncate(1);
                     link.strip_prefix(root).map_err(|_| "permission")?
@@ -225,9 +258,13 @@ impl Scan {
                 }
                 File::from_raw_fd(fd)
             };
-            self.changes.watch(&file).map_err(io_error)?;
+            if want_dir {
+                self.changes.folder(&file).map_err(io_error)?;
+            } else {
+                self.changes.file(&file).map_err(io_error)?;
+            }
             let m = file.metadata().map_err(io_error)?;
-            if m.dev() as libc::dev_t != status.st_dev || m.ino() as libc::ino_t != status.st_ino {
+            if (m.dev(), m.ino()) != found.id {
                 return Err("busy");
             }
             if want_dir || links > 0 {
@@ -244,7 +281,7 @@ impl Scan {
             Purpose::Directory => {}
         }
         let file = dirs.pop().ok_or("permission")?;
-        self.changes.watch(&file).map_err(io_error)?;
+        self.changes.listing(&file).map_err(io_error)?;
         Ok(Some(file))
     }
 

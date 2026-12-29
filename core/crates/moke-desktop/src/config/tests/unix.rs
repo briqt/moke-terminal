@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use super::*;
+use crate::config::Approved;
 use std::{
     os::unix::fs::{PermissionsExt, symlink},
     path::Path,
@@ -408,6 +409,11 @@ fn system_links_reject_extended_write_grants_even_with_safe_mode_bits() {
     };
     grant(&rule, "read");
     let first = p.snapshot().unwrap();
+    // The mode bits of the folder say nothing of this.
+    let (way, _) = traversed();
+    let read = way.snapshot().unwrap();
+    grant(&way.home, "add_file,delete_child");
+    assert!(!read.changes.valid());
     grant(&rule, "append");
     assert!(!first.changes.valid());
     assert!(matches!(p.snapshot(), Err("permission")));
@@ -415,4 +421,246 @@ fn system_links_reject_extended_write_grants_even_with_safe_mode_bits() {
     fs::write(&rule, "Port 2227\n").unwrap();
     grant(&vendor, "add_file,delete_child");
     assert!(matches!(p.snapshot(), Err("permission")));
+}
+
+/// A configuration that leads over a linked folder and a pattern, and a key beside it.
+fn traversed() -> (Profile, crate::remote::Result<Arc<Approved>>) {
+    let p = Profile::new();
+    let dotfiles = p.home.join("dotfiles");
+    fs::rename(&p.ssh, &dotfiles).unwrap();
+    symlink("dotfiles", &p.ssh).unwrap();
+    fs::create_dir(p.ssh.join("parts")).unwrap();
+    let write = |name: &str, text: &str| {
+        fs::write(p.ssh.join(name), text).unwrap();
+        mode(&p.ssh.join(name), 0o600);
+    };
+    write("config", "Include parts/*.conf\nInclude later\nHost app\n");
+    write("parts/base.conf", "Port 2208\n");
+    write("identity", "synthetic");
+    fs::write(p.home.join(".history"), "one\n").unwrap();
+    fs::write(p.system.join("ssh_config"), "Port 22\n").unwrap();
+    let approved = approve(&p);
+    (p, approved)
+}
+
+fn approve(p: &Profile) -> crate::remote::Result<Arc<Approved>> {
+    let (roots, _) = Roots::new(Some(p.home.clone())).unwrap();
+    let ids = moke_ssh::local::Identities {
+        files: Some(vec![p.ssh.join("identity")]),
+        ..Default::default()
+    };
+    roots.check_credentials(&ids, &Default::default())
+}
+
+fn append(path: &Path) {
+    use std::io::Write;
+    let mut file = fs::OpenOptions::new().append(true).open(path).unwrap();
+    file.write_all(b"more\n").unwrap();
+}
+
+#[test]
+fn other_files_in_the_folders_on_the_way_change_nothing() {
+    let (p, files) = traversed();
+    let files = files.unwrap();
+    let read = p.snapshot().unwrap();
+    let history = p.home.join(".history");
+    let valid = |what: &str| {
+        assert!(read.changes.valid(), "{what}");
+        assert!(files.valid(), "{what}: files");
+        assert!(files.open(&p.ssh.join("identity")).is_ok(), "{what}: open");
+    };
+    valid("nothing");
+    append(&history);
+    valid("a file of the home folder is written");
+    fs::write(p.home.join("new"), "x").unwrap();
+    valid("one is made");
+    fs::rename(p.home.join("new"), &history).unwrap();
+    valid("one replaces another");
+    mode(&history, 0o600);
+    valid("one gets other permissions");
+    fs::remove_file(&history).unwrap();
+    valid("one is removed");
+    fs::create_dir(p.home.join("folder")).unwrap();
+    fs::write(p.home.join("folder/file"), "x").unwrap();
+    fs::remove_dir_all(p.home.join("folder")).unwrap();
+    valid("a folder comes and goes");
+    fs::write(p.ssh.join("authorized_keys"), "x").unwrap();
+    fs::write(p.system.join("moduli"), "x").unwrap();
+    fs::write(p.system.parent().unwrap().join("hosts"), "x").unwrap();
+    valid("files beside the configuration");
+}
+
+#[test]
+fn a_folder_that_is_written_all_the_time_holds_nothing_up() {
+    let (p, files) = traversed();
+    let files = files.unwrap();
+    let read = p.snapshot().unwrap();
+    let stop = AtomicBool::new(false);
+    std::thread::scope(|s| {
+        let mut writers = vec![];
+        for n in 0..4 {
+            let (home, stop) = (&p.home, &stop);
+            writers.push(s.spawn(move || {
+                let (a, b) = (home.join(format!("a{n}")), home.join(format!("b{n}")));
+                let mut count = 0;
+                while !stop.load(Ordering::Acquire) {
+                    fs::write(&a, "x").unwrap();
+                    fs::rename(&a, &b).unwrap();
+                    count += 1;
+                }
+                count
+            }));
+        }
+        let start = std::time::Instant::now();
+        let mut slowest = Duration::ZERO;
+        while start.elapsed() < Duration::from_millis(1500) {
+            let begun = std::time::Instant::now();
+            let valid = read.changes.valid() && files.valid();
+            slowest = slowest.max(begun.elapsed());
+            if !valid {
+                stop.store(true, Ordering::Release);
+            }
+            assert!(valid);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        stop.store(true, Ordering::Release);
+        let written: usize = writers.into_iter().map(|w| w.join().unwrap()).sum();
+        println!("{written} files written, a look took {slowest:?} at most");
+        // Generous for a machine that is busy with other tests.
+        assert!(slowest < Duration::from_millis(500), "{slowest:?}");
+    });
+    // What was written before does not hide what matters.
+    fs::write(p.ssh.join("later"), "Port 1\n").unwrap();
+    assert!(!read.changes.valid());
+}
+
+/// Nobody looks while a question waits for its answer.
+#[test]
+fn any_number_of_files_can_be_written_between_two_looks() {
+    let (p, files) = traversed();
+    let files = files.unwrap();
+    let read = p.snapshot().unwrap();
+    for n in 0..2000 {
+        let path = p.home.join(format!("n{}", n % 7));
+        fs::write(&path, "x").unwrap();
+        fs::remove_file(path).unwrap();
+    }
+    // Linux keeps a limited number of reports, 16384 by default, and drops what comes then.
+    #[cfg(target_os = "linux")]
+    assert!(read.changes.waiting() < 1024, "{}", read.changes.waiting());
+    assert!(read.changes.valid() && files.valid());
+    mode(&p.ssh.join("identity"), 0o644);
+    assert!(read.changes.valid() && !files.valid());
+    append(&p.ssh.join("config"));
+    assert!(!read.changes.valid());
+}
+
+#[test]
+fn whatever_leads_to_other_content_is_noticed_among_other_files() {
+    type Change = fn(&Profile);
+    let changes: &[(&str, Change)] = &[
+        ("the file is replaced by an equal one", |p| {
+            let new = p.home.join("new");
+            fs::copy(p.ssh.join("config"), &new).unwrap();
+            fs::rename(new, p.ssh.join("config")).unwrap();
+        }),
+        ("it is written in place", |p| append(&p.ssh.join("config"))),
+        ("it is gone", |p| {
+            fs::remove_file(p.ssh.join("config")).unwrap()
+        }),
+        ("its folder is replaced", |p| {
+            fs::rename(p.home.join("dotfiles"), p.home.join("old")).unwrap();
+            fs::create_dir(p.home.join("dotfiles")).unwrap();
+        }),
+        ("the link leads elsewhere", |p| {
+            fs::create_dir(p.home.join("other")).unwrap();
+            // The new link can get the very number of the old one.
+            fs::remove_file(&p.ssh).unwrap();
+            symlink("other", &p.ssh).unwrap();
+        }),
+        ("a folder takes the place of the link", |p| {
+            fs::remove_file(&p.ssh).unwrap();
+            fs::create_dir(&p.ssh).unwrap();
+        }),
+        ("a link takes the place of a folder", |p| {
+            fs::rename(p.ssh.join("parts"), p.home.join("parts")).unwrap();
+            symlink("../parts", p.ssh.join("parts")).unwrap();
+        }),
+        ("a file joins those of the pattern", |p| {
+            fs::write(p.ssh.join("parts/new.conf"), "Port 1\n").unwrap()
+        }),
+        ("one leaves them", |p| {
+            fs::remove_file(p.ssh.join("parts/base.conf")).unwrap()
+        }),
+        ("a file that was missing appears", |p| {
+            fs::write(p.ssh.join("later"), "Port 1\n").unwrap()
+        }),
+        ("a folder on the way opens up", |p| mode(&p.home, 0o777)),
+        ("a folder on the way is closed", |p| mode(&p.home, 0o000)),
+        ("the home folder is replaced", |p| {
+            fs::rename(&p.home, p.home.with_extension("old")).unwrap();
+            fs::create_dir(&p.home).unwrap();
+        }),
+        ("a link to it takes the place of the home folder", |p| {
+            let old = p.home.with_extension("old");
+            fs::rename(&p.home, &old).unwrap();
+            symlink(old, &p.home).unwrap();
+        }),
+        ("the system file is replaced", |p| {
+            fs::write(p.home.join("new"), "Port 1\n").unwrap();
+            fs::rename(p.home.join("new"), p.system.join("ssh_config")).unwrap();
+        }),
+    ];
+    for (what, change) in changes {
+        let (p, _) = traversed();
+        let read = p.snapshot().unwrap();
+        append(&p.home.join(".history"));
+        assert!(read.changes.valid(), "{what}");
+        // One report from the same folder comes first, and one after it.
+        fs::write(p.home.join("before"), "x").unwrap();
+        change(&p);
+        let _ = fs::write(p.home.join("after"), "x");
+        assert!(!read.changes.valid(), "{what}");
+        mode(&p.home, 0o700);
+        assert!(!read.changes.valid(), "{what}: for good");
+        let _ = fs::remove_dir_all(p.home.with_extension("old"));
+    }
+    let keys: &[(&str, Change)] = &[
+        ("the key is replaced", |p| {
+            fs::write(p.home.join("new"), "synthetic").unwrap();
+            mode(&p.home.join("new"), 0o600);
+            fs::rename(p.home.join("new"), p.ssh.join("identity")).unwrap();
+        }),
+        ("others may read it", |p| {
+            mode(&p.ssh.join("identity"), 0o644)
+        }),
+        ("a certificate appears", |p| {
+            fs::write(p.ssh.join("identity-cert.pub"), "x").unwrap()
+        }),
+    ];
+    for (what, change) in keys {
+        let (p, files) = traversed();
+        let files = files.unwrap();
+        append(&p.home.join(".history"));
+        assert!(files.valid(), "{what}");
+        change(&p);
+        assert!(!files.valid(), "{what}");
+        assert!(files.open(&p.ssh.join("identity")).is_err(), "{what}");
+    }
+}
+
+#[test]
+fn a_configuration_that_did_not_exist_is_noticed() {
+    let p = Profile::new();
+    fs::remove_dir(&p.ssh).unwrap();
+    let read = p.snapshot().unwrap();
+    fs::write(p.home.join("new"), "x").unwrap();
+    assert!(read.changes.valid());
+    fs::create_dir(&p.ssh).unwrap();
+    assert!(!read.changes.valid());
+    let read = p.snapshot().unwrap();
+    fs::write(p.ssh.join("known_hosts"), "x").unwrap();
+    assert!(read.changes.valid());
+    fs::write(p.ssh.join("config"), "Host app\n").unwrap();
+    assert!(!read.changes.valid());
 }

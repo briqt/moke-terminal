@@ -383,6 +383,27 @@ fn a_change_between_the_hops_stops_before_the_target() {
 }
 
 #[test]
+fn files_beside_the_configuration_do_not_end_a_login() {
+    let p = profile();
+    run(p.writable(), async |d| {
+        let host = resolve(d, "app").await;
+        let config = host.config.clone().unwrap();
+        let home = p.home.clone();
+        let write = move || {
+            fs::write(home.join(".history"), "one\n").unwrap();
+            fs::write(home.join("new"), "x").unwrap();
+            fs::rename(home.join("new"), home.join(".history")).unwrap();
+            // Long enough for a report that takes its time.
+            std::thread::sleep(Duration::from_millis(200));
+        };
+        let (login, seen) = connect(d, host, 1, [1, 2], UNKNOWN, write).await;
+        assert_eq!(seen.reached, [true, false]);
+        assert_eq!(seen.error, Some(SshError::Cancelled));
+        assert!(config.valid() && !login.invalidated());
+    });
+}
+
+#[test]
 fn a_jump_host_that_changed_its_place_is_another_way() {
     let p = profile();
     run(p.writable(), async |d| {
