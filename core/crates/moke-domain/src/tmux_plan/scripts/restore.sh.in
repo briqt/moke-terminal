@@ -25,7 +25,7 @@ MOKE_RESTORE_ROWS
 # be the original terminal, not the session-list here document.
 [ "$moke_invalid_rows" -eq 0 ] && [ -n "$moke_id" ] || moke_attach_failure
 moke_verify || moke_attach_failure
-moke_guard="#{&&:#{==:#{pid},$moke_expected_pid},#{&&:#{==:#{start_time},$moke_started},#{&&:#{==:#{session_id},$moke_id},#{==:#{session_created},$moke_created}}}}"
+moke_guard="@@guard@@"
 @@term@@
 @@clipboard@@unset TMUX TMUX_PANE
 moke_rc=0

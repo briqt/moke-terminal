@@ -120,14 +120,21 @@ fn frozen(t: &TmuxSessionRef) -> Option<String> {
 }
 
 fn condition(t: &TmuxSessionRef) -> String {
+    session_condition(
+        &t.server.pid.to_string(),
+        &t.server.started.to_string(),
+        &t.id,
+        &t.created.to_string(),
+    )
+}
+
+// A missing target may leave if-shell without a session. In 3.2 and 3.2a
+// reading session_created then crashes the server. Unlike &&, the conditional
+// expands the creation time only when the session ID matches.
+fn session_condition(pid: &str, start: &str, id: &str, birth: &str) -> String {
     render(
-        "#{&&:#{==:#{pid},@@pid@@},#{&&:#{==:#{start_time},@@start@@},#{&&:#{==:#{session_id},@@id@@},#{==:#{session_created},@@birth@@}}}}",
-        &[
-            ("pid", &t.server.pid.to_string()),
-            ("start", &t.server.started.to_string()),
-            ("id", &t.id),
-            ("birth", &t.created.to_string()),
-        ],
+        "#{&&:#{==:#{pid},@@pid@@},#{&&:#{==:#{start_time},@@start@@},#{?#{==:#{session_id},@@id@@},#{==:#{session_created},@@birth@@},0}}}",
+        &[("pid", pid), ("start", start), ("id", id), ("birth", birth)],
     )
 }
 
@@ -212,7 +219,13 @@ fn mutate(
         (
             r#"; rc=$?; printf .; exit "$rc""#,
             format!(
-                r#"if [ "$moke_rc" -ne 0 ] && [ "$moke_out" = {expected} ]; then moke_result EXISTS; exit 0; fi
+                r#"if [ "$moke_rc" -ne 0 ]; then
+    moke_duplicate={expected}
+    case "$moke_out" in
+        "$moke_duplicate"|"no current client
+$moke_duplicate") moke_result EXISTS; exit 0;;
+    esac
+fi
 moke_out=$(printf '%s' "${{moke_out%.}}")
 "#
             ),
@@ -312,10 +325,17 @@ pub fn restore(
     if !name(value) {
         return None;
     }
+    let guard = session_condition(
+        "$moke_expected_pid",
+        "$moke_started",
+        "$moke_id",
+        "$moke_created",
+    );
     let body = render(
         include_str!("scripts/restore.sh.in"),
         &[
             ("socket", &socket(path)?),
+            ("guard", &guard),
             ("term", &negotiate(preferred, false)),
             ("clipboard", clipboard(override_ms)),
             ("reject", &quote(REJECT)),

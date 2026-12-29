@@ -237,7 +237,7 @@ fn reject_invalid_inputs_before_execution() {
 #[test]
 fn kill_only_if_alone_adds_attached_client_guard() {
     let t = target(810);
-    let base = "#{&&:#{==:#{pid},123},#{&&:#{==:#{start_time},456},#{&&:#{==:#{session_id},$4},#{==:#{session_created},789}}}}";
+    let base = "#{&&:#{==:#{pid},123},#{&&:#{==:#{start_time},456},#{?#{==:#{session_id},$4},#{==:#{session_created},789},0}}}";
     let unguarded = kill(&t, false).unwrap();
     assert!(unguarded.contains(base));
     assert!(!unguarded.contains("session_attached"));
