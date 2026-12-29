@@ -83,6 +83,14 @@ files. Supported direct connections can use configured keys. For entries
 marked **Local ssh required**, such as those using a jump host, run `ssh`
 in a local shell. Select an entry marked **Can't connect** to see why.
 
+To edit an entry, back it up or sync it, choose **Import** beside **SSH
+configuration**, or right-click one entry. **Add host → Import SSH
+configuration from a file** reads other files. The list shows which hosts are
+new, already imported or changed since the last import, and why some can't be
+imported. An update changes only the address, port, username and jump host.
+A changed host asks for its password again. Private keys are imported only
+when you choose to. The configuration files are never modified.
+
 On a saved SSH or mosh host, set **Terminal multiplexer** to **tmux**.
 After login, select a remote session or **Use a plain shell** when offered. Open
 **Other remote sessions** under the host in the sidebar to switch sessions.

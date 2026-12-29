@@ -396,6 +396,26 @@ The startup command is retained but inactive with tmux.
 | `{"op":"keys"}` | A keys array of public summaries with id, name, algorithm, fingerprint and publicKey. |
 | `{"op":"saveKey","name":"…","method":"ed25519","remember":false}` | Generate and save a key. Returns one public summary. Also accepts rsa4096, file with path, or import with pem. |
 
+| `{"op":"importPreview"}` | What importing the SSH configuration would mean for the saved hosts. Add `files` with 1 to 32 paths the user picked to read those instead. |
+| `{"op":"import","revision":"…","choices":[{"row":1,"action":"add"}]}` | Carry out the choices in one write. Pass the same `files` as in the preview. Returns the counts `added` and `updated`, and `keys`. |
+| `{"op":"useKey","hosts":["…"],"keyId":"…"}` | Log in to these saved hosts with a stored key from now on. |
+
+The preview has `groups` of rows, each with a name or `system:true`. A row has an
+id, the name, address, port, user and `via`, and a `status`: new, imported,
+sameAsSaved, changed, changedBoth, sameName, needsUsername or unsupported. Only
+offer what `actions` lists, `add` or `update`, the usual one first. `checked` is
+the first choice. `brings` names the row of a jump host that comes along, and
+`waitsFor` one the user has to choose first. `changes` and `problem` explain the
+status. `codeHosts` are left out of the groups but can be chosen by id.
+
+The files are read again for the import. If the list would look different by
+then, nothing is written and the result is `conflict`. Show a new preview.
+These commands never write to the configuration. The private key files of the
+imported hosts are not read either. Each entry of `keys` names such a file, the
+IDs and names of the hosts that need it, and its path on this computer if known.
+Save the key with `saveKey`, or let the user select a stored one, and then send
+`useKey`.
+
 Pass the displayed id, name and fingerprint for key operations.
 `copyPublicKey` also takes the owner HWND as a positive integer named
 `window`. It copies only the public line through the native clipboard.
