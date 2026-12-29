@@ -122,15 +122,15 @@ does not upload crash reports. A forced termination may leave no record.
 ## Build on Windows x64
 
 Use a clean checkout with LF line endings. Install the C++ desktop workload
-and Windows SDK for Visual Studio 2022, Git, Python 3.11 or newer, rustup,
-the .NET SDK and PowerShell 7.4 or newer. From the repository root, run
+for Visual Studio 2022 17.14, Windows SDK 26100, Git, Python 3.11 or newer, rustup,
+and PowerShell 7.4 or newer. From the repository root, run
 
 ```powershell
 pwsh -NoProfile -File scripts/windows/build.ps1 -Test
 ```
 
 The script selects the Rust toolchain from `core/rust-toolchain.toml` and
-uses .NET SDK 10.0.405, downloading a verified local copy if needed.
+downloads and verifies .NET SDK 10.0.405 and Inno Setup 6.7.4.
 It builds the terminal engine, the [native host](native/INTERFACE.md) and
 the Native AOT app, then stages the pinned console binaries and licenses.
 The installer compiler runs from a private build directory.
@@ -145,7 +145,11 @@ before building again.
 `-Test` runs the Rust and C# tests on Windows. The native integration
 tests use temporary profiles. The C# tests use the debug host and include
 an intentional worker panic to check error handling. Omit `-Test` to
-build only. Both modes check the x64 binaries, runtime imports and versions.
+build only. Both modes check the x64 binaries and versions. Normal and delay-load
+imports are checked against the package and the
+[Windows 10 2004 system libraries](../scripts/windows/windows-10-2004.txt).
+One delay import in the pinned windowing library targets newer
+systems and produces a warning.
 
 On a disposable Windows runner, CI also runs
 `pwsh -NoProfile -File scripts/windows/test-installer.ps1`. It installs

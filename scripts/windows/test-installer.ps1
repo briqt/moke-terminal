@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Run only on a disposable Windows runner.
 $ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
 $out = (Resolve-Path "$PSScriptRoot\..\..\build\windows").Path
 $installer = @(Get-ChildItem "$out\*-windows-x64-setup.exe")
 if ($installer.Count -ne 1) { throw 'Expected one installer' }
@@ -55,6 +56,8 @@ try {
             $path = Join-Path $dir ([IO.Path]::GetRelativePath("$out\app", $file.FullName))
             if ((Get-FileHash $file.FullName).Hash -ne (Get-FileHash $path).Hash) { throw "Mismatch in $path" }
         }
+        # Include the uninstaller generated during setup.
+        python -I "$PSScriptRoot\check-imports.py" $dir $installer[0].FullName
         Test-Window
     }
 } finally {
