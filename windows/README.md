@@ -75,6 +75,13 @@ text or pastes if nothing is selected, and becomes **Paste** when selections
 are copied automatically. Programs that capture the mouse receive regular
 right-clicks. Shift+right-click opens the terminal menu.
 
+In remote sessions opened from the app, the wheel scrolls the tmux history and
+dragging selects text on the visible screen. A click still reaches tmux. With
+several tmux panes in a window, or a program that uses the mouse, hold Shift to
+select. **tmux scrolling** turns on mouse mode for these sessions and adjusts
+the wheel bindings that still have their defaults. Turn it off to leave
+sessions opened later unchanged. The wheel then sends arrow keys there.
+
 At a server login prompt, pasting supplies only the first line without a
 preview. Programs that request bracketed paste receive text directly.
 Otherwise, pasted text with any line break, even a final return, opens a

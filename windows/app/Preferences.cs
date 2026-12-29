@@ -17,7 +17,8 @@ namespace MokeTerminal;
 public sealed partial class MainWindow
 {
     private readonly ComboBox themes = Picker(), shellChoice = Picker(), folders = Picker(), rightClick = Picker();
-    private readonly ToggleSwitch transparent = SwitchControl(), autoCopy = SwitchControl(), ask = SwitchControl();
+    private readonly ToggleSwitch transparent = SwitchControl(), autoCopy = SwitchControl(), tmuxScroll = SwitchControl(),
+        ask = SwitchControl();
     private readonly NumberBox size = new()
     {
         Minimum = 6, Maximum = 36, SmallChange = 0.5, LargeChange = 1,
@@ -113,6 +114,7 @@ public sealed partial class MainWindow
         AutomationProperties.SetHelpText(rightClick, Strings.RightClickHint);
         ToolTipService.SetToolTip(rightClick, Strings.RightClickHint);
         Setting(scroll, autoCopy, Strings.CopyOnSelect, "\uE8C8");
+        Setting(scroll, tmuxScroll, Strings.TmuxScroll, "\uE8CB", Strings.TmuxScrollHint);
         var tabs = Group(input, Strings.Sessions);
         Setting(tabs, shellChoice, Strings.DefaultShell, "\uE710", Strings.DefaultHint);
         Setting(tabs, folders, Strings.StartAt, "\uE8B7");
@@ -156,6 +158,7 @@ public sealed partial class MainWindow
             relabeling = false;
             Save("copyOnSelect", autoCopy.IsOn);
         };
+        tmuxScroll.Toggled += (_, _) => Save("tmuxScroll", tmuxScroll.IsOn);
         rightClick.SelectionChanged += (_, _) =>
         {
             if (!relabeling && rightClick.SelectedIndex >= 0)
@@ -432,6 +435,7 @@ public sealed partial class MainWindow
         ask.IsOn = data.Field("confirmClose").ValueKind != JsonValueKind.False;
         rightClick.SelectedIndex = data.Flag("rightClickPaste") ? 1 : 0;
         autoCopy.IsOn = data.Flag("copyOnSelect");
+        tmuxScroll.IsOn = data.Field("tmuxScroll").ValueKind != JsonValueKind.False;
         folders.SelectedIndex = data.Flag("newTabAtHome") ? 1 : 0;
         defaultId = savedDefault = data.Str("defaultShell");
         ApplyTheme();
