@@ -211,12 +211,14 @@ public sealed partial class MainWindow : Window
     private async void Start(object sender, RoutedEventArgs args)
     {
         await System.Threading.Tasks.Task.Yield();
-        if (keys != null || host.Closing) return;
+        if (themed || host.Closing) return;
+        themed = true;
         try
         {
+            // Sessions wait for this, whatever becomes of the rest.
+            ShowAppearance();
             keys = new TerminalKeys(Root, RouteKey);
             Root.XamlRoot.Changed += (_, _) => Layout(Root.ActualWidth);
-            ShowAppearance();
             Layout(Root.ActualWidth);
             if (restoredSelection is { } selected)
             {

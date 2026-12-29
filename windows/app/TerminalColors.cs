@@ -128,13 +128,14 @@ public sealed partial class MainWindow
 
     // The terminals follow on their own thread, also those out of sight. The
     // sessions of a new window wait until its theme applies, see Start.
+    private bool themed;
     private void ShowAppearance()
     {
         if (host.Closing) return;
         CaptionColors();
         UpdateBackdrop();
         ShowColors(false);
-        if (keys == null) return;
+        if (!themed) return;
         uint look = accessibility.HighContrast ? 2u : Root.ActualTheme == ElementTheme.Light ? 1u : 0u;
         int status = Native.moke_appearance(host.Handle, look);
         if (status == Native.Busy) DispatcherQueue.TryEnqueue(ShowAppearance);
