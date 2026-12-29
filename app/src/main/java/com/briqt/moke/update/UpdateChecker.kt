@@ -98,17 +98,38 @@ object UpdateChecker {
         } ?: limited ?: UpdateStatus.Failed(context.localized(R.string.update_timeout))
     }
 
-    /** Notes and files of the release [tag]; null when they cannot be read. */
-    suspend fun details(tag: String): ReleaseDetails? = withContext(Dispatchers.IO) {
+    /** Read optional panel data only from the repository, never a URL supplied in the JSON. */
+    private suspend fun <T> panelFile(
+        client: OkHttpClient, url: String, api: Boolean, limit: Long, parse: (String) -> T,
+    ): T? = withContext(Dispatchers.IO) {
         withTimeoutOrNull(12_000) {
             try {
-                http.get("$TAG_API/$tag") { if (it.isSuccessful) parseReleaseDetails(it.body.string(), tag) else null }
+                client.get(url, api = api) {
+                    if (!it.isSuccessful || it.body.contentLength() > limit) return@get null
+                    // Also bound chunked and transparently decompressed responses.
+                    val source = it.body.source()
+                    if (source.request(limit + 1)) return@get null
+                    parse(source.readByteArray().decodeToString(throwOnInvalidSequence = true))
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Throwable) {
                 null
             }
         }
+    }
+
+    suspend fun details(tag: String, client: OkHttpClient = http): ReleaseDetails? =
+        panelFile(client, "$TAG_API/$tag", api = true, limit = 1024 * 1024L) { parseReleaseDetails(it, tag) }
+
+    internal suspend fun notes(
+        tag: String, page: ReleaseDetails?, client: OkHttpClient = http,
+    ): Map<String, ReleaseNotes> {
+        // A rate-limited API can leave the public attachment accessible.
+        if (page?.hasNotes == false || !releaseTag.matches(tag)) return emptyMap()
+        return panelFile(client, "$REPO_URL/releases/download/$tag/$NOTES_FILE", api = false, limit = 128 * 1024L) {
+            parseReleaseNotes(it, tag)
+        }.orEmpty()
     }
 
     // Cancel the call even if it is still waiting for headers or reading the body.
