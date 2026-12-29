@@ -211,8 +211,10 @@ public sealed partial class MainWindow
         if (activeRow || current == null)
         {
             current = sessions.Skip(index).FirstOrDefault(r => !r.Hidden) ?? sessions.LastOrDefault(r => !r.Hidden);
-            if (current == null && !settings) { host.Shutdown(); return; }
-            if (!modal && (!settings || cancelled)) RestorePageFocus();
+            if (WindowLayout.CloseOnExit(current == null, settings, editingHost)) { host.Shutdown(); return; }
+            // Switching to a terminal hides the editor but keeps its draft.
+            if (current == null && !settings && !browsing && editingHost) ShowHosts();
+            else if (!modal && (!offTerminal || cancelled)) RestorePageFocus();
         }
         UpdateHeader();
         UpdateUndo();

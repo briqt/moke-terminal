@@ -387,6 +387,12 @@ internal static unsafe class Program
 
     public static void Main(string[] args)
     {
+        foreach (var (last, settings, editing, close) in new[] {
+            (true, false, true, false), (true, false, false, true),
+            (true, true, false, false), (false, false, false, false)
+        })
+            if (WindowLayout.CloseOnExit(last, settings, editing) != close)
+                throw new Exception("Unexpected window close on session exit");
         CheckSettingsKeys();
         Expect(WindowLayout.CaptionPixels(0, 1.25), 40);
         Expect(WindowLayout.CaptionPixels(49, 1.5), 49);

@@ -5,6 +5,9 @@ namespace MokeTerminal;
 
 internal static class WindowLayout
 {
+    internal static bool CloseOnExit(bool last, bool settings, bool editingHost) =>
+        last && !settings && !editingHost;
+
     // The title bar can report zero before the first layout.
     internal static int CaptionPixels(int height, double scale) =>
         height > 0 ? height : (int)Math.Round(32 * scale);
