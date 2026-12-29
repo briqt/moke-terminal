@@ -243,6 +243,7 @@ fn plan(
         },
         columns: columns.into(),
         terminal_rows: rows.into(),
+        pointer_word: probe.pointer_word(),
         cut_above: probe.cut_above,
         cut_below: probe.cut_below,
     };
@@ -485,6 +486,7 @@ pub async fn act<A: Access>(
         },
         columns: columns.into(),
         terminal_rows: rows.into(),
+        pointer_word: origin.pointer_word,
         cut_above: origin.cut_above,
         cut_below: origin.cut_below,
     };

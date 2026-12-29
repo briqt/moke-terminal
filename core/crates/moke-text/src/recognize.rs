@@ -1211,6 +1211,14 @@ fn single_line_seam_risks(line: &Line, cells: &Range<usize>, chain: &Chain) -> (
 }
 
 pub fn recognize_selection(snapshot: &TextSnapshot, caps: SelectionCaps) -> Option<TextHit> {
+    recognize(snapshot, caps, false)
+}
+
+pub fn recognize_pointer_word(snapshot: &TextSnapshot, caps: SelectionCaps) -> Option<TextHit> {
+    recognize(snapshot, caps, true)
+}
+
+fn recognize(snapshot: &TextSnapshot, caps: SelectionCaps, pointer_word: bool) -> Option<TextHit> {
     let line = Line::read(snapshot)?;
     let grid = snapshot
         .grid
@@ -1289,6 +1297,7 @@ pub fn recognize_selection(snapshot: &TextSnapshot, caps: SelectionCaps) -> Opti
         &line.cells[line.touch].bytes,
         snapshot.left,
         snapshot.right,
+        pointer_word,
         |i| line.attached_mark(i),
     ) && let Some(cells) = line.covering_cells(bytes.clone())
     {

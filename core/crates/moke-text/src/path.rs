@@ -128,6 +128,7 @@ pub(crate) fn at(
     tap: &Range<usize>,
     left: TextEdge,
     right: TextEdge,
+    pointer_word: bool,
     is_attached_mark: impl Fn(usize) -> bool,
 ) -> Option<(Range<usize>, TextEntity, PathTarget)> {
     if tap.is_empty() {
@@ -153,11 +154,21 @@ pub(crate) fn at(
         }
     }
     let quote = body.chars().next().filter(|c| matches!(c, '"' | '\''));
-    let (path, line, column) = if let Some(quote) = quote {
+    if let Some(quote) = quote {
         // A closing quote can be followed by a sentence delimiter (e.g. a traceback).
         body = body.strip_suffix([',', ';', '.']).unwrap_or(body);
         body = body.strip_prefix(quote)?.strip_suffix(quote)?;
         start += 1;
+    }
+    let windows = pointer_word
+        && (matches!(
+            body.as_bytes(),
+            [b'a'..=b'z' | b'A'..=b'Z', b':', b'\\' | b'/', ..]
+        ) || body
+            .strip_prefix(r"\\")
+            .and_then(|s| s.split_once('\\'))
+            .is_some_and(|(host, rest)| !host.is_empty() && !rest.is_empty()));
+    let (path, line, column) = if quote.is_some() || windows {
         (body, None, None)
     } else {
         if body.ends_with(':') && text[token.end..].starts_with(char::is_whitespace) {
@@ -183,7 +194,11 @@ pub(crate) fn at(
         {
             return None;
         }
-        if let Some(q) = quote {
+        if windows {
+            if matches!(c, '"' | '<' | '>' | '|') {
+                return None;
+            }
+        } else if let Some(q) = quote {
             if c == q || matches!(c, '\\' | '$' | '`' | '*' | '?' | '[' | ']') {
                 return None;
             }
@@ -196,7 +211,11 @@ pub(crate) fn at(
             return None;
         }
     }
-    let entity = classify(path, line.is_some())?;
+    let entity = if windows {
+        TextEntity::AbsolutePath
+    } else {
+        classify(path, line.is_some())?
+    };
     Some((
         range,
         entity,
@@ -204,7 +223,8 @@ pub(crate) fn at(
             spelling: path.into(),
             line,
             column,
-            resolved: (entity == TextEntity::AbsolutePath).then(|| path.into()),
+            // A drive or share does not identify an SFTP destination.
+            resolved: (!windows && entity == TextEntity::AbsolutePath).then(|| path.into()),
         },
     ))
 }

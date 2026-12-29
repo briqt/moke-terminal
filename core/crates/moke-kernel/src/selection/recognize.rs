@@ -133,6 +133,7 @@ fn explicit_hit(
 /// What classification needs besides the window and the touch.
 pub(super) struct Context {
     pub identity: SelectionStamp,
+    pub pointer_word: bool,
     pub columns: i32,
     pub terminal_rows: i32,
     /// Rows beyond either window edge were left out as unproven.
@@ -337,7 +338,11 @@ fn recognize(
     };
     Ok(VtRecognition {
         link: VtLink::None,
-        hit: moke_text::recognize_selection(&snapshot, caps),
+        hit: if context.pointer_word {
+            moke_text::recognize_pointer_word(&snapshot, caps)
+        } else {
+            moke_text::recognize_selection(&snapshot, caps)
+        },
     })
 }
 
@@ -406,6 +411,7 @@ mod tests {
         let p = Point { row: 0, col: 1 };
         let window = term.recognition_window(stamp, p)?;
         let context = Context {
+            pointer_word: false,
             columns: stamp.columns,
             terminal_rows: stamp.terminal_rows,
             identity: SelectionStamp {

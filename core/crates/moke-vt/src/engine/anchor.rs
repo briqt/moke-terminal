@@ -117,6 +117,10 @@ pub struct Probe {
     grid: (u16, u16),
 }
 impl Probe {
+    pub fn pointer_word(&self) -> bool {
+        self.pointer.is_some()
+    }
+
     /// Columns and rows of the sampled grid.
     pub fn grid(&self) -> (u16, u16) {
         self.grid
@@ -143,6 +147,7 @@ pub struct Held {
 
 /// Where the original hit of a selection lies now, with a fresh neighborhood.
 pub struct Origin {
+    pub pointer_word: bool,
     pub point: Point,
     pub basis: Basis,
     pub mark: u64,
@@ -1047,6 +1052,7 @@ impl Terminal {
             })
             .collect::<Result<_>>()?;
         Ok(Outcome::Done(Origin {
+            pointer_word: anchor.fixed.is_some_and(|f| f.unit == Granularity::Word),
             point: anchor.touch,
             basis: self.basis(),
             mark: anchor.mark,
