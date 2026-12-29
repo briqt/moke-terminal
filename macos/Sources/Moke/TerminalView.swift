@@ -37,6 +37,7 @@ struct GridMetrics {
         }
     }
     var quickRightClick = false
+    var remote = false
     var autoCopy = false
     var sendText: ((String, Bool) -> Void)?
     var sendPointer: ((UInt64, MokePointer) -> Void)?
@@ -267,13 +268,15 @@ struct GridMetrics {
     static func holdsFile(_ board: NSPasteboard) -> Bool {
         board.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
     }
-    static func pasteText(from board: NSPasteboard) -> String? {
+    /// The name or the path of a file on this computer means nothing on another one.
+    static func pasteText(from board: NSPasteboard, remote: Bool = false) -> String? {
+        if remote && holdsFile(board) { return nil }
         guard let text = board.string(forType: .string), !text.isEmpty else { return nil }
         return text
     }
     @objc func paste(_ sender: Any?) {
         guard writable, window?.isKeyWindow == true, window?.firstResponder === self,
-              let text = Self.pasteText(from: .general),
+              let text = Self.pasteText(from: .general, remote: remote),
               writable, window?.isKeyWindow == true, window?.firstResponder === self else { return }
         discardComposition()
         sendText?(text, true)

@@ -252,6 +252,7 @@ import CMoke
         let next = TerminalView()
         terminal = next
         updateInput()
+        next.remote = current?.hostID != nil
         next.frame = content.view.bounds
         next.autoresizingMask = [.width, .height]
         content.view.addSubview(next, positioned: .below, relativeTo: nil)

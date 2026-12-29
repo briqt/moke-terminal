@@ -272,13 +272,22 @@ import Network
         board.clearContents()
         board.setData(Data([1, 2]), forType: .png)
         try require(TerminalView.pasteText(from: board) == nil, "non-text clipboard")
-        // As the Finder writes a copied file.
+        // As the Finder writes a copied file, and a browser a link.
         let file = NSPasteboardItem()
         file.setString(home.appendingPathComponent("notes.txt").absoluteString, forType: .fileURL)
         file.setString("notes.txt", forType: .string)
         board.clearContents()
         board.writeObjects([file])
+        try require(TerminalView.pasteText(from: board, remote: true) == nil, "local file for a remote session")
+        try require(TerminalView.pasteText(from: board) == "notes.txt", "local file for a local session")
         try require(TerminalView.holdsFile(board), "a file is not a key")
+        let link = NSPasteboardItem()
+        link.setString("https://example.com/", forType: .URL)
+        link.setString("https://example.com/", forType: .string)
+        board.clearContents()
+        board.writeObjects([link])
+        try require(TerminalView.pasteText(from: board, remote: true) == "https://example.com/" && !TerminalView.holdsFile(board),
+                    "link for a remote session")
         let area = input.frame
         let before = input.shown?.frame
         let inspect = workspace.inspect
