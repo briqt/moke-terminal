@@ -49,6 +49,10 @@ SolidCompression=yes
 Name: "en"; MessagesFile: "compiler:Default.isl"
 Name: "zh"; MessagesFile: "ChineseSimplified.isl"
 
+[LangOptions]
+zh.DialogFontName=Microsoft YaHei UI
+zh.WelcomeFontName=Microsoft YaHei UI
+
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
 
