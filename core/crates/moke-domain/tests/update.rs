@@ -59,6 +59,38 @@ fn a_list_offers_the_highest_version_of_the_chosen_kind() {
 }
 
 #[test]
+fn whoever_runs_a_preview_is_told_of_the_next_unless_they_chose() {
+    for (current, by_default) in [
+        ("1.2.0-rc.1", true),
+        ("v1.2.0-beta", true),
+        ("1.2.0-rc.1+build-7", true),
+        ("1.2.0", false),
+        ("1.2.0+build-7", false),
+        // Not a version that could be compared with any.
+        ("1.2.0-rc.1-review", false),
+        ("", false),
+    ] {
+        assert_eq!(includes_previews(current, None), by_default, "{current}");
+        assert!(includes_previews(current, Some(true)), "{current}");
+        assert!(!includes_previews(current, Some(false)), "{current}");
+    }
+}
+
+#[test]
+fn a_release_found_before_is_offered_as_long_as_it_would_be_found() {
+    assert!(still_offered("v1.2.0", "1.2.0-rc.4", false));
+    assert!(still_offered("v1.2.0-rc.5", "1.2.0-rc.4", true));
+    // Installed by now, or another one that is newer.
+    assert!(!still_offered("v1.2.0-rc.5", "1.2.0-rc.5", true));
+    assert!(!still_offered("v1.2.0-rc.5", "1.2.0", true));
+    // From the time before a stable version was installed.
+    assert!(!still_offered("v1.3.0-rc.1", "1.2.0", false));
+    for tag in ["", "1.3.0", "nightly", "v1.3.0/../v2.0.0"] {
+        assert!(!still_offered(tag, "1.2.0", true), "{tag}");
+    }
+}
+
+#[test]
 fn a_single_release_is_read_like_a_list() {
     assert_eq!(api(entry("v1.1.0"), "1.0.0", false), newer("v1.1.0"));
     assert_eq!(api(entry("v1.1.0"), "1.1.0", false), UpdateCheck::Current);

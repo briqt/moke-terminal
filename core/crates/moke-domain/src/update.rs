@@ -15,7 +15,7 @@ use serde_json::Value;
 pub use files::*;
 pub use notes::*;
 pub use requests::*;
-pub use version::is_version_newer;
+pub use version::{includes_previews, is_version_newer};
 
 /// Where releases are published. Every address given out starts with it.
 pub const REPOSITORY: &str = "https://github.com/briqt/moke-terminal";
@@ -67,7 +67,7 @@ impl Release {
     }
 
     fn is_preview(&self) -> bool {
-        self.tag.contains('-')
+        version::of_tag(&self.tag).is_some_and(|version| version.is_preview())
     }
 }
 
@@ -96,6 +96,13 @@ pub fn check_releases(
         Some(release) if is_version_newer(&release.tag, current) => UpdateCheck::Newer { release },
         Some(_) => UpdateCheck::Current,
     }
+}
+
+/// Whether the release of `tag`, which an earlier check found, is still one to offer: the app can have
+/// been updated since, or no longer be told of previews.
+pub fn still_offered(tag: &str, current: &str, previews: bool) -> bool {
+    version::of_tag(tag).is_some_and(|found| previews || !found.is_preview())
+        && is_version_newer(tag, current)
 }
 
 fn api(json: &str, previews: bool) -> Vec<Release> {

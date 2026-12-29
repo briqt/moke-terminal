@@ -12,7 +12,6 @@ import com.briqt.moke.core.uniffi.UpdateReply
 import com.briqt.moke.core.uniffi.UpdateRequest
 import com.briqt.moke.core.uniffi.checkStep
 import com.briqt.moke.core.uniffi.contentsRequest
-import com.briqt.moke.core.uniffi.isVersionNewer
 import com.briqt.moke.core.uniffi.notesRequest
 import com.briqt.moke.core.uniffi.releaseContents
 import com.briqt.moke.core.uniffi.releaseNotes
@@ -156,10 +155,4 @@ object UpdateChecker {
                 }
             })
         }
-
-    /** SemVer 优先级比较：a > b 返回 true；正式版高于相同核心版本的预发布版。任一为空或格式无效一律返回 false。 */
-    fun isNewer(a: String?, b: String?): Boolean {
-        if (a.isNullOrBlank() || b.isNullOrBlank()) return false
-        return runCatching { isVersionNewer(a, b) }.getOrDefault(false)
-    }
 }

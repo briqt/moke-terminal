@@ -88,8 +88,13 @@ pub struct ReleaseChanges {
 }
 
 #[uniffi::export]
-pub fn is_version_newer(candidate: String, current: String) -> bool {
-    domain::is_version_newer(&candidate, &current)
+pub fn includes_previews(current: String, chosen: Option<bool>) -> bool {
+    domain::includes_previews(&current, chosen)
+}
+
+#[uniffi::export]
+pub fn still_offered(tag: String, current: String, previews: bool) -> bool {
+    domain::still_offered(&tag, &current, previews)
 }
 
 #[uniffi::export]

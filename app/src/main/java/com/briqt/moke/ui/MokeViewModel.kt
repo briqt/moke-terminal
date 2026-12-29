@@ -50,6 +50,8 @@ import com.briqt.moke.data.hostsUsingKey
 import com.briqt.moke.data.hostsUsingNetwork
 import com.briqt.moke.core.uniffi.NetworkLoginReason
 import com.briqt.moke.core.uniffi.NetworkNode
+import com.briqt.moke.core.uniffi.includesPreviews
+import com.briqt.moke.core.uniffi.stillOffered
 import com.briqt.moke.data.RouteUnavailable
 import com.briqt.moke.data.kernel.failure
 import com.briqt.moke.net.ConnectCheck
@@ -87,6 +89,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -328,7 +331,7 @@ class MokeViewModel(app: Application) : AndroidViewModel(app) {
     internal fun openUpdate(release: UpdateRelease) = updates.openPanel(release)
 
     /** 检查更新是否包含预发布版（关于页开关）。 */
-    val includePrerelease: StateFlow<Boolean> = settings.includePrerelease
+    val includePrerelease: StateFlow<Boolean> = observePreviews(settings, appVersion)
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     fun setIncludePrerelease(enabled: Boolean) = viewModelScope.launch {
@@ -365,7 +368,7 @@ class MokeViewModel(app: Application) : AndroidViewModel(app) {
         val last = settings.lastUpdateCheckAt.first()
         val now = System.currentTimeMillis()
         if (now - last < 6 * 60 * 60 * 1000L) return@launchStartupTask
-        val includeRc = settings.includePrerelease.first()
+        val includeRc = observePreviews(settings, appVersion).first()
         when (val r = UpdateChecker.check(appVersion, getApplication(), includeRc)) {
             is UpdateStatus.Available -> {
                 updates.offered(r.latest)
@@ -1175,17 +1178,19 @@ class MokeViewModel(app: Application) : AndroidViewModel(app) {
 
 }
 
+/** Whether [version] is told of previews: what was chosen, or else whether it is one itself. */
+internal fun observePreviews(settings: SettingsStore, version: String): Flow<Boolean> =
+    settings.includePrerelease.map { includesPreviews(version, it) }.flowOn(Dispatchers.Default)
+
 internal fun observeUpdateInfo(
     settings: SettingsStore,
     scope: kotlinx.coroutines.CoroutineScope,
-    currentVersion: String?,
+    currentVersion: String,
     computeDispatcher: CoroutineDispatcher = Dispatchers.Default,
-): StateFlow<UpdateInfo?> = combine(settings.latestSeenTag, settings.latestSeenUrl) { tag, url ->
-    tag to url
-}
-    .map { (tag, url) ->
-        tag.takeIf { it.isNotBlank() && UpdateChecker.isNewer(it.removePrefix("v").removePrefix("V"), currentVersion) }
-            ?.let { UpdateInfo(it, url) }
+): StateFlow<UpdateInfo?> =
+    combine(settings.latestSeenTag, settings.latestSeenUrl, settings.includePrerelease) { tag, url, chosen ->
+        val offered = stillOffered(tag, currentVersion, includesPreviews(currentVersion, chosen))
+        if (offered) UpdateInfo(tag, url) else null
     }
     .flowOn(computeDispatcher)
     .stateIn(scope, SharingStarted.Eagerly, null)

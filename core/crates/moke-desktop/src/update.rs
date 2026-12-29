@@ -14,28 +14,43 @@ pub fn answer(question: &Value, target: PackageTarget) -> Option<Value> {
     let text = |key: &str| question[key].as_str();
     match text("ask")? {
         "check" => {
-            let previews = question["previews"].as_bool()?;
-            let step = check_step(text("current")?, previews, &replies(question)?);
+            let current = text("current")?;
+            let previews = includes_previews(current, chosen(question)?);
+            let step = check_step(current, previews, &replies(question)?);
             Some(match step {
                 CheckStep::Ask { request } => json!({"request": wire(request)}),
                 CheckStep::Done { outcome } => checked(outcome),
             })
         }
         "details" => details(text("tag")?, text("language")?, &replies(question)?, target),
-        // What an earlier run found, and whether it is time to look again.
+        // What an earlier run found, whether it is time to look again, and whether previews count.
         "remembered" => {
             let (at, now) = (question["at"].as_u64()?, question["now"].as_u64()?);
-            let page = format!("{REPOSITORY}/releases/tag/{}", text("tag")?);
-            let current = text("current")?;
-            let mut found = match check_releases(ReleaseSource::Redirect, &page, current, true) {
-                UpdateCheck::Newer { release } => checked(CheckOutcome::Newer { release }),
-                _ => json!({"state": "current"}),
+            let (tag, current) = (text("tag")?, text("current")?);
+            let previews = includes_previews(current, chosen(question)?);
+            let mut found = if still_offered(tag, current, previews) {
+                let page = format!("{REPOSITORY}/releases/tag/{tag}");
+                let tag = tag.into();
+                checked(CheckOutcome::Newer {
+                    release: Release { tag, page },
+                })
+            } else {
+                json!({"state": "current"})
             };
+            found["previews"] = previews.into();
             // A clock that was set back does not put it off.
             found["due"] = (now < at || now - at >= INTERVAL).into();
             Some(found)
         }
         _ => None,
+    }
+}
+
+/// What was chosen about previews, null as long as nothing was.
+fn chosen(question: &Value) -> Option<Option<bool>> {
+    match &question["previews"] {
+        Value::Null => Some(None),
+        chosen => chosen.as_bool().map(Some),
     }
 }
 
@@ -248,16 +263,21 @@ mod tests {
     #[test]
     fn what_was_found_counts_until_it_is_installed() {
         let remembered = |tag: &str, current: &str, at: u64, now: u64| {
-            ask(json!({"ask":"remembered","tag":tag,"current":current,"at":at,"now":now}))
+            ask(
+                json!({"ask":"remembered","tag":tag,"current":current,"previews":null,
+                "at":at,"now":now}),
+            )
         };
         let found = remembered("v1.2.0-rc.2", "1.2.0-rc.1", 100_000, 100_000 + INTERVAL - 1);
         assert_eq!(
             found,
-            json!({"state":"newer","tag":"v1.2.0-rc.2","page":PAGE,"due":false})
+            json!({"state":"newer","tag":"v1.2.0-rc.2","page":PAGE,"previews":true,"due":false})
         );
         for (tag, current) in [
             ("v1.2.0-rc.2", "1.2.0-rc.2"),
             ("v1.2.0-rc.2", "1.2.0"),
+            // A preview, seen before a stable version was installed.
+            ("v1.2.0-rc.2", "1.1.0"),
             ("", "1.0.0"),
             ("v9.0.0/../../../other", "1.0.0"),
         ] {
@@ -268,11 +288,30 @@ mod tests {
     }
 
     #[test]
+    fn previews_count_by_choice_or_else_by_what_runs() {
+        for (current, chosen, previews) in [
+            ("1.2.0-rc.1", Value::Null, true),
+            ("1.2.0", Value::Null, false),
+            ("1.2.0-rc.1", false.into(), false),
+            ("1.2.0", true.into(), true),
+        ] {
+            let known = ask(json!({"ask":"remembered","tag":"","current":current,
+                "previews":chosen,"at":0,"now":0}));
+            assert_eq!(known["previews"], previews, "{current} {chosen}");
+            let first =
+                ask(json!({"ask":"check","current":current,"previews":chosen,"replies":[]}));
+            let url = first["request"]["url"].as_str().unwrap();
+            assert_eq!(url.ends_with("/latest"), !previews, "{current} {chosen}");
+        }
+    }
+
+    #[test]
     fn a_question_without_sense_has_no_answer() {
         for question in [
             json!({}),
             json!({"ask":"other"}),
             json!({"ask":"check","current":"1.0.0","previews":true}),
+            json!({"ask":"check","current":"1.0.0","previews":"yes","replies":[]}),
             json!({"ask":"check","current":"1.0.0","previews":true,"replies":[{}]}),
             json!({"ask":"check","current":"1.0.0","previews":true,"replies":[{"status":99_999,"text":""}]}),
             json!({"ask":"details","tag":"nightly","language":"en","replies":[]}),

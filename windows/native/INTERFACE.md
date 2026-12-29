@@ -92,17 +92,19 @@ call needs a host.
 The window makes the requests of an update check, while the library decides what
 to ask and what the answers mean. Pass `moke_update` one question at a time:
 
-- `{"ask":"check","current":"1.2.0","previews":false,"replies":[]}` looks for a
-  newer release. The outcome is `{"state":"current"}`, `{"state":"newer","tag",
+- `{"ask":"check","current":"1.2.0","previews":null,"replies":[]}` looks for a
+  newer release. `previews` is whether to include them, or null if nobody chose:
+  then they count for whoever runs one. The outcome is `{"state":"current"}`, `{"state":"newer","tag",
   "page"}` or `{"state":"failed","reason"}`. The sentence for a reason is the
   message `update.<reason>`.
 - `{"ask":"details","tag":"v1.3.0","language":"zh","replies":[]}` reads what there
   is to say about a release: whether it has a `package` for this computer, its
   size in `bytes`, and its `notes` with `summary` and `changes`. Whatever could
   not be read is left out.
-- `{"ask":"remembered","current","tag","at","now"}` tells whether the release that
-  an earlier run found is still newer, and whether another automatic check is
-  `due`. Times are in seconds since 1970.
+- `{"ask":"remembered","current","previews","tag","at","now"}` tells whether the
+  release that an earlier run found is still one to offer, whether `previews`
+  count, and whether another automatic check is `due`. Times are in seconds since
+  1970.
 
 An answer with a `request` is not the last one. Make that GET request with its
 `userAgent` and `accept`, append `{"status","text"}` to `replies` and ask again.

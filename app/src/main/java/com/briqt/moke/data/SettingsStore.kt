@@ -302,9 +302,9 @@ class SettingsStore internal constructor(
         prefs[latestSeenUrlKey] ?: ""
     }
 
-    /** 是否把预发布版算进"有更新"（默认关：正式用户不该被 rc 打扰）。 */
-    val includePrerelease: Flow<Boolean> = safeData.map { prefs ->
-        prefs[includePrereleaseKey] ?: false
+    /** 是否把预发布版算进"有更新"；null=没选过，由所装的版本决定。 */
+    val includePrerelease: Flow<Boolean?> = safeData.map { prefs ->
+        prefs[includePrereleaseKey]
     }
 
     /** 下载目录（SAF 目录树 URI 字符串；空=未选）。 */

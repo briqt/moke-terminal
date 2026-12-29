@@ -26,6 +26,8 @@ public sealed partial class MainWindow
     private readonly Border aboutMark = new() { Visibility = Visibility.Collapsed };
     private readonly DispatcherTimer updateTimer = new() { Interval = TimeSpan.FromSeconds(5) };
     private UpdateState updateState;
+    // Null until somebody chose. What counts until then is up to the library.
+    private bool? chosenPreviews;
     private string updateTag = "", updatePage = "", updateIssue = "";
     private long updateAt;
     private CancellationTokenSource? updateStop;
@@ -57,6 +59,7 @@ public sealed partial class MainWindow
         previewUpdates.Toggled += (_, _) =>
         {
             if (loading) return;
+            chosenPreviews = previewUpdates.IsOn;
             // What was found among the others says nothing any more.
             updateStop?.Cancel();
             updateStop = null;
@@ -85,23 +88,23 @@ public sealed partial class MainWindow
     private void RestoreUpdates(JsonElement data)
     {
         autoCheck.IsOn = data.Field("checkUpdates").ValueKind != JsonValueKind.False;
-        // Whoever runs a preview gets the next one, unless they chose otherwise.
-        previewUpdates.IsOn = data.Field("previewUpdates").ValueKind switch
+        chosenPreviews = data.Field("previewUpdates").ValueKind switch
         {
             JsonValueKind.True => true,
             JsonValueKind.False => false,
-            _ => AppVersion.Contains('-')
+            _ => null
         };
         updateAt = (long)data.Field("updateCheck").Number("at");
         updateTag = data.Field("updateCheck").Str("tag");
         var found = RememberedUpdate();
+        previewUpdates.IsOn = found.Flag("previews");
         updatePage = found.Str("page");
         ShowUpdateState(updatePage.Length > 0 ? UpdateState.Newer : updateAt > 0 ? UpdateState.Current : UpdateState.Unknown);
     }
 
     private JsonElement RememberedUpdate() => Native.Update(new JsonObject
     {
-        ["ask"] = "remembered", ["current"] = AppVersion, ["tag"] = updateTag, ["at"] = updateAt,
+        ["ask"] = "remembered", ["current"] = AppVersion, ["previews"] = chosenPreviews, ["tag"] = updateTag, ["at"] = updateAt,
         ["now"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
     });
 
@@ -124,7 +127,7 @@ public sealed partial class MainWindow
         {
             result = await UpdateClient.Ask(new JsonObject
             {
-                ["ask"] = "check", ["current"] = AppVersion, ["previews"] = previewUpdates.IsOn
+                ["ask"] = "check", ["current"] = AppVersion, ["previews"] = chosenPreviews
             }, true, stop.Token);
         }
         catch (OperationCanceledException) { return; }

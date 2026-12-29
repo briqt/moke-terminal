@@ -57,13 +57,18 @@ class MokeViewModelInitOrderTest {
             )
             assertNull(flowCurrent.value)
 
-            val flowNullVersion = observeUpdateInfo(
-                settings,
-                vmScope,
-                currentVersion = null,
-                computeDispatcher = Dispatchers.Unconfined,
-            )
-            assertNull(flowNullVersion.value)
+            // Nobody chose, so a preview is offered to those who run one, and no longer to those who
+            // have installed a stable version since.
+            val stable = observeUpdateInfo(settings, vmScope, "0.2.5", Dispatchers.Unconfined)
+            assertNull(stable.value)
+            assertEquals(listOf(true, false), listOf("0.2.6-rc.3", "0.2.5").map { observePreviews(settings, it).first() })
+
+            // A choice counts, whatever is installed. It takes back what was found before.
+            for (chosen in listOf(true, false)) {
+                settings.setIncludePrerelease(chosen)
+                assertEquals("", settings.latestSeenTag.first())
+                for (version in listOf("0.2.6-rc.3", "0.2.5")) assertEquals(chosen, observePreviews(settings, version).first())
+            }
         } finally {
             vmScope.cancel()
             dsScope.cancel()

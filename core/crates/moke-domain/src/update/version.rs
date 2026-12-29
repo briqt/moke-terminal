@@ -53,6 +53,10 @@ impl<'a> SemVer<'a> {
         Self::plain(version)
     }
 
+    pub(super) fn is_preview(&self) -> bool {
+        self.prerelease.is_some()
+    }
+
     fn plain(version: &'a str) -> Option<Self> {
         let (core, prerelease) = match version.split_once('-') {
             Some((lhs, rhs)) => (lhs, Some(rhs)),
@@ -130,6 +134,12 @@ impl PartialOrd for SemVer<'_> {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         Some(self.cmp(other))
     }
+}
+
+/// Whether someone running `current` is told of previews. Their choice counts. Without one, whoever
+/// runs a preview gets the next one, and nobody else is bothered with them.
+pub fn includes_previews(current: &str, chosen: Option<bool>) -> bool {
+    chosen.unwrap_or_else(|| SemVer::parse(current).is_some_and(|version| version.is_preview()))
 }
 
 /// Returns `true` when `candidate` is strictly newer than `current` per SemVer 2.0.0.

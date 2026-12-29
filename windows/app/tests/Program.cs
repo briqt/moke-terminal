@@ -149,6 +149,14 @@ internal static unsafe class Program
         if (!first.Str("url").EndsWith("/releases/latest") || !first.Flag("follow") || first.Number("limit") == 0 ||
             newer.Str("state") != "newer" || newer.Str("tag") != tag || newer.Str("page") != page)
             throw new Exception("Update check");
+        foreach (string version in new[] { "1.2.0-rc.1", "1.2.0" })
+        {
+            var remembered = Native.Update(new JsonObject
+            {
+                ["ask"] = "remembered", ["current"] = version, ["previews"] = (bool?)null, ["tag"] = "", ["at"] = 0, ["now"] = 0
+            });
+            if (remembered.Flag("previews") != version.Contains('-')) throw new Exception("Previews by default");
+        }
         if (Native.Update(new JsonObject { ["ask"] = "nothing" }).ValueKind != JsonValueKind.Undefined)
             throw new Exception("Update question without sense");
         // Longer than the first buffer, and with text outside of ASCII.
