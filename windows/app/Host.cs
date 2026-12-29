@@ -135,7 +135,7 @@ internal sealed class Host
             writer.Flush();
             return Submit(bytes.WrittenSpan, true, complete, out _);
         }
-        finally { bytes.Clear(); }
+        finally { LoginQuestion.Wipe(bytes); }
     }
 
     internal bool SendPassword(ulong view, LoginQuestion question, ReadOnlySpan<char> password, Action<JsonElement> complete)
