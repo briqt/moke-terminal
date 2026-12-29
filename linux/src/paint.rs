@@ -79,10 +79,10 @@ impl Grid {
         preedit: &str,
         runs: bool,
     ) {
-        let palette = |index: i32, fallback: usize| match index {
-            -1 => frame.colors[fallback],
-            0..=255 => frame.colors[index as usize],
-            _ => [(index >> 16) as u8, (index >> 8) as u8, index as u8],
+        let paint = moke_vt::engine::grid_paint(frame);
+        let channels = |argb: u32| {
+            let [_, r, g, b] = argb.to_be_bytes();
+            [r, g, b]
         };
         let paper = frame.colors[if frame.modes.reverse { 256 } else { 257 }];
         let rect = |color, x: i32, y: i32, w: i32, h: i32| {
@@ -101,12 +101,8 @@ impl Grid {
                 }
                 let x = PAD + i32::from(cell.col) * cw;
                 let style = cell.style;
-                let flags = style.flags;
-                let mut fg = palette(style.fg, 256);
-                let mut bg = palette(style.bg, 257);
-                if (flags & 16 != 0) ^ frame.modes.reverse {
-                    std::mem::swap(&mut fg, &mut bg);
-                }
+                let (foreground, background, flags) = paint(style);
+                let (mut fg, mut bg) = (channels(foreground), channels(background));
                 let at_cursor = frame.visible && x == cursor.x() && y == cursor.y();
                 let mut cols = if cell.width == Width::Double { 2 } else { 1 };
                 text.clear();
@@ -156,13 +152,10 @@ impl Grid {
                         _ => (),
                     }
                 }
-                if flags & 32 != 0 {
+                if flags & 8 != 0 {
                     continue;
                 }
-                let mut ink = rgb(fg);
-                if flags & 4 != 0 {
-                    ink.set_alpha(0.6);
-                }
+                let ink = rgb(fg);
                 if !text.trim().is_empty() {
                     out.save();
                     out.translate(&Point::new(x as f32, y as f32));
@@ -194,7 +187,13 @@ impl Grid {
                         if style.underline == -1 {
                             ink
                         } else {
-                            rgb(palette(style.underline, 256))
+                            let (line, _, _) = paint(moke_vt::Style {
+                                fg: style.underline,
+                                bg: style.underline,
+                                flags: 0,
+                                ..style
+                            });
+                            rgb(channels(line))
                         },
                         x,
                         y + ch - 2,
@@ -202,10 +201,10 @@ impl Grid {
                         1,
                     );
                 }
-                if flags & 64 != 0 {
+                if flags & 4 != 0 {
                     rect(ink, x, y + ch / 2, w, 1);
                 }
-                if flags & 128 != 0 {
+                if style.flags & 128 != 0 {
                     rect(ink, x, y, w, 1);
                 }
             }
