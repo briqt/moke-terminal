@@ -23,7 +23,7 @@ struct State {
     window: HWND,
     tx: Sender,
     destination: Option<super::Destination>,
-    sink: RefCell<Option<ITextStoreACPSink>>,
+    sink: RefCell<Option<Rc<ITextStoreACPSink>>>,
     text: RefCell<Vec<u16>>,
     selection: Cell<(i32, i32)>,
     lock: Cell<u32>,
@@ -57,7 +57,7 @@ impl State {
             screen: Default::default(),
         })
     }
-    fn sink(&self) -> Option<ITextStoreACPSink> {
+    fn sink(&self) -> Option<Rc<ITextStoreACPSink>> {
         self.sink.borrow().clone()
     }
     fn writable(&self) -> Result<()> {
@@ -179,7 +179,7 @@ struct Held {
     previous: Option<ITfDocumentMgr>,
 }
 thread_local! {
-    static HELD: RefCell<Option<Held>> = const { RefCell::new(None) };
+    static HELD: RefCell<Option<Rc<Held>>> = const { RefCell::new(None) };
 }
 
 /// Returns what the window goes back to once `document` lets go of it, given
@@ -189,26 +189,29 @@ fn take_window(
     document: &ITfDocumentMgr,
     before: Option<ITfDocumentMgr>,
 ) -> Option<ITfDocumentMgr> {
-    HELD.with_borrow_mut(|held| {
-        let previous = match held.take() {
-            Some(h) if h.window == window && before.as_ref() == Some(&h.document) => h.previous,
-            _ => before,
-        };
-        *held = Some(Held {
-            window,
-            document: document.clone(),
-            previous: previous.clone(),
-        });
-        previous
-    })
+    // AddRef and Release can pump messages. Only borrow the slot to copy
+    // an Rc or exchange its contents, never while calling the document.
+    let old = HELD.with_borrow(Clone::clone);
+    let previous = match old.as_deref() {
+        Some(h) if h.window == window && before.as_ref() == Some(&h.document) => h.previous.clone(),
+        _ => before,
+    };
+    HELD.replace(Some(Rc::new(Held {
+        window,
+        document: document.clone(),
+        previous: previous.clone(),
+    })));
+    previous
 }
 
 /// Whether `document` still has the window, which it gives up with this.
 fn release_window(window: HWND, document: &ITfDocumentMgr) -> bool {
-    HELD.with_borrow_mut(|held| {
-        held.take_if(|h| h.window == window && h.document == *document)
-            .is_some()
-    })
+    let old = HELD.with_borrow(Clone::clone);
+    let Some(old) = old.filter(|h| h.window == window && h.document == *document) else {
+        return false;
+    };
+    HELD.with_borrow_mut(|held| held.take_if(|h| Rc::ptr_eq(h, &old)))
+        .is_some()
 }
 impl Context {
     pub fn new(
@@ -328,58 +331,75 @@ impl Drop for Context {
 #[implement(ITextStoreACP, ITfContextOwnerCompositionSink)]
 struct Store(Rc<State>);
 
+fn callback<T>(f: impl FnOnce() -> Result<T>) -> Result<T> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f))
+        .unwrap_or_else(|_| Err(E_UNEXPECTED.into()))
+}
+
 impl ITfContextOwnerCompositionSink_Impl for Store_Impl {
     fn OnStartComposition(&self, _: Ref<ITfCompositionView>) -> Result<BOOL> {
-        if !self.0.active.get() {
-            return Ok(false.into());
-        }
-        self.0.depth.set(self.0.depth.get().saturating_add(1));
-        Ok(true.into())
+        callback(|| {
+            if !self.0.active.get() {
+                return Ok(false.into());
+            }
+            self.0.depth.set(self.0.depth.get().saturating_add(1));
+            Ok(true.into())
+        })
     }
     fn OnUpdateComposition(&self, _: Ref<ITfCompositionView>, _: Ref<ITfRange>) -> Result<()> {
-        self.0.update();
-        Ok(())
+        callback(|| {
+            self.0.update();
+            Ok(())
+        })
     }
     fn OnEndComposition(&self, _: Ref<ITfCompositionView>) -> Result<()> {
-        self.0.depth.set(self.0.depth.get().saturating_sub(1));
-        if self.0.depth.get() == 0 && self.0.active.get() {
-            self.0.send(Message::Compose(String::new()));
-            self.0.flush();
-        }
-        Ok(())
+        callback(|| {
+            self.0.depth.set(self.0.depth.get().saturating_sub(1));
+            if self.0.depth.get() == 0 && self.0.active.get() {
+                self.0.send(Message::Compose(String::new()));
+                self.0.flush();
+            }
+            Ok(())
+        })
     }
 }
 
 impl ITextStoreACP_Impl for Store_Impl {
     fn AdviseSink(&self, iid: *const GUID, obj: Ref<IUnknown>, _: u32) -> Result<()> {
-        if iid.is_null() || unsafe { *iid } != ITextStoreACPSink::IID {
-            return Err(E_INVALIDARG.into());
-        }
-        let sink = obj.ok()?.cast::<ITextStoreACPSink>()?;
-        self.0.sink.replace(Some(sink));
-        Ok(())
+        callback(|| {
+            if iid.is_null() || unsafe { *iid } != ITextStoreACPSink::IID {
+                return Err(E_INVALIDARG.into());
+            }
+            let sink = obj.ok()?.cast::<ITextStoreACPSink>()?;
+            self.0.sink.replace(Some(Rc::new(sink)));
+            Ok(())
+        })
     }
     fn UnadviseSink(&self, _: Ref<IUnknown>) -> Result<()> {
-        self.0.sink.take();
-        Ok(())
+        callback(|| {
+            self.0.sink.take();
+            Ok(())
+        })
     }
     fn RequestLock(&self, flags: u32) -> Result<HRESULT> {
-        let s = &self.0;
-        let sink = s.sink().ok_or(Error::from(E_UNEXPECTED))?;
-        let requested = flags & TS_LF_READWRITE.0;
-        if s.lock.get() != 0 || s.notifying.get() {
-            if flags & TS_LF_SYNC != 0 {
-                return Ok(TS_E_SYNCHRONOUS);
+        callback(|| {
+            let s = &self.0;
+            let sink = s.sink().ok_or(Error::from(E_UNEXPECTED))?;
+            let requested = flags & TS_LF_READWRITE.0;
+            if s.lock.get() != 0 || s.notifying.get() {
+                if flags & TS_LF_SYNC != 0 {
+                    return Ok(TS_E_SYNCHRONOUS);
+                }
+                s.pending.set(s.pending.get() | requested);
+                return Ok(TS_S_ASYNC);
             }
-            s.pending.set(s.pending.get() | requested);
-            return Ok(TS_S_ASYNC);
-        }
-        if requested == 0 {
-            return Err(E_INVALIDARG.into());
-        }
-        let result = s.grant(&sink, requested);
-        s.flush();
-        Ok(result.err().map_or(S_OK, |e| e.code()))
+            if requested == 0 {
+                return Err(E_INVALIDARG.into());
+            }
+            let result = s.grant(&sink, requested);
+            s.flush();
+            Ok(result.err().map_or(S_OK, |e| e.code()))
+        })
     }
     fn GetStatus(&self) -> Result<TS_STATUS> {
         Ok(TS_STATUS {
@@ -388,12 +408,17 @@ impl ITextStoreACP_Impl for Store_Impl {
         })
     }
     fn QueryInsert(&self, a: i32, b: i32, _: u32, start: *mut i32, end: *mut i32) -> Result<()> {
-        self.0.range(a, b)?;
-        unsafe {
-            *start = a;
-            *end = b;
-        }
-        Ok(())
+        callback(|| {
+            if start.is_null() || end.is_null() {
+                return Err(E_POINTER.into());
+            }
+            let (a, b) = self.0.range(a, b)?;
+            unsafe {
+                *start = a as i32;
+                *end = b as i32;
+            }
+            Ok(())
+        })
     }
     fn GetSelection(
         &self,
@@ -402,34 +427,44 @@ impl ITextStoreACP_Impl for Store_Impl {
         out: *mut TS_SELECTION_ACP,
         n: *mut u32,
     ) -> Result<()> {
-        if self.0.lock.get() == 0 {
-            return Err(TS_E_NOLOCK.into());
-        }
-        let (a, b) = self.0.selection.get();
-        unsafe {
-            *n = 0;
-            if count != 0 && (index == 0 || index == u32::MAX) {
-                *out = TS_SELECTION_ACP {
-                    acpStart: a,
-                    acpEnd: b,
-                    style: TS_SELECTIONSTYLE {
-                        ase: TS_AE_END,
-                        fInterimChar: false.into(),
-                    },
-                };
-                *n = 1;
+        callback(|| {
+            if self.0.lock.get() == 0 {
+                return Err(TS_E_NOLOCK.into());
             }
-        }
-        Ok(())
+            if n.is_null() || (count != 0 && out.is_null()) {
+                return Err(E_POINTER.into());
+            }
+            let (a, b) = self.0.selection.get();
+            unsafe {
+                *n = 0;
+                if count != 0 && (index == 0 || index == u32::MAX) {
+                    *out = TS_SELECTION_ACP {
+                        acpStart: a,
+                        acpEnd: b,
+                        style: TS_SELECTIONSTYLE {
+                            ase: TS_AE_END,
+                            fInterimChar: false.into(),
+                        },
+                    };
+                    *n = 1;
+                }
+            }
+            Ok(())
+        })
     }
     fn SetSelection(&self, count: u32, selection: *const TS_SELECTION_ACP) -> Result<()> {
-        self.0.writable()?;
-        if count != 0 {
-            let item = unsafe { *selection };
-            let (a, b) = self.0.range(item.acpStart, item.acpEnd)?;
-            self.0.selection.set((a as i32, b as i32));
-        }
-        Ok(())
+        callback(|| {
+            self.0.writable()?;
+            if count != 0 {
+                if selection.is_null() {
+                    return Err(E_POINTER.into());
+                }
+                let item = unsafe { *selection };
+                let (a, b) = self.0.range(item.acpStart, item.acpEnd)?;
+                self.0.selection.set((a as i32, b as i32));
+            }
+            Ok(())
+        })
     }
     fn GetText(
         &self,
@@ -443,70 +478,80 @@ impl ITextStoreACP_Impl for Store_Impl {
         got: *mut u32,
         next: *mut i32,
     ) -> Result<()> {
-        if self.0.lock.get() == 0 {
-            return Err(TS_E_NOLOCK.into());
-        }
-        let (start, end) = self.0.range(a, b)?;
-        let text = self.0.text.borrow();
-        let mut n = if capacity == 0 && runs == 0 {
-            0
-        } else {
-            end - start
-        };
-        unsafe {
-            if !used.is_null() {
-                *used = 0
+        callback(|| {
+            if self.0.lock.get() == 0 {
+                return Err(TS_E_NOLOCK.into());
             }
-            if !got.is_null() {
-                *got = 0
+            let (start, end) = self.0.range(a, b)?;
+            if next.is_null()
+                || (capacity > 0 && (out.is_null() || used.is_null()))
+                || (runs > 0 && (run.is_null() || got.is_null()))
+            {
+                return Err(E_POINTER.into());
             }
-            if capacity != 0 && !out.is_null() {
-                n = n.min(capacity as usize);
-                out.0.copy_from_nonoverlapping(text.as_ptr().add(start), n);
+            let text = self.0.text.borrow();
+            let mut n = if capacity == 0 && runs == 0 {
+                0
+            } else {
+                end - start
+            };
+            unsafe {
                 if !used.is_null() {
-                    *used = n as u32;
+                    *used = 0
                 }
-            }
-            if n > 0 && runs > 0 && !run.is_null() {
-                *run = TS_RUNINFO {
-                    uCount: n as u32,
-                    r#type: TS_RT_PLAIN,
-                };
                 if !got.is_null() {
-                    *got = 1;
+                    *got = 0
                 }
+                if capacity != 0 && !out.is_null() {
+                    n = n.min(capacity as usize);
+                    out.0.copy_from_nonoverlapping(text.as_ptr().add(start), n);
+                    if !used.is_null() {
+                        *used = n as u32;
+                    }
+                }
+                if n > 0 && runs > 0 && !run.is_null() {
+                    *run = TS_RUNINFO {
+                        uCount: n as u32,
+                        r#type: TS_RT_PLAIN,
+                    };
+                    if !got.is_null() {
+                        *got = 1;
+                    }
+                }
+                *next = a + n as i32;
             }
-            *next = a + n as i32;
-        }
-        Ok(())
+            Ok(())
+        })
     }
     fn SetText(&self, _: u32, a: i32, b: i32, src: &PCWSTR, count: u32) -> Result<TS_TEXTCHANGE> {
-        self.0.writable()?;
-        let (start, end) = self.0.range(a, b)?;
-        let data = if count == 0 {
-            &[][..]
-        } else {
-            if src.is_null() || count > 1 << 20 {
+        callback(|| {
+            self.0.writable()?;
+            let (start, end) = self.0.range(a, b)?;
+            let data = if count == 0 {
+                &[][..]
+            } else {
+                if src.is_null() || count > 1 << 20 {
+                    return Err(E_INVALIDARG.into());
+                }
+                unsafe { std::slice::from_raw_parts(src.0, count as usize) }
+            };
+            if self.0.text.borrow().len() - (end - start) + data.len() > 1 << 20 {
                 return Err(E_INVALIDARG.into());
             }
-            unsafe { std::slice::from_raw_parts(src.0, count as usize) }
-        };
-        if self.0.text.borrow().len() - (end - start) + data.len() > 1 << 20 {
-            return Err(E_INVALIDARG.into());
-        }
-        self.0
-            .text
-            .borrow_mut()
-            .splice(start..end, data.iter().copied());
-        let pos = a + count as i32;
-        self.0.selection.set((pos, pos));
-        if self.0.depth.get() > 0 {
-            self.0.update();
-        }
-        Ok(TS_TEXTCHANGE {
-            acpStart: a,
-            acpOldEnd: end as i32,
-            acpNewEnd: pos,
+            self.0
+                .text
+                .borrow_mut()
+                .splice(start..end, data.iter().copied());
+            let pos = a + count as i32;
+            self.0.selection.set((pos, pos));
+            if self.0.depth.get() > 0 {
+                self.0.update();
+            }
+            Ok(TS_TEXTCHANGE {
+                acpStart: a,
+                acpOldEnd: end as i32,
+                acpNewEnd: pos,
+            })
         })
     }
     fn InsertTextAtSelection(
@@ -518,34 +563,36 @@ impl ITextStoreACP_Impl for Store_Impl {
         b: *mut i32,
         change: *mut TS_TEXTCHANGE,
     ) -> Result<()> {
-        self.0.writable()?;
-        let (start, end) = self.0.selection.get();
-        let mut finish = end;
-        if flags & TS_IAS_QUERYONLY == 0 {
-            let c = self.SetText(0, start, end, text, n)?;
-            finish = c.acpNewEnd;
-            if !change.is_null() {
-                unsafe { *change = c }
+        callback(|| {
+            self.0.writable()?;
+            let (start, end) = self.0.selection.get();
+            let mut finish = end;
+            if flags & TS_IAS_QUERYONLY == 0 {
+                let c = self.SetText(0, start, end, text, n)?;
+                finish = c.acpNewEnd;
+                if !change.is_null() {
+                    unsafe { *change = c }
+                }
             }
-        }
-        unsafe {
-            if !a.is_null() {
-                *a = start
+            unsafe {
+                if !a.is_null() {
+                    *a = start
+                }
+                if !b.is_null() {
+                    *b = finish
+                }
             }
-            if !b.is_null() {
-                *b = finish
-            }
-        }
-        Ok(())
+            Ok(())
+        })
     }
     fn GetEndACP(&self) -> Result<i32> {
-        Ok(self.0.text.borrow().len() as i32)
+        callback(|| Ok(self.0.text.borrow().len() as i32))
     }
     fn GetActiveView(&self) -> Result<u32> {
         Ok(1)
     }
     fn GetACPFromPoint(&self, _: u32, _: *const POINT, _: u32) -> Result<i32> {
-        Ok(self.0.selection.get().1)
+        callback(|| Ok(self.0.selection.get().1))
     }
     fn GetTextExt(
         &self,
@@ -555,17 +602,22 @@ impl ITextStoreACP_Impl for Store_Impl {
         rect: *mut RECT,
         clipped: *mut BOOL,
     ) -> Result<()> {
-        unsafe {
-            *rect = self.0.caret.get();
-            *clipped = false.into();
-        }
-        Ok(())
+        callback(|| {
+            if rect.is_null() || clipped.is_null() {
+                return Err(E_POINTER.into());
+            }
+            unsafe {
+                *rect = self.0.caret.get();
+                *clipped = false.into();
+            }
+            Ok(())
+        })
     }
     fn GetScreenExt(&self, _: u32) -> Result<RECT> {
-        Ok(self.0.screen.get())
+        callback(|| Ok(self.0.screen.get()))
     }
     fn GetWnd(&self, _: u32) -> Result<HWND> {
-        Ok(self.0.window)
+        callback(|| Ok(self.0.window))
     }
     fn GetFormattedText(&self, _: i32, _: i32) -> Result<IDataObject> {
         Err(E_NOTIMPL.into())
@@ -615,16 +667,26 @@ impl ITextStoreACP_Impl for Store_Impl {
         found: *mut BOOL,
         offset: *mut i32,
     ) -> Result<()> {
-        unsafe {
-            *next = halt;
-            *found = false.into();
-            *offset = 0;
-        }
-        Ok(())
+        callback(|| {
+            if next.is_null() || found.is_null() || offset.is_null() {
+                return Err(E_POINTER.into());
+            }
+            unsafe {
+                *next = halt;
+                *found = false.into();
+                *offset = 0;
+            }
+            Ok(())
+        })
     }
     fn RetrieveRequestedAttrs(&self, _: u32, _: *mut TS_ATTRVAL, fetched: *mut u32) -> Result<()> {
-        unsafe { *fetched = 0 };
-        Ok(())
+        callback(|| {
+            if fetched.is_null() {
+                return Err(E_POINTER.into());
+            }
+            unsafe { *fetched = 0 };
+            Ok(())
+        })
     }
 }
 
@@ -674,6 +736,28 @@ mod tests {
             Ok(())
         }
     }
+    #[test]
+    fn text_store_checks_outputs_before_writing() -> Result<()> {
+        let (tx, _) = tokio::sync::mpsc::unbounded_channel();
+        let state = State::new(std::ptr::null_mut(), tx, None);
+        state.text.replace(vec![65, 66]);
+        let store: ITextStoreACP = Store(state.clone()).into();
+        unsafe {
+            let (mut a, mut b) = (0, 0);
+            store.QueryInsert(1, -1, 2, &mut a, &mut b)?;
+            assert_eq!((a, b), (1, 2));
+            let error = store
+                .QueryInsert(0, 1, 1, &mut a, std::ptr::null_mut())
+                .unwrap_err();
+            assert_eq!(error.code(), E_POINTER);
+            assert_eq!(a, 1);
+            // A reentrant operation must not unwind across the system callback.
+            let _borrow = state.text.borrow_mut();
+            assert_eq!(store.GetEndACP().unwrap_err().code(), E_UNEXPECTED);
+        }
+        Ok(())
+    }
+
     #[test]
     fn private_questions_commit_once_without_a_preview() {
         use super::super::Destination;
@@ -855,7 +939,7 @@ mod tests {
         let trace = Rc::new(RefCell::new(String::new()));
         state
             .sink
-            .replace(Some(Sink(store.clone(), trace.clone()).into()));
+            .replace(Some(Rc::new(Sink(store.clone(), trace.clone()).into())));
         state.text.replace("中文".encode_utf16().collect());
         state.lock.set(TS_LF_READWRITE.0);
         unsafe {
