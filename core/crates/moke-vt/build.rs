@@ -52,7 +52,9 @@ fn check_coff(data: &[u8], expected: u16) -> Result<(), String> {
 fn main() {
     let target = env::var("TARGET").unwrap();
     let (platform, machine) = match target.as_str() {
-        "aarch64-apple-darwin" | "x86_64-unknown-linux-gnu" => ("host", None),
+        "aarch64-apple-darwin" | "x86_64-unknown-linux-gnu" | "aarch64-unknown-linux-gnu" => {
+            ("host", None)
+        }
         "aarch64-linux-android" => ("android", None),
         "x86_64-pc-windows-msvc" => ("windows", Some(0x8664)),
         "aarch64-pc-windows-msvc" => ("windows-arm64", Some(0xaa64)),
