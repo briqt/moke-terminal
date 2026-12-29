@@ -235,3 +235,34 @@ fn remote_default_roundtrip_and_reset_do_not_require_a_shell() {
         assert_eq!(read(&settings)["defaultShell"], value);
     }
 }
+
+#[test]
+fn new_menu_combines_source_timestamps_and_pins_only_an_absent_default() {
+    let mut settings = Settings::default();
+    settings.shells.default = Target::SshConfig("forge".into());
+    settings.touch_config("alias-id", 90);
+    settings.touch_config("gone", 120);
+    settings.touch_config("alias-id", 70);
+    let mut list = json!({
+        "hosts":[{"id":"one","last":40},{"id":"two","last":80},{"id":"three","last":100},{"id":"never","last":0}],
+        "config":[{"id":"alias-id","name":"alias","mode":"native"},{"id":"default-id","name":"forge","mode":"native"}]
+    });
+    settings.host_menu(&mut list);
+    assert_eq!(list["config"][0]["last"], 90);
+    assert_eq!(
+        list["menu"],
+        json!([{"sshConfig":"forge"},{"host":"three"},{"sshConfig":"alias"},{"host":"two"}])
+    );
+    settings.shells.default = Target::Host("two".into());
+    settings.host_menu(&mut list);
+    assert_eq!(
+        list["menu"],
+        json!([{"host":"three"},{"sshConfig":"alias"},{"host":"two"}])
+    );
+    list["config"][0]["mode"] = "blocked".into();
+    settings.host_menu(&mut list);
+    assert_eq!(
+        list["menu"],
+        json!([{"host":"three"},{"host":"two"},{"host":"one"}])
+    );
+}

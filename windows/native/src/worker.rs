@@ -20,6 +20,7 @@ use public_key::copy_public_key;
 mod links;
 mod osc52;
 mod probe;
+mod recent;
 mod status;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -498,14 +499,8 @@ impl View {
             let _ = self.sync_visibility().await;
             self.status.changed = true;
             self.changed_io();
-            if let Some(login) = &self.login
-                && login.host.config.is_none()
-            {
-                let catalog = kernel.catalog.clone();
-                let card = login.host.card.clone();
-                tokio::spawn(async move {
-                    let _ = catalog.touch(&card).await;
-                });
+            if let Some(login) = &self.login {
+                recent::connected(kernel.catalog.clone(), self.shared.clone(), login.host.card.clone());
             }
             if self.phase == "ready" {
                 self.finish_open(Ok(()));

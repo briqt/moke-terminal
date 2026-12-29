@@ -368,19 +368,25 @@ impl Catalog {
         if let Some(id) = local {
             items.sort_by_key(|t| !matches!(t,Target::Local(local) if local.same_name(id)));
         }
-        let recent: Vec<_> = recent
-            .iter()
-            .filter(|t| matches!(t, Target::Host(_) | Target::SshConfig(_)))
-            .take(3)
-            .cloned()
-            .collect();
-        if matches!(selected, Target::Host(_) | Target::SshConfig(_)) && !recent.contains(selected)
-        {
-            items.push(selected.clone());
-        }
-        items.extend(recent);
+        items.extend(host_menu(selected, recent));
         items
     }
+}
+
+/// The current default stays accessible even if it isn't among the last three.
+pub fn host_menu(selected: &Target, recent: &[Target]) -> Vec<Target> {
+    let mut items = Vec::new();
+    let recent: Vec<_> = recent
+        .iter()
+        .filter(|t| matches!(t, Target::Host(_) | Target::SshConfig(_)))
+        .take(3)
+        .cloned()
+        .collect();
+    if matches!(selected, Target::Host(_) | Target::SshConfig(_)) && !recent.contains(selected) {
+        items.push(selected.clone());
+    }
+    items.extend(recent);
+    items
 }
 
 #[cfg(test)]

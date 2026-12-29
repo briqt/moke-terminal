@@ -371,6 +371,11 @@ hosts by source, id and revision, never by their display names.
 | `{"op":"answer","view":4,"attempt":5,"ask":8,"accept":true}` | Trust the displayed fingerprint. False rejects it. |
 | `{"op":"answer","view":4,"attempt":5,"ask":9,"value":"…"}` | Supply a password or passphrase for this question only. Never store this command or log its contents. |
 
+The hosts reply also contains `menu`, a list of remote targets in the same
+format as `defaultShell`. It includes the last three successful connections
+across both sources, preceded by the default host when otherwise absent.
+Configuration timestamps are local to the app. Never write them to SSH files.
+
 With `transports:1`, saved cards and `saveHost` carry `protocol` (`ssh`,
 `mosh` or `telnet`), `loginCommand` and, for SSH and mosh, `forwardPorts`.
 An omitted protocol keeps the previous choice or defaults to SSH for a new
