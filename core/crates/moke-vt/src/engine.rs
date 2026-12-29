@@ -683,3 +683,27 @@ impl Terminal {
         })
     }
 }
+
+/// Grid backends that read native rows use the same ink, paper and decoration
+/// rules as the packed frame writer.
+pub fn grid_paint(frame: &crate::Frame) -> impl Fn(crate::Style) -> (u32, u32, u16) {
+    let palette = frame
+        .colors
+        .map(|[r, g, b]| u32::from_be_bytes([255, r, g, b]));
+    let reverse = frame.modes.reverse;
+    move |style| {
+        let p = paint::Brush {
+            palette: &palette,
+            reverse,
+            cursor: None,
+        }
+        .resolve(style, false, false, false, -1);
+        (
+            p.colors[0],
+            p.colors[1],
+            u16::from(p.flags) | u16::from(p.underline) << 8,
+        )
+    }
+}
+
+pub use moke_glyph as glyph;
