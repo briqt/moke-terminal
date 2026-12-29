@@ -92,6 +92,20 @@ jobs:
           path: *go_paths
           key: ${{ steps.go_cache.outputs.cache-primary-key }}
 
+  viewer:
+    runs-on: ubuntu-latest
+    steps:
+      - *checkout
+      - name: Set up Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: '22'
+      # The bundle is checked in. Building it again from the locked packages shows that it is what the sources say.
+      - name: Compare the file viewer bundle with its sources
+        run: |
+          bash scripts/build-webviewer.sh --rebuild
+          git diff --exit-code HEAD -- app/src/main/assets/viewer
+
   core:
     runs-on: ubuntu-latest
     steps:
