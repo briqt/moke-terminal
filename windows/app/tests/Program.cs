@@ -126,6 +126,21 @@ internal static unsafe class Program
             saved.SameEndpoint(saved with { Id = "b" }) || saved.SameEndpoint(saved with { User = "v" }) ||
             saved.SameEndpoint(saved with { Address = "other.invalid" }) || saved.SameEndpoint(saved with { Port = 2222 }))
             throw new Exception("Connected host mismatch");
+        var gateway = RemoteHost.Read(Parse("""
+            {"source":"saved","id":"a","revision":"r2","address":"example.invalid","user":"u","port":22,
+             "auth":"key","keyId":"one","startupCommand":"exec task","jumpHostId":"b","route":"via",
+             "jump":{"id":"b","address":"jump.invalid","port":2222,"user":"v","auth":"key"}}
+            """)) ?? throw new Exception("Missing saved route");
+        var unlock = Parse("""
+            {"attempt":3,"ask":2,"kind":"passphrase","jump":true,"address":"jump.invalid","port":2222,"user":"v"}
+            """);
+        if (gateway.KeyId != "one" || gateway.Startup != "exec task" || gateway.SameEndpoint(saved) ||
+            LoginQuestion.Read(unlock, gateway) is not { Jump: true, Passphrase: true, Target: "v@jump.invalid:2222" } ||
+            LoginQuestion.Read(unlock, saved) != null ||
+            LoginQuestion.Read(Parse("""
+                {"attempt":3,"ask":3,"kind":"password","jump":true,"address":"example.invalid","port":22,"user":"u"}
+                """), gateway) != null)
+            throw new Exception("A question crossed SSH hops");
         var mux = RemoteHost.Read(Parse("""
             {"source":"saved","id":"a","revision":"r1","name":"Original","address":"example.invalid","user":"u","port":22,"auth":"password","tmux":true}
             """)) ?? throw new Exception("Missing host");

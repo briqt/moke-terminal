@@ -17,6 +17,7 @@ public sealed partial class MainWindow
     private void ShowList()
     {
         if (hostWrite) return;
+        cancelKey = null;
         editorFocus = null;
         editPage = null;
         HostEditor.Content = null;
@@ -65,6 +66,8 @@ public sealed partial class MainWindow
         var address = HostField(Strings.Address, original?.Address ?? "", true);
         var port = HostField(Strings.Port, (original?.Port ?? 22).ToString());
         ComboBox? multiplexer = null;
+        Action<System.Text.Json.Nodes.JsonObject>? login = null;
+        Action? refreshJumps = null;
         if (delete)
         {
             fields.Children.Add(new TextBlock { Text = original!.Label, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
@@ -101,7 +104,8 @@ public sealed partial class MainWindow
             Cell(endpoint, colon, 3);
             Cell(endpoint, port, 4);
             fields.Children.Add(endpoint);
-            fields.Children.Add(new TextBlock { Text = Strings.PasswordOnConnect, Style = StyleFor("Subtle"), TextWrapping = TextWrapping.Wrap });
+            var credentials = new StackPanel { Spacing = 10 };
+            fields.Children.Add(credentials);
             if (tmuxEnabled)
             {
                 var option = Columns(2);
@@ -121,6 +125,7 @@ public sealed partial class MainWindow
                 Cell(option, multiplexer, 1);
                 fields.Children.Add(new Border { Style = StyleFor("GroupStyle"), Child = option });
             }
+            (login, refreshJumps) = EditLogin(page, credentials, fields, original, multiplexer);
             page.SizeChanged += (_, e) =>
             {
                 bool small = e.NewSize.Width < 548;
@@ -172,7 +177,13 @@ public sealed partial class MainWindow
             {
                 if (editPage != page || hostWrite) return;
                 if (error != "" && error != "unsupported") { Warning(error); return; }
-                if (original == null) { issue.Visibility = Visibility.Collapsed; return; }
+                refreshJumps?.Invoke();
+                if (original == null)
+                {
+                    connect.IsEnabled = save.IsEnabled = true;
+                    issue.Visibility = Visibility.Collapsed;
+                    return;
+                }
                 var latest = savedHosts?.Find(h => h.Id == original.Id);
                 if (latest == null) { Warning(error == "unsupported" ? error : "missing"); return; }
                 if (delete) { EditHost(latest, true); return; }
@@ -181,6 +192,9 @@ public sealed partial class MainWindow
                 issue.Children.Clear();
                 issue.Children.Add(new TextBlock { Text = Strings.Latest, FontWeight = FontWeights.SemiBold });
                 issue.Children.Add(new TextBlock { Text = $"{latest.Label}  {latest.Group}\n{latest.Target}", TextWrapping = TextWrapping.Wrap });
+                issue.Children.Add(new TextBlock { Text = Strings.AuthName(latest.Auth) +
+                    (latest.Jump == null ? "" : " · " + Strings.Via(latest.Jump.Target)) +
+                    (latest.Startup == "" ? "" : "\n" + latest.Startup), TextWrapping = TextWrapping.Wrap });
                 if (tmuxEnabled) issue.Children.Add(new TextBlock { Text = Strings.Multiplexer + "  " + (latest.Tmux ? "tmux" : Strings.NoMux) });
                 var choices = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
                 var load = new Button { Content = Strings.LoadSaved };
@@ -210,6 +224,8 @@ public sealed partial class MainWindow
                 (invalid == "user" ? user : invalid == "address" ? address : port).Focus(FocusState.Programmatic);
                 return;
             }
+
+            if (!delete) login!(args);
 
             void Complete(JsonElement result)
             {

@@ -54,7 +54,8 @@ public sealed partial class MainWindow
         {
             if (e.Handled || hostWrite || modal || e.Key != VirtualKey.Escape) return;
             e.Handled = true;
-            if (editingHost) ShowList();
+            if (cancelKey != null) cancelKey();
+            else if (editingHost) ShowList();
             else if (HostSearch.Text.Length != 0) HostSearch.Text = "";
             else if (current != null) Switch(current);
         };
@@ -65,7 +66,7 @@ public sealed partial class MainWindow
         void Check(JsonElement result)
         {
             var info = result.Field("data");
-            if (!result.Ok() || info.Int("abi") != Native.Abi || info.Int("remote") != 1 || info.Int("tmuxClose") != 1)
+            if (!result.Ok() || info.Int("abi") != Native.Abi || info.Int("remote") != 1 || info.Int("tmuxClose") != 1 || info.Int("savedLogin") != 1)
             {
                 ShowError("remote", Strings.Incompatible);
                 return;
@@ -287,6 +288,9 @@ public sealed partial class MainWindow
             foreach (var target in group)
             {
                 string hint = target.Mode switch { "local" => Strings.NativeClient, "blocked" => Strings.BlockedHost, _ => "" };
+                if (target.JumpId != "")
+                    hint = target.Jump == null ? Strings.JumpMissing : Strings.Via(
+                        savedHosts?.Find(h => h.Id == target.JumpId)?.Label ?? target.Jump.Address);
                 Cell(cells, HostCard(target.Id, target.Label, target.Target, hint, target),
                     i % span, offset + i / span);
                 ++i;
@@ -353,7 +357,7 @@ public sealed partial class MainWindow
         top.Children.Add(mark);
         top.Children.Add(count);
         status.Children.Add(top);
-        if (detail != "") status.Children.Add(new TextBlock { Text = detail, Style = StyleFor("Subtle"), HorizontalAlignment = HorizontalAlignment.Right });
+        if (detail != "") status.Children.Add(new TextBlock { Text = detail, Style = StyleFor("Subtle"), MaxWidth = 120, TextTrimming = TextTrimming.CharacterEllipsis, HorizontalAlignment = HorizontalAlignment.Right });
         Cell(grid, status, 2);
         var open = new Button { Content = grid, Style = StyleFor("Quiet") };
         string title = address == "" ? name : $"{name}  {address}";

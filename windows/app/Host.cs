@@ -115,6 +115,29 @@ internal sealed class Host
         return Submit(output.GetBuffer().AsSpan(0, (int)output.Length), write, complete, out id);
     }
 
+    internal bool SaveKey(string method, string name, string source, string passphrase, bool remember,
+        Action<JsonElement> complete)
+    {
+        if (Closing) return false;
+        var bytes = new ArrayBufferWriter<byte>(checked(512 + (name.Length + source.Length + passphrase.Length) * 6));
+        try
+        {
+            using var writer = new Utf8JsonWriter(bytes);
+            writer.WriteStartObject();
+            writer.WriteString("op", "saveKey");
+            writer.WriteString("name", name);
+            writer.WriteString("method", method);
+            if (method == "file") writer.WriteString("path", source);
+            if (method == "import") writer.WriteString("pem", source);
+            writer.WriteString("passphrase", passphrase);
+            writer.WriteBoolean("remember", remember);
+            writer.WriteEndObject();
+            writer.Flush();
+            return Submit(bytes.WrittenSpan, true, complete, out _);
+        }
+        finally { bytes.Clear(); }
+    }
+
     internal bool SendPassword(ulong view, LoginQuestion question, ReadOnlySpan<char> password, Action<JsonElement> complete)
     {
         if (Closing) return false;

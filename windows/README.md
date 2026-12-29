@@ -20,16 +20,22 @@ individual sessions that still have an undo option.
 
 ## SSH and remote sessions
 
-Saved hosts use direct SSH with password authentication. Open **Hosts**,
-choose **Add host**, then **Save and connect**. Verify the fingerprint when
-prompted. Enter your password each time you connect.
+In **Hosts → Add host**, choose a password, a private key or the local
+SSH agent. **Private key → Add key** imports a file or pasted key, or
+generates an Ed25519 or RSA 4096 key. Copy the public key to authorize it
+on a server. Select the same saved key on other hosts. Encrypted keys
+prompt for their passphrase at login unless you choose **Save passphrase**.
+
+Choose another saved SSH host as a single jump host. **Save and connect**
+checks each host key separately. Check the address and port on each prompt.
+A startup command runs on the destination when multiplexing is off.
 
 **SSH configuration** lists read-only entries from your user and system SSH
 files. Supported direct connections can use configured keys. For entries
 marked **Local ssh required**, such as those using a jump host, run `ssh`
 in a local shell. Select an **Unavailable** entry to see why it cannot connect.
 
-On a saved direct SSH host, set **Terminal multiplexer** to **tmux**.
+On a saved SSH host, set **Terminal multiplexer** to **tmux**.
 After login, choose a remote session or **Use a regular shell** when offered. Open
 **Other remote sessions** under the host in the sidebar to switch sessions.
 
