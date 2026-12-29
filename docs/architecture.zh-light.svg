@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 576" width="720" height="576" role="img" aria-labelledby="t d" font-family="-apple-system, BlinkMacSystemFont, &quot;Segoe UI&quot;, &quot;PingFang SC&quot;, &quot;Microsoft YaHei&quot;, &quot;Noto Sans CJK SC&quot;, sans-serif"><title id="t">Moke Terminal 架构</title><desc id="d">各平台的原生界面使用同一个共用内核。Android 直接使用；Windows、macOS、Linux 经桌面共用层使用。共用内核用 Rust 编写，包含会话、终端与协议三组模块；内置网络用 Go 编写。</desc>
+<rect x="0" y="0" width="720" height="130" rx="14" fill="#F2F2F2"/>
+<text x="16" y="31" font-size="18" font-weight="600" fill="#1A1A1A">原生界面<tspan dx="10" font-size="14" font-weight="400" fill="#5C5C5C"></tspan></text>
+<rect x="16" y="46" width="163" height="68" rx="9" fill="#FFFFFF" stroke="#D9D9D9" stroke-width="1.2"/>
+<text x="97.5" y="75" font-size="17" fill="#1A1A1A" text-anchor="middle">Android</text>
+<text x="97.5" y="98" font-size="14" fill="#5C5C5C" text-anchor="middle">Kotlin · Compose</text>
+<rect x="191" y="46" width="163" height="68" rx="9" fill="#FFFFFF" stroke="#D9D9D9" stroke-width="1.2"/>
+<text x="272.5" y="75" font-size="17" fill="#1A1A1A" text-anchor="middle">Windows</text>
+<text x="272.5" y="98" font-size="14" fill="#5C5C5C" text-anchor="middle">C# · WinUI 3</text>
+<rect x="366" y="46" width="163" height="68" rx="9" fill="#FFFFFF" stroke="#D9D9D9" stroke-width="1.2"/>
+<text x="447.5" y="75" font-size="17" fill="#1A1A1A" text-anchor="middle">macOS</text>
+<text x="447.5" y="98" font-size="14" fill="#5C5C5C" text-anchor="middle">Swift · AppKit</text>
+<rect x="541" y="46" width="163" height="68" rx="9" fill="#FFFFFF" stroke="#D9D9D9" stroke-width="1.2"/>
+<text x="622.5" y="75" font-size="17" fill="#1A1A1A" text-anchor="middle">Linux</text>
+<text x="622.5" y="98" font-size="14" fill="#5C5C5C" text-anchor="middle">Rust · GTK 4</text>
+<rect x="179" y="168" width="541" height="64" rx="14" fill="#F2F2F2"/>
+<text x="195" y="206" font-size="18" font-weight="600" fill="#1A1A1A">桌面共用层<tspan dx="10" font-size="14" font-weight="400" fill="#5C5C5C">Rust</tspan></text>
+<rect x="364" y="182" width="108" height="36" rx="7" fill="#FFFFFF" stroke="#D9D9D9" stroke-width="1.2"/>
+<text x="418" y="205" font-size="15" fill="#1A1A1A" text-anchor="middle">本机 Shell</text>
+<rect x="480" y="182" width="108" height="36" rx="7" fill="#FFFFFF" stroke="#D9D9D9" stroke-width="1.2"/>
+<text x="534" y="205" font-size="15" fill="#1A1A1A" text-anchor="middle">SSH 配置</text>
+<rect x="596" y="182" width="108" height="36" rx="7" fill="#FFFFFF" stroke="#D9D9D9" stroke-width="1.2"/>
+<text x="650" y="205" font-size="15" fill="#1A1A1A" text-anchor="middle">应用设置</text>
+<path d="M272.5 114V161" stroke="#737373" stroke-width="1.6" fill="none"/><path d="M267.5 160h10l-5 8z" fill="#737373"/>
+<text x="282.5" y="145" font-size="14" fill="#5C5C5C">C ABI</text>
+<path d="M447.5 114V161" stroke="#737373" stroke-width="1.6" fill="none"/><path d="M442.5 160h10l-5 8z" fill="#737373"/>
+<text x="457.5" y="145" font-size="14" fill="#5C5C5C">C ABI</text>
+<path d="M622.5 114V161" stroke="#737373" stroke-width="1.6" fill="none"/><path d="M617.5 160h10l-5 8z" fill="#737373"/>
+<path d="M97.5 114V263" stroke="#737373" stroke-width="1.6" fill="none"/><path d="M92.5 262h10l-5 8z" fill="#737373"/>
+<text x="107.5" y="196" font-size="14" fill="#5C5C5C">UniFFI</text>
+<path d="M449.5 232V263" stroke="#737373" stroke-width="1.6" fill="none"/><path d="M444.5 262h10l-5 8z" fill="#737373"/>
+<rect x="0" y="270" width="720" height="204" rx="14" fill="#1F1F1F"/>
+<rect x="16" y="289" width="15" height="15" rx="2" fill="#D9532C" transform="rotate(-3 23.5 296.5)"/>
+<text x="41" y="303" font-size="18" font-weight="600" fill="#F5F5F5">共用内核<tspan dx="10" font-size="14" font-weight="400" fill="#B8B8B8">Rust</tspan></text>
+<rect x="16" y="320" width="265.6" height="138" rx="10" fill="#2C2C2C"/>
+<text x="28" y="344" font-size="14" fill="#B8B8B8">会话</text>
+<rect x="28" y="356" width="116.8" height="41" rx="7" fill="#3D3D3D"/>
+<text x="86.4" y="381.5" font-size="15" fill="#F5F5F5" text-anchor="middle">连接管理</text>
+<rect x="152.8" y="356" width="116.8" height="41" rx="7" fill="#3D3D3D"/>
+<text x="211.2" y="381.5" font-size="15" fill="#F5F5F5" text-anchor="middle">tmux</text>
+<rect x="28" y="405" width="116.8" height="41" rx="7" fill="#3D3D3D"/>
+<text x="86.4" y="430.5" font-size="15" fill="#F5F5F5" text-anchor="middle">文件传输</text>
+<rect x="152.8" y="405" width="116.8" height="41" rx="7" fill="#3D3D3D"/>
+<text x="211.2" y="430.5" font-size="15" fill="#F5F5F5" text-anchor="middle">数据存储</text>
+<rect x="293.6" y="320" width="132.8" height="138" rx="10" fill="#2C2C2C"/>
+<text x="305.6" y="344" font-size="14" fill="#B8B8B8">终端</text>
+<rect x="305.6" y="356" width="108.8" height="41" rx="7" fill="#3D3D3D"/>
+<text x="360" y="381.5" font-size="15" fill="#F5F5F5" text-anchor="middle">终端仿真</text>
+<rect x="305.6" y="405" width="108.8" height="41" rx="7" fill="#3D3D3D"/>
+<text x="360" y="430.5" font-size="15" fill="#F5F5F5" text-anchor="middle">滚屏查找</text>
+<rect x="438.4" y="320" width="265.6" height="138" rx="10" fill="#2C2C2C"/>
+<text x="450.4" y="344" font-size="14" fill="#B8B8B8">协议</text>
+<rect x="450.4" y="356" width="116.8" height="41" rx="7" fill="#3D3D3D"/>
+<text x="508.8" y="381.5" font-size="15" fill="#F5F5F5" text-anchor="middle">SSH</text>
+<rect x="575.2" y="356" width="116.8" height="41" rx="7" fill="#3D3D3D"/>
+<text x="633.6" y="381.5" font-size="15" fill="#F5F5F5" text-anchor="middle">SFTP</text>
+<rect x="450.4" y="405" width="116.8" height="41" rx="7" fill="#3D3D3D"/>
+<text x="508.8" y="430.5" font-size="15" fill="#F5F5F5" text-anchor="middle">mosh</text>
+<rect x="575.2" y="405" width="116.8" height="41" rx="7" fill="#3D3D3D"/>
+<text x="633.6" y="430.5" font-size="15" fill="#F5F5F5" text-anchor="middle">Telnet</text>
+<path d="M449.5 474V505" stroke="#737373" stroke-width="1.6" fill="none"/><path d="M444.5 504h10l-5 8z" fill="#737373"/>
+<rect x="0" y="512" width="720" height="64" rx="14" fill="#F2F2F2"/>
+<text x="16" y="550" font-size="18" font-weight="600" fill="#1A1A1A">内置网络<tspan dx="10" font-size="14" font-weight="400" fill="#5C5C5C">Go</tspan></text>
+<rect x="364" y="526" width="108" height="36" rx="7" fill="#FFFFFF" stroke="#D9D9D9" stroke-width="1.2"/>
+<text x="418" y="549" font-size="15" fill="#1A1A1A" text-anchor="middle">Tailscale</text>
+<rect x="480" y="526" width="108" height="36" rx="7" fill="#FFFFFF" stroke="#D9D9D9" stroke-width="1.2"/>
+<text x="534" y="549" font-size="15" fill="#1A1A1A" text-anchor="middle">HTTP 代理</text>
+<rect x="596" y="526" width="108" height="36" rx="7" fill="#FFFFFF" stroke="#D9D9D9" stroke-width="1.2"/>
+<text x="650" y="549" font-size="15" fill="#1A1A1A" text-anchor="middle">SOCKS 代理</text>
+</svg>

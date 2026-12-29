@@ -2,78 +2,61 @@
 
 # Moke Terminal
 
-**A cross-platform native terminal for local shells, SSH, mosh and Telnet, with built-in Tailscale.**<br/>
+**A cross-platform native terminal for local shells, SSH, mosh and Telnet, with built-in Tailscale.**
+
 Shared Rust core, platform-native UI.
 
 [![CI](https://github.com/briqt/moke-terminal/actions/workflows/ci.yml/badge.svg)](https://github.com/briqt/moke-terminal/actions/workflows/ci.yml)
 [![Stable release](https://img.shields.io/github/v/release/briqt/moke-terminal?sort=semver&label=stable)](https://github.com/briqt/moke-terminal/releases/latest)
-[![Pre-release](https://img.shields.io/github/v/release/briqt/moke-terminal?include_prereleases&sort=semver&label=pre-release)](https://github.com/briqt/moke-terminal/releases?q=prerelease%3Atrue)
+[![Preview](https://img.shields.io/github/v/release/briqt/moke-terminal?include_prereleases&sort=semver&label=preview)](https://github.com/briqt/moke-terminal/releases?q=prerelease%3Atrue)
 [![License](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
 
-[Platforms](#platforms) · [Install](#install) · [Features](#features) · [Architecture](#architecture) · [Documentation](#documentation)
+[Download](#download) · [Features](#features) · [Architecture](#architecture) · [Documentation](#documentation)
 
 **English** · [简体中文](README.zh-CN.md)
 
-<img src="docs/screenshot-connections.png" alt="Hosts" width="19%"/> <img src="docs/screenshot-terminal.png" alt="Terminal" width="19%"/> <img src="docs/screenshot-tmux.png" alt="Remote sessions" width="19%"/> <img src="docs/screenshot-files.png" alt="Remote files" width="19%"/> <img src="docs/screenshot-appearance.png" alt="Appearance, light theme" width="19%"/>
-<br/><sub>Android: hosts, terminal, remote sessions, remote files and appearance</sub>
+<img src="docs/screenshot-connections.png" alt="Android: Hosts" width="18%"> <img src="docs/screenshot-terminal.png" alt="Android: Terminal" width="18%"> <img src="docs/screenshot-tmux.png" alt="Android: Remote sessions" width="18%"> <img src="docs/screenshot-files.png" alt="Android: Remote files" width="18%"> <img src="docs/screenshot-appearance.png" alt="Android: Appearance" width="18%">
 
 </div>
 
-## Platforms
+## Download
 
-| Platform | Status | Download |
-|---|---|---|
-| Android<br/><sub>Android 11+, arm64-v8a</sub> | Stable | [Latest release][stable] |
-| Windows<br/><sub>Windows 10 2004+, x64</sub> | Preview | [Latest pre-release][pre] |
-| macOS | In development | — |
-| Linux | In development | — |
-| iOS, iPadOS | Planned | — |
-| HarmonyOS | Planned | — |
+| Platform | Stable | Preview | Architecture | Requirements |
+|---|:---:|:---:|---|---|
+| Android | [Download][stable] | [Download][pre] | arm64 | Android 11 or later |
+| Windows | — | [Download][pre] | x64 | Windows 10 2004 or later |
+| macOS | — | — | arm64 | macOS 15 or later |
+| Linux | — | — | x64, arm64 | GTK 4.14 and libadwaita 1.5 or later |
 
-## Install
+macOS and Linux are in development. iOS, iPadOS and HarmonyOS are planned.
 
-- **Android**: download and install `moke-terminal-<tag>.apk`. When upgrading from 0.3.0 or earlier, read [moving from the old app](docs/android.md#moving-from-the-old-app) first.
-- **Windows**: download and run `moke-terminal-<tag>-windows-x64-setup.exe`. It installs for the current user and needs no administrator rights. The installer is not signed yet, so Windows may warn about an unknown publisher, and Smart App Control blocks it when turned on.
-
-<details>
-<summary>Verify a download</summary>
-
-Release files carry a build provenance attestation (SLSA), which the GitHub CLI can verify:
-
-```bash
-gh attestation verify moke-terminal-<tag>.apk --repo briqt/moke-terminal
-```
-
-From 0.3.1-rc.4 on, each release also includes `SHA256SUMS.txt`. Releases up to v0.3.0-rc.1 were built under the earlier repository name: the file is `moke-<tag>.apk` and the repository `briqt/moke`.
-
-</details>
+- To upgrade the Android app from 0.3.0 or earlier, read [Moving from the old app](docs/android.md#moving-from-the-old-app) first.
+- The Windows installer is not signed yet. The [Windows guide](docs/windows.md) covers the first launch.
+- To verify a download, see the [security policy](SECURITY.md#verifying-a-download).
 
 ## Features
 
-| | Android | Windows |
-|---|---|---|
-| Local shells | — | PowerShell, Command Prompt, WSL, Git Bash |
-| SSH authentication | Password, SSH key, Tailscale SSH | Password, SSH key, SSH agent |
-| SSH jump host | ✓ | ✓ |
-| SSH key management | Generate, import | Generate, import |
-| SSH config file | Import | Read automatically, never modified |
-| mosh | ✓ | — |
-| Telnet | ✓ | — |
-| Built-in Tailscale | ✓ | — |
-| Proxies | HTTP, HTTPS, SOCKS4, SOCKS5 | — |
-| Remote sessions with tmux | Open, create, rename, end | Open, create, rename |
-| Session alerts | List marker, system notification | List marker |
-| Remote files over SFTP | Browse, resumable transfers, preview, edit | — |
-| Port forwarding | ✓ | — |
-| Scrollback search | ✓ | ✓ |
-| Link and path detection | ✓ | — |
-| Paste images and files to upload | ✓ | — |
-| Encrypted configuration backup | WebDAV, local file | — |
-| In-app updates | ✓ | — |
-| Appearance | Light and dark, tones, fonts, color schemes | Light and dark, transparency, font size |
-| Interface languages | 14 | English, Simplified Chinese |
+- **Connections**: local shells, SSH, mosh and Telnet, with password and SSH key authentication and a single jump host.
+- **Remote sessions**: with tmux, programs keep running after you disconnect, and you can reconnect at any time.
+- **Network**: built-in Tailscale without a separate client, HTTP and SOCKS proxies, and port forwarding.
+- **Files**: browse, transfer with resume, preview and edit remote files over SFTP. Upload images or files and paste their remote paths.
+- **Terminal**: find in scrollback, open links and paths, and get alerts when a background session needs attention.
+- **Data**: credentials are encrypted, and configuration can be backed up in encrypted form to WebDAV or a local file.
 
-This table follows the current source. Some features may only be in a pre-release; see the [changelog](CHANGELOG.md).
+<a id="know-when-a-program-is-waiting"></a>
+
+| | Android | Windows |
+|---|:---:|:---:|
+| Local shells | — | ✓ |
+| SSH and tmux remote sessions | ✓ | ✓ |
+| mosh, Telnet | ✓ | — |
+| Tailscale, proxies, port forwarding | ✓ | — |
+| Remote files | ✓ | — |
+| Find in scrollback | ✓ | ✓ |
+| [Session alerts](docs/android.md#session-alerts) | ✓ | ✓ |
+| Encrypted backup, in-app updates | ✓ | — |
+
+This section describes the preview. For what each stable release includes, see the [changelog](CHANGELOG.md).
 
 ## Privacy and security
 
@@ -81,55 +64,16 @@ This table follows the current source. Some features may only be in a pre-releas
 - No account is required, and no usage data is collected.
 - Crash reports stay on the device. On Android you can choose to send one.
 
-<a id="know-when-a-program-is-waiting"></a>
-
-## Session alerts
-
-When a program in a background session rings the bell or sends a notification, the session is marked in the list. On Android you also get a system notification.
-
-Most programs do not ring the bell by default. Set their notification method to the terminal bell, then test it by running `sleep 5; printf '\a'` and switching to another session. See the [Android guide](docs/android.md#session-alerts) for details.
-
 ## Architecture
 
-```mermaid
-flowchart TB
-    android["<b>Android</b><br/>Kotlin · Jetpack Compose"]
-    windows["<b>Windows</b><br/>C# · WinUI 3"]
-    later["<b>macOS · Linux</b><br/>in development"]:::pending
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/architecture.en-dark.svg">
+  <img src="docs/architecture.en-light.svg" alt="Architecture: Android uses the shared core directly; Windows, macOS and Linux use it through the desktop layer; the core calls the built-in network" width="100%">
+</picture>
 
-    desktop["<b>Desktop layer</b> · Rust<br/>local shells · SSH config"]
-    core["<b>Shared core</b> · Rust<br/>sessions · tmux<br/>file transfer · storage<br/>terminal engine<br/>SSH · SFTP · mosh · Telnet"]
-    net["<b>Built-in network</b> · Go<br/>Tailscale · proxies"]
+The shared core implements the protocols, terminal emulation, file transfer and session management. Each interface is built with the platform's own framework, not a web wrapper or a cross-platform toolkit.
 
-    android --->|UniFFI| core
-    windows -->|C ABI| desktop
-    later -.-> desktop
-    desktop --> core
-    core --> net
-
-    classDef pending stroke-dasharray: 5 5
-```
-
-<sub>Dashed lines are in development. The Windows app does not include the built-in network yet.</sub>
-
-- **Shared core**: protocols, terminal emulation, file transfer and session management are written in Rust and shared by every platform.
-- **Platform-native UI**: each platform uses its native UI framework, not a web wrapper or a cross-platform toolkit. Only the file preview and editor on Android use the system WebView.
-- **Incremental rendering**: the core reuses rows that did not change. On Windows a dedicated thread renders, and only when visible content changes.
-
-### Tech stack
-
-| Component | Built with |
-|---|---|
-| Android | Kotlin, Jetpack Compose; terminal view drawn on Canvas |
-| Windows | C#, WinUI 3, Native AOT; terminal view drawn with Direct2D and DirectWrite |
-| macOS (in development) | Swift, AppKit |
-| Linux (in development) | Rust, GTK 4, libadwaita |
-| Shared core | Rust; SSH and SFTP on russh, terminal emulation on libghostty-vt, an independent mosh client |
-| Built-in network | Go, on Tailscale tsnet |
-| Language bindings | UniFFI (Kotlin), C ABI (Windows) |
-| Local pseudoterminal | ConPTY (Windows) |
-
-See [CONTRIBUTING](CONTRIBUTING.md#repository-layout) for the repository layout and build instructions.
+SSH and SFTP use russh, terminal emulation uses libghostty-vt, the built-in network uses Tailscale tsnet, and the mosh client is an independent implementation. See [CONTRIBUTING](CONTRIBUTING.md#repository-layout) for the source layout and build instructions.
 
 ## Documentation
 

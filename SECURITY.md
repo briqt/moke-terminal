@@ -14,6 +14,16 @@ Say which version and platform you used, how to reproduce the problem and what i
 
 Of most concern are problems that expose saved credentials, private keys or session content, connect to a host other than the one that was confirmed, or run code that the user did not ask for. For a flaw in a third-party component, report it to that project as well, and tell us which release ships the affected version.
 
+## Verifying a download
+
+Installers from v0.2.6-rc.6 on have build provenance (SLSA). Check one with the GitHub CLI:
+
+```bash
+gh attestation verify moke-terminal-v0.3.0.apk --repo briqt/moke-terminal
+```
+
+Installers up to v0.3.0-rc.1 were built under the old repository name: use `--repo briqt/moke` for them. From v0.3.1-rc.4 on, each release also has `SHA256SUMS.txt` with the checksums of its installers and release notes.
+
 ## 中文
 
 **支持的版本**：安全修复随下一个版本发布。已发布的各平台上，只支持最新的正式版与最新的预览版。
@@ -23,3 +33,11 @@ Of most concern are problems that expose saved credentials, private keys or sess
 请写明版本与平台、复现步骤和影响。请使用测试凭据，不要发送真实的密码、私钥或令牌。
 
 最需要关注的是这几类：泄露已保存的凭据、私钥或会话内容，连接到未经确认的主机，执行用户没有要求的代码。第三方组件的缺陷请同时报告给上游，并告知哪个版本带有受影响的组件。
+
+**验证安装包**：自 v0.2.6-rc.6 起，安装包附有构建来源证明（SLSA），可用 GitHub CLI 验证：
+
+```bash
+gh attestation verify moke-terminal-v0.3.0.apk --repo briqt/moke-terminal
+```
+
+v0.3.0-rc.1 及更早的安装包以旧仓库名构建，验证时使用 `--repo briqt/moke`。自 v0.3.1-rc.4 起，每个版本另附 `SHA256SUMS.txt`，列出安装包与发布说明文件的校验和。
