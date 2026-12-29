@@ -109,6 +109,25 @@ class UpdatePanelTest {
         }
     }
 
+    @Test fun dividerOnlyShowsWhenMoreNotesRemainBelow() {
+        fun settle() = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+        for (count in listOf(1, 60)) {
+            val group = ReleaseNotes.Section("Fixed", List(count) { "Item $it" })
+            val notes = mapOf("en" to ReleaseNotes(listOf("Summary"), listOf(group)))
+            panel(WorkInUse(0, 0), ReleaseDetails(emptyList(), 123), notes = notes) { nodes ->
+                fun divider() = nodes().any { it.config.getOrNull(SemanticsProperties.TestTag) == "update_notes_divider" }
+                settle()
+                assertEquals(count > 1, divider())
+                if (count > 1) {
+                    val list = nodes().single { SemanticsActions.ScrollToIndex in it.config }
+                    assertTrue(list.config[SemanticsActions.ScrollToIndex].action!!.invoke(count + 1))
+                    settle()
+                    assertFalse(divider())
+                }
+            }
+        }
+    }
+
     @Test fun whatWouldBeCutIsSaidOnlyOnceThePackageIsKnownToReplaceThisApp() {
         val details = ReleaseDetails(listOf("A highlight"), 28_000_000)
         val two = app.resources.getQuantityString(R.plurals.update_interrupts_sessions, 2, 2)

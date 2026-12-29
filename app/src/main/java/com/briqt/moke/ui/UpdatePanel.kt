@@ -8,19 +8,23 @@ import android.os.Build
 import android.provider.Settings
 import android.text.format.Formatter
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -39,6 +43,7 @@ import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
@@ -260,25 +265,39 @@ private fun interruption(work: WorkInUse): String? = when {
 private fun ColumnScope.Notes(
     details: ReleaseDetails?, translations: Map<String, ReleaseNotes>?, inBrowser: () -> Unit, notice: String?,
 ) {
-    val language = LocalConfiguration.current.locales[0].language
+    val language = LocalConfiguration.current.locales[0]?.language
     val full = translations?.get(if (language == "zh") "zh" else "en")
+    val scroll = rememberLazyListState()
+    val list: @Composable (String?) -> Unit = { inlineNotice ->
+        LazyColumn(Modifier.fillMaxWidth(), state = scroll, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (inlineNotice != null) item { InfoNote(inlineNotice) }
+            if (translations != null) releaseItems(full, details, inBrowser)
+        }
+    }
+    Box(Modifier.weight(1f, fill = false).fillMaxWidth()) {
+        if (notice == null) list(null) else NotesWithNotice(notice, list)
+        // Draw in the existing gap so the divider never changes the scroll range.
+        if (scroll.canScrollForward) {
+            HorizontalDivider(Modifier.align(Alignment.BottomCenter).offset(y = 6.dp).testTag("update_notes_divider"))
+        }
+    }
+}
+
+@Composable
+private fun NotesWithNotice(notice: String, list: @Composable (String?) -> Unit) {
     val line = MaterialTheme.typography.bodyMedium.lineHeight
-    SubcomposeLayout(Modifier.weight(1f, fill = false).fillMaxWidth()) { constraints ->
+    SubcomposeLayout(Modifier.fillMaxWidth()) { constraints ->
         // Keep the warning next to the action unless it would leave less than two lines to read.
         val natural = Constraints.fixedWidth(constraints.maxWidth)
-        val warning = notice?.let { subcompose("notice") { InfoNote(it) }.single().measure(natural) }
+        val warning = subcompose("notice") { InfoNote(notice) }.single().measure(natural)
         val gap = 12.dp.roundToPx()
-        val pinned = warning != null && warning.height + gap + 2 * line.roundToPx() <= constraints.maxHeight
+        val pinned = warning.height + gap + 2 * line.roundToPx() <= constraints.maxHeight
         val below = if (pinned) warning.height + gap else 0
-        val list = subcompose("notes") {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (!pinned && notice != null) item { InfoNote(notice) }
-                if (translations != null) releaseItems(full, details, inBrowser)
-            }
-        }.single().measure(natural.copy(maxHeight = constraints.maxHeight - below))
-        val height = list.height + if (pinned && list.height == 0) warning.height else below
+        val notes = subcompose("notes") { list(if (pinned) null else notice) }
+            .single().measure(natural.copy(maxHeight = constraints.maxHeight - below))
+        val height = notes.height + if (pinned && notes.height == 0) warning.height else below
         layout(constraints.maxWidth, height) {
-            list.placeRelative(0, 0)
+            notes.placeRelative(0, 0)
             if (pinned) warning.placeRelative(0, height - warning.height)
         }
     }
