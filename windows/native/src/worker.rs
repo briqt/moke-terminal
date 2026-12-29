@@ -941,7 +941,11 @@ impl View {
         }
         let input = input::encode(k);
         if k.up() || matches!(k.vk, 16..=18) {
-            if let Some(s) = &self.shell {
+            // Login questions accept only text. The preceding press may
+            // already have submitted the answer before the next snapshot.
+            if let Some(s) = &self.shell
+                && s.question == 0
+            {
                 s.write(input, false).await?
             }
             return Ok(());
