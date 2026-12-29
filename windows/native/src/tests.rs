@@ -567,8 +567,10 @@ mod surface {
                 let until = Instant::now() + Duration::from_millis(75);
                 while Instant::now() < until {
                     let value = poll();
-                    assert_ne!(
-                        value["event"], "device",
+                    // The previous view attaches its chain before its own
+                    // device event is queued, so that event can arrive here.
+                    assert!(
+                        value["event"] != "device" || value["view"] != view,
                         "published before first visible size"
                     );
                     assert!(!attached.get());
