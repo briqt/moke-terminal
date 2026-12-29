@@ -4,8 +4,6 @@
 //! Run discovery and launch preparation off the UI thread.
 mod discover;
 pub mod storage;
-mod watch;
-pub use watch::ConfigWatch;
 pub use discover::discover;
 
 use crate::local_shell::{self, Shell, ShellId, Start};

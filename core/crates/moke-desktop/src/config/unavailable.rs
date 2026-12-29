@@ -4,8 +4,6 @@
 //! Only supplied snapshots can be projected without a platform reader.
 //! Never open a file or authorize a login from a path alone.
 use super::{Roots, Snapshot};
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-use super::Changes;
 use crate::remote::Result;
 use moke_ssh::{known_hosts::KnownHosts, local::Identities};
 use std::{
@@ -47,10 +45,8 @@ impl Roots {
     }
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 #[derive(Default)]
 pub(crate) struct Changes;
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 impl Changes {
     pub fn valid(&self) -> bool {
         false

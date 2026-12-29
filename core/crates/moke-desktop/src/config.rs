@@ -14,11 +14,7 @@ pub(crate) fn isolated_agent() -> moke_ssh::Agent {
 #[cfg(not(windows))]
 mod unavailable;
 #[cfg(not(windows))]
-pub(crate) use unavailable::Approved;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-pub(crate) use crate::unix::ConfigWatch as Changes;
-#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
-pub(crate) use unavailable::Changes;
+pub(crate) use unavailable::{Approved, Changes};
 
 #[derive(Clone)]
 pub(crate) struct Roots {
