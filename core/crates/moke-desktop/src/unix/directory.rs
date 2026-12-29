@@ -5,13 +5,13 @@
 //! its verified descriptor even if the original name is replaced.
 use super::storage::{at, check};
 use std::{
-    ffi::{CString, OsStr},
+    ffi::{CStr, CString, OsStr},
     fs::{File, OpenOptions},
-    io::{self, Read, Write},
+    io::{self, Read},
     os::unix::{
         ffi::OsStrExt,
         fs::{MetadataExt, OpenOptionsExt},
-        io::AsRawFd,
+        io::{AsRawFd, IntoRawFd},
     },
     path::{Component, Path},
 };
@@ -99,6 +99,38 @@ impl Directory {
         Ok(Some(bytes))
     }
 
+    pub(super) fn names(&self) -> io::Result<Vec<String>> {
+        self.validate()?;
+        // Reopen "." rather than duplicating a shared directory offset.
+        let mut entries = Entries::open(at(&self.dir, c".", libc::O_RDONLY | libc::O_DIRECTORY)?)?;
+        let mut result = vec![];
+        while let Some(entry) = entries.next()? {
+            let Ok(name) = entry.to_str() else { continue };
+            let mut metadata = std::mem::MaybeUninit::uninit();
+            // SAFETY: the single directory entry is borrowed until the next read.
+            unsafe {
+                if libc::fstatat(
+                    self.dir.as_raw_fd(),
+                    entry.as_ptr(),
+                    metadata.as_mut_ptr(),
+                    libc::AT_SYMLINK_NOFOLLOW,
+                ) < 0
+                {
+                    let e = io::Error::last_os_error();
+                    if e.kind() == io::ErrorKind::NotFound {
+                        continue;
+                    }
+                    return Err(e);
+                }
+                if metadata.assume_init().st_mode & libc::S_IFMT == libc::S_IFREG {
+                    result.push(name.to_owned());
+                }
+            }
+        }
+        self.validate()?;
+        Ok(result)
+    }
+
     pub(super) fn remove(&self, name: &str) -> io::Result<()> {
         self.validate()?;
         let leaf = leaf(name.as_ref())?;
@@ -111,25 +143,54 @@ impl Directory {
 
     /// The caller holds the directory lock across the read, edit and replace.
     pub(super) fn write(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
-        let id = crate::new_id().map_err(|_| io::ErrorKind::Other)?;
-        let tmp = leaf(id.as_ref())?;
-        let name = leaf(name.as_ref())?;
-        let mut file = self.file(&id, libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL)?;
-        let result = (|| {
-            file.write_all(bytes)?;
-            file.sync_all()?;
-            moke_kernel::files::local::close(file.into())?;
+        self.validate()?;
+        super::storage::replace(&self.dir, name, bytes, || {
             self.validate()?;
-            let dir = self.dir.as_raw_fd();
-            // SAFETY: both names are single leaves of the same live directory.
-            if unsafe { libc::renameat(dir, tmp.as_ptr(), dir, name.as_ptr()) } < 0 {
+            Ok(true)
+        })?;
+        Ok(())
+    }
+}
+
+pub(crate) struct Entries(*mut libc::DIR);
+impl Entries {
+    pub(crate) fn open(dir: File) -> io::Result<Self> {
+        // SAFETY: fdopendir takes ownership only on success.
+        unsafe {
+            let stream = libc::fdopendir(dir.as_raw_fd());
+            if stream.is_null() {
                 return Err(io::Error::last_os_error());
             }
-            self.dir.sync_all()
-        })();
-        if result.is_err() {
-            let _ = self.remove(&id);
+            let _ = dir.into_raw_fd();
+            Ok(Self(stream))
         }
-        result
+    }
+    pub(crate) fn next(&mut self) -> io::Result<Option<&CStr>> {
+        // SAFETY: the stream is exclusively borrowed until the name is no
+        // longer in use. Clear this thread's errno to distinguish EOF.
+        unsafe {
+            #[cfg(target_os = "macos")]
+            let errno = libc::__error();
+            #[cfg(target_os = "linux")]
+            let errno = libc::__errno_location();
+            *errno = 0;
+            let entry = libc::readdir(self.0);
+            if entry.is_null() {
+                return if *errno == 0 {
+                    Ok(None)
+                } else {
+                    Err(io::Error::last_os_error())
+                };
+            }
+            Ok(Some(CStr::from_ptr((*entry).d_name.as_ptr())))
+        }
+    }
+}
+impl Drop for Entries {
+    fn drop(&mut self) {
+        // SAFETY: fdopendir succeeded and the stream has one owner.
+        unsafe {
+            libc::closedir(self.0);
+        }
     }
 }

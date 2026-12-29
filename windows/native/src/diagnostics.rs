@@ -285,26 +285,11 @@ pub fn command(
     args: &serde_json::Value,
 ) -> crate::session::Result<serde_json::Value> {
     use crate::Op;
-    use serde_json::json;
+    use moke_desktop::diagnostics::{deleted, list, notice};
     match op {
-        Op::CrashNotice => Ok(json!({"reportId": store.crash_notice().map_err(|_| "read")?})),
-        Op::Crashes => {
-            let reports = store
-                .crashes()
-                .map_err(|_| "read")?
-                .into_iter()
-                .map(|entry| json!({"id": entry.id, "report": entry.report}))
-                .collect::<Vec<_>>();
-            Ok(json!({"reports": reports}))
-        }
-        Op::DeleteCrash => {
-            let id = args["reportId"].as_str().ok_or("invalid")?;
-            store.delete_crash(id).map_err(|e| match e.kind() {
-                std::io::ErrorKind::NotFound => "missing",
-                _ => "write",
-            })?;
-            Ok(json!({}))
-        }
+        Op::CrashNotice => notice(store.crash_notice()),
+        Op::Crashes => list(store.crashes()),
+        Op::DeleteCrash => deleted(store.delete_crash(args["reportId"].as_str().ok_or("invalid")?)),
         _ => Err("invalid"),
     }
 }

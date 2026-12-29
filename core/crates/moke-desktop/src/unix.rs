@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Run discovery and launch preparation off the UI thread.
+pub mod crash;
+pub(crate) mod directory;
 mod discover;
-mod directory;
 pub mod preferences;
 pub mod storage;
 pub use discover::discover;

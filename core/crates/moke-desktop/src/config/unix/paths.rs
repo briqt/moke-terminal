@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use super::{Result, Scan, io_error};
+use crate::unix::directory::Entries;
 use std::{
     collections::VecDeque,
     ffi::{CStr, CString, OsStr, OsString},
@@ -10,7 +11,7 @@ use std::{
     os::unix::{
         ffi::{OsStrExt, OsStringExt},
         fs::{MetadataExt, OpenOptionsExt},
-        io::{AsRawFd, FromRawFd, IntoRawFd},
+        io::{AsRawFd, FromRawFd},
     },
     path::{Path, PathBuf},
 };
@@ -251,8 +252,8 @@ impl Scan {
                 let Some(dir) = self.walk(root, &parent, Purpose::Directory)? else {
                     continue;
                 };
-                let mut entries = Entries::open(dir)?;
-                while let Some(item) = entries.next()? {
+                let mut entries = Entries::open(dir).map_err(io_error)?;
+                while let Some(item) = entries.next().map_err(io_error)? {
                     self.visited += 1;
                     if self.visited > 32768 {
                         return Err("too_large");
@@ -274,48 +275,5 @@ impl Scan {
         }
         paths.sort_by(|a, b| a.as_os_str().as_bytes().cmp(b.as_os_str().as_bytes()));
         Ok(paths)
-    }
-}
-
-struct Entries(*mut libc::DIR);
-impl Entries {
-    fn open(dir: File) -> Result<Self> {
-        // SAFETY: fdopendir takes ownership only on success.
-        unsafe {
-            let stream = libc::fdopendir(dir.as_raw_fd());
-            if stream.is_null() {
-                return Err(io_error(io::Error::last_os_error()));
-            }
-            let _ = dir.into_raw_fd();
-            Ok(Self(stream))
-        }
-    }
-    fn next(&mut self) -> Result<Option<&CStr>> {
-        // SAFETY: the stream is exclusively borrowed until the name is no
-        // longer in use. Clear this thread's errno to distinguish EOF.
-        unsafe {
-            #[cfg(target_os = "macos")]
-            let errno = libc::__error();
-            #[cfg(target_os = "linux")]
-            let errno = libc::__errno_location();
-            *errno = 0;
-            let entry = libc::readdir(self.0);
-            if entry.is_null() {
-                return if *errno == 0 {
-                    Ok(None)
-                } else {
-                    Err(io_error(io::Error::last_os_error()))
-                };
-            }
-            Ok(Some(CStr::from_ptr((*entry).d_name.as_ptr())))
-        }
-    }
-}
-impl Drop for Entries {
-    fn drop(&mut self) {
-        // SAFETY: fdopendir succeeded and the stream has one owner.
-        unsafe {
-            libc::closedir(self.0);
-        }
     }
 }
