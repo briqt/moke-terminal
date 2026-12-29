@@ -62,6 +62,9 @@ public sealed partial class MainWindow : Window
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(TitleRow);
         AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Standard;
+        // An unpackaged window does not inherit the executable's icon.
+        try { AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Moke.ico")); }
+        catch (Exception e) { Native.OutputDebugString($"Window icon {e.HResult}"); }
         AutomationProperties.SetName(Terminal, Strings.Terminal);
         AutomationProperties.SetName(Panel, Strings.Output);
         WindowBounds.Attach(hwnd, () => DispatcherQueue.TryEnqueue(() =>

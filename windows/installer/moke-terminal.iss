@@ -35,6 +35,7 @@ PrivilegesRequired=lowest
 DefaultDirName={localappdata}\Programs\{#Product}
 DisableDirPage=yes
 DisableProgramGroupPage=yes
+SetupIconFile={#PayloadDir}\Moke.ico
 UninstallDisplayIcon={app}\{#Binary}
 SetupMutex={#Identity}.setup
 AppMutex={#Identity}.running
@@ -57,8 +58,8 @@ zh.WelcomeFontName=Microsoft YaHei UI
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
 
 [Icons]
-Name: "{userprograms}\{#Product}"; Filename: "{app}\{#Binary}"; AppUserModelID: "{#Identity}"
-Name: "{userdesktop}\{#Product}"; Filename: "{app}\{#Binary}"; AppUserModelID: "{#Identity}"; Tasks: desktopicon
+Name: "{userprograms}\{#Product}"; Filename: "{app}\{#Binary}"; IconFilename: "{app}\{#Binary}"; AppUserModelID: "{#Identity}"
+Name: "{userdesktop}\{#Product}"; Filename: "{app}\{#Binary}"; IconFilename: "{app}\{#Binary}"; AppUserModelID: "{#Identity}"; Tasks: desktopicon
 
 [Files]
 Source: "{#PayloadDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
