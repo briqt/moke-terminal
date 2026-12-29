@@ -28,6 +28,8 @@ pub struct TmuxRegistration {
     pub persistent: bool,
     pub uses_mosh: bool,
     pub ssh_fallback: bool,
+    #[uniffi(default = false)]
+    pub desktop: bool,
 }
 
 #[uniffi::remote(Enum)]
@@ -247,6 +249,8 @@ pub enum TmuxMutation {
     },
     Scroll {
         binding: TmuxBinding,
+        #[uniffi(default = false)]
+        desktop: bool,
     },
 }
 

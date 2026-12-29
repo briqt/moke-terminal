@@ -204,6 +204,7 @@ impl Sessions {
             persistent: enabled,
             uses_mosh: false,
             ssh_fallback: false,
+            desktop: true,
         };
         let link = Arc::new(Link {
             scope: scope.clone(),

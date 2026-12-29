@@ -221,6 +221,7 @@ fn a_derived_connection_that_met_another_server_says_so_at_its_origin() {
             persistent: true,
             uses_mosh: false,
             ssh_fallback: false,
+            desktop: false,
         };
         assert!(r.hub.dispatch(I::Register { connection }).accepted);
         let opened = I::Opened {
@@ -355,6 +356,7 @@ fn one_opened_for_a_session_is_asked_whether_it_got_there() {
                 persistent: true,
                 uses_mosh: false,
                 ssh_fallback: false,
+                desktop: false,
             };
             let registered = if let Some(list) = list {
                 r.hub.register_seeded(connection, list, "seed")
@@ -796,6 +798,7 @@ fn ready_session(uses_mosh: bool, persistent: bool) -> (TmuxHub, TmuxScope) {
         persistent,
         uses_mosh,
         ssh_fallback: false,
+        desktop: false,
     };
     assert!(hub.dispatch(I::Register { connection }).accepted);
     (hub, scope)
@@ -978,6 +981,7 @@ fn selecting_the_creator_from_a_new_attachment_revalidates_its_client() {
             persistent: true,
             uses_mosh: false,
             ssh_fallback: false,
+            desktop: false,
         };
         assert!(hub.register_seeded(reg, &source_frame, "r_1_a").accepted);
         assert!(
@@ -1016,6 +1020,7 @@ fn selecting_the_creator_from_a_new_attachment_revalidates_its_client() {
                 persistent: true,
                 uses_mosh: false,
                 ssh_fallback: false,
+                desktop: false,
             };
             assert!(hub.register_seeded(reg, &both, "r_1_a").accepted);
         }
@@ -1097,6 +1102,7 @@ fn creation_waits_for_connection_then_retries_only_observations() {
             persistent: false,
             uses_mosh: false,
             ssh_fallback: false,
+            desktop: false,
         };
         hub.dispatch(I::Register { connection });
         let start = hub.dispatch(I::Request {
@@ -1279,6 +1285,7 @@ fn delayed_invalidation_does_not_close_the_replacement() {
         persistent: true,
         uses_mosh: false,
         ssh_fallback: false,
+        desktop: false,
     };
     assert!(hub.dispatch(I::Register { connection }).accepted);
     for _ in 0..2 {

@@ -429,19 +429,13 @@ impl Driver {
                 write: None,
             },
         );
-        // Every connection the kernel serves is observed by the kernel.
+        // Every connection the kernel serves is observed by the kernel, which
+        // also sets up the wheel of a desktop there.
         #[cfg(feature = "vt")]
-        if let E::Observe {
-            ref step, ref plan, ..
-        } = task.effect
-            && let Some(n) = self.native(&step.scope)
+        if let Some((scope, errand)) = ssh::errand(&task.effect)
+            && let Some(n) = self.native(&scope)
         {
-            n.observe(
-                id,
-                step.scope.clone(),
-                plan.clone(),
-                self.observations.subscribe(),
-            );
+            n.run(id, scope, errand, self.observations.subscribe());
             return;
         }
         delivery.tasks.push(task);

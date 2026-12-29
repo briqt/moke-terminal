@@ -406,6 +406,7 @@ mod tests {
                 persistent: false,
                 uses_mosh: false,
                 ssh_fallback: false,
+                desktop: false,
             };
             assert!(
                 port.tmux_fact(TmuxInput::Register {

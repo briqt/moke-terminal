@@ -356,6 +356,7 @@ impl Replay {
                     persistent: !temporary,
                     uses_mosh: true,
                     ssh_fallback: false,
+                    desktop: false,
                 };
                 if let Some(step) = self.temp.take() {
                     self.send(I::TempOpened {
@@ -519,6 +520,7 @@ impl Replay {
                     persistent: false,
                     uses_mosh: true,
                     ssh_fallback: false,
+                    desktop: false,
                 };
                 reg.scope.connection_id = id.into();
                 let b = self.hub.dispatch(I::TempOpened {
@@ -553,7 +555,7 @@ impl Replay {
                     }
                     E::Operate { step, plan } => {
                         assert!(plan.command().is_some());
-                        if let TmuxMutation::Scroll { binding } = plan.mutation {
+                        if let TmuxMutation::Scroll { binding, .. } = plan.mutation {
                             assert_eq!(k, "scrollWrite");
                             assert_eq!(target(&binding.session), e["target"]);
                             self.count("scroll");

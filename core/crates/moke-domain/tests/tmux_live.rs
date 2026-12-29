@@ -362,7 +362,7 @@ PATH="$TMPDIR/wrapper:$PATH" {}"#,
             detach(&t),
             kill(&t, false),
             kill(&t, true),
-            scroll_setup(&t, &binding.client),
+            scroll_setup(&t, Some(&binding.client)),
         ] {
             let code = place.operate(guarded(command)).code;
             assert_eq!(code, TmuxWireCode::Stale, "{t:?}");
@@ -377,7 +377,7 @@ PATH="$TMPDIR/wrapper:$PATH" {}"#,
     assert_eq!(place.operate(elsewhere).code, TmuxWireCode::Stale);
     assert_eq!(place.attached(TOKENS[0]).1.session, target);
 
-    let setup = place.operate(guarded(scroll_setup(&target, &binding.client)));
+    let setup = place.operate(guarded(scroll_setup(&target, Some(&binding.client))));
     assert_eq!(setup.code, TmuxWireCode::Ok, "{setup:?}");
     let mouse = format!("show-options -v -t '{}' mouse", target.id);
     assert_eq!(place.tmux(&mouse), "on\n");
@@ -527,7 +527,7 @@ PATH="$TMPDIR/wrapper:$PATH" {}"#,
         detach(&last),
         kill(&last, false),
         kill(&last, true),
-        scroll_setup(&last, &binding.client),
+        scroll_setup(&last, Some(&binding.client)),
         open(&last, true, None, true),
         restore("other", None, None, true),
         restore("other", None, Some(&place.socket), false),

@@ -133,9 +133,17 @@ fn probe_defaults() -> String {
     )
 }
 
-pub fn scroll_setup(t: &TmuxSessionRef, client: &TmuxWireClientId) -> Option<String> {
+/// Whoever has only a wheel and no finger passes no `client`: nothing then
+/// names it on the server, and it keeps the step of any other terminal.
+pub fn scroll_setup(t: &TmuxSessionRef, client: Option<&TmuxWireClientId>) -> Option<String> {
     let frozen = frozen(t)?;
-    let register = quote(&register(client)?);
+    let register = match client {
+        Some(client) => format!(
+            "moke_scroll_call {}\n            [ -z \"$moke_scroll_out\" ] || {{ {UNCERTAIN}; }}",
+            quote(&register(client)?)
+        ),
+        None => String::new(),
+    };
     let id = quote(&t.id);
     // Before 2.9 the message has no colon.
     let missing = [":", ""].map(|colon| {
@@ -362,7 +370,7 @@ mod tests {
             s.tmux("inner", &full) == "1\n"
         });
         servers.tmux("outer", &["new-session", "-d", "sleep 600"]);
-        let [ours, next, other] = [(); 3].map(|()| servers.attach());
+        let [ours, next, desktop] = [(); 3].map(|()| servers.attach());
         let tty = |pane: &str| {
             let args = ["display-message", "-p", "-t", pane, "#{pane_tty}"];
             servers.tmux("outer", &args).trim_end().to_string()
@@ -389,10 +397,12 @@ mod tests {
             created: session.created,
             name: session.name.clone(),
         };
-        let done = servers.run(scroll_setup(&target, client(&ours)).unwrap());
-        let result = tmux_parse_operation(&done).expect(&done);
-        assert_eq!(result.code, TmuxWireCode::Ok, "{done}");
-        let steps = || [&ours, &next, &other].map(|pane| servers.step(pane));
+        for by in [Some(client(&ours)), None] {
+            let done = servers.run(scroll_setup(&target, by).unwrap());
+            let result = tmux_parse_operation(&done).expect(&done);
+            assert_eq!(result.code, TmuxWireCode::Ok, "{done}");
+        }
+        let steps = || [&ours, &next, &desktop].map(|pane| servers.step(pane));
         assert_eq!(steps(), [1, 5, 5]);
         // The next of our terminals leaves the first as it is, and being set
         // up twice names it once.
@@ -403,6 +413,21 @@ mod tests {
         assert_eq!(steps(), [1, 1, 5]);
         let named = servers.tmux("inner", &["show-options", "-sv", "@moke_clients"]);
         assert_eq!(named.split_whitespace().count(), 2, "{named}");
+        // A desktop alone names nobody, and what the user bound stays as it is.
+        servers.tmux("inner", &["set-option", "-su", "@moke_clients"]);
+        servers.tmux("inner", &["set-option", "-t", "work", "mouse", "off"]);
+        let mine = ["bind-key", "-n", "WheelUpPane", "send-keys", "-N9", "Up"];
+        servers.tmux("inner", &mine);
+        let root = || servers.tmux("inner", &["list-keys", "-T", "root"]);
+        let before = root();
+        let done = servers.run(scroll_setup(&target, None).unwrap());
+        let result = tmux_parse_operation(&done).expect(&done);
+        assert_eq!(result.code, TmuxWireCode::Ok, "{done}");
+        assert_eq!(root(), before);
+        let options = servers.tmux("inner", &["show-options", "-s"]);
+        assert!(!options.contains("@moke_clients"), "{options}");
+        let mouse = ["show-options", "-v", "-t", "work", "mouse"];
+        assert_eq!(servers.tmux("inner", &mouse), "on\n");
     }
 
     #[test]

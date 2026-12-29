@@ -68,7 +68,7 @@ pub fn tmux_plan_kill(target: TmuxSessionRef, only_if_alone: bool) -> Option<Str
 
 #[uniffi::export]
 pub fn tmux_plan_scroll_setup(target: TmuxSessionRef, client: TmuxWireClientId) -> Option<String> {
-    plan::scroll_setup(&target, &client)
+    plan::scroll_setup(&target, Some(&client))
 }
 
 #[uniffi::export]

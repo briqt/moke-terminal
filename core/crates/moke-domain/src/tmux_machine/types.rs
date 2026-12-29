@@ -22,6 +22,9 @@ pub struct TmuxRegistration {
     pub persistent: bool,
     pub uses_mosh: bool,
     pub ssh_fallback: bool,
+    /// A terminal with a mouse. Each step of its wheel stays five lines, so
+    /// that its client is not named on the server.
+    pub desktop: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -244,6 +247,7 @@ pub enum TmuxMutation {
     },
     Scroll {
         binding: TmuxBinding,
+        desktop: bool,
     },
 }
 
@@ -399,7 +403,9 @@ impl TmuxWritePlan {
                 target,
                 only_if_alone,
             } => tmux_plan::kill(target, *only_if_alone),
-            Scroll { binding } => tmux_plan::scroll_setup(&binding.session, &binding.client),
+            Scroll { binding, desktop } => {
+                tmux_plan::scroll_setup(&binding.session, (!desktop).then_some(&binding.client))
+            }
         }?;
         tmux_plan::guard_peer(
             self.ready.nonce.as_deref(),

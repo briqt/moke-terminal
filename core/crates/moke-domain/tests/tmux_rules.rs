@@ -34,6 +34,7 @@ fn register(h: &mut TmuxHub, id: &str, intent: TmuxIntent, owner: bool) -> TmuxS
         persistent: false,
         uses_mosh: false,
         ssh_fallback: false,
+        desktop: false,
     };
     assert!(h.dispatch(I::Register { connection }).accepted);
     scope

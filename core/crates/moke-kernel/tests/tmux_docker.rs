@@ -92,6 +92,7 @@ async fn exercise(kernel: &Kernel, base: u64, jump: bool) {
         persistent: false,
         uses_mosh: false,
         ssh_fallback: false,
+        desktop: false,
     };
     let terminal = |id: &str, startup: Option<String>, server| {
         let mut start = spec(1);

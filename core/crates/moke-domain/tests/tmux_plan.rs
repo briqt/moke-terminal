@@ -89,7 +89,8 @@ fn command_bytes_match_reference() {
         case("rename", rename(&t, NAME));
         case("detach", detach(&t));
         case("kill", kill(&t, false));
-        case("scroll", scroll_setup(&t, &client));
+        case("scroll", scroll_setup(&t, Some(&client)));
+        case("scroll-desktop", scroll_setup(&t, None));
         case("open", open(&t, false, Some("bad term"), false));
         case("take", open(&t, true, Some("custom"), true));
         case(
@@ -105,6 +106,31 @@ fn command_bytes_match_reference() {
         assert_eq!(rows.remove(name).as_deref(), Some(line), "{name}");
     }
     assert!(rows.is_empty());
+}
+
+#[test]
+fn a_desktop_sets_up_scrolling_without_naming_its_client() {
+    for (birth, tty) in [(810, "/dev/pts/2"), (-8123456, "/dev/ttys002")] {
+        let t = target(birth);
+        let client = TmuxWireClientId {
+            pid: 24,
+            created: 66,
+            tty: tty.into(),
+        };
+        let named = scroll_setup(&t, Some(&client)).unwrap();
+        let mut named: Vec<_> = named.lines().collect();
+        let at = named
+            .iter()
+            .position(|line| line.contains("set-option -sF @moke_clients"));
+        // The command and the check of its reply.
+        let left_out: Vec<_> = named.drain(at.unwrap()..).take(2).collect();
+        assert!(left_out[0].contains("24.66") && left_out[1].contains("-z \"$moke_scroll_out\""));
+        let named = scroll_setup(&t, Some(&client)).unwrap();
+        let without = named.replacen(left_out.join("\n").trim_start(), "", 1);
+        let desktop = scroll_setup(&t, None).unwrap();
+        assert!(desktop == without, "more than the name is different");
+        assert!(desktop.contains("mouse on") && !desktop.contains("set-option -sF"));
+    }
 }
 
 // Without -N, which old versions do not know, these are what never starts a
@@ -125,7 +151,7 @@ fn only_creation_gives_a_command_that_can_start_a_server() {
         detach(&t).unwrap(),
         kill(&t, false).unwrap(),
         kill(&t, true).unwrap(),
-        scroll_setup(&t, &client).unwrap(),
+        scroll_setup(&t, Some(&client)).unwrap(),
         open(&t, true, None, true).unwrap(),
         restore(NAME, None, None, true).unwrap(),
         guard_peer(Some(NONCE), true, Some(BOOT), "true").unwrap(),
@@ -203,7 +229,7 @@ fn reject_invalid_inputs_before_execution() {
         pid: 0,
         ..client.clone()
     };
-    assert!(scroll_setup(&t, &bad_pid).is_none());
+    assert!(scroll_setup(&t, Some(&bad_pid)).is_none());
 
     let weak_servers: &[fn(&mut TmuxWireServer)] = &[
         |s| s.pid = 1,
@@ -224,7 +250,7 @@ fn reject_invalid_inputs_before_execution() {
             "{bad:?}"
         );
         assert!(open(&bad, false, None, false).is_none(), "{bad:?}");
-        assert!(scroll_setup(&bad, &client).is_none(), "{bad:?}");
+        assert!(scroll_setup(&bad, Some(&client)).is_none(), "{bad:?}");
     }
     let bad_id = TmuxSessionRef {
         id: "$4;other".into(),

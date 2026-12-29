@@ -561,6 +561,7 @@ async fn admission_follows_how_a_session_joins_the_multiplexer() {
                 persistent: false,
                 uses_mosh: false,
                 ssh_fallback: false,
+                desktop: false,
             };
             (
                 seed,
@@ -659,6 +660,7 @@ async fn a_panic_over_tmux_costs_no_terminal() {
             persistent: false,
             uses_mosh: false,
             ssh_fallback: false,
+            desktop: false,
         };
         let register = port.tmux_fact(TmuxInput::Register { connection }).await;
         assert!(register.unwrap().accepted);
