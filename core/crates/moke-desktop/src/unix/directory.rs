@@ -16,6 +16,15 @@ use std::{
     path::{Component, Path},
 };
 
+// A fork may keep a duplicate open until exec. Do not rely on the last
+// close to unlock an operation that has already returned to its caller.
+pub(super) struct FileLock(pub(super) File);
+impl Drop for FileLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 pub(super) struct Directory {
     parent: File,
     name: CString,
@@ -74,9 +83,10 @@ impl Directory {
         Ok(file)
     }
 
-    pub(super) fn lock(&self) -> io::Result<File> {
+    pub(super) fn lock(&self) -> io::Result<FileLock> {
         let lock = self.file("store.lock", libc::O_RDWR | libc::O_CREAT)?;
         lock.lock()?;
+        let lock = FileLock(lock);
         self.validate()?;
         Ok(lock)
     }

@@ -50,7 +50,7 @@ fn record(kind: u64, source: u64, detail: u32) {
     // A child between fork and exec never writes the parent's record.
     unsafe {
         let slot = &*raw;
-        if libc::getpid() != slot.pid || slot.claimed.swap(true, Ordering::Relaxed) {
+        if libc::getpid() != slot.pid {
             return;
         }
         let mut time = libc::timespec {
@@ -71,7 +71,21 @@ fn record(kind: u64, source: u64, detail: u32) {
             source,
             TAG | u64::from(detail),
         ];
-        if libc::write(slot.fd, words.as_ptr().cast(), SIZE) == SIZE as isize {
+        // Never wait for another fault, including a signal interrupting this
+        // very thread. A panic can unwind into a host that keeps running.
+        if slot.claimed.swap(true, Ordering::Acquire) {
+            return;
+        }
+        let complete = libc::write(slot.fd, words.as_ptr().cast(), SIZE) == SIZE as isize;
+        if !complete {
+            // Do not combine a partial replacement with an earlier panic.
+            libc::ftruncate(slot.fd, 0);
+        }
+        if kind == PANIC && libc::lseek(slot.fd, 0, libc::SEEK_SET) == 0 {
+            // A later fatal signal replaces this panic in the same 48 bytes.
+            slot.claimed.store(false, Ordering::Release);
+        }
+        if complete {
             libc::fsync(slot.fd);
         }
     }
@@ -101,7 +115,7 @@ extern "C" fn fatal(signal: i32, _info: *mut libc::siginfo_t, _context: *mut lib
         // A delivered signal may have no instruction to retry. In particular,
         // translated processes can report a hardware code even for raise().
         libc::sigaddset(&mut action.sa_mask, signal);
-        libc::sigprocmask(libc::SIG_UNBLOCK, &action.sa_mask, ptr::null_mut());
+        libc::pthread_sigmask(libc::SIG_UNBLOCK, &action.sa_mask, ptr::null_mut());
         libc::raise(signal);
     }
 }

@@ -93,6 +93,15 @@ fn child(kind: &str) {
             });
         return;
     }
+    let kind = if let Some(signal) = kind.strip_prefix("caught-") {
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            panic!("caught at the boundary")
+        }));
+        assert!(caught.is_err());
+        signal
+    } else {
+        kind
+    };
     let signal = kind.parse::<i32>().unwrap();
     assert!(emergency::SIGNALS.contains(&signal));
     // SAFETY: the test only raises a fatal signal in this disposable process.
@@ -255,4 +264,35 @@ fn journal_lock_ends_with_the_operation_even_with_an_inherited_descriptor() {
     let result = journal.crashes();
     drop(inherited);
     assert_eq!(result, Ok(json!({"reports":[]})));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_caught_panic_cannot_hide_a_later_fatal_signal() {
+    use std::os::unix::process::ExitStatusExt;
+    if let Ok(kind) = std::env::var(CHILD) {
+        return child(&kind);
+    }
+    let root = Temp::new();
+    let signal = libc::SIGSEGV;
+    let status = exercise(&root, &format!("caught-{signal}"));
+    assert_eq!(status.signal(), Some(signal));
+    let list = root.open().crashes().unwrap();
+    assert_eq!(list["reports"].as_array().unwrap().len(), 1);
+    let report = &list["reports"][0]["report"];
+    assert_eq!(report["kind"], "native_crash");
+    assert_eq!(report["summary"], format!("Signal {signal}"));
+}
+
+#[test]
+fn settings_lock_ends_even_if_a_child_holds_a_duplicate() {
+    let root = Temp::new();
+    let journal = root.open();
+    let held = journal.0.lock().unwrap();
+    let inherited = held.0.try_clone().unwrap();
+    drop(held);
+    let next = journal.0.file("store.lock", libc::O_RDWR).unwrap();
+    let acquired = next.try_lock();
+    drop(inherited);
+    acquired.unwrap();
 }
