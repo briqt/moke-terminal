@@ -57,6 +57,8 @@ internal static unsafe partial class Native
     [LibraryImport(Dll)] internal static partial int moke_measure(uint dpi, uint cols, uint rows, uint font, out Size result);
     [LibraryImport("kernel32", EntryPoint = "OutputDebugStringW", StringMarshalling = StringMarshalling.Utf16)]
     internal static partial void OutputDebugString(string message);
+    [LibraryImport("kernel32", EntryPoint = "CreateMutexW", StringMarshalling = StringMarshalling.Utf16)]
+    internal static partial nint CreateMutex(nint attributes, int initialOwner, string name);
     [LibraryImport("user32")] internal static partial uint GetDoubleClickTime();
     [LibraryImport("user32")] internal static partial int GetSystemMetrics(int index);
     [LibraryImport("user32")] internal static partial int GetSystemMetricsForDpi(int index, uint dpi);
