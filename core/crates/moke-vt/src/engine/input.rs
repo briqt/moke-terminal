@@ -46,6 +46,35 @@ pub enum VtInput {
     },
 }
 
+/// One key event as a Windows console reports it, for a host that asked for
+/// them with mode 9001. It keeps what no character can tell: releases, Shift
+/// with Enter, or Ctrl with Space.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ConsoleKey {
+    pub virtual_key: u16,
+    pub scan_code: u16,
+    /// One UTF-16 unit, or zero for a key without a character.
+    pub unit: u16,
+    pub down: bool,
+    /// The control key state of the console interface.
+    pub state: u32,
+    pub repeat: u16,
+}
+impl ConsoleKey {
+    fn encode(&self) -> Vec<u8> {
+        let Self {
+            virtual_key,
+            scan_code,
+            unit,
+            down,
+            state,
+            repeat,
+        } = self;
+        let down = u8::from(*down);
+        format!("\x1b[{virtual_key};{scan_code};{unit};{down};{state};{repeat}_").into_bytes()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum VtScrollMode {
     Smart,
@@ -435,6 +464,16 @@ impl Terminal {
             return Err(Error::Stale);
         }
         encode(engine.input_state(), self.size, input)
+    }
+    /// `None` for a host that did not ask for whole key events.
+    pub fn encode_console_keys(&self, keys: &[ConsoleKey]) -> Result<Option<Vec<u8>>> {
+        let engine = self.engine()?;
+        if self.life.eof {
+            return Err(Error::Closed);
+        }
+        Ok(engine
+            .console_keys()
+            .then(|| keys.iter().flat_map(ConsoleKey::encode).collect()))
     }
     pub fn current_scroll_route(&self, mode: VtScrollMode) -> Result<VtScrollRoute> {
         Ok(route(

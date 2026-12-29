@@ -7,8 +7,8 @@ use super::status::ProgramStatus;
 use super::*;
 use crate::port::FRAME_BUDGET;
 use moke_vt::engine::{
-    EngineEffect, EngineEvent, EngineUpdate, FrozenFrame, Shadow, VtExtraKey, VtFrameRequest,
-    VtFrameStamp, VtInput,
+    ConsoleKey, EngineEffect, EngineEvent, EngineUpdate, FrozenFrame, Shadow, VtExtraKey,
+    VtFrameRequest, VtFrameStamp, VtInput,
 };
 use std::collections::VecDeque;
 use tokio::sync::OwnedSemaphorePermit;
@@ -732,6 +732,19 @@ impl Display {
         }
         let bytes = match input {
             Input::Bytes(data) => data,
+            Input::Keys(keys, otherwise) => match self.terminal.encode_console_keys(&keys) {
+                Ok(Some(bytes)) => {
+                    source = Source::Key;
+                    bytes
+                }
+                Ok(None) => {
+                    // A release, say, means nothing to such a host.
+                    return otherwise.map_or(InputResult::Accepted, |input| {
+                        self.input(Input::Encode(input, 1), source)
+                    });
+                }
+                Err(_) => return InputResult::Stale,
+            },
             Input::Encode(value, count) => {
                 if source == Source::User {
                     source = origin(&value);
@@ -879,6 +892,9 @@ fn times(bytes: Vec<u8>, count: usize) -> Vec<u8> {
 pub enum Input {
     Bytes(Vec<u8>),
     Encode(VtInput, usize),
+    /// Whole key events for a host that asked for them, and what they mean to
+    /// any other. The host's request is read here, in order with its output.
+    Keys(Vec<ConsoleKey>, Option<VtInput>),
 }
 
 #[cfg(test)]

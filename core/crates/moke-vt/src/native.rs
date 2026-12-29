@@ -64,6 +64,7 @@ unsafe extern "C" {
     fn vt_text(v: Handle, x: *mut u16, y: u16, end: u16) -> bool;
     fn vt_palette(v: Handle, colors: *const [u8; 3]) -> bool;
     fn vt_pull_history(v: Handle, enabled: bool) -> bool;
+    fn vt_console_keys(v: Handle) -> bool;
     fn vt_primary_only(v: Handle, enabled: bool);
     fn vt_directory_mark(v: Handle) -> Handle;
     fn vt_mark_row(v: Handle, row: u16) -> bool;
@@ -308,6 +309,9 @@ impl Native {
     }
     pub fn primary_only(&mut self, enabled: bool) {
         unsafe { vt_primary_only(self.handle.as_ptr(), enabled) }
+    }
+    pub fn console_keys(&self) -> bool {
+        unsafe { vt_console_keys(self.handle.as_ptr()) }
     }
     pub fn pull_history(&mut self, enabled: bool) -> Result<()> {
         check(unsafe { vt_pull_history(self.handle.as_ptr(), enabled) })
