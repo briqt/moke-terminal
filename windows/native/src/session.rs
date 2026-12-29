@@ -72,7 +72,7 @@ fn seed(view: u64, size: Size) -> Seed {
         },
         size,
         cursor: 0,
-        palette: None,
+        palette: Some(moke_domain::colors::palette("default", "").table()),
         history: 10_000,
         forwards: Vec::new(),
     }

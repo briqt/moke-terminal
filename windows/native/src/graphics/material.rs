@@ -199,6 +199,8 @@ impl Renderer {
                 && old.view == scene.view
                 && old.size == size
                 && old.crop == scene.crop
+                && old.palette == scene.palette
+                && old.high_contrast == scene.high_contrast
                 && old.frame.colors == frame.colors
                 && old.frame.size == frame.size
                 && old.frame.modes.reverse == frame.modes.reverse
