@@ -444,7 +444,7 @@
     <string name="menu_ongoing_notification">常驻通知</string>
     <string name="section_ui">界面</string>
     <string name="menu_tmux_scroll_setup">tmux 滚屏</string>
-    <string name="menu_tmux_scroll_setup_desc">滑动查看 tmux 历史。将为此远端会话开启鼠标模式，并调整服务器上 tmux 的默认滚轮绑定，对其他连接同样生效。</string>
+    <string name="menu_tmux_scroll_setup_desc">滑动查看 tmux 历史。会更改服务器上 tmux 的鼠标模式与默认滚轮绑定，对其他连接同样生效。</string>
     <string name="menu_keep_screen_on">屏幕常亮</string>
     <string name="update_found">发现新版本 %1$s</string>
 

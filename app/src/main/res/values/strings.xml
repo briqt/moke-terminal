@@ -451,7 +451,7 @@
     <string name="menu_ongoing_notification">Ongoing notification</string>
     <string name="section_ui">Interface</string>
     <string name="menu_tmux_scroll_setup">tmux scrolling</string>
-    <string name="menu_tmux_scroll_setup_desc">Swipe to scroll through tmux history. Turns on mouse mode for this remote session and adjusts the server\'s default tmux wheel bindings. Other connections are affected too.</string>
+    <string name="menu_tmux_scroll_setup_desc">Swipe to scroll tmux history. Changes tmux mouse mode and default wheel bindings on the server, which affects other connections.</string>
     <string name="menu_keep_screen_on">Keep screen on</string>
     <string name="update_found">New version %1$s available</string>
 
