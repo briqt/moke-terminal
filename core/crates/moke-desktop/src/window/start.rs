@@ -119,11 +119,13 @@ impl Remote {
         if configured && listing["configError"].is_string() {
             return Err("read");
         }
-        let entries = listing[if configured { "config" } else { "hosts" }]
-            .as_array()
-            .ok_or("read")?;
+        let list = |name| listing[name].as_array();
+        let entries = list(if configured { "config" } else { "hosts" }).ok_or("read")?;
+        // A saved host can be listed instead of an entry.
+        let behind = list("representedEntries").filter(|_| configured);
         let mut matched = entries
             .iter()
+            .chain(behind.into_iter().flatten())
             .filter(|row| row["id"] == self.id && row["source"] == self.source);
         let card = matched.next().ok_or("missing")?;
         if matched.next().is_some() {

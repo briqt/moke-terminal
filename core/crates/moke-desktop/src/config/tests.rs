@@ -17,14 +17,14 @@ use std::{
     time::Duration,
 };
 
-struct Profile {
+pub(crate) struct Profile {
     base: PathBuf,
     home: PathBuf,
-    ssh: PathBuf,
+    pub ssh: PathBuf,
     system: PathBuf,
 }
 impl Profile {
-    fn new() -> Self {
+    pub fn new() -> Self {
         let id = crate::new_id().unwrap();
         #[cfg(windows)]
         let id = format!("profile[1]-{id}");
@@ -76,7 +76,7 @@ impl Profile {
         )
     }
     /// The same with a store that keeps what is written, in memory.
-    fn writable(&self) -> Desktop {
+    pub fn writable(&self) -> Desktop {
         self.failing(Default::default())
     }
     /// Hosts cannot be read any more once they were written, as long as `fails` is set.

@@ -109,3 +109,52 @@ fn shutdown_freezes_in_flight_and_dismantled_windows_until_cancelled() {
     });
     assert_eq!(*saved.lock().unwrap(), [6]);
 }
+
+#[test]
+fn a_tab_opened_from_an_entry_finds_it_after_an_import() {
+    let p = crate::config::tests::Profile::new();
+    let text = "Host gate\n HostName 10.0.0.1\nHost far\n HostName 10.0.0.2\n ProxyJump gate\n";
+    std::fs::write(p.ssh.join("config"), text).unwrap();
+    let d = p.writable();
+    d.handle().block_on(async {
+        let run = async {
+            let catalog = &d.catalog;
+            let list = catalog.list().await.unwrap();
+            let entries = list["config"].as_array().unwrap();
+            let card = entries.iter().find(|c| c["name"] == "far").unwrap();
+            let host = catalog.resolve(card).await.unwrap();
+            let remote = Remote {
+                source: "config".into(),
+                id: host.target.host.id.clone(),
+                route: route(&host),
+                destination: Destination::Shell,
+            };
+            for imported in [false, true] {
+                if imported {
+                    let preview = catalog.preview_import(&json!({})).await.unwrap();
+                    let choices = json!({"revision":preview["revision"],
+                        "choices":[{"row":1,"action":"add"}]});
+                    let flag = Default::default();
+                    let done = catalog.import(&choices, &flag).await.unwrap();
+                    assert_eq!(done["added"], 2);
+                    assert_eq!(catalog.list().await.unwrap()["config"], json!([]));
+                }
+                let again = remote.resolve(catalog).await.unwrap();
+                assert_eq!(again.target, host.target);
+                let window = Window {
+                    active: 0,
+                    tabs: vec![Pane {
+                        open: Open::Host(remote.clone()),
+                        title: String::new(),
+                        dir: String::new(),
+                    }],
+                };
+                let first = window.startup(catalog).await.remove(0);
+                assert_eq!(first.card.unwrap()["name"], "far", "{imported}");
+            }
+            catalog.finish().await;
+        };
+        let limit = std::time::Duration::from_secs(20);
+        tokio::time::timeout(limit, run).await.unwrap();
+    });
+}

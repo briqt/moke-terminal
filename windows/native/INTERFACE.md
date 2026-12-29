@@ -653,6 +653,8 @@ and keep hidden repository hosts out of the initial list. An empty group
 names the main file. The optional system flag identifies system entries.
 Saved cards may carry aliases from equivalent configuration entries.
 An optional represented count gives the number of equivalent entries.
+Their cards are in `representedEntries` for the tabs opened from one. Do
+not list them.
 
 ```json
 {"source":"config","id":"…","revision":"…","name":"…","group":"","address":"…","port":22,"user":"…","file":"…","line":3,"aliases":[],"mode":"native","reason":"","unused":[],"route":"…","system":false,"hidden":false}

@@ -262,6 +262,7 @@ impl Source {
         listing.files = snapshot.files.len() + snapshot.context.system.len();
         let mut groups = Groups::new();
         let mut items = vec![];
+        let mut behind = vec![];
         for (id, row) in &directory.represented {
             if let Some(host) = out["hosts"]
                 .as_array_mut()
@@ -269,10 +270,18 @@ impl Source {
             {
                 host["aliases"] = json!(row.names);
             }
-            // Sessions opened from the entry before are still known by it.
-            enter(&mut groups, &identity(row), row);
+            // Sessions opened from the entry before are still known by it, also after a restart.
+            behind.push(describe(
+                &snapshot,
+                &directory.revision,
+                row,
+                &SshConfigSource::Main,
+                true,
+                &mut groups,
+            )?);
         }
-        out["represented"] = directory.represented.len().into();
+        out["represented"] = behind.len().into();
+        out["representedEntries"] = behind.into();
         for (group, rows) in &directory.groups {
             for row in rows {
                 items.push(describe(
@@ -449,16 +458,6 @@ fn way(id: &str, row: &ConfiguredHost) -> EffectiveTarget {
     }
 }
 
-/// The name and the place of an entry and its jump host. False if it is there already.
-fn enter(groups: &mut Groups, id: &str, row: &ConfiguredHost) -> bool {
-    let target = way(id, row);
-    if let (Some(jump), Some((name, _))) = (target.jump, row.via.first()) {
-        groups.insert(jump.id.clone(), (name.clone(), jump));
-    }
-    let entry = (row.names[0].clone(), target.host);
-    groups.insert(id.to_owned(), entry).is_none()
-}
-
 /// What each hop goes by, or the jump host and the setting that cannot be carried out here.
 fn settings<'a>(
     roots: &Roots,
@@ -483,7 +482,13 @@ fn describe(
 ) -> Result<Value> {
     let id = identity(row);
     let name = &row.names[0];
-    if !enter(groups, &id, row) {
+    let target = way(&id, row);
+    let jump = target.jump.zip(row.via.first());
+    if let Some((jump, (name, _))) = &jump {
+        groups.insert(jump.id.clone(), (name.clone(), jump.clone()));
+    }
+    let entry = (name.clone(), target.host);
+    if groups.insert(id.clone(), entry).is_some() {
         return Err("conflict");
     }
     let p = &row.target.place;
@@ -534,9 +539,7 @@ fn describe(
     if !at.is_empty() {
         card["reasonJump"] = at.into();
     }
-    if mode == "native"
-        && let (Some(jump), Some((name, _))) = (way(&id, row).jump, row.via.first())
-    {
+    if let Some((jump, (name, _))) = jump.filter(|_| mode == "native") {
         let place = jump.endpoint;
         card["jumpHostId"] = jump.id.clone().into();
         card["jump"] = json!({"id":jump.id,"name":name,"address":place.address,

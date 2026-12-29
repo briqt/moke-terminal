@@ -40,4 +40,4 @@ pub(crate) struct Snapshot {
 }
 
 #[cfg(all(test, any(windows, target_os = "macos", target_os = "linux")))]
-mod tests;
+pub(crate) mod tests;
