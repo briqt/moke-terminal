@@ -303,6 +303,9 @@ fn key_actions(ui: &Rc<Window>, dir: &Path) {
     capture(ui, dir, "keys.png");
     keys.jump.set_selected(0);
     keys.remove.emit_clicked();
+    until("key removal preview", || {
+        keys.pending.get().is_none() && ui.window.visible_dialog().is_some()
+    });
     let dialog = ui
         .window
         .visible_dialog()

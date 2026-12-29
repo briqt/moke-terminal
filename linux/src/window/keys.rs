@@ -20,6 +20,7 @@ pub(super) struct Keys {
     pub remove: gtk::Button,
     pub copy: gtk::Button,
     pub records: RefCell<Vec<Value>>,
+    removing: RefCell<Option<Value>>,
     pub pending: Cell<Option<(u64, Action)>>,
 }
 
@@ -66,6 +67,7 @@ impl Keys {
             remove,
             copy,
             records: RefCell::default(),
+            removing: RefCell::default(),
             pending: Cell::default(),
         };
         keys.jumps(&[], &Value::Null);
@@ -201,9 +203,10 @@ impl Window {
         );
         self.controls.keys.actions();
     }
-    pub(super) fn key_result(&self, action: Action, reply: &Value) {
+    pub(super) fn key_result(self: &Rc<Self>, action: Action, reply: &Value) {
         let keys = &self.controls.keys;
         keys.pending.set(None);
+        let removing = keys.removing.take();
         keys.actions();
         if reply["status"] != "ok" {
             self.form_error(match reply["code"].as_str() {
@@ -239,10 +242,13 @@ impl Window {
             }
             Action::Remove => {
                 keys.records.replace(records);
-                if data["deleted"] != true {
-                    self.form_error(tr("This key is in use.", "此密钥正在使用。"));
+                if data["deleted"] == true {
+                    self.load_keys();
+                } else if let Some(key) = removing
+                    && keys.selected().as_ref() == Some(&key)
+                {
+                    self.confirm_key_removal(key, data);
                 }
-                self.load_keys();
                 return;
             }
         };
@@ -262,21 +268,87 @@ impl Window {
         let Some(key) = self.controls.keys.selected() else {
             return;
         };
+        self.request_removal(key, None);
+    }
+
+    fn request_removal(&self, key: Value, revision: Option<&str>) {
+        let keys = &self.controls.keys;
+        if keys.pending.get().is_some()
+            || !self.controls.form.is_visible()
+            || keys.selected().as_ref() != Some(&key)
+        {
+            return;
+        }
+        let mut cmd = key.clone();
+        cmd["op"] = "deleteKey".into();
+        if let Some(revision) = revision {
+            cmd["confirm"] = true.into();
+            cmd["usersRevision"] = revision.into();
+        }
+        if let Some(id) = self.request(cmd) {
+            keys.removing.replace(Some(key));
+            keys.pending.set(Some((id, Action::Remove)));
+            keys.actions();
+        }
+    }
+    fn confirm_key_removal(self: &Rc<Self>, key: Value, preview: &Value) {
+        let (Some(revision), Some(users)) = (
+            preview["usersRevision"].as_str(),
+            preview["users"].as_array(),
+        ) else {
+            self.load_keys();
+            return;
+        };
+        let revision = revision.to_owned();
         let dialog = adw::AlertDialog::new(
             Some(tr("Delete private key?", "删除私钥？")),
-            Some(tr("This can't be undone.", "此操作无法撤销。")),
+            Some(if users.is_empty() {
+                tr("This can't be undone.", "此操作无法撤销。")
+            } else {
+                tr(
+                    "These hosts will need another key to connect. This can't be undone.",
+                    "以下主机需要改用其他密钥连接。此操作无法撤销。",
+                )
+            }),
         );
-        let fingerprint = gtk::Label::builder()
-            .label(format!(
-                "{}\n{}",
-                key["name"].as_str().unwrap_or_default(),
-                key["fingerprint"].as_str().unwrap_or_default()
+        let mut lines = vec![
+            key["name"].as_str().unwrap_or_default().to_owned(),
+            key["fingerprint"].as_str().unwrap_or_default().to_owned(),
+        ];
+        lines.push(format!(
+            "{} · {}",
+            tr("Affected hosts", "受影响的主机"),
+            users.len()
+        ));
+        for user in users {
+            let name = user["name"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .map(|s| format!("{s} · "))
+                .unwrap_or_default();
+            lines.push(format!(
+                "{name}{}@{} · {}",
+                user["user"].as_str().unwrap_or_default(),
+                user["address"].as_str().unwrap_or_default(),
+                user["port"]
+            ));
+        }
+        let label = gtk::Label::builder()
+            .label(lines.join(
+                "
+",
             ))
             .wrap(true)
             .wrap_mode(gtk::pango::WrapMode::Char)
             .max_width_chars(38)
             .build();
-        dialog.set_extra_child(Some(&fingerprint));
+        let scroll = gtk::ScrolledWindow::builder()
+            .child(&label)
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .max_content_height(180)
+            .propagate_natural_height(true)
+            .build();
+        dialog.set_extra_child(Some(&scroll));
         dialog.add_response("cancel", tr("Cancel", "取消"));
         dialog.add_response("delete", tr("Delete", "删除"));
         dialog.set_close_response("cancel");
@@ -287,15 +359,8 @@ impl Window {
                 #[weak(rename_to=ui)]
                 self,
                 move |_, action| {
-                    if action == "delete" && ui.controls.keys.pending.get().is_none() {
-                        let mut cmd = key.clone();
-                        cmd["op"] = "deleteKey".into();
-                        cmd["confirm"] = true.into();
-                        ui.controls
-                            .keys
-                            .pending
-                            .set(ui.request(cmd).map(|id| (id, Action::Remove)));
-                        ui.controls.keys.actions();
+                    if action == "delete" {
+                        ui.request_removal(key.clone(), Some(&revision));
                     }
                 }
             ),
