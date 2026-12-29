@@ -23,15 +23,20 @@ internal static partial class Strings
         count == 1 ? "1 reference to other files wasn't read." : $"{count} references to other files weren't read.";
     internal static string ImportUnused(string names) => Zh ? $"未采用的设置：{names}。" : $"Settings not used: {names}.";
     internal static string ImportSkipped(string file, string lines) => Zh ? $"{file}：第 {lines} 行无法识别，已跳过。" :
-        $"{file}: skipped unrecognized content (line {lines}).";
+        $"{file}: skipped unrecognized content ({(lines.Contains(',') ? "lines" : "line")} {lines}).";
     internal static string Separator => Zh ? "、" : ", ";
     internal static string ImportAction(string action) => action == "add" ? (Zh ? "另存为新主机" : "Save as new host") : (Zh ? "更新" : "Update");
 
-    internal static string ImportKeys(string names) => Zh ? $"同时导入私钥（{names}）" : $"Also import the private keys ({names})";
+    internal static string ImportKeys(string[] names)
+    {
+        string all = string.Join(Separator, names);
+        return Zh ? $"同时导入私钥（{all}）" : $"Also import the private {(names.Length == 1 ? "key" : "keys")} ({all})";
+    }
     internal static string ImportKeysNote => Zh ? "私钥将包含在加密备份中。" : "Private keys are included in encrypted backups.";
     internal static string KeysTitle => Zh ? "选择私钥" : "Select private keys";
-    internal static string KeysHint(int count) => Zh ? $"已导入 {count} 台主机。以下私钥需要导入，或选择已保存的密钥。" :
-        (count == 1 ? "1 host imported. " : $"{count} hosts imported. ") + "Import these private keys, or select saved ones.";
+    internal static string KeysHint(int hosts, int keys) => Zh ? $"已导入 {hosts} 台主机。以下私钥需要导入，或选择已保存的密钥。" :
+        (hosts == 1 ? "1 host imported. " : $"{hosts} hosts imported. ") +
+        (keys == 1 ? "Import this private key, or select a saved one." : "Import these private keys, or select saved ones.");
     internal static string NotSelected => Zh ? "未选择" : "Not selected";
     internal static string Done => Zh ? "完成" : "Done";
     internal static string NeedsKey => Zh ? "需选择私钥" : "Select a private key";
@@ -83,6 +88,11 @@ internal static partial class Strings
         if (problem.Str("jump") is { Length: > 0 } jump) return Zh ? $"跳板机 {jump} 无法导入" : $"Jump host {jump} can't be imported";
         return problem.Str("reason") switch
         {
+            // These two are no settings, and there is nothing in the file by their names.
+            "line" when name == "Unknown" => Zh ? $"{problem.Str("file")} 第 {problem.Int("line")} 行无法识别，无法导入" :
+                $"Line {problem.Int("line")} of {problem.Str("file")} isn't recognized, can't be imported",
+            "line" when name == "Encoding" => Zh ? $"{problem.Str("file")} 不是 UTF-8 编码，无法导入" :
+                $"{problem.Str("file")} isn't UTF-8 text, can't be imported",
             "line" => Zh ? $"{problem.Str("file")} 第 {problem.Int("line")} 行的 {name} 无效，无法导入" :
                 $"{name} on line {problem.Int("line")} of {problem.Str("file")} is invalid, can't be imported",
             "jumpChain" => Zh ? $"经过 {problem.Int("count")} 台跳板机，无法导入" : $"Goes through {problem.Int("count")} jump hosts, can't be imported",

@@ -702,6 +702,73 @@ internal static unsafe class Program
         choices = new ImportChoices(list, "code");
         Check("code:add");
         Expect(choices.Groups.Length, 2);
+        // It is still the one that was asked for in a list that was made anew.
+        choices = choices.On(List("b", string.Join(',', rows, Row(6, "other", "new", add)), Row(5, "code", "new", add)));
+        Check("code:add");
+        choices = choices.On(List("c", rows, Row(5, "code", "new", add + ",\"digest\":\"moved\"")));
+        Check("code:add");
+
+        // A host that would become another one takes over no choice.
+        const string change = "\"changes\":[{\"field\":\"address\",\"from\":\"10.0.0.9\",\"to\":\"10.0.0.2\"}]";
+        foreach (string other in new[] { "\"digest\":\"two\"," + change, "\"digest\":\"one\"",
+            "\"digest\":\"one\",\"via\":[\"gate\"]," + change, "\"digest\":\"one\",\"savedName\":\"NAS\"," + change })
+        {
+            string Nas(string more) => string.Join(',', Row(0, "app", "new", add), Row(2, "nas", "sameName", $"{either},{more}"));
+            choices = new ImportChoices(List("a", Nas("\"digest\":\"one\"," + change)));
+            choices.Pick(choices.Row(2), "update");
+            choices.Set(choices.Row(0), false);
+            choices = choices.On(List("b", Nas("\"digest\":\"one\"," + change)));
+            Check("nas:update");
+            choices = choices.On(List("c", Nas(other)));
+            Check("");
+            choices.Set(choices.Row(2), true);
+            Check("nas:add");
+        }
+    }
+
+    // Only a private key that the page names beside a ticked box may be read without another click.
+    private static void CheckImportKeys()
+    {
+        static JsonElement List(string keys) => JsonDocument.Parse($$"""
+            {"revision":"a","codeHosts":[],"groups":[{"name":"config","rows":[
+              {"id":0,"name":"one","status":"new","checked":true,"actions":["add"]},
+              {"id":1,"name":"two","status":"changedBoth","actions":["update","add"]}]}],"keys":[{{keys}}]}
+            """).RootElement;
+        const string one = """{"name":"k","path":"C:\\k","rows":[0]}""", none = """{"name":"gone","path":null,"rows":[0]}""";
+        var choices = new ImportChoices(List(one + "," + none));
+        string Reads() => string.Join(' ', choices.KeysToRead);
+        void Check(string shown, string read)
+        {
+            string names = string.Join(' ', choices.Keys.Select(k => k.Name));
+            if (names != shown || Reads() != read) throw new Exception($"Import shows the keys [{names}] and reads [{Reads()}]");
+        }
+        Check("k", "");
+        choices.WithKeys = true;
+        Check("k", @"C:\k");
+        // Saved as a new host this one needs a key that the page does not name.
+        choices.Pick(choices.Row(1), "add");
+        Check("k", @"C:\k");
+        // A box that went away comes back empty.
+        choices.Set(choices.Row(0), false);
+        Check("", "");
+        choices.Set(choices.Row(0), true);
+        Check("k", "");
+        choices.WithKeys = true;
+        choices = choices.On(List(one));
+        Check("k", @"C:\k");
+        choices = choices.On(List(one.Replace("C:", "D:")));
+        Check("k", "");
+
+        // The reasons of the kernel that are no settings are put into words.
+        foreach (string reason in new[] { "Unknown", "Encoding" })
+        {
+            var row = ImportRow.Read(JsonDocument.Parse($$$"""
+                {"id":0,"name":"a","status":"unsupported","problem":{"reason":"line","name":"{{{reason}}}","file":"config","line":3}}
+                """).RootElement);
+            if (Strings.ImportStatus(row, choices) is var text && (text.Contains(reason) || !text.Contains("config"))) throw new Exception(text);
+        }
+        if (Strings.Language != "zh" && (Strings.ImportKeys(["a"]).Contains("keys") || !Strings.ImportKeys(["a", "b"]).Contains("keys")))
+            throw new Exception(Strings.ImportKeys(["a"]));
     }
 
     private static void CheckSettingsKeys()
@@ -733,6 +800,7 @@ internal static unsafe class Program
         })
             if (WindowLayout.CloseOnExit(last, settings, editing) != close)
                 throw new Exception("Unexpected window close on session exit");
+        CheckImportKeys();
         CheckTerminalKeys();
         CheckDisconnectNotes();
         CheckSettingsKeys();
