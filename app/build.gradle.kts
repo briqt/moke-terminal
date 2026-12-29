@@ -153,6 +153,8 @@ android {
                 "--add-exports=java.base/jdk.internal.ref=ALL-UNNAMED",
                 "--add-opens=java.desktop/java.awt.font=ALL-UNNAMED",
             )
+            // One process runs every test, and what the simulated system keeps between them adds up.
+            it.maxHeapSize = "1g"
             it.systemProperty("jna.library.path", hostLibDir.absolutePath)
             // The short form leaves out the message, and a build server keeps nothing but this log.
             it.testLogging.exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL

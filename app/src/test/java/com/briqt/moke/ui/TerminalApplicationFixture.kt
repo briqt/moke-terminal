@@ -5,6 +5,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.briqt.moke.MokeApplication
 import com.briqt.moke.kernel.markKernelUnavailable
 import com.briqt.moke.terminal.KernelHost
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
@@ -12,10 +13,26 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.util.ReflectionHelpers
+
+private var latest: MokeApplication? = null
+
+/**
+ * Its coroutines go on, and collect what is shared by the whole process. That would keep every application of a run
+ * in memory. A test may go on with one that it has finished, so this waits for the next.
+ */
+private fun MokeApplication.release() {
+    kernelHost.scope.cancel()
+    ReflectionHelpers.getField<CoroutineScope>(sessions, "scope").cancel()
+}
 
 /** A failed shutdown leaves the process-wide kernel unsafe to reuse. */
 internal fun finishTerminalApplication(timeoutMs: Long = 5_000L, advanceMain: Boolean = true) = runBlocking {
     val app = ApplicationProvider.getApplicationContext<MokeApplication>()
+    if (latest !== app) {
+        latest?.release()
+        latest = app
+    }
     try {
         withTimeout(timeoutMs) {
             app.maintenance?.join()
