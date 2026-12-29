@@ -545,7 +545,9 @@ impl Platform {
             // An interactive terminal may wait for a person to enter a
             // credential; background dials keep the 30-second limit.
             let timeout = match request {
-                HostRequest::Authenticate { .. } if self.asks() => self.port.interactive_credential_timeout,
+                HostRequest::Authenticate { .. } if self.asks() || self.port.credential_prompt => {
+                    self.port.interactive_credential_timeout
+                }
                 _ => None,
             };
             self.port

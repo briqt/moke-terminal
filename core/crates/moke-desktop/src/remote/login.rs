@@ -32,6 +32,7 @@ struct ControlLogin {
     command: u64,
     cancelled: Arc<AtomicBool>,
     abort: Option<oneshot::Sender<()>>,
+    deadline: Option<u64>,
 }
 
 struct ChangedKey {
@@ -48,7 +49,9 @@ struct State {
     write: Option<(RequestId, u64)>,
     system: Option<Lookup>,
     authenticated: bool,
-    saved_password: Option<String>,
+    saved_password: Option<(String, u64)>,
+    confirmed: Vec<(String, u64)>,
+    needs_credential: bool,
     control_needed: bool,
     control: Option<ControlLogin>,
     jump: bool,
@@ -65,6 +68,7 @@ pub struct Login {
     cancel: Arc<AtomicBool>,
     stopped: AtomicBool,
     pub(crate) cleanup: bool,
+    pub(super) entered: Arc<AtomicBool>,
     state: Lock<State>,
     notify: Box<dyn Fn(&'static str, Value) + Send + Sync>,
 }
@@ -86,6 +90,7 @@ impl Login {
             cancel,
             stopped: AtomicBool::new(false),
             cleanup: false,
+            entered: Default::default(),
             state: Default::default(),
             notify: Box::new(notify),
         })
@@ -101,6 +106,7 @@ impl Login {
             cancel: Default::default(),
             stopped: AtomicBool::new(false),
             cleanup: true,
+            entered: Default::default(),
             state: Default::default(),
             notify: Box::new(|_, _| {}),
         })
@@ -283,8 +289,12 @@ impl Login {
         })
     }
     fn reject_saved(&self, state: &mut State) {
-        if let Some(id) = state.saved_password.take() {
-            self.catalog.rejected_passwords.lock().unwrap().insert(id);
+        if let Some((id, tag)) = state.saved_password.take() {
+            self.catalog
+                .rejected_passwords
+                .lock()
+                .unwrap()
+                .insert(id, tag);
         }
     }
 
@@ -296,9 +306,18 @@ impl Login {
         if matches!(error, SshError::AuthFailed) {
             self.reject_saved(&mut state);
         }
-        if !state.control_needed {
-            state.control_needed = true;
-            (self.notify)("controlRequired", json!({"attempt":self.attempt}));
+        // A password/passphrase request can be handled by the host form.
+        // A server conversation needs a fresh terminal login instead.
+        let challenge = matches!(error, SshError::AuthInput) && !state.needs_credential;
+        if challenge {
+            state.failure = Some("controlChallenge");
+        }
+        if challenge || !state.control_needed {
+            state.control_needed = !challenge;
+            (self.notify)(
+                "controlRequired",
+                json!({"attempt":self.attempt,"challenge":challenge}),
+            );
         }
     }
 
@@ -336,6 +355,7 @@ impl Login {
                 command,
                 cancelled,
                 abort: Some(tx),
+                deadline: None,
             });
         }
         let result = tokio::select! {
@@ -349,14 +369,22 @@ impl Login {
             }),
         };
         let mut state = self.state.lock().unwrap();
-        state.control = None;
+        let expired = state
+            .control
+            .take()
+            .and_then(|c| c.deadline)
+            .is_some_and(|deadline| !self.base.before_deadline(deadline));
         if let Some(q) = state.pending.take() {
             self.dismiss(q.id);
         }
         if result.is_ok() {
             state.control_needed = false;
         }
-        result.map_err(|error| state.failure.take().unwrap_or(error))
+        result.map_err(|error| match error {
+            "closed" | "cancelled" => error,
+            _ if expired => "timeout",
+            _ => state.failure.take().unwrap_or(error),
+        })
     }
 
     pub fn on_jump(&self) -> bool {
@@ -440,6 +468,12 @@ impl Login {
             s.failure = Some("conflict");
             return Err("stale");
         }
+        if matches!(prompt, Prompt::Password(_)) {
+            if let Some(control) = &mut s.control {
+                control.deadline = None;
+            }
+            self.entered.store(true, Ordering::Release);
+        }
         q.tx.send(prompt).map_err(|_| "stale")
     }
     pub fn stop(&self) {
@@ -490,6 +524,10 @@ impl Login {
             let mut s = self.state.lock().unwrap();
             self.check(id, &s)?;
             if s.authenticated && self.host.uses_mosh() && s.control.is_none() {
+                if key.is_some() {
+                    return Err("cancelled");
+                }
+                s.needs_credential = true;
                 return Err("authInput");
             }
             if s.control
@@ -642,23 +680,27 @@ impl Login {
                     }
                     Zeroizing::new(std::mem::take(&mut row.record.password))
                 };
-                if self
-                    .catalog
-                    .rejected_passwords
-                    .lock()
-                    .unwrap()
-                    .contains(&hop.id)
-                {
-                    pass = Zeroizing::new(String::new());
-                }
-                if pass.is_empty() {
+                let (tag, rejected) = {
+                    use std::hash::BuildHasher;
+                    let saved = self.catalog.rejected_passwords.lock().unwrap();
+                    let tag = saved.hasher().hash_one(&*pass);
+                    (tag, saved.get(&hop.id) == Some(&tag))
+                };
+                if pass.is_empty() || rejected {
                     let Prompt::Password(input) = self.question(id, jump, "password", None).await?
                     else {
                         return Err("invalid");
                     };
+                    if rejected && input == pass {
+                        self.state
+                            .lock()
+                            .unwrap()
+                            .confirmed
+                            .push((hop.id.clone(), tag));
+                    }
                     pass = input;
                 } else {
-                    self.state.lock().unwrap().saved_password = Some(hop.id.clone());
+                    self.state.lock().unwrap().saved_password = Some((hop.id.clone(), tag));
                 }
                 (None, pass)
             }
@@ -729,19 +771,25 @@ impl Login {
             return Err("unsupported");
         }
         match request {
-            HostRequest::Prepare => Ok(HostAnswer::Commands {
-                startup: self.host.card["startupCommand"]
-                    .as_str()
-                    .filter(|s| {
-                        !self.host.restoring && !s.is_empty() && self.host.card["tmux"] != true
-                    })
-                    .map(str::to_owned),
-                login: self.host.card["loginCommand"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .to_owned(),
-                trust_wait: !self.host.target.host.telnet || self.host.target.jump.is_some(),
-            }),
+            HostRequest::Prepare => {
+                let mut state = self.state.lock().unwrap();
+                state.needs_credential = false;
+                state.confirmed.clear();
+                Ok(HostAnswer::Commands {
+                    startup: self.host.card["startupCommand"]
+                        .as_str()
+                        .filter(|s| {
+                            !self.host.restoring && !s.is_empty() && self.host.card["tmux"] != true
+                        })
+                        .map(str::to_owned),
+                    login: self.host.card["loginCommand"]
+                        .as_str()
+                        .filter(|_| !self.host.restoring)
+                        .unwrap_or_default()
+                        .to_owned(),
+                    trust_wait: !self.host.target.host.telnet || self.host.target.jump.is_some(),
+                })
+            }
             HostRequest::Route { jump, .. } => {
                 self.hop(jump)?;
                 {
@@ -783,6 +831,9 @@ impl Login {
                 .await
             }
             HostRequest::Authenticate { jump } if self.host.config.is_none() => {
+                if let Some(c) = &mut self.state.lock().unwrap().control {
+                    c.deadline = Some(deadline);
+                }
                 self.authenticate(id, jump).await
             }
             HostRequest::Authenticated { .. } => {
@@ -790,6 +841,14 @@ impl Login {
                 let mut state = self.state.lock().unwrap();
                 self.check(id, &state)?;
                 state.saved_password = None;
+                if !state.confirmed.is_empty() {
+                    let mut rejected = self.catalog.rejected_passwords.lock().unwrap();
+                    for (id, tag) in state.confirmed.drain(..) {
+                        if rejected.get(&id) == Some(&tag) {
+                            rejected.remove(&id);
+                        }
+                    }
+                }
                 state.authenticated = true;
                 drop(state);
                 if let Some(config) = &self.host.config {

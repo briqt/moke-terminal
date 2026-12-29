@@ -719,3 +719,125 @@ async fn check_rejected_password(d: &Desktop) {
     assert_eq!(next.open_failure("MoshTimeout", None), "moshTimeout");
     cat.finish().await;
 }
+
+#[test]
+fn mosh_control_demands_the_right_kind_of_input() {
+    let d = desktop_with_hosts(
+        json!({}),
+        json!([
+            {"id":"saved","host":"node","username":"test","password":"one","useMosh":true}
+        ]),
+    );
+    d.handle().block_on(async {
+        tokio::time::timeout(Duration::from_secs(10), check_credentials(&d))
+            .await
+            .unwrap();
+    });
+}
+
+async fn check_credentials(d: &Desktop) {
+    let cat = &d.catalog;
+    let card = cat.list().await.unwrap()["hosts"][0].clone();
+    let host = cat.resolve(&card).await.unwrap();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let login = |attempt| {
+        let tx = tx.clone();
+        Login::new(
+            d.port.clone(),
+            host.clone(),
+            attempt,
+            cat.clone(),
+            Default::default(),
+            move |event, value| {
+                if event == "ask" || event == "controlRequired" {
+                    tx.send((event, value)).unwrap();
+                }
+            },
+        )
+    };
+    let auth = HostRequest::Authenticate { jump: false };
+    let accepted = HostRequest::Authenticated { approval: None };
+    let mut id = request(d);
+    let first = login(1);
+    assert!(matches!(
+        first.reply(id, auth.clone(), u64::MAX).await,
+        HostAnswer::Password { .. }
+    ));
+    first.failure(Some(&moke_ssh::SshError::AuthFailed));
+    id.owner.serial = 2;
+    let second = login(2);
+    let expected = second.reply(id, auth.clone(), u64::MAX);
+    tokio::pin!(expected);
+    let (event, ask) = tokio::select! {
+        _=&mut expected=>panic!("expected a question"),
+        some=rx.recv()=>some.unwrap(),
+    };
+    assert_eq!(event, "ask");
+    second
+        .answer(
+            2,
+            ask["ask"].as_u64().unwrap(),
+            Prompt::Password("one".to_string().into()),
+        )
+        .unwrap();
+    assert!(matches!(expected.await, HostAnswer::Password { .. }));
+    assert!(second.entered.load(Ordering::Acquire));
+    assert!(!cat.rejected_passwords.lock().unwrap().is_empty());
+    id.generation += 1;
+    assert!(matches!(
+        second.reply(id, accepted.clone(), u64::MAX).await,
+        HostAnswer::Done
+    ));
+    assert!(cat.rejected_passwords.lock().unwrap().is_empty());
+    let third = login(3);
+    id.owner.serial = 3;
+    assert!(
+        matches!(third.reply(id,auth.clone(),u64::MAX).await,HostAnswer::Password{value} if value=="one")
+    );
+    third.failure(Some(&moke_ssh::SshError::AuthFailed));
+    {
+        let mut guard = cat.writes.lock().await;
+        let mut saved = cat.hosts(&guard).await.unwrap().0.remove(0);
+        let base = encoded(&saved);
+        saved.record.password = "two".into();
+        cat.submit(
+            &mut guard,
+            StoreEdit::HostPut {
+                entry: encoded(&saved),
+                editing: true,
+                base: Some(base),
+            },
+            &AtomicBool::new(false),
+        )
+        .await
+        .unwrap();
+    }
+    id.owner.serial = 4;
+    let fourth = login(4);
+    assert!(
+        matches!(fourth.reply(id,auth,u64::MAX).await,HostAnswer::Password{value} if value=="two")
+    );
+    assert!(cat.rejected_passwords.lock().unwrap().is_empty());
+    id.generation += 1;
+    assert!(matches!(
+        fourth.reply(id, accepted, u64::MAX).await,
+        HostAnswer::Done
+    ));
+    id.generation += 1;
+    let verify = HostRequest::Verify {
+        jump: false,
+        algorithm: "key".into(),
+        fingerprint: "unknown".into(),
+        legacy: None,
+    };
+    assert!(matches!(
+        fourth.reply(id, verify, u64::MAX).await,
+        HostAnswer::Failed
+    ));
+    assert!(rx.try_recv().is_err());
+    fourth.control_login_needed(&moke_ssh::SshError::AuthInput);
+    let (event, notice) = rx.try_recv().unwrap();
+    assert_eq!(event, "controlRequired");
+    assert_eq!(notice["challenge"], true);
+    cat.finish().await;
+}

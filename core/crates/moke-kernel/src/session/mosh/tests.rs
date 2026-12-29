@@ -732,7 +732,7 @@ mod control {
 
     fn slot(dials: watch::Sender<Vec<Arc<Fake>>>, gate: watch::Receiver<bool>) -> Arc<Slot<Fake>> {
         Slot::new(
-            Box::new(move || {
+            Box::new(move |_| {
                 let dials = dials.clone();
                 let mut gate = gate.clone();
                 Box::pin(async move {
@@ -747,6 +747,7 @@ mod control {
             }),
             8,
             Duration::from_secs(45),
+            Default::default(),
             tokio::runtime::Handle::current(),
         )
     }
@@ -784,6 +785,30 @@ mod control {
         tokio::time::advance(Duration::from_secs(46)).await;
         tokio::task::yield_now().await;
         assert_eq!(second.closes.load(Ordering::Acquire), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_entered_credential_keeps_an_idle_control_until_close() {
+        let entered = Arc::new(AtomicBool::new(false));
+        let slot = Slot::new(
+            Box::new(|_| Box::pin(async { Err(Unreached::Asks) })),
+            8,
+            Duration::from_secs(45),
+            entered.clone(),
+            tokio::runtime::Handle::current(),
+        );
+        let conn = Arc::new(Fake::default());
+        conn.release.send_replace(true);
+        entered.store(true, Ordering::Release);
+        slot.put(conn.clone());
+        assert_eq!(slot.run("before".into()).await.as_deref(), Ok("before"));
+        tokio::task::yield_now().await;
+        tokio::time::advance(Duration::from_secs(46)).await;
+        tokio::task::yield_now().await;
+        assert_eq!(slot.run("after".into()).await.as_deref(), Ok("after"));
+        assert_eq!(conn.closes.load(Ordering::Acquire), 0);
+        slot.close();
+        assert_eq!(conn.closes.load(Ordering::Acquire), 1);
     }
 
     #[tokio::test(start_paused = true)]
@@ -940,7 +965,7 @@ mod control {
         let dials = Arc::new(AtomicUsize::new(0));
         let counted = dials.clone();
         let slot: Arc<Slot<Fake>> = Slot::new(
-            Box::new(move || {
+            Box::new(move |_| {
                 let counted = counted.clone();
                 Box::pin(async move {
                     // Connecting needs the runtime's timers.
@@ -955,6 +980,7 @@ mod control {
             }),
             8,
             Duration::from_secs(45),
+            Default::default(),
             kernel.handle().clone(),
         );
         let (conn, hold) = block_on(slot.borrow()).unwrap();
@@ -976,7 +1002,7 @@ mod control {
         let slot: Arc<Slot<Fake>> = Slot::new(
             Box::new({
                 let dials = dials.clone();
-                move || {
+                move |_| {
                     dials.fetch_add(1, Ordering::AcqRel);
                     let answer = *name.borrow();
                     Box::pin(async move { Err(answer) })
@@ -984,6 +1010,7 @@ mod control {
             }),
             8,
             Duration::from_secs(45),
+            Default::default(),
             tokio::runtime::Handle::current(),
         );
         let count = || dials.load(Ordering::Acquire);
@@ -1021,7 +1048,7 @@ mod control {
         let calls = Arc::new(AtomicUsize::new(0));
         let count = calls.clone();
         let slot = Slot::new(
-            Box::new(move || {
+            Box::new(move |_| {
                 let n = count.fetch_add(1, Ordering::AcqRel);
                 Box::pin(async move {
                     match n {
@@ -1037,6 +1064,7 @@ mod control {
             }),
             8,
             Duration::from_secs(45),
+            Default::default(),
             tokio::runtime::Handle::current(),
         );
         assert_eq!(slot.run("list".into()).await, Err(Unreached::Asks));
@@ -1083,6 +1111,7 @@ mod admission {
     fn options() -> MoshOptions {
         MoshOptions {
             control_login: None,
+            entered: Default::default(),
             startup: None,
             observer: None,
             suppress_login: true,

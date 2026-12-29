@@ -87,6 +87,8 @@ pub struct Port {
     pub(crate) configured_ssh: Option<Arc<ConfiguredSsh>>,
     pub(crate) handle: Handle,
     pub(crate) interactive_credential_timeout: Option<Duration>,
+    // A control login has a credential form but no terminal for server questions.
+    pub(crate) credential_prompt: bool,
     #[cfg(feature = "vt")]
     pub(crate) effects: Arc<tokio::sync::Semaphore>,
     #[cfg(feature = "vt")]
@@ -145,6 +147,7 @@ impl Port {
         Self {
             handle: handle.clone(),
             interactive_credential_timeout: None,
+            credential_prompt: false,
             local_ssh: None,
             configured_ssh: None,
             #[cfg(feature = "vt")]
@@ -964,7 +967,7 @@ mod bridge_tests {
 
     #[cfg(feature = "vt")]
     #[tokio::test(start_paused = true)]
-    async fn only_visible_sessions_use_the_optional_credential_timeout() {
+    async fn visible_sessions_and_control_forms_use_the_optional_credential_timeout() {
         use crate::identity::SessionNetworkEpoch;
         use crate::platform::{DialApproval, NetworkDial, Platform};
         use moke_ssh::{Hop, hooks::AsyncHooks};
@@ -1019,7 +1022,10 @@ mod bridge_tests {
             assert_eq!(measure(port.clone(), 1, true).await, 30_000);
             let port = port.with_interactive_credential_timeout(Duration::from_secs(150));
             assert_eq!(measure(port.clone(), 2, false).await, 30_000);
-            assert_eq!(measure(port, 3, true).await, 150_000);
+            assert_eq!(measure(port.clone(), 3, true).await, 150_000);
+            let mut login = port.with_interactive_credential_timeout(Duration::from_secs(100));
+            login.credential_prompt = true;
+            assert_eq!(measure(login, 4, false).await, 100_000);
         })
         .await
         .unwrap();

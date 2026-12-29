@@ -68,6 +68,7 @@ fn seed(id: &str) -> Seed {
 fn options() -> MoshOptions {
     MoshOptions {
         control_login: None,
+        entered: Default::default(),
         startup: None,
         observer: None,
         suppress_login: true,
@@ -295,7 +296,7 @@ async fn type_line(session: &Session, line: &str) {
 
 /// A separate connection that counts processes carrying the instance marker.
 async fn instances(dialer: &Dialer, instance: &str) -> usize {
-    let route = dialer.connect(false).await.expect("inspection connection");
+    let route = dialer.connect(false, false).await.expect("inspection connection");
     let script = format!(
         "python3 -c \"import os,sys; m=sys.argv[1].encode(); print(sum(1 for p in os.listdir('/proc') if p.isdigit() and m in open('/proc/'+p+'/cmdline','rb').read()))\" MOKE_MOSH_INSTANCE=\"{instance}\" 2>/dev/null"
     );
@@ -594,7 +595,7 @@ fn closing_before_commit_after_commit_or_after_the_client_started_leaves_no_serv
                 ..Default::default()
             };
             let (op4, guard, hooks) = open(&kernel, 7, launcher.clone(), hooks).await;
-            let check = inspect.connect(false).await.unwrap();
+            let check = inspect.connect(false, false).await.unwrap();
             let waiting = tokio::time::timeout(Duration::from_secs(25), async {
                 loop {
                     let command = format!("test -p {path} && printf ready");

@@ -32,6 +32,8 @@ pub type ControlLogin = Arc<dyn Fn(&SshError) + Send + Sync>;
 /// How a mosh terminal starts, besides its seed.
 pub struct MoshOptions {
     pub control_login: Option<ControlLogin>,
+    /// Set when opening this connection has required user-entered credentials.
+    pub entered: Arc<AtomicBool>,
     pub startup: Option<String>,
     pub observer: Option<String>,
     pub suppress_login: bool,
@@ -204,12 +206,14 @@ impl Drop for Withdraw {
 }
 
 impl Dialer {
-    async fn connect(&self, keepalive: bool) -> Result<Arc<SshSession>, SshError> {
+    async fn connect(&self, keepalive: bool, interactive: bool) -> Result<Arc<SshSession>, SshError> {
         let server = self.server.get().cloned().ok_or(SshError::Cancelled)?;
         let turn = self.prompts.clone().lock_owned().await;
         let (notices, mut progress) = mpsc::channel(4);
+        let mut port = self.port.clone();
+        port.credential_prompt = interactive;
         let platform = Arc::new(Platform {
-            port: self.port.clone(),
+            port,
             root: self.root,
             target: self.target.clone(),
             epoch: SessionNetworkEpoch(self.epoch),
@@ -316,11 +320,11 @@ impl Port {
         let control = session.clone();
         let report = options.control_login.clone();
         let slot: Arc<Slot<SshSession>> = Slot::new(
-            Box::new(move || {
+            Box::new(move |interactive| {
                 let control = control.clone();
                 let report = report.clone();
                 Box::pin(async move {
-                    match control.connect(true).await {
+                    match control.connect(true, interactive).await {
                         Ok(route) => Ok(route),
                         Err(e @ (SshError::AuthInput | SshError::AuthFailed)) if report.is_some() => {
                             if let Some(report) = report {
@@ -334,6 +338,7 @@ impl Port {
             }),
             OPENINGS,
             IDLE,
+            options.entered.clone(),
             self.handle.clone(),
         );
         #[cfg(test)]
@@ -390,7 +395,7 @@ async fn settle(
                 // Prefer a connection that is still authenticated; otherwise
                 // this guard's own root can still authenticate after the session.
                 // Another server than the one it ran on has nothing to clean up.
-                let dial = async || dialer.connect(false).await.ok();
+                let dial = async || dialer.connect(false, false).await.ok();
                 slot::clean(slot.take(), dial, script, by).await;
                 cell.report(Event::CleanedUp);
             }

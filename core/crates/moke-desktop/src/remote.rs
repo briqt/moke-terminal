@@ -90,8 +90,8 @@ impl Directory {
 }
 
 pub struct Catalog {
-    // Remember only IDs for this process. Never cache the rejected secrets.
-    rejected_passwords: std::sync::Mutex<std::collections::HashSet<String>>,
+    // Per-process change tokens, never the passwords or a persistent digest.
+    rejected_passwords: std::sync::Mutex<std::collections::HashMap<String, u64>>,
     directory: watch::Sender<Directory>,
     config: Option<config::Source>,
     changes: watch::Sender<u64>,
@@ -200,7 +200,21 @@ impl Catalog {
     // edit has already checked. Even read-only projections take the guard.
     async fn hosts(&self, _guard: &MutexGuard<'_, u64>) -> Result<(Vec<Stored<RestoreHost>>, u64)> {
         let (bytes, lineage) = self.read(Block::Hosts).await?;
-        let records = rows(bytes.as_ref(), storage_id, invalid_id).map_err(|_| "read")?;
+        let records = rows::<RestoreHost>(bytes.as_ref(), storage_id, invalid_id).map_err(|_| "read")?;
+        {
+            let mut rejected = self.rejected_passwords.lock().unwrap();
+            if !rejected.is_empty() {
+                let hasher = rejected.hasher().clone();
+                rejected.retain(|id, tag| {
+                    records.iter().any(|row| {
+                        use std::hash::BuildHasher;
+                        &row.record.id == id
+                            && !row.record.password.is_empty()
+                            && hasher.hash_one(&row.record.password) == *tag
+                    })
+                });
+            }
+        }
         let mut directory = Directory::default();
         for row in &records {
             directory.remember(row)

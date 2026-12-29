@@ -5,6 +5,7 @@
 //! by commands and forwards, retired when idle or unresponsive.
 use crate::session::{Hold, Io, Lend, Unreached};
 use moke_ssh::{ExecOutcome, SshError, SshSession};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::{
     future::Future,
     sync::{Arc, Mutex, Weak},
@@ -111,7 +112,7 @@ pub(crate) async fn clean<C: Conn, D: Future<Output = Option<Arc<C>>>>(
     }
 }
 
-pub(crate) type Dial<C> = Box<dyn Fn() -> Io<Result<Arc<C>, Unreached>> + Send + Sync>;
+pub(crate) type Dial<C> = Box<dyn Fn(bool) -> Io<Result<Arc<C>, Unreached>> + Send + Sync>;
 
 #[derive(PartialEq)]
 enum Use {
@@ -140,6 +141,7 @@ pub(crate) struct Slot<C: Conn> {
     /// Shared by command channels and forwards on this connection.
     openings: Arc<Semaphore>,
     idle: Duration,
+    entered: Arc<AtomicBool>,
     handle: tokio::runtime::Handle,
 }
 
@@ -148,6 +150,7 @@ impl<C: Conn> Slot<C> {
         dial: Dial<C>,
         openings: usize,
         idle: Duration,
+        entered: Arc<AtomicBool>,
         handle: tokio::runtime::Handle,
     ) -> Arc<Self> {
         Arc::new_cyclic(|me| Self {
@@ -165,6 +168,7 @@ impl<C: Conn> Slot<C> {
             dial,
             openings: Arc::new(Semaphore::new(openings)),
             idle,
+            entered,
             handle,
         })
     }
@@ -250,7 +254,7 @@ impl<C: Conn> Slot<C> {
         if let Some(conn) = stale {
             conn.close();
         }
-        let dialed = (self.dial)().await;
+        let dialed = (self.dial)(usage == Use::Login).await;
         let mut state = self.state.lock().unwrap();
         let other = matches!(dialed, Err(Unreached::OtherServer));
         state.elsewhere = other.then(Instant::now);
@@ -270,7 +274,11 @@ impl<C: Conn> Slot<C> {
 
     /// Starts the idle timer once nothing uses the connection.
     fn schedule(&self, state: &mut State<C>) {
-        if state.closed || state.busy > 0 || state.holds > 0 || state.current.is_none() {
+        // An idle timeout must not strand a terminal whose control connection
+        // cannot be rebuilt without asking the person who opened it.
+        if state.closed || state.busy > 0 || state.holds > 0 || state.current.is_none()
+            || self.entered.load(Ordering::Acquire)
+        {
             return;
         }
         state.timer += 1;
@@ -283,7 +291,9 @@ impl<C: Conn> Slot<C> {
             tokio::time::sleep(idle).await;
             let expired = {
                 let mut state = slot.state.lock().unwrap();
-                if state.timer != timer || state.busy > 0 || state.holds > 0 {
+                if state.timer != timer || state.busy > 0 || state.holds > 0
+                    || slot.entered.load(Ordering::Acquire)
+                {
                     return;
                 }
                 state.current.take()
