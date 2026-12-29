@@ -12,11 +12,15 @@ EN = "### Android\n\n- First\n- Second\n\n#### Fixed\n- Detail\n\n### Windows\n\
 ZH = "### Android\n\n- 第一\n- 第二\n\n#### 修复\n- 细节\n\n### Windows\n\n- 预览"
 
 
-def run(en=EN, zh=ZH, version="1.2.3", options=()):
+def run(en=EN, zh=ZH, version="1.2.3", options=(), windows_version=None):
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         (root / "app").mkdir()
         (root / "app/build.gradle.kts").write_text(f'    versionName = "{version}"\n', encoding="utf-8")
+        (root / "windows/app").mkdir(parents=True)
+        (root / "windows/app/MokeTerminal.csproj").write_text(
+            f"<Project><PropertyGroup><Version>{windows_version or version}</Version></PropertyGroup></Project>",
+            encoding="utf-8")
         for name, body in (("CHANGELOG.md", en), ("CHANGELOG.zh-CN.md", zh)):
             (root / name).write_text(
                 f"# Changelog\n\n## [{version}]\n\n{body}\n\n## [1.0.0]\n\n- Older\n", encoding="utf-8")
@@ -59,6 +63,11 @@ class ReleaseNotesTest(unittest.TestCase):
         page = self.output("### Android\n- A", "### Android\n- 甲", "1.2.3-rc.4")
         self.assertNotIn("Windows", page)
         self.assertIn("/download/v1.2.3-rc.4/moke-terminal-v1.2.3-rc.4.apk)", page)
+
+    def test_windows_version_includes_prerelease(self):
+        for options in ((), ("--json",)):
+            self.assertIn("Windows Version", self.rejected(
+                version="1.2.3-rc.4", windows_version="1.2.3", options=options))
 
     def test_languages_must_match(self):
         self.assertIn("differ between languages", self.rejected(zh=ZH + "\n- 多一条"))

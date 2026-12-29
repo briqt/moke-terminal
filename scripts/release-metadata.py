@@ -15,6 +15,7 @@ for the apps, which show only their own platform and language.
 import json
 import re
 import sys
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 DOWNLOADS = "https://github.com/briqt/moke-terminal/releases/download"
@@ -106,6 +107,9 @@ def load(tag):
     assignment = rf'[ \t]*versionName[ \t]*=[ \t]*"{re.escape(version)}"[ \t]*'
     if len(candidates) != 1 or not re.fullmatch(assignment, candidates[0]):
         sys.exit("Expected a single literal versionName matching the release tag")
+    project = ET.parse("windows/app/MokeTerminal.csproj")
+    if [node.text for node in project.findall("PropertyGroup/Version")] != [version]:
+        sys.exit("Expected a single Windows Version matching the release tag")
     bodies = {language: section(Path(name).read_text(encoding="utf-8"), version, name)
               for language, name in LANGUAGES.items()}
     notes = {language: parse(bodies[language], name) for language, name in LANGUAGES.items()}
