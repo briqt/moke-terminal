@@ -27,8 +27,9 @@ use windows_numerics::Vector2;
 #[derive(Clone)]
 pub struct Scene {
     pub frame: Arc<Frame>,
-    pub palette: moke_domain::colors::Palette,
-    pub high_contrast: bool,
+    pub colors: Arc<Colors>,
+    /// These, with what the program changed.
+    pub table: moke_vt::Palette,
     pub crop: i32,
     pub underline: Arc<[moke_vt::Span]>,
     pub selection: Option<(Point, Point)>,
@@ -237,17 +238,12 @@ pub async fn render(shared: Arc<Shared>, mut frames: tokio::sync::watch::Receive
     }
 }
 
-type Rgb = [u8; 3];
 fn channels(rgb: u32) -> Rgb {
     let [_, r, g, b] = rgb.to_be_bytes();
     [r, g, b]
 }
 fn packed([r, g, b]: Rgb) -> u32 {
     u32::from_be_bytes([0, r, g, b])
-}
-fn system(index: Gdi::SYS_COLOR_INDEX) -> Rgb {
-    let [r, g, b, _] = unsafe { Gdi::GetSysColor(index) }.to_le_bytes();
-    [r, g, b]
 }
 fn color([r, g, b]: Rgb, a: f32) -> D2D1_COLOR_F {
     D2D1_COLOR_F {
@@ -269,44 +265,39 @@ fn point(x: f32, y: f32) -> Vector2 {
     Vector2 { X: x, Y: y }
 }
 
-// Preserve ANSI entries changed by the terminal program. The seed is the
-// shared default, even when this window is showing the light palette.
-pub fn display_palette(
-    frame: &Frame,
-    mut palette: moke_domain::colors::Palette,
-) -> moke_domain::colors::Palette {
-    let seed = moke_domain::colors::palette("default", "");
-    for (index, base) in seed.ansi.into_iter().enumerate() {
-        let current = packed(frame.colors[index]);
-        if current != base {
-            palette.ansi[index] = current;
-        }
-    }
-    palette
+fn bright([r, g, b]: Rgb) -> bool {
+    r as u32 * 299 + g as u32 * 587 + b as u32 * 114 > 128000
 }
 
 impl Scene {
+    fn contrast(&self) -> bool {
+        self.colors.look == Look::Contrast
+    }
     fn paper(&self) -> Rgb {
-        if self.size.light == 2 {
-            return system(Gdi::COLOR_WINDOW);
-        }
-        channels(self.palette.bg)
+        self.table[257]
     }
     fn ink(&self) -> Rgb {
-        if self.size.light == 2 {
-            return system(Gdi::COLOR_WINDOWTEXT);
-        }
-        channels(self.palette.fg)
+        self.table[256]
     }
     fn palette(&self, index: i32, default: Rgb) -> Rgb {
-        if self.size.light == 2 {
+        if self.contrast() {
             return default;
         }
         match index {
             -1 => default,
-            0..=15 => channels(self.palette.ansi[index as usize]),
-            16..=255 => self.frame.colors[index as usize],
+            0..=255 => self.table[index as usize],
             _ => [(index >> 16) as u8, (index >> 8) as u8, index as u8],
+        }
+    }
+    /// The cursor, or a neutral one where its cell would hide it.
+    fn caret(&self, ground: Rgb) -> Rgb {
+        let own = self.table[258];
+        if bright(ground) != bright(own) {
+            own
+        } else if bright(own) {
+            [0; 3]
+        } else {
+            [255; 3]
         }
     }
     fn cursor_line(&self) -> i32 {
@@ -493,13 +484,11 @@ impl Device {
         self.configure(scene)?;
         let f = &scene.frame;
         let full = self.last.as_ref().is_none_or(|old| {
-            scene.size.light == 2
-                || old.size != scene.size
+            old.size != scene.size
                 || old.text != scene.text
                 || old.crop != scene.crop
-                || old.palette != scene.palette
-                || old.high_contrast != scene.high_contrast
-                || old.frame.colors != f.colors
+                || old.colors != scene.colors
+                || old.table != scene.table
                 || old.frame.size != f.size
                 || old.frame.modes.reverse != f.modes.reverse
         });
@@ -683,7 +672,7 @@ impl Painter<'_> {
     }
 
     fn row(&mut self, s: &Scene, row: &moke_vt::Row, line: i32, y: f32) -> Result<()> {
-        if s.high_contrast && s.size.light != 2 {
+        if s.colors.high {
             self.draw_row::<true>(s, row, line, y)
         } else {
             self.draw_row::<false>(s, row, line, y)
@@ -719,32 +708,23 @@ impl Painter<'_> {
                 if reversed {
                     std::mem::swap(&mut fg, &mut bg);
                 }
-                if flags & 4 != 0 && s.size.light != 2 {
+                if flags & 4 != 0 && !s.contrast() {
                     for i in 0..3 {
                         fg[i] = ((fg[i] as u16 + bg[i] as u16) / 2) as u8;
                     }
                 }
                 let selected = s.selected(line + f.first, c.col);
                 if selected {
-                    bg = if s.size.light == 2 {
-                        fg = system(Gdi::COLOR_HIGHLIGHTTEXT);
-                        system(Gdi::COLOR_HIGHLIGHT)
-                    } else if s.size.light == 0 {
-                        [49, 78, 121]
-                    } else {
-                        [177, 211, 254]
-                    };
+                    fg = s.colors.selected.0.unwrap_or(fg);
+                    bg = s.colors.selected.1;
                 }
                 if !selected && let Some(mark) = s.highlight(line, c.col) {
                     use moke_vt::engine::Highlight;
-                    (fg, bg) = match (mark, s.size.light) {
-                        (Highlight::Focus, 2) => (
-                            system(Gdi::COLOR_HIGHLIGHTTEXT),
-                            system(Gdi::COLOR_HIGHLIGHT),
-                        ),
-                        (Highlight::Match, 2) => {
-                            (system(Gdi::COLOR_WINDOW), system(Gdi::COLOR_WINDOWTEXT))
+                    (fg, bg) = match (mark, s.contrast()) {
+                        (Highlight::Focus, true) => {
+                            (s.colors.selected.0.unwrap_or(fg), s.colors.selected.1)
                         }
+                        (Highlight::Match, true) => (s.paper(), s.ink()),
                         (Highlight::Focus, _) => ([35, 26, 11], [255, 188, 62]),
                         (Highlight::Match, _) => (
                             fg,
@@ -757,16 +737,12 @@ impl Painter<'_> {
                 let here = cursor
                     && (c.col == f.cursor.col
                         || (c.width == Width::Double && c.col + 1 == f.cursor.col));
-                let bright =
-                    (bg[0] as u32 * 299 + bg[1] as u32 * 587 + bg[2] as u32 * 114) > 128000;
-                let caret = if s.size.light == 2 {
-                    fg
-                } else if bright {
-                    [20; 3]
-                } else {
-                    [246; 3]
-                };
                 let shape = if s.focus { f.shape } else { 3 };
+                let caret = if here && !s.contrast() {
+                    s.caret(bg)
+                } else {
+                    fg
+                };
                 if here && shape == 1 {
                     fg = bg;
                     bg = caret;

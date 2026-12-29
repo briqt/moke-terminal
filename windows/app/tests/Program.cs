@@ -34,6 +34,8 @@ internal static unsafe class Program
         Expect(Native.moke_cancel(host, 1000), -2);
         Expect(Send(host, 1, "invalid"), -2);
         Expect(Send(host, 0, "copy"), -2);
+        Expect(Native.moke_appearance(host, 1));
+        Expect(Native.moke_appearance(host, 3), -2);
         bool info = !panic && !immediate;
         if (info)
         {
@@ -876,7 +878,7 @@ internal static unsafe class Program
         CheckTitleEdits();
         CheckNetworkWait();
         CheckImportChoices();
-        Expect(sizeof(Native.Size), 28);
+        Expect(sizeof(Native.Size), 24);
         Expect(sizeof(Native.Pointer), 28);
         Expect(sizeof(Native.Key), 16);
         Expect(sizeof(KeyMessage), 48);

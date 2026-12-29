@@ -1,4 +1,4 @@
-# Terminal host ABI 3
+# Terminal host ABI 4
 
 Use the C calling convention and natural alignment from [moke.h](include/moke.h).
 Create one host per process. All windows share one UI thread. Pass the ABI constant
@@ -28,8 +28,7 @@ Detached shells keep running without rendering. Only process exit calls shutdown
 The reserved view MOKE_PREVIEW shows sample content through the same renderer.
 Bind and resize it like a terminal without open, focus or input. Detach when done.
 Pass physical client coordinates to resize, also on moves and after system
-setting changes, which can alter the smoothing of text. Light 0/1/2 means
-dark/light/system contrast. Append uint32 font to MokeSize. Use the same
+setting changes, which can alter the smoothing of text. Use the same
 font in moke_measure(dpi, cols, rows, font, out) and resize, including after
 settings changes. A zero extent suspends drawing. Focus takes the actual input
 HWND or null. Report window activation separately with `moke_window_active`
@@ -63,6 +62,31 @@ value. Hand that value to the system URI launcher in the originating view.
 Never interpret it as a command. Double-click uses the kernel word gesture,
 which selects a complete recognized link or path before falling back to a word.
 
+## Colors
+
+Report how the window looks with `moke_appearance` once its theme applies, then
+whenever that or a color of the system changes, whether a terminal is bound or
+not. It takes 0 for dark, 1 for light and 2 for a contrast theme of the system.
+Sessions wait for the first report, as their programs can ask for the colors at
+once.
+Together with the settings `schemeDark`, `schemeLight` and `highContrast` this
+decides the colors of every session, shown or not, and of the preview.
+
+Programs that ask for the colors with OSC 4, 10, 11 or 12, or for the dark or
+light scheme with `CSI ? 996 n`, get the ones on the screen. Those that set
+mode 2031 are told of every change. What a program changed for itself stays.
+`highContrast` adjusts text while it is drawn and changes no answer. In a contrast
+theme the terminals use the colors of the system alone, and answer with them.
+A transparent background is answered as its color without the transparency.
+
+`moke_schemes` returns what there is to choose from as JSON: `pairs` with
+`name`, `dark` and `light`, and `more` with `name` and `id`, which only have a
+dark side. The text belongs to the library and stays valid. It is null after a
+failure. `moke_palette` takes one of these identifiers and an empty tone, and
+writes 18 values of 0xRRGGBB: the 16 colors, the text and the background. An
+unknown identifier gives the default scheme, a null pointer INVALID. Neither
+call needs a host.
+
 ## Optional drawing surface
 
 When settings reports `drawingSurface: true`, a UI thread may call
@@ -82,8 +106,7 @@ or a new view detaches the previous drawing surface. Wait for
 `surfaceReleased` with the old token, or complete shutdown, before closing
 that surface. Ignore stale ready and fallback events. User preferences
 `terminalTransparent` (false) and `terminalOpacity` (30) are independent of
-current availability. The original ABI 3 entry points and MokeSize layout
-are unchanged.
+current availability.
 
 ## Commands
 
@@ -94,7 +117,7 @@ optional fields use the defaults below. Global commands omit view.
 
 | Request | Result data and effect |
 | --- | --- |
-| `{"op":"info","tmuxClose":1}` | `{"abi":3,"remote":1,"config":1,"tmux":1,"tmuxCreate":1,"tmuxManage":1,"tmuxClose":1,"find":1,"savedLogin":1,"transports":1}` |
+| `{"op":"info","tmuxClose":1}` | `{"abi":4,"remote":1,"config":1,"tmux":1,"tmuxCreate":1,"tmuxManage":1,"tmuxClose":1,"find":1,"savedLogin":1,"transports":1}` |
 | `{"op":"settings","language":"zh"}` | Read preferences. Optional language zh or en sets built-in shell names in this process. Send first on startup. |
 | `{"op":"set","patch":{"font":16}}` | Merge changed fields only, persist, return full preferences. |
 | `{"op":"restoreWindow"}` | Load the complete session list once after settings, before opening any view. |
@@ -173,10 +196,13 @@ deleted or its alias is no longer in the SSH configuration, use `open` with
 reports `host` in the fallback event. `defaultHostName` keeps the name of a
 saved default host for that text. Once connected the normal
 route checks apply. UI applies transparency, theme, window and
-sidebar settings. Resize the visible surface with the resolved theme and font.
+sidebar settings. Report the resolved theme with `moke_appearance` and resize
+the visible surface with the font. `schemeDark` and `schemeLight` take the
+identifiers from `moke_schemes`: set both for a pair, and only the dark one for
+an entry of `more`.
 
 ```json
-{"theme":"system","transparent":true,"font":21,"rightClickPaste":false,"copyOnSelect":false,"tmuxScroll":true,"restoreWindow":true,"defaultShell":null,"newTabAtHome":false,"confirmClose":true,"sidebarWidth":248,"collapsed":false,"window":null}
+{"theme":"system","schemeDark":"default","schemeLight":"default_light","highContrast":false,"transparent":true,"font":21,"rightClickPaste":false,"copyOnSelect":false,"tmuxScroll":true,"restoreWindow":true,"defaultShell":null,"newTabAtHome":false,"confirmClose":true,"sidebarWidth":248,"collapsed":false,"window":null}
 {"window":{"x":80,"y":80,"width":1237,"height":610,"maximized":false}}
 ```
 
@@ -837,7 +863,7 @@ Start diagnostics once on a background thread during application startup.
 The library must stay loaded until process exit. These exports do not borrow
 a host. Wait for initialization before requesting the startup notice.
 
-- `moke_diagnostics_start(abi, version, os, debug)` checks ABI 3. Pack the four
+- `moke_diagnostics_start(abi, version, os, debug)` checks the ABI. Pack the four
   unsigned 16-bit assembly version components most significant first. Pack
   OS major, minor and build in the low three words. Set debug to 0 or 1.
   Initialization opens a private, exclusive emergency file for this process.

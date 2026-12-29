@@ -72,8 +72,7 @@ public sealed partial class MainWindow : Window
         {
             if (host.Closing) return;
             if (resume) { TransportEvent("resume"); return; }
-            CaptionColors();
-            UpdateBackdrop();
+            ShowAppearance();
             Layout(Root.ActualWidth);
             Resize(true);
         }), EndingSession,
@@ -112,7 +111,7 @@ public sealed partial class MainWindow : Window
         Terminal.PointerExited += (_, _) => TrackLink(null);
         Terminal.LosingFocus += (_, _) => SetFocus(false);
         Panel.SizeChanged += (_, _) => { Resize(); PositionPaste(); };
-        Root.ActualThemeChanged += (_, _) => { CaptionColors(); UpdateBackdrop(); Resize(); };
+        Root.ActualThemeChanged += (_, _) => ShowAppearance();
         Root.SizeChanged += (_, e) => Layout(e.NewSize.Width);
         Root.Loaded += Start;
         AppWindow.Changed += (_, e) =>
@@ -217,8 +216,7 @@ public sealed partial class MainWindow : Window
         {
             keys = new TerminalKeys(Root, RouteKey);
             Root.XamlRoot.Changed += (_, _) => Layout(Root.ActualWidth);
-            CaptionColors();
-            UpdateBackdrop();
+            ShowAppearance();
             Layout(Root.ActualWidth);
             if (restoredSelection is { } selected)
             {
@@ -512,8 +510,7 @@ public sealed partial class MainWindow : Window
             Width = show ? (uint)Math.Round(panel.ActualWidth * scale) : 0,
             Height = show ? (uint)Math.Round(panel.ActualHeight * scale) : 0,
             Dpi = (uint)Math.Round(scale * 96),
-            Font = (uint)font,
-            Light = accessibility.HighContrast ? 2u : Root.ActualTheme == ElementTheme.Light ? 1u : 0u
+            Font = (uint)font
         };
         if (!moved && size.Equals(last)) return;
         if (bound == Native.Preview && size.Width > 0)

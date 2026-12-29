@@ -8,6 +8,7 @@
 mod attachment;
 #[cfg(not(test))]
 mod clipboard;
+mod colors;
 // A sequence number can be sampled without opening or waiting on the clipboard.
 #[cfg(not(test))]
 fn clipboard_sequence() -> u32 {
@@ -31,8 +32,9 @@ mod shell;
 mod timing;
 mod worker;
 
+use colors::{Colors, Look, Rgb};
 use moke_desktop::protocol::{
-    ABI, BUSY, CLOSED, Destination, FAILED, INVALID, OK, Op, PANIC, PASS, PREVIEW, VERSION,
+    BUSY, CLOSED, Destination, FAILED, INVALID, OK, Op, PANIC, PASS, PREVIEW, VERSION,
 };
 #[cfg(test)]
 use moke_desktop::protocol::{EMPTY, MORE};
@@ -72,7 +74,6 @@ pub struct Size {
     width: u32,
     height: u32,
     dpi: u32,
-    light: u32,
     font: u32,
 }
 impl Size {
@@ -160,6 +161,7 @@ enum Message {
         Arc<AtomicBool>,
     ),
     Activation,
+    Appearance(Look),
     NetworkSave(
         u64,
         serde_json::Value,
@@ -167,6 +169,8 @@ enum Message {
         Arc<AtomicBool>,
     ),
 }
+/// Counts up with every change that an app built for the last one would not survive.
+const ABI: u32 = 4;
 static SESSION_END: std::sync::LazyLock<moke_desktop::window::Fence> =
     std::sync::LazyLock::new(Default::default);
 
@@ -783,7 +787,6 @@ unsafe fn resize(
                 return INVALID;
             };
             if (s.font != 0 && !(12..=72).contains(&s.font))
-                || s.light > 2
                 || !(48..=768).contains(&s.dpi)
                 || s.width > 16384
                 || s.height > 16384
@@ -793,7 +796,7 @@ unsafe fn resize(
             }
             let previous = h.shared.drawing();
             let drawing = if let Some(obj) = IUnknown::from_raw_borrowed(&surface) {
-                if !s.visible() || s.light == 2 {
+                if !s.visible() {
                     return INVALID;
                 }
                 let Ok(target) = graphics::material::Drawing::new(
@@ -837,7 +840,7 @@ unsafe fn resize(
             // The app calls this after a system setting changes too. Reading the text
             // settings takes most of a millisecond, too long for each step of a resize.
             let mut restyled = false;
-            if s == h.size || s.light != h.size.light {
+            if s == h.size {
                 let text = graphics::text::settings();
                 restyled = text != h.text;
                 if restyled {
@@ -845,7 +848,7 @@ unsafe fn resize(
                     h.shared.text.fetch_add(1, Ordering::AcqRel);
                 }
             }
-            if !changed && !restyled && s == h.size && s.light != 2 {
+            if !changed && !restyled && s == h.size {
                 h.layout();
                 return OK;
             }
@@ -904,6 +907,21 @@ pub unsafe extern "C" fn moke_strip(h: *mut Host, view: u64, reach: u32, was: i3
             };
             let was = (was >= 0).then_some(was == 1);
             i32::from(below(watched, rows, reach as i32, was))
+        })
+    }
+}
+/// How the window looks: 0 dark, 1 light, 2 a contrast theme of the system.
+/// Every session is drawn with that, and its programs are told.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn moke_appearance(h: *mut Host, look: u32) -> i32 {
+    unsafe {
+        enter(h, |h| {
+            h.post(Message::Appearance(match look {
+                0 => Look::Dark,
+                1 => Look::Light,
+                2 => Look::Contrast,
+                _ => return INVALID,
+            }))
         })
     }
 }

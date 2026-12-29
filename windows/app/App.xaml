@@ -29,7 +29,7 @@
                     <SolidColorBrush x:Key="MenuSurface" Color="#FEFEFE"/>
                     <SolidColorBrush x:Key="Seal" Color="#BC3D17"/>
                     <SolidColorBrush x:Key="ErrorInk" Color="#A6244A"/>
-                    <SolidColorBrush x:Key="Paper" Color="#FCFCFC"/>
+                    <SolidColorBrush x:Key="Paper" Color="#FDFDFD"/>
                     <SolidColorBrush x:Key="Selected" Color="#10000000"/>
                     <SolidColorBrush x:Key="Edge" Color="#24000000"/>
                     <SolidColorBrush x:Key="Ink" Color="#1A1A1A"/>
@@ -43,7 +43,7 @@
                     <SolidColorBrush x:Key="MenuSurface" Color="#232323"/>
                     <SolidColorBrush x:Key="Seal" Color="#D9532C"/>
                     <SolidColorBrush x:Key="ErrorInk" Color="#EB7697"/>
-                    <SolidColorBrush x:Key="Paper" Color="#000000"/>
+                    <SolidColorBrush x:Key="Paper" Color="#0D0D0D"/>
                     <SolidColorBrush x:Key="Selected" Color="#19FFFFFF"/>
                     <SolidColorBrush x:Key="Edge" Color="#24FFFFFF"/>
                     <SolidColorBrush x:Key="Ink" Color="#EAEAEA"/>

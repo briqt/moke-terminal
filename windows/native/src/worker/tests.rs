@@ -88,7 +88,7 @@ async fn shown(open: impl AsyncFnOnce(moke_vt::Size) -> Result<Shell>) -> View {
         ..Default::default()
     };
     let (draw, _) = watch::channel(None);
-    let mut view = View::new(Shared::new(Wake(0)), draw);
+    let mut view = View::new(Shared::new(Wake(0)), draw, Default::default());
     view.size = size;
     view.window = 1;
     view.id = 1;

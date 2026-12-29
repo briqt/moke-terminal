@@ -161,7 +161,7 @@
                         <Border x:Name="TerminalEdge" Background="Transparent"
                                 BorderBrush="{ThemeResource Edge}">
                             <Grid>
-                                <Border x:Name="TerminalPaper" Background="{ThemeResource Paper}"/>
+                                <Border x:Name="TerminalPaper"/>
                                 <SwapChainPanel x:Name="Panel"/>
                                 <Border x:Name="TerminalPlane" IsHitTestVisible="False"/>
                             </Grid>

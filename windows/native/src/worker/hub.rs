@@ -46,6 +46,13 @@ pub(super) struct Hub {
     workspace: window::Workspace,
     pub shared: Arc<Shared>,
     draw: watch::Sender<Option<Scene>>,
+    /// Unknown until the window reports it. No session starts before that, as
+    /// its program can ask for the colors at once.
+    look: Option<Look>,
+    /// Shells which are ready to start, and wait for the look.
+    prepared: Vec<Reply>,
+    settings: Value,
+    colors: Arc<Colors>,
     views: Vec<View>,
     active: u64,
     serial: u64,
@@ -117,6 +124,10 @@ impl Hub {
         Self {
             shared,
             draw,
+            look: None,
+            prepared: vec![],
+            settings: Value::Null,
+            colors: Default::default(),
             jobs,
             workspace: Default::default(),
             remote_management: false,
@@ -190,10 +201,24 @@ impl Hub {
         if let Some(i) = self.index(id) {
             return i;
         }
-        let mut v = View::new(self.shared.clone(), self.draw.clone());
+        let mut v = View::new(self.shared.clone(), self.draw.clone(), self.colors.clone());
         v.id = id;
         self.views.push(v);
         self.views.len() - 1
+    }
+    /// Every session follows, shown or not, and so do new ones.
+    async fn recolor(&mut self) {
+        let look = self.look.unwrap_or(Look::Dark);
+        let colors = Arc::new(Colors::new(&self.settings, look));
+        if colors == self.colors {
+            return;
+        }
+        self.colors = colors;
+        for v in &mut self.views {
+            if let Err(code) = v.recolor(self.colors.clone()).await {
+                v.error(code);
+            }
+        }
     }
     pub async fn run(&mut self, kernel: &Kernel, mut rx: mpsc::UnboundedReceiver<Message>) {
         if kernel.port.tmux_start().await.is_err() {
@@ -242,7 +267,7 @@ impl Hub {
                     kernel.sessions.directory_changed(&self.directory).await;
                 },
                 Some(result)=self.finished.recv()=>self.chosen(kernel,result).await,
-                Some(start)=self.started.recv()=>self.start_ssh(kernel,start).await,
+                Some(start)=self.started.recv(),if self.look.is_some()=>self.start_ssh(kernel,start).await,
                 Some(answer)=self.answers.recv()=>self.answer(kernel,answer).await,
                 message=rx.recv()=>{
                     let Some(message)=message else{break};
@@ -331,10 +356,7 @@ impl Hub {
                 && (v.login.as_ref().is_some_and(|l| l.invalidated())
                     || v.link.as_ref().is_some_and(|l| l.enabled && l.changed()))
             {
-                if let Some(old) = &v.previous {
-                    v.frame = old.frame.clone();
-                    v.paint()
-                }
+                v.show_previous();
                 v.phase = "failed";
                 v.reason = "conflict";
                 v.stage = "disconnected";
@@ -398,10 +420,7 @@ impl Hub {
                             }
                         }
                         Err(e) => {
-                            if let Some(old) = &v.previous {
-                                v.frame = old.frame.clone();
-                                v.paint();
-                            }
+                            v.show_previous();
                             v.phase = "failed";
                             v.reason = e;
                             v.stage = "disconnected";
@@ -565,6 +584,13 @@ impl Hub {
                     let result = catalog.save_with(&args, Some(password), &cancel).await;
                     shared.events.complete(id, result.map(Some));
                 });
+            }
+            Message::Appearance(look) => {
+                self.look = Some(look);
+                self.recolor().await;
+                for reply in std::mem::take(&mut self.prepared) {
+                    self.answer(kernel, reply).await;
+                }
             }
             Message::Cancel => {
                 for login in self.views.iter().filter_map(|v| v.login.as_ref()) {
@@ -1085,6 +1111,10 @@ impl Hub {
         );
     }
     async fn answer(&mut self, kernel: &Kernel, reply: Reply) {
+        if self.look.is_none() && matches!(reply.answer, Ok(Answer::Start(_))) {
+            self.prepared.push(reply);
+            return;
+        }
         let Reply {
             view,
             id,
@@ -1127,6 +1157,7 @@ impl Hub {
                         .store(value["copyOnSelect"] == true, Ordering::Release);
                     scroll = value["tmuxScroll"] != false;
                     self.workspace.enabled = value["restoreWindow"] == true;
+                    self.settings = value.clone();
                 }
                 Some(value)
             });
@@ -1135,6 +1166,7 @@ impl Hub {
                     kernel.sessions.track(link, scroll).await;
                 }
             }
+            self.recolor().await;
             self.shared.events.complete(id, data);
             return;
         }
@@ -1187,7 +1219,7 @@ impl Hub {
                 cell_height: 18,
             }
         };
-        match Shell::launch(kernel, self.serial, size, launch).await {
+        match Shell::launch(kernel, self.serial, size, &self.colors.table, launch).await {
             Ok(mut shell) => {
                 shell.local = Some(local);
                 let _ = shell.visibility(v.on_show).await;
@@ -1594,6 +1626,194 @@ mod tests {
         assert_eq!(events.len(), 2);
         assert_eq!(events[0]["value"], "read");
         assert_eq!(events[1]["value"], "tooBroad");
+    }
+    #[test]
+    fn colors_reach_shown_hidden_and_ended_sessions_but_not_what_programs_changed() {
+        let kernel = Kernel::new();
+        kernel.handle().block_on(async {
+            let scenario = async {
+                let table = |id| moke_domain::colors::palette(id, "").table();
+                let (dark, light) = (table("default"), table("default_light"));
+                let (draw, scenes) = watch::channel(None);
+                let mut hub = Hub::new(Shared::new(Wake(0)), draw);
+                let size = Size {
+                    width: 960,
+                    height: 580,
+                    dpi: 96,
+                    ..Default::default()
+                };
+                // The first one is shown, the second is not, the third is
+                // gone but for its picture.
+                for id in 1..=3 {
+                    let i = hub.ensure(id);
+                    let v = &mut hub.views[i];
+                    let sample = b"\x1b]4;1;#123456\x07\x1b]12;#abcdef\x07ready".to_vec();
+                    let mut shell = Shell::sample(&kernel, id, size.grid(), sample)
+                        .await
+                        .unwrap();
+                    let picture = loop {
+                        let snap = session::next(Some(&shell)).await.unwrap();
+                        shell.through = snap.through;
+                        // The session is ready before its first output is.
+                        let picture = shell.frame(None).await.unwrap().0;
+                        if picture.rows[0].cells.iter().any(|c| c.text == "y") {
+                            break picture;
+                        }
+                    };
+                    assert_eq!(picture.colors[256..258], dark[256..258]);
+                    v.frame = Some(Arc::new(picture));
+                    v.phase = "ready";
+                    v.size = size;
+                    v.window = usize::from(id == 1);
+                    if id == 3 {
+                        shell.close(&kernel).await;
+                    } else {
+                        v.shell = Some(shell);
+                    }
+                }
+                let shown = |table: &moke_vt::Palette, high| {
+                    let scene = scenes.borrow();
+                    let scene = scene.as_ref().unwrap();
+                    assert_eq!(scene.table[2..258], table[2..258]);
+                    assert_eq!(scene.table[1], [0x12, 0x34, 0x56]);
+                    assert_eq!(scene.table[258], [0xab, 0xcd, 0xef]);
+                    assert_eq!(scene.frame.size, size.grid());
+                    assert_eq!(scene.colors.high, high);
+                };
+                let in_use = async |hub: &Hub, i: usize| {
+                    let session = hub.views[i].shell.as_ref().unwrap().session.clone();
+                    let read = session.turn(|d| {
+                        let t = d.terminal();
+                        t.read_rows(t.version(), 0, 1).unwrap().colors
+                    });
+                    read.await.unwrap()
+                };
+
+                hub.message(&kernel, Message::Appearance(Look::Light)).await;
+                shown(&light, false);
+                for i in 0..2 {
+                    let colors = in_use(&hub, i).await;
+                    assert_eq!(colors[2..258], light[2..258], "{i}");
+                    assert_eq!(colors[1], [0x12, 0x34, 0x56]);
+                }
+                hub.views[2].window = 1;
+                hub.views[2].paint();
+                shown(&light, false);
+                hub.views[2].window = 0;
+
+                // Another scheme and more contrast come with the settings.
+                // Contrast is a matter of drawing, which programs do not see.
+                hub.writes = 2;
+                for (patch, id, high) in [
+                    (json!({"schemeLight":"alucard"}), "alucard", false),
+                    (
+                        json!({"schemeLight":"alucard","highContrast":true}),
+                        "alucard",
+                        true,
+                    ),
+                ] {
+                    let reply = Reply {
+                        view: 0,
+                        id: 1,
+                        op: Op::Set,
+                        answer: Ok(Answer::Data(patch)),
+                        warnings: vec![],
+                    };
+                    hub.answer(&kernel, reply).await;
+                    shown(&table(id), high);
+                    assert_eq!(in_use(&hub, 1).await[2..258], table(id)[2..258]);
+                }
+
+                // New sessions start with these.
+                let i = hub.ensure(4);
+                assert_eq!(hub.views[i].colors.table, table("alucard"));
+
+                // The colors of a contrast theme replace everything.
+                hub.message(&kernel, Message::Appearance(Look::Contrast))
+                    .await;
+                let theme = Colors::new(&Value::Null, Look::Contrast);
+                assert_eq!(in_use(&hub, 1).await[256..258], theme.table[256..258]);
+                assert_eq!(scenes.borrow().as_ref().unwrap().table, theme.table);
+                assert!(!theme.high);
+
+                // The one on the screen has just ended, and the hub is still to
+                // hear of it. Its picture follows, and nobody sees an error.
+                let session = hub.views[0].shell.as_ref().unwrap().session.clone();
+                session.stop();
+                while session.turn(|_| ()).await.is_ok() {
+                    tokio::task::yield_now().await;
+                }
+                crate::tests::drain(&hub.shared.events);
+                hub.message(&kernel, Message::Appearance(Look::Light)).await;
+                shown(&table("alucard"), true);
+                let events = crate::tests::drain(&hub.shared.events);
+                assert!(!events.iter().any(|e| e["event"] == "error"), "{events:?}");
+                for v in &mut hub.views {
+                    v.close(&kernel).await;
+                }
+            };
+            tokio::time::timeout(Duration::from_secs(15), scenario)
+                .await
+                .unwrap()
+        })
+    }
+    #[test]
+    fn a_session_starts_once_the_look_of_the_window_is_known() {
+        let kernel = Kernel::new();
+        kernel.handle().block_on(async {
+            let scenario = async {
+                let (draw, _scenes) = watch::channel(None);
+                let mut hub = Hub::new(Shared::new(Wake(0)), draw);
+                let i = hub.ensure(1);
+                hub.views[i].phase = "starting";
+                hub.views[i].opening = Some((1, Default::default()));
+                let system = std::env::var_os("SystemRoot").unwrap();
+                let program = moke_pty::Program {
+                    program: std::path::PathBuf::from(system).join("System32\\cmd.exe"),
+                    args: ["/d", "/q"].map(Into::into).into(),
+                    ..Default::default()
+                };
+                let prepared = preferences::Prepared {
+                    launch: session::plain(program, "cmd".into()),
+                    local: moke_desktop::local_shell::PasteShell::Cmd,
+                    item: json!({"id":"cmd","name":"cmd"}),
+                    missing: None,
+                    home: String::new(),
+                };
+                let start = Reply {
+                    view: 1,
+                    id: 1,
+                    op: Op::Restart,
+                    answer: Ok(Answer::Start(Box::new(prepared))),
+                    warnings: vec![],
+                };
+                hub.answer(&kernel, start).await;
+                // Settings are read before the window can know its look.
+                let settings = Reply {
+                    view: 0,
+                    id: 2,
+                    op: Op::Settings,
+                    answer: Ok(Answer::Data(json!({"schemeLight":"alucard"}))),
+                    warnings: vec![],
+                };
+                hub.answer(&kernel, settings).await;
+                assert!(hub.views[i].shell.is_none());
+                assert_eq!(hub.views[i].phase, "starting");
+
+                hub.message(&kernel, Message::Appearance(Look::Light)).await;
+                let session = hub.views[i].shell.as_ref().unwrap().session.clone();
+                let read = session.turn(|d| {
+                    let t = d.terminal();
+                    t.read_rows(t.version(), 0, 1).unwrap().colors
+                });
+                let light = moke_domain::colors::palette("alucard", "").table();
+                assert_eq!(read.await.unwrap(), light);
+                hub.views[i].close(&kernel).await;
+            };
+            tokio::time::timeout(Duration::from_secs(15), scenario)
+                .await
+                .unwrap()
+        })
     }
     #[test]
     fn undo_keeps_running_shell_and_deadline_releases_it() {

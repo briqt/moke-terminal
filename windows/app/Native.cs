@@ -10,14 +10,14 @@ namespace MokeTerminal;
 
 internal static unsafe partial class Native
 {
-    internal const uint Abi = 3;
+    internal const uint Abi = 4;
     internal const ulong Preview = long.MaxValue;
     internal const int Closed = -3, Busy = -4;
     internal const int Empty = 1, More = 2, Pass = 3;
     private const string Dll = "moke_win.dll";
 
     [StructLayout(LayoutKind.Sequential)]
-    internal struct Size { public int X, Y; public uint Width, Height, Dpi, Light, Font; }
+    internal struct Size { public int X, Y; public uint Width, Height, Dpi, Font; }
     [StructLayout(LayoutKind.Sequential)]
     internal struct Key { public uint Message, Vk, Flags, Modifiers; }
     [StructLayout(LayoutKind.Sequential)]
@@ -29,6 +29,10 @@ internal static unsafe partial class Native
     [LibraryImport(Dll)] internal static partial int moke_material_device(out nint device);
     [LibraryImport(Dll)] internal static partial int moke_material_resize(nint host, ulong view, in Size size,
         nint surface, uint opacity, ulong token);
+    // 0 dark, 1 light, 2 a contrast theme of the system.
+    [LibraryImport(Dll)] internal static partial int moke_appearance(nint host, uint look);
+    [LibraryImport(Dll, StringMarshalling = StringMarshalling.Utf8)]
+    internal static partial int moke_palette(string id, string tone, uint* colors);
     [LibraryImport(Dll)] internal static partial int moke_window_active(nint host, uint active);
     [LibraryImport(Dll)] internal static partial int moke_focus(nint host, ulong view, nint input);
     [LibraryImport(Dll)] internal static partial int moke_shortcut(nint host, in Key key);

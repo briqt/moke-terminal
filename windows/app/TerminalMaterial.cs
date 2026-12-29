@@ -149,7 +149,7 @@ public sealed partial class MainWindow
 
     private bool UseMaterial(Native.Size target) =>
         materialAvailable && terminalTransparent.IsOn && transparent.IsOn && !materialFailed &&
-        target.Width > 0 && target.Height > 0 && target.Light != 2 && (active || paperSurface != null) &&
+        target.Width > 0 && target.Height > 0 && !accessibility.HighContrast && (active || paperSurface != null) &&
         mica != null && system.AdvancedEffectsEnabled && Native.GetSystemMetrics(0x1000) == 0 &&
         PowerManager.EnergySaverStatus != EnergySaverStatus.On;
 

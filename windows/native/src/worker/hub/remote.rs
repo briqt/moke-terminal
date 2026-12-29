@@ -309,7 +309,7 @@ impl Hub {
         };
         self.publish();
         let v = &mut self.views[i];
-        match Shell::connect(kernel, login, &link, size).await {
+        match Shell::connect(kernel, login, &link, size, &v.colors.table).await {
             Ok(mut shell) => {
                 let _ = shell.visibility(v.shows_terminal()).await;
                 v.updates = Some(Box::pin(session::next(Some(&shell))));

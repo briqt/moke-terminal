@@ -206,7 +206,7 @@ mod tests {
         let kernel = Kernel::new();
         kernel.handle().block_on(async {
             let (draw, _) = watch::channel(None);
-            let mut v = View::new(Shared::new(Wake(0)), draw);
+            let mut v = View::new(Shared::new(Wake(0)), draw, Default::default());
             let stale = Target::new(&v).stamp;
             v.report_directory("new".into());
             let epoch = v.status.epoch;

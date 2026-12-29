@@ -110,6 +110,7 @@ struct Previous {
     link: Option<Arc<moke_desktop::remote::sessions::Link>>,
     stage: &'static str,
     frame: Option<Arc<Frame>>,
+    taken: Arc<Colors>,
     phase: &'static str,
     reason: &'static str,
     detail_code: Option<i32>,
@@ -125,6 +126,7 @@ struct View {
     restore: Option<moke_desktop::window::Pane>,
     shared: Arc<Shared>,
     draw: watch::Sender<Option<Scene>>,
+    colors: Arc<Colors>,
     window: usize,
     generation: u64,
     id: u64,
@@ -170,6 +172,8 @@ struct View {
     early: Vec<Message>,
     shift_enter: Option<input::Stroke>,
     frame: Option<Arc<Frame>>,
+    /// The colors which that picture was taken with.
+    taken: Arc<Colors>,
     title: String,
     typed: bool,
     focus: bool,
@@ -207,8 +211,10 @@ impl View {
             self.early.truncate(i);
         }
     }
-    fn new(shared: Arc<Shared>, draw: watch::Sender<Option<Scene>>) -> Self {
+    fn new(shared: Arc<Shared>, draw: watch::Sender<Option<Scene>>, colors: Arc<Colors>) -> Self {
         Self {
+            taken: colors.clone(),
+            colors,
             window_lease: shared.window_lease(),
             shared,
             draw,
@@ -286,6 +292,7 @@ impl View {
             link: self.link.clone(),
             stage: self.stage,
             frame: self.frame.clone(),
+            taken: self.taken.clone(),
             phase: self.phase,
             reason: self.reason,
             detail_code: self.detail_code,
@@ -297,6 +304,14 @@ impl View {
             typed: self.typed,
             status: std::mem::take(&mut self.status),
         }));
+    }
+    /// The picture from before a retry stays when that fails.
+    fn show_previous(&mut self) {
+        if let Some(old) = &self.previous {
+            self.frame = old.frame.clone();
+            self.taken = old.taken.clone();
+            self.paint();
+        }
     }
     fn restore_previous(&mut self) -> bool {
         self.close_proof = None;
@@ -313,6 +328,7 @@ impl View {
         self.link = old.link;
         self.stage = old.stage;
         self.frame = old.frame;
+        self.taken = old.taken;
         self.phase = old.phase;
         self.reason = old.reason;
         self.detail_code = old.detail_code;
@@ -548,11 +564,10 @@ impl View {
         }
         if snapshot.stage.terminal() {
             self.status.changed = true;
+            if self.login.is_some() {
+                self.show_previous();
+            }
             if let Some(login) = &self.login {
-                if let Some(old) = self.previous.as_ref() {
-                    self.frame = old.frame.clone();
-                    self.paint();
-                }
                 // A mosh socket can be ready for input before its first reply.
                 let failed = self.opening.is_some() || snapshot.failure_key == "Unanswered";
                 login.closed(snapshot.failure.as_ref());
@@ -715,28 +730,7 @@ impl View {
                 self.size = s;
                 self.sync_visibility().await?;
                 if self.id == PREVIEW && s.visible() {
-                    let grid = s.grid();
-                    let mut sample = moke_vt::Terminal::new(grid, 512).map_err(|_| "frame")?;
-                    sample
-                        .set_palette(moke_domain::colors::palette("default", "").table())
-                        .map_err(|_| "frame")?;
-                    let content = concat!(
-                        "\x1b[1;32muser@host\x1b[0m:\x1b[34m~/app\x1b[0m$ ls\r\n",
-                        "\x1b[34msrc\x1b[0m  README.md  \x1b[32mdeploy.sh\x1b[0m  \x1b[36m笔记.md\x1b[0m\r\n",
-                        "\x1b[35mif\x1b[0m x >= \x1b[33m0\x1b[0m && x != n { }  你好  0O1lI"
-                    );
-                    sample.feed(content.as_bytes()).map_err(|_| "frame")?;
-                    let mut frame = sample
-                        .read_rows(
-                            sample.version(),
-                            0,
-                            usize::from(grid.rows)
-                                .min(65536 / usize::from(grid.cols))
-                                .min(256),
-                        )
-                        .map_err(|_| "frame")?;
-                    frame.shape = 1;
-                    self.frame = Some(Arc::new(frame));
+                    self.sample()?;
                     self.focus = true;
                     self.paint();
                 } else if s.visible()
@@ -834,6 +828,7 @@ impl View {
             | Message::SaveKey(..)
             | Message::Link { .. }
             | Message::SaveHost(..)
+            | Message::Appearance(_)
             | Message::Answer { .. }
             | Message::Bound(..)
             | Message::Shutdown
@@ -885,6 +880,7 @@ impl View {
             self.cropped = 0;
         }
         self.frame = Some(frame);
+        self.taken = self.colors.clone();
         if changed {
             self.select(false)
         } else if let Some(held) = self.held
@@ -899,6 +895,51 @@ impl View {
             self.find_update(update);
         }
         self.refresh_hover().await;
+        self.paint();
+        Ok(())
+    }
+    /// What the settings page shows of the colors and the font.
+    fn sample(&mut self) -> Result<()> {
+        let grid = self.size.grid();
+        let mut sample = moke_vt::Terminal::new(grid, 512).map_err(|_| "frame")?;
+        sample.set_palette(self.colors.table).map_err(|_| "frame")?;
+        let content = concat!(
+            "\x1b[1;32muser@host\x1b[0m:\x1b[34m~/app\x1b[0m$ ls\r\n",
+            "\x1b[34msrc\x1b[0m  README.md  \x1b[32mdeploy.sh\x1b[0m  \x1b[36m笔记.md\x1b[0m\r\n",
+            "\x1b[35mif\x1b[0m x >= \x1b[33m0\x1b[0m && x != n { }  你好  0O1lI"
+        );
+        sample.feed(content.as_bytes()).map_err(|_| "frame")?;
+        let mut frame = sample
+            .read_rows(
+                sample.version(),
+                0,
+                usize::from(grid.rows)
+                    .min(65536 / usize::from(grid.cols))
+                    .min(256),
+            )
+            .map_err(|_| "frame")?;
+        frame.shape = 1;
+        self.frame = Some(Arc::new(frame));
+        self.taken = self.colors.clone();
+        Ok(())
+    }
+    /// Draws with new colors, and tells the programs.
+    async fn recolor(&mut self, colors: Arc<Colors>) -> Result<()> {
+        let before = std::mem::replace(&mut self.colors, colors);
+        if self.id == PREVIEW && self.size.visible() {
+            self.sample()?;
+        } else if let Some(shell) = &self.shell
+            && self.colors.table != before.table
+        {
+            shell.recolor(&self.colors.table).await;
+            if self.window != 0 && self.size.visible() {
+                match self.refresh().await {
+                    // It has just ended. Its last picture is on the way.
+                    Err("closed") => (),
+                    done => return done,
+                }
+            }
+        }
         self.paint();
         Ok(())
     }
@@ -917,15 +958,9 @@ impl View {
         if self.shared.followed.swap(followed, Ordering::AcqRel) != followed || moved {
             self.shared.events.wake.signal()
         }
-        let id = if self.size.light == 0 {
-            "default"
-        } else {
-            "default_light"
-        };
-        let palette = moke_domain::colors::palette(id, "");
         self.draw.send_replace(Some(Scene {
-            palette: graphics::display_palette(&frame, palette),
-            high_contrast: false,
+            table: self.colors.draw(&frame.colors, &self.taken),
+            colors: self.colors.clone(),
             crop: self.crop_pixels(&frame),
             frame,
             selection: self.range(),

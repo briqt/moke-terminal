@@ -256,7 +256,7 @@ fn shift_enter_uses_console_virtual_keys() {
 
 #[test]
 fn metrics_and_abi_match_the_host() {
-    assert_eq!((size_of::<Size>(), size_of::<Pointer>()), (28, 28));
+    assert_eq!((size_of::<Size>(), size_of::<Pointer>()), (24, 28));
     for (dpi, font) in [(96, 0), (120, 12), (144, 21), (192, 72)] {
         let mut size = Size::default();
         assert_eq!(unsafe { moke_measure(dpi, 120, 30, font, &mut size) }, OK);
@@ -273,6 +273,7 @@ fn isolated_session_lifecycle() {
     assert!(home.is_absolute() && home.is_dir());
     let scenario = |first: bool| {
         let mut host = Host::start(Wake(0)).unwrap();
+        assert_eq!(host.post(Message::Appearance(Look::Dark)), OK);
         let mut id = 0;
         let mut send = |args: Value| {
             id += 1;
@@ -431,7 +432,7 @@ fn empty_prompt_and_process_directory() {
                     cell_width: 8,
                     cell_height: 18,
                 };
-                let mut shell = session::Shell::launch(&kernel, n as u64 + 1, size, launch)
+                let mut shell = session::Shell::launch(&kernel, n as u64 + 1, size, &[[0; 3]; 259], launch)
                     .await
                     .unwrap();
                 waiting_for = "empty prompt";
@@ -623,6 +624,7 @@ mod surface {
                     std::thread::sleep(Duration::from_millis(2));
                 }
             };
+            assert_eq!(moke_appearance(h, 0), OK);
             for view in 1..=2 {
                 bind(view);
                 assert_eq!(moke_resize(h, view, &size), OK);
@@ -702,7 +704,7 @@ fn interactive_launcher_and_inner_bash_script_are_distinct() {
     let kernel = crate::control::Desktop::new();
     kernel.handle().block_on(async{
         let run=async{
-            let mut shell=session::Shell::launch(&kernel,1,moke_vt::Size{cols:100,rows:30,cell_width:8,cell_height:18},launch).await.unwrap();
+            let mut shell=session::Shell::launch(&kernel,1,moke_vt::Size{cols:100,rows:30,cell_width:8,cell_height:18},&[[0; 3]; 259],launch).await.unwrap();
             let mut sent=false;
             loop{
                 let snap=session::next(Some(&shell)).await.unwrap();

@@ -40,7 +40,7 @@ pub struct Shell {
     pub(crate) visibility_owner: Arc<()>,
 }
 
-fn seed(view: u64, size: Size) -> Seed {
+fn seed(view: u64, size: Size, colors: &moke_vt::Palette) -> Seed {
     Seed {
         id: format!("local-{view}"),
         target: EffectiveTarget {
@@ -72,10 +72,28 @@ fn seed(view: u64, size: Size) -> Seed {
         },
         size,
         cursor: 0,
-        palette: Some(moke_domain::colors::palette("default", "").table()),
+        palette: Some(*colors),
         history: 10_000,
         forwards: Vec::new(),
     }
+}
+
+#[cfg(test)]
+pub fn plain(program: moke_pty::Program, name: String) -> Launch {
+    Launch {
+        directory_token: None,
+        options: moke_desktop::ShellOptions {
+            program,
+            name,
+            version: "test".into(),
+        },
+        raw: Default::default(),
+    }
+}
+
+#[cfg(test)]
+fn dark() -> moke_vt::Palette {
+    moke_domain::colors::palette("default", "").table()
 }
 
 impl Shell {
@@ -87,21 +105,7 @@ impl Shell {
         program: moke_pty::Program,
         name: String,
     ) -> Result<Self> {
-        Self::launch(
-            kernel,
-            view,
-            size,
-            Launch {
-                directory_token: None,
-                options: moke_desktop::ShellOptions {
-                    program,
-                    name,
-                    version: "test".into(),
-                },
-                raw: Default::default(),
-            },
-        )
-        .await
+        Self::launch(kernel, view, size, &dark(), plain(program, name)).await
     }
     /// Shows the sample as if a program had drawn it. Nothing reads its input.
     #[cfg(test)]
@@ -112,7 +116,7 @@ impl Shell {
             instance: kernel.port.instance(),
             serial: view,
         };
-        let seed = seed(view, size);
+        let seed = seed(view, size, &dark());
         let quiet = Default::default();
         Self::start(
             &kernel.port,
@@ -129,6 +133,7 @@ impl Shell {
         kernel: &Kernel,
         view: u64,
         size: Size,
+        colors: &moke_vt::Palette,
         mut launch: Launch,
     ) -> Result<Self> {
         let port = &kernel.port;
@@ -143,7 +148,7 @@ impl Shell {
         Self::start(
             port,
             kernel.listen(op).ok_or("rejected")?,
-            seed(view, size),
+            seed(view, size, colors),
             membership,
             connector,
             diagnostic,
@@ -156,6 +161,7 @@ impl Shell {
         login: Arc<moke_desktop::remote::Login>,
         link: &moke_desktop::remote::sessions::Link,
         size: Size,
+        colors: &moke_vt::Palette,
     ) -> Result<Self> {
         let op = OperationId {
             instance: kernel.port.instance(),
@@ -163,7 +169,7 @@ impl Shell {
         };
         let inbox = kernel.listen(op).ok_or("rejected")?;
         let session = kernel
-            .open_remote(login, link, seed(op.serial, size))
+            .open_remote(login, link, seed(op.serial, size, colors))
             .await?;
         Ok(Self::bound(
             session,
@@ -266,6 +272,14 @@ impl Shell {
             .map_err(|_| "resize")?;
         self.size = size;
         Ok(())
+    }
+
+    /// Programs that asked for it hear of the change.
+    pub async fn recolor(&self, colors: &moke_vt::Palette) {
+        let colors = Box::new(*colors);
+        let change =
+            move |d: &mut moke_kernel::session::Display| d.control(Mutation::Palette(colors));
+        let _ = self.session.turn(change).await;
     }
 
     pub fn pane_sample(&self) -> u64 {

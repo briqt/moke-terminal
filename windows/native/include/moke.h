@@ -10,7 +10,7 @@
 extern "C" {
 #endif
 
-#define MOKE_ABI 3u
+#define MOKE_ABI 4u
 #define MOKE_PREVIEW UINT64_C(0x7fffffffffffffff)
 // Borrowed UTF-8 JSON for the lifetime of the library, or NULL on failure.
 // pairs: [{name,dark,light}], more: [{name,id}].
@@ -29,7 +29,6 @@ enum MokeStatus {
 typedef struct {
     int32_t x, y;                 // origin in client pixels
     uint32_t width, height, dpi;
-    uint32_t light;               // 0 dark, 1 light, 2 system contrast
     uint32_t font;                // font in half points, 12..72, zero means 21
 } MokeSize;
 typedef struct {
@@ -72,6 +71,9 @@ int32_t moke_material_resize(Moke *, uint64_t view, const MokeSize *, void *surf
 // 1, or its top, 0. Pass its place so far as was, or -1 for a new one.
 int32_t moke_strip(Moke *, uint64_t view, uint32_t reach, int32_t was);
 int32_t moke_window_active(Moke *, uint32_t active);
+// 0 dark, 1 light, 2 a contrast theme of the system. Report it whenever it or
+// the colors of that theme change. Sessions wait for the first report.
+int32_t moke_appearance(Moke *, uint32_t look);
 int32_t moke_focus(Moke *, uint64_t view, void *input_window);
 // OK for an application shortcut, PASS for composition or AltGr. No key is sent.
 int32_t moke_shortcut(Moke *, const MokeKey *);

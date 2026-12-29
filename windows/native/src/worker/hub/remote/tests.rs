@@ -159,3 +159,48 @@ fn local_shells_in_the_same_directory_are_numbered_together() {
     local(&mut hub, 2, "gitBash", r"D:\api");
     assert_eq!(titles(&mut hub), ["api", "api (2)"]);
 }
+
+#[test]
+fn a_connection_waits_until_the_look_of_the_window_is_known() {
+    let kernel = Kernel::new();
+    let mut hub = hub();
+    let shared = hub.shared.clone();
+    let flag = shared.events.accept(1).unwrap();
+    let i = hub.ensure(1);
+    hub.views[i].opening = Some((1, flag));
+    let start = Start {
+        view: 1,
+        id: 1,
+        result: Err("missing"),
+    };
+    assert!(hub.starts.send(start).is_ok());
+    let (tx, rx) = mpsc::unbounded_channel();
+    let answered = async |id: u64| {
+        loop {
+            let events = crate::tests::drain(&shared.events);
+            if let Some(answer) = events.iter().find(|e| e["id"].is_u64()) {
+                break assert_eq!(answer["id"], id);
+            }
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    };
+    let drive = async {
+        // Everything else is served in the meantime.
+        for id in 2..30 {
+            let flag = shared.events.accept(id).unwrap();
+            let ask = Message::Command(0, id, Op::Info, flag, json!({}));
+            assert!(tx.send(ask).is_ok());
+            answered(id).await;
+        }
+        assert!(tx.send(Message::Appearance(Look::Light)).is_ok());
+        answered(1).await;
+        assert!(tx.send(Message::Shutdown).is_ok());
+    };
+    kernel.handle().block_on(async {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            tokio::join!(hub.run(&kernel, rx), drive)
+        })
+        .await
+        .unwrap()
+    });
+}

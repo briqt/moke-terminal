@@ -240,8 +240,8 @@ mod tests {
 
     fn scene(frame: Frame, size: Size) -> Scene {
         Scene {
-            palette: moke_domain::colors::palette("default", ""),
-            high_contrast: false,
+            colors: Default::default(),
+            table: frame.colors,
             crop: 0,
             underline: Default::default(),
             selection: None,
@@ -256,6 +256,49 @@ mod tests {
             view: 1,
             frame: Arc::new(frame),
         }
+    }
+
+    #[test]
+    fn a_picture_uses_the_colors_that_programs_are_told() {
+        let size = Size {
+            width: 400,
+            height: 100,
+            dpi: 96,
+            ..Default::default()
+        };
+        let mut terminal = moke_vt::Terminal::new(size.grid(), 100).unwrap();
+        let look = |look| Arc::new(Colors::new(&serde_json::Value::Null, look));
+        let light = look(Look::Light);
+        terminal.set_palette(light.table).unwrap();
+        let picture = |terminal: &mut moke_vt::Terminal, colors: &Arc<Colors>| {
+            let mut scene = scene(terminal.read_rows(terminal.version(), 0, 1).unwrap(), size);
+            scene.table = colors.draw(&scene.frame.colors, &light);
+            scene.colors = colors.clone();
+            scene
+        };
+        let s = picture(&mut terminal, &light);
+        assert_eq!((s.ink(), s.paper()), (light.table[256], light.table[257]));
+        assert_eq!(s.palette(3, s.ink()), light.table[3]);
+        assert_eq!(s.palette(0x0a0b0c | 1 << 24, s.ink()), [10, 11, 12]);
+        // Black on the light ground, and still seen on a dark cell.
+        assert_eq!((s.caret(s.paper()), s.caret([30; 3])), ([0; 3], [255; 3]));
+
+        let change =
+            b"\x1b]10;#010203\x07\x1b]11;#fafbfc\x07\x1b]12;#c04000\x07\x1b]4;3;#070809\x07";
+        terminal.feed(change).unwrap();
+        let s = picture(&mut terminal, &light);
+        assert_eq!((s.ink(), s.paper()), ([1, 2, 3], [0xfa, 0xfb, 0xfc]));
+        assert_eq!(s.palette(3, s.ink()), [7, 8, 9]);
+        assert_eq!(s.caret(s.paper()), [0xc0, 0x40, 0]);
+        // A program can change the ground alone, to one as dark as the cursor.
+        terminal.feed(b"\x1b]112\x07\x1b]11;#101010\x07").unwrap();
+        let s = picture(&mut terminal, &light);
+        assert_eq!(s.caret(s.paper()), [255; 3]);
+
+        let system = look(Look::Contrast);
+        let s = picture(&mut terminal, &system);
+        assert_eq!((s.ink(), s.paper()), (system.table[256], system.table[257]));
+        assert_eq!(s.palette(3, s.ink()), s.ink());
     }
 
     #[test]

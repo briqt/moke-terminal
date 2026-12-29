@@ -197,9 +197,8 @@ impl Renderer {
                 && old.size == size
                 && old.text == scene.text
                 && old.crop == scene.crop
-                && old.palette == scene.palette
-                && old.high_contrast == scene.high_contrast
-                && old.frame.colors == frame.colors
+                && old.colors == scene.colors
+                && old.table == scene.table
                 && old.frame.size == frame.size
                 && old.frame.modes.reverse == frame.modes.reverse
         });

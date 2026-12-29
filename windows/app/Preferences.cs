@@ -422,6 +422,7 @@ public sealed partial class MainWindow
         folders.SelectedIndex = data.Flag("newTabAtHome") ? 1 : 0;
         defaultId = savedDefault = OpenChoice.Read(data.Field("defaultShell"));
         defaultHostName = data.Str("defaultHostName");
+        RestoreColors(data);
         ApplyTheme();
         var bounds = data.Field("window");
         uint dpi = Native.GetDpiForWindow(hwnd);

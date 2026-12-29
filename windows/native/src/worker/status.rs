@@ -455,7 +455,7 @@ fn window_visibility_survives_focus_moving_to_a_dialog() {
     }
     .unwrap();
     let (draw, _) = watch::channel(None);
-    let mut view = View::new(Shared::new(Wake(0)), draw);
+    let mut view = View::new(Shared::new(Wake(0)), draw, Default::default());
     view.id = 1;
     view.phase = "ready";
     view.window = hwnd.0 as usize;
@@ -500,7 +500,7 @@ fn a_local_row_follows_programs_but_not_the_title_of_an_idle_shell() {
     let computer = std::env::var("COMPUTERNAME").unwrap();
     let own = |path: &str| format!("dev@{}: {path}", computer.to_lowercase());
     let (draw, _) = watch::channel(None);
-    let mut v = View::new(Shared::new(Wake(0)), draw);
+    let mut v = View::new(Shared::new(Wake(0)), draw, Default::default());
     v.home = r"C:\Users\dev".into();
     v.directory = v.home.clone();
     for (kind, program, title, want, idle) in [
@@ -575,7 +575,7 @@ fn a_local_row_follows_programs_but_not_the_title_of_an_idle_shell() {
 #[test]
 fn a_title_edit_keeps_the_remote_session_in_front() {
     let (draw, _) = watch::channel(None);
-    let mut v = View::new(Shared::new(Wake(0)), draw);
+    let mut v = View::new(Shared::new(Wake(0)), draw, Default::default());
     v.item = json!({"name":"Cedar"});
     v.remote_name = "tools".into();
     let pane = moke_domain::TmuxWirePane {
