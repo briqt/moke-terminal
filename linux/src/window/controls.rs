@@ -216,13 +216,7 @@ impl Window {
         bar.pack_start(&menu);
         for (head, sidebar) in [(&header, true), (&bar, false)] {
             let buttons = gtk::Box::new(Horizontal, 0);
-            let add = gtk::Button::from_icon_name("list-add-symbolic");
-            add.set_tooltip_text(Some(tr("New local session", "新建本机会话")));
-            add.connect_clicked(glib::clone!(
-                #[weak(rename_to=ui)]
-                self,
-                move |_| ui.open_pane(None)
-            ));
+            let add = self.launcher();
             let ssh = gtk::Button::from_icon_name("network-server-symbolic");
             ssh.set_tooltip_text(Some(tr("Connect via SSH", "SSH 连接")));
             ssh.connect_clicked(glib::clone!(

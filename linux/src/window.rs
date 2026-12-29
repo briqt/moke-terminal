@@ -6,6 +6,7 @@ mod controls;
 mod find;
 mod hint;
 mod keys;
+mod launcher;
 mod pointer;
 mod remote;
 mod reports;
@@ -128,6 +129,7 @@ pub struct Window {
     retired: RefCell<std::collections::HashSet<u64>>,
     saving: Cell<Option<(u64, bool)>>,
     listing: Cell<Option<u64>>,
+    launcher: RefCell<Option<launcher::Launcher>>,
     profile: Option<Profile>,
     checking: Cell<Option<(u64, u64)>>,
     clearing: Cell<Option<(u64, Focus)>>,
@@ -248,6 +250,7 @@ impl Window {
             retired: RefCell::default(),
             saving: Cell::default(),
             listing: Cell::default(),
+            launcher: RefCell::default(),
             profile,
             checking: Cell::default(),
             clearing: Cell::default(),
@@ -394,6 +397,10 @@ impl Window {
     }
 
     fn open_pane(self: &Rc<Self>, card: Option<Value>) {
+        self.open_target(card, None);
+    }
+
+    fn open_target(self: &Rc<Self>, card: Option<Value>, shell: Option<&str>) {
         if self.closing.get() || self.checking.get().is_some() {
             return;
         }
@@ -408,6 +415,9 @@ impl Window {
             } else {
                 card.clone()
             };
+        }
+        if let Some(id) = shell {
+            command["shell"] = id.into();
         }
         if card.is_none() && from.view != 0 {
             command["after"] = from.view.into();
@@ -786,7 +796,8 @@ impl Window {
         if self.retired.borrow_mut().remove(&id) {
             return;
         }
-        if self.setting_result(id, &event)
+        if self.launcher_result(id, &event)
+            || self.setting_result(id, &event)
             || self.remote_result(id, &event)
             || self.copied(id, &event)
         {
