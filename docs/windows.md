@@ -41,9 +41,25 @@ To clear the saved list and start with the default shell each time, turn off
 **Settings → Terminal and input → Restore previous window**. The app still
 remembers the window position.
 
+## Connecting to a host
+
+In **Hosts → Add host**, choose SSH, mosh or Telnet. SSH and mosh use
+port 22 by default. Telnet uses port 23. You can enter a different port.
+
+**mosh** starts over SSH, then connects directly to the host over UDP,
+even if you use a jump host. Keep the pane open during a network outage.
+The session resumes automatically when the host is reachable again.
+If mosh-server is missing or the first response never arrives, **Use SSH
+this time** leaves the saved connection method unchanged.
+
+**Telnet** sends everything, including passwords, in plain text. Choose
+the character encoding and Backspace key for your device. The defaults
+are UTF-8 and DEL. Right-click the terminal to change either for the current
+connection. After a disconnect, **Reconnect** uses the saved settings.
+
 ## SSH and remote sessions
 
-In **Hosts → Add host**, choose a password, a private key or the local
+For SSH or mosh, choose a password, a private key or the local
 SSH agent. **Private key → Add key** imports a file or pasted key, or
 generates an Ed25519 or RSA 4096 key. Copy the public key to authorize it
 on a server. Select the same saved key on other hosts. Encrypted keys
@@ -63,7 +79,7 @@ files. Supported direct connections can use configured keys. For entries
 marked **Local ssh required**, such as those using a jump host, run `ssh`
 in a local shell. Select an entry marked **Can't connect** to see why.
 
-On a saved SSH host, set **Terminal multiplexer** to **tmux**.
+On a saved SSH or mosh host, set **Terminal multiplexer** to **tmux**.
 After login, select a remote session or **Use a plain shell** when offered. Open
 **Other remote sessions** under the host in the sidebar to switch sessions.
 

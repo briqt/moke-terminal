@@ -93,7 +93,7 @@ optional fields use the defaults below. Global commands omit view.
 
 | Request | Result data and effect |
 | --- | --- |
-| `{"op":"info","tmuxClose":1}` | `{"abi":3,"remote":1,"config":1,"tmux":1,"tmuxCreate":1,"tmuxManage":1,"tmuxClose":1,"savedLogin":1}` |
+| `{"op":"info","tmuxClose":1}` | `{"abi":3,"remote":1,"config":1,"tmux":1,"tmuxCreate":1,"tmuxManage":1,"tmuxClose":1,"find":1,"savedLogin":1,"transports":1}` |
 | `{"op":"settings","language":"zh"}` | Read preferences. Optional language zh or en sets built-in shell names in this process. Send first on startup. |
 | `{"op":"set","patch":{"font":16}}` | Merge changed fields only, persist, return full preferences. |
 | `{"op":"restoreWindow"}` | Load the complete session list once after settings, before opening any view. |
@@ -298,7 +298,7 @@ writer, the matching pane still receives one closing delimiter while the
 same bracketed-paste request is active. Bytes already handed to the connection
 cannot be recalled.
 
-## Saved SSH hosts
+## Saved hosts
 
 Check `info.data.remote == 1` and `savedLogin == 1` before showing SSH controls. Hosts are saved
 separately from window preferences. The host list returns public fields only.
@@ -316,7 +316,32 @@ hosts by source, id and revision, never by their display names.
 | `{"op":"answer","view":4,"attempt":5,"ask":8,"accept":true}` | Trust the displayed fingerprint. False rejects it. |
 | `{"op":"answer","view":4,"attempt":5,"ask":9,"value":"…"}` | Supply a password or passphrase for this question only. Never store this command or log its contents. |
 
-Pass `auth` (password, key or agent), `keyId`, `startupCommand` and
+With `transports:1`, saved cards and `saveHost` carry `protocol` (`ssh`,
+`mosh` or `telnet`), `loginCommand` and, for SSH and mosh, `forwardPorts`.
+An omitted protocol keeps the previous choice or defaults to SSH for a new
+host. Default ports are 22 for SSH and mosh and 23 for Telnet.
+`moke_switched_port(text, units, wasTelnet, telnet)` takes a UTF-16 field
+and two boolean flags. Replace the field only for a nonzero result.
+Telnet uses `auth:"none"`, an empty user and no multiplexer. It may use
+an SSH jump host. Only that hop can ask for credentials. SSH configuration
+entries always use SSH.
+
+| Request | Effect |
+| --- | --- |
+| `{"op":"telnetCoding","view":4,"attempt":5,"telnetCharset":"UTF_8","telnetBackspace":"DEL"}` | Change only this connection. Both values are required. Session events include the current pair. Reconnect restores the saved pair. |
+| `{"op":"transportEvent","kind":"path"}` | Ask active mosh sessions to refresh their UDP path. Use `resume` after wake to check each route before resuming. |
+| `{"op":"restart","view":4,"attempt":5,"useSsh":true}` | Retry this attempt over SSH once, only after `moshMissing` or `moshNoReply`. Leave the saved host unchanged. |
+
+Telnet cards and edits use `telnetCharset` (`UTF_8` by default or `GB18030`)
+and `telnetBackspace` (`DEL` by default or `CTRL_H`). A mismatched attempt
+on a coding change or SSH retry returns `stale`. Session events identify
+`mosh` or `telnet` in `protocol`, with SSH implied by its absence.
+While mosh is waiting, `moshWait` is `first`, `server`, `ack`, `offline`
+or `unreachable`. Show `moshSeconds` for `server` and `ack`. A missing
+wait field clears the indicator. A ready UDP socket can still time out
+waiting for the first screen and report `moshNoReply`.
+
+For SSH and mosh, pass `auth` (password, key or agent), `keyId`, `startupCommand` and
 `jumpHostId` in saveHost. An empty jump ID means direct. When choosing a
 jump host, send its `jumpRevision` too. A saved card includes these fields
 except jumpRevision. Its optional `jump` carries the frozen id, address,
@@ -454,7 +479,7 @@ Terminal questions still belong to their original attempt and question.
 
 ## Remote sessions
 
-When `info.data.tmux == 1`, saved SSH hosts support a boolean
+When `info.data.tmux == 1`, saved SSH and mosh hosts support a boolean
 `tmux` in their cards and in `saveHost`. New hosts default to false. Return
 the setting on edit. Configuration sources remain read-only. An open
 that finds a pending pane returns its existing `data.view`.
@@ -511,7 +536,7 @@ retains the original destination and never creates a replacement session.
 Send `tmuxClose:1` with the info request before exposing SSH connections.
 A client without that handshake receives `remote:0`. Require both `remote`
 and `tmuxClose` in the response. This only negotiates the interface.
-Only saved SSH connections with multiplexing enabled are
+Only saved SSH and mosh connections with multiplexing enabled are
 eligible. Check `info.data.tmuxCreate`,
 `info.data.tmuxManage` and `info.data.tmuxClose` independently. The choices
 list supplies `canCreate`, `defaultName` and a suggested `landing`.

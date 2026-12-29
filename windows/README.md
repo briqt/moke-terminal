@@ -31,7 +31,8 @@ before building again.
 ## Checks
 
 `-Test` runs the Rust and C# tests on Windows. The native integration
-tests use temporary profiles. The C# tests use the debug host and include
+tests use temporary profiles. The host tests check the saved SSH, mosh and
+Telnet settings and port changes. They do not require a remote server. The C# tests use the debug host and include
 an intentional worker panic to check error handling. Omit `-Test` to
 build only. Both modes check the x64 binaries and versions. Normal and delay-load
 imports are checked against the package and the
