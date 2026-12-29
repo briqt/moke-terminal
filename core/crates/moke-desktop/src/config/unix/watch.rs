@@ -97,6 +97,7 @@ impl Queue {
                 | libc::NOTE_WRITE
                 | libc::NOTE_EXTEND
                 | libc::NOTE_ATTRIB
+                | libc::NOTE_LINK
                 | libc::NOTE_RENAME
                 | libc::NOTE_REVOKE,
             data: 0,

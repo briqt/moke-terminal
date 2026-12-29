@@ -44,12 +44,74 @@ fn parts(path: &Path) -> impl DoubleEndedIterator<Item = OsString> {
     path.iter().map(OsStr::to_owned)
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Purpose {
+    Directory,
+    Config,
+    Credential,
+}
+
+// Filename ranges must not change when the desktop sets the process locale.
+// Only this synchronous worker switches locales, never across an await.
+struct Collation {
+    old: libc::locale_t,
+    local: libc::locale_t,
+}
+impl Collation {
+    fn enter() -> Result<Self> {
+        // SAFETY: newlocale returns an independent locale or null. uselocale
+        // borrows it until the previous thread setting has been restored.
+        unsafe {
+            let local = libc::newlocale(libc::LC_ALL_MASK, c"C".as_ptr(), std::ptr::null_mut());
+            if local.is_null() {
+                return Err("read");
+            }
+            let old = libc::uselocale(local);
+            if old.is_null() {
+                libc::freelocale(local);
+                return Err("read");
+            }
+            Ok(Self { old, local })
+        }
+    }
+}
+impl Drop for Collation {
+    fn drop(&mut self) {
+        // SAFETY: old is the valid value returned for this thread on entry.
+        unsafe {
+            if !libc::uselocale(self.old).is_null() {
+                libc::freelocale(self.local);
+            }
+        }
+    }
+}
+
+// A bracket without a closing bracket is a literal in glob(3). Escape
+// it for fnmatch without escaping an existing backslash a second time.
+fn component_pattern(text: &str) -> Result<CString> {
+    let start = text.rfind(']').map_or(0, |index| index + 1);
+    let mut pattern = text[..start].to_owned();
+    let mut tail = text[start..].chars();
+    while let Some(c) = tail.next() {
+        if c == '[' {
+            pattern.push('\\');
+        }
+        pattern.push(c);
+        if c == '\\'
+            && let Some(escaped) = tail.next()
+        {
+            pattern.push(escaped);
+        }
+    }
+    name(pattern.as_ref())
+}
+
 impl Scan {
     pub(super) fn walk(
         &mut self,
         root: &Path,
         path: &Path,
-        directory: bool,
+        purpose: Purpose,
     ) -> Result<Option<File>> {
         let mut left: VecDeque<_> =
             parts(path.strip_prefix(root).map_err(|_| "unsupported")?).collect();
@@ -121,9 +183,16 @@ impl Scan {
                 }
                 continue;
             }
-            let want_dir = directory || !left.is_empty();
+            let want_dir = purpose == Purpose::Directory || !left.is_empty();
             if want_dir && ty != libc::S_IFDIR {
-                return if directory { Ok(None) } else { Err("read") };
+                return if purpose != Purpose::Credential && ty == libc::S_IFREG {
+                    Ok(None)
+                } else {
+                    Err("read")
+                };
+            }
+            if !want_dir && ty == libc::S_IFDIR && purpose == Purpose::Config {
+                return Ok(None);
             }
             if !want_dir && ty != libc::S_IFREG {
                 return Err("permission");
@@ -154,8 +223,10 @@ impl Scan {
             }
             dirs.push(file);
         }
-        if !directory {
-            return Err("permission");
+        match purpose {
+            Purpose::Config => return Ok(None),
+            Purpose::Credential => return Err("permission"),
+            Purpose::Directory => {}
         }
         let file = dirs.pop().ok_or("permission")?;
         self.changes.watch(&file).map_err(io_error)?;
@@ -173,10 +244,11 @@ impl Scan {
                 }
                 continue;
             }
-            let pattern = name(part)?;
+            let pattern = component_pattern(text)?;
+            let _locale = Collation::enter()?;
             let mut next = vec![];
             for parent in paths {
-                let Some(dir) = self.walk(root, &parent, true)? else {
+                let Some(dir) = self.walk(root, &parent, Purpose::Directory)? else {
                     continue;
                 };
                 let mut entries = Entries::open(dir)?;

@@ -307,7 +307,7 @@ impl<'a> Sources<'a> {
     pub fn missing(&self) -> u32 {
         (0..self.users)
             .flat_map(|file| self.includes(file).map(move |arg| (file, arg)))
-            .filter(|(file, arg)| self.find(arg, &[*file]).is_empty())
+            .filter(|(file, arg)| self.selection(arg, &[*file]).is_none())
             .count() as u32
     }
 
@@ -597,4 +597,29 @@ fn tests(args: &[String]) -> Vec<Test> {
         out.push(test);
     }
     out
+}
+
+#[test]
+fn missing_uses_the_scanned_selection_for_bracket_patterns() {
+    let files = [
+        SshConfigFile {
+            name: "/home/.ssh/config".into(),
+            content: b"Include [a-z]*.conf".to_vec(),
+        },
+        SshConfigFile {
+            name: "/home/.ssh/a.conf".into(),
+            content: b"Host sample".to_vec(),
+        },
+    ];
+    let context = SshConfigContext {
+        home: "/home".into(),
+        ..Default::default()
+    };
+    let mut matches = SshConfigMatches::default();
+    matches
+        .user
+        .insert("/home/.ssh/[a-z]*.conf".into(), vec![1]);
+    let mut sources = Sources::read(&files, &context).unwrap();
+    sources.directory("/etc/ssh", Some(&matches)).unwrap();
+    assert_eq!(sources.missing(), 0);
 }

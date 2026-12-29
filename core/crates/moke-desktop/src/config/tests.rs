@@ -15,7 +15,10 @@ struct Profile {
 }
 impl Profile {
     fn new() -> Self {
-        let base = std::env::temp_dir().join(crate::new_id().unwrap());
+        let id = crate::new_id().unwrap();
+        #[cfg(windows)]
+        let id = format!("profile[1]-{id}");
+        let base = std::env::temp_dir().join(id);
         fs::create_dir(&base).unwrap();
         #[cfg(windows)]
         let home = {
@@ -180,3 +183,86 @@ fn a_selected_identity_and_its_adjacent_files_are_bound_to_the_snapshot() {
 
 #[cfg(unix)]
 mod unix;
+
+#[test]
+fn deep_include_blocks_only_the_affected_card() {
+    let p = Profile::new();
+    fs::write(
+        p.ssh.join("config"),
+        "Host shallow\n Port 2211\nHost deep\n Include level1\n",
+    )
+    .unwrap();
+    for i in 1..=17 {
+        fs::write(
+            p.ssh.join(format!("level{i}")),
+            format!("Include level{}\n", i + 1),
+        )
+        .unwrap();
+    }
+    let s = p.snapshot().unwrap();
+    assert_eq!(s.files.len(), 16);
+    let d = p.directory();
+    assert_eq!(d.missing_includes, 1);
+    let rows = &d.groups[0].1;
+    assert_eq!(rows[0].usage, moke_domain::SshConfigUse::Evaluated);
+    assert!(matches!(
+        rows[1].usage,
+        moke_domain::SshConfigUse::Blocked(_)
+    ));
+}
+
+#[test]
+fn authenticated_connection_releases_both_watches_and_refuses_late_files() {
+    use moke_kernel::{
+        control::{OperationId, ReplyKind, RequestId},
+        platform::{HostAnswer, HostRequest},
+    };
+    use std::sync::Arc;
+    let p = Profile::new();
+    fs::write(p.ssh.join("config"), "Host sample\n  IdentityFile none\n").unwrap();
+    let desktop = p.desktop();
+    desktop.handle().block_on(async {
+        tokio::time::timeout(Duration::from_secs(8), async {
+            let list = desktop.catalog.list().await.unwrap();
+            let card = &list["config"][0];
+            let host = desktop.catalog.resolve(card).await.unwrap();
+            let config = host.config.as_ref().unwrap();
+            let (changes, files) = config.watches();
+            let login = crate::remote::Login::new(
+                desktop.port.clone(),
+                host.clone(),
+                12,
+                desktop.catalog.clone(),
+                Arc::default(),
+                |_, _| {},
+            );
+            let _port = login.port().unwrap();
+            let id = RequestId {
+                owner: OperationId {
+                    instance: desktop.port.instance(),
+                    serial: 101,
+                },
+                generation: 2,
+                expected: ReplyKind::Handle,
+            };
+            let answer = login
+                .reply(id, HostRequest::Authenticated { approval: None }, u64::MAX)
+                .await;
+            assert!(matches!(answer, HostAnswer::Done));
+            assert!(changes.upgrade().is_none() && files.upgrade().is_none());
+            assert_eq!(
+                config
+                    .open_file(&p.ssh.join("known_hosts"))
+                    .unwrap_err()
+                    .kind(),
+                std::io::ErrorKind::PermissionDenied
+            );
+            assert!(!login.invalidated());
+            let next = desktop.catalog.reconnect(&host).await.unwrap();
+            assert!(next.config.unwrap().valid());
+            desktop.catalog.finish().await;
+        })
+        .await
+        .unwrap()
+    });
+}

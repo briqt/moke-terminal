@@ -182,3 +182,127 @@ fn a_literal_key_path_does_not_gain_a_directory_separator() {
         .unwrap();
     });
 }
+
+fn oracle_port(profile: &Profile, pattern: &str, locale: &str) -> i32 {
+    let root = profile.ssh.join("config");
+    fs::write(
+        &root,
+        format!(
+            "Host sample\n Include {}/{pattern}\n Port 2299\n",
+            profile.ssh.display()
+        ),
+    )
+    .unwrap();
+    let out = Command::new("/usr/bin/ssh")
+        .args(["-G", "-F"])
+        .arg(&root)
+        .arg("sample")
+        .env("HOME", &profile.home)
+        .env("LC_ALL", locale)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{pattern} {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout)
+        .unwrap()
+        .lines()
+        .find_map(|line| line.strip_prefix("port ")?.parse().ok())
+        .unwrap()
+}
+
+fn compare(profile: &Profile, pattern: &str, locale: &str) {
+    let expected = oracle_port(profile, pattern, locale);
+    let dir = profile.directory();
+    let row = &dir.groups[0].1[0];
+    assert_eq!(row.usage, moke_domain::SshConfigUse::Evaluated, "{pattern}");
+    assert_eq!(row.target.place.port, expected, "{pattern} ({locale})");
+}
+
+#[test]
+fn include_skips_directories_and_follows_links_to_regular_files() {
+    let p = Profile::new();
+    let dir = p.ssh.join("parts");
+    fs::create_dir_all(dir.join("sub")).unwrap();
+    fs::write(p.ssh.join("default"), "Port 2233\n").unwrap();
+    symlink("sub", dir.join("alias")).unwrap();
+    symlink("../default", dir.join("entry")).unwrap();
+    for pattern in ["parts/*", "parts/sub", "parts/alias", "parts/"] {
+        compare(&p, pattern, "C");
+    }
+}
+
+#[test]
+fn include_skips_regular_files_in_directory_positions() {
+    let p = Profile::new();
+    let dir = p.ssh.join("parts");
+    fs::create_dir_all(dir.join("sub")).unwrap();
+    fs::write(dir.join("file"), "Port 2211\n").unwrap();
+    fs::write(dir.join("sub/default"), "Port 2233\n").unwrap();
+    for pattern in ["parts/*/default", "parts/file/default"] {
+        compare(&p, pattern, "C");
+    }
+}
+
+#[test]
+fn include_range_ignores_desktop_collation() {
+    let p = Profile::new();
+    fs::write(p.ssh.join("Alpha.conf"), "Port 2201\n").unwrap();
+    fs::write(p.ssh.join("alpha2.conf"), "Port 2202\n").unwrap();
+    fs::create_dir(p.ssh.join("more")).unwrap();
+    fs::write(p.ssh.join("more/é.conf"), "Port 2298\n").unwrap();
+    // A thread-local setting exercises the desktop locale without changing
+    // any other test. A minimal system may have no language packs.
+    // SAFETY: ownership and restoration are confined to this test thread.
+    unsafe {
+        let locale = libc::newlocale(
+            libc::LC_ALL_MASK,
+            c"en_US.UTF-8".as_ptr(),
+            std::ptr::null_mut(),
+        );
+        if !locale.is_null() {
+            let prior = libc::uselocale(locale);
+            assert!(!prior.is_null());
+            let result = std::panic::catch_unwind(|| {
+                compare(&p, "[a-z]*.conf", "en_US.UTF-8");
+                compare(&p, "more/[a-z]*.conf", "en_US.UTF-8");
+            });
+            assert_eq!(libc::uselocale(prior), locale);
+            libc::freelocale(locale);
+            if let Err(e) = result {
+                std::panic::resume_unwind(e)
+            }
+        }
+    }
+    compare(&p, "[a-z]*.conf", "C");
+}
+
+#[test]
+fn include_unclosed_bracket_is_literal() {
+    let p = Profile::new();
+    fs::write(p.ssh.join("a[1.conf"), "Port 2201\n").unwrap();
+    compare(&p, "a[1.conf", "C");
+    compare(&p, r"a\[1.conf", "C");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_new_link_outside_the_watched_directories_retires_key_access() {
+    let p = Profile::new();
+    let other = Profile::new();
+    let key = p.ssh.join("identity");
+    fs::write(&key, "synthetic").unwrap();
+    mode(&key, 0o600);
+    let (roots, _) = Roots::new(Some(p.home.clone())).unwrap();
+    let ids = moke_ssh::local::Identities {
+        files: Some(vec![key.clone()]),
+        ..Default::default()
+    };
+    let permit = roots.check_credentials(&ids, &Default::default()).unwrap();
+    assert!(permit.valid());
+    fs::hard_link(&key, other.home.join("link")).unwrap();
+    assert!(!permit.valid());
+}

@@ -615,6 +615,10 @@ impl Login {
                 let mut state = self.state.lock().unwrap();
                 self.check(id, &state)?;
                 state.authenticated = true;
+                drop(state);
+                if let Some(config) = &self.host.config {
+                    config.finish();
+                }
                 Ok(HostAnswer::Done)
             }
             HostRequest::Banner { .. } => Ok(HostAnswer::Done),

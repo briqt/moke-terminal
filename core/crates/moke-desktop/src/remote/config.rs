@@ -23,14 +23,39 @@ pub struct ConfigLogin {
     pub password: bool,
     profile: Option<PathBuf>,
     revision: String,
+    access: std::sync::Mutex<Option<Access>>,
+}
+
+struct Access {
     changes: Arc<Changes>,
     credentials: Arc<Approved>,
 }
 
 impl ConfigLogin {
+    #[cfg(test)]
+    pub(crate) fn watches(&self) -> (std::sync::Weak<Changes>, std::sync::Weak<Approved>) {
+        let access = self.access.lock().unwrap();
+        let access = access.as_ref().unwrap();
+        (
+            Arc::downgrade(&access.changes),
+            Arc::downgrade(&access.credentials),
+        )
+    }
+
     /// No callbacks or disk access at the commit point.
     pub fn valid(&self) -> bool {
-        self.changes.valid() && self.credentials.valid()
+        self.access
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|a| a.changes.valid() && a.credentials.valid())
+    }
+
+    /// The host card can outlive authentication. Drop its watches and
+    /// revoke file access even if a session or the port still owns the card.
+    pub(super) fn finish(&self) {
+        let access = self.access.lock().unwrap().take();
+        drop(access);
     }
 
     /// Called on the SSH file worker, never on the control thread.
@@ -38,7 +63,14 @@ impl ConfigLogin {
         if !self.valid() {
             return Err(std::io::ErrorKind::PermissionDenied.into());
         }
-        let file = self.credentials.open(path)?;
+        let permit = self
+            .access
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|a| a.credentials.clone())
+            .ok_or(std::io::ErrorKind::PermissionDenied)?;
+        let file = permit.open(path)?;
         if !self.valid() {
             return Err(std::io::ErrorKind::PermissionDenied.into());
         }
@@ -276,8 +308,10 @@ impl Source {
             config: Some(Arc::new(ConfigLogin {
                 profile: self.profile.clone(),
                 revision: directory.revision,
-                changes: snapshot.changes,
-                credentials,
+                access: std::sync::Mutex::new(Some(Access {
+                    changes: snapshot.changes,
+                    credentials,
+                })),
                 peer,
                 identities: options.identities,
                 known_hosts: options.hosts,

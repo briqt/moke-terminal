@@ -5,6 +5,7 @@
 //! explicitly so both an editor's rename and a change at the target revoke
 //! the snapshot. No program runs to obtain configuration or credentials.
 mod paths;
+use paths::Purpose;
 mod watch;
 pub(crate) use watch::Changes;
 
@@ -144,7 +145,7 @@ impl Scan {
         root: &Path,
         system_main: bool,
     ) -> Result<Option<File>> {
-        let file = self.walk(root, path, false)?;
+        let file = self.walk(root, path, Purpose::Config)?;
         if let Some(file) = &file {
             inspect(file, None, system_main)?;
         }
@@ -160,7 +161,7 @@ impl Scan {
             };
         }
         let stamp = self
-            .walk(root, path, false)?
+            .walk(root, path, Purpose::Credential)?
             .map(|f| inspect(&f, Some(role), false))
             .transpose()?;
         if let Some(stamp) = stamp
@@ -207,7 +208,9 @@ impl Approved {
             .filter(|_| self.valid())
             .ok_or_else(denied)?;
         let mut scan = Scan::default();
-        let file = scan.walk(&permit.root, path, false).map_err(|_| denied())?;
+        let file = scan
+            .walk(&permit.root, path, Purpose::Credential)
+            .map_err(|_| denied())?;
         let actual = file
             .as_ref()
             .map(|f| inspect(f, Some(permit.role), false))

@@ -103,7 +103,7 @@ impl Reader {
         if let Some(index) = self.seen.get(&(system, path.clone())) {
             return Ok(Some(*index));
         }
-        if depth > DEPTH || self.seen.len() >= 512 {
+        if self.seen.len() >= 512 {
             return Err("too_large");
         }
         let Some(file) = self.scan.open_config(&path, root, system && depth == 0)? else {
@@ -131,6 +131,11 @@ impl Reader {
             content: bytes,
         });
         self.seen.insert((system, path), index);
+        // Count the main file as level one. Do not enumerate or mark a
+        // cut-off Include as empty; only cards reaching that line are blocked.
+        if depth + 1 == DEPTH {
+            return Ok(Some(index));
+        }
         for pattern in patterns {
             if matches.contains_key(&pattern) {
                 continue;
@@ -140,7 +145,12 @@ impl Reader {
                 return Err("too_large");
             }
             let path = Path::new(&pattern);
-            let path = self.scan.normalize(path, roots.candidate(path, system)?)?;
+            let root = roots.candidate(path, system)?;
+            let path = self.scan.normalize(path, root)?;
+            #[cfg(windows)]
+            if !windows_pattern_supported(&path, root)? {
+                continue;
+            }
             let mut selected = Vec::new();
             for candidate in self.scan.expand(&path, root)? {
                 self.entries += 1;
@@ -206,4 +216,16 @@ impl Snapshot {
             matches,
         })
     }
+}
+
+#[cfg(any(test, windows))]
+fn windows_pattern_supported(pattern: &Path, root: &Path) -> Result<bool> {
+    Ok(!text(pattern.strip_prefix(root).map_err(|_| "unsupported")?)?.contains('['))
+}
+
+#[test]
+fn windows_root_is_literal_even_when_it_contains_brackets() {
+    let root = Path::new("C:/Users/user[1]");
+    assert!(windows_pattern_supported(&root.join(".ssh/parts/*.conf"), root).unwrap());
+    assert!(!windows_pattern_supported(&root.join(".ssh/parts/[a-z]*.conf"), root).unwrap());
 }

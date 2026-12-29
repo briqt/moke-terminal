@@ -442,11 +442,6 @@ impl Scan {
         }
     }
     pub(crate) fn expand(&mut self, pattern: &Path, _root: &Path) -> Result<Vec<PathBuf>> {
-        // This reader supports only the two simple filename wildcards.
-        // Never report an unevaluated bracket expression as a known miss.
-        if text(pattern)?.contains('[') {
-            return Err("unsupported");
-        }
         let Some((index, _)) = pattern
             .components()
             .enumerate()
