@@ -23,7 +23,7 @@ use crate::{
     rules::*,
     tmux::Lifecycle,
 };
-pub(crate) use borrow::Errand;
+pub(crate) use borrow::{Borrowed, Errand};
 pub use display::{Display, Input, Snapshot};
 use link::Closer;
 pub use link::{

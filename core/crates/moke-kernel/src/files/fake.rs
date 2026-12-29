@@ -80,6 +80,8 @@ pub(crate) struct Fs {
     held: watch::Sender<HashSet<&'static str>>,
     entered: watch::Sender<HashMap<&'static str, usize>>,
     stalls: Mutex<HashMap<&'static str, Stall>>,
+    /// Every connection so far.
+    lines: Mutex<Vec<Arc<watch::Sender<bool>>>>,
 }
 
 pub(crate) fn reset() -> SshError {
@@ -98,6 +100,7 @@ impl Fs {
             held: watch::Sender::new(HashSet::new()),
             entered: watch::Sender::new(HashMap::new()),
             stalls: Mutex::default(),
+            lines: Mutex::default(),
         });
         fs.dir("/");
         fs.dir("/home");
@@ -237,6 +240,12 @@ impl Fs {
         .unwrap_or_else(|_| panic!("never reached {op} call {count}"))
         .expect("file system stopped");
     }
+    /// Every connection is lost. New ones are possible.
+    pub(crate) fn cut(&self) {
+        for line in self.lines.lock().unwrap().iter() {
+            line.send_replace(true);
+        }
+    }
     pub(crate) fn connector(self: &Arc<Self>) -> FakeConnector {
         FakeConnector(self.clone())
     }
@@ -352,10 +361,12 @@ impl Connector for FakeConnector {
             });
         }
         state.connections += 1;
+        let dead = Arc::new(watch::Sender::new(false));
+        self.0.lines.lock().unwrap().push(dead.clone());
         Ok(FakeRemote {
             host_keys,
             fs: self.0.clone(),
-            dead: Arc::new(watch::Sender::new(false)),
+            dead,
             aborted: AtomicBool::new(false),
         })
     }

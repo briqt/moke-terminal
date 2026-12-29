@@ -671,6 +671,7 @@ mod batches {
             lane: kernel.lane.clone(),
             pools: &kernel.pools,
             progress,
+            left: Default::default(),
         };
         Ok(Arc::new(AttachBatch {
             job: Mutex::new(Some(job)),

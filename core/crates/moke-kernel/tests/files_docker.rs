@@ -623,7 +623,7 @@ fn attachment_uses_a_private_directory_and_cleans_up_on_cancel() {
                     notice: Arc::default(),
                 },
                 local: HostFiles { port: kernel.port.clone(), root, lane: kernel.lane.clone() },
-                pools: &kernel.pools, lane: kernel.lane.clone(), progress: tokio::sync::watch::Sender::new(0),
+                pools: &kernel.pools, lane: kernel.lane.clone(), progress: tokio::sync::watch::Sender::new(0), left: Default::default(),
             };
             let dir = moke_domain::attachment_directory(&username).unwrap();
             if cancel {

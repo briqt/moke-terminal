@@ -124,7 +124,8 @@ pub trait Lend: Send + Sync + 'static {
     }
 }
 
-/// What multiplexer observation and forwarding may borrow.
+/// What multiplexer observation, forwarding and files may borrow.
+#[derive(Clone)]
 pub enum Lender {
     /// The link's own connection.
     Route(Arc<SshSession>),

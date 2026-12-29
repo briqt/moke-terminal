@@ -44,7 +44,36 @@ impl Errand {
         }
     }
 }
+/// The connection a session is on, for something beside its terminal. It is
+/// the session's: whoever borrows it ends only channels of its own.
+pub(crate) struct Borrowed {
+    pub(crate) route: Arc<SshSession>,
+    /// Keeps it from being retired for want of use.
+    pub(crate) hold: Option<Hold>,
+}
 impl Session {
+    /// Never asks the user to sign in.
+    pub(crate) async fn borrow(&self) -> Result<Borrowed, Unreached> {
+        let lender = self
+            .turn(|d| {
+                let access = d.access.as_ref()?;
+                (d.stage == Stage::Ready).then(|| access.lender.clone())
+            })
+            .await
+            .ok()
+            .flatten()
+            .ok_or(Unreached::Failed)?;
+        match lender {
+            Lender::Route(route) => Ok(Borrowed { route, hold: None }),
+            Lender::Pool(pool) => {
+                let (route, hold) = pool.hold().await?;
+                Ok(Borrowed {
+                    route,
+                    hold: Some(hold),
+                })
+            }
+        }
+    }
     pub(crate) async fn errand(
         &self,
         scope: TmuxScope,
@@ -59,11 +88,11 @@ impl Session {
                     && access.scope == scope
                     && d.ready.as_ref() == Some(&ready))
                 .then(|| {
-                    let lender = match &access.lender {
-                        Lender::Route(route) => Lender::Route(route.clone()),
-                        Lender::Pool(pool) => Lender::Pool(pool.clone()),
-                    };
-                    (lender, access.openings.clone(), access.system)
+                    (
+                        access.lender.clone(),
+                        access.openings.clone(),
+                        access.system,
+                    )
                 })
             })
             .await

@@ -1,11 +1,12 @@
 // Copyright (C) 2026 briqt
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! One private upload connection per batch. Only verified paths may be rolled back.
+//! One batch of files for a terminal, over a connection of its own or the one
+//! of the session. Only verified paths may be rolled back.
 use super::{
     FileError, LocalRefusal,
     local::{Lane, Opened, Reservation},
-    remote::{Connector, Remote, RemoteFile, Stop, connect_expecting},
+    remote::{Connector, Remote, RemoteFile, Stop, WRITE, connect_expecting},
 };
 use crate::executor::{Owner, Phase, Pools, Work};
 use moke_domain::{attachment_candidate, attachment_directory, attachment_name};
@@ -60,6 +61,26 @@ pub trait Sources: Send + Sync {
     fn finish(&self, resource: u64) -> impl Future<Output = Result<(), FileError>> + Send;
 }
 
+/// What was written to a server, until the batch is complete, or a file is
+/// gone or no longer known to be the batch's. A lost connection leaves files
+/// behind. Whoever uploads next with the same value removes them first.
+#[derive(Default)]
+pub struct Leftovers {
+    /// The server and the folder. The same names mean nothing elsewhere.
+    place: Option<(HostKeys, String)>,
+    files: Vec<Written>,
+}
+#[derive(Clone)]
+struct Written {
+    path: String,
+    /// The account it was written as.
+    uid: u32,
+    /// Its size is between what the server confirmed and what was sent.
+    confirmed: u64,
+    sent: u64,
+}
+pub type Left = std::sync::Arc<std::sync::Mutex<Leftovers>>;
+
 pub struct Attachment<'a, C, L> {
     pub owner: Owner,
     pub connector: C,
@@ -67,6 +88,7 @@ pub struct Attachment<'a, C, L> {
     pub lane: Lane,
     pub pools: &'a Pools,
     pub progress: watch::Sender<u64>,
+    pub left: Left,
 }
 
 fn private(attrs: &SftpAttrs, kind: u32) -> bool {
@@ -80,18 +102,26 @@ fn verified_uid(file: &SftpAttrs, directory: &SftpAttrs) -> Option<u32> {
 }
 
 // A path can change after verification. Recheck both names before each
-// removal, and leave the file alone if we cannot establish ownership.
-async fn rollback(remote: &impl Remote, directory: &str, paths: Vec<(String, u32)>) {
-    for (path, uid) in paths {
-        if let Ok(parent) = remote.lstat(directory).await
-            && private(&parent, 0o040000)
-            && parent.uid == Some(uid)
-            && let Ok(file) = remote.lstat(&path).await
-            && private(&file, 0o100000)
-            && file.uid == Some(uid)
-        {
-            let _ = remote.remove(&path).await;
-        }
+// removal. In doubt the file stays, as somebody may have put it there since.
+async fn remove(remote: &impl Remote, directory: &str, file: &Written) -> Result<(), SshError> {
+    let owned = |attrs: &SftpAttrs, kind| private(attrs, kind) && attrs.uid == Some(file.uid);
+    if !owned(&remote.lstat(directory).await?, 0o040000) {
+        return Ok(());
+    }
+    let attrs = remote.lstat(&file.path).await?;
+    let written = file.confirmed..=file.sent;
+    if owned(&attrs, 0o100000) && attrs.size.is_some_and(|size| written.contains(&size)) {
+        remote.remove(&file.path).await?;
+    }
+    Ok(())
+}
+
+/// A server that does not vouch for the folder makes it unsafe. A connection
+/// lost on the way says nothing about it.
+fn doubt(directory: &str, error: SshError) -> Error {
+    match error {
+        SshError::Sftp { .. } => Error::Unsafe(directory.into()),
+        error => error.into(),
     }
 }
 
@@ -108,14 +138,24 @@ async fn prepare(remote: &impl Remote, directory: &str) -> Result<(), Error> {
         }
         Err(error) => return Err(error.into()),
     }
-    if !remote
-        .lstat(directory)
-        .await
-        .is_ok_and(|a| private(&a, 0o040000))
-    {
+    let attrs = remote.lstat(directory).await;
+    if !private(&attrs.map_err(|e| doubt(directory, e))?, 0o040000) {
         return Err(Error::Unsafe(directory.into()));
     }
     Ok(())
+}
+
+/// Fills a fast link, and leaves a slow one to the terminal: what is typed
+/// waits behind at most one write. `took` is without the round trip, which
+/// anything typed needs as well.
+fn next_write(size: usize, sent: usize, took: Duration, largest: usize) -> usize {
+    if took > Duration::from_millis(300) {
+        (size / 2).max(WRITE)
+    } else if sent == size && took < Duration::from_millis(125) {
+        (size * 2).min(largest)
+    } else {
+        size
+    }
 }
 
 impl<C: Connector, L: Sources> Attachment<'_, C, L> {
@@ -177,20 +217,54 @@ impl<C: Connector, L: Sources> Attachment<'_, C, L> {
                     dial: d.dial,
                 },
             })?;
-        prepare(&*remote, &directory).await?;
-        let mut paths = Vec::new();
-        for source in sources {
-            if let Err(error) = self.one(&*remote, &directory, source, &mut paths).await {
-                if !matches!(error, Error::Unsafe(_)) {
-                    rollback(&*remote, &directory, paths).await;
-                }
-                return Err(error);
+        {
+            let mut left = self.left.lock().unwrap();
+            let here = |(at, folder): &(HostKeys, String)| {
+                at.same_servers(&server) && *folder == directory
+            };
+            if !left.place.as_ref().is_some_and(here) {
+                *left = Leftovers {
+                    place: Some((server, directory.clone())),
+                    files: Vec::new(),
+                };
             }
         }
-        Ok(Uploaded {
-            directory,
-            paths: paths.into_iter().map(|(path, _)| path).collect(),
-        })
+        prepare(&*remote, &directory).await?;
+        self.clean(&*remote, &directory).await?;
+        let mut paths = Vec::new();
+        for source in sources {
+            match self.one(&*remote, &directory, source).await {
+                Ok(path) => paths.push(path),
+                Err(error) => {
+                    if !matches!(error, Error::Unsafe(_)) {
+                        let _ = self.clean(&*remote, &directory).await;
+                    }
+                    return Err(error);
+                }
+            }
+        }
+        // They are the user's from now on.
+        self.keep(|path| !paths.iter().any(|p| p == path));
+        Ok(Uploaded { directory, paths })
+    }
+
+    fn keep(&self, known: impl Fn(&str) -> bool) {
+        let mut left = self.left.lock().unwrap();
+        left.files.retain(|file| known(&file.path));
+    }
+
+    /// Removes what the batch wrote, as far as the connection lasts. A file is
+    /// forgotten once it is gone or no longer known to be the batch's.
+    async fn clean(&self, remote: &C::Remote, directory: &str) -> Result<(), SshError> {
+        let left = self.left.lock().unwrap().files.clone();
+        for file in left {
+            match remove(remote, directory, &file).await {
+                Ok(()) | Err(SshError::Sftp { status: 2 }) => self.keep(|path| path != file.path),
+                Err(SshError::Sftp { .. }) => (),
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
     }
 
     async fn one(
@@ -198,8 +272,7 @@ impl<C: Connector, L: Sources> Attachment<'_, C, L> {
         remote: &C::Remote,
         directory: &str,
         source: Source,
-        paths: &mut Vec<(String, u32)>,
-    ) -> Result<(), Error> {
+    ) -> Result<String, Error> {
         let name = attachment_name(
             source.name.as_deref(),
             source.mime.as_deref(),
@@ -213,31 +286,60 @@ impl<C: Connector, L: Sources> Attachment<'_, C, L> {
                 Err(error @ SshError::Sftp { .. }) => match remote.lstat(&path).await {
                     Ok(_) => continue,
                     Err(SshError::Sftp { status: 2 }) => return Err(error.into()),
-                    Err(_) => return Err(Error::Unsafe(directory.into())),
+                    Err(error) => return Err(doubt(directory, error)),
                 },
                 Err(error) => return Err(error.into()),
             };
             // The file handle tells us the uploading account's uid. Never open
             // the source or unlink by name until this directory is trusted.
-            let verified = match (file.stat().await, remote.lstat(directory).await) {
-                (Ok(f), Ok(d)) => verified_uid(&f, &d),
-                _ => None,
+            let asked = tokio::time::Instant::now();
+            let verified = async {
+                let written = file.stat().await?;
+                Ok(verified_uid(&written, &remote.lstat(directory).await?))
             };
-            let Some(uid) = verified else {
-                let _ = file.close().await;
-                return Err(Error::Unsafe(directory.into()));
+            let verified = verified.await.map_err(|error| doubt(directory, error));
+            let uid = match verified.and_then(|uid| uid.ok_or(Error::Unsafe(directory.into()))) {
+                Ok(uid) => uid,
+                Err(error) => {
+                    let _ = file.close().await;
+                    return Err(error);
+                }
             };
-            paths.push((path, uid));
-            let written = self.write(&source.uri, &file).await;
+            let trip = asked.elapsed() / 2;
+            // Before anything else can fail or stop.
+            self.left.lock().unwrap().files.push(Written {
+                path: path.clone(),
+                uid,
+                confirmed: 0,
+                sent: 0,
+            });
+            let written = self
+                .write(&source.uri, &path, &file, remote.largest_write(), trip)
+                .await;
             let closed = file.close().await;
             written?;
             closed?;
-            return self.check();
+            self.check()?;
+            return Ok(path);
         }
         Err(Error::NoName)
     }
 
-    async fn write(&self, uri: &str, file: &impl RemoteFile) -> Result<(), Error> {
+    fn note(&self, path: &str, progress: impl FnOnce(&mut Written)) {
+        let mut left = self.left.lock().unwrap();
+        if let Some(file) = left.files.iter_mut().rfind(|file| file.path == path) {
+            progress(file);
+        }
+    }
+
+    async fn write(
+        &self,
+        uri: &str,
+        path: &str,
+        file: &impl RemoteFile,
+        largest: usize,
+        trip: Duration,
+    ) -> Result<(), Error> {
         self.check()?;
         let reservation = self.lane.reserve(&self.owner)?;
         let opened = tokio::select! {
@@ -252,7 +354,7 @@ impl<C: Connector, L: Sources> Attachment<'_, C, L> {
         };
         let mut descriptor = opened.descriptor;
         let mut offset = 0;
-        let mut buffer = vec![0; 32 * 1024];
+        let mut buffer = vec![0; WRITE];
         loop {
             self.check()?;
             let permit = self
@@ -280,9 +382,16 @@ impl<C: Connector, L: Sources> Attachment<'_, C, L> {
             descriptor = fd;
             buffer = bytes;
             self.check()?;
+            let sent = tokio::time::Instant::now();
+            let end = offset + n as u64;
+            self.note(path, |file| file.sent = end);
             file.write_at(offset, &buffer[..n]).await?;
-            offset += n as u64;
+            self.note(path, |file| file.confirmed = end);
+            offset = end;
             self.progress.send_modify(|total| *total += n as u64);
+            let took = sent.elapsed().saturating_sub(trip);
+            let size = next_write(buffer.len(), n, took, largest);
+            buffer.resize(size, 0);
         }
         if opened.adapted {
             tokio::select! {
@@ -291,6 +400,56 @@ impl<C: Connector, L: Sources> Attachment<'_, C, L> {
                 result = self.local.finish(opened.resource) => result?,
             }
         }
+        Ok(())
+    }
+}
+
+/// Files this process may open itself, by path.
+pub struct LocalPaths {
+    pub lane: Lane,
+}
+impl Sources for LocalPaths {
+    async fn open(&self, uri: &str, reservation: Reservation) -> Result<Opened, FileError> {
+        let path = uri.to_owned();
+        // Opening can wait for a sleeping disk or a network share.
+        let opened = tokio::task::spawn_blocking(move || {
+            let file = std::fs::File::open(path)?;
+            let info = file.metadata()?;
+            if !info.is_file() {
+                return Err(std::io::ErrorKind::IsADirectory.into());
+            }
+            Ok((file, info.len()))
+        });
+        let (file, size) = opened
+            .await
+            .map_err(|_| FileError::Local {
+                kind: LocalRefusal::Other,
+            })?
+            .map_err(|error: std::io::Error| FileError::Local {
+                kind: match error.kind() {
+                    std::io::ErrorKind::NotFound => LocalRefusal::Missing,
+                    std::io::ErrorKind::PermissionDenied => LocalRefusal::Denied,
+                    _ => LocalRefusal::Unreadable,
+                },
+            })?;
+        Ok(Opened {
+            descriptor: super::local::Descriptor::adopt(
+                file.into(),
+                reservation,
+                self.lane.clone(),
+            ),
+            resource: 0,
+            uri: uri.to_owned(),
+            token: 0,
+            seekable: true,
+            syncable: false,
+            adapted: false,
+            actual_tree: None,
+            size: Some(size),
+            modified: None,
+        })
+    }
+    async fn finish(&self, _: u64) -> Result<(), FileError> {
         Ok(())
     }
 }
@@ -468,6 +627,7 @@ mod tests {
             lane,
             pools,
             progress: watch::Sender::new(0),
+            left: Left::default(),
         }
     }
 
@@ -545,6 +705,48 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_write_grows_on_a_fast_link_and_leaves_a_slow_one_to_the_terminal() {
+        const K: usize = 1024;
+        let ms = Duration::from_millis;
+        for (size, sent, took, expected) in [
+            (32 * K, 32 * K, ms(20), 64 * K),
+            (512 * K, 512 * K, ms(20), 512 * K),
+            // The end of a file says nothing about the link.
+            (64 * K, K, ms(1), 64 * K),
+            (128 * K, 128 * K, ms(150), 128 * K),
+            (128 * K, 128 * K, ms(301), 64 * K),
+            (32 * K, 32 * K, ms(900), 32 * K),
+        ] {
+            assert_eq!(next_write(size, sent, took, 512 * K), expected);
+        }
+        assert_eq!(next_write(WRITE, WRITE, ms(1), WRITE), WRITE);
+    }
+
+    #[tokio::test]
+    async fn a_path_opens_only_as_a_readable_file() {
+        let pools = Pools::new(Handle::current(), 1, 1, 1);
+        let lane = Lane::new(pools.cleanup().clone());
+        let local = LocalPaths { lane: lane.clone() };
+        let dir = std::env::temp_dir().join(format!("moke-attach-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let file = dir.join("\u{56fe} a.png");
+        std::fs::write(&file, b"abc").unwrap();
+        let open = async |path: &std::path::Path| {
+            let reservation = lane.reserve(&Owner::default()).unwrap();
+            local.open(path.to_str().unwrap(), reservation).await
+        };
+        let opened = open(&file).await.unwrap();
+        assert_eq!(opened.size, Some(3));
+        opened.descriptor.close(false).unwrap();
+        let missing = open(&dir.join("gone")).await.err();
+        let kind = LocalRefusal::Missing;
+        assert_eq!(missing, Some(FileError::Local { kind }));
+        // Some systems refuse to open a directory at all.
+        assert!(matches!(open(&dir).await, Err(FileError::Local { .. })));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[tokio::test(start_paused = true)]
     async fn an_attachment_batch_is_all_or_nothing() {
         bounded(async {
@@ -567,7 +769,10 @@ mod tests {
             assert_eq!(fs.node("/tmp/moke-terminal-u/a"), None);
             assert_eq!(fs.node("/tmp/moke-terminal-u/a-1"), None);
             assert_eq!(fs.handles(), (2, 2));
-            assert_eq!(fs.node("/tmp/moke-terminal-u"), Some(Node::Dir { mode: 0o700 }));
+            assert_eq!(
+                fs.node("/tmp/moke-terminal-u"),
+                Some(Node::Dir { mode: 0o700 })
+            );
             fs.file("/tmp/moke-terminal-u/a", b"old");
             let result = job
                 .upload("u", known("first"), vec![source("ok")], pending())
@@ -594,7 +799,10 @@ mod tests {
                     pending(),
                 )
                 .await;
-            assert_eq!(result.err(), Some(Error::Unsafe("/tmp/moke-terminal-u".into())));
+            assert_eq!(
+                result.err(),
+                Some(Error::Unsafe("/tmp/moke-terminal-u".into()))
+            );
             assert_eq!(fs.calls("remove"), 0);
             assert_eq!(fs.calls("write"), 1);
             assert_eq!(fs.handles(), (2, 2));
@@ -608,7 +816,12 @@ mod tests {
             const DIR: &str = "/tmp/moke-terminal-u";
             const PATH: &str = "/tmp/moke-terminal-u/a";
             for (dir, mode) in [
-                (Node::Link { target: "/other".into() }, 0o600),
+                (
+                    Node::Link {
+                        target: "/other".into(),
+                    },
+                    0o600,
+                ),
                 (Node::Dir { mode: 0o755 }, 0o600),
                 (Node::Dir { mode: 0o700 }, 0o644),
             ] {
@@ -635,6 +848,194 @@ mod tests {
                 assert_eq!(fs.node(PATH), Some(replacement));
                 assert_eq!(fs.calls("remove"), 0);
             }
+        })
+        .await;
+    }
+
+    /// The next batch of a terminal, or one that a lost connection broke.
+    async fn again(fs: &Arc<Fs>, left: &Left, names: &[&str]) -> Result<Vec<String>, Error> {
+        let mut job = batch(fs, Owner::default());
+        job.left = left.clone();
+        let sources = names.iter().map(|name| Source {
+            name: Some((*name).into()),
+            ..source("ok")
+        });
+        let sources = sources.collect();
+        let sent = job.upload("u", known("first"), sources, pending()).await;
+        sent.map(|sent| sent.paths)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn files_of_a_batch_that_was_dropped_after_three_seconds_are_not_forgotten() {
+        bounded(async {
+            let fs = Fs::new();
+            fs.hold("write");
+            let job = batch(&fs, Owner::default());
+            let left = job.left.clone();
+            let stopping = fs.entered("write", 1);
+            let result = job
+                .upload("u", known("first"), vec![source("ok")], stopping)
+                .await;
+            assert_eq!(result.err(), Some(CANCELLED));
+            assert!(fs.node("/tmp/moke-terminal-u/a").is_some());
+            fs.cut();
+            fs.release("write");
+            let sent = again(&fs, &left, &["a"]).await;
+            assert_eq!(sent.unwrap(), ["/tmp/moke-terminal-u/a"]);
+            assert_eq!(fs.node("/tmp/moke-terminal-u/a-1"), None);
+        })
+        .await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn files_stay_known_until_the_server_confirms_that_they_are_gone() {
+        bounded(async {
+            let fs = Fs::new();
+            let cut = |op, count| {
+                let line = fs.clone();
+                fs.after(op, count, move || line.cut());
+            };
+            fs.dir("/tmp");
+            let names = ["a", "b"];
+            let left = Left::default();
+            cut("write", 1);
+            assert!(again(&fs, &left, &names).await.is_err());
+            // The connection is lost once more while the first one is removed,
+            // and then after it was.
+            for count in [0, 1] {
+                cut("remove", count);
+                assert!(again(&fs, &left, &names).await.is_err());
+            }
+            // A file which somebody put at a freed name since is not the batch's.
+            fs.file("/tmp/moke-terminal-u/a", b"other");
+            let sent = again(&fs, &left, &names).await.unwrap();
+            assert_eq!(sent, ["/tmp/moke-terminal-u/a-1", "/tmp/moke-terminal-u/b"]);
+            let paths = fs.paths();
+            let there = paths
+                .iter()
+                .filter(|p| p.starts_with("/tmp/moke-terminal-u/"));
+            assert_eq!(there.count(), 3);
+        })
+        .await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_file_that_took_the_name_of_a_left_one_is_never_removed() {
+        bounded(async {
+            const PATH: &str = "/tmp/moke-terminal-u/a";
+            let private = |bytes: &[u8], mode| Node::File {
+                bytes: bytes.to_vec(),
+                mode,
+                mtime: 1,
+            };
+            // Four bytes are written, and confirmed only if the connection
+            // lasts until the file is closed.
+            for (cut, sizes, others) in [
+                ("write", vec![0, 1, 4], vec![5, 100]),
+                ("close", vec![4], vec![0, 3, 5]),
+            ] {
+                for (size, ours) in sizes
+                    .iter()
+                    .map(|n| (*n, true))
+                    .chain(others.iter().map(|n| (*n, false)))
+                {
+                    let fs = Fs::new();
+                    let line = fs.clone();
+                    fs.stall(cut, move || line.cut());
+                    let left = Left::default();
+                    fs.dir("/tmp");
+                    assert!(again(&fs, &left, &["a"]).await.is_err());
+                    let there = private(&vec![b'x'; size], 0o600);
+                    fs.put(PATH, there.clone());
+                    let name = if ours {
+                        PATH.into()
+                    } else {
+                        format!("{PATH}-1")
+                    };
+                    assert_eq!(again(&fs, &left, &["a"]).await.unwrap(), [name]);
+                    let kept = fs.node(PATH) == Some(there);
+                    assert_eq!(kept, !ours, "{cut} {size}");
+                }
+            }
+            // Once it was somebody else's, it does not become the batch's
+            // again, whatever it looks like later.
+            let fs = Fs::new();
+            let line = fs.clone();
+            fs.stall("close", move || line.cut());
+            let left = Left::default();
+            fs.dir("/tmp");
+            assert!(again(&fs, &left, &["a"]).await.is_err());
+            fs.put(PATH, private(b"data", 0o644));
+            again(&fs, &left, &["b"]).await.unwrap();
+            fs.put(PATH, private(b"data", 0o600));
+            again(&fs, &left, &["c"]).await.unwrap();
+            assert_eq!(fs.node(PATH), Some(private(b"data", 0o600)));
+        })
+        .await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn files_left_in_one_folder_say_nothing_about_another() {
+        bounded(async {
+            const PATH: &str = "/tmp/moke-terminal-u/a";
+            let fs = Fs::new();
+            let line = fs.clone();
+            fs.stall("close", move || line.cut());
+            let left = Left::default();
+            fs.dir("/tmp");
+            assert!(again(&fs, &left, &["a"]).await.is_err());
+            // Another name of the same account has a folder of its own.
+            let mut job = batch(&fs, Owner::default());
+            job.left = left.clone();
+            let sent = job.upload("v", known("first"), vec![source("ok")], pending());
+            assert_eq!(sent.await.unwrap().paths, ["/tmp/moke-terminal-v/a"]);
+            assert!(fs.node(PATH).is_some());
+        })
+        .await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn files_of_the_same_name_on_another_server_are_not_those_left_behind() {
+        bounded(async {
+            const PATH: &str = "/tmp/moke-terminal-u/a";
+            let fs = Fs::new();
+            let line = fs.clone();
+            fs.stall("write", move || line.cut());
+            let left = Left::default();
+            fs.dir("/tmp");
+            assert!(again(&fs, &left, &["a"]).await.is_err());
+            assert!(fs.node(PATH).is_some());
+            // Another one answers for the host, with a file of that name and
+            // of a size that was sent.
+            let theirs = Node::File {
+                bytes: b"them".to_vec(),
+                mode: 0o600,
+                mtime: 1,
+            };
+            fs.put(PATH, theirs.clone());
+            fs.host_keys(known("second").await.unwrap());
+            let mut job = batch(&fs, Owner::default());
+            job.left = left.clone();
+            let sent = job.upload("u", known("second"), vec![source("ok")], pending());
+            assert_eq!(sent.await.unwrap().paths, ["/tmp/moke-terminal-u/a-1"]);
+            assert_eq!(fs.node(PATH), Some(theirs));
+        })
+        .await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_connection_lost_before_the_check_says_nothing_of_the_folder() {
+        bounded(async {
+            let fs = Fs::new();
+            let line = fs.clone();
+            fs.after("fstat", 1, move || line.cut());
+            let job = batch(&fs, Owner::default());
+            let left = job.left.clone();
+            let sources = vec![source("ok"), source("ok")];
+            let result = job.upload("u", known("first"), sources, pending()).await;
+            assert_eq!(result.err(), Some(crate::files::fake::reset().into()));
+            // The first of them is still the batch's to remove.
+            assert_eq!(left.lock().unwrap().files.len(), 1);
         })
         .await;
     }
@@ -674,7 +1075,10 @@ mod tests {
                 let job = Attachment {
                     local: HostFiles {
                         port: port.clone(),
-                        root: OperationId { instance: 1, serial: 2 },
+                        root: OperationId {
+                            instance: 1,
+                            serial: 2,
+                        },
                         lane: job.lane.clone(),
                     },
                     owner: job.owner,
@@ -682,6 +1086,7 @@ mod tests {
                     lane: job.lane,
                     pools: job.pools,
                     progress: job.progress,
+                    left: job.left,
                 };
                 let worker = tokio::spawn(async move {
                     job.upload("u", known("first"), vec![source("item")], pending())
