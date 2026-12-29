@@ -168,6 +168,7 @@ impl Mouse {
                 selection,
                 highlights,
                 find_query: None,
+                high_contrast: false,
             },
             drawn,
         )

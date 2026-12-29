@@ -59,6 +59,7 @@ pub struct Image {
     pub attempt: u64,
     pub serial: u64,
     pub frame: Frame,
+    pub high_contrast: bool,
     /// Height removed from the first row in backing pixels.
     pub crop: u16,
     pub selection: Option<(u64, u64)>,
@@ -113,6 +114,7 @@ struct Command {
 }
 enum Work {
     Command(Command),
+    Appearance(bool, bool),
     Surface(Focus, Size),
     Pointer(Focus, u64, Pointer),
     DragTick,
@@ -174,6 +176,8 @@ impl<W: Wake + Send + Sync + 'static> Host<W> {
                     let mut directory = desktop.catalog.directory();
                     let mut window = Window {
                         desktop: &desktop,
+                        dark: true,
+                        system_high: false,
                         options,
                         shared: &shared,
                         tx,
@@ -284,6 +288,11 @@ impl<W: Wake + Send + Sync + 'static> Host<W> {
             let _ = self.tx.try_send(Work::Check);
         }
         status
+    }
+    /// Report the effective window appearance and the accessibility signal
+    /// before the first open and whenever either changes.
+    pub fn appearance(&self, dark: bool, system_high: bool) -> i32 {
+        self.post(Work::Appearance(dark, system_high))
     }
     pub fn surface(&self, focus: Focus, size: Size) -> i32 {
         if focus.view != 0
@@ -417,6 +426,8 @@ pub fn temporary_store() -> crate::control::Store {
 struct Window<'a, W> {
     desktop: &'a Desktop,
     options: profile::Options,
+    dark: bool,
+    system_high: bool,
     shared: &'a Arc<Shared<W>>,
     tx: mpsc::Sender<Work>,
     locale: String,
@@ -439,6 +450,12 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         let events = &self.shared.events;
         match work {
             Work::Check => {}
+            Work::Appearance(dark, system_high) => {
+                let old = self.colors();
+                self.dark = dark;
+                self.system_high = system_high;
+                self.recolor(old).await;
+            }
             Work::Chosen(id, outcome) => self.chosen(id, outcome).await,
             Work::Presented(binding, serial) => {
                 let mut ack = self.shared.presented.lock().unwrap();
@@ -612,12 +629,13 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                 self.install(pane).await;
                 Ok(None)
             }
-            Op::Settings
-            | Op::Set
-            | Op::Shells
-            | Op::Crashes
-            | Op::CrashNotice
-            | Op::DeleteCrash => self
+            Op::Settings | Op::Set => {
+                let old = self.colors();
+                let data = self.options.command(&c, self.isolated_home.is_some())?;
+                self.recolor(old).await;
+                Ok(Some(data))
+            }
+            Op::Shells | Op::Crashes | Op::CrashNotice | Op::DeleteCrash => self
                 .options
                 .command(&c, self.isolated_home.is_some())
                 .map(Some),
@@ -906,7 +924,8 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         // an image from a retired connection as the first one on a retry.
         self.issued += 1;
         match p.capture(active.binding, self.issued).await {
-            Ok((image, screen)) => {
+            Ok((mut image, screen)) => {
+                image.high_contrast = self.colors().1;
                 self.pending = Some(screen);
                 *self.shared.image.lock().unwrap() = Some(image);
                 self.shared.events.wake.signal();

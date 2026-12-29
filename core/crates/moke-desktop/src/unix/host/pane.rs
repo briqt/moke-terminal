@@ -62,6 +62,7 @@ impl Pane {
         };
         let inbox = d.listen(owner).ok_or("rejected")?;
         let mut seed = local_seed(format!("local-{attempt}"), w.size);
+        seed.palette = Some(w.colors().0.table());
         let mut remote = None;
         let mut started = None;
         let (name, port, membership, connector) = if reference.is_some() || staged.is_some() {

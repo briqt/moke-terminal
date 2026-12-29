@@ -542,3 +542,90 @@ fn settings_and_diagnostics_use_the_supplied_directories_without_a_saved_host_st
     }
     std::fs::remove_dir_all(home).unwrap();
 }
+
+#[test]
+fn appearance_changes_repaint_live_and_hidden_unix_sessions() {
+    let home = std::env::temp_dir().join(format!("moke-colors-{}", crate::new_id().unwrap()));
+    std::fs::create_dir(&home).unwrap();
+    let (tx, rx) = channel::sync_channel(1);
+    let profile = Profile {
+        settings: home.join("settings"),
+        crashes: home.join("crashes"),
+        build: None,
+    };
+    let host = Host::with_profile(
+        Bell(tx),
+        String::new(),
+        Some(home.clone()),
+        Some(profile),
+        || Some(temporary_store()),
+    )
+    .unwrap();
+    let size = Size {
+        cols: 80,
+        rows: 24,
+        cell_width: 8,
+        cell_height: 18,
+    };
+    let focus = |view, binding| Focus {
+        view,
+        binding,
+        attempt: view,
+        question: 0,
+    };
+    let send = |id, body| assert_eq!(host.command(id, &serde_json::to_vec(&body).unwrap()), OK);
+    let mut ready = 0;
+    let mut expect = |view, binding, scheme, high| {
+        let until = Instant::now() + Duration::from_secs(12);
+        let table = crate::colors::palette(scheme, "").table();
+        let mut seen = false;
+        while !seen || ready < view {
+            rx.recv_timeout(until.saturating_duration_since(Instant::now()))
+                .unwrap();
+            let mut n = 0;
+            let mut bytes = [0; 4096];
+            while host.poll(&mut bytes, &mut n) == OK {
+                let v: Value = serde_json::from_slice(&bytes[..n]).unwrap();
+                if let Some(id) = v["id"].as_u64() {
+                    assert_eq!(v["status"], "ok", "{v}");
+                    if id <= 2 {
+                        ready = id;
+                    }
+                }
+            }
+            if let Some(image) = host.take_frame() {
+                host.presented(image.binding, image.serial);
+                if (image.view, image.binding) == (view, binding) {
+                    assert_eq!(image.frame.size, size);
+                    seen = image.frame.colors[256..258] == table[256..258]
+                        && image.high_contrast == high;
+                }
+            }
+        }
+    };
+    assert_eq!(host.appearance(false, true), OK);
+    assert_eq!(host.surface(focus(1, 1), size), OK);
+    send(1, json!({"op":"open","view":1}));
+    expect(1, 1, "default_light", true);
+    assert_eq!(host.surface(focus(2, 2), size), OK);
+    send(2, json!({"op":"open","view":2}));
+    expect(2, 2, "default_light", true);
+    send(
+        3,
+        json!({"op":"set","patch":{"schemeLight":"alucard","schemeDark":"dracula","contrast":"standard"}}),
+    );
+    expect(2, 2, "alucard", false);
+    assert_eq!(host.appearance(true, true), OK);
+    expect(2, 2, "dracula", false);
+    assert_eq!(host.surface(focus(1, 3), size), OK);
+    expect(1, 3, "dracula", false);
+    send(
+        4,
+        json!({"op":"set","patch":{"schemeDark":"nord","contrast":"high"}}),
+    );
+    expect(1, 3, "nord", true);
+    assert_eq!(host.appearance(false, false), OK);
+    expect(1, 3, "alucard", true);
+    drop(host);
+    std::fs::remove_dir_all(home).unwrap();
+}

@@ -97,6 +97,29 @@ impl Options {
 }
 
 impl<W> Window<'_, W> {
+    pub(super) fn colors(&self) -> (crate::colors::Palette, bool) {
+        crate::preferences::terminal_colors(&self.options.data, self.dark, self.system_high)
+    }
+
+    pub(super) async fn recolor(&mut self, previous: (crate::colors::Palette, bool)) {
+        let next = self.colors();
+        if previous == next {
+            return;
+        }
+        for pane in self.panes.values_mut() {
+            if previous.0 != next.0 && !pane.stage.terminal() {
+                let colors = Box::new(next.0.table());
+                let _ = pane
+                    .session
+                    .turn(move |d| d.control(moke_vt::engine::Mutation::Palette(colors)))
+                    .await;
+            }
+            // A contrast-only change is a display operation. Preserve the
+            // program's own palette, selection, size and scroll position.
+            pane.dirty = true;
+        }
+    }
+
     pub(super) async fn launch(&self, args: &Value) -> Result<Launch> {
         let version = env!("CARGO_PKG_VERSION");
         let data = &self.options.data;
