@@ -7,6 +7,7 @@
 [![CI](https://github.com/briqt/moke-terminal/actions/workflows/ci.yml/badge.svg)](https://github.com/briqt/moke-terminal/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/briqt/moke-terminal?sort=semver)](https://github.com/briqt/moke-terminal/releases)
 [![Android](https://img.shields.io/badge/Android-11%2B-blue)](#安装)
+[![Windows](https://img.shields.io/badge/Windows-preview-blue)](#windows预览版)
 
 </div>
 
@@ -39,19 +40,27 @@
 
 ## 安装
 
+### Android
+
 需要 **Android 11 及以上**、**arm64-v8a** 设备。从 [Releases](https://github.com/briqt/moke-terminal/releases) 下载 APK，按系统提示安装。自 0.3.1 起，包名为 `com.mokelabs.terminal`。
 
 **旧版用户**请保留旧版应用，安装并打开新版应用，点按「开始迁移」或「更新旧版并迁移」。迁移后旧版应用停用。请先在新版应用中确认数据无误，再点按「卸载旧版应用」。
 
 应用内默认检查正式版，可在「设置 → 关于」中开启包含预览版。本页按当前源码编写，部分功能可能只在预览版中提供。
 
-发布的 APK 附有构建来源证明，可用 GitHub CLI 核对：
+发布的安装包附有构建来源证明，可用 GitHub CLI 核对：
 
 ```bash
 gh attestation verify moke-terminal-<tag>.apk --repo briqt/moke-terminal
 ```
 
 v0.3.0-rc.1 及更早的版本在仓库改名前构建：文件名为 `moke-<tag>.apk`，仓库写 `briqt/moke`。
+
+### Windows（预览版）
+
+需要 **Windows 10 2004 及以上**、**x64**。从 [Releases](https://github.com/briqt/moke-terminal/releases) 的预览版下载 `moke-terminal-<tag>-windows-x64-setup.exe`。仅为当前用户安装，无需管理员权限。程序尚未签名，系统可能提示未知发布者；开启「智能应用控制」的电脑会拦截安装程序。
+
+目前提供本机 Shell、SSH 和 tmux 远端会话。上面「功能」一节写的是 Android 版，Windows 版已有和尚未提供的功能见[更新日志](CHANGELOG.zh-CN.md)，用法见 [windows/README.md](windows/README.md)（英文）。
 
 ## 使用内置 Tailscale
 

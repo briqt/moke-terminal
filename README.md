@@ -7,6 +7,7 @@
 [![CI](https://github.com/briqt/moke-terminal/actions/workflows/ci.yml/badge.svg)](https://github.com/briqt/moke-terminal/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/briqt/moke-terminal?sort=semver)](https://github.com/briqt/moke-terminal/releases)
 [![Android](https://img.shields.io/badge/Android-11%2B-blue)](#install)
+[![Windows](https://img.shields.io/badge/Windows-preview-blue)](#windows-preview)
 
 </div>
 
@@ -39,19 +40,27 @@ Saved passwords, SSH private keys, network credentials and the Tailscale login s
 
 ## Install
 
+### Android
+
 Requires **Android 11 or newer** and an **arm64-v8a** device. Download the APK from [Releases](https://github.com/briqt/moke-terminal/releases) and follow the installation prompts. Starting with 0.3.1, the package name is `com.mokelabs.terminal`.
 
 **Moving from the old app?** Keep it installed. Install and open the new app, then tap **Start moving** or **Update old app and move**. The old app is disabled after the move. Check your data in the new app before tapping **Uninstall old app**.
 
 Update checks offer stable releases by default. You can enable pre-releases under **Settings → About**. This page describes the current source, so some features may only be in a pre-release.
 
-Release APKs are published with a build provenance attestation, which you can check with the GitHub CLI:
+Release installers are published with a build provenance attestation, which you can check with the GitHub CLI:
 
 ```bash
 gh attestation verify moke-terminal-<tag>.apk --repo briqt/moke-terminal
 ```
 
 Releases up to v0.3.0-rc.1 were built under the earlier repository name: the file is `moke-<tag>.apk` and the repository `briqt/moke`.
+
+### Windows (preview)
+
+Requires **Windows 10 version 2004 or newer** on **x64**. Download `moke-terminal-<tag>-windows-x64-setup.exe` from a pre-release on [Releases](https://github.com/briqt/moke-terminal/releases). It installs for the current user, without administrator rights. The app is not signed yet, so Windows may warn about an unknown publisher, and PCs with Smart App Control turned on block the installer.
+
+The preview covers local shells, SSH and tmux remote sessions. The feature list above describes the Android app. See the [changelog](CHANGELOG.md) for what the Windows preview has and lacks, and [windows/README.md](windows/README.md) for how to use it.
 
 ## Use built-in Tailscale
 
