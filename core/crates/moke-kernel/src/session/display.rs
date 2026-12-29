@@ -511,6 +511,7 @@ impl Display {
             Source::Mouse | Source::Scroll(..) => {
                 if let Some(predictor) = &mut self.predictor {
                     predictor.part();
+                    self.cast(None);
                 }
             }
             Source::User => {

@@ -2484,11 +2484,12 @@ async fn only_keys_show_early_and_all_input_counts_once_as_it_leaves() {
         // one more key, what the peer makes of the input, and its bytes.
         for (serial, (way, after, next, answer, bytes)) in (1..).zip([
             (User(extra(chars("l"))), "abl", "ablc", "abl", 1),
-            (User(combo(chars("t"))), "abgt", "abgtc", "abgt", 2),
+            (User(combo(chars("t"))), "a", "a", "abgt", 2),
             (User(physical("DEL")), "a", "ac", "a", 1),
-            // What is shown stays. What follows has to prove itself again.
-            (User(mouse), "ab", "ab", "ab", 9),
-            (Scroll(physical("DPAD_UP")), "ab", "ab", "ab", 3),
+            // A pointer action interrupts the edit. A paste can keep a
+            // proven prefix but cannot add to it.
+            (User(mouse), "a", "a", "ab", 9),
+            (Scroll(physical("DPAD_UP")), "a", "a", "ab", 3),
             (User(paste), "ab", "ab", "abxy", 2),
             (User(extra(macros())), "ab", "ab", "abxy", 2),
             (User(combo(macros())), "ab", "ab", "abgxy", 3),
@@ -2559,14 +2560,17 @@ async fn only_keys_show_early_and_all_input_counts_once_as_it_leaves() {
                 assert!(shows(&session, expected(after)).await, "{after} {bytes}");
                 type_key(&fake, &session, 'c').await;
                 assert!(shows(&session, expected(next)).await, "{next} {bytes}");
-                // Only the screen that covers the last key settles it.
+                // An unproven edit has no display timer. The final peer
+                // screen must settle every edit, even across an opaque write.
                 let end = 3 + bytes as u64;
                 let link = (&*fake, &session);
-                for (echoed, waits, last) in [(end - 1, predicted, ""), (end, false, "c")] {
+                for (echoed, last) in [(end - 1, ""), (end, "c")] {
                     let screen = format!("\x1b[3G\x1b[K{answer}{last}");
                     assert!(peer.draw(link, screen.as_bytes(), Some((Some(echoed), 90))).await);
-                    let due = session.turn(|d| d.prediction_due().is_some()).await.unwrap();
-                    assert_eq!(due, waits, "{answer} {echoed}");
+                    if echoed == end {
+                        assert!(shows(&session, &format!("{answer}c")).await);
+                        assert!(session.turn(|d| d.prediction_due().is_none() && !d.terminal.shadowed()).await.unwrap());
+                    }
                 }
                 assert_eq!(session.turn(|d| d.predictor.is_some()).await.unwrap(), predicted);
                 written.push(fake.writes());
@@ -2617,7 +2621,7 @@ async fn only_a_presented_screen_settles_guesses_and_another_pane_has_to_prove_i
         assert!(shows(&session, "abcde").await);
         type_key(&fake, &session, 'g').await;
         assert!(!peer.draw(link, b"fg", Some((Some(7), 90))).await);
-        assert!(waits().await.unwrap());
+        assert!(shows(&session, "abcde").await);
         session.turn(|d| d.control(Mutation::Reset)).await.unwrap().unwrap();
         assert!(!waits().await.unwrap());
         fake.end(None);
@@ -2645,22 +2649,26 @@ async fn a_state_without_output_still_settles_guesses_but_wakes_no_host_for_noth
         before = told().await.unwrap();
         assert!(peer.draw(link, b"", Some((Some(3), 90))).await);
         assert_eq!(told().await.unwrap(), before);
+        // Turning prediction back on requires fresh evidence.
         type_key(&fake, &session, 'd').await;
-        assert!(shows(&session, "abcd").await);
+        assert!(shows(&session, "abc").await);
+        assert!(peer.draw(link, b"d", Some((Some(4), 90))).await);
+        type_key(&fake, &session, 'e').await;
+        assert!(shows(&session, "abcde").await);
 
         // It goes on showing while nothing decides about it. That is no news.
         before = told().await.unwrap();
-        assert!(peer.draw(link, b"", Some((Some(3), 90))).await);
-        assert_eq!(told().await.unwrap(), before);
-        assert!(shows(&session, "abcd").await);
-        // The program took the key without showing it.
         assert!(peer.draw(link, b"", Some((Some(4), 90))).await);
-        assert!(shows(&session, "abc").await);
+        assert_eq!(told().await.unwrap(), before);
+        assert!(shows(&session, "abcde").await);
+        // The program took the key without showing it.
+        assert!(peer.draw(link, b"", Some((Some(5), 90))).await);
+        assert!(shows(&session, "abcd").await);
         assert!(told().await.unwrap() > before);
 
         // Nothing to draw either, but news.
         before = told().await.unwrap();
-        let at = Some((Some(4), 90));
+        let at = Some((Some(5), 90));
         assert!(peer.draw(link, b"\x1b]2;T\x07", at).await);
         let named = session.next(before).await.unwrap();
         assert_eq!((named.title.as_str(), named.gap), ("T", false));
@@ -2674,19 +2682,16 @@ async fn a_state_without_output_still_settles_guesses_but_wakes_no_host_for_noth
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_fast_link_shows_nothing_early_until_the_peer_is_late() {
+async fn a_fast_link_never_displays_a_key_just_because_the_peer_is_late() {
     bounded(async {
         let port = port();
         let (fake, session, _peer) = proven(&port, 1, 20).await;
-        let start = tokio::time::Instant::now();
+        let before = session.turn(|d| *d.changed.borrow()).await.unwrap();
         assert!(shows(&session, "a").await);
-        tokio::time::sleep_until(start + Duration::from_millis(249)).await;
+        tokio::time::advance(Duration::from_secs(6)).await;
         assert!(shows(&session, "a").await);
-        // No other event wakes the session.
-        let seen = session.turn(|d| d.snapshot(0).through).await.unwrap();
-        session.next(seen).await.unwrap();
-        assert_eq!(start.elapsed(), Duration::from_millis(250));
-        assert!(shows(&session, "ab").await);
+        assert_eq!(session.turn(|d| *d.changed.borrow()).await.unwrap(), before);
+        assert!(session.turn(|d| d.prediction_due().is_none()).await.unwrap());
         fake.end(None);
         until(&port, op(1), terminal(op(1))).await;
         finish(&port, op(1), &session).await;
@@ -2893,7 +2898,7 @@ async fn only_a_program_that_asked_hears_that_the_user_left_and_came_back() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_report_of_focus_waits_for_all_else_and_ends_no_guess() {
+async fn a_focus_report_waits_for_all_else_and_does_not_predict_across_a_byte_gap() {
     let focus = || Write::Data(b"\x1b[O".to_vec(), Source::Focus);
     bounded(async {
         let port = port();
@@ -2945,8 +2950,12 @@ async fn a_report_of_focus_waits_for_all_else_and_ends_no_guess() {
         let writes = fake.wait_writes(5).await;
         assert_eq!(writes[4], focus());
         assert!(shows(&session, "abc").await);
-        // It counts as taken like all else, so guessing goes on.
+        // The focus bytes count on the wire. An edit across the gap
+        // needs new evidence and cannot append to a stale prediction.
         type_key(&fake, &session, 'd').await;
+        assert!(shows(&session, "ab").await);
+        assert!(peer.draw((&fake, &session), b"cd", Some((Some(7), 90))).await);
+        type_key(&fake, &session, 'e').await;
         assert!(shows(&session, "abcd").await);
         fake.end(None);
         until(&port, op(2), terminal(op(2))).await;

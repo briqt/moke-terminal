@@ -849,6 +849,7 @@ fn target_of(port: u16) -> crate::forward::Target {
 struct Roaming {
     inner: Arc<dyn Launcher>,
     impair: Option<Arc<Impair>>,
+    reply_delay: Duration,
     swap: watch::Receiver<u32>,
     /// The source ports before and after each switch.
     switched: watch::Sender<Vec<(u16, u16)>>,
@@ -864,6 +865,7 @@ impl Launcher for Roaming {
         let inner = self.inner.clone();
         let mut swap = self.swap.clone();
         let impair = self.impair.clone();
+        let reply_delay = self.reply_delay;
         let trace = launch.setup.hooks.trace.clone();
         let (switched, traffic) = (self.switched.clone(), self.traffic.clone());
         Box::pin(async move {
@@ -911,6 +913,9 @@ impl Launcher for Roaming {
                         Ok(n) = upstream.recv(&mut up) => {
                             traffic.send_modify(|t| t.last_mut().unwrap().1 += n);
                             if let Some(to) = client {
+                                if !reply_delay.is_zero() {
+                                    tokio::time::sleep(reply_delay).await;
+                                }
                                 let _ = local.send_to(&up[..n], to).await;
                             }
                         }
@@ -948,6 +953,7 @@ fn the_client_follows_a_new_source_port_without_the_session_noticing() {
             let launcher = Arc::new(Roaming {
                 inner: direct(&kernel),
                 impair: None,
+                reply_delay: Duration::ZERO,
                 swap: swapped,
                 switched: switched.clone(),
                 traffic: traffic.clone(),
@@ -1104,6 +1110,7 @@ fn loss_reordering_and_rebind_keep_one_input_stream() {
             let launcher = Arc::new(Roaming {
                 inner: direct(&kernel),
                 impair: Some(test.clone()),
+                reply_delay: Duration::ZERO,
                 swap: swapped,
                 switched: switched.clone(),
                 traffic: watch::Sender::new(Vec::new()),
@@ -1313,22 +1320,21 @@ fn keys_show_early_at_a_prompt_that_echoes_and_never_at_one_that_hides() {
         Box::pin(async move {
             use crate::session::fake::drawn_text;
             let host = Host::start(&kernel.port);
-            let (op, _, hooks) = open(&kernel, 1, direct(&kernel), Hooks::default()).await;
+            // A loopback link on its own is too fast for local echo.
+            let launcher = Arc::new(Roaming {
+                inner: direct(&kernel),
+                impair: None,
+                reply_delay: Duration::from_millis(90),
+                swap: watch::channel(0).1,
+                switched: watch::Sender::new(Vec::new()),
+                traffic: watch::Sender::new(Vec::new()),
+            });
+            let (op, _, hooks) = open(&kernel, 1, launcher, Hooks::default()).await;
             let opened = ready(&kernel, op, &hooks).await;
             let s = &opened.session;
             let signal = async |name: &str| {
                 let script = format!("pkill -{name} -x mosh-server && printf done");
                 assert_eq!(opened.slot.run(script).await.as_deref(), Ok("done"));
-            };
-            // The peer is late, so guesses that may be shown are shown now. The
-            // session waits for that itself, and then for a much later time.
-            let late = async || loop {
-                let left = s.turn(|d| d.prediction_due().map(|due| due.saturating_sub(d.now())));
-                let left = left.await.unwrap().expect("nothing is waited for");
-                if left > Duration::from_secs(1) {
-                    break;
-                }
-                tokio::time::sleep(left).await;
             };
             // Every command fits in the row of its prompt.
             let ask = "python3 -c \"from getpass import*;print('<%s>'%getpass())\"";
@@ -1349,12 +1355,14 @@ fn keys_show_early_at_a_prompt_that_echoes_and_never_at_one_that_hides() {
                 })
                 .await;
                 let (most, last) = command.split_at(command.len() - 1);
-                press(s, most).await;
-                settled(s).await;
+                // Let the real prompt echo establish the editing context.
+                for chunk in most.as_bytes().chunks(16) {
+                    press(s, std::str::from_utf8(chunk).unwrap()).await;
+                    settled(s).await;
+                }
                 screen_shows(s, most).await;
                 signal("STOP").await;
                 press(s, last).await;
-                late().await;
                 // So far the program echoed, and it is taken to go on.
                 assert!(drawn_text(s, command).await);
                 assert!(!text(s).await.contains(command));
@@ -1384,7 +1392,6 @@ fn keys_show_early_at_a_prompt_that_echoes_and_never_at_one_that_hides() {
                 }
                 let (first, rest) = secret.split_at(3);
                 press(s, first).await;
-                late().await;
                 signal("CONT").await;
                 settled(s).await;
                 // The server judges each of these on its own.
