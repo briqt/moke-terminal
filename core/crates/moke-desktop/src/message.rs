@@ -25,7 +25,7 @@ const TEXTS: &[Entry] = &[
     Entry(
         &["unknownHost"],
         "无法解析主机名。",
-        "Couldn't resolve the host name.",
+        "Couldn't resolve the hostname.",
     ),
     Entry(
         &["hostRefused"],
@@ -227,12 +227,12 @@ const TEXTS: &[Entry] = &[
     Entry(
         &["jumpUnsupported"],
         "不支持此跳板机的连接设置。",
-        "This jump host’s connection settings are unsupported.",
+        "This jump host's connection settings are unsupported.",
     ),
     Entry(
         &["jumpKeyMissing"],
         "未找到跳板机的私钥。",
-        "The jump host’s private key is missing.",
+        "The jump host's private key is missing.",
     ),
     // Keys.
     Entry(&["selectKey"], "请选择私钥。", "Select a private key."),
@@ -432,9 +432,18 @@ const TEXTS: &[Entry] = &[
             "launch.rejected",
             "launch.unsupported",
             "duplicate.start",
+            "duplicate.denied",
+            "duplicate.blocked",
+            "duplicate.rejected",
+            "duplicate.unsupported",
         ],
         "无法打开会话。",
         "Couldn't open the session.",
+    ),
+    Entry(
+        &["disconnect.unsupported"],
+        "无法断开此会话的连接。",
+        "Couldn't close the connection of this session.",
     ),
     Entry(
         &["disconnect.stale"],
@@ -454,7 +463,7 @@ const TEXTS: &[Entry] = &[
     // Crash reports.
     Entry(
         &["report.clipboard"],
-        "剪贴板不可用，未复制。",
+        "剪贴板不可用，未复制记录。",
         "The clipboard is unavailable. The report wasn't copied.",
     ),
     Entry(
