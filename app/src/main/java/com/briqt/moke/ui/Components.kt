@@ -87,6 +87,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
@@ -702,6 +704,35 @@ fun MokeButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Bool
         containerColor = MaterialTheme.pickedGround, contentColor = MaterialTheme.colorScheme.onSurface,
     ) else androidx.compose.material3.ButtonDefaults.buttonColors()
     androidx.compose.material3.Button(onClick, modifier, enabled, MokeShapes.button, colors, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 8.dp), content = content)
+}
+
+/** Keep two actions side by side when their full labels and icons fit, stacking them otherwise. */
+@Composable
+internal fun ActionPair(spacing: Dp, content: @Composable () -> Unit) {
+    Layout(modifier = Modifier.fillMaxWidth(), content = content) { (start, end), constraints ->
+        val width = constraints.maxWidth
+        val gap = spacing.roundToPx()
+        val available = width - gap
+        val first = start.maxIntrinsicWidth(Constraints.Infinity)
+        val second = end.maxIntrinsicWidth(Constraints.Infinity)
+        if (first + second <= available) {
+            val split = (available / 2).coerceIn(first, available - second)
+            val left = start.measure(Constraints.fixedWidth(split))
+            val right = end.measure(Constraints.fixedWidth(available - split))
+            val height = maxOf(left.height, right.height)
+            layout(width, height) {
+                left.placeRelative(0, (height - left.height) / 2)
+                right.placeRelative(split + gap, (height - right.height) / 2)
+            }
+        } else {
+            val top = start.measure(Constraints.fixedWidth(width))
+            val bottom = end.measure(Constraints.fixedWidth(width))
+            layout(width, top.height + gap + bottom.height) {
+                top.placeRelative(0, 0)
+                bottom.placeRelative(0, top.height + gap)
+            }
+        }
+    }
 }
 
 /** 各页顶栏统一配色：与页面同底。 */
