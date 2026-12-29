@@ -113,7 +113,7 @@ impl Session {
         self.forwards.idle().await;
     }
     /// A lease under the current grant, for crate tests.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) async fn forward_lease(&self) -> Option<lease::Lease> {
         self.forwards.lease().await
     }

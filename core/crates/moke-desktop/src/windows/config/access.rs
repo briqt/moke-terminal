@@ -22,7 +22,7 @@ impl Drop for Local {
     }
 }
 
-pub(super) fn check(file: &File) -> Result<()> {
+pub(super) fn check(file: &File, directory: bool) -> Result<()> {
     let token = token().map_err(|_| "permission")?;
     let token = token.as_raw_handle();
     let mut owner = null_mut();
@@ -85,6 +85,11 @@ pub(super) fn check(file: &File) -> Result<()> {
             | WRITE_OWNER
             | GENERIC_ALL
             | GENERIC_WRITE;
+        let write = if directory {
+            write | FILE_DELETE_CHILD
+        } else {
+            write
+        };
         for index in 0..u32::from((*dacl).AceCount) {
             let mut ace = null_mut();
             if GetAce(dacl, index, &mut ace) == 0 {
@@ -94,6 +99,9 @@ pub(super) fn check(file: &File) -> Result<()> {
                 ACCESS_DENIED_ACE_TYPE => (),
                 ACCESS_ALLOWED_ACE_TYPE => {
                     let allow = ace.cast::<ACCESS_ALLOWED_ACE>();
+                    if directory && (*allow).Header.AceFlags & INHERIT_ONLY_ACE as u8 != 0 {
+                        continue;
+                    }
                     let sid = (&raw mut (*allow).SidStart).cast();
                     if (*allow).Mask & write != 0 && (IsValidSid(sid) == 0 || !trusted(sid)) {
                         return Err("permission");

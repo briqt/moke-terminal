@@ -4,7 +4,7 @@
 //! Prepare terminal text once. A decision authorizes only that text on
 //! that session, with the input modes and visibility it was prepared for.
 use super::*;
-use moke_vt::engine::{VtExtraKey, VtInput};
+use moke_vt::engine::VtInput;
 use std::sync::atomic::AtomicBool;
 use zeroize::Zeroizing;
 
@@ -146,9 +146,7 @@ impl Paste {
         let mut first = true;
         while !rest.is_empty() {
             let (part, next) = rest.split_at(rest.floor_char_boundary(PART));
-            let key = VtExtraKey::Macro {
-                bytes: part.as_bytes().to_vec(),
-            };
+            let input = Input::Bytes(part.as_bytes().to_vec());
             let guard = Guard {
                 revision: self.revision,
                 cancelled: cancelled.clone(),
@@ -164,17 +162,14 @@ impl Paste {
                         let _ = tx.send(InputResult::Stale);
                         return;
                     }
-                    if d.insert.is_some() || (first && d.queue.paste_open()) {
+                    if d.insert.is_some() || d.queue.paste_open() != (split && !first) {
                         let _ = tx.send(InputResult::Busy);
                         return;
                     }
                     if first {
                         let _ = d.terminal().read_from(None);
                     }
-                    d.insert(VtInput::Extra { key, modifiers: 0 }, expected, tx);
-                    if let Some(insert) = &mut d.insert {
-                        insert.paste = Some(guard);
-                    }
+                    d.queue_insert(input, expected, tx, Some(guard));
                 })
                 .await
                 .is_err()

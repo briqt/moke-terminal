@@ -1,7 +1,7 @@
 // Copyright (C) 2026 briqt
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use super::{folder, profile, registry, wide};
+use super::{config, folder, profile, registry, wide};
 use crate::local_shell::{Catalog, Preferences, ShellId, merge};
 use std::{
     collections::HashMap,
@@ -67,6 +67,9 @@ fn search_path(value: Option<OsString>) -> Vec<PathBuf> {
         .collect()
 }
 
+pub(super) const MSYS: &str = r"C:\msys64";
+pub(super) const MSYS_SCRIPT: &str = "msys2_shell.cmd";
+
 struct Locations {
     system: PathBuf,
     program_files: PathBuf,
@@ -113,7 +116,7 @@ pub fn probe(prefs: &Preferences) -> io::Result<Probe> {
             .unwrap_or_else(|| home.join("scoop")),
         tools: home.join(r".dotnet\tools"),
         path: search_path(env("PATH")),
-        msys: r"C:\msys64".into(),
+        msys: MSYS.into(),
     };
     Ok(scan(prefs, &loc, registry::read()))
 }
@@ -243,7 +246,7 @@ fn scan(prefs: &Preferences, loc: &Locations, reg: registry::Registry) -> Probe 
             add(id, loc.system.join("wsl.exe"));
         }
     }
-    if executable(&loc.msys.join("msys2_shell.cmd")) {
+    if config::check_launcher(&loc.msys, MSYS_SCRIPT).is_ok() {
         add(Msys2, cmd);
     }
     for root in reg.cygwin {
@@ -285,6 +288,90 @@ fn scan(prefs: &Preferences, loc: &Locations, reg: registry::Registry) -> Probe 
 mod tests {
     use super::*;
     use crate::local_shell::{Manual, Target};
+
+    #[test]
+    fn fixed_launcher_requires_a_trusted_directory_and_script() {
+        use super::super::storage::{Storage, new_id};
+        use std::fs;
+        use windows_sys::Win32::{
+            Foundation::LocalFree,
+            Security::{Authorization::*, *},
+        };
+        let root = std::env::temp_dir().join(new_id().unwrap());
+        fs::create_dir(&root).unwrap();
+        let store = Storage::open_profile(&root).unwrap();
+        let dir = root.join(".moke");
+        let file = dir.join("msys2_shell.cmd");
+        fs::write(&file, []).unwrap();
+        fs::write(dir.join("cmd.exe"), []).unwrap();
+        let loc = Locations {
+            system: dir.clone(),
+            program_files: dir.clone(),
+            apps: dir.clone(),
+            scoop: dir.clone(),
+            tools: dir.clone(),
+            path: vec![],
+            msys: dir.clone(),
+        };
+        let offered = || {
+            scan(&Preferences::default(), &loc, Default::default())
+                .found
+                .iter()
+                .any(|(id, _)| *id == ShellId::Msys2)
+        };
+        assert!(offered());
+        for (path, right) in [(&file, "0x2"), (&dir, "0x40")] {
+            let path = wide(path.as_os_str());
+            let mut saved = std::ptr::null_mut();
+            let mut changed = std::ptr::null_mut();
+            // A grant to the null SID exercises the policy without giving
+            // another account write or delete-child access to the fixture.
+            let sddl = wide(format!("D:P(A;;FR;;;WD)(A;;{right};;;S-1-0-0)").as_ref());
+            let flags = DACL_SECURITY_INFORMATION;
+            // SAFETY: both descriptors live until the original ACL is restored.
+            unsafe {
+                assert_eq!(
+                    GetNamedSecurityInfoW(
+                        path.as_ptr(),
+                        SE_FILE_OBJECT,
+                        flags,
+                        std::ptr::null_mut(),
+                        std::ptr::null_mut(),
+                        std::ptr::null_mut(),
+                        std::ptr::null_mut(),
+                        &mut saved
+                    ),
+                    0
+                );
+                assert_ne!(
+                    ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                        sddl.as_ptr(),
+                        SDDL_REVISION_1,
+                        &mut changed,
+                        std::ptr::null_mut()
+                    ),
+                    0
+                );
+                assert_ne!(
+                    SetFileSecurityW(
+                        path.as_ptr(),
+                        flags | PROTECTED_DACL_SECURITY_INFORMATION,
+                        changed
+                    ),
+                    0
+                );
+                let allowed = offered();
+                assert_ne!(SetFileSecurityW(path.as_ptr(), flags, saved), 0);
+                LocalFree(saved);
+                LocalFree(changed);
+                assert!(!allowed);
+            }
+            assert!(offered());
+        }
+        drop(store);
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn executable_suffix_is_appended_even_after_a_dot() {
         let dir = std::env::temp_dir().join(format!("moke-suffix-{}", std::process::id()));

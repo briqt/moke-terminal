@@ -687,16 +687,22 @@ impl Display {
         expected: Context,
         receipt: oneshot::Sender<InputResult>,
     ) {
-        if self.insert.is_some() {
+        if self.insert.is_some() || self.queue.paste_open() {
             let _ = receipt.send(InputResult::Busy);
             return;
         }
-        let result = self.input(Input::Encode(input, 1), Source::Attachment(expected));
+        self.queue_insert(Input::Encode(input, 1), expected, receipt, None);
+    }
+    pub(super) fn queue_insert(
+        &mut self,
+        input: Input,
+        expected: Context,
+        receipt: oneshot::Sender<InputResult>,
+        paste: Option<super::paste::Guard>,
+    ) {
+        let result = self.enqueue(input, Source::Attachment(expected));
         if result == InputResult::Accepted {
-            self.insert = Some(Insert {
-                receipt,
-                paste: None,
-            });
+            self.insert = Some(Insert { receipt, paste });
         } else {
             let _ = receipt.send(result);
         }
@@ -723,7 +729,23 @@ impl Display {
             self.claim = Some(claim);
         }
     }
-    pub fn input(&mut self, input: Input, mut source: Source) -> InputResult {
+    /// The opener can be waiting behind a blocked write. Once taken, the
+    /// reserved close keeps the same exclusion until it enters the queue.
+    pub(super) fn pasting(&self) -> bool {
+        self.queue.paste_open()
+            || self
+                .insert
+                .as_ref()
+                .and_then(|i| i.paste.as_ref())
+                .is_some_and(|p| p.opener.is_some())
+    }
+    pub fn input(&mut self, input: Input, source: Source) -> InputResult {
+        if self.pasting() && source != Source::Reply {
+            return InputResult::Busy;
+        }
+        self.enqueue(input, source)
+    }
+    fn enqueue(&mut self, input: Input, mut source: Source) -> InputResult {
         let asking = self.stage == Stage::Asking && matches!(source, Source::User | Source::Submit);
         if self.stage != Stage::Ready && !asking {
             return if self.stage.terminal() || self.stage == Stage::Draining {
@@ -785,11 +807,15 @@ impl Display {
         };
         if result == InputResult::Accepted
             && matches!(source, Source::Key | Source::User | Source::Submit)
-            && self.status.typed(self.now())
         {
-            self.dirty();
+            self.note_typing();
         }
         result
+    }
+    pub(super) fn note_typing(&mut self) {
+        if self.status.typed(self.now()) {
+            self.dirty();
+        }
     }
     pub fn detach(&mut self, binding: i64) {
         let _ = self.terminal.detach_view(binding);

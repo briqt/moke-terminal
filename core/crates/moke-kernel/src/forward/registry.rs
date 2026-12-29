@@ -387,7 +387,7 @@ impl Registry {
     }
 
     /// A lease for crate tests, borrowed under the current grant.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) async fn lease(&self) -> Option<Lease> {
         let (provider, openings) = {
             let inner = self.lock();
