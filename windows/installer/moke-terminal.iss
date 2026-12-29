@@ -22,6 +22,8 @@
 AppId={#Identity}
 AppName={#Product}
 AppVersion={#AppVersion}
+AppPublisher=briqt
+AppPublisherURL=https://github.com/briqt/moke-terminal
 VersionInfoVersion={#GetVersionNumbersString(PayloadDir + "\" + Binary)}
 VersionInfoTextVersion={#AppVersion}
 VersionInfoProductTextVersion={#AppVersion}
@@ -72,7 +74,7 @@ end;
 
 procedure RememberFile;
 begin
-  Installed.Add(CurrentFileName);
+  Installed.Add(ExpandConstant(CurrentFileName));
 end;
 
 procedure RemoveObsoleteFiles;
@@ -81,6 +83,8 @@ var
   Root, Name, Path, Folder: String;
 begin
   Root := AddBackslash(ExpandConstant('{app}'));
+  if (Installed.Count = 0) or (Installed.IndexOf(Root + '{#Binary}') < 0) then
+    Exit;
   for I := 0 to Previous.Count - 1 do begin
     Name := Copy(Previous[I], 67, MaxInt);
     StringChangeEx(Name, '/', '\', True);
