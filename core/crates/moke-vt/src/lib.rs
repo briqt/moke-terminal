@@ -250,6 +250,11 @@ impl Terminal {
     fn engine(&self) -> Result<&Native> {
         self.native.as_ref().ok_or(Error::Closed)
     }
+    /// Changes when grid coordinates cannot be carried across a mutation.
+    pub fn grid_epoch(&self) -> u64 {
+        self.epoch
+    }
+
     pub fn version(&self) -> u64 {
         self.version
     }

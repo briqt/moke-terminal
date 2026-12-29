@@ -31,11 +31,16 @@ pub use link::{
 pub use local::{Local, PREVIEW_LIMIT};
 use moke_domain::{EffectiveTarget, RouteHost, TmuxCapability};
 use moke_ssh::{HostKeys, Pty, SshError, SshSession, runtime::SshExecutor};
-use moke_vt::{Size, Terminal, engine::Mutation};
+/// Terminal types used by clients of Display::terminal in a session turn.
+pub use moke_vt::{
+    Error as VtError, Terminal,
+    engine::{Find, Highlight, Place},
+};
+use moke_vt::{Size, engine::Mutation};
 pub use mosh::{MoshOptions, MoshText};
 pub use ssh::{SshOptions, Start};
 pub(crate) use ssh::{address, command};
-pub use status::ProgramStatus;
+pub use status::{ProgramStatus, display_label};
 use std::sync::{Mutex, atomic::Ordering};
 use std::{pin::Pin, sync::Arc, time::Duration};
 pub use telnet::{TelnetCoding, TelnetOptions};

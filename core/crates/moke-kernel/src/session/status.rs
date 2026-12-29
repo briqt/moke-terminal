@@ -33,13 +33,23 @@ pub struct ProgramStatus {
     pub since: Duration,
 }
 
-/// Without what cannot be seen or puts the text around it in another order.
+/// Plain single-line labels for host controls, including text received
+/// outside the program status protocol.
+pub fn display_label(text: &str) -> String {
+    visible(text.chars().filter(|c| !c.is_control()))
+}
+
 fn plain(text: &str) -> String {
+    visible(text.chars())
+}
+
+/// Without what cannot be seen or puts the text around it in another order.
+fn visible(text: impl Iterator<Item = char>) -> String {
     let unseen = |c: &char| {
         matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}' | '\u{200e}'..='\u{200f}'
             | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{e0000}'..='\u{e007f}')
     };
-    text.chars().filter(|c| !unseen(c)).take(SHOWN).collect()
+    text.filter(|c| !unseen(c)).take(SHOWN).collect()
 }
 
 struct Entry {
@@ -460,5 +470,12 @@ mod tests {
         let shown = status.shown().unwrap();
         assert_eq!(shown.state, ProgramState::Blocked);
         assert_eq!(shown.message, format!("ab{}", "c".repeat(SHOWN - 2)));
+    }
+
+    #[test]
+    fn terminal_labels_are_bounded_single_lines_without_direction_controls() {
+        let prefix = "a\n\u{1b}\u{85}\u{202e}b\u{2067}\u{2028}";
+        let label = display_label(&format!("{prefix}{}", "字".repeat(300)));
+        assert_eq!(label, format!("ab{}", "字".repeat(254)));
     }
 }

@@ -1,8 +1,10 @@
 // Copyright (C) 2026 briqt
 // SPDX-License-Identifier: GPL-3.0-or-later
+mod live;
 use super::anchor::Anchor;
 use super::*;
 use crate::{Point, Span, Width, text::Scan};
+pub use live::Highlight;
 
 pub enum Overlay {
     Select(Point, Point),
@@ -53,6 +55,7 @@ pub(super) struct Overlays {
     query: String,
     pub(super) refresh_needed: bool,
     pending: Option<Scan>,
+    live: Option<live::Coverage>,
     hits: Vec<Vec<Span>>,
     focused: Option<usize>,
     // Only an ordinal survives reflow or a screen change. It is never
@@ -98,6 +101,7 @@ impl Overlays {
         self.drop_selection();
         self.hits.clear();
         self.pending = None;
+        self.live = None;
         self.previous_focus = self.focused.take().or(self.previous_focus);
         self.refresh_needed = !self.query.is_empty();
     }
@@ -107,6 +111,9 @@ impl Overlays {
         }
         self.refresh_needed = !self.query.is_empty();
         if delta != 0 {
+            if let Some(live) = &mut self.live {
+                live.shift(delta, depth);
+            }
             // Search results are ordered by their first grid position.
             let lost = self.hits.partition_point(|hit| {
                 delta > (i64::from(hit[0].row) + depth as i64).max(0) as u64
@@ -155,6 +162,10 @@ impl Overlays {
         let first = self.selected.partition_point(|s| s.row < y);
         for s in self.selected[first..].iter().take_while(|s| s.row == y) {
             add(if self.tap { 3 } else { 0 }, s);
+        }
+        // A live view never paints unverified text during a refresh.
+        if self.live.is_some() && self.refresh_needed {
+            return v;
         }
         let first = self.hits.partition_point(|hit| hit[hit.len() - 1].row < y);
         for (i, hit) in self
@@ -420,6 +431,7 @@ impl Terminal {
                     overlay.focused = None;
                     overlay.previous_focus = None;
                 }
+                overlay.live = None;
                 overlay.query = query;
                 overlay.pending = job;
                 overlay.refresh_needed = false;
@@ -430,6 +442,7 @@ impl Terminal {
                 overlay.query_id = id;
                 overlay.pending = None;
                 overlay.query.clear();
+                overlay.live = None;
                 overlay.refresh_needed = false;
                 overlay.hits.clear();
                 overlay.focused = None;
@@ -458,12 +471,22 @@ impl Terminal {
                 }
             }
         }
+        self.advance_find()?;
+        if !continuing || self.frames.overlays.pending.is_none() {
+            self.frames.redraw();
+        }
+        Ok(self.find_result())
+    }
+
+    fn advance_find(&mut self) -> Result<()> {
         if let Some(mut scan) = self.frames.overlays.pending.take() {
-            let done = scan.advance(self)?;
+            let done = scan.advance_page(self, self.frames.overlays.live.is_some())?;
             if scan.matches.len() > 1_048_576 {
                 return Err(Error::Limit);
             }
-            if done {
+            if done && self.frames.overlays.live.is_some() {
+                self.frames.overlays.merge_live(scan)?;
+            } else if done {
                 let overlay = &mut self.frames.overlays;
                 let previous = overlay.previous_focus.take();
                 overlay.focused = scan.matches.len().checked_sub(1).map(|last| {
@@ -482,9 +505,10 @@ impl Terminal {
                 self.frames.overlays.pending = Some(scan);
             }
         }
-        if !continuing || self.frames.overlays.pending.is_none() {
-            self.frames.redraw();
-        }
+        Ok(())
+    }
+
+    fn find_result(&self) -> FindResult {
         let overlay = &self.frames.overlays;
         let target = overlay.focused.map(|i| {
             let s = overlay.hits[i][0];
@@ -493,7 +517,7 @@ impl Terminal {
                 col: s.start,
             }
         });
-        Ok(FindResult {
+        FindResult {
             revision: self.frames.view_revision,
             text_version: self.frames.text_version,
             basis: self.basis(),
@@ -501,6 +525,6 @@ impl Terminal {
             count: overlay.hits.len() as u32,
             focused: overlay.focused.map(|n| n as u32),
             target,
-        })
+        }
     }
 }
