@@ -103,6 +103,12 @@ pub trait AsyncHooks: Send + Sync + 'static {
     fn dial_error(&self, ticket: Arc<DialTicket>) -> Hook<Option<String>>;
     fn verify_host_key(&self, hop: Hop, key: HostKeyInfo) -> Hook<HostKeyVerdict>;
     fn credentials(&self, hop: Hop, cancelled: Box<dyn Fn() -> bool + Send>) -> Hook<Credential>;
+    /// Whether a refused password is asked for again on the same connection,
+    /// while the server still takes one: through `credentials`, or in the
+    /// terminal where it was asked for there. By default the login ends.
+    fn retries(&self) -> bool {
+        false
+    }
     fn auth_banner(&self, hop: Hop, text: String) -> Hook<()>;
     /// Whether there is a terminal to ask the user in. By default there is
     /// none, so a wrapper has to pass this and `ask_user` on like the others.
@@ -171,6 +177,9 @@ impl AsyncHooks for Expecting {
     }
     fn credentials(&self, hop: Hop, cancelled: Box<dyn Fn() -> bool + Send>) -> Hook<Credential> {
         self.hooks.credentials(hop, cancelled)
+    }
+    fn retries(&self) -> bool {
+        self.hooks.retries()
     }
     fn auth_banner(&self, hop: Hop, text: String) -> Hook<()> {
         self.hooks.auth_banner(hop, text)

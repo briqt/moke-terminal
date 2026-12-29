@@ -172,6 +172,9 @@ impl<H: AsyncHooks> AsyncHooks for JumpOnly<H> {
     fn credentials(&self, _: Hop, cancelled: Box<dyn Fn() -> bool + Send>) -> Hook<Credential> {
         self.0.credentials(Hop::Jump, cancelled)
     }
+    fn retries(&self) -> bool {
+        self.0.retries()
+    }
     fn auth_banner(&self, _: Hop, text: String) -> Hook<()> {
         self.0.auth_banner(Hop::Jump, text)
     }
@@ -621,6 +624,9 @@ mod tests {
         fn auth_banner(&self, hop: Hop, _: String) -> Hook<()> {
             self.note(hop, ())
         }
+        fn retries(&self) -> bool {
+            true
+        }
         fn asks(&self) -> bool {
             true
         }
@@ -654,7 +660,7 @@ mod tests {
             prompt: "Code: ".into(),
             echo: true,
         };
-        assert!(jump.asks());
+        assert!(jump.asks() && jump.retries());
         let answer = jump.ask_user(Hop::Target, question).await.unwrap();
         assert_eq!(answer.as_str(), "Code: ");
         let ticket = Arc::new(DialTicket {

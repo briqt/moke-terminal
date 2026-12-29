@@ -218,6 +218,8 @@ struct Script {
     none: Verdict,
     key: Verdict,
     password: Verdict,
+    /// A password the method takes all the same.
+    right: Option<&'static str>,
     rounds: Vec<Vec<Prompt>>,
     /// What it says besides, for the first of the rounds.
     told: &'static [&'static str],
@@ -280,7 +282,8 @@ impl server::Handler for Server {
         password: &str,
     ) -> Result<server::Auth, Self::Error> {
         self.note(Sent::Password(user.into(), password.into()));
-        let verdict = if self.round > 0 && self.script.end == PASSWORD_NEXT {
+        let next = self.round > 0 && self.script.end == PASSWORD_NEXT;
+        let verdict = if next || self.script.right == Some(password) {
             Verdict::Accept
         } else {
             self.script.password
@@ -346,6 +349,9 @@ pub(super) struct User {
     terminal: bool,
     /// How long each answer takes.
     slow: Duration,
+    /// Entered one after another for a password that was refused.
+    passwords: Option<&'static [&'static str]>,
+    given: AtomicUsize,
     next: AtomicUsize,
     asked: Mutex<Vec<(String, String, bool)>>,
 }
@@ -389,9 +395,18 @@ impl AsyncHooks for User {
                 passphrase: None,
             }
         } else {
-            Credential::Password(SAVED.into())
+            let given = self.given.fetch_add(1, Ordering::Relaxed);
+            let next = given.checked_sub(1).map(|n| self.passwords.unwrap().get(n));
+            match next {
+                None => Credential::Password(SAVED.into()),
+                Some(Some(next)) => Credential::Password((*next).into()),
+                Some(None) => return Box::pin(async { Err(SshError::AuthInput) }),
+            }
         };
         Box::pin(async { Ok(credential) })
+    }
+    fn retries(&self) -> bool {
+        self.passwords.is_some()
     }
     fn auth_banner(&self, _: Hop, _: String) -> Hook<()> {
         unreachable!()
@@ -532,6 +547,7 @@ impl Random {
             none: REFUSED,
             key: REFUSED,
             password,
+            right: None,
             rounds: rounds.collect(),
             told: &[],
             again: self.of(&[0, 0, 1, 3, 40]),
@@ -595,6 +611,7 @@ fn script(rounds: Vec<Vec<Prompt>>) -> Script {
         none: REFUSED,
         key: ACCEPTED_FIRST,
         password: NOT_TAKEN,
+        right: None,
         rounds,
         told: &[],
         again: 0,
@@ -677,6 +694,170 @@ fn a_configured_login_without_keys_only_uses_mutually_permitted_methods() {
         ),
         (failed, vec![none, start, answers])
     );
+}
+
+/// Signs in from a terminal of a host that asks for `passwords` after the
+/// saved one. Returns how many the host was asked for, that one included.
+fn with_retries(
+    script: Script,
+    passwords: &'static [&'static str],
+) -> (Result<(), SshError>, Vec<Sent>, usize) {
+    let person = Arc::new(User {
+        terminal: true,
+        passwords: Some(passwords),
+        ..user(Some(&["wrong code"]))
+    });
+    let (result, sent) = block_on(play(script, Some(&person)));
+    (result, sent, person.given.load(Ordering::Relaxed))
+}
+
+#[test]
+fn a_refused_password_is_entered_again_while_the_server_takes_one() {
+    let none = || Sent::None("u".into());
+    let start = || Sent::Start("u".into(), String::new());
+    let password = |text: &str| Sent::Password("u".into(), text.into());
+    let failed = || Err(SshError::AuthFailed);
+    let only = Verdict::Refuse {
+        password: true,
+        interactive: false,
+        partial: false,
+    };
+    // The methods are asked for once, and the connection stays the same.
+    let method = Script {
+        none: only,
+        password: only,
+        right: Some("right"),
+        ..script(Vec::new())
+    };
+    let sent = vec![none(), password(SAVED), password("typo"), password("right")];
+    assert_eq!(
+        with_retries(method.clone(), &["typo", "right"]),
+        (Ok(()), sent, 3)
+    );
+    // Nobody enters another one. The refusal is what is left.
+    let sent = vec![none(), password(SAVED), password("typo")];
+    assert_eq!(with_retries(method.clone(), &["typo"]), (failed(), sent, 3));
+    // By conversation where the server turns out to take nothing else.
+    let first = [none(), start(), sent_answers(&[SAVED]), password(SAVED)];
+    let conversation = script(vec![vec![hidden("Password: ", "right")]]);
+    let sent = [&first[..], &[start(), sent_answers(&["right"])]].concat();
+    assert_eq!(with_retries(conversation, &["right"]), (Ok(()), sent, 2));
+    // Otherwise by the method for passwords. OpenSSH would drop a login by
+    // conversation once it has refused that one.
+    let conversation = Script {
+        password: REFUSED,
+        right: Some("right"),
+        ..script(vec![vec![hidden("Password: ", "right")]])
+    };
+    let sent = [&first[..], &[password("right")]].concat();
+    assert_eq!(
+        with_retries(conversation.clone(), &["right"]),
+        (Ok(()), sent, 2)
+    );
+    // A host that does not retry sees what it always did.
+    assert_eq!(
+        from_terminal(conversation, &[]),
+        (failed(), first.to_vec(), vec![])
+    );
+    // The server takes no more of them, or closes the connection.
+    for end in [
+        Verdict::Refuse {
+            password: false,
+            interactive: false,
+            partial: false,
+        },
+        Verdict::End,
+    ] {
+        let last = Script {
+            password: end,
+            ..method.clone()
+        };
+        let (result, sent, given) = with_retries(last, &["right"]);
+        assert!(result.is_err());
+        assert_eq!((sent, given), (vec![none(), password(SAVED)], 1));
+    }
+    // The password may have been right where a code was asked for as well.
+    let code = script(vec![vec![ASK], vec![CODE]]);
+    let (result, _, given) = with_retries(code, &["right"]);
+    assert_eq!((result, given), (failed(), 1));
+}
+
+#[test]
+fn a_password_typed_in_the_terminal_is_asked_for_there_again() {
+    let settings = |keyboard_interactive| {
+        Arc::new(User {
+            configured: Some(ConfiguredAuth {
+                public_key: false,
+                keyboard_interactive,
+                password: !keyboard_interactive,
+            }),
+            terminal: true,
+            passwords: Some(&[]),
+            ..user(Some(&["typo", "right"]))
+        })
+    };
+    let server = Script {
+        password: REFUSED,
+        right: Some("right"),
+        ..script(vec![vec![hidden("Password: ", "right")]])
+    };
+    let person = settings(false);
+    let (result, _) = block_on(play(server.clone(), Some(&person)));
+    assert_eq!(result, Ok(()));
+    let again = "Permission denied, please try again.";
+    let questions = ["", again].map(|lead| (lead.into(), "Password: ".into(), false));
+    assert_eq!(asked(&person), questions);
+    let person = settings(true);
+    let (result, _) = block_on(play(server, Some(&person)));
+    assert_eq!((result, asked(&person).len()), (Ok(()), 2));
+    // A conversation without any question would never end.
+    let silent = Script {
+        end: REFUSED,
+        ..script(Vec::new())
+    };
+    let (result, _) = block_on(play(silent, Some(&settings(true))));
+    assert_eq!(result, Err(SshError::AuthFailed));
+}
+
+/// The server closes the connection while the password is being entered.
+#[test]
+fn a_server_that_leaves_ends_the_question_for_another_password() {
+    struct Slow(User);
+    impl AsyncHooks for Slow {
+        fn before_dial(&self, _: Hop) -> Hook<()> {
+            unreachable!()
+        }
+        fn open_dial(&self, _: Hop) -> Hook<Option<GatewayLease>> {
+            unreachable!()
+        }
+        fn dial_error(&self, _: Arc<DialTicket>) -> Hook<Option<String>> {
+            unreachable!()
+        }
+        fn verify_host_key(&self, _: Hop, _: HostKeyInfo) -> Hook<HostKeyVerdict> {
+            unreachable!()
+        }
+        fn credentials(&self, _: Hop, _: Box<dyn Fn() -> bool + Send>) -> Hook<Credential> {
+            Box::pin(std::future::pending())
+        }
+        fn auth_banner(&self, hop: Hop, text: String) -> Hook<()> {
+            self.0.auth_banner(hop, text)
+        }
+    }
+    let gone = Stop::new();
+    let auth = Authentication::new(executor(), Stop::new(), gone.clone());
+    let peer = Peer {
+        probe: None,
+        user: "u",
+        hop: Hop::Target,
+        hooks: &Slow(user(None)),
+        server: b"",
+    };
+    let answer = block_on(async {
+        let leave = async { gone.cancel() };
+        tokio::join!(auth.another_password(&peer), leave).0
+    });
+    let kind = IoKind::Reset;
+    assert_eq!(answer.err(), Some(SshError::Io { kind }));
 }
 
 fn check(rounds: Vec<Vec<Prompt>>, again: usize) -> (Result<(), SshError>, usize, usize) {
