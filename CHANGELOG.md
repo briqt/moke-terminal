@@ -7,14 +7,14 @@ This project follows [Semantic Versioning](https://semver.org/). Versions up to 
 ### Android
 
 - Fixes other sessions being lost when you reconnect to a session that has ended, on servers with tmux 3.2 or 3.2a such as Ubuntu 22.04.
-- Tapping in the command line brings up the keyboard or the link menu at once.
+- Removes the delay after a tap in the terminal: the keyboard or the link menu appears immediately.
 
 #### Changed
 
-- In the remote session list, the status is on the same line as the session name, with activity and connections below it.
+- The remote session list shows the status on the same line as the session name, with activity and connections below it.
 - "New remote session" and "Use a plain shell" stay at the bottom of the page, side by side when there is room.
-- When a remote session can't be opened, the reason appears on the selected row.
-- The in-app update panel shows the full release notes for your platform, in Chinese or English to match the app language.
+- When a remote session fails to open, the error appears on that entry.
+- The in-app update panel shows the full release notes for the current platform, in Chinese or English depending on the app language.
 
 #### Fixed
 
@@ -28,21 +28,21 @@ This project follows [Semantic Versioning](https://semver.org/). Versions up to 
 
 ### Windows
 
-- The first preview, with local shells, SSH hosts and remote sessions in one window. x64 only and not signed yet.
+- First preview, with local shells, SSH and tmux remote sessions. x64 only; the installer is not signed yet.
 
-#### Included
+#### Supported
 
-- PowerShell, Command Prompt, WSL and Git Bash, with sessions grouped by host in the sidebar.
-- SSH with a password, a private key or an SSH agent, directly or through one jump host. Hosts in your SSH config are listed, and the file is never changed.
-- Enable tmux on a saved SSH host to keep remote sessions running after you disconnect. Create, rename and reconnect to sessions, scroll through history with the wheel and drag to select text. Hold Shift while dragging when there are multiple panes or the program uses the mouse.
-- Find in the terminal with Ctrl+Shift+F.
-- Crash records that stay on your PC, in Settings > About.
+- Local shells: PowerShell, Command Prompt, WSL and Git Bash. The sidebar groups sessions by host.
+- SSH: password, private key and SSH agent authentication, with a single jump host. Hosts in your SSH config file are listed automatically, and the file is never modified.
+- Remote sessions with tmux: once enabled on a saved SSH host, create, rename and reconnect to sessions that keep running after you disconnect. Scroll back with the wheel and drag to select text; hold Shift while dragging when there are multiple panes or the program uses the mouse.
+- Find in the terminal: Ctrl+Shift+F.
+- Crash reports are stored only on the device and can be viewed in Settings > About.
 
-#### Not available yet
+#### Not supported yet
 
-- Split panes, restoring the last window, files, port forwarding, built-in network, mosh, Telnet, backup and in-app updates.
+- Split panes, window restore, remote files, port forwarding, built-in Tailscale and proxies, mosh, Telnet, configuration backup and in-app updates.
 
 #### Installing
 
-- Windows may warn about an unknown publisher. Select "More info", then "Run anyway". PCs with Smart App Control turned on block the installer.
-- Installs for the current user, without administrator rights. Uninstalling keeps your hosts and settings in the .moke folder of your user directory.
+- Windows may warn about an unknown publisher. Select "More info", then "Run anyway". Smart App Control blocks the installer when turned on.
+- Installs for the current user and needs no administrator rights. Uninstalling keeps hosts and settings in the .moke folder of the user directory.
