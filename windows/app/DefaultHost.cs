@@ -11,17 +11,23 @@ public sealed partial class MainWindow
     private OpenChoice defaultId = OpenChoice.Shell(""), savedDefault = OpenChoice.Shell("");
     private readonly List<OpenChoice?> defaultChoices = [];
 
-    // Unknown until the first list arrives. The worker then reports a missing host.
-    private bool DefaultDeleted => defaultId.Source == "saved" && savedHosts?.Exists(h => h.Id == defaultId.Key) == false;
+    // What a saved default host was called when it was last listed.
+    private string defaultHostName = "";
 
-    // A saved host that leads to the same place is listed instead of the alias.
-    private bool IsDefault(RemoteHost host) => OpenChoice.For(host) == defaultId ||
-        !host.Config && defaultId.Source == "config" && host.Aliases.Split(", ").Contains(defaultId.Key);
+    // The worker reports a missing host before the first list arrives.
+    private bool DefaultGone => defaultId.Gone(listError == "" ? savedHosts : null, configError == "" ? configuration : null);
+
+    private void RememberDefaultName()
+    {
+        if (loading || defaultPending || savedHosts?.Find(h => h.Id == defaultId.Key)?.Label is not { } name || name == defaultHostName) return;
+        defaultHostName = name;
+        Save("defaultHostName", name);
+    }
 
     private RemoteHost? DefaultHost()
     {
         if (defaultId.Source == "shell") return null;
-        var known = configuration.Find(IsDefault) ?? savedHosts?.Find(IsDefault);
+        var known = configuration.Find(defaultId.Names) ?? savedHosts?.Find(defaultId.Names);
         // This label is provisional. The native worker resolves the current
         // card before a new connection can present any login questions.
         var label = known?.Label ?? (defaultId.Source == "config" ? defaultId.Key : Strings.UnavailableHost);
@@ -55,6 +61,7 @@ public sealed partial class MainWindow
             DispatcherQueue.TryEnqueue(() =>
             {
                 if (host.Closing || displayedRevision != defaultRevision) return;
+                RememberDefaultName();
                 UpdateDefault();
                 RefreshShells();
                 if (browsing) DrawCards();
@@ -82,7 +89,7 @@ public sealed partial class MainWindow
         if (hosts.Count != 0) Entry(Strings.Hosts);
         foreach (var h in hosts)
             Entry(h.Config ? $"{h.Label} · {Strings.Configuration}" : h.Label, OpenChoice.For(h), h.CanConnect);
-        int selected = defaultChoices.IndexOf(hosts.Find(IsDefault) is { } listed ? OpenChoice.For(listed) : defaultId);
+        int selected = defaultChoices.IndexOf(hosts.Find(defaultId.Names) is { } listed ? OpenChoice.For(listed) : defaultId);
         if (selected < 0)
         {
             selected = defaultChoices.Count;
@@ -90,16 +97,7 @@ public sealed partial class MainWindow
         }
         shellChoice.SelectedIndex = selected;
         loading = wasLoading;
-        string name = (DefaultDeleted ? null : DefaultHost()?.Label) ?? shells.Find(s => s.Id == catalog.Str("default")).Name ?? auto;
+        string name = (DefaultGone ? null : DefaultHost()?.Label) ?? shells.Find(s => s.Id == catalog.Str("default")).Name ?? auto;
         Describe(Add, Strings.New(name));
     }
-}
-
-internal static partial class Strings
-{
-    internal static string DefaultDeleted(string opened) => Zh ? $"默认主机已删除，已打开 {opened}。" :
-        $"The default host was deleted. Opened {opened}.";
-    internal static string LocalShells => Zh ? "本机 Shell" : "Local shells";
-    internal static string MissingAlias(string alias) => Zh ? $"SSH 配置中未找到「{alias}」。" :
-        $"“{alias}” wasn't found in the SSH configuration.";
 }

@@ -310,7 +310,7 @@ public sealed partial class MainWindow : Window
                 break;
             case "selection": row.HasSelection = value.GetBoolean(); break;
             case "fallback":
-                row.Fallback = value.Flag("host") ? Strings.DefaultDeleted(value.Str("opened"))
+                row.Fallback = value.Flag("host") ? Strings.DefaultGone(defaultId, defaultHostName, value.Str("opened"))
                     : Strings.Missing(value.Str("missing"), value.Str("opened"));
                 UpdateHeader();
                 break;
@@ -318,11 +318,11 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    // hostDeleted opens the automatic shell in place of a default host that is gone.
-    private void Open(string? shell = null, SessionRow? duplicate = null, RemoteHost? target = null, bool hostDeleted = false)
+    // defaultGone opens the automatic shell in place of a default host that no longer exists.
+    private void Open(string? shell = null, SessionRow? duplicate = null, RemoteHost? target = null, bool defaultGone = false)
     {
         if (host.Phase != ClosePhase.Ready || keys == null || target?.CanConnect == false) return;
-        if (shell == null && duplicate == null && target == null && !(hostDeleted |= DefaultDeleted)) target = DefaultHost();
+        if (shell == null && duplicate == null && target == null && !(defaultGone |= DefaultGone)) target = DefaultHost();
         if (duplicate != null && (duplicate.Remote != null || duplicate.Hidden || !sessions.Contains(duplicate) ||
             duplicate.State.Str("shell").Length == 0)) return;
         if (target != null && target.RouteNetwork != "" && !networkReady)
@@ -343,7 +343,7 @@ public sealed partial class MainWindow : Window
         var args = new JsonObject();
         if (current != null) args["after"] = current.Id;
         if (shell != null) args["shell"] = shell;
-        if (hostDeleted) args["hostDeleted"] = true;
+        if (defaultGone) args["defaultGone"] = true;
         if (duplicate != null) args["duplicate"] = duplicate.Id;
         if (target != null) args["host"] = target.Reference();
         var row = InsertRow(target);

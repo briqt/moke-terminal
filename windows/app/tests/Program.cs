@@ -586,6 +586,31 @@ internal static unsafe class Program
             throw new Exception("F6 did not move focus between window controls");
     }
 
+    private static void CheckDefaultHosts()
+    {
+        void Check(bool actual, bool expected, string what) { if (actual != expected) throw new Exception(what); }
+        RemoteHost Host(string id, string source = "saved", string aliases = "") =>
+            new(id, "", id, "", "10.0.0.1", 22, "dev", 0) { Source = source, Aliases = aliases };
+        List<RemoteHost> saved = [Host("web")], entries = [Host("forge", "config")];
+        var host = new OpenChoice("saved", "web");
+        Check(host.Gone(saved, entries), false, "Listed default host");
+        Check(host.Gone(null, entries), false, "Unread host list");
+        Check(host.Gone([], entries), true, "Deleted default host");
+        Check(host.Gone([], null), true, "Deleted default host beside an unreadable configuration");
+        var alias = new OpenChoice("config", "forge");
+        Check(alias.Gone(saved, entries), false, "Listed default alias");
+        Check(alias.Gone(saved, null), false, "Unreadable configuration");
+        Check(alias.Gone(saved, []), true, "Default alias that left the configuration");
+        // The saved host with the same destination is listed instead of the entry.
+        Check(alias.Gone([Host("web", aliases: "build, forge")], []), false, "Represented default alias");
+        Check(OpenChoice.Shell("cmd").Gone([], []), false, "Local default");
+        string text = Strings.DefaultGone(host, "web-01", "PowerShell");
+        if (!text.Contains(" web-01 ") || !text.Contains("PowerShell")) throw new Exception(text);
+        if (Strings.DefaultGone(host, "", "PowerShell").Contains("  ")) throw new Exception("Unnamed default host");
+        if (Strings.DefaultGone(alias, "web-01", "PowerShell") is var other && (!other.Contains(" forge ") || other.Contains("web-01")))
+            throw new Exception(other);
+    }
+
     private static void CheckSettingsKeys()
     {
         var keys = new WindowShortcuts();
@@ -629,6 +654,7 @@ internal static unsafe class Program
         CheckTerminalRoom();
         CheckDetail();
         CheckRemote();
+        CheckDefaultHosts();
         Expect(sizeof(Native.Size), 28);
         Expect(sizeof(Native.Pointer), 28);
         Expect(sizeof(Native.Key), 16);
