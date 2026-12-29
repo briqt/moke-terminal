@@ -306,3 +306,100 @@ fn a_new_link_outside_the_watched_directories_retires_key_access() {
     fs::hard_link(&key, other.home.join("link")).unwrap();
     assert!(!permit.valid());
 }
+
+#[test]
+fn missing_user_configuration_is_empty_and_watches_for_creation() {
+    let p = Profile::new();
+    fs::write(p.system.join("ssh_config"), "Host site\n User ops\n").unwrap();
+    fs::remove_dir(&p.ssh).unwrap();
+    let absent = p.snapshot().unwrap();
+    assert!(p.directory().groups.is_empty());
+    fs::create_dir(&p.ssh).unwrap();
+    assert!(!absent.changes.valid());
+    let empty = p.snapshot().unwrap();
+    assert!(p.directory().groups.is_empty());
+    fs::write(p.ssh.join("config"), "Host app\n").unwrap();
+    assert!(!empty.changes.valid());
+    assert_eq!(p.directory().groups.len(), 2);
+}
+
+#[test]
+fn system_includes_follow_trusted_links_and_watch_both_ends() {
+    let p = Profile::new();
+    let fragments = p.system.join("ssh_config.d");
+    let vendor = p.home.join("usr/lib/site");
+    fs::create_dir(&fragments).unwrap();
+    fs::create_dir_all(&vendor).unwrap();
+    fs::write(p.ssh.join("config"), "Host app\n").unwrap();
+    fs::write(p.system.join("ssh_config"), "Include ssh_config.d/*.conf\n").unwrap();
+    let entry = fragments.join("20-route.conf");
+    let file = vendor.join("rule");
+    symlink(vendor.join("active"), &entry).unwrap();
+    symlink("rule", vendor.join("active")).unwrap();
+    fs::write(&file, "Host app\n ProxyCommand route\n").unwrap();
+    let initial = p.snapshot().unwrap();
+    assert!(matches!(
+        p.directory().groups[0].1[0].usage,
+        moke_domain::SshConfigUse::Local(_)
+    ));
+    fs::write(&file, "Host app\n Port 2202\n").unwrap();
+    assert!(!initial.changes.valid());
+    let current = p.snapshot().unwrap();
+    assert_eq!(p.directory().groups[0].1[0].target.place.port, 2202);
+    symlink("../../../usr/lib/site/rule", fragments.join("new")).unwrap();
+    fs::rename(fragments.join("new"), &entry).unwrap();
+    assert!(!current.changes.valid());
+    let current = p.snapshot().unwrap();
+    mode(&vendor, 0o777);
+    assert!(!current.changes.valid());
+    assert!(matches!(p.snapshot(), Err("permission")));
+    mode(&vendor, 0o755);
+    mode(&file, 0o666);
+    assert!(matches!(p.snapshot(), Err("permission")));
+
+    // Neither an isolated system tree nor the user file may leave the profile.
+    let outside = Profile::new();
+    let external = outside.home.join("external");
+    fs::write(&external, "Port 2203\n").unwrap();
+    symlink(&external, fragments.join("new")).unwrap();
+    fs::rename(fragments.join("new"), &entry).unwrap();
+    assert!(matches!(p.snapshot(), Err("permission")));
+    fs::remove_file(entry).unwrap();
+    symlink(external, p.ssh.join("external")).unwrap();
+    fs::write(p.ssh.join("config"), "Include external\nHost app\n").unwrap();
+    assert!(matches!(p.snapshot(), Err("permission")));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn system_links_reject_extended_write_grants_even_with_safe_mode_bits() {
+    let p = Profile::new();
+    mode(&p.home, 0o700);
+    let vendor = p.home.join("vendor");
+    fs::create_dir(&vendor).unwrap();
+    let rule = vendor.join("route");
+    fs::write(p.ssh.join("config"), "Host app\n").unwrap();
+    fs::write(p.system.join("ssh_config"), "Include route\n").unwrap();
+    fs::write(&rule, "Port 2227\n").unwrap();
+    symlink(&rule, p.system.join("route")).unwrap();
+    let grant = |path: &Path, rights: &str| {
+        assert!(
+            Command::new("/bin/chmod")
+                .args(["+a", &format!("everyone allow {rights}")])
+                .arg(path)
+                .status()
+                .unwrap()
+                .success()
+        );
+        assert_eq!(fs::metadata(path).unwrap().permissions().mode() & 0o022, 0);
+    };
+    grant(&rule, "read");
+    let first = p.snapshot().unwrap();
+    grant(&rule, "append");
+    assert!(!first.changes.valid());
+    assert!(matches!(p.snapshot(), Err("permission")));
+    fs::remove_file(&rule).unwrap();
+    fs::write(&rule, "Port 2227\n").unwrap();
+    grant(&vendor, "add_file,delete_child");
+    assert!(matches!(p.snapshot(), Err("permission")));
+}
