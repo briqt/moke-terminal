@@ -14,7 +14,7 @@ This project follows [Semantic Versioning](https://semver.org/). Versions up to 
 - In the remote session list, the status is on the same line as the session name, with activity and connections below it.
 - "New remote session" and "Use a plain shell" stay at the bottom of the page, side by side when there is room.
 - When a remote session can't be opened, the reason appears on the selected row.
-- The in-app update panel shows the full release notes, in your language and for your platform only.
+- The in-app update panel shows the full release notes for your platform, in Chinese or English to match the app language.
 
 #### Fixed
 
@@ -34,7 +34,7 @@ This project follows [Semantic Versioning](https://semver.org/). Versions up to 
 
 - PowerShell, Command Prompt, WSL and Git Bash, with sessions grouped by host in the sidebar.
 - SSH with a password, a private key or an SSH agent, directly or through one jump host. Hosts in your SSH config are listed, and the file is never changed.
-- Remote sessions that keep running on the server through tmux. Create, rename and reconnect to them, scroll their history with the wheel and select text by dragging.
+- Enable tmux on a saved SSH host to keep remote sessions running after you disconnect. Create, rename and reconnect to sessions, scroll through history with the wheel and drag to select text. Hold Shift while dragging when there are multiple panes or the program uses the mouse.
 - Find in the terminal with Ctrl+Shift+F.
 - Crash records that stay on your PC, in Settings > About.
 
