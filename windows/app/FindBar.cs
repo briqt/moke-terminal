@@ -23,6 +23,7 @@ internal static partial class Strings
     internal static string FindLimit => Zh ? "超出查找范围" : "Search limit reached";
     internal static string FindFailed => Zh ? "无法查找" : "Search unavailable";
     internal static string MatchCount(int current, int total) =>
+        total == 0 ? (Zh ? "无匹配" : "No matches") :
         Zh ? $"第 {current} 处，共 {total} 处" : $"Match {current} of {total}";
 }
 

@@ -426,7 +426,7 @@ public sealed partial class MainWindow
         },
         (8, 9) or (12, 9) => () => Cycle(mods == 8 ? 1 : -1),
         (12, 0x46) when CanFind && !expandOnce && pendingPaste == null && (focus || Finding) => OpenFind,
-        (0, 27) when focus && Finding => () => CloseFind(true),
+        (0, 27) when focus && Finding && pendingPaste == null => () => CloseFind(true),
         (12, 0x48) when remoteEnabled => ShowHosts,
         (12, 0x54) => () => Open(),
         (12, 0x57) when !offTerminal => () => { if (current != null) RequestClose(current); },
