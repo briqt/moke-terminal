@@ -152,28 +152,55 @@ impl Catalog {
         Ok(key.public_key)
     }
 
-    /// Repeat both reads on confirmation. A newly bound host blocks
-    /// deletion even if the preview had no users.
-    pub async fn delete_key(&self, args: &Value, cancel: &AtomicBool) -> Result<Value> {
-        let mut guard = self.writes.lock().await;
-        let id = self.selected_key(&guard, args).await?.id;
-        let (rows, _) = self.hosts(&guard).await?;
+    async fn removal_preview(
+        &self,
+        guard: &MutexGuard<'_, u64>,
+        args: &Value,
+    ) -> Result<(String, Value)> {
+        let id = self.selected_key(guard, args).await?.id;
+        let (rows, _) = self.hosts(guard).await?;
         let profiles = rows
             .iter()
             .map(|r| route_host(&r.record))
             .collect::<Vec<_>>();
+        // Include host identities and both routes, not just the labels or
+        // count. Last connection times and unrelated hosts do not matter.
+        let mut revision = Sha256::new();
+        revision.update(json!(id).to_string());
         let users = moke_domain::key_user_indices(&id, &profiles)
             .map(|index| {
-                let h = &rows[index].record;
+                let row = &rows[index];
+                let h = &row.record;
+                revision.update(json!([hop(row), h.label]).to_string());
                 json!({"name":h.label,"user":h.username,"address":h.host,"port":h.port})
             })
             .collect::<Vec<_>>();
-        let delete = users.is_empty() && args["confirm"] == true;
-        if delete {
-            self.submit(&mut guard, StoreEdit::KeyRemove { id }, cancel)
-                .await?;
+        let revision = format!("{:x}", revision.finalize());
+        Ok((
+            id,
+            json!({"deleted":false,"users":users,"usersRevision":revision}),
+        ))
+    }
+
+    pub async fn delete_key(&self, args: &Value, cancel: &AtomicBool) -> Result<Value> {
+        let mut guard = self.writes.lock().await;
+        let (id, preview) = self.removal_preview(&guard, args).await?;
+        if args["confirm"] != true || args["usersRevision"] != preview["usersRevision"] {
+            return Ok(preview);
         }
-        Ok(json!({"deleted":delete, "users":users}))
+        match self
+            .submit(&mut guard, StoreEdit::KeyRemove { id }, cancel)
+            .await
+        {
+            Ok(()) => Ok(json!({"deleted":true,"users":[]})),
+            // Another process changed the records before the disk lock.
+            // Show a fresh preview without repeating the write.
+            Err("conflict") => self
+                .removal_preview(&guard, args)
+                .await
+                .map(|(_, preview)| preview),
+            Err(code) => Err(code),
+        }
     }
 
     pub async fn save_key(&self, input: KeyInput, cancel: &AtomicBool) -> Result<Value> {

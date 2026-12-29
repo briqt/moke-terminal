@@ -49,7 +49,7 @@ fn find<'a>(rows: &'a [Row], id: &str) -> Result<&'a Row> {
     Ok(row)
 }
 
-fn hop(row: &Row) -> Value {
+pub(super) fn hop(row: &Row) -> Value {
     let h = &row.record;
     json!({"id":h.id,"user":h.username,"address":h.host,"port":h.port,
         "auth":auth(row),"keyId":h.key_id,"jumpHostId":h.jump_host_id})

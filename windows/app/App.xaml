@@ -60,6 +60,9 @@
                 <Setter Property="CornerRadius" Value="4"/>
                 <Setter Property="Margin" Value="4,0,4,4"/>
             </Style>
+            <Style TargetType="Button" x:Key="DestructiveButton" BasedOn="{StaticResource DefaultButtonStyle}">
+                <Setter Property="Foreground" Value="{ThemeResource ErrorInk}"/>
+            </Style>
             <Style TargetType="Button" x:Key="Quiet">
                 <Setter Property="Background" Value="Transparent"/>
                 <Setter Property="BorderThickness" Value="0"/>

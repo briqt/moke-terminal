@@ -88,15 +88,19 @@ public sealed partial class MainWindow
         };
         remove.Click += (_, _) =>
         {
-            if (Selected() is { } key) Delete(key, false);
+            if (Selected() is { } key) Delete(key, null);
         };
-        void Delete(KeyChoice key, bool confirm)
+        void Delete(KeyChoice key, string? reviewed)
         {
             if (hostWrite || host.Closing || page != editPage || Selected() != key || cancelKey != null) return;
             int ticket = ++version;
             errors.Children.Clear();
             var args = key.Reference();
-            args["confirm"] = confirm;
+            if (reviewed != null)
+            {
+                args["confirm"] = true;
+                args["usersRevision"] = reviewed;
+            }
             void Complete(JsonElement result)
             {
                 hostWrite = false;
@@ -108,27 +112,25 @@ public sealed partial class MainWindow
                     string code = result.Str("code");
                     errors.Children.Add(Bar(Strings.HostError(code == "" ? "busy" : code), false, (Strings.Refresh, LoadKeys)));
                 }
-                else if (users.GetArrayLength() != 0)
-                {
-                    errors.Children.Add(new TextBlock { Text = Strings.KeyInUse, TextWrapping = TextWrapping.Wrap });
-                    foreach (var item in users.EnumerateArray())
-                    {
-                        var target = RemoteHost.Endpoint(item.Str("user"), item.Str("address"), item.Int("port"), false);
-                        string name = item.Str("name");
-                        errors.Children.Add(new TextBlock { Text = name == "" ? target : $"{name}  ·  {target}",
-                            TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true });
-                    }
-                }
-                else if (!confirm)
-                    errors.Children.Add(Bar(Strings.DeleteKeyConfirm(key.Name), false,
-                        (Strings.Cancel, () => errors.Children.Clear()), (Strings.Delete, () => Delete(key, true))));
-                else if (data.Flag("deleted"))
+                else if (reviewed != null && data.Flag("deleted"))
                 {
                     keyId = "";
                     list.SelectedIndex = -1;
                     available.Remove(key);
                     list.Items.Remove(key.Name);
                     LoadKeys();
+                }
+                else if (!data.Flag("deleted") && data.Str("usersRevision") is { Length: > 0 } revision)
+                {
+                    void Dismiss()
+                    {
+                        if (ticket != version) return;
+                        ++version;
+                        errors.Children.Clear();
+                        remove.Focus(FocusState.Programmatic);
+                    }
+                    errors.Children.Add(KeyRemovalPrompt(key.Name, users, reviewed != null && reviewed != revision,
+                        Dismiss, () => { if (ticket == version) Delete(key, revision); }));
                 }
                 else errors.Children.Add(Bar(Strings.HostError("write"), false));
                 if (errors.Children.Count > 0) errors.StartBringIntoView();
@@ -224,6 +226,37 @@ public sealed partial class MainWindow
             else args["jumpHostId"] = jump.SelectedIndex == 0 ? "" : selectedId;
         }
         return (Apply, RefreshJumps);
+    }
+
+    private static Border KeyRemovalPrompt(string name, JsonElement users, bool changed, Action cancel, Action confirm)
+    {
+        var body = new StackPanel { Spacing = 8 };
+        body.Children.Add(new TextBlock
+        {
+            Text = Strings.DeleteKeyConfirm(name), Style = StyleFor("BodyStrongTextBlockStyle"),
+            TextWrapping = TextWrapping.Wrap
+        });
+        if (changed) body.Children.Add(new TextBlock { Text = Strings.KeyUsersChanged, TextWrapping = TextWrapping.Wrap });
+        if (users.GetArrayLength() > 0)
+        {
+            body.Children.Add(new TextBlock { Text = Strings.KeyInUse(users.GetArrayLength()), TextWrapping = TextWrapping.Wrap });
+            var rows = new StackPanel { Spacing = 4 };
+            foreach (var item in users.EnumerateArray())
+            {
+                var target = RemoteHost.Endpoint(item.Str("user"), item.Str("address"), item.Int("port"), false);
+                string label = item.Str("name");
+                rows.Children.Add(new TextBlock { Text = label == "" ? target : $"{label}  ·  {target}",
+                    TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true });
+            }
+            body.Children.Add(new ScrollViewer { Content = rows, MaxHeight = 160 });
+        }
+        body.Children.Add(new TextBlock { Text = Strings.CannotUndo, TextWrapping = TextWrapping.Wrap });
+        var back = new Button { Content = Strings.Cancel };
+        var delete = new Button { Content = Strings.Delete, Style = StyleFor("DestructiveButton") };
+        back.Click += (_, _) => cancel();
+        delete.Click += (_, _) => confirm();
+        body.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { back, delete } });
+        return new Border { Style = StyleFor("GroupStyle"), Padding = new Thickness(12), Child = body };
     }
 
     private void AddKey(StackPanel page, Button add, Action<KeyChoice> saved)

@@ -63,10 +63,13 @@ internal static partial class Strings
         _ => Password
     };
     internal static string DeleteKey => Zh ? "删除密钥" : "Delete key";
-    internal static string DeleteKeyConfirm(string name) => Zh ? $"删除密钥「{name}」？此操作无法撤销。" :
-        $"Delete the key “{name}”? This can't be undone.";
-    internal static string KeyInUse => Zh ? "以下主机正在使用此密钥，无法删除。" :
-        "This key can't be deleted while these hosts use it.";
+    internal static string DeleteKeyConfirm(string name) => Zh ? $"删除密钥「{name}」？" : $"Delete the key “{name}”?";
+    internal static string KeyUsersChanged => Zh ? "使用此密钥的主机已变更，请重新确认。" :
+        "The hosts using this key have changed. Review the list again.";
+    internal static string KeyInUse(int count) => Zh
+        ? $"以下 {count} 台主机使用此密钥。删除后，请为主机或跳板机另选密钥。"
+        : count == 1 ? "1 host uses this key. After deletion, select another key for the host or its jump host."
+        : $"{count} hosts use this key. After deletion, select another key for these hosts or their jump hosts.";
     internal static string AddKey => Zh ? "添加密钥" : "Add key";
     internal static string SelectKey => Zh ? "选择密钥" : "Select a key";
     internal static string KeyMissing => Zh ? "密钥已删除" : "Key deleted";

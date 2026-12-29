@@ -36,8 +36,9 @@ checks each host key separately. Check the address and port on each prompt.
 A startup command runs on the destination when multiplexing is off.
 If a host key changes, the connection is rejected. After verifying the server,
 you can clear the saved fingerprint for that hop and reconnect manually.
-**Delete key** lists hosts that still need the selected key. Change their
-authentication settings before removing it.
+**Delete key** lists affected hosts, including those that use the key through
+a jump host. Deleting the key keeps the hosts. Before reconnecting, select
+another key for the host or its jump host.
 
 **SSH configuration** lists read-only entries from your user and system SSH
 files. Supported direct connections can use configured keys. For entries

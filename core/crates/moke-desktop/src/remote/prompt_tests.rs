@@ -263,7 +263,8 @@ fn deleting_a_key_rechecks_users_including_hosts_behind_a_jump() {
             let input = KeyInput::take(&mut json!({"method":"ed25519","name":"one"})).unwrap();
             let mut key = cat.save_key(input, &flag).await.unwrap();
             let preview = cat.delete_key(&key, &flag).await.unwrap();
-            assert_eq!(preview, json!({"deleted":false,"users":[]}));
+            assert_eq!(preview["deleted"], false);
+            assert_eq!(preview["users"], json!([]));
             let jump = cat
                 .save(
                     &json!({"user":"u","address":"outer","auth":"key","keyId":key["id"]}),
@@ -279,19 +280,93 @@ fn deleting_a_key_rechecks_users_including_hosts_behind_a_jump() {
                 .await
                 .unwrap();
             key["confirm"] = true.into();
+            key["usersRevision"] = preview["usersRevision"].clone();
             let reply = cat.delete_key(&key, &flag).await.unwrap();
             assert_eq!(reply["deleted"], false);
             assert_eq!(reply["users"][0]["address"], "outer");
             assert_eq!(reply["users"][1]["address"], "inner");
             assert!(cat.resolve(&inner).await.is_ok());
+            key["usersRevision"] = reply["usersRevision"].clone();
+            // Replacing a host with an identical looking one changes the
+            // affected set even when the count and display labels match.
             cat.delete(&inner, &flag).await.unwrap();
-            cat.delete(&jump, &flag).await.unwrap();
+            let replacement = cat
+                .save(
+                    &json!({"user":"u","address":"inner","jumpHostId":jump["id"]}),
+                    &flag,
+                )
+                .await
+                .unwrap();
+            let changed = cat.delete_key(&key, &flag).await.unwrap();
+            assert_eq!(changed["deleted"], false);
+            assert_eq!(changed["users"], reply["users"]);
+            assert_ne!(changed["usersRevision"], reply["usersRevision"]);
+            key["usersRevision"] = changed["usersRevision"].clone();
             let mut stale = key.clone();
             stale["fingerprint"] = "another".into();
             assert_eq!(cat.delete_key(&stale, &flag).await, Err("keyChanged"));
             assert_eq!(cat.delete_key(&key, &flag).await.unwrap()["deleted"], true);
             assert_eq!(cat.list_keys().await.unwrap()["keys"], json!([]));
+            assert!(matches!(cat.resolve(&jump).await, Err("keyMissing")));
+            assert!(matches!(
+                cat.resolve(&replacement).await,
+                Err("jumpKeyMissing")
+            ));
+            assert_eq!(
+                cat.list().await.unwrap()["hosts"].as_array().unwrap().len(),
+                2
+            );
             cat.finish().await;
+        })
+        .await
+        .unwrap()
+    });
+}
+
+#[test]
+fn a_binding_at_commit_returns_a_new_preview_without_repeating_the_delete() {
+    let d = Desktop::new(Catalog::open, || {
+        let mut bound = false;
+        Some(Box::new(move |call, _| match call {
+            StoreCall::Read { name, .. } => {
+                let records = match name {
+                    Block::Keys => {
+                        json!([{"id":"one","fingerprint":"fp","name":"key","privateKeyPem":"private"}])
+                    }
+                    Block::Hosts if bound => {
+                        json!([{"id":"a","host":"target","username":"user","authType":"KEY","keyId":"one"}])
+                    }
+                    _ => return StoreReply::Missing { version: 0 },
+                };
+                StoreReply::Present {
+                    version: 1,
+                    bytes: records.to_string().into_bytes().into(),
+                }
+            }
+            StoreCall::Write {
+                name: Block::Keys, ..
+            } => {
+                assert!(!bound, "a conflict must not retry the write");
+                bound = true;
+                StoreReply::Conflict
+            }
+            StoreCall::Seal { .. } => StoreReply::Sealed,
+            _ => StoreReply::Refused,
+        }))
+    });
+    d.handle().block_on(async {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let flag = AtomicBool::new(false);
+            let mut key = json!({"id":"one","name":"key","fingerprint":"fp","confirm":true});
+            let before = d.catalog.delete_key(&key, &flag).await.unwrap();
+            assert_eq!(before["users"], json!([]));
+            assert_eq!(before["deleted"], false);
+            key["usersRevision"] = before["usersRevision"].clone();
+            let after = d.catalog.delete_key(&key, &flag).await.unwrap();
+            assert_eq!(after["deleted"], false);
+            assert_eq!(after["users"][0]["address"], "target");
+            assert_ne!(after["usersRevision"], before["usersRevision"]);
+            d.catalog.finish().await;
         })
         .await
         .unwrap()
