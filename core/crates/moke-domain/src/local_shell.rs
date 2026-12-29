@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 mod launch;
+mod unix;
+pub use unix::*;
 pub use launch::*;
 
 pub const CONSOLE_ICON: &str = "window_console_20_regular";

@@ -15,8 +15,14 @@ sha2 = "=0.10.9"
 tokio = { workspace = true, features = ["sync"] }
 zeroize.workspace = true
 
-[target.'cfg(windows)'.dependencies]
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+libc.workspace = true
+
+[target.'cfg(any(windows, target_os = "linux", target_os = "macos"))'.dependencies]
 moke-pty = { path = "../moke-pty" }
+moke-vt = { path = "../moke-vt" }
+
+[target.'cfg(windows)'.dependencies]
 serde = { version = "=1.0.229", features = ["derive"] }
 windows-sys = { version = "=0.61.2", features = [
     "Win32_Foundation",
@@ -31,6 +37,3 @@ windows-sys = { version = "=0.61.2", features = [
     "Win32_System_SystemServices",
     "Win32_UI_Shell",
 ] }
-
-[target.'cfg(windows)'.dev-dependencies]
-moke-vt = { path = "../moke-vt" }

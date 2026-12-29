@@ -43,7 +43,9 @@ def check(metadata):
             errors.append(f"{name}: the shared desktop layer must depend on moke-kernel on every target")
         for dep in dependencies:
             dname, dev = dep["name"], dep.get("kind") == "dev"
-            if name in DESKTOP and dname in {"windows-sys", "moke-pty"} and dep.get("target") != "cfg(windows)":
+            if name in DESKTOP and dname == "moke-pty" and dep.get("target") != 'cfg(any(windows, target_os = "linux", target_os = "macos"))':
+                errors.append(f"{name} -> {dname}: local terminals must be limited to desktop targets")
+            if name in DESKTOP and dname == "windows-sys" and dep.get("target") != "cfg(windows)":
                 errors.append(f"{name} -> {dname}: the Windows backend must be gated by cfg(windows)")
             if dname.startswith("uniffi") and name not in UNIFFI_OWNERS:
                 errors.append(f"{name} -> {dname}: uniffi packages are only allowed in moke-ffi and moke-bindgen")
