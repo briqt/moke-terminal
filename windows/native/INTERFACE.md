@@ -166,9 +166,11 @@ automatic, a local menu ID, `{"host":"saved ID"}` or `{"sshConfig":"alias"}`.
 For a remote default use `open` with `host.default` set to that object,
 and source, id and name as provisional labels. The worker resolves a fresh
 card and includes it in the session event before questions. On a lookup
-failure retain the pane and retry with `restart`. When a saved default host
-was deleted, use `open` with `hostDeleted:true` and no `host` instead. It
-opens the automatic shell and reports `host` in the fallback event. Once connected the normal
+failure retain the pane and retry with `restart`. When the default host was
+deleted or its alias is no longer in the SSH configuration, use `open` with
+`defaultGone:true` and no `host` instead. It opens the automatic shell and
+reports `host` in the fallback event. `defaultHostName` keeps the name of a
+saved default host for that text. Once connected the normal
 route checks apply. UI applies transparency, theme, window and
 sidebar settings. Resize the visible surface with the resolved theme and font.
 

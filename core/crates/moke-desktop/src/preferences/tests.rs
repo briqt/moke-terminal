@@ -234,6 +234,13 @@ fn remote_default_roundtrip_and_reset_do_not_require_a_shell() {
             .apply(&mut settings, &mut Default::default());
         assert_eq!(read(&settings)["defaultShell"], value);
     }
+    assert_eq!(read(&settings)["defaultHostName"], "");
+    let name = json!({"defaultHostName":"web-01"});
+    Patch::new(&name, |_| unreachable!())
+        .unwrap()
+        .apply(&mut settings, &mut Default::default());
+    assert_eq!(read(&settings)["defaultHostName"], "web-01");
+    assert!(Patch::new(&json!({"defaultHostName":"a\nb"}), |_| unreachable!()).is_err());
 }
 
 #[test]

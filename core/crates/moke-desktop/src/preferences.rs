@@ -83,6 +83,10 @@ fn valid(key: &str, v: &Value) -> bool {
         "contrast" => matches!(v.as_str(), Some("system" | "standard" | "high")),
         "theme" => matches!(v.as_str(), Some("system" | "dark" | "light")),
         "defaultShell" => v.is_null() || v.is_string() || remote_default(v).is_some(),
+        // What to call a default host once its record is gone.
+        "defaultHostName" => v
+            .as_str()
+            .is_some_and(|name| name.len() <= 1024 && !name.chars().any(char::is_control)),
         _ => false,
     }
 }
@@ -92,7 +96,7 @@ pub fn read(s: &Settings) -> Value {
         target @ (Target::Host(_) | Target::SshConfig(_)) => json!(target),
         _ => Value::Null,
     };
-    let mut data = json!({"theme":"system","transparent":true,"font":21,"rightClickPaste":false,"copyOnSelect":false,"tmuxScroll":true,"restoreWindow":true,"defaultShell":default,"newTabAtHome":s.terminal.new_tab_at_home,"confirmClose":s.terminal.confirm_close,"sidebarWidth":248,"collapsed":false});
+    let mut data = json!({"theme":"system","transparent":true,"font":21,"rightClickPaste":false,"copyOnSelect":false,"tmuxScroll":true,"restoreWindow":true,"defaultShell":default,"newTabAtHome":s.terminal.new_tab_at_home,"confirmClose":s.terminal.confirm_close,"sidebarWidth":248,"collapsed":false,"defaultHostName":""});
     #[cfg(windows)]
     {
         data["window"] = Value::Null;
@@ -114,6 +118,7 @@ pub fn read(s: &Settings) -> Value {
         "font",
         "rightClickPaste",
         "copyOnSelect",
+        "defaultHostName",
         "tmuxScroll",
         "restoreWindow",
         "sidebarWidth",
@@ -123,7 +128,7 @@ pub fn read(s: &Settings) -> Value {
     ] {
         let fields = if matches!(
             key,
-            "copyOnSelect" | "rightClickPaste" | "tmuxScroll" | "restoreWindow"
+            "copyOnSelect" | "defaultHostName" | "rightClickPaste" | "tmuxScroll" | "restoreWindow"
         ) {
             &s.terminal.extra
         } else {
@@ -223,7 +228,8 @@ impl<'a> Patch<'a> {
                 "newTabAtHome" => settings.terminal.new_tab_at_home = v == true,
                 "confirmClose" => settings.terminal.confirm_close = v == true,
                 "defaultShell" => settings.shells.default = self.target.clone(),
-                "copyOnSelect" | "rightClickPaste" | "tmuxScroll" | "restoreWindow" => {
+                "copyOnSelect" | "defaultHostName" | "rightClickPaste" | "tmuxScroll"
+                | "restoreWindow" => {
                     settings.terminal.extra.insert(k.clone(), v.clone());
                 }
                 #[cfg(windows)]
