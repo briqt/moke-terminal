@@ -324,7 +324,7 @@ impl Window {
     }
 
     fn select(self: &Rc<Self>, view: u64) -> bool {
-        if self.closing.get() || self.checking.get().is_some() {
+        if self.closing.get() {
             return false;
         }
         let Some(row) = self
@@ -386,6 +386,13 @@ impl Window {
             (pane, panes.get(i).or_else(|| panes.last()).map(|p| p.view))
         };
         self.list.remove(&pane.row);
+        if let Some((id, target)) = self.checking.get()
+            && target == view
+        {
+            self.host.cancel(id);
+            self.checking.set(None);
+            self.window.set_sensitive(true);
+        }
         if self.focus.get().view == view {
             self.screen.clear();
             if let Some(next) = next {
@@ -532,13 +539,7 @@ impl Window {
         } else if let Some((check, view)) = self.checking.get()
             && check == id
         {
-            self.checking.set(None);
-            self.window.set_sensitive(true);
-            if ok && event["data"]["state"] == "idle" {
-                self.close(view);
-            } else {
-                self.confirm_close(view);
-            }
+            self.finish_check(id, view, ok && event["data"]["state"] == "idle");
         } else if !ok && event["status"] != "cancelled" && event["status"] != "closed" {
             let failed = self.panes.borrow().iter().any(|p| p.opening == id);
             self.error(match event["code"].as_str() {
@@ -564,15 +565,50 @@ impl Window {
         if view > 0 {
             command["view"] = view.into();
         }
-        if let Some(id) = self.request(command) {
-            self.checking.set(Some((id, view)));
-            self.window.set_sensitive(false);
+        let id = self.next();
+        if self.host.command(id, command.to_string().as_bytes()) != protocol::OK {
+            self.confirm_close(view);
+            return;
+        }
+        self.checking.set(Some((id, view)));
+        self.window.set_sensitive(false);
+        glib::timeout_add_local_once(
+            std::time::Duration::from_millis(1500),
+            glib::clone!(
+                #[weak(rename_to=ui)]
+                self,
+                move || {
+                    if ui.checking.get() == Some((id, view)) {
+                        ui.host.cancel(id);
+                        ui.finish_check(id, view, false);
+                    }
+                }
+            ),
+        );
+    }
+
+    fn finish_check(self: &Rc<Self>, id: u64, view: u64, idle: bool) {
+        if self.checking.get() != Some((id, view)) || self.closing.get() {
+            return;
+        }
+        self.checking.set(None);
+        self.window.set_sensitive(true);
+        if view != 0 && !self.panes.borrow().iter().any(|p| p.view == view) {
+            return;
+        }
+        if idle {
+            self.close(view);
+        } else {
+            self.confirm_close(view);
         }
     }
     fn close(&self, view: u64) {
         if view == 0 {
             self.shutdown();
         } else {
+            if self.focus.get().view == view {
+                self.controls.password.set_text("");
+            }
             self.request(json!({"op":"close","view":view}));
         }
     }
@@ -580,6 +616,7 @@ impl Window {
         if self.closing.replace(true) {
             return;
         }
+        self.controls.password.set_text("");
         self.screen.clear();
         self.window.set_sensitive(false);
         self.host.shutdown();
