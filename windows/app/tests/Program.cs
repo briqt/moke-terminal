@@ -469,6 +469,8 @@ internal static unsafe class Program
         Check(alias.Gone(saved, []), true, "Default alias that left the configuration");
         // The saved host with the same destination is listed instead of the entry.
         Check(alias.Gone([Host("web", aliases: "build, forge")], []), false, "Represented default alias");
+        // Another name of an entry, for example after its names changed places.
+        Check(alias.Gone([], [Host("build", "config", "forge, ci")]), false, "Default alias that is not the first name");
         Check(OpenChoice.Shell("cmd").Gone([], []), false, "Local default");
         string text = Strings.DefaultGone(host, "web-01", "PowerShell");
         if (!text.Contains(" web-01 ") || !text.Contains("PowerShell")) throw new Exception(text);

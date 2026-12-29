@@ -266,7 +266,30 @@ fn new_menu_combines_source_timestamps_and_pins_only_an_absent_default() {
         list["menu"],
         json!([{"host":"three"},{"sshConfig":"alias"},{"host":"two"}])
     );
+    // The default is listed once under each of its names, and as the saved host in its place.
+    settings.shells.default = Target::SshConfig("other".into());
+    list["config"][0]["aliases"] = json!(["other"]);
+    settings.host_menu(&mut list);
+    assert_eq!(
+        list["menu"],
+        json!([{"host":"three"},{"sshConfig":"alias"},{"host":"two"}])
+    );
+    list["config"][0]["aliases"] = json!([]);
+    list["hosts"][1]["aliases"] = json!(["other"]);
+    settings.host_menu(&mut list);
+    assert_eq!(
+        list["menu"],
+        json!([{"host":"three"},{"sshConfig":"alias"},{"host":"two"}])
+    );
+    list["hosts"][1]["last"] = 0.into();
+    settings.host_menu(&mut list);
+    assert_eq!(
+        list["menu"],
+        json!([{"host":"two"},{"host":"three"},{"sshConfig":"alias"},{"host":"one"}])
+    );
+    list["hosts"][1]["last"] = 80.into();
     list["config"][0]["mode"] = "blocked".into();
+    settings.shells.default = Target::Host("two".into());
     settings.host_menu(&mut list);
     assert_eq!(
         list["menu"],
