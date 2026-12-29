@@ -6,7 +6,7 @@ use moke_domain::{HostKeyDecision, host_key_decision};
 use moke_kernel::{
     control::RequestId,
     platform::{HostAnswer, HostRequest},
-    port::{ConfiguredSsh, Port, configured_fingerprint_key},
+    port::{ConfiguredSsh, Port, route_fingerprint_key},
 };
 use moke_ssh::{
     Agent, Hop, SshError,
@@ -571,12 +571,7 @@ impl Login {
         self.recheck().await?;
         let config = self.host.config.as_ref();
         let alias = config.and_then(|c| c.known_hosts.alias.as_deref());
-        let key = if jump {
-            let e = &self.hop(true)?.endpoint;
-            moke_domain::fingerprint_key(&e.address, e.port, None)
-        } else {
-            configured_fingerprint_key(&self.host.target, alias)
-        };
+        let key = route_fingerprint_key(&self.host.target, jump, alias).ok_or("conflict")?;
         let system = if config.is_some() {
             Some(
                 self.state

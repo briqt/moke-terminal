@@ -47,16 +47,28 @@ pub struct ConfiguredSsh {
     pub open_file: Arc<moke_ssh::local::OpenFile>,
 }
 
-/// A host key alias replaces the complete lookup name, including the port.
-pub fn configured_fingerprint_key(
+/// Only the first SSH hop is reached through the selected network.
+/// A configured alias replaces the complete lookup name, including the port.
+pub fn route_fingerprint_key(
     target: &moke_domain::EffectiveTarget,
+    jump: bool,
     alias: Option<&str>,
-) -> String {
-    let endpoint = &target.host.endpoint;
-    match alias.filter(|s| !s.is_empty()) {
-        Some(name) => moke_domain::fingerprint_key(&name.to_ascii_lowercase(), 22, None),
-        None => moke_domain::fingerprint_key(&endpoint.address, endpoint.port, None),
-    }
+) -> Option<String> {
+    let hop = if jump {
+        target.jump.as_ref()?
+    } else {
+        &target.host
+    };
+    let network = target
+        .network
+        .as_ref()
+        .filter(|_| jump || target.jump.is_none())
+        .map(|n| n.id.as_str());
+    let endpoint = &hop.endpoint;
+    Some(match alias.filter(|s| !jump && !s.is_empty()) {
+        Some(name) => moke_domain::fingerprint_key(&name.to_ascii_lowercase(), 22, network),
+        None => moke_domain::fingerprint_key(&endpoint.address, endpoint.port, network),
+    })
 }
 
 impl ConfiguredSsh {

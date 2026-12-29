@@ -461,13 +461,14 @@ impl StoreEdit {
                     };
                     let entry = port.gates.inspect(id).ok_or(StoreStatus::Cancelled)?;
                     let p = entry.proof;
-                    if let Some(source) = entry.configured {
-                        if !port.gates.check_open(id, || port.clock.sample().elapsed)
-                            || crate::port::configured_fingerprint_key(
-                                &p.target,
-                                source.alias.as_deref(),
-                            ) != *key
-                        {
+                    let alias = entry.configured.as_ref().and_then(|s| s.alias.as_deref());
+                    let actual = crate::port::route_fingerprint_key(&p.target, p.jump, alias)
+                        .ok_or(Error::Invalid)?;
+                    if actual != *key {
+                        return Err(StoreStatus::Cancelled.into());
+                    }
+                    if entry.configured.is_some() {
+                        if !port.gates.check_open(id, || port.clock.sample().elapsed) {
                             return Err(StoreStatus::Cancelled.into());
                         }
                         if matches!(
@@ -481,19 +482,6 @@ impl StoreEdit {
                             .route(port, &p.target.host.id)
                             .map_err(|_| StoreStatus::Cancelled)?;
                         if p.epoch != epoch || !same_connection_target(&p.target, &target) {
-                            return Err(StoreStatus::Cancelled.into());
-                        }
-                        let hop = if p.jump {
-                            target.jump.as_ref().ok_or(Error::Invalid)?
-                        } else {
-                            &target.host
-                        };
-                        let ns = target
-                            .network
-                            .as_ref()
-                            .filter(|_| p.jump || target.jump.is_none())
-                            .map(|n| n.id.as_str());
-                        if fingerprint_key(&hop.endpoint.address, hop.endpoint.port, ns) != *key {
                             return Err(StoreStatus::Cancelled.into());
                         }
                     }

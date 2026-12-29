@@ -391,7 +391,7 @@ async fn another_operation_or_route_cannot_request_configured_trust() {
 #[tokio::test(start_paused = true)]
 async fn configured_fingerprint_writes_need_a_live_verified_source_not_a_saved_host() {
     use crate::platform::HostRequest;
-    use crate::port::{ConfiguredSsh, configured_fingerprint_key};
+    use crate::port::{ConfiguredSsh, route_fingerprint_key};
     use std::sync::atomic::{AtomicBool, Ordering};
 
     for case in [
@@ -415,7 +415,7 @@ async fn configured_fingerprint_writes_need_a_live_verified_source_not_a_saved_h
         let live = Arc::new(AtomicBool::new(true));
         let current = live.clone();
         let alias = Some("Alias".to_owned());
-        let key = configured_fingerprint_key(&target, alias.as_deref());
+        let key = route_fingerprint_key(&target, false, alias.as_deref()).unwrap();
         assert_eq!(key, "alias:22");
         let source = p.clone().with_configured_ssh(ConfiguredSsh {
             root: id(10),
