@@ -6,23 +6,7 @@
 use crate::Grid;
 use std::time::Duration;
 
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "Autofill and a fresh stream reset are used only in the engine tests"
-    )
-)]
-mod echo {
-    include!("predict/echo.rs");
-
-    impl<S: Copy + PartialEq> super::Predictor<S> {
-        /// Number of bytes the predictor has seen leave for the peer.
-        pub fn sent(&self) -> u64 {
-            self.0.sent
-        }
-    }
-}
+mod echo;
 mod line;
 #[cfg(test)]
 mod tests;
@@ -125,15 +109,15 @@ impl<S: Copy + PartialEq> Predictor<S> {
         self.0.send(now, end, Source::Macro, bytes, screen);
     }
 
-    /// A pointer action or a change of pane interrupts the current edit.
+    /// A new layout, a reset screen or another pane interrupts the current
+    /// edit. The input stream goes on, and so does a hidden answer.
     pub fn part(&mut self) {
         self.0.interrupt(Duration::ZERO);
     }
 
-    /// Resetting the screen does not start another input stream or end
-    /// an answer the user is still typing.
-    pub fn clear(&mut self) {
-        self.part();
+    /// Number of bytes accounted for as sent to the peer.
+    pub fn sent(&self) -> u64 {
+        self.0.sent
     }
 
     pub fn shown(

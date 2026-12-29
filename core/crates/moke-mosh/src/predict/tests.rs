@@ -16,22 +16,20 @@ const NOW: Duration = Duration::ZERO;
 
 #[test]
 fn local_boundaries_keep_the_stream_position_and_link() {
-    for interrupt in [Predictor::clear, Predictor::part] {
-        let mut p = Predictor::default();
-        let initial = ScreenRow::new("$ ");
-        let one = ScreenRow::new("$ a");
-        let two = ScreenRow::new("$ ab");
-        p.shown(0, 90, NOW, &initial);
-        p.typed(b"a", 1, NOW, &initial);
-        p.shown(1, 90, NOW, &one);
-        interrupt(&mut p);
-        assert_eq!(p.sent(), 1);
-        p.typed(b"b", 2, NOW, &one);
-        assert!(p.waits() && p.shadow(&one).cells.is_empty());
-        p.shown(2, 90, NOW, &two);
-        p.typed(b"c", 3, NOW, &two);
-        assert_eq!(p.shadow(&two).cells[0].text, Some('c'));
-    }
+    let mut p = Predictor::default();
+    let initial = ScreenRow::new("$ ");
+    let one = ScreenRow::new("$ a");
+    let two = ScreenRow::new("$ ab");
+    p.shown(0, 90, NOW, &initial);
+    p.typed(b"a", 1, NOW, &initial);
+    p.shown(1, 90, NOW, &one);
+    p.part();
+    assert_eq!(p.sent(), 1);
+    p.typed(b"b", 2, NOW, &one);
+    assert!(p.waits() && p.shadow(&one).cells.is_empty());
+    p.shown(2, 90, NOW, &two);
+    p.typed(b"c", 3, NOW, &two);
+    assert_eq!(p.shadow(&two).cells[0].text, Some('c'));
 }
 
 #[test]
@@ -40,7 +38,7 @@ fn a_resize_does_not_end_a_hidden_answer() {
     let question = ScreenRow::new("Continue? ");
     p.shown(0, 90, NOW, &question);
     p.typed(b"y", 1, NOW, &question);
-    p.clear();
+    p.part();
     let prompt = ScreenRow::new("$ ");
     p.shown(1, 90, NOW, &prompt);
     p.typed(b"a", 2, NOW, &prompt);

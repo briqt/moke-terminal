@@ -18,7 +18,6 @@ pub enum Source {
     Key,
     Paste,
     Macro,
-    Autofill,
 }
 
 struct Operation {
@@ -105,7 +104,7 @@ pub struct Echo<S: Copy + PartialEq> {
     rtt: Duration,
     enabled: bool,
     answering: bool,
-    sent: u64,
+    pub(super) sent: u64,
     ack: u64,
     seen: u64,
     phase: Phase,
@@ -202,17 +201,6 @@ impl<S: Copy + PartialEq> Echo<S> {
     pub fn interrupt(&mut self, t: Duration) {
         self.now = self.now.max(t);
         self.clear();
-    }
-
-    pub fn reset(&mut self, end: u64) {
-        self.clear();
-        self.now = Duration::ZERO;
-        self.enabled = false;
-        self.answering = false;
-        self.rtt = Duration::ZERO;
-        self.sent = end;
-        self.ack = end;
-        self.seen = end;
     }
 
     fn erase(&mut self) {

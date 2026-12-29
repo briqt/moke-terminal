@@ -544,7 +544,7 @@ impl Display {
 
     fn forget_predictions(&mut self) {
         if let Some(predictor) = &mut self.predictor {
-            predictor.clear();
+            predictor.part();
         }
         self.cast(None);
     }
