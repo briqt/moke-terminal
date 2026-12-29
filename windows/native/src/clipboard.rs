@@ -5,7 +5,7 @@ mod files;
 use crate::{attachment::Attachment, session::Result};
 use moke_desktop::{
     local_shell::PasteShell,
-    paste::{Format, preferred},
+    paste::{Clipboard, Format, preferred},
 };
 use moke_desktop::remote::InputText;
 use windows::Win32::{
@@ -33,7 +33,7 @@ use std::{
 
 // A delayed-rendering owner can hang inside GetClipboardData. Keep at most
 // one such call alive, outside both the event loop and runtime shutdown.
-static ACTIVE: AtomicBool = AtomicBool::new(false);
+static ACCESS: std::sync::LazyLock<Clipboard> = std::sync::LazyLock::new(Clipboard::default);
 pub async fn exchange(
     window: usize,
     text: Option<String>,
@@ -47,8 +47,15 @@ pub async fn exchange(
 }
 
 // Program writes are best effort. Do not queue behind a blocked owner.
-pub fn offer(window: usize, text: String, cancel: Arc<AtomicBool>, owner: Weak<()>) {
-    drop(start(window, Some(text), cancel, 0, Some(owner), None));
+pub fn offer(window: usize, text: String, cancel: Arc<AtomicBool>, owner: Weak<()>, sequence: u32) {
+    drop(start(
+        window,
+        Some(text),
+        cancel,
+        sequence,
+        Some(owner),
+        None,
+    ));
 }
 
 fn start(
@@ -62,9 +69,9 @@ fn start(
     if window == 0 {
         return Err("clipboard");
     }
-    if ACTIVE.swap(true, Ordering::AcqRel) {
-        return Err("busy");
-    }
+    let claim = ACCESS
+        .claim(owner.as_ref().map(|_| sequence))
+        .ok_or("busy")?;
     let (tx, rx) = tokio::sync::oneshot::channel();
     let start = std::thread::Builder::new()
         .name("clipboard".into())
@@ -76,20 +83,25 @@ fn start(
                         let hwnd = HWND(window as _);
                         lease.strong_count() != 0
                             && unsafe { GetForegroundWindow() == hwnd && !IsIconic(hwnd).as_bool() }
+                            && claim.current(crate::clipboard_sequence())
                     })
             };
             let result = access(window, text, &current, sequence, local.as_ref());
-            ACTIVE.store(false, Ordering::Release);
+            drop(claim);
             let _ = tx.send(result);
         });
     if start.is_err() {
-        ACTIVE.store(false, Ordering::Release);
         return Err("clipboard");
     }
     Ok(rx)
 }
 
-pub(super) fn access(
+pub(super) fn copy_report(window: usize, text: &str) -> Result<()> {
+    let _claim = ACCESS.claim(None).ok_or("busy")?;
+    access(window, Some(text.into()), &|| true, 0, None).map(drop)
+}
+
+fn access(
     window: usize,
     text: Option<String>,
     current: &dyn Fn() -> bool,

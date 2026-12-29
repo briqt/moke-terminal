@@ -661,14 +661,14 @@ fn osc52_writes_once_only_in_the_receiving_visibility_epoch() {
             }
             let request = b"\x1b]52;c;bmV3\x07";
             let events = output(request.to_vec(), true, 1).await;
-            v.program_copy(&events).await;
+            v.program_copy(osc52::sample(&events)).await;
             TEXT.with(|t| assert_eq!(t.replace("later".into()), "new"));
             let old = Arc::downgrade(&v.shell.as_ref().unwrap().visibility_owner);
             v.shell.as_mut().unwrap().visibility(false).await.unwrap();
             assert!(output(request.to_vec(), false, 2).await.is_empty());
             v.shell.as_mut().unwrap().visibility(true).await.unwrap();
             assert!(old.upgrade().is_none());
-            v.program_copy(&events).await;
+            v.program_copy(osc52::sample(&events)).await;
             TEXT.with(|t| assert_eq!(t.borrow().as_str(), "later"));
             v.close(&kernel).await;
         })
