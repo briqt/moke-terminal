@@ -33,7 +33,7 @@ use std::{
     collections::HashMap,
     path::PathBuf,
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, Weak,
         atomic::{AtomicBool, Ordering},
     },
     thread,
@@ -71,7 +71,35 @@ struct Shared<W> {
     events: Events<W>,
     image: Mutex<Option<Image>>,
     presented: Mutex<Option<(u64, u64)>>,
-    sending: Mutex<Option<(Focus, Flag)>>,
+    sending: Mutex<Vec<(Focus, Weak<AtomicBool>)>>,
+}
+
+impl<W> Shared<W> {
+    // Register on admission, before the worker can block preparing or
+    // sending an older paste. Only queued and live work owns each flag.
+    fn paste(&self, focus: Focus) -> Flag {
+        let flag = Flag::default();
+        let mut sending = self.sending.lock().unwrap();
+        sending.retain(|(_, f)| f.strong_count() > 0);
+        sending.push((focus, Arc::downgrade(&flag)));
+        flag
+    }
+
+    fn interrupt(&self, matches: impl Fn(Focus) -> bool) {
+        self.sending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|(owner, weak)| {
+                let Some(flag) = weak.upgrade() else {
+                    return false;
+                };
+                if matches(*owner) {
+                    flag.store(true, Ordering::Release);
+                    return false;
+                }
+                true
+            });
+    }
 }
 
 struct Command {
@@ -91,7 +119,7 @@ enum Work {
     FindPage,
     Presented(u64, u64),
     Key(Focus, VtInput),
-    Text(Focus, InputText, bool),
+    Text(Focus, InputText, Option<Flag>),
     Update(u64, u64, Option<Box<Snapshot>>, oneshot::Sender<()>),
     Chosen(u64, Result<crate::remote::sessions::Answer>),
     Check,
@@ -270,11 +298,8 @@ impl<W: Wake + Send + Sync + 'static> Host<W> {
         {
             return INVALID;
         }
-        if let Some((owner, cancel)) = self.shared.sending.lock().unwrap().as_ref()
-            && (owner.view, owner.binding) != (focus.view, focus.binding)
-        {
-            cancel.store(true, Ordering::Release);
-        }
+        self.shared
+            .interrupt(|owner| (owner.view, owner.binding) != (focus.view, focus.binding));
         self.post(Work::Surface(focus, size))
     }
     pub fn text(&self, focus: Focus, text: &str, paste: bool) -> i32 {
@@ -284,7 +309,7 @@ impl<W: Wake + Send + Sync + 'static> Host<W> {
         self.post(Work::Text(
             focus,
             InputText::new(text.to_owned()),
-            paste || text.contains(['\r', '\n']),
+            (paste || text.contains(['\r', '\n'])).then(|| self.shared.paste(focus)),
         ))
     }
     pub fn key(&self, focus: Focus, key: VtInput) -> i32 {
@@ -294,10 +319,8 @@ impl<W: Wake + Send + Sync + 'static> Host<W> {
             ..
         } = key
             && modifiers & 4 != 0
-            && let Some((owner, cancel)) = self.shared.sending.lock().unwrap().as_ref()
-            && *owner == focus
         {
-            cancel.store(true, Ordering::Release);
+            self.shared.interrupt(|owner| owner == focus);
         }
         self.post(Work::Key(focus, key))
     }
@@ -336,15 +359,7 @@ impl<W: Wake + Send + Sync + 'static> Host<W> {
     }
     pub fn shutdown(&self) {
         self.shared.events.closing.store(true, Ordering::Release);
-        if let Some((_, cancel)) = self
-            .shared
-            .sending
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .as_ref()
-        {
-            cancel.store(true, Ordering::Release);
-        }
+        self.shared.interrupt(|_| true);
         let _ = self.tx.try_send(Work::Check);
     }
     pub fn drained(&self) -> bool {
@@ -355,15 +370,7 @@ impl<W: Wake + Send + Sync + 'static> Host<W> {
 impl<W> Drop for Host<W> {
     fn drop(&mut self) {
         self.shared.events.closing.store(true, Ordering::Release);
-        if let Some((_, cancel)) = self
-            .shared
-            .sending
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .as_ref()
-        {
-            cancel.store(true, Ordering::Release);
-        }
+        self.shared.interrupt(|_| true);
         let _ = self.tx.try_send(Work::Check);
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
@@ -423,7 +430,7 @@ struct Window<'a, W> {
     panes: HashMap<u64, Pane>,
     issued: u64,
     pending: Option<Drawn>,
-    paste: Option<(Focus, Paste)>,
+    paste: Option<(Focus, Paste, Flag)>,
     token: u64,
 }
 
@@ -521,7 +528,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                 let _ = ack.send(());
             }
             Work::Key(f, key) => {
-                if let Err(code) = self.input(f, Some(key), None, false).await {
+                if let Err(code) = self.input(f, Some(key), None, None).await {
                     events.notify(f.view, "error", json!(code));
                 }
             }
@@ -734,13 +741,13 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             }
             Op::PasteDecision => {
                 if c.args["token"] != self.token
-                    || self.paste.as_ref().is_none_or(|(f, _)| f.view != view)
+                    || self.paste.as_ref().is_none_or(|(f, _, _)| f.view != view)
                 {
                     return Err("stale");
                 }
-                let (focus, paste) = self.paste.take().ok_or("stale")?;
+                let (focus, paste, cancel) = self.paste.take().ok_or("stale")?;
                 if c.args["accept"] == true {
-                    self.send_paste(focus, paste).await?;
+                    self.send_paste(focus, paste, cancel).await?;
                 }
                 Ok(None)
             }
@@ -780,13 +787,28 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         f: Focus,
         key: Option<VtInput>,
         text: Option<InputText>,
-        paste: bool,
+        paste: Option<Flag>,
     ) -> Result<()> {
+        if self
+            .paste
+            .as_ref()
+            .is_some_and(|(_, _, cancel)| cancel.load(Ordering::Acquire))
+        {
+            self.paste = None;
+        }
+        if paste
+            .as_ref()
+            .is_some_and(|cancel| cancel.load(Ordering::Acquire))
+        {
+            return Err("cancelled");
+        }
         let p = self.target(f)?;
         if self.paste.is_some() {
             return Err("busy");
         }
-        if paste && f.question == 0 {
+        if let Some(cancel) = paste
+            && f.question == 0
+        {
             let revision = p
                 .session
                 .turn(|d| d.encoding_revision())
@@ -798,9 +820,12 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                 .prepare_paste(std::mem::take(&mut *text), revision, p.context)
                 .await
                 .map_err(|_| "stale")?;
+            if cancel.load(Ordering::Acquire) {
+                return Err("cancelled");
+            }
             if let Some(preview) = data.preview() {
                 self.token += 1;
-                self.paste = Some((f, data));
+                self.paste = Some((f, data, cancel));
                 self.shared.events.notify(
                     f.view,
                     "pasteConfirm",
@@ -808,22 +833,19 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                 );
                 return Ok(());
             }
-            return self.send_paste(f, data).await;
+            return self.send_paste(f, data, cancel).await;
         }
         p.write(f.question, key, text).await?;
         self.deselect(f).await;
         Ok(())
     }
 
-    async fn send_paste(&mut self, f: Focus, paste: Paste) -> Result<()> {
+    async fn send_paste(&mut self, f: Focus, paste: Paste, cancel: Flag) -> Result<()> {
         let session = self.target(f)?.session.clone();
-        let cancel = Flag::default();
         let opened = Flag::default();
-        *self.shared.sending.lock().unwrap() = Some((f, cancel.clone()));
         let result =
             crate::transfer::send(paste, cancel.clone(), Flag::default(), opened.clone()).await;
         let result = crate::transfer::finish(&session, cancel, opened, result).await;
-        self.shared.sending.lock().unwrap().take();
         if result.is_ok() {
             self.deselect(f).await
         }

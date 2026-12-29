@@ -53,6 +53,7 @@ fn a_returned_pane_discards_the_old_binding_and_reaps_the_login_shell() {
     let mut stale = false;
     let mut shutdown = false;
     let mut output = false;
+    let mut interrupted = false;
     let mut bytes = [0u8; 4096];
     while !host.drained() {
         rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
@@ -65,6 +66,10 @@ fn a_returned_pane_discards_the_old_binding_and_reaps_the_login_shell() {
                 assert!(host.take_frame().is_none());
                 assert_eq!(host.surface(f, size), OK);
                 ready = true;
+            }
+            assert_ne!(value["event"], "pasteConfirm", "cancelled while queued");
+            if value["id"] == 2 {
+                interrupted = true;
             }
             if value["event"] == "error" {
                 assert_eq!(value["code"], "stale");
@@ -85,7 +90,10 @@ fn a_returned_pane_discards_the_old_binding_and_reaps_the_login_shell() {
                 let next = Focus { binding: 3, ..f };
                 assert_eq!(host.surface(next, size), OK);
                 assert_eq!(host.text(f, "lost", false), OK);
-                assert_eq!(host.text(next, "printf '中文%s\\n' ok", false), OK);
+                assert_eq!(
+                    host.text(next, "printf '\\033[?2004l中文%s\\n' ok; exec cat", false),
+                    OK
+                );
                 assert_eq!(
                     host.key(
                         next,
@@ -99,9 +107,29 @@ fn a_returned_pane_discards_the_old_binding_and_reaps_the_login_shell() {
                 sent = true;
             }
             assert!(!text.contains("lost"));
-            output |= text.contains("中文ok");
+            if !output && text.contains("中文ok") {
+                output = true;
+                let next = Focus { binding: 3, ..f };
+                // Hold the presentation fence until both calls are queued.
+                let fence = host.shared.presented.lock().unwrap();
+                host.presented(next.binding, image.serial);
+                assert_eq!(host.text(next, "one\ntwo\n", true), OK);
+                assert_eq!(
+                    host.key(
+                        next,
+                        VtInput::Character {
+                            scalar: 99,
+                            physical: true,
+                            modifiers: 4,
+                        }
+                    ),
+                    OK
+                );
+                drop(fence);
+                assert_eq!(host.command(2, br#"{"op":"foreground"}"#), OK);
+            }
         }
-        if !shutdown && stale && output {
+        if !shutdown && stale && interrupted {
             host.shutdown();
             shutdown = true;
         }
