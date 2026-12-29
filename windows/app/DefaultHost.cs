@@ -96,6 +96,6 @@ internal static partial class Strings
     internal static string DefaultDeleted(string opened) => Zh ? $"默认主机已删除，已打开 {opened}。" :
         $"The default host was deleted. Opened {opened}.";
     internal static string LocalShells => Zh ? "本机 Shell" : "Local shells";
-    internal static string MissingAlias(string alias) => Zh ? $"SSH 配置中找不到「{alias}」。" :
-        $"Couldn’t find “{alias}” in the SSH configuration.";
+    internal static string MissingAlias(string alias) => Zh ? $"SSH 配置中未找到「{alias}」。" :
+        $"“{alias}” wasn't found in the SSH configuration.";
 }
