@@ -24,6 +24,7 @@ pub(crate) const LISTENERS: usize = 64;
 pub(crate) const CONNECTIONS: usize = 256;
 
 struct Run {
+    retry: bool,
     abort: Option<AbortHandle>,
     revoked: bool,
 }
@@ -35,6 +36,7 @@ struct Source {
 }
 
 struct Inner {
+    recover_auto: bool,
     table: Table,
     source: Option<Source>,
     epochs: u64,
@@ -93,6 +95,7 @@ impl Registry {
             handle,
             binder,
             inner: Mutex::new(Inner {
+                recover_auto: false,
                 table: Table::new(auto),
                 source: None,
                 epochs: 0,
@@ -154,6 +157,7 @@ impl Registry {
             inner.runs.insert(
                 pack.launch.generation,
                 Run {
+                    retry: false,
                     abort: None,
                     revoked: false,
                 },
@@ -303,10 +307,23 @@ impl Registry {
             .is_some_and(|r| !r.revoked)
     }
 
+    pub(crate) fn recover_auto(&self) {
+        let (_, effects) = self.decide(|i| {
+            i.recover_auto = true;
+            i.table.retry_auto(None);
+        });
+        self.apply(effects);
+    }
+
     /// The listener of `generation` accepts no more.
     fn lost(&self, generation: u64) {
         let ((), effects) = self.decide(|i| {
-            i.tunnels.remove(&generation);
+            let tunnel = i.tunnels.remove(&generation);
+            if i.recover_auto && tunnel.is_some_and(|t| !t.alive())
+                && let Some(run) = i.runs.get_mut(&generation)
+            {
+                run.retry = true;
+            }
             i.table.lost(generation);
         });
         self.apply(effects);
@@ -500,9 +517,12 @@ impl Drop for Guard {
     fn drop(&mut self) {
         if let Some(generation) = self.generation {
             let ((), effects) = self.registry.decide(|i| {
-                i.runs.remove(&generation);
+                let retry = i.runs.remove(&generation).is_some_and(|r| r.retry && !r.revoked);
                 i.tunnels.remove(&generation);
                 i.table.finished(generation);
+                if retry {
+                    i.table.retry_auto(Some(generation));
+                }
             });
             self.registry.apply(effects);
         }

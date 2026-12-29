@@ -764,13 +764,21 @@ impl Start {
 }
 
 impl Session {
+    /// Automatic forwards can request another control connection even when
+    /// there is no multiplexer polling the session.
+    pub fn recover_mosh_forwards(&self) {
+        self.forwards.recover_auto();
+    }
+
     /// Reauthenticate the SSH control connection without restarting the
     /// terminal, replacing its UDP keys or changing its forwarding rules.
     pub async fn login_mosh_control(&self) -> Result<(), Unreached> {
         let slot = self.extension().await
             .and_then(|ext| ext.downcast::<Slot<SshSession>>().ok())
             .ok_or(Unreached::Failed)?;
-        slot.login().await
+        slot.login().await?;
+        self.recover_mosh_forwards();
+        Ok(())
     }
 }
 

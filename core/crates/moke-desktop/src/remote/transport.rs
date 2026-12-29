@@ -83,6 +83,7 @@ impl Desktop {
             .telnet
             .then(|| host.telnet_coding(&host.card))
             .transpose()?;
+        let recover = host.uses_mosh() && !seed.forwards.is_empty();
         self.register(login.clone());
         let result = if let Some(coding) = telnet {
             let (member, connector) = TelnetOptions {
@@ -137,7 +138,12 @@ impl Desktop {
             return Err("rejected");
         }
         match port.session(op).await {
-            Ok(Some(session)) => Ok(session),
+            Ok(Some(session)) => {
+                if recover {
+                    session.recover_mosh_forwards();
+                }
+                Ok(session)
+            }
             _ => {
                 self.unregister(op.serial);
                 let _ = port.cancel(op).await;

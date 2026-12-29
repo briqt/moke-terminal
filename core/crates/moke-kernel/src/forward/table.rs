@@ -387,6 +387,24 @@ impl Table {
         }
     }
 
+    /// Retry only automatic rows still owned by this grant. A lost listener
+    /// can restart only its own generation. Login can retry failed borrows.
+    pub(crate) fn retry_auto(&mut self, lost: Option<u64>) {
+        if self.closed || self.grant.is_none() {
+            return;
+        }
+        for index in 0..self.rows.len() {
+            let row = &self.rows[index];
+            if row.auto && row.active.is_none() && row.attempt.is_none()
+                && let Some((generation, local, State::Failed)) = row.shown
+                && lost.is_none_or(|g| g == generation)
+                && !self.running.contains_key(&generation)
+            {
+                self.launch(index, Vec::new(), (local != 0).then_some(local));
+            }
+        }
+    }
+
     /// Forwarding is allowed under `epoch`. The automatic rows start once.
     pub(crate) fn grant(&mut self, epoch: u64) {
         if self.closed {
@@ -1042,6 +1060,38 @@ mod tests {
         table.close();
         assert!(table.flush().view.unwrap().entries.is_empty());
         assert!(table.running.is_empty());
+    }
+
+    #[test]
+    fn login_retries_only_failed_automatic_listeners_still_in_the_table() {
+        let mut table = Table::new(&[8000, 8001]);
+        table.grant(1);
+        let launches = table.flush().launches;
+        let first = launches[0].generation;
+        let second = launches[1].generation;
+        assert!(table.settle(first, Settled::Bound { local: 9000, alive: true }));
+        assert!(table.settle(second, Settled::Bound { local: 9001, alive: true }));
+        table.lost(first);
+        table.retry_auto(None);
+        assert!(table.flush().launches.is_empty());
+        table.finished(first);
+        table.retry_auto(Some(first));
+        let retry = table.flush().launches;
+        assert_eq!(retry.len(), 1);
+        assert_eq!(retry[0].local, Some(9000));
+        let failed = retry[0].generation;
+        table.settle(failed, Settled::Failed);
+        table.finished(failed);
+        table.retry_auto(Some(first));
+        assert!(table.flush().launches.is_empty());
+        table.retry_auto(None);
+        let login = table.flush().launches;
+        assert_eq!(login.len(), 1);
+        assert_eq!(login[0].target.port, 8000);
+        table.finished(login[0].generation);
+        stop(&mut table, 1, t("localhost", 8000));
+        table.retry_auto(None);
+        assert!(table.flush().launches.is_empty());
     }
 
     #[test]
