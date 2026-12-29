@@ -213,6 +213,8 @@ impl Shared {
         }
         current.store(true, Ordering::Release);
         *current = Arc::new(AtomicBool::new(!active.unwrap_or(was_active)));
+        #[cfg(not(test))]
+        crate::clipboard::discard_revoked();
         true
     }
 

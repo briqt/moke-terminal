@@ -8,22 +8,29 @@ pub(super) struct Write<'a> {
     text: &'a str,
     session: String,
     epoch: i64,
+    #[cfg(not(test))]
+    sample: moke_desktop::paste::Sample,
+    #[cfg(test)]
     sequence: u32,
 }
 
 pub(super) fn sample(events: &[EngineEvent]) -> Option<Write<'_>> {
-    events.iter().rev().find_map(|e| match &e.effect {
+    let (text, session, epoch) = events.iter().rev().find_map(|e| match &e.effect {
         EngineEffect::Clipboard {
             text,
             session_id,
             visibility_epoch,
-        } => Some(Write {
-            text,
-            session: session_id.clone(),
-            epoch: *visibility_epoch,
-            sequence: crate::clipboard_sequence(),
-        }),
+        } => Some((text, session_id, visibility_epoch)),
         _ => None,
+    })?;
+    Some(Write {
+        text,
+        session: session.clone(),
+        epoch: *epoch,
+        #[cfg(not(test))]
+        sample: crate::clipboard::sample()?,
+        #[cfg(test)]
+        sequence: crate::clipboard_sequence(),
     })
 }
 
@@ -35,6 +42,9 @@ impl View {
             text,
             session,
             epoch,
+            #[cfg(not(test))]
+            sample,
+            #[cfg(test)]
             sequence,
         }) = write
         else {
@@ -63,10 +73,10 @@ impl View {
         #[cfg(not(test))]
         crate::clipboard::offer(
             self.window,
-            text.to_owned(),
+            text,
             cancel,
             Arc::downgrade(&shell.visibility_owner),
-            sequence,
+            sample,
         );
         #[cfg(test)]
         if sequence != 0

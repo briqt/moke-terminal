@@ -238,9 +238,11 @@ platform failure FAILED (-6). Non-null pointers must be valid and aligned.
 The kernel accepts only complete OSC 52 writes within its 1 MiB limit.
 The host rechecks the originating session and visibility epoch, then writes
 on a separate best-effort thread while the window is still in front.
-User operations take priority. A changed clipboard sequence cancels a
-program write, including while waiting for the clipboard. No retries
-across visibility changes, clipboard queries, replies or UI events.
+While a write is in progress, only the latest program request waits.
+User operations take priority and discard any waiting program request.
+Only a confirmed write by the same owner can advance the expected clipboard
+sequence. Other changes invalidate the request, as do loss of visibility
+and session or window closure. Clipboard queries receive no reply.
 
 ## Files and images
 

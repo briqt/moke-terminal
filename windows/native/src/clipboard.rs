@@ -8,7 +8,7 @@ use crate::{
 };
 use moke_desktop::{
     local_shell::PasteShell,
-    paste::{Clipboard, Format, preferred},
+    paste::{Clipboard, Format, Sample, Writer, preferred},
     remote::InputText,
 };
 use windows::Win32::{
@@ -44,52 +44,23 @@ pub async fn exchange(
     sequence: u32,
     local: Option<PasteShell>,
 ) -> Result<Prepared> {
-    start(window, text, cancel, sequence, None, local)?
-        .await
-        .map_err(|_| "clipboard")?
-}
-
-// Program writes are best effort. Do not queue behind a blocked owner.
-pub fn offer(window: usize, text: String, cancel: Arc<AtomicBool>, owner: Weak<()>, sequence: u32) {
-    drop(start(
-        window,
-        Some(text),
-        cancel,
-        sequence,
-        Some(owner),
-        None,
-    ));
-}
-
-fn start(
-    window: usize,
-    text: Option<String>,
-    cancel: Arc<AtomicBool>,
-    sequence: u32,
-    owner: Option<Weak<()>>,
-    local: Option<PasteShell>,
-) -> Result<tokio::sync::oneshot::Receiver<Result<Prepared>>> {
+    let text = text.map(InputText::new);
     if window == 0 {
         return Err("clipboard");
     }
-    let claim = ACCESS
-        .claim(owner.as_ref().map(|_| sequence))
-        .ok_or("busy")?;
+    let claim = ACCESS.user().ok_or("busy")?;
     let (tx, rx) = tokio::sync::oneshot::channel();
     let start = std::thread::Builder::new()
         .name("clipboard".into())
         .spawn(move || {
-            let current = || {
-                use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, IsIconic};
-                !cancel.load(Ordering::Acquire)
-                    && owner.as_ref().is_none_or(|lease| {
-                        let hwnd = HWND(window as _);
-                        lease.strong_count() != 0
-                            && unsafe { GetForegroundWindow() == hwnd && !IsIconic(hwnd).as_bool() }
-                            && claim.current(crate::clipboard_sequence())
-                    })
-            };
-            let data = access(window, text, &current, sequence, local.is_some());
+            let current = || !cancel.load(Ordering::Acquire);
+            let data = open(window, &current).and_then(|_open| {
+                if let Some(text) = text {
+                    write_text(&text, &current).map(|()| Attachment::Text(InputText::default()))
+                } else {
+                    read(sequence, local.is_some())
+                }
+            });
             drop(claim);
             let result = data.and_then(|data| {
                 data.prepare(local.as_ref(), || {
@@ -101,86 +72,134 @@ fn start(
     if start.is_err() {
         return Err("clipboard");
     }
-    Ok(rx)
+    rx.await.map_err(|_| "clipboard")?
+}
+
+pub fn sample() -> Option<Sample> {
+    ACCESS.sample(crate::clipboard_sequence)
+}
+
+pub fn discard_revoked() {
+    ACCESS.discard_revoked();
+}
+
+pub fn offer(window: usize, text: &str, cancel: Arc<AtomicBool>, owner: Weak<()>, sample: Sample) {
+    let Some(mut writer) = ACCESS.offer(sample, window, text, cancel, owner) else {
+        return;
+    };
+    // Dropping the closure also releases the worker if spawning fails.
+    let _ = std::thread::Builder::new()
+        .name("clipboard".into())
+        .spawn(move || {
+            loop {
+                let owned = publish(&writer);
+                if !writer.advance(owned) {
+                    break;
+                }
+            }
+        });
+}
+
+fn publish(writer: &Writer<'_>) -> Option<u32> {
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, IsIconic};
+    let window = writer.window();
+    let hwnd = HWND(window as _);
+    let foreground = || unsafe { GetForegroundWindow() == hwnd && !IsIconic(hwnd).as_bool() };
+    let guard = open(window, &|| {
+        foreground() && writer.current(crate::clipboard_sequence())
+    })
+    .ok()?;
+    let before = crate::clipboard_sequence();
+    let sent = write_text(writer.text(), &|| {
+        foreground() && writer.begin(crate::clipboard_sequence())
+    });
+    // EmptyClipboard can succeed even if transferring the new text fails.
+    let changed = sent.is_ok() || crate::clipboard_sequence() != before;
+    drop(guard);
+    // Windows can synthesize formats on close. Never treat a change
+    // from another owner in the meantime as part of our own write.
+    let sequence = crate::clipboard_sequence();
+    (changed && unsafe { GetClipboardOwner().ok() == Some(hwnd) }).then_some(sequence)
 }
 
 pub(super) fn copy_report(window: usize, text: &str) -> Result<()> {
-    let _claim = ACCESS.claim(None).ok_or("busy")?;
-    access(window, Some(text.into()), &|| true, 0, false).map(drop)
+    let _claim = ACCESS.user().ok_or("busy")?;
+    let _open = open(window, &|| true)?;
+    write_text(text, &|| true)
 }
 
-fn access(
-    window: usize,
-    text: Option<String>,
-    current: &dyn Fn() -> bool,
-    sequence: u32,
-    local: bool,
-) -> Result<Attachment> {
-    unsafe {
-        let hwnd = HWND(window as _);
-        for wait in [0, 10, 20, 40, 80, 120] {
-            std::thread::sleep(Duration::from_millis(wait));
-            if !current() {
-                return Err("cancelled");
-            }
-            if OpenClipboard(Some(hwnd)).is_ok() {
-                return exchange_open(text, current, sequence, local);
-            }
+fn open(window: usize, current: &dyn Fn() -> bool) -> Result<Open> {
+    let hwnd = HWND(window as _);
+    for wait in [0, 10, 20, 40, 80, 120] {
+        std::thread::sleep(Duration::from_millis(wait));
+        if !current() {
+            return Err("cancelled");
         }
-        Err("busy")
+        if unsafe { OpenClipboard(Some(hwnd)) }.is_ok() {
+            return Ok(Open);
+        }
     }
+    Err("busy")
 }
-fn exchange_open(
-    text: Option<String>,
-    current: &dyn Fn() -> bool,
-    sequence: u32,
-    local: bool,
-) -> Result<Attachment> {
+
+fn write_text(text: &str, current: &dyn Fn() -> bool) -> Result<()> {
+    // Encode directly into the transfer block. On success Windows owns
+    // it. On cancellation or failure erase the unpublished text first.
     unsafe {
-        let _open = Open;
-        if let Some(text) = text {
-            let data: Vec<_> = text.encode_utf16().chain([0]).collect();
-            let mem = GlobalAlloc(GMEM_MOVEABLE, data.len() * 2).map_err(|_| "clipboard")?;
+        let len = text.encode_utf16().count() + 1;
+        let mem = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, len * 2).map_err(|_| "clipboard")?;
+        let dst = GlobalLock(mem).cast::<u16>();
+        if !dst.is_null() {
+            for (i, unit) in text.encode_utf16().enumerate() {
+                dst.add(i).write(unit);
+            }
+            let _ = GlobalUnlock(mem);
+            if current()
+                && EmptyClipboard().is_ok()
+                && SetClipboardData(UNICODE, Some(HANDLE(mem.0))).is_ok()
+            {
+                return Ok(());
+            }
             let dst = GlobalLock(mem).cast::<u16>();
             if !dst.is_null() {
-                dst.copy_from_nonoverlapping(data.as_ptr(), data.len());
-                let _ = GlobalUnlock(mem);
-                if current()
-                    && EmptyClipboard().is_ok()
-                    && SetClipboardData(UNICODE, Some(HANDLE(mem.0))).is_ok()
-                {
-                    return Ok(Attachment::Text(InputText::default()));
+                for i in 0..len {
+                    dst.add(i).write_volatile(0);
                 }
+                let _ = GlobalUnlock(mem);
             }
-            let _ = GlobalFree(Some(mem));
-            Err("clipboard")
-        } else {
-            // The owner may have changed while the open was waiting.
-            if sequence == 0 || sequence != crate::clipboard_sequence() {
-                return Err("cancelled");
-            }
-            match preferred(local, files::available) {
-                Some(Format::Text) => {}
-                Some(Format::Files) => return files::paths().map(Attachment::Files),
-                Some(Format::Image) => return files::image().map(Attachment::Image),
-                None => return Err("no_text"),
-            }
-            let mem = HGLOBAL(GetClipboardData(UNICODE).map_err(|_| "clipboard")?.0);
-            let count = GlobalSize(mem) / 2;
-            const LIMIT: usize = 4 * 1024 * 1024;
-            let src = GlobalLock(mem).cast::<u16>();
-            if src.is_null() {
-                return Err("clipboard");
-            }
-            let raw = std::slice::from_raw_parts(src, count.min(LIMIT + 1));
-            let length = raw.iter().position(|c| *c == 0).unwrap_or(raw.len());
-            let result = if length > LIMIT {
-                Err("too_large")
-            } else {
-                Ok(Attachment::Text(crate::input_text_lossy(&raw[..length])))
-            };
-            let _ = GlobalUnlock(mem);
-            result
         }
+        let _ = GlobalFree(Some(mem));
+        Err("clipboard")
+    }
+}
+
+fn read(sequence: u32, local: bool) -> Result<Attachment> {
+    unsafe {
+        // The owner may have changed while the open was waiting.
+        if sequence == 0 || sequence != crate::clipboard_sequence() {
+            return Err("cancelled");
+        }
+        match preferred(local, files::available) {
+            Some(Format::Text) => {}
+            Some(Format::Files) => return files::paths().map(Attachment::Files),
+            Some(Format::Image) => return files::image().map(Attachment::Image),
+            None => return Err("no_text"),
+        }
+        let mem = HGLOBAL(GetClipboardData(UNICODE).map_err(|_| "clipboard")?.0);
+        let count = GlobalSize(mem) / 2;
+        const LIMIT: usize = 4 * 1024 * 1024;
+        let src = GlobalLock(mem).cast::<u16>();
+        if src.is_null() {
+            return Err("clipboard");
+        }
+        let raw = std::slice::from_raw_parts(src, count.min(LIMIT + 1));
+        let length = raw.iter().position(|c| *c == 0).unwrap_or(raw.len());
+        let result = if length > LIMIT {
+            Err("too_large")
+        } else {
+            Ok(Attachment::Text(crate::input_text_lossy(&raw[..length])))
+        };
+        let _ = GlobalUnlock(mem);
+        result
     }
 }

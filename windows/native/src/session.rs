@@ -239,6 +239,8 @@ impl Shell {
     }
     pub async fn close(self, kernel: &Kernel) {
         drop(self.visibility_owner);
+        #[cfg(not(test))]
+        crate::clipboard::discard_revoked();
         kernel.unregister(self.op.serial);
         self.session.stop();
         let port = &kernel.port;
@@ -282,6 +284,8 @@ impl Shell {
     }
     pub async fn renew_visibility(&mut self, visible: bool) -> Result<()> {
         self.visibility_owner = Arc::new(());
+        #[cfg(not(test))]
+        crate::clipboard::discard_revoked();
         self.bind_context(Context {
             visible,
             epoch: self.context.epoch + 1,
