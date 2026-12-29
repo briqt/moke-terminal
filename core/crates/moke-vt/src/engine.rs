@@ -105,6 +105,31 @@ impl FrozenFrame {
     pub fn stamp(&self) -> &VtFrameStamp {
         &self.snapshot.stamp
     }
+    /// The input modes in force when these cells were captured.
+    pub fn input_generation(&self) -> i64 {
+        self.snapshot.input_generation
+    }
+    /// The held selection in exactly this image, even when all of it is
+    /// outside the viewport. A provisional point is not a selected range.
+    pub fn selection_identity(&self) -> Option<(i64, i64)> {
+        self.snapshot
+            .selection
+            .filter(|r| r.kind != Kind::Tap)
+            .map(|r| (r.id, r.revision))
+    }
+    /// Half-open intervals relative to the first row in this frame.
+    pub fn selected_cells(&self) -> impl Iterator<Item = crate::Span> + '_ {
+        self.snapshot.rows.iter().enumerate().flat_map(|(i, row)| {
+            row.marks
+                .iter()
+                .filter(|m| m.kind == 0)
+                .map(move |m| crate::Span {
+                    row: i as i32,
+                    start: m.start,
+                    end: m.end,
+                })
+        })
+    }
     pub fn retained_bytes(&self) -> usize {
         self.snapshot
             .rows

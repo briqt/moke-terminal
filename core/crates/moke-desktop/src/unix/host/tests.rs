@@ -110,3 +110,179 @@ fn a_returned_pane_discards_the_old_binding_and_reaps_the_login_shell() {
     assert!(shutdown);
     drop(host);
 }
+
+// Include a live prompt, a partial history row, and two revisions of the
+// same selection. No system clipboard or personal configuration is used.
+#[test]
+fn only_a_copy_receipt_for_the_drawn_revision_releases_a_selection() {
+    let home = std::env::temp_dir().join(crate::new_id().unwrap());
+    std::fs::create_dir(&home).unwrap();
+    struct Temporary(PathBuf);
+    impl Drop for Temporary {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let _temporary = Temporary(home.clone());
+    let (tx, rx) = channel::sync_channel(1);
+    let host = Host::new(Bell(tx), String::new(), Some(home)).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let mut latest = None;
+    let mut receive = |event: &str, id: u64, condition: fn(&Image) -> bool| {
+        loop {
+            let mut result = None;
+            loop {
+                let mut bytes = [0; 4096];
+                let mut n = 0;
+                match host.poll(&mut bytes, &mut n) {
+                    EMPTY => break,
+                    OK => {
+                        let value: Value = serde_json::from_slice(&bytes[..n]).unwrap();
+                        assert_ne!(value["event"], "error", "{value}");
+                        if (!event.is_empty() && value["event"] == event)
+                            || (id != 0 && value["id"] == id)
+                        {
+                            result = Some(value);
+                        }
+                    }
+                    _ => panic!("unexpected message size {n}"),
+                }
+            }
+            if let Some(image) = host.take_frame() {
+                host.presented(image.binding, image.serial);
+                latest = Some(image);
+            }
+            if let Some(value) = result {
+                return value;
+            }
+            if let Some(image) = &latest
+                && condition(image)
+            {
+                return json!({"serial":image.serial,"selection":image.selection});
+            }
+            rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .unwrap_or_else(|_| panic!("missed {event:?} reply {id}"));
+        }
+    };
+    let focus = Focus {
+        view: 1,
+        binding: 1,
+        attempt: 1,
+        question: 0,
+    };
+    let size = Size {
+        cols: 80,
+        rows: 24,
+        cell_width: 8,
+        cell_height: 18,
+    };
+    assert_eq!(host.surface(focus, size), OK);
+    assert_eq!(host.command(1, br#"{"op":"open","view":1}"#), OK);
+    assert_eq!(receive("", 1, |_| false)["status"], "ok");
+    receive("", 0, |i| {
+        i.frame
+            .rows
+            .iter()
+            .flat_map(|r| &r.cells)
+            .any(|c| !c.text.trim().is_empty())
+    });
+    let script = "for i in {1..32}; do echo line; done; printf '\\033[2J\\033[Halpha 中文 omega\\n'; exec cat";
+    assert_eq!(host.text(focus, script, false), OK);
+    assert_eq!(
+        host.key(
+            focus,
+            VtInput::Physical {
+                key: "ENTER".into(),
+                modifiers: 0
+            }
+        ),
+        OK
+    );
+    let shown = receive("", 0, |i| {
+        i.frame.rows[0]
+            .cells
+            .iter()
+            .map(|c| c.text.as_str())
+            .collect::<String>()
+            .starts_with("alpha 中文 omega")
+    });
+    let pointer = |shown: &Value, action, modifiers, col, clicks| {
+        assert_eq!(
+            host.pointer(
+                focus,
+                shown["serial"].as_u64().unwrap(),
+                Pointer {
+                    action,
+                    button: 1,
+                    clicks,
+                    modifiers,
+                    col,
+                    row: 1,
+                    lines: 8
+                }
+            ),
+            OK
+        );
+    };
+    pointer(&shown, PointerAction::Smooth, 0, 0, 0);
+    let scrolled = receive("", 0, |i| {
+        i.crop == 16 && i.frame.rows.len() == 25 && i.frame.first == -1
+    });
+    let select = |frame: &Value, col, modifier, clicks| {
+        pointer(frame, PointerAction::Down, modifier, col, clicks);
+        pointer(frame, PointerAction::Up, modifier, col, clicks);
+    };
+    let ask = |id, op: &str, s: &Value| {
+        let mut body = s.clone();
+        body["op"] = op.into();
+        body["view"] = 1.into();
+        assert_eq!(host.command(id, &serde_json::to_vec(&body).unwrap()), OK);
+    };
+    select(&scrolled, 1, 0, 2);
+    let first = receive("selectionReady", 0, |_| false)["value"].clone();
+    ask(2, "copy", &first);
+    let copied = receive("", 2, |_| false);
+    assert_eq!(copied["data"]["text"], "alpha", "{copied}");
+    select(&first, 7, 2, 1);
+    let second = receive("selectionReady", 0, |_| false)["value"].clone();
+    assert_eq!(first["selection"], second["selection"]);
+    assert_ne!(first["revision"], second["revision"]);
+    ask(3, "copyDone", &first);
+    assert_eq!(receive("", 3, |_| false)["code"], "stale");
+    ask(4, "copy", &second);
+    let copied = receive("", 4, |_| false);
+    assert_eq!(copied["data"]["text"], "alpha 中文", "{copied}");
+    for (id, field) in [(5, "binding"), (6, "attempt"), (7, "serial")] {
+        let mut stale = second.clone();
+        stale[field] = 0.into();
+        ask(id, "copy", &stale);
+        assert_eq!(receive("", id, |_| false)["code"], "stale");
+    }
+    ask(8, "copyDone", &second);
+    assert_eq!(receive("", 8, |_| false)["status"], "ok");
+    let before = receive("", 0, |i| i.selection.is_none() && i.highlights.is_empty());
+    // A single out-of-bounds movement must keep advancing while stationary.
+    pointer(&before, PointerAction::Down, 0, 1, 1);
+    let motion = Pointer {
+        action: PointerAction::Move,
+        button: 1,
+        col: 1,
+        row: -1,
+        clicks: 0,
+        modifiers: 0,
+        lines: 0,
+    };
+    assert_eq!(
+        host.pointer(focus, before["serial"].as_u64().unwrap(), motion),
+        OK
+    );
+    let moved = receive("", 0, |i| {
+        i.frame.first < -1 && i.selection.is_some() && !i.highlights.is_empty()
+    });
+    pointer(&moved, PointerAction::Up, 0, 1, 1);
+    let dropped = receive("selectionReady", 0, |_| false)["value"].clone();
+    assert_ne!(dropped["selection"], second["selection"]);
+    host.shutdown();
+    receive("stopped", 0, |_| false);
+    assert!(host.drained());
+}

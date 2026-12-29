@@ -12,7 +12,7 @@ use moke_kernel::{
     rules::{Context, Source},
     session::Session,
 };
-use moke_vt::engine::{Mutation, VtFrameRequest};
+use moke_vt::engine::Mutation;
 
 pub(super) struct Pane {
     pub view: u64,
@@ -30,6 +30,7 @@ pub(super) struct Pane {
     pub stage: Stage,
     pub question: u64,
     pub dirty: bool,
+    pub mouse: mouse::Mouse,
     size: Size,
     last: Value,
     pub list: Value,
@@ -186,6 +187,7 @@ impl Pane {
             context: Context::default(),
             size: w.size,
             dirty: false,
+            mouse: Default::default(),
             question: 0,
             last: Value::Null,
             list: Value::Null,
@@ -240,7 +242,7 @@ impl Pane {
         }
         self.stage = snap.map_or(Stage::Failed, |s| s.stage);
         self.question = snap.map_or(0, |s| s.question);
-        self.dirty = snap.is_some();
+        self.dirty |= snap.is_some();
         if self.stage == Stage::Ready && self.link().is_some_and(|l| l.enabled) {
             return;
         }
@@ -271,6 +273,7 @@ impl Pane {
         if self.context == ctx && !resize {
             return;
         }
+        self.mouse.reset();
         let ok = self
             .session
             .turn(move |d| {
@@ -292,14 +295,21 @@ impl Pane {
             }
         }
     }
-    pub async fn capture(&self, binding: u64) -> Result<(Frame, VtFrameStamp)> {
+    pub async fn capture(&mut self, binding: u64, serial: u64) -> Result<(Image, Drawn)> {
         let id = self.id.clone();
         let size = self.size;
-        self.session
+        let cropped = self.mouse.cropped;
+        let (frame, frozen, crop) = self
+            .session
             .turn(move |d| {
                 let t = d.terminal();
                 let first = t.reading().map_or(0, |r| r.row.min(0));
-                let rows = usize::from(size.rows);
+                let mut crop = crate::pointer::crop_pixels(cropped, size.cell_height);
+                // The extra row must fit in the same capture budget.
+                if first == 0 || (usize::from(size.rows) + 1) * usize::from(size.cols) > 1_048_576 {
+                    crop = 0;
+                }
+                let rows = usize::from(size.rows) + usize::from(crop > 0);
                 let batch = 256.min(65536 / usize::from(size.cols));
                 let mut frame = t.read_rows(t.version(), first, rows.min(batch))?;
                 while frame.rows.len() < rows {
@@ -316,26 +326,21 @@ impl Pane {
                     frame.rows.extend(more.rows);
                     frame.links.extend(more.links);
                 }
-                let stamp = d
-                    .frame(VtFrameRequest {
-                        session_id: id,
-                        binding: binding as i64,
-                        window_id: 1,
-                        first_row: first,
-                        shift: Some(frame.shift as i64),
-                        extra_rows: 0,
-                        base_id: 0,
-                        pending_id: 0,
-                        part: 0,
-                        high_contrast: false,
-                    })?
-                    .stamp()
-                    .clone();
-                Ok::<_, moke_vt::Error>((frame, stamp))
+                let frozen = d.frame(crate::pointer::request(id, binding as i64, &frame))?;
+                Ok::<_, moke_vt::Error>((frame, frozen, crop))
             })
             .await
             .map_err(|_| "closed")?
-            .map_err(|_| "frame")
+            .map_err(|_| "frame")?;
+        let focus = Focus {
+            view: self.view,
+            binding,
+            attempt: self.attempt,
+            question: self.question,
+        };
+        Ok(self
+            .mouse
+            .image(focus, self.context.sample, serial, frame, frozen, crop))
     }
 
     pub async fn write(

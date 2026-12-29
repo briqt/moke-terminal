@@ -102,6 +102,8 @@ pub enum Op {
     NetworkWatch,
     NetworkLoginUrl,
     NetworkCancel,
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    CopyDone,
 }
 /// Secret fields never enter the general JSON tree or a UI completion.
 pub struct Request {
@@ -251,6 +253,8 @@ impl Op {
             "findStep" if v["query"].is_u64() && v["newer"].is_boolean() => Self::FindStep,
             "findClose" if v["query"].is_u64() => Self::FindClose,
             "copy" => Self::Copy,
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            "copyDone" if v["selection"].is_u64() && v["revision"].is_u64() => Self::CopyDone,
             "paste" => Self::Paste,
             "dropFiles"
                 if v["paths"]

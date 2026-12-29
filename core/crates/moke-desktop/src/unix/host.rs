@@ -4,8 +4,10 @@
 //! Single-window host. Kernel turns and process inspection run off the UI thread.
 //! A binding is fresh even when switching back to the same connection.
 mod choices;
+mod mouse;
 mod pane;
 use super::{Foreground, Launch};
+pub use crate::pointer::{Pointer, PointerAction};
 use crate::{
     control::Desktop,
     protocol::*,
@@ -20,6 +22,8 @@ use moke_vt::{
     Frame, Size,
     engine::{VtFrameStamp, VtInput},
 };
+use mouse::Drawn;
+pub use mouse::Highlight;
 use pane::Pane;
 use serde_json::{Value, json};
 use std::{
@@ -52,6 +56,10 @@ pub struct Image {
     pub attempt: u64,
     pub serial: u64,
     pub frame: Frame,
+    /// Height removed from the first row in backing pixels.
+    pub crop: u16,
+    pub selection: Option<(u64, u64)>,
+    pub highlights: Vec<Highlight>,
 }
 
 struct Shared<W> {
@@ -72,6 +80,9 @@ struct Command {
 enum Work {
     Command(Command),
     Surface(Focus, Size),
+    Pointer(Focus, u64, Pointer),
+    DragTick,
+    Presented(u64, u64),
     Key(Focus, VtInput),
     Text(Focus, InputText, bool),
     Update(u64, u64, Option<Box<Snapshot>>, oneshot::Sender<()>),
@@ -132,6 +143,7 @@ impl<W: Wake + Send + Sync + 'static> Host<W> {
                             cell_height: 18,
                         },
                         panes: HashMap::new(),
+                        issued: 0,
                         pending: None,
                         paste: None,
                         token: 0,
@@ -150,7 +162,7 @@ impl<W: Wake + Send + Sync + 'static> Host<W> {
                                     Work::Check
                                 },
                                 _=async {match wake{Some(at)=>tokio::time::sleep_until(at).await,None=>std::future::pending().await}}=>Work::Check,
-                                work=rx.recv()=>match work {Some(work)=>work,None=>break},
+                                work=window.next_work(&mut rx)=>match work {Some(work)=>work,None=>break},
                                 changed=config.changed()=>{
                                     if changed.is_err(){break}
                                     let generation=*config.borrow_and_update();
@@ -253,6 +265,16 @@ impl<W: Wake + Send + Sync + 'static> Host<W> {
     pub fn key(&self, focus: Focus, key: VtInput) -> i32 {
         self.post(Work::Key(focus, key))
     }
+    /// The serial belongs to an image already reported as presented.
+    pub fn pointer(&self, focus: Focus, serial: u64, event: Pointer) -> i32 {
+        if serial == 0
+            || event.button > 3
+            || event.action == PointerAction::Down && event.button == 0
+        {
+            return INVALID;
+        }
+        self.post(Work::Pointer(focus, serial, event))
+    }
     pub fn poll(&self, buf: &mut [u8], bytes: &mut usize) -> i32 {
         self.shared.events.poll(buf, bytes)
     }
@@ -260,6 +282,15 @@ impl<W: Wake + Send + Sync + 'static> Host<W> {
         self.shared.image.lock().unwrap().take()
     }
     pub fn presented(&self, binding: u64, serial: u64) {
+        // A draw can complete after a button-up for the previous frame was
+        // queued. Confirm in order so that the older event still resolves.
+        if !matches!(
+            self.tx.try_send(Work::Presented(binding, serial)),
+            Err(mpsc::error::TrySendError::Full(_))
+        ) {
+            return;
+        }
+        // Even a full input queue must eventually release the only candidate.
         let mut ack = self.shared.presented.lock().unwrap();
         if ack.is_none_or(|a| a < (binding, serial)) {
             *ack = Some((binding, serial));
@@ -335,7 +366,8 @@ struct Window<'a, W> {
     active: Focus,
     size: Size,
     panes: HashMap<u64, Pane>,
-    pending: Option<VtFrameStamp>,
+    issued: u64,
+    pending: Option<Drawn>,
     paste: Option<(Focus, Paste)>,
     token: u64,
 }
@@ -346,6 +378,12 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         match work {
             Work::Check => {}
             Work::Chosen(id, outcome) => self.chosen(id, outcome).await,
+            Work::Presented(binding, serial) => {
+                let mut ack = self.shared.presented.lock().unwrap();
+                if ack.is_none_or(|a| a < (binding, serial)) {
+                    *ack = Some((binding, serial));
+                }
+            }
             Work::Surface(focus, size) => {
                 if focus.view != self.active.view || focus.binding != self.active.binding {
                     if focus.view != 0 && focus.binding <= self.active.binding {
@@ -364,11 +402,24 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                 if focus.view == 0 {
                     return;
                 }
+                if self.size != size {
+                    self.pending = None;
+                    self.shared.image.lock().unwrap().take();
+                }
                 self.size = size;
                 if let Some(p) = self.panes.get_mut(&focus.view) {
                     p.show(true, focus.binding, size).await;
                 }
             }
+            Work::Pointer(f, serial, event) => {
+                if let Err(code) = self.point(f, serial, event).await
+                    && code != "stale"
+                    && code != "changed"
+                {
+                    events.notify(f.view, "error", json!(code));
+                }
+            }
+            Work::DragTick => self.drag_tick().await,
             Work::Command(c) => {
                 let (id, op, view) = (c.id, c.op, c.view);
                 let reference = c.args.get("host").cloned().unwrap_or_default();
@@ -550,6 +601,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                 )?;
                 Ok(None)
             }
+            Op::SelectAll | Op::Copy | Op::CopyDone => self.copy_command(&c).await,
             Op::Foreground => {
                 let mut running = 0;
                 let mut unknown = 0;
@@ -664,7 +716,9 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             }
             return self.send_paste(f, data).await;
         }
-        p.write(f.question, key, text).await
+        p.write(f.question, key, text).await?;
+        self.deselect(f).await;
+        Ok(())
     }
 
     async fn send_paste(&self, f: Focus, paste: Paste) -> Result<()> {
@@ -686,6 +740,8 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         while let Some(view) = self.panes.values().find(|p| p.cancelled()).map(|p| p.view) {
             let _ = self.remove(view, "cancelled").await;
         }
+        let active = self.active;
+        let sample = self.panes.get(&active.view).map(|p| p.context.sample);
         if !self.choices.is_empty()
             || self
                 .panes
@@ -694,16 +750,27 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         {
             self.sync_remote().await;
         }
-        let active = self.active;
         let Some(p) = self.panes.get_mut(&active.view) else {
             return;
         };
+        if sample != Some(p.context.sample) {
+            p.mouse.reset();
+            p.dirty = true;
+            self.pending = None;
+            self.shared.image.lock().unwrap().take();
+        }
         let ack = self.shared.presented.lock().unwrap().take();
-        if let Some(stamp) = self.pending.as_ref()
-            && ack == Some((active.binding, stamp.frame_id as u64))
+        if let Some(screen) = self.pending.as_ref()
+            && ack == Some((active.binding, screen.serial))
         {
-            let stamp = self.pending.take().unwrap();
-            let _ = p.session.turn(move |d| d.confirm(stamp)).await;
+            let screen = self.pending.take().unwrap();
+            let stamp = screen.stamp.clone();
+            if matches!(p.session.turn(move |d| d.confirm(stamp)).await, Ok(Ok(()))) {
+                p.present(screen, &self.shared.events).await;
+            } else {
+                p.mouse.reset();
+                p.dirty = true;
+            }
         }
         if !p.dirty
             || self.pending.is_some()
@@ -716,16 +783,12 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             return;
         }
         p.dirty = false;
-        match p.capture(active.binding).await {
-            Ok((frame, stamp)) => {
-                let image = Image {
-                    view: p.view,
-                    binding: active.binding,
-                    attempt: p.attempt,
-                    serial: stamp.frame_id as u64,
-                    frame,
-                };
-                self.pending = Some(stamp);
+        // Frame ids are local to each terminal. The UI must never acknowledge
+        // an image from a retired connection as the first one on a retry.
+        self.issued += 1;
+        match p.capture(active.binding, self.issued).await {
+            Ok((image, screen)) => {
+                self.pending = Some(screen);
                 *self.shared.image.lock().unwrap() = Some(image);
                 self.shared.events.wake.signal();
             }
