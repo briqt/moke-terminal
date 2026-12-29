@@ -14,6 +14,7 @@ This project follows [Semantic Versioning](https://semver.org/). Versions up to 
 - In the remote session list, the status is on the same line as the session name, with activity and connections below it.
 - "New remote session" and "Use a plain shell" stay at the bottom of the page, side by side when there is room.
 - When a remote session can't be opened, the reason appears on the selected row.
+- The in-app update panel shows the full release notes, in your language and for your platform only.
 
 #### Fixed
 
@@ -22,6 +23,8 @@ This project follows [Semantic Versioning](https://semver.org/). Versions up to 
 - A startup command made up of several commands now runs over mosh on servers without tmux.
 - Text can now be deleted in the terminal with input methods that could not do so before.
 - The app no longer exits and ends its sessions in some cases when it moves to the background.
+- Renaming a remote session to a name that is already in use now says so.
+- Other remote sessions now appear after you turn on tmux for a host that already has sessions open.
 
 ### Windows
 
