@@ -55,6 +55,7 @@ pub struct Projection {
     pub destination: Destination,
     pub generation: i64,
     pub name: String,
+    pub pane: Option<moke_domain::TmuxWirePane>,
     pub busy: bool,
     pub shell: bool,
     pub ended: bool,
@@ -251,6 +252,16 @@ impl Link {
         Projection {
             destination,
             name,
+            pane: v
+                .filter(|v| alive && !shell && !pending && !v.target_changed)
+                .and_then(|v| {
+                    let sample = v.pane.as_ref()?;
+                    let snapshot = v.verified()?;
+                    if sample.generation != snapshot.generation || &sample.binding != v.current()? {
+                        return None;
+                    }
+                    Some(sample.pane.clone())
+                }),
             generation: v.map_or(0, generation),
             can_create: ready && v.is_some_and(|v| v.can_create && v.can_open),
             can_manage: ready && v.is_some_and(|v| v.can_manage && v.can_open && !v.target_changed),
