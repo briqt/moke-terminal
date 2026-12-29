@@ -4,6 +4,7 @@
 //! Desktop-only orchestration built on top of `moke-kernel`.
 
 mod config;
+pub mod control;
 pub mod remote;
 pub use moke_domain::local_shell;
 
