@@ -739,6 +739,23 @@ class RemoteListTest {
     }
 
     @Test(timeout = 90_000)
+    fun enablingTmuxWithAShellStillOpenShowsTheOtherSessions() = onPage {
+        val shell = open(plain, null)
+        val edited = plain.copy(persistence = SessionPersistence.TMUX)
+        assertTrue(meanwhile { app.kernelStores.putHost(edited, true) } is Saved)
+        val api = open(edited, "api")
+        toSessions()
+        see(shell.displayTitle.value)
+        see(api.displayTitle.value)
+        assertTrue(shows(heading))
+        until { count(2) }
+        toSession(api)
+        switcher()
+        see(heading)
+        see("build")
+    }
+
+    @Test(timeout = 90_000)
     fun theListOfSessionsLeadsToThoseOfAnyHost() = onPage {
         val api = open(host, "api")
         val agent = open(host, "agent")

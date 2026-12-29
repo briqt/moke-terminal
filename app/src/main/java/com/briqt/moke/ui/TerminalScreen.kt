@@ -822,7 +822,7 @@ fun TerminalScreen(
                     othersWant = othersWant,
                     onOpenPanel = openPanel,
                     remoteItem = { close ->
-                        if (!ts.host.isTelnet && (ts.group.remote || tmuxShown.value.currentBinding != null)) {
+                        if (!ts.host.isTelnet && (ts.host.tmuxEnabled || tmuxShown.value.currentBinding != null)) {
                             val source = if (alive && dataReady) ts else {
                                 val peer = remoteViewers(sessions).firstOrNull {
                                     it.host == ts.host.id && it.scope.targetStamp == ts.scopeKey.targetStamp &&

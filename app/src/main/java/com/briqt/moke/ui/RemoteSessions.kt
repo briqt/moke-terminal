@@ -115,7 +115,7 @@ internal fun sessionLayout(sessions: List<TermSession>, grouping: GroupBy, sort:
             val viewer = viewers[i]
             val cached = ts.previousCatalog?.takeIf { viewer.alive && viewer.state.snapshot == null &&
                 viewer.state.phase in listOf(com.briqt.moke.terminal.TmuxPhase.IDLE, com.briqt.moke.terminal.TmuxPhase.CHECKING) }
-            val catalog = remember(viewer, cached) { if (ts.group.remote) tmuxCatalog(
+            val catalog = remember(viewer, cached) { if (ts.host.tmuxEnabled) tmuxCatalog(
                 (cached?.let { viewer.copy(state = it, ready = true, readAt = 0) } ?: viewer).connection()
             ) else null }
             // A login script can already have attached this terminal while the

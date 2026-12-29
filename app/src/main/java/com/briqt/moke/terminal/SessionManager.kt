@@ -7,7 +7,6 @@ import com.briqt.moke.core.uniffi.Landing
 import com.briqt.moke.core.uniffi.SessionListRow
 import com.briqt.moke.core.uniffi.landing
 import com.briqt.moke.core.uniffi.tmuxListingKey
-import com.briqt.moke.data.SessionPersistence
 import kotlinx.coroutines.async
 import android.os.SystemClock
 import com.briqt.moke.MokeApplication
@@ -76,13 +75,13 @@ data class Attention(val words: String?)
 
 internal fun TmuxSessionRef.listKey() = tmuxListingKey(server.core(), id, created)
 
-internal data class SessionHost(val name: String, val folder: String, val order: Long, val remote: Boolean)
+internal data class SessionHost(val name: String, val folder: String, val order: Long)
 
 /** The connection and scrollback outlive their currently attached Android view. */
 class TermSession internal constructor(
     val id: String,
     val host: HostSummary,
-    internal val group: SessionHost = SessionHost(host.displayName, host.group, 0, false),
+    internal val group: SessionHost = SessionHost(host.displayName, host.group, 0),
     initial: Destination = Destination.Shell,
     internal val missing: Boolean = false,
     val controller: TerminalController,
@@ -378,7 +377,7 @@ class SessionManager internal constructor(
         val session = HostTerminalSession(transport, controller)
         val ts = TermSession(
             group = _sessions.value.firstOrNull { it.host.id == host.id }?.group
-                ?: SessionHost(host.displayName, host.group, hostSequence.incrementAndGet(), !host.isTelnet && host.persistence == SessionPersistence.TMUX),
+                ?: SessionHost(host.displayName, host.group, hostSequence.incrementAndGet()),
             initial = when {
                 undecided -> Destination.Undecided
                 tmuxIntent is TmuxIntent.Open -> Destination.Remote(tmuxIntent.target.listKey())

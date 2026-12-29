@@ -29,6 +29,7 @@ data class HostSummary(
     val telnetBackspace: TelnetBackspace,
 ) {
     val isTelnet: Boolean get() = hostProtocol == HostProtocol.TELNET
+    val tmuxEnabled: Boolean get() = !isTelnet && persistence == SessionPersistence.TMUX
 
     val displayName: String get() = label.ifBlank {
         when {
