@@ -108,7 +108,7 @@ public sealed partial class MainWindow
         Page(appearanceButton, appearanceHighlight, appearance, Strings.Appearance, new FontIcon { Glyph = "\uE790", FontSize = 16 });
         Page(inputButton, inputHighlight, input, Strings.Input, new ContentControl { Style = StyleFor("ConsoleGlyph"), Width = 16, Height = 16 });
         Page(aboutButton, aboutHighlight, about, Strings.About, new FontIcon { Glyph = "\uE946", FontSize = 16 });
-        AutomationProperties.SetName(aboutButton, Strings.About);
+        SetUpUpdates();
         AutomationProperties.SetAutomationId(aboutButton, "AboutPage");
         AutomationProperties.SetName(preview, Strings.Preview);
         preview.SizeChanged += (_, _) => Resize();
@@ -439,6 +439,7 @@ public sealed partial class MainWindow
         defaultId = savedDefault = OpenChoice.Read(data.Field("defaultShell"));
         defaultHostName = data.Str("defaultHostName");
         RestoreColors(data);
+        RestoreUpdates(data);
         ApplyTheme();
         var bounds = data.Field("window");
         uint dpi = Native.GetDpiForWindow(hwnd);

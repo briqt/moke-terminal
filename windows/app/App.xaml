@@ -129,6 +129,9 @@
             <Style TargetType="TextBlock" x:Key="PreferenceNote" BasedOn="{StaticResource CaptionTextBlockStyle}">
                 <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}"/>
             </Style>
+            <Style TargetType="TextBlock" x:Key="MinorText" BasedOn="{StaticResource BodyTextBlockStyle}">
+                <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}"/>
+            </Style>
             <Style TargetType="Grid" x:Key="SettingStyle">
                 <Setter Property="BorderBrush" Value="{ThemeResource Edge}"/>
                 <Setter Property="Padding" Value="16,6,12,6"/>

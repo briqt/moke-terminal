@@ -3,6 +3,8 @@
 
 #nullable enable
 using System.Runtime.InteropServices;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 
 [assembly: DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
 
@@ -60,6 +62,25 @@ internal static unsafe partial class Native
         char* text = stackalloc char[512];
         int length = moke_message(code, (nuint)System.Text.Encoding.UTF8.GetByteCount(code), chinese ? 1 : 0, text, 512);
         return length is > 0 and <= 512 ? new string(text, 0, length) : null;
+    }
+    [LibraryImport(Dll)]
+    private static partial int moke_update(byte* question, nuint length, byte* answer, nuint capacity, out nuint size);
+
+    // Undefined if the question makes no sense.
+    internal static JsonElement Update(JsonObject question)
+    {
+        byte[] data = System.Text.Encoding.UTF8.GetBytes(question.ToJsonString()), buffer = new byte[16 * 1024];
+        while (true)
+        {
+            int status;
+            nuint size;
+            fixed (byte* asked = data, answer = buffer)
+                status = moke_update(asked, (nuint)data.Length, answer, (nuint)buffer.Length, out size);
+            if (status == More) { buffer = new byte[checked((int)size)]; continue; }
+            if (status != 0) return default;
+            using var document = JsonDocument.Parse(buffer.AsMemory(0, (int)size));
+            return document.RootElement.Clone();
+        }
     }
     [LibraryImport(Dll)] internal static partial int moke_strip(nint host, ulong view, uint reach, int was);
     [LibraryImport(Dll, StringMarshalling = StringMarshalling.Utf8)]

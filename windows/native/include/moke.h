@@ -58,6 +58,10 @@ int32_t moke_message(const uint8_t *code, size_t len, int32_t chinese, uint16_t 
 // 0 nowhere, 1 beside what it is about, 2 over the page.
 int32_t moke_notice(const uint8_t *place, size_t place_len, const uint8_t *code, size_t code_len, int32_t attached);
 
+// One question about updates and its answer, both UTF-8 JSON, on any thread and
+// without a host. MOKE_MORE reports the size of a longer answer.
+int32_t moke_update(const uint8_t *question, size_t len, uint8_t *out, size_t capacity, size_t *size);
+
 // All calls on the creating UI thread. See INTERFACE.md for the lifetime protocol.
 int32_t moke_create(uint32_t abi, void *wake_event, Moke **out);
 int32_t moke_surface(Moke *, uint64_t view, void *window, void *panel);

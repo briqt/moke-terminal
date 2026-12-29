@@ -4,6 +4,7 @@
 #nullable enable annotations
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Xml.Linq;
 using MokeTerminal;
 using System.Diagnostics;
@@ -129,6 +130,43 @@ internal static unsafe class Program
             if (Native.Notice(place, code, attached) != route) throw new Exception($"Wrong place for {place} {code}");
         if (Strings.Notice("paste", "too_large") == Strings.HostError("too_large") ||
             Strings.Notice("undo", "unheard") != Strings.OperationFailed) throw new Exception("Wrong notice text");
+    }
+
+    private static void CheckUpdates()
+    {
+        const string tag = "v1.3.0";
+        static JsonObject Answer(object body) => new() { ["status"] = 200, ["text"] = body as string ?? ((JsonNode)body).ToJsonString() };
+        static JsonElement Ask(JsonObject question, params JsonObject[] replies)
+        {
+            question["replies"] = new JsonArray([.. replies]);
+            return Native.Update(question);
+        }
+        static JsonObject Check() => new() { ["ask"] = "check", ["current"] = "1.2.0", ["previews"] = false };
+        static JsonObject Details() => new() { ["ask"] = "details", ["tag"] = tag, ["language"] = "en" };
+        var first = Ask(Check()).Field("request");
+        string page = $"https://github.com/briqt/moke-terminal/releases/tag/{tag}";
+        var newer = Ask(Check(), Answer(new JsonObject { ["tag_name"] = tag, ["html_url"] = page }));
+        if (!first.Str("url").EndsWith("/releases/latest") || !first.Flag("follow") || first.Number("limit") == 0 ||
+            newer.Str("state") != "newer" || newer.Str("tag") != tag || newer.Str("page") != page)
+            throw new Exception("Update check");
+        if (Native.Update(new JsonObject { ["ask"] = "nothing" }).ValueKind != JsonValueKind.Undefined)
+            throw new Exception("Update question without sense");
+        // Longer than the first buffer, and with text outside of ASCII.
+        string line = new('…', 20_000);
+        var contents = Answer(new JsonObject
+        {
+            ["assets"] = new JsonArray(new JsonObject { ["name"] = "release-notes.json", ["size"] = 1 })
+        });
+        var part = new JsonObject { ["summary"] = new JsonArray(line), ["changes"] = new JsonArray() };
+        var notes = Answer(new JsonObject
+        {
+            ["version"] = tag[1..],
+            ["platforms"] = new JsonObject { ["windows"] = new JsonObject { ["en"] = part } }
+        });
+        var known = Ask(Details(), contents, notes);
+        if (known.Field("package").ValueKind != JsonValueKind.False || known.Field("notes").Field("summary")[0].GetString() != line)
+            throw new Exception("Long release notes");
+        if (Strings.Notice("update", "limited") == Strings.OperationFailed) throw new Exception("Update failure without words");
     }
 
     private static void CheckDetail()
@@ -896,6 +934,7 @@ internal static unsafe class Program
             Strings.HostError("config.permission") != Strings.HostError("permission"))
             throw new Exception("Wrong error text");
         CheckNotices();
+        CheckUpdates();
         Expect(Native.moke_measure(96, 120, 30, 21, out var normal));
         Expect(Native.moke_measure(192, 120, 30, 21, out var large));
         Expect((int)large.Width, (int)normal.Width * 2);

@@ -1,7 +1,6 @@
 // Copyright (C) 2026 briqt
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-using System.Reflection;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -20,9 +19,8 @@ public sealed partial class MainWindow
         if (reports == null)
         {
             const string project = "https://github.com/briqt/moke-terminal";
-            var version = typeof(App).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()
-                ?.InformationalVersion ?? CrashHandling.Version.ToString();
-            var product = Group(about, $"Moke Terminal   {version} · {CrashHandling.Architecture}");
+            var product = Group(about, "Moke Terminal");
+            AddUpdateRows(product);
             product.Children.Add(new HyperlinkButton { Content = Strings.Homepage, NavigateUri = new Uri(project) });
             product.Children.Add(new HyperlinkButton { Content = Strings.Releases, NavigateUri = new Uri(project + "/releases") });
             reports = Group(about, Strings.Crashes);

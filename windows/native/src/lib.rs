@@ -701,6 +701,47 @@ pub unsafe extern "C" fn moke_notice(
     }))
     .unwrap_or(PANIC)
 }
+/// What to ask next about an update, or what came of it, as JSON. MORE reports
+/// the size that is needed. Takes no host and runs on any thread.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn moke_update(
+    question: *const u8,
+    len: usize,
+    out: *mut u8,
+    capacity: usize,
+    size: *mut usize,
+) -> i32 {
+    use moke_domain::update::{Arch, PackageKind, PackageTarget, Platform};
+    const TARGET: PackageTarget = PackageTarget {
+        platform: Platform::Windows,
+        arch: if cfg!(target_arch = "aarch64") {
+            Arch::Arm64
+        } else {
+            Arch::X64
+        },
+        kind: PackageKind::Exe,
+    };
+    catch_unwind(AssertUnwindSafe(|| {
+        if question.is_null() || size.is_null() || (out.is_null() && capacity != 0) {
+            return INVALID;
+        }
+        let question = unsafe { slice::from_raw_parts(question, len) };
+        let Some(answer) = serde_json::from_slice(question)
+            .ok()
+            .and_then(|question| moke_desktop::update::answer(&question, TARGET))
+        else {
+            return INVALID;
+        };
+        let answer = answer.to_string();
+        unsafe { *size = answer.len() };
+        if answer.len() > capacity {
+            return moke_desktop::protocol::MORE;
+        }
+        unsafe { ptr::copy_nonoverlapping(answer.as_ptr(), out, answer.len()) };
+        OK
+    }))
+    .unwrap_or(PANIC)
+}
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn moke_measure(
     dpi: u32,

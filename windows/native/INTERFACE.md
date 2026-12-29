@@ -87,6 +87,33 @@ writes 18 values of 0xRRGGBB: the 16 colors, the text and the background. An
 unknown identifier gives the default scheme, a null pointer INVALID. Neither
 call needs a host.
 
+## Updates
+
+The window makes the requests of an update check, while the library decides what
+to ask and what the answers mean. Pass `moke_update` one question at a time:
+
+- `{"ask":"check","current":"1.2.0","previews":false,"replies":[]}` looks for a
+  newer release. The outcome is `{"state":"current"}`, `{"state":"newer","tag",
+  "page"}` or `{"state":"failed","reason"}`. The sentence for a reason is the
+  message `update.<reason>`.
+- `{"ask":"details","tag":"v1.3.0","language":"zh","replies":[]}` reads what there
+  is to say about a release: whether it has a `package` for this computer, its
+  size in `bytes`, and its `notes` with `summary` and `changes`. Whatever could
+  not be read is left out.
+- `{"ask":"remembered","current","tag","at","now"}` tells whether the release that
+  an earlier run found is still newer, and whether another automatic check is
+  `due`. Times are in seconds since 1970.
+
+An answer with a `request` is not the last one. Make that GET request with its
+`userAgent` and `accept`, append `{"status","text"}` to `replies` and ask again.
+Read no more than `limit` bytes. A longer body, or one that is not UTF-8, counts
+as an empty text. With `follow` false the text is the full address a redirect
+leads to. Without any answer append `{"missing"}` with `timeout`, `certificate`,
+`network` or another word. Send no cookies and nothing else about the user.
+
+The settings `checkUpdates` (true) and `previewUpdates` (null until it is chosen)
+belong to the window, as does `updateCheck` with the last outcome.
+
 ## Optional drawing surface
 
 When settings reports `drawingSurface: true`, a UI thread may call

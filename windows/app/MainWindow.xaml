@@ -114,6 +114,7 @@
                                 <StackPanel Orientation="Horizontal" Spacing="12" Margin="12,4">
                                     <FontIcon Glyph="&#xE713;" FontSize="16" Foreground="{ThemeResource Muted}"/>
                                     <TextBlock x:Name="SettingsLabel" Foreground="{ThemeResource Ink}"/>
+                                    <Border x:Name="SettingsMark" Style="{StaticResource AttentionMark}" Visibility="Collapsed"/>
                                 </StackPanel>
                             </Button>
                         </Grid>

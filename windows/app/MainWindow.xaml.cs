@@ -228,6 +228,7 @@ public sealed partial class MainWindow : Window
             else Open();
             RememberBounds();
             CheckCrashNotice();
+            updateTimer.Start();
         }
         catch (Exception e) { Native.OutputDebugString($"Terminal setup {e.HResult}\n"); Notify(NoticeKind.Session, "start", Strings.Notice("start", "terminal")); }
     }
@@ -535,6 +536,9 @@ public sealed partial class MainWindow : Window
         elapsed.Stop();
         placement.Stop();
         undoDeadline.Stop();
+        updateTimer.Stop();
+        updateStop?.Cancel();
+        updatePanel?.Hide();
         CancelDrop();
         ResetNetworkPage();
         ClearHostPassword();

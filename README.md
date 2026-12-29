@@ -54,7 +54,8 @@ macOS and Linux are in development. iOS, iPadOS and HarmonyOS are planned.
 | Remote files | ✓ | Upload by pasting or dropping into a terminal |
 | Find in scrollback | ✓ | ✓ |
 | [Session alerts](docs/android.md#session-alerts) | ✓ | ✓ |
-| Encrypted backup, in-app updates | ✓ | — |
+| Encrypted backup | ✓ | — |
+| In-app updates | ✓ | Only checks for new versions |
 
 This section describes the preview. For what each stable release includes, see the [changelog](CHANGELOG.md).
 

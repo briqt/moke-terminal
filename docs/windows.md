@@ -10,7 +10,9 @@ Requires **Windows 10 version 2004 or newer** on **x64**. Download `moke-termina
 
 The installer is not signed yet. Windows may warn about an unknown publisher: select **More info**, then **Run anyway**. PCs with Smart App Control turned on block the installer.
 
-It installs the terminal and the Windows App Runtime for the current user, without administrator rights. There are no in-app updates yet. To update, close the terminal and run the newer installer. Uninstalling leaves your settings and hosts in the `.moke` folder of your user directory.
+It installs the terminal and the Windows App Runtime for the current user, without administrator rights. Uninstalling leaves your settings and hosts in the `.moke` folder of your user directory.
+
+The app checks for updates when it starts and while it runs, at most every six hours. A mark beside **Settings** in the sidebar means that there is a new version. **Settings → About** shows its release notes and opens the download page. To install it, close the terminal and run the newer installer. **Check for updates automatically** can be turned off. **Include previews** is on by default if you installed a preview. A check only asks GitHub for version information and sends nothing about you.
 
 ## Local sessions
 
@@ -223,7 +225,7 @@ they may choose ones that are meant for a dark background.
 ## About and crash reports
 
 Open **Settings → About** for the app version, process architecture, project
-links, the **Changelog** and **Third-party licenses**.
+links, updates, the **Changelog** and **Third-party licenses**.
 
 The app keeps up to five local crash reports in `.moke/crashes`. After an
 unexpected exit, open the notice or go to **Settings → About** to inspect

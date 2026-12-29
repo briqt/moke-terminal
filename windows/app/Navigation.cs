@@ -42,7 +42,7 @@ public sealed partial class MainWindow
     }
 
     private bool SettingsPopupOpen => rightClick.IsDropDownOpen || shellChoice.IsDropDownOpen ||
-        themes.IsDropDownOpen || folders.IsDropDownOpen ||
+        themes.IsDropDownOpen || folders.IsDropDownOpen || updatePanel != null ||
         VisualTreeHelper.GetOpenPopupsForXamlRoot(Root.XamlRoot)
             .Any(p => p.IsLightDismissEnabled || p.Child is MenuFlyoutPresenter or FlyoutPresenter);
 
