@@ -43,6 +43,18 @@ pub struct KeyInput {
 }
 
 impl KeyInput {
+    pub fn from_command(
+        options: Value,
+        passphrase: Option<InputText>,
+        pem: Option<InputText>,
+    ) -> Self {
+        Self {
+            options,
+            passphrase: passphrase.unwrap_or_default(),
+            pem: pem.unwrap_or_default(),
+        }
+    }
+
     pub fn take(input: &mut Value) -> Result<Self> {
         let take = |field: &mut Value| match field.take() {
             Value::String(s) => Ok(Zeroizing::new(s)),
@@ -51,11 +63,7 @@ impl KeyInput {
         };
         let pass = take(&mut input["passphrase"]);
         let pem = take(&mut input["pem"]);
-        Ok(Self {
-            passphrase: pass?,
-            pem: pem?,
-            options: input.take(),
-        })
+        Ok(Self::from_command(input.take(), Some(pass?), Some(pem?)))
     }
 }
 

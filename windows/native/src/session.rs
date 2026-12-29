@@ -452,7 +452,7 @@ impl Shell {
 impl PasteTarget {
     pub async fn prepare(
         self,
-        text: String,
+        mut text: moke_desktop::remote::InputText,
         cancel: Arc<AtomicBool>,
         revoked: Arc<AtomicBool>,
         opening: Option<Arc<AtomicBool>>,
@@ -471,7 +471,7 @@ impl PasteTarget {
                         return Err("cancelled");
                     }
                     let submitted = d
-                        .paste_answer(self.question, text)
+                        .paste_answer(self.question, std::mem::take(&mut *text))
                         .map_err(|_| "cancelled")?;
                     if submitted {
                         self.answered.store(self.question, Ordering::Release);
@@ -482,7 +482,7 @@ impl PasteTarget {
                 .map_err(|_| "closed")?;
         }
         self.session
-            .prepare_paste(text, self.revision, self.context)
+            .prepare_paste(std::mem::take(&mut *text), self.revision, self.context)
             .await
             .map(Some)
             .map_err(|_| "cancelled")

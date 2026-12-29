@@ -13,7 +13,7 @@ static NEXT_TOKEN: AtomicU64 = AtomicU64::new(1);
 pub(super) enum Action {
     Copy,
     Paste(u32),
-    Text(String),
+    Text(moke_desktop::remote::InputText),
 }
 
 pub(super) struct Transfer {
@@ -148,6 +148,7 @@ impl View {
                     )
                     .await
                     .map_err(|_| "clipboard")??
+                    .into()
                 }
             };
             if selection.is_some() {

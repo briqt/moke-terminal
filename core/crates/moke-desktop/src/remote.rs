@@ -20,12 +20,14 @@ use std::sync::{
 };
 use tokio::sync::{Mutex, MutexGuard, watch};
 
+mod answer;
 mod config;
 mod keys;
 mod login;
 mod saved;
 use saved::*;
 pub mod sessions;
+pub use answer::{CommandSecrets, InputText, split_secrets};
 pub use config::ConfigLogin;
 pub use keys::KeyInput;
 pub use login::{Login, Prompt};
