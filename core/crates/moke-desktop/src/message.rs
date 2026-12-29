@@ -20,6 +20,21 @@ pub fn text(code: &str, chinese: bool) -> Option<&'static str> {
 }
 
 const TEXTS: &[Entry] = &[
+    Entry(
+        &["systemConfigUnreadable"],
+        "无法读取系统 SSH 配置。",
+        "Couldn't read the system SSH configuration.",
+    ),
+    Entry(
+        &["clearFailed"],
+        "无法清除主机指纹。",
+        "Couldn't clear the host fingerprint.",
+    ),
+    Entry(
+        &["operation"],
+        "无法完成操作。",
+        "Unable to complete the request.",
+    ),
     // Reaching the host.
     Entry(&["connect"], "连接失败。", "Connection failed."),
     Entry(
@@ -373,6 +388,64 @@ const TEXTS: &[Entry] = &[
         "Host fingerprint not saved. This key is trusted for this connection only.",
     ),
 ];
+
+/// Copy the shared text for an error code. Returns its length in UTF-16 units
+/// or zero for an unknown code. Takes no host and runs on any thread.
+///
+/// # Safety
+/// A non-null code must point to len readable bytes. A non-null out must
+/// be aligned and writable for units UTF-16 code units.
+#[cfg_attr(target_os = "macos", unsafe(no_mangle))]
+pub unsafe extern "C" fn moke_message(
+    code: *const u8,
+    len: usize,
+    chinese: i32,
+    out: *mut u16,
+    units: usize,
+) -> i32 {
+    use std::{
+        panic::{AssertUnwindSafe, catch_unwind},
+        ptr, slice,
+    };
+    catch_unwind(AssertUnwindSafe(|| {
+        if code.is_null() || len > 64 || (out.is_null() && units != 0) {
+            return 0;
+        }
+        let code = std::str::from_utf8(unsafe { slice::from_raw_parts(code, len) });
+        let Some(text) = code.ok().and_then(|code| text(code, chinese != 0)) else {
+            return 0;
+        };
+        let text = text.encode_utf16().collect::<Vec<_>>();
+        if text.len() <= units {
+            unsafe { ptr::copy_nonoverlapping(text.as_ptr(), out, text.len()) }
+        }
+        text.len() as i32
+    }))
+    .unwrap_or(0)
+}
+
+#[test]
+fn text_lookup_never_writes_a_partial_message() {
+    let code = b"trustNotSaved";
+    let mut out = [0u16; 128];
+    // SAFETY: live slice lengths match each call, including the short buffer.
+    unsafe {
+        let count = moke_message(code.as_ptr(), code.len(), 1, out.as_mut_ptr(), 1);
+        assert!(count > 1 && out.iter().all(|v| *v == 0));
+        assert_eq!(
+            moke_message(code.as_ptr(), code.len(), 1, out.as_mut_ptr(), 128),
+            count
+        );
+        assert_eq!(
+            String::from_utf16(&out[..count as usize]).unwrap(),
+            text("trustNotSaved", true).unwrap()
+        );
+        assert_eq!(
+            moke_message(std::ptr::null(), 1, 0, out.as_mut_ptr(), 128),
+            0
+        );
+    }
+}
 
 #[test]
 fn every_code_has_one_sentence_in_both_languages() {

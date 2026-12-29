@@ -590,24 +590,8 @@ pub unsafe extern "C" fn moke_message(
     out: *mut u16,
     units: usize,
 ) -> i32 {
-    catch_unwind(AssertUnwindSafe(|| {
-        if code.is_null() || len > 64 || (out.is_null() && units != 0) {
-            return 0;
-        }
-        let code = std::str::from_utf8(unsafe { slice::from_raw_parts(code, len) });
-        let Some(text) = code
-            .ok()
-            .and_then(|code| moke_desktop::message::text(code, chinese != 0))
-        else {
-            return 0;
-        };
-        let text = text.encode_utf16().collect::<Vec<_>>();
-        if text.len() <= units {
-            unsafe { ptr::copy_nonoverlapping(text.as_ptr(), out, text.len()) }
-        }
-        text.len() as i32
-    }))
-    .unwrap_or(0)
+    // SAFETY: the caller provides the buffers described in the C header.
+    unsafe { moke_desktop::message::moke_message(code, len, chinese, out, units) }
 }
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn moke_measure(
