@@ -24,10 +24,10 @@
     <string name="tmux_open">이 호스트의 원격 세션…</string>
     <string name="tmux_new">새 원격 세션</string>
     <string name="tmux_attach">열기</string>
-    <string name="tmux_return">돌아가기</string>
+    <string name="tmux_return">세션으로 돌아가기</string>
     <string name="tmux_take_over">인계받기</string>
     <string name="tmux_rename">이름 변경</string>
-    <string name="tmux_detach">모든 클라이언트 분리</string>
+    <string name="tmux_detach">모든 연결 끊기</string>
     <string name="tmux_kill">원격 세션 종료</string>
     <plurals name="tmux_windows">
         <item quantity="other">창 %1$d개</item>
@@ -60,11 +60,11 @@
     <string name="tmux_via_jump">%1$s 경유</string>
     <string name="tmux_take_over_confirm_title">원격 세션을 인계받으시겠습니까?</string>
     <plurals name="tmux_take_over_confirm_message">
-        <item quantity="other">“%2$s” 세션에서 클라이언트 %1$d개를 분리하고 이 기기를 연결합니다. 원격 세션의 프로그램은 계속 실행됩니다.</item>
+        <item quantity="other">“%2$s” 세션의 연결 %1$d개를 끊고 이 기기를 연결합니다. 원격 세션의 프로그램은 계속 실행됩니다.</item>
     </plurals>
-    <string name="tmux_detach_confirm_title">모든 클라이언트를 분리하시겠습니까?</string>
+    <string name="tmux_detach_confirm_title">모든 연결을 끊으시겠습니까?</string>
     <plurals name="tmux_detach_confirm_message">
-        <item quantity="other">“%2$s” 세션에서 클라이언트 %1$d개를 분리합니다. 원격 세션의 프로그램은 계속 실행됩니다.</item>
+        <item quantity="other">“%2$s” 세션의 연결 %1$d개를 끊습니다. 원격 세션의 프로그램은 계속 실행됩니다.</item>
     </plurals>
     <string name="tmux_kill_confirm_title">원격 세션을 종료하시겠습니까?</string>
     <string name="tmux_kill_confirm_message">“%1$s” 세션의 프로그램이 모두 종료됩니다. 이 작업은 되돌릴 수 없습니다.</string>
@@ -83,10 +83,10 @@
     <string name="tmux_close_message">연결을 끊어도 원격 세션은 유지됩니다. 원격 세션을 종료하면 실행 중인 프로그램이 중지됩니다.</string>
     <string name="tmux_close_unknown">원격 세션을 확인할 수 없습니다. 연결을 닫으면 실행 중인 프로그램이 중지될 수 있습니다.</string>
     <plurals name="tmux_close_other_clients">
-        <item quantity="other">원격 세션을 종료하면 다른 클라이언트 %1$d개의 연결도 끊어집니다.</item>
+        <item quantity="other">원격 세션을 종료하면 다른 연결 %1$d개도 끊어집니다.</item>
     </plurals>
     <plurals name="tmux_end_clients">
-        <item quantity="other">클라이언트 %1$d개의 연결도 끊어집니다.</item>
+        <item quantity="other">연결 %1$d개도 끊어집니다.</item>
     </plurals>
     <string name="tmux_remote_ended">원격 세션 종료됨</string>
     <string name="tmux_target_changed">연결 대상이 변경되었습니다. 원격 세션을 다시 선택하십시오.</string>
@@ -102,7 +102,7 @@
     <string name="session_ended_short">종료됨</string>
     <string name="session_disconnected_short">연결 끊김</string>
     <string name="session_bell">벨</string>
-    <string name="session_waits_permission">승인 대기 중</string>
+    <string name="session_waits_permission">권한 허용 대기 중</string>
     <string name="session_waits_answer">답변 대기 중</string>
     <string name="session_waits_login">로그인 대기 중</string>
     <string name="session_done">완료</string>
@@ -113,7 +113,7 @@
     <string name="close_session">세션 닫기</string>
     <string name="sessions_sorted_manually">수동 정렬로 전환됨</string>
     <string name="duplicate_session">세션 복제</string>
-    <string name="session_set_title">제목 설정</string>
+    <string name="session_set_title">제목 편집</string>
     <string name="session_title_hint">제목</string>
     <string name="session_title_prefix">제목 접두사</string>
     <string name="session_title_automatic">자동: %1$s</string>
@@ -157,13 +157,13 @@
     <string name="mosh_jump_hint">점프 호스트는 mosh 시작에만 사용됩니다. 이후 이 기기가 호스트와 직접 통신합니다. 직접 연결할 수 없으면 SSH를 사용하십시오.</string>
     <string name="field_startup_command">시작 명령</string>
     <string name="startup_command_hint">예: powershell.exe, wsl, zsh -l</string>
-    <string name="startup_command_tmux_note">터미널 다중화가 tmux일 때는 사용할 수 없음</string>
-    <string name="field_login_command">로그인 시 실행</string>
+    <string name="startup_command_tmux_note">터미널 멀티플렉서가 tmux로 설정된 경우 사용할 수 없음</string>
+    <string name="field_login_command">로그인 후 명령</string>
     <string name="login_command_hint">예: cd /var/www &amp;&amp; ls</string>
     <string name="session_connect_failed">연결 실패</string>
     <string name="session_ended">세션 종료됨</string>
     <string name="session_disconnected">연결이 끊어짐</string>
-    <string name="session_restrained">시스템이 백그라운드 네트워크 접근을 제한했을 수 있습니다. 연결 끊김을 줄이려면 백그라운드 사용을 허용하십시오.</string>
+    <string name="session_restrained">시스템에서 백그라운드 네트워크 사용을 제한했을 수 있습니다. 연결 끊김을 줄이려면 “배터리 최적화 무시”를 켜십시오.</string>
     <string name="session_tmux_hint">이 호스트에 tmux가 설정되어 있지 않습니다. 설정하면 연결이 끊겨도 프로그램이 중단되지 않습니다.</string>
     <string name="reconnect">다시 연결</string>
     <string name="offline">오프라인</string>
@@ -232,12 +232,12 @@
     <string name="up_to_date">최신 버전</string>
     <string name="new_version">%1$s 버전으로 업데이트</string>
     <string name="about_pitch_title">개선에 참여하기</string>
-    <string name="about_pitch_body">Moke Terminal은 오픈소스 프로젝트입니다. 피드백과 제안은 언제든 환영하며, 지인에게 공유해 주셔도 좋습니다.</string>
+    <string name="about_pitch_body">Moke Terminal은 오픈소스입니다. 버그 신고와 제안을 환영합니다.</string>
     <string name="about_feedback">피드백</string>
     <string name="about_share">공유</string>
     <string name="about_share_chooser">Moke Terminal 공유</string>
-    <string name="about_share_text">Moke Terminal — Android용 오픈소스 SSH / mosh / Telnet 터미널\n%1$s</string>
-    <string name="licenses_header">오픈소스 및 라이선스</string>
+    <string name="about_share_text">Moke Terminal — SSH, mosh, Telnet을 지원하는 오픈소스 크로스 플랫폼 터미널\n%1$s</string>
+    <string name="licenses_header">오픈소스 라이선스</string>
     <string name="licenses_body">Moke Terminal은 GPL-3.0-or-later 라이선스로 배포되며 아래 서드파티 구성 요소를 포함합니다.</string>
     <string name="licenses_app">앱 및 글꼴</string>
     <string name="licenses_terminal">터미널 엔진</string>
@@ -324,8 +324,8 @@
     <string name="ssh_unknown_host">호스트 이름을 확인할 수 없습니다.</string>
     <string name="ssh_connection_reset">SSH 연결이 닫혔습니다.</string>
     <string name="ssh_protocol_error">SSH 프로토콜 오류입니다.</string>
-    <string name="ssh_connection_lost">[SSH 연결 끊김: %1$s]</string>
-    <string name="startup_command_exited">[moke-terminal] 시작 명령 \"%1$s\" 종료됨 (%2$d)</string>
+    <string name="ssh_connection_lost">[moke-terminal] SSH 연결 끊김: %1$s</string>
+    <string name="startup_command_exited">[moke-terminal] 시작 명령 \"%1$s\" 종료됨, 종료 코드 %2$d</string>
     <string name="mosh_waiting_first">서버의 첫 응답을 기다리는 중…</string>
     <string name="mosh_waiting_server">서버 응답 대기 중 · %1$d초</string>
     <string name="mosh_waiting_ack">입력 확인 대기 중 · %1$d초</string>
@@ -334,7 +334,7 @@
     <string name="mosh_send_resumes">%1$s. 자동으로 재개됩니다.</string>
     <string name="mosh_no_answer">mosh 서버에서 UDP 응답이 없습니다. UDP 포트(기본 60000–61000)에 접근할 수 있는지 확인하십시오.</string>
     <string name="mosh_interrupted">mosh 연결이 중단되었습니다.</string>
-    <string name="mosh_client_starting">[moke-terminal] 포트 %1$d</string>
+    <string name="mosh_client_starting">[moke-terminal] mosh UDP 포트 %1$d</string>
     <string name="hostkey_first_seen">%1$s에 처음 연결했습니다. 호스트 지문 저장됨: %2$s</string>
     <string name="hostkey_first_seen_unsaved">%1$s에 처음 연결하여 이번에 신뢰했지만, 호스트 지문 %2$s 저장에 실패했습니다</string>
     <string name="hostkey_changed">호스트 키가 변경되었습니다. 다른 서버일 수 있어 연결을 거부했습니다.\n저장됨 %1$s\n이번 연결 %2$s</string>
@@ -383,16 +383,16 @@
     <string name="menu_terminal_input">터미널 및 입력</string>
     <string name="ignore_battery_optimizations">배터리 최적화 무시</string>
     <string name="ignore_battery_optimizations_desc">백그라운드나 화면이 꺼진 동안 연결 끊김을 줄입니다.</string>
-    <string name="action_allow_background">백그라운드 허용</string>
+    <string name="action_allow_background">배터리 최적화 무시</string>
     <string name="menu_background_wakelock">백그라운드에서 절전 방지</string>
     <string name="menu_background_wakelock_desc">화면이 꺼진 동안 연결 끊김을 줄입니다. 배터리를 더 사용합니다.</string>
     <string name="menu_ongoing_notification">고정 알림</string>
     <string name="section_ui">인터페이스</string>
     <string name="menu_tmux_scroll_setup">tmux 스크롤</string>
-    <string name="menu_tmux_scroll_setup_desc">스와이프로 tmux 기록을 스크롤합니다. 마우스 모드가 켜지며 다른 터미널에도 적용됩니다.</string>
+    <string name="menu_tmux_scroll_setup_desc">스와이프로 tmux 기록을 스크롤합니다. 서버의 tmux 마우스 모드와 기본 휠 바인딩이 바뀌어 다른 연결에도 영향을 줍니다.</string>
     <string name="menu_keep_screen_on">화면 켜짐 유지</string>
     <string name="update_found">새 버전 %1$s 사용 가능</string>
-    <string name="host_persistence">터미널 다중화</string>
+    <string name="host_persistence">터미널 멀티플렉서</string>
     <string name="persistence_none">없음</string>
     <string name="persistence_none_desc">연결이 끊기면 터미널의 프로그램이 중지될 수 있습니다.</string>
     <string name="persistence_tmux">tmux</string>
@@ -426,9 +426,9 @@
     <string name="font_note_jetbrains_mono_nerd_font">JetBrains Mono · Nerd 아이콘 지원</string>
     <string name="font_note_victor_mono">합자 지원 · 필기체 스타일 이탤릭</string>
     <string name="font_note_dejavu_sans_mono">폭넓은 문자 지원</string>
-    <string name="term_connect_failed">[연결 실패: %1$s]</string>
-    <string name="term_session_ended">[세션 종료됨]</string>
-    <string name="term_session_ended_code">[세션 종료됨, 종료 코드 %1$d]</string>
+    <string name="term_connect_failed">[moke-terminal] 연결 실패: %1$s</string>
+    <string name="term_session_ended">[moke-terminal] 세션 종료됨</string>
+    <string name="term_session_ended_code">[moke-terminal] 세션 종료됨, 종료 코드 %1$d</string>
     <string name="font_no_url">이 글꼴은 다운로드할 수 없습니다.</string>
     <string name="font_checksum_failed">다운로드한 파일이 불완전하거나 변조되었습니다. 다시 다운로드하십시오.</string>
     <string name="font_zip_entry_missing">다운로드한 압축 파일에 글꼴(%1$s)이 없습니다.</string>
@@ -481,11 +481,11 @@
     <string name="field_forward_ports">포워딩 포트</string>
     <string name="field_forward_ports_hint">5173, 8080</string>
     <string name="field_forward_ports_invalid">인식할 수 없음: %1$s</string>
-    <string name="alert_channel_name">터미널 알림</string>
-    <string name="menu_terminal_alerts">주의 알림</string>
+    <string name="alert_channel_name">세션 알림</string>
+    <string name="menu_terminal_alerts">세션 알림</string>
     <string name="menu_terminal_alerts_desc">원격 프로그램에 확인이 필요하거나 벨 또는 알림을 보낼 때 알립니다(보고 있는 세션 제외).</string>
     <string name="alerts_not_received">알림이 오지 않습니까?</string>
-    <string name="alerts_offer_title">백그라운드에서도 알림 받기</string>
+    <string name="alerts_offer_title">백그라운드 세션 알림</string>
     <string name="alerts_offer_body">원격 프로그램에 확인이 필요할 때 알림을 보냅니다.</string>
     <string name="action_not_again">다시 표시 안 함</string>
     <string name="action_allow">허용</string>
@@ -510,7 +510,7 @@
     <string name="net_err_target_refused">호스트가 연결을 거부했습니다.</string>
     <string name="net_err_timeout">연결 시간이 초과되었습니다.</string>
     <string name="net_err_proxy_unreachable">“%1$s” 프록시에 연결할 수 없습니다.</string>
-    <string name="net_err_proxy_auth">“%1$s” 프록시가 사용자 이름 또는 비밀번호를 거부했습니다.</string>
+    <string name="net_err_proxy_auth">“%1$s” 프록시 인증에 실패했습니다. 사용자 이름과 비밀번호를 확인하십시오.</string>
     <string name="net_err_proxy_refused">“%1$s” 프록시가 연결을 거부했습니다.</string>
     <string name="net_err_proxy_tls">“%1$s” 프록시의 인증서를 확인할 수 없습니다.</string>
     <string name="net_err_proxy_no_udp">“%1$s” 프록시는 UDP를 지원하지 않아 mosh에서 사용할 수 없습니다.</string>
@@ -537,7 +537,7 @@
     <string name="net_state_logged_in">로그인됨</string>
     <string name="net_state_active">사용 중</string>
     <string name="net_state_connected">연결됨</string>
-    <string name="net_state_waiting_browser">인증 대기 중</string>
+    <string name="net_state_waiting_browser">권한 부여 대기 중</string>
     <string name="net_state_waiting_approval">승인 대기 중</string>
     <string name="net_state_expired">로그인 만료됨</string>
     <string name="network_login_paused">네트워크가 저장되었습니다. 현재 로그인할 수 없습니다. 나중에 다시 시도하십시오.</string>
@@ -657,7 +657,7 @@
     <string name="store_failure_missing">이 항목은 삭제되었습니다. 필요하면 돌아가서 다시 추가하십시오.</string>
     <string name="store_failure_conflict">이 항목이 다른 곳에서 변경되었습니다. 돌아가서 다시 연 뒤 저장하십시오.</string>
     <string name="store_failure_duplicate_name">같은 이름의 항목이 이미 있습니다. 다른 이름을 선택하십시오.</string>
-    <string name="store_failure_tailnet_limit">Tailscale 네트워크 한도에 도달했습니다. 사용하지 않는 네트워크를 먼저 제거하십시오.</string>
+    <string name="store_failure_tailnet_limit">Tailscale 네트워크 수가 한도에 도달했습니다. 사용하지 않는 네트워크를 먼저 삭제하십시오.</string>
     <string name="store_failure_invalid">강조 표시된 필드를 확인하고 다시 시도하십시오.</string>
     <string name="networks_loading">저장된 네트워크 불러오는 중…</string>
     <string name="networks_unreadable">저장된 네트워크를 읽을 수 없습니다. 기존 데이터는 유지되었습니다.</string>
@@ -681,7 +681,7 @@
     <string name="terminal_keyboard_space_hidden">공간이 부족하여 키보드를 숨겼습니다.</string>
     <string name="tmux_name_invalid">마침표나 콜론이 없는 원격 세션 이름을 입력하십시오.</string>
     <string name="tmux_rename_title">원격 세션 이름 변경</string>
-    <string name="error_unexpected">문제가 발생했습니다. 다시 시도하십시오.</string>
+    <string name="error_unexpected">내부 오류가 발생했습니다. 다시 시도하십시오.</string>
     <string name="error_local_file">이 기기의 파일을 읽거나 쓸 수 없습니다.</string>
     <string name="form_action_failed">작업을 완료할 수 없습니다. 입력한 내용은 유지되었습니다. 다시 시도하십시오.</string>
     <string name="extra_key_slot">%1$d행 %2$d번 키: %3$s</string>
@@ -703,7 +703,7 @@
     <string name="viewer_local_path">페이지 폴더 외부에 있음</string>
     <string name="viewer_local_unsupported">이미지만 표시</string>
     <string name="viewer_local_limit">파일이 너무 큼</string>
-    <string name="viewer_local_unavailable">읽을 수 없음</string>
+    <string name="viewer_local_unavailable">파일을 읽을 수 없음</string>
     <string name="viewer_mode_preview">미리보기</string>
     <string name="viewer_mode_source">소스</string>
     <string name="viewer_mode_edit">편집</string>
@@ -740,7 +740,7 @@
     <string name="terminal_search_hint">터미널에서 찾기</string>
     <string name="telnet_cleartext_hint">Telnet은 비밀번호를 포함한 모든 내용을 평문으로 전송합니다.</string>
     <string name="telnet_connecting">[moke-terminal] %1$s에 연결 중(Telnet)…</string>
-    <string name="telnet_connection_lost">[Telnet 연결 끊김: %1$s]</string>
+    <string name="telnet_connection_lost">[moke-terminal] Telnet 연결 끊김: %1$s</string>
     <string name="telnet_connection_closed">연결 닫힘</string>
     <string name="field_telnet_charset">문자 인코딩</string>
     <string name="telnet_charset_utf8">UTF-8</string>
@@ -803,7 +803,7 @@
     <string name="list_close">목록 숨기기</string>
     <string name="list_open">목록 표시</string>
     <string name="panel_forwards">포워딩</string>
-    <string name="panel_telnet">Telnet에는 파일 및 포트 포워딩이 없습니다.</string>
+    <string name="panel_telnet">Telnet은 파일 작업과 포트 포워딩을 지원하지 않습니다.</string>
     <string name="session_switch">세션 전환</string>
     <string name="action_more_of">%1$s 추가 작업</string>
     <string name="action_of">%1$s: %2$s</string>

@@ -61,7 +61,7 @@
     <string name="move_replace_title">Заменить текущие данные?</string>
     <string name="move_replace_body">Перенос из старого приложения заменит хосты, ключи, сети и настройки в новом приложении. Это действие нельзя отменить.</string>
     <string name="move_end_sessions_title">Сначала завершите сессии</string>
-    <string name="move_end_sessions_body">Перенос перезапустит новое приложение. Сначала завершите его сессии и передачи.</string>
+    <string name="move_end_sessions_body">При переносе данных новое приложение перезапустится. Сначала завершите в нём все сессии и передачи.</string>
     <string name="move_wake_failed_title">Не удалось подключиться к старому приложению</string>
     <string name="move_wake_failed_body">Система заблокировала чтение из старого приложения. Сначала откройте старое приложение, затем вернитесь сюда.</string>
     <string name="move_stuck_title">Перенос не завершён</string>

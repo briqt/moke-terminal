@@ -10,12 +10,12 @@
     <string name="sync_config_unreadable_hint">WebDAV-Einstellungen können derzeit nicht gelesen werden. Erneut versuchen. Schlägt es weiter fehl, mit demselben Backup-Passwort neu verbinden. Backups auf WebDAV bleiben unberührt.</string>
     <string name="settings_started_over">Die Einstellungsdatei war beschädigt. Einstellungen wurden zurückgesetzt; die Originaldatei wurde behalten. Hosts, Schlüssel und Netzwerke bleiben unberührt.</string>
     <string name="sync_setup_webdav">Mit WebDAV verbinden</string>
-    <string name="sync_upload">Konfiguration hochladen</string>
+    <string name="sync_upload">Konfiguration dieses Geräts hochladen</string>
     <string name="sync_uploading">Verschlüsseln und hochladen…</string>
     <string name="sync_uploaded">Hochgeladen: %1$s</string>
     <string name="sync_backups">Backups auf WebDAV</string>
     <string name="sync_loading">Wird geladen…</string>
-    <string name="sync_no_backups">Keine Backups. Auf „Konfiguration hochladen“ tippen, um eines zu erstellen.</string>
+    <string name="sync_no_backups">Keine Backups. Auf „Konfiguration dieses Geräts hochladen“ tippen, um eines zu erstellen.</string>
     <string name="webdav_url">Server-URL</string>
     <string name="webdav_url_hint">Beginnt mit https://, z. B. https://dav.example.com/remote.php/dav/files/me/</string>
     <string name="webdav_url_invalid">Gültige Adresse beginnend mit https:// eingeben.</string>
@@ -33,8 +33,8 @@
     <string name="sync_password_mismatch">Die Passwörter stimmen nicht überein.</string>
     <string name="sync_password_note">Ohne dieses Passwort lassen sich Backups nicht wiederherstellen. Änderungen gelten nur für neue Backups.</string>
     <string name="sync_connecting">Verbinden…</string>
-    <string name="webdav_remove">WebDAV-Einrichtung entfernen</string>
-    <string name="webdav_remove_title">WebDAV-Einrichtung entfernen?</string>
+    <string name="webdav_remove">WebDAV-Einstellungen entfernen</string>
+    <string name="webdav_remove_title">WebDAV-Einstellungen entfernen?</string>
     <string name="webdav_remove_message">Nur die auf diesem Gerät gespeicherten Serverdaten und das Backup-Passwort werden entfernt. Backups auf WebDAV bleiben unberührt.</string>
     <string name="webdav_remove_action">Entfernen</string>
     <string name="sync_err_invalid_url">Ungültige Adresse. Muss mit https:// beginnen.</string>
@@ -149,13 +149,13 @@
     <string name="sync_file_reuse">Bisheriges Passwort</string>
     <string name="sync_file_other">Anderes Passwort</string>
     <string name="sync_file_reuse_hint">Die Datei wird mit dem Passwort für WebDAV-Backups verschlüsselt.</string>
-    <string name="sync_file_password_hint">Mindestens 8 Zeichen, besser 12 oder mehr. Ohne Passwort ist keine Wiederherstellung möglich.</string>
+    <string name="sync_file_password_hint">Mindestens 8 Zeichen, besser 12 oder mehr. Ohne Passwort lässt sich diese Datei nicht wiederherstellen.</string>
     <string name="sync_file_encrypt">Verschlüsseln und speichern</string>
     <string name="sync_file_loading">Lesen und entschlüsseln…</string>
     <string name="sync_file_unrecognized">Diese Datei ist kein Backup von Moke Terminal.</string>
-    <string name="sync_file_read_error">Datei nicht lesbar. Bitte prüfen und erneut versuchen.</string>
+    <string name="sync_file_read_error">Datei konnte nicht gelesen werden. Verfügbarkeit prüfen und erneut versuchen.</string>
     <string name="sync_file_save_error">Backup konnte nicht gespeichert werden. Wähle einen anderen Ordner.</string>
     <string name="sync_file_saved">Backup gespeichert</string>
-    <string name="sync_file_share_error">Dieses Backup kann nicht geteilt werden.</string>
+    <string name="sync_file_share_error">Dieses Backup konnte nicht geteilt werden.</string>
     <string name="sync_file_prefs">Einstellungen, die im Backup fehlen, bleiben unverändert.</string>
 </resources>

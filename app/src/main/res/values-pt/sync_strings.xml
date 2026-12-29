@@ -33,8 +33,8 @@
     <string name="sync_password_mismatch">As senhas não coincidem.</string>
     <string name="sync_password_note">Sem esta senha, não será possível restaurar os backups. Alterá-la afeta apenas backups novos.</string>
     <string name="sync_connecting">Conectando…</string>
-    <string name="webdav_remove">Remover configuração WebDAV</string>
-    <string name="webdav_remove_title">Remover configuração WebDAV?</string>
+    <string name="webdav_remove">Remover ajustes do WebDAV</string>
+    <string name="webdav_remove_title">Remover os ajustes do WebDAV?</string>
     <string name="webdav_remove_message">Apenas os dados do servidor e a senha de backup salvos neste dispositivo são removidos. Os backups no WebDAV não são afetados.</string>
     <string name="webdav_remove_action">Remover</string>
     <string name="sync_err_invalid_url">Endereço inválido. Deve começar com https://.</string>
@@ -154,13 +154,13 @@
     <string name="sync_file_reuse">Senha atual</string>
     <string name="sync_file_other">Outra senha</string>
     <string name="sync_file_reuse_hint">O arquivo será criptografado com a senha de backup do WebDAV.</string>
-    <string name="sync_file_password_hint">Use pelo menos 8 caracteres, de preferência 12 ou mais. Sem a senha não será possível restaurar o backup.</string>
+    <string name="sync_file_password_hint">Use pelo menos 8 caracteres, de preferência 12 ou mais. Sem a senha, não será possível restaurar este arquivo.</string>
     <string name="sync_file_encrypt">Criptografar e salvar</string>
     <string name="sync_file_loading">Lendo e descriptografando…</string>
     <string name="sync_file_unrecognized">Este arquivo não é um backup do Moke Terminal.</string>
-    <string name="sync_file_read_error">Não foi possível ler o arquivo. Verifique e tente novamente.</string>
+    <string name="sync_file_read_error">Não foi possível ler este arquivo. Verifique se ele está disponível e tente novamente.</string>
     <string name="sync_file_save_error">Não foi possível salvar o backup. Tente outra pasta.</string>
     <string name="sync_file_saved">Backup salvo</string>
-    <string name="sync_file_share_error">Não foi possível compartilhar o backup.</string>
+    <string name="sync_file_share_error">Não foi possível compartilhar este backup.</string>
     <string name="sync_file_prefs">As preferências ausentes do backup não serão alteradas.</string>
 </resources>

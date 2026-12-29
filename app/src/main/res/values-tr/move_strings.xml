@@ -9,7 +9,7 @@
     <string name="move_action_uninstall_old">Eski uygulamayı kaldır</string>
     <string name="move_action_allow">İzin ver</string>
     <string name="move_action_open_old">Eski uygulamayı aç</string>
-    <string name="move_action_replace_import">Değiştir ve aktar</string>
+    <string name="move_action_replace_import">Değiştir ve taşı</string>
     <string name="move_action_update_old">Eskisini güncelle ve taşı</string>
 
     <string name="move_handed_title">Bir adım kaldı</string>
@@ -25,7 +25,7 @@
         <item quantity="other">%1$d aktarım sürüyor. Tamamlanmamış aktarımlar kaldırmadan sonra devam edemez.</item>
     </plurals>
 
-    <string name="move_new_entry_import">Eski uygulamadan içe aktar</string>
+    <string name="move_new_entry_import">Eski uygulamadan veri taşı</string>
     <string name="move_new_entry_subtitle">Sunucuları, anahtarları, ağları ve ayarları taşı</string>
     <string name="move_start_title">Eski uygulamadan taşı</string>
     <string name="move_start_body">Taşınacaklar: %1$s.</string>
@@ -55,9 +55,9 @@
     <string name="move_err_newer">Eski uygulama daha yeni bir sürüm. Önce yeni uygulamayı güncelleyin, ardından tekrar deneyin.</string>
 
     <string name="move_replace_title">Mevcut veriler değiştirilsin mi?</string>
-    <string name="move_replace_body">Eski uygulamadan içe aktarma, yeni uygulamadaki mevcut sunucuları, anahtarları, ağları ve ayarları değiştirir. Bu işlem geri alınamaz.</string>
+    <string name="move_replace_body">Eski uygulamadan taşınan veriler yeni uygulamadaki sunucuların, anahtarların, ağların ve ayarların yerini alır. Bu işlem geri alınamaz.</string>
     <string name="move_end_sessions_title">Önce oturumları sonlandırın</string>
-    <string name="move_end_sessions_body">İçe aktarma yeni uygulamayı yeniden başlatır. Önce oturumlarını ve aktarımlarını sonlandırın.</string>
+    <string name="move_end_sessions_body">Veri taşıma işlemi yeni uygulamayı yeniden başlatır. Önce yeni uygulamadaki oturumları ve aktarımları sonlandırın.</string>
     <string name="move_wake_failed_title">Eski uygulamaya ulaşılamadı</string>
     <string name="move_wake_failed_body">Sistem eski uygulamadan okumayı engelledi. Önce eski uygulamayı açın, ardından buraya dönün.</string>
     <string name="move_stuck_title">Taşıma tamamlanmadı</string>

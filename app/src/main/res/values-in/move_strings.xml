@@ -9,7 +9,7 @@
     <string name="move_action_uninstall_old">Hapus aplikasi lama</string>
     <string name="move_action_allow">Izinkan</string>
     <string name="move_action_open_old">Buka aplikasi lama</string>
-    <string name="move_action_replace_import">Ganti dan impor</string>
+    <string name="move_action_replace_import">Ganti dan pindahkan</string>
     <string name="move_action_update_old">Perbarui yang lama dan pindahkan</string>
 
     <string name="move_handed_title">Tinggal satu langkah</string>
@@ -23,7 +23,7 @@
         <item quantity="other">%1$d transfer sedang berlangsung. Transfer yang belum selesai tidak dapat dilanjutkan setelah dihapus.</item>
     </plurals>
 
-    <string name="move_new_entry_import">Impor dari aplikasi lama</string>
+    <string name="move_new_entry_import">Pindahkan data dari aplikasi lama</string>
     <string name="move_new_entry_subtitle">Pindahkan host, kunci, jaringan, dan pengaturan</string>
     <string name="move_start_title">Pindahkan dari aplikasi lama</string>
     <string name="move_start_body">Yang akan dipindahkan: %1$s.</string>
@@ -53,9 +53,9 @@
     <string name="move_err_newer">Aplikasi lama menggunakan versi lebih baru. Perbarui aplikasi baru terlebih dahulu, lalu coba lagi.</string>
 
     <string name="move_replace_title">Ganti data saat ini?</string>
-    <string name="move_replace_body">Mengimpor dari aplikasi lama akan mengganti host, kunci, jaringan, dan pengaturan di aplikasi baru. Tindakan ini tidak dapat dibatalkan.</string>
+    <string name="move_replace_body">Memindahkan data dari aplikasi lama akan mengganti host, kunci, jaringan, dan setelan di aplikasi baru. Tindakan ini tidak dapat dibatalkan.</string>
     <string name="move_end_sessions_title">Akhiri sesi terlebih dahulu</string>
-    <string name="move_end_sessions_body">Mengimpor akan memulai ulang aplikasi baru. Akhiri sesi dan transfernya terlebih dahulu.</string>
+    <string name="move_end_sessions_body">Pemindahan data akan memulai ulang aplikasi baru. Akhiri sesi dan transfer di aplikasi baru terlebih dahulu.</string>
     <string name="move_wake_failed_title">Tidak dapat menjangkau aplikasi lama</string>
     <string name="move_wake_failed_body">Sistem memblokir pembacaan dari aplikasi lama. Buka aplikasi lama terlebih dahulu, lalu kembali ke sini.</string>
     <string name="move_stuck_title">Pemindahan belum selesai</string>

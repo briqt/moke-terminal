@@ -24,10 +24,10 @@
     <string name="tmux_open">Sesiones remotas de este host…</string>
     <string name="tmux_new">Nueva sesión remota</string>
     <string name="tmux_attach">Abrir</string>
-    <string name="tmux_return">Volver</string>
+    <string name="tmux_return">Volver a la sesión</string>
     <string name="tmux_take_over">Tomar el control</string>
     <string name="tmux_rename">Renombrar</string>
-    <string name="tmux_detach">Desconectar todos los clientes</string>
+    <string name="tmux_detach">Cerrar todas las conexiones</string>
     <string name="tmux_kill">Finalizar sesión remota</string>
     <plurals name="tmux_windows">
         <item quantity="one">%1$d ventana</item>
@@ -35,14 +35,14 @@
         <item quantity="other">%1$d ventanas</item>
     </plurals>
     <plurals name="tmux_clients">
-        <item quantity="one">%1$d cliente</item>
-        <item quantity="many">%1$d clientes</item>
-        <item quantity="other">%1$d clientes</item>
+        <item quantity="one">%1$d conexión</item>
+        <item quantity="many">%1$d conexiones</item>
+        <item quantity="other">%1$d conexiones</item>
     </plurals>
     <plurals name="tmux_other_clients">
-        <item quantity="one">%1$d cliente más</item>
-        <item quantity="many">%1$d clientes más</item>
-        <item quantity="other">%1$d clientes más</item>
+        <item quantity="one">%1$d conexión más</item>
+        <item quantity="many">%1$d conexiones más</item>
+        <item quantity="other">%1$d conexiones más</item>
     </plurals>
     <string name="tmux_current">Actual</string>
     <string name="tmux_opened">Abierta</string>
@@ -66,15 +66,15 @@
     <string name="tmux_via_jump">vía %1$s</string>
     <string name="tmux_take_over_confirm_title">¿Tomar el control de la sesión remota?</string>
     <plurals name="tmux_take_over_confirm_message">
-        <item quantity="one">Se desconectará %1$d cliente de «%2$s» y se conectará este dispositivo. Los programas de la sesión remota seguirán ejecutándose.</item>
-        <item quantity="many">Se desconectarán %1$d clientes de «%2$s» y se conectará este dispositivo. Los programas de la sesión remota seguirán ejecutándose.</item>
-        <item quantity="other">Se desconectarán %1$d clientes de «%2$s» y se conectará este dispositivo. Los programas de la sesión remota seguirán ejecutándose.</item>
+        <item quantity="one">Se cerrará %1$d conexión a «%2$s» y se conectará este dispositivo. Los programas de la sesión remota seguirán ejecutándose.</item>
+        <item quantity="many">Se cerrarán %1$d conexiones a «%2$s» y se conectará este dispositivo. Los programas de la sesión remota seguirán ejecutándose.</item>
+        <item quantity="other">Se cerrarán %1$d conexiones a «%2$s» y se conectará este dispositivo. Los programas de la sesión remota seguirán ejecutándose.</item>
     </plurals>
-    <string name="tmux_detach_confirm_title">¿Desconectar todos los clientes?</string>
+    <string name="tmux_detach_confirm_title">¿Cerrar todas las conexiones?</string>
     <plurals name="tmux_detach_confirm_message">
-        <item quantity="one">Se desconectará %1$d cliente de «%2$s». Los programas de la sesión remota seguirán ejecutándose.</item>
-        <item quantity="many">Se desconectarán %1$d clientes de «%2$s». Los programas de la sesión remota seguirán ejecutándose.</item>
-        <item quantity="other">Se desconectarán %1$d clientes de «%2$s». Los programas de la sesión remota seguirán ejecutándose.</item>
+        <item quantity="one">Se cerrará %1$d conexión a «%2$s». Los programas de la sesión remota seguirán ejecutándose.</item>
+        <item quantity="many">Se cerrarán %1$d conexiones a «%2$s». Los programas de la sesión remota seguirán ejecutándose.</item>
+        <item quantity="other">Se cerrarán %1$d conexiones a «%2$s». Los programas de la sesión remota seguirán ejecutándose.</item>
     </plurals>
     <string name="tmux_kill_confirm_title">¿Finalizar sesión remota?</string>
     <string name="tmux_kill_confirm_message">Los programas en «%1$s» se detendrán. Esta acción no se puede deshacer.</string>
@@ -93,14 +93,14 @@
     <string name="tmux_close_message">Desconectar mantiene la sesión remota. Finalizar la sesión remota detiene sus programas.</string>
     <string name="tmux_close_unknown">No se pudo comprobar la sesión remota. Cerrar la conexión puede detener los programas en ejecución.</string>
     <plurals name="tmux_close_other_clients">
-        <item quantity="one">Finalizar la sesión remota también desconectará %1$d cliente más.</item>
-        <item quantity="many">Finalizar la sesión remota también desconectará %1$d clientes más.</item>
-        <item quantity="other">Finalizar la sesión remota también desconectará %1$d clientes más.</item>
+        <item quantity="one">Al finalizar la sesión remota también se cerrará %1$d conexión más.</item>
+        <item quantity="many">Al finalizar la sesión remota también se cerrarán %1$d conexiones más.</item>
+        <item quantity="other">Al finalizar la sesión remota también se cerrarán %1$d conexiones más.</item>
     </plurals>
     <plurals name="tmux_end_clients">
-        <item quantity="one">También desconectará %1$d cliente.</item>
-        <item quantity="many">También desconectará %1$d clientes.</item>
-        <item quantity="other">También desconectará %1$d clientes.</item>
+        <item quantity="one">También se cerrará %1$d conexión.</item>
+        <item quantity="many">También se cerrarán %1$d conexiones.</item>
+        <item quantity="other">También se cerrarán %1$d conexiones.</item>
     </plurals>
     <string name="tmux_remote_ended">Sesión remota finalizada</string>
     <string name="tmux_target_changed">El destino de conexión cambió. Vuelve a seleccionar una sesión remota.</string>
@@ -116,7 +116,7 @@
     <string name="session_ended_short">Finalizada</string>
     <string name="session_disconnected_short">Desconectada</string>
     <string name="session_bell">Campana</string>
-    <string name="session_waits_permission">Esperando aprobación</string>
+    <string name="session_waits_permission">Esperando permiso</string>
     <string name="session_waits_answer">Esperando respuesta</string>
     <string name="session_waits_login">Esperando inicio de sesión</string>
     <string name="session_done">Terminado</string>
@@ -127,7 +127,7 @@
     <string name="close_session">Cerrar sesión</string>
     <string name="sessions_sorted_manually">Orden cambiado a manual</string>
     <string name="duplicate_session">Duplicar sesión</string>
-    <string name="session_set_title">Establecer título</string>
+    <string name="session_set_title">Editar título</string>
     <string name="session_title_hint">Título</string>
     <string name="session_title_prefix">Prefijo del título</string>
     <string name="session_title_automatic">Automático: %1$s</string>
@@ -171,13 +171,13 @@
     <string name="mosh_jump_hint">El host de salto solo inicia mosh. Después, este dispositivo se comunica directamente con el host. Si no puede llegar directamente, usa SSH.</string>
     <string name="field_startup_command">Comando de inicio</string>
     <string name="startup_command_hint">p. ej., powershell.exe, wsl, zsh -l</string>
-    <string name="startup_command_tmux_note">No disponible cuando la multiplexación de terminal es tmux</string>
-    <string name="field_login_command">Ejecutar al iniciar sesión</string>
+    <string name="startup_command_tmux_note">No disponible si el multiplexor de terminal es tmux</string>
+    <string name="field_login_command">Comando tras iniciar sesión</string>
     <string name="login_command_hint">p. ej., cd /var/www &amp;&amp; ls</string>
     <string name="session_connect_failed">Error de conexión</string>
     <string name="session_ended">Sesión finalizada</string>
     <string name="session_disconnected">Conexión perdida</string>
-    <string name="session_restrained">Es posible que el sistema haya restringido la red en segundo plano. Permite el uso en segundo plano para reducir desconexiones.</string>
+    <string name="session_restrained">Puede que el sistema haya restringido el acceso a la red en segundo plano. Activa «Ignorar optimización de batería» para reducir las desconexiones.</string>
     <string name="session_tmux_hint">tmux no está activado en este host. Si lo activas, los programas siguen ejecutándose si se pierde la conexión.</string>
     <string name="reconnect">Reconectar</string>
     <string name="offline">sin conexión</string>
@@ -246,12 +246,12 @@
     <string name="up_to_date">Actualizado</string>
     <string name="new_version">Actualizar a %1$s</string>
     <string name="about_pitch_title">Ayuda a mejorarlo</string>
-    <string name="about_pitch_body">Moke Terminal es de código abierto. Se agradecen comentarios, sugerencias y compartirlo con amigos.</string>
+    <string name="about_pitch_body">Moke Terminal es de código abierto. Agradecemos los informes de errores y las sugerencias.</string>
     <string name="about_feedback">Comentarios</string>
     <string name="about_share">Compartir</string>
     <string name="about_share_chooser">Compartir Moke Terminal</string>
-    <string name="about_share_text">Moke Terminal, un terminal SSH / mosh / Telnet de código abierto para Android\n%1$s</string>
-    <string name="licenses_header">Código abierto y licencias</string>
+    <string name="about_share_text">Moke Terminal, un terminal multiplataforma de código abierto para SSH, mosh y Telnet\n%1$s</string>
+    <string name="licenses_header">Licencias de código abierto</string>
     <string name="licenses_body">Moke Terminal se publica bajo GPL-3.0-or-later e incluye los componentes de terceros siguientes.</string>
     <string name="licenses_app">App y fuentes</string>
     <string name="licenses_terminal">Motor de terminal</string>
@@ -338,8 +338,8 @@
     <string name="ssh_unknown_host">No se pudo resolver el nombre del host.</string>
     <string name="ssh_connection_reset">Se cerró la conexión SSH.</string>
     <string name="ssh_protocol_error">Error de protocolo SSH.</string>
-    <string name="ssh_connection_lost">[Conexión SSH perdida: %1$s]</string>
-    <string name="startup_command_exited">[moke-terminal] el comando de inicio \"%1$s\" salió con código %2$d</string>
+    <string name="ssh_connection_lost">[moke-terminal] Se perdió la conexión SSH: %1$s</string>
+    <string name="startup_command_exited">[moke-terminal] El comando de inicio «%1$s» finalizó con el código de salida %2$d</string>
     <string name="mosh_waiting_first">Esperando la primera respuesta del servidor…</string>
     <string name="mosh_waiting_server">Esperando respuesta del servidor · %1$d s</string>
     <string name="mosh_waiting_ack">Esperando confirmación de entrada · %1$d s</string>
@@ -348,7 +348,7 @@
     <string name="mosh_send_resumes">%1$s. Se reanudará automáticamente.</string>
     <string name="mosh_no_answer">Sin respuesta UDP del servidor mosh. Comprueba que sus puertos UDP (60000–61000 por defecto) sean accesibles.</string>
     <string name="mosh_interrupted">Se interrumpió la conexión mosh.</string>
-    <string name="mosh_client_starting">[moke-terminal] Puerto %1$d</string>
+    <string name="mosh_client_starting">[moke-terminal] Puerto UDP de mosh: %1$d</string>
     <string name="hostkey_first_seen">Primera conexión a %1$s; huella digital del host guardada: %2$s</string>
     <string name="hostkey_first_seen_unsaved">Primera conexión a %1$s; se confió esta vez, pero no se pudo guardar la huella digital %2$s</string>
     <string name="hostkey_changed">La clave del host ha cambiado. Puede tratarse de otro servidor. Conexión rechazada.\nGuardada %1$s\nEsta conexión %2$s</string>
@@ -397,16 +397,16 @@
     <string name="menu_terminal_input">Terminal y entrada</string>
     <string name="ignore_battery_optimizations">Ignorar optimización de batería</string>
     <string name="ignore_battery_optimizations_desc">Reduce desconexiones en segundo plano o con la pantalla apagada.</string>
-    <string name="action_allow_background">Permitir segundo plano</string>
+    <string name="action_allow_background">Ignorar optimización de batería</string>
     <string name="menu_background_wakelock">Mantener activo en segundo plano</string>
     <string name="menu_background_wakelock_desc">Reduce desconexiones con la pantalla apagada. Consume más batería.</string>
     <string name="menu_ongoing_notification">Notificación permanente</string>
     <string name="section_ui">Interfaz</string>
     <string name="menu_tmux_scroll_setup">Desplazamiento en tmux</string>
-    <string name="menu_tmux_scroll_setup_desc">Desliza el historial de tmux. Activa el ratón, también en otros terminales.</string>
+    <string name="menu_tmux_scroll_setup_desc">Desliza para recorrer el historial de tmux. Cambia el modo de ratón y las acciones predeterminadas de la rueda en el servidor tmux. Afecta a otras conexiones.</string>
     <string name="menu_keep_screen_on">Mantener pantalla activa</string>
     <string name="update_found">Nueva versión %1$s disponible</string>
-    <string name="host_persistence">Multiplexación de terminal</string>
+    <string name="host_persistence">Multiplexor de terminal</string>
     <string name="persistence_none">Ninguna</string>
     <string name="persistence_none_desc">Al desconectar, los programas del terminal pueden detenerse.</string>
     <string name="persistence_tmux">tmux</string>
@@ -440,9 +440,9 @@
     <string name="font_note_jetbrains_mono_nerd_font">JetBrains Mono · Iconos Nerd</string>
     <string name="font_note_victor_mono">Ligaduras · Cursivas manuscritas</string>
     <string name="font_note_dejavu_sans_mono">Amplia cobertura de caracteres</string>
-    <string name="term_connect_failed">[error de conexión: %1$s]</string>
-    <string name="term_session_ended">[sesión finalizada]</string>
-    <string name="term_session_ended_code">[sesión finalizada, código de salida %1$d]</string>
+    <string name="term_connect_failed">[moke-terminal] Error de conexión: %1$s</string>
+    <string name="term_session_ended">[moke-terminal] Sesión finalizada</string>
+    <string name="term_session_ended_code">[moke-terminal] Sesión finalizada con el código de salida %1$d</string>
     <string name="font_no_url">Esta fuente no se puede descargar.</string>
     <string name="font_checksum_failed">El archivo descargado está incompleto o alterado. Descárgalo de nuevo.</string>
     <string name="font_zip_entry_missing">El archivo descargado no contiene la fuente (%1$s).</string>
@@ -497,11 +497,11 @@
     <string name="field_forward_ports">Puertos a reenviar</string>
     <string name="field_forward_ports_hint">5173, 8080</string>
     <string name="field_forward_ports_invalid">No reconocido: %1$s</string>
-    <string name="alert_channel_name">Alertas del terminal</string>
-    <string name="menu_terminal_alerts">Notificaciones de aviso</string>
+    <string name="alert_channel_name">Alertas de sesión</string>
+    <string name="menu_terminal_alerts">Alertas de sesión</string>
     <string name="menu_terminal_alerts_desc">Avisa si un programa remoto requiere atención, suena o notifica, salvo en la sesión abierta.</string>
     <string name="alerts_not_received">¿No recibes avisos?</string>
-    <string name="alerts_offer_title">Recibir avisos en segundo plano</string>
+    <string name="alerts_offer_title">Alertas de sesión en segundo plano</string>
     <string name="alerts_offer_body">Una notificación avisa cuando un programa remoto requiere atención.</string>
     <string name="action_not_again">No volver a mostrar</string>
     <string name="action_allow">Permitir</string>
@@ -526,7 +526,7 @@
     <string name="net_err_target_refused">El host rechazó la conexión.</string>
     <string name="net_err_timeout">Tiempo de espera de conexión agotado.</string>
     <string name="net_err_proxy_unreachable">No se pudo conectar con el proxy «%1$s».</string>
-    <string name="net_err_proxy_auth">El proxy «%1$s» rechazó el usuario o la contraseña.</string>
+    <string name="net_err_proxy_auth">Error de autenticación con el proxy «%1$s». Comprueba el nombre de usuario y la contraseña.</string>
     <string name="net_err_proxy_refused">El proxy «%1$s» rechazó la conexión.</string>
     <string name="net_err_proxy_tls">No se pudo verificar el certificado del proxy «%1$s».</string>
     <string name="net_err_proxy_no_udp">El proxy «%1$s» no admite UDP, por lo que mosh no puede usarlo.</string>
@@ -683,7 +683,7 @@
     <string name="store_failure_missing">Este elemento fue eliminado. Vuelve atrás y añádelo de nuevo si lo necesitas.</string>
     <string name="store_failure_conflict">Este elemento cambió en otro lugar. Vuelve atrás y ábrelo de nuevo antes de guardar.</string>
     <string name="store_failure_duplicate_name">Ya existe una entrada con este nombre. Elige otro nombre.</string>
-    <string name="store_failure_tailnet_limit">Se alcanzó el límite de redes Tailscale. Quita primero una red sin usar.</string>
+    <string name="store_failure_tailnet_limit">Se alcanzó el límite de redes de Tailscale. Elimina primero una red que ya no uses.</string>
     <string name="store_failure_invalid">Comprueba los campos resaltados e inténtalo de nuevo.</string>
     <string name="networks_loading">Cargando redes guardadas…</string>
     <string name="networks_unreadable">No se pudieron leer las redes guardadas. Los datos almacenados se han conservado.</string>
@@ -707,7 +707,7 @@
     <string name="terminal_keyboard_space_hidden">Espacio insuficiente. Teclado oculto.</string>
     <string name="tmux_name_invalid">Introduce un nombre de sesión remota sin puntos ni dos puntos.</string>
     <string name="tmux_rename_title">Renombrar sesión remota</string>
-    <string name="error_unexpected">Algo salió mal. Inténtalo de nuevo.</string>
+    <string name="error_unexpected">Se produjo un error interno. Inténtalo de nuevo.</string>
     <string name="error_local_file">No se pudo leer o escribir un archivo en este dispositivo.</string>
     <string name="form_action_failed">No se pudo completar la acción. Se conserva tu entrada. Inténtalo de nuevo.</string>
     <string name="extra_key_slot">Fila %1$d, tecla %2$d: %3$s</string>
@@ -731,7 +731,7 @@
     <string name="viewer_local_path">Fuera de la carpeta de la página</string>
     <string name="viewer_local_unsupported">Solo se muestran imágenes</string>
     <string name="viewer_local_limit">Archivo demasiado grande</string>
-    <string name="viewer_local_unavailable">No se pudo leer</string>
+    <string name="viewer_local_unavailable">No se pudo leer el archivo</string>
     <string name="viewer_mode_preview">Vista previa</string>
     <string name="viewer_mode_source">Código</string>
     <string name="viewer_mode_edit">Editar</string>
@@ -768,7 +768,7 @@
     <string name="terminal_search_hint">Buscar en el terminal</string>
     <string name="telnet_cleartext_hint">Telnet envía todo, incluidas las contraseñas, en texto plano.</string>
     <string name="telnet_connecting">[moke-terminal] Conectando a %1$s (Telnet)…</string>
-    <string name="telnet_connection_lost">[Conexión Telnet perdida: %1$s]</string>
+    <string name="telnet_connection_lost">[moke-terminal] Se perdió la conexión Telnet: %1$s</string>
     <string name="telnet_connection_closed">conexión cerrada</string>
     <string name="field_telnet_charset">Codificación de caracteres</string>
     <string name="telnet_charset_utf8">UTF-8</string>
@@ -841,7 +841,7 @@
     <string name="list_close">Ocultar lista</string>
     <string name="list_open">Mostrar lista</string>
     <string name="panel_forwards">Reenvíos</string>
-    <string name="panel_telnet">Telnet no dispone de archivos ni reenvíos de puertos.</string>
+    <string name="panel_telnet">Telnet no admite operaciones con archivos ni reenvío de puertos.</string>
     <string name="session_switch">Cambiar sesión</string>
     <string name="action_more_of">Más para %1$s</string>
     <string name="action_of">%1$s: %2$s</string>

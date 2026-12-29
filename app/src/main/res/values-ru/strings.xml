@@ -24,10 +24,10 @@
     <string name="tmux_open">Удалённые сессии этого хоста…</string>
     <string name="tmux_new">Новая удалённая сессия</string>
     <string name="tmux_attach">Открыть</string>
-    <string name="tmux_return">Вернуться</string>
+    <string name="tmux_return">Вернуться к сессии</string>
     <string name="tmux_take_over">Перехватить</string>
     <string name="tmux_rename">Переименовать</string>
-    <string name="tmux_detach">Отключить клиентов</string>
+    <string name="tmux_detach">Закрыть все подключения</string>
     <string name="tmux_kill">Завершить удалённую сессию</string>
     <plurals name="tmux_windows">
         <item quantity="one">%1$d окно</item>
@@ -36,16 +36,16 @@
         <item quantity="other">%1$d окна</item>
     </plurals>
     <plurals name="tmux_clients">
-        <item quantity="one">%1$d клиент</item>
-        <item quantity="few">%1$d клиента</item>
-        <item quantity="many">%1$d клиентов</item>
-        <item quantity="other">%1$d клиента</item>
+        <item quantity="one">%1$d подключение</item>
+        <item quantity="few">%1$d подключения</item>
+        <item quantity="many">%1$d подключений</item>
+        <item quantity="other">%1$d подключения</item>
     </plurals>
     <plurals name="tmux_other_clients">
-        <item quantity="one">Ещё %1$d клиент</item>
-        <item quantity="few">Ещё %1$d клиента</item>
-        <item quantity="many">Ещё %1$d клиентов</item>
-        <item quantity="other">Ещё %1$d клиента</item>
+        <item quantity="one">Ещё %1$d подключение</item>
+        <item quantity="few">Ещё %1$d подключения</item>
+        <item quantity="many">Ещё %1$d подключений</item>
+        <item quantity="other">Ещё %1$d подключения</item>
     </plurals>
     <string name="tmux_current">Текущая</string>
     <string name="tmux_opened">Открыта</string>
@@ -69,17 +69,17 @@
     <string name="tmux_via_jump">через %1$s</string>
     <string name="tmux_take_over_confirm_title">Перехватить удалённую сессию?</string>
     <plurals name="tmux_take_over_confirm_message">
-        <item quantity="one">Отключит %1$d клиент от «%2$s» и подключит это устройство. Программы в удалённой сессии продолжат работу.</item>
-        <item quantity="few">Отключит %1$d клиента от «%2$s» и подключит это устройство. Программы в удалённой сессии продолжат работу.</item>
-        <item quantity="many">Отключит %1$d клиентов от «%2$s» и подключит это устройство. Программы в удалённой сессии продолжат работу.</item>
-        <item quantity="other">Отключит %1$d клиента от «%2$s» и подключит это устройство. Программы в удалённой сессии продолжат работу.</item>
+        <item quantity="one">Приложение закроет %1$d подключение к сессии «%2$s» и подключит к ней это устройство. Программы в удалённой сессии продолжат работу.</item>
+        <item quantity="few">Приложение закроет %1$d подключения к сессии «%2$s» и подключит к ней это устройство. Программы в удалённой сессии продолжат работу.</item>
+        <item quantity="many">Приложение закроет %1$d подключений к сессии «%2$s» и подключит к ней это устройство. Программы в удалённой сессии продолжат работу.</item>
+        <item quantity="other">Приложение закроет %1$d подключения к сессии «%2$s» и подключит к ней это устройство. Программы в удалённой сессии продолжат работу.</item>
     </plurals>
-    <string name="tmux_detach_confirm_title">Отключить всех клиентов?</string>
+    <string name="tmux_detach_confirm_title">Закрыть все подключения?</string>
     <plurals name="tmux_detach_confirm_message">
-        <item quantity="one">Отключит %1$d клиент от «%2$s». Программы в удалённой сессии продолжат работу.</item>
-        <item quantity="few">Отключит %1$d клиента от «%2$s». Программы в удалённой сессии продолжат работу.</item>
-        <item quantity="many">Отключит %1$d клиентов от «%2$s». Программы в удалённой сессии продолжат работу.</item>
-        <item quantity="other">Отключит %1$d клиента от «%2$s». Программы в удалённой сессии продолжат работу.</item>
+        <item quantity="one">Приложение закроет %1$d подключение к сессии «%2$s». Программы в удалённой сессии продолжат работу.</item>
+        <item quantity="few">Приложение закроет %1$d подключения к сессии «%2$s». Программы в удалённой сессии продолжат работу.</item>
+        <item quantity="many">Приложение закроет %1$d подключений к сессии «%2$s». Программы в удалённой сессии продолжат работу.</item>
+        <item quantity="other">Приложение закроет %1$d подключения к сессии «%2$s». Программы в удалённой сессии продолжат работу.</item>
     </plurals>
     <string name="tmux_kill_confirm_title">Завершить удалённую сессию?</string>
     <string name="tmux_kill_confirm_message">Программы в «%1$s» будут остановлены. Это действие нельзя отменить.</string>
@@ -98,16 +98,16 @@
     <string name="tmux_close_message">Отключение сохранит удалённую сессию. Завершение удалённой сессии остановит её программы.</string>
     <string name="tmux_close_unknown">Не удалось проверить удалённую сессию. Закрытие подключения может остановить запущенные программы.</string>
     <plurals name="tmux_close_other_clients">
-        <item quantity="one">Завершение удалённой сессии также отключит ещё %1$d клиент.</item>
-        <item quantity="few">Завершение удалённой сессии также отключит ещё %1$d клиента.</item>
-        <item quantity="many">Завершение удалённой сессии также отключит ещё %1$d клиентов.</item>
-        <item quantity="other">Завершение удалённой сессии также отключит ещё %1$d клиента.</item>
+        <item quantity="one">При завершении удалённой сессии приложение закроет ещё %1$d подключение.</item>
+        <item quantity="few">При завершении удалённой сессии приложение закроет ещё %1$d подключения.</item>
+        <item quantity="many">При завершении удалённой сессии приложение закроет ещё %1$d подключений.</item>
+        <item quantity="other">При завершении удалённой сессии приложение закроет ещё %1$d подключения.</item>
     </plurals>
     <plurals name="tmux_end_clients">
-        <item quantity="one">Также отключит %1$d клиент.</item>
-        <item quantity="few">Также отключит %1$d клиента.</item>
-        <item quantity="many">Также отключит %1$d клиентов.</item>
-        <item quantity="other">Также отключит %1$d клиента.</item>
+        <item quantity="one">Приложение также закроет %1$d подключение.</item>
+        <item quantity="few">Приложение также закроет %1$d подключения.</item>
+        <item quantity="many">Приложение также закроет %1$d подключений.</item>
+        <item quantity="other">Приложение также закроет %1$d подключения.</item>
     </plurals>
     <string name="tmux_remote_ended">Удалённая сессия завершена</string>
     <string name="tmux_target_changed">Цель подключения изменилась. Выберите удалённую сессию заново.</string>
@@ -134,7 +134,7 @@
     <string name="close_session">Закрыть сессию</string>
     <string name="sessions_sorted_manually">Включена ручная сортировка</string>
     <string name="duplicate_session">Дублировать сессию</string>
-    <string name="session_set_title">Задать заголовок</string>
+    <string name="session_set_title">Изменить заголовок</string>
     <string name="session_title_hint">Заголовок</string>
     <string name="session_title_prefix">Префикс заголовка</string>
     <string name="session_title_automatic">Авто: %1$s</string>
@@ -178,13 +178,13 @@
     <string name="mosh_jump_hint">Jump-хост используется только для запуска mosh. Далее устройство общается с хостом напрямую. Если прямой доступ невозможен, используйте SSH.</string>
     <string name="field_startup_command">Команда запуска</string>
     <string name="startup_command_hint">Напр.: powershell.exe, wsl, zsh -l</string>
-    <string name="startup_command_tmux_note">Недоступно при мультиплексировании через tmux</string>
-    <string name="field_login_command">Выполнить при входе</string>
+    <string name="startup_command_tmux_note">Недоступно, если в качестве мультиплексора терминала выбран tmux</string>
+    <string name="field_login_command">Команда после входа</string>
     <string name="login_command_hint">Напр.: cd /var/www &amp;&amp; ls</string>
     <string name="session_connect_failed">Сбой подключения</string>
     <string name="session_ended">Сессия завершена</string>
     <string name="session_disconnected">Соединение прервано</string>
-    <string name="session_restrained">Система могла ограничить доступ к сети в фоне. Разрешите работу в фоне, чтобы уменьшить обрывы.</string>
+    <string name="session_restrained">Возможно, система ограничила доступ к сети в фоновом режиме. Чтобы сократить число разрывов подключения, включите «Без оптимизации батареи».</string>
     <string name="session_tmux_hint">Для этого хоста tmux не включён. Когда он включён, программы продолжают работу при обрыве соединения.</string>
     <string name="reconnect">Переподключить</string>
     <string name="offline">не в сети</string>
@@ -253,12 +253,12 @@
     <string name="up_to_date">Актуальная версия</string>
     <string name="new_version">Обновить до %1$s</string>
     <string name="about_pitch_title">Помогите улучшить</string>
-    <string name="about_pitch_body">Moke Terminal — проект с открытым исходным кодом. Приветствуются отзывы, предложения и рекомендации друзьям.</string>
+    <string name="about_pitch_body">Moke Terminal — проект с открытым исходным кодом. Мы приветствуем сообщения об ошибках и предложения.</string>
     <string name="about_feedback">Отзыв</string>
     <string name="about_share">Поделиться</string>
     <string name="about_share_chooser">Поделиться Moke Terminal</string>
-    <string name="about_share_text">Moke Terminal — открытый SSH / mosh / Telnet-терминал для Android\n%1$s</string>
-    <string name="licenses_header">Открытый код и лицензии</string>
+    <string name="about_share_text">Moke Terminal — кроссплатформенный терминал с открытым исходным кодом для SSH, mosh и Telnet\n%1$s</string>
+    <string name="licenses_header">Лицензии ПО с открытым исходным кодом</string>
     <string name="licenses_body">Moke Terminal распространяется по лицензии GPL-3.0-or-later и включает указанные ниже сторонние компоненты.</string>
     <string name="licenses_app">Приложение и шрифты</string>
     <string name="licenses_terminal">Движок терминала</string>
@@ -345,8 +345,8 @@
     <string name="ssh_unknown_host">Не удалось определить имя хоста.</string>
     <string name="ssh_connection_reset">Подключение SSH закрыто.</string>
     <string name="ssh_protocol_error">Ошибка протокола SSH.</string>
-    <string name="ssh_connection_lost">[Подключение SSH потеряно: %1$s]</string>
-    <string name="startup_command_exited">[moke-terminal] команда запуска \"%1$s\" завершилась с кодом %2$d</string>
+    <string name="ssh_connection_lost">[moke-terminal] Подключение SSH потеряно: %1$s</string>
+    <string name="startup_command_exited">[moke-terminal] Команда запуска «%1$s» завершилась с кодом выхода %2$d</string>
     <string name="mosh_waiting_first">Ожидание первого ответа сервера…</string>
     <string name="mosh_waiting_server">Ожидание ответа сервера · %1$d с</string>
     <string name="mosh_waiting_ack">Ожидание подтверждения ввода · %1$d с</string>
@@ -355,7 +355,7 @@
     <string name="mosh_send_resumes">%1$s. Возобновится автоматически.</string>
     <string name="mosh_no_answer">Нет ответа по UDP от сервера mosh. Проверьте доступность его портов UDP (по умолчанию 60000–61000).</string>
     <string name="mosh_interrupted">Подключение mosh прервано.</string>
-    <string name="mosh_client_starting">[moke-terminal] Порт %1$d</string>
+    <string name="mosh_client_starting">[moke-terminal] UDP-порт mosh: %1$d</string>
     <string name="hostkey_first_seen">Первое подключение к %1$s; отпечаток хоста сохранён: %2$s</string>
     <string name="hostkey_first_seen_unsaved">Первое подключение к %1$s; доверен на этот раз, но сохранить отпечаток %2$s не удалось</string>
     <string name="hostkey_changed">Ключ хоста изменился. Возможно, это другой сервер. Подключение отклонено.\nСохранён %1$s\nТекущий %2$s</string>
@@ -404,16 +404,16 @@
     <string name="menu_terminal_input">Терминал и ввод</string>
     <string name="ignore_battery_optimizations">Без оптимизации батареи</string>
     <string name="ignore_battery_optimizations_desc">Уменьшает обрывы в фоне и при выключенном экране.</string>
-    <string name="action_allow_background">Разрешить фон</string>
+    <string name="action_allow_background">Без оптимизации батареи</string>
     <string name="menu_background_wakelock">Не засыпать в фоне</string>
     <string name="menu_background_wakelock_desc">Уменьшает обрывы при выключенном экране. Повышает расход заряда.</string>
     <string name="menu_ongoing_notification">Постоянное уведомление</string>
     <string name="section_ui">Интерфейс</string>
     <string name="menu_tmux_scroll_setup">Прокрутка в tmux</string>
-    <string name="menu_tmux_scroll_setup_desc">Листает историю tmux жестом. Включает мышь и в других терминалах.</string>
+    <string name="menu_tmux_scroll_setup_desc">Листайте историю tmux движением пальца. На сервере tmux изменятся режим мыши и стандартные привязки колеса мыши. Это затронет и другие подключения.</string>
     <string name="menu_keep_screen_on">Не выключать экран</string>
     <string name="update_found">Доступна версия %1$s</string>
-    <string name="host_persistence">Мультиплексирование</string>
+    <string name="host_persistence">Мультиплексор терминала</string>
     <string name="persistence_none">Нет</string>
     <string name="persistence_none_desc">При отключении программы в терминале могут остановиться.</string>
     <string name="persistence_tmux">tmux</string>
@@ -447,9 +447,9 @@
     <string name="font_note_jetbrains_mono_nerd_font">JetBrains Mono · Значки Nerd</string>
     <string name="font_note_victor_mono">Лигатуры · Рукописный курсив</string>
     <string name="font_note_dejavu_sans_mono">Широкий набор символов</string>
-    <string name="term_connect_failed">[сбой подключения: %1$s]</string>
-    <string name="term_session_ended">[сессия завершена]</string>
-    <string name="term_session_ended_code">[сессия завершена, код %1$d]</string>
+    <string name="term_connect_failed">[moke-terminal] Сбой подключения: %1$s</string>
+    <string name="term_session_ended">[moke-terminal] Сессия завершена</string>
+    <string name="term_session_ended_code">[moke-terminal] Сессия завершена, код выхода %1$d</string>
     <string name="font_no_url">Этот шрифт нельзя скачать.</string>
     <string name="font_checksum_failed">Скачанный файл повреждён или изменён. Скачайте снова.</string>
     <string name="font_zip_entry_missing">В скачанном архиве нет шрифта (%1$s).</string>
@@ -505,11 +505,11 @@
     <string name="field_forward_ports">Проброс портов</string>
     <string name="field_forward_ports_hint">5173, 8080</string>
     <string name="field_forward_ports_invalid">Не распознано: %1$s</string>
-    <string name="alert_channel_name">Оповещения терминала</string>
-    <string name="menu_terminal_alerts">Уведомления о событиях</string>
+    <string name="alert_channel_name">Оповещения о сессиях</string>
+    <string name="menu_terminal_alerts">Оповещения о сессиях</string>
     <string name="menu_terminal_alerts_desc">Уведомляет, когда удалённая программа требует внимания, подаёт звонок или отправляет уведомление, кроме открытой сессии.</string>
     <string name="alerts_not_received">Не приходят оповещения?</string>
-    <string name="alerts_offer_title">Получать оповещения в фоне</string>
+    <string name="alerts_offer_title">Оповещения о сессиях в фоновом режиме</string>
     <string name="alerts_offer_body">Уведомление приходит, когда удалённая программа требует внимания.</string>
     <string name="action_not_again">Больше не показывать</string>
     <string name="action_allow">Разрешить</string>
@@ -534,7 +534,7 @@
     <string name="net_err_target_refused">Хост отклонил подключение.</string>
     <string name="net_err_timeout">Время подключения истекло.</string>
     <string name="net_err_proxy_unreachable">Не удалось связаться с прокси «%1$s».</string>
-    <string name="net_err_proxy_auth">Прокси «%1$s» отклонил имя пользователя или пароль.</string>
+    <string name="net_err_proxy_auth">Ошибка аутентификации на прокси-сервере «%1$s». Проверьте имя пользователя и пароль.</string>
     <string name="net_err_proxy_refused">Прокси «%1$s» отклонил подключение.</string>
     <string name="net_err_proxy_tls">Не удалось проверить сертификат прокси «%1$s».</string>
     <string name="net_err_proxy_no_udp">Прокси «%1$s» не поддерживает UDP, поэтому mosh не может его использовать.</string>
@@ -720,7 +720,7 @@
     <string name="terminal_keyboard_space_hidden">Недостаточно места. Клавиатура скрыта.</string>
     <string name="tmux_name_invalid">Введите имя удалённой сессии без точек и двоеточий.</string>
     <string name="tmux_rename_title">Переименовать удалённую сессию</string>
-    <string name="error_unexpected">Произошла ошибка. Повторите попытку.</string>
+    <string name="error_unexpected">Произошла внутренняя ошибка. Повторите попытку.</string>
     <string name="error_local_file">Не удалось прочитать или записать файл на этом устройстве.</string>
     <string name="form_action_failed">Не удалось выполнить действие. Ввод сохранён. Повторите попытку.</string>
     <string name="extra_key_slot">Ряд %1$d, клавиша %2$d: %3$s</string>
@@ -745,7 +745,7 @@
     <string name="viewer_local_path">Вне папки страницы</string>
     <string name="viewer_local_unsupported">Показаны только изображения</string>
     <string name="viewer_local_limit">Файл слишком большой</string>
-    <string name="viewer_local_unavailable">Не удалось прочитать</string>
+    <string name="viewer_local_unavailable">Не удалось прочитать файл</string>
     <string name="viewer_mode_preview">Просмотр</string>
     <string name="viewer_mode_source">Исходник</string>
     <string name="viewer_mode_edit">Правка</string>
@@ -782,7 +782,7 @@
     <string name="terminal_search_hint">Найти в терминале</string>
     <string name="telnet_cleartext_hint">Telnet передаёт всё, включая пароли, в открытом виде.</string>
     <string name="telnet_connecting">[moke-terminal] Подключение к %1$s (Telnet)…</string>
-    <string name="telnet_connection_lost">[Подключение Telnet потеряно: %1$s]</string>
+    <string name="telnet_connection_lost">[moke-terminal] Подключение Telnet потеряно: %1$s</string>
     <string name="telnet_connection_closed">соединение закрыто</string>
     <string name="field_telnet_charset">Кодировка</string>
     <string name="telnet_charset_utf8">UTF-8</string>
@@ -860,7 +860,7 @@
     <string name="list_close">Скрыть список</string>
     <string name="list_open">Показать список</string>
     <string name="panel_forwards">Проброс</string>
-    <string name="panel_telnet">В Telnet нет файлов и проброса портов.</string>
+    <string name="panel_telnet">Telnet не поддерживает работу с файлами и проброс портов.</string>
     <string name="session_switch">Сменить сессию</string>
     <string name="action_more_of">Ещё для %1$s</string>
     <string name="action_of">%1$s: %2$s</string>

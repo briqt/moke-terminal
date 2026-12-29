@@ -9,7 +9,7 @@
     <string name="move_action_uninstall_old">Desinstalar app anterior</string>
     <string name="move_action_allow">Permitir</string>
     <string name="move_action_open_old">Abrir app anterior</string>
-    <string name="move_action_replace_import">Reemplazar e importar</string>
+    <string name="move_action_replace_import">Reemplazar y mover</string>
     <string name="move_action_update_old">Actualizar la anterior y migrar</string>
 
     <string name="move_handed_title">Queda un paso</string>
@@ -27,7 +27,7 @@
         <item quantity="other">Hay %1$d transferencias en curso. Las transferencias sin terminar no pueden continuar tras desinstalar.</item>
     </plurals>
 
-    <string name="move_new_entry_import">Importar desde la app anterior</string>
+    <string name="move_new_entry_import">Mover datos desde la app anterior</string>
     <string name="move_new_entry_subtitle">Mover hosts, claves, redes y ajustes</string>
     <string name="move_start_title">Mover desde la app anterior</string>
     <string name="move_start_body">Se moverán: %1$s.</string>
@@ -57,9 +57,9 @@
     <string name="move_err_newer">La app anterior es una versión más reciente. Actualiza primero la app nueva y vuelve a intentarlo.</string>
 
     <string name="move_replace_title">¿Reemplazar los datos actuales?</string>
-    <string name="move_replace_body">Importar desde la app anterior reemplaza los hosts, claves, redes y ajustes de la app nueva. Esta acción no se puede deshacer.</string>
+    <string name="move_replace_body">Al mover los datos desde la app anterior se reemplazan los hosts, las claves, las redes y los ajustes de la app nueva. Esta acción no se puede deshacer.</string>
     <string name="move_end_sessions_title">Finaliza tus sesiones primero</string>
-    <string name="move_end_sessions_body">Importar reinicia la app nueva. Finaliza primero sus sesiones y transferencias.</string>
+    <string name="move_end_sessions_body">Al mover los datos se reiniciará la app nueva. Finaliza primero las sesiones y transferencias de esa app.</string>
     <string name="move_wake_failed_title">No se pudo acceder a la app anterior</string>
     <string name="move_wake_failed_body">El sistema bloqueó la lectura desde la app anterior. Ábrela primero y luego vuelve aquí.</string>
     <string name="move_stuck_title">El traslado no terminó</string>

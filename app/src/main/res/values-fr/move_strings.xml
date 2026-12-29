@@ -9,7 +9,7 @@
     <string name="move_action_uninstall_old">Désinstaller l’ancienne app</string>
     <string name="move_action_allow">Autoriser</string>
     <string name="move_action_open_old">Ouvrir l’ancienne app</string>
-    <string name="move_action_replace_import">Remplacer et importer</string>
+    <string name="move_action_replace_import">Remplacer et transférer</string>
     <string name="move_action_update_old">Mettre à jour et transférer</string>
 
     <string name="move_handed_title">Encore une étape</string>
@@ -27,7 +27,7 @@
         <item quantity="other">%1$d transferts sont en cours. Les transferts inachevés ne pourront pas reprendre après la désinstallation.</item>
     </plurals>
 
-    <string name="move_new_entry_import">Importer depuis l’ancienne app</string>
+    <string name="move_new_entry_import">Transférer les données de l’ancienne app</string>
     <string name="move_new_entry_subtitle">Transférer hôtes, clés, réseaux et paramètres</string>
     <string name="move_start_title">Transférer depuis l’ancienne app</string>
     <string name="move_start_body">Éléments transférés : %1$s.</string>
@@ -57,9 +57,9 @@
     <string name="move_err_newer">L’ancienne app est d’une version plus récente. Mettez à jour la nouvelle app, puis réessayez.</string>
 
     <string name="move_replace_title">Remplacer les données actuelles ?</string>
-    <string name="move_replace_body">Importer depuis l’ancienne app remplace les hôtes, clés, réseaux et paramètres de la nouvelle app. Cette action est irréversible.</string>
+    <string name="move_replace_body">Le transfert des données de l’ancienne app remplace les hôtes, clés, réseaux et paramètres de la nouvelle app. Cette action est irréversible.</string>
     <string name="move_end_sessions_title">Terminez d’abord vos sessions</string>
-    <string name="move_end_sessions_body">L’importation redémarre la nouvelle app. Terminez d’abord ses sessions et transferts.</string>
+    <string name="move_end_sessions_body">Le transfert des données redémarre la nouvelle app. Terminez d’abord ses sessions et ses transferts.</string>
     <string name="move_wake_failed_title">Impossible de joindre l’ancienne app</string>
     <string name="move_wake_failed_body">Le système a bloqué la lecture depuis l’ancienne app. Ouvrez-la d’abord, puis revenez ici.</string>
     <string name="move_stuck_title">Le transfert n’est pas terminé</string>

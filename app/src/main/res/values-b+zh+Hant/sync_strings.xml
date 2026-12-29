@@ -144,12 +144,12 @@
     <string name="sync_file_reuse">目前的備份密碼</string>
     <string name="sync_file_other">另設密碼</string>
     <string name="sync_file_reuse_hint">此檔案會使用 WebDAV 的備份密碼加密。</string>
-    <string name="sync_file_password_hint">至少 8 個字元，建議 12 個以上。忘記密碼將無法還原此備份。</string>
+    <string name="sync_file_password_hint">請使用至少 8 個字元，建議使用 12 個以上。沒有密碼就無法還原此檔案。</string>
     <string name="sync_file_encrypt">加密並儲存</string>
     <string name="sync_file_loading">正在讀取並解密…</string>
     <string name="sync_file_unrecognized">這不是 Moke Terminal 備份檔。</string>
-    <string name="sync_file_read_error">無法讀取此檔案，請檢查檔案後再試一次。</string>
-    <string name="sync_file_save_error">無法儲存備份檔，請改用其他資料夾。</string>
+    <string name="sync_file_read_error">無法讀取此檔案。請確認檔案可用後再試一次。</string>
+    <string name="sync_file_save_error">無法儲存備份。請改用其他資料夾。</string>
     <string name="sync_file_saved">已儲存備份檔</string>
     <string name="sync_file_share_error">無法分享此備份。</string>
     <string name="sync_file_prefs">只還原備份中的偏好設定，其餘保持不變。</string>

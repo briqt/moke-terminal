@@ -24,22 +24,22 @@
     <string name="tmux_open">Bu sunucudaki uzak oturumlar…</string>
     <string name="tmux_new">Yeni uzak oturum</string>
     <string name="tmux_attach">Aç</string>
-    <string name="tmux_return">Dön</string>
+    <string name="tmux_return">Oturuma dön</string>
     <string name="tmux_take_over">Devral</string>
     <string name="tmux_rename">Yeniden adlandır</string>
-    <string name="tmux_detach">Tüm istemcileri ayır</string>
+    <string name="tmux_detach">Tüm bağlantıları kapat</string>
     <string name="tmux_kill">Uzak oturumu sonlandır</string>
     <plurals name="tmux_windows">
         <item quantity="one">%1$d pencere</item>
         <item quantity="other">%1$d pencere</item>
     </plurals>
     <plurals name="tmux_clients">
-        <item quantity="one">%1$d istemci</item>
-        <item quantity="other">%1$d istemci</item>
+        <item quantity="one">%1$d bağlantı</item>
+        <item quantity="other">%1$d bağlantı</item>
     </plurals>
     <plurals name="tmux_other_clients">
-        <item quantity="one">%1$d başka istemci</item>
-        <item quantity="other">%1$d başka istemci</item>
+        <item quantity="one">%1$d başka bağlantı</item>
+        <item quantity="other">%1$d başka bağlantı</item>
     </plurals>
     <string name="tmux_current">Geçerli</string>
     <string name="tmux_opened">Açık</string>
@@ -63,13 +63,13 @@
     <string name="tmux_via_jump">%1$s üzerinden</string>
     <string name="tmux_take_over_confirm_title">Uzak oturum devralınsın mı?</string>
     <plurals name="tmux_take_over_confirm_message">
-        <item quantity="one">“%2$s” oturumundan %1$d istemci ayrılıp bu cihaz bağlanacak. Uzak oturumdaki programlar çalışmaya devam eder.</item>
-        <item quantity="other">“%2$s” oturumundan %1$d istemci ayrılıp bu cihaz bağlanacak. Uzak oturumdaki programlar çalışmaya devam eder.</item>
+        <item quantity="one">“%2$s” oturumuna ait %1$d bağlantı kapatılır ve bu cihaz oturuma bağlanır. Uzak oturumdaki programlar çalışmaya devam eder.</item>
+        <item quantity="other">“%2$s” oturumuna ait %1$d bağlantı kapatılır ve bu cihaz oturuma bağlanır. Uzak oturumdaki programlar çalışmaya devam eder.</item>
     </plurals>
-    <string name="tmux_detach_confirm_title">Tüm istemciler ayrılsın mı?</string>
+    <string name="tmux_detach_confirm_title">Tüm bağlantılar kapatılsın mı?</string>
     <plurals name="tmux_detach_confirm_message">
-        <item quantity="one">“%2$s” oturumundan %1$d istemci ayrılacak. Uzak oturumdaki programlar çalışmaya devam eder.</item>
-        <item quantity="other">“%2$s” oturumundan %1$d istemci ayrılacak. Uzak oturumdaki programlar çalışmaya devam eder.</item>
+        <item quantity="one">“%2$s” oturumuna ait %1$d bağlantı kapatılır. Uzak oturumdaki programlar çalışmaya devam eder.</item>
+        <item quantity="other">“%2$s” oturumuna ait %1$d bağlantı kapatılır. Uzak oturumdaki programlar çalışmaya devam eder.</item>
     </plurals>
     <string name="tmux_kill_confirm_title">Uzak oturum sonlandırılsın mı?</string>
     <string name="tmux_kill_confirm_message">“%1$s” oturumundaki programlar sonlandırılacak. Bu işlem geri alınamaz.</string>
@@ -88,12 +88,12 @@
     <string name="tmux_close_message">Bağlantıyı kesmek uzak oturumu korur. Uzak oturumu sonlandırmak içindeki programları durdurur.</string>
     <string name="tmux_close_unknown">Uzak oturum denetlenemedi. Bağlantıyı kapatmak orada çalışan programları durdurabilir.</string>
     <plurals name="tmux_close_other_clients">
-        <item quantity="one">Uzak oturumu sonlandırmak diğer %1$d istemcinin bağlantısını da keser.</item>
-        <item quantity="other">Uzak oturumu sonlandırmak diğer %1$d istemcinin bağlantısını da keser.</item>
+        <item quantity="one">Uzak oturum sonlandırıldığında diğer %1$d bağlantı da kapatılır.</item>
+        <item quantity="other">Uzak oturum sonlandırıldığında diğer %1$d bağlantı da kapatılır.</item>
     </plurals>
     <plurals name="tmux_end_clients">
-        <item quantity="one">Bu işlem %1$d istemcinin bağlantısını da keser.</item>
-        <item quantity="other">Bu işlem %1$d istemcinin bağlantısını da keser.</item>
+        <item quantity="one">Bu işlem %1$d bağlantıyı da kapatır.</item>
+        <item quantity="other">Bu işlem %1$d bağlantıyı da kapatır.</item>
     </plurals>
     <string name="tmux_remote_ended">Uzak oturum sona erdi</string>
     <string name="tmux_target_changed">Bağlantı hedefi değişti. Uzak oturumu yeniden seçin.</string>
@@ -109,7 +109,7 @@
     <string name="session_ended_short">Bitti</string>
     <string name="session_disconnected_short">Bağlantı kesildi</string>
     <string name="session_bell">Zil</string>
-    <string name="session_waits_permission">Onay bekliyor</string>
+    <string name="session_waits_permission">İzin bekliyor</string>
     <string name="session_waits_answer">Yanıt bekliyor</string>
     <string name="session_waits_login">Oturum açma bekleniyor</string>
     <string name="session_done">Tamamlandı</string>
@@ -120,7 +120,7 @@
     <string name="close_session">Oturumu kapat</string>
     <string name="sessions_sorted_manually">Elle sıralamaya geçildi</string>
     <string name="duplicate_session">Oturumu çoğalt</string>
-    <string name="session_set_title">Başlık belirle</string>
+    <string name="session_set_title">Başlığı düzenle</string>
     <string name="session_title_hint">Başlık</string>
     <string name="session_title_prefix">Başlık ön eki</string>
     <string name="session_title_automatic">Otomatik: %1$s</string>
@@ -164,13 +164,13 @@
     <string name="mosh_jump_hint">Atlama sunucusu yalnızca mosh\'u başlatır. Sonrasında bu cihaz sunucuyla doğrudan iletişim kurar. Doğrudan erişilemiyorsa SSH kullanın.</string>
     <string name="field_startup_command">Başlangıç komutu</string>
     <string name="startup_command_hint">Örn. powershell.exe, wsl, zsh -l</string>
-    <string name="startup_command_tmux_note">Terminal çoklama tmux iken kullanılamaz</string>
-    <string name="field_login_command">Girişte çalıştır</string>
+    <string name="startup_command_tmux_note">Terminal çoklayıcısı olarak tmux seçildiğinde kullanılamaz</string>
+    <string name="field_login_command">Oturum açma sonrası komut</string>
     <string name="login_command_hint">Örn. cd /var/www &amp;&amp; ls</string>
     <string name="session_connect_failed">Bağlantı başarısız</string>
     <string name="session_ended">Oturum sona erdi</string>
     <string name="session_disconnected">Bağlantı kesildi</string>
-    <string name="session_restrained">Sistem arka planda ağ erişimini kısıtlamış olabilir. Kopmaları azaltmak için arka plan kullanımına izin verin.</string>
+    <string name="session_restrained">Sistem arka planda ağ erişimini kısıtlamış olabilir. Bağlantı kesintilerini azaltmak için “Pil optimizasyonunu yoksay” seçeneğini etkinleştirin.</string>
     <string name="session_tmux_hint">Bu sunucu için tmux etkin değil. Etkinleştirildiğinde bağlantı kesilse bile programlar çalışmaya devam eder.</string>
     <string name="reconnect">Tekrar bağlan</string>
     <string name="offline">çevrimdışı</string>
@@ -239,12 +239,12 @@
     <string name="up_to_date">Güncel</string>
     <string name="new_version">%1$s sürümüne güncelle</string>
     <string name="about_pitch_title">Geliştirmeye yardım edin</string>
-    <string name="about_pitch_body">Moke Terminal açık kaynaklıdır. Geri bildirim ve önerileriniz kadar arkadaşlarınızla paylaşmanız da değerlidir.</string>
+    <string name="about_pitch_body">Moke Terminal açık kaynaklıdır. Hata bildirimlerinizi ve önerilerinizi bekliyoruz.</string>
     <string name="about_feedback">Geri bildirim</string>
     <string name="about_share">Paylaş</string>
     <string name="about_share_chooser">Moke Terminal\'i paylaş</string>
-    <string name="about_share_text">Moke Terminal, Android için açık kaynaklı SSH / mosh / Telnet terminali\n%1$s</string>
-    <string name="licenses_header">Açık kaynak ve lisanslar</string>
+    <string name="about_share_text">Moke Terminal, SSH, mosh ve Telnet destekli, çok platformlu ve açık kaynaklı bir terminaldir.\n%1$s</string>
+    <string name="licenses_header">Açık kaynak lisansları</string>
     <string name="licenses_body">Moke Terminal, GPL-3.0-or-later altında yayımlanır ve aşağıdaki üçüncü taraf bileşenleri içerir.</string>
     <string name="licenses_app">Uygulama ve yazı tipleri</string>
     <string name="licenses_terminal">Terminal motoru</string>
@@ -327,12 +327,12 @@
     <string name="files_recovery_pending">Önceki dosya bağlantısı henüz kapanmadı. Tekrar deneyin.</string>
     <string name="sftp_operation_failed">Uzak dosya işlemi başarısız oldu.</string>
     <string name="ssh_auth_failed">SSH kimlik doğrulaması başarısız oldu. Giriş bilgilerinizi kontrol edin.</string>
-    <string name="ssh_auth_input">Bu sunucu oturum açmak için kod veya onay istiyor; bu işlem yalnızca terminalde yapılabilir.</string>
+    <string name="ssh_auth_input">Bu sunucu oturum açmak için kod veya onay ister. Bu işlem yalnızca terminalde yapılabilir.</string>
     <string name="ssh_unknown_host">Sunucu adı çözümlenemedi.</string>
     <string name="ssh_connection_reset">SSH bağlantısı kapatıldı.</string>
     <string name="ssh_protocol_error">SSH protokol hatası.</string>
-    <string name="ssh_connection_lost">[SSH bağlantısı koptu: %1$s]</string>
-    <string name="startup_command_exited">[moke-terminal] \"%1$s\" başlangıç komutu %2$d koduyla çıktı</string>
+    <string name="ssh_connection_lost">[moke-terminal] SSH bağlantısı koptu: %1$s</string>
+    <string name="startup_command_exited">[moke-terminal] “%1$s” başlangıç komutu %2$d çıkış koduyla sona erdi</string>
     <string name="mosh_waiting_first">Sunucunun ilk yanıtı bekleniyor…</string>
     <string name="mosh_waiting_server">Sunucu yanıtı bekleniyor · %1$d sn</string>
     <string name="mosh_waiting_ack">Giriş onayı bekleniyor · %1$d sn</string>
@@ -341,7 +341,7 @@
     <string name="mosh_send_resumes">%1$s. Otomatik olarak devam edecek.</string>
     <string name="mosh_no_answer">mosh sunucusundan UDP yanıtı alınamadı. UDP portlarının (varsayılan 60000–61000) erişilebilir olduğunu kontrol edin.</string>
     <string name="mosh_interrupted">mosh bağlantısı kesildi.</string>
-    <string name="mosh_client_starting">[moke-terminal] Port %1$d</string>
+    <string name="mosh_client_starting">[moke-terminal] mosh UDP portu: %1$d</string>
     <string name="hostkey_first_seen">%1$s için ilk bağlantı; sunucu parmak izi kaydedildi: %2$s</string>
     <string name="hostkey_first_seen_unsaved">%1$s için ilk bağlantı; bu sefer güvenildi ancak %2$s parmak izi kaydedilemedi</string>
     <string name="hostkey_changed">Sunucu anahtarı değişti. Bu farklı bir sunucu olabilir. Bağlantı reddedildi.\nKayıtlı %1$s\nBu bağlantı %2$s</string>
@@ -390,16 +390,16 @@
     <string name="menu_terminal_input">Terminal ve giriş</string>
     <string name="ignore_battery_optimizations">Pil optimizasyonunu yoksay</string>
     <string name="ignore_battery_optimizations_desc">Arka planda veya ekran kapalıyken kopmaları azaltır.</string>
-    <string name="action_allow_background">Arka plana izin ver</string>
+    <string name="action_allow_background">Pil optimizasyonunu yoksay</string>
     <string name="menu_background_wakelock">Arka planda uyanık tut</string>
     <string name="menu_background_wakelock_desc">Ekran kapalıyken kopmaları azaltır. Daha fazla pil tüketir.</string>
     <string name="menu_ongoing_notification">Sürekli bildirim</string>
     <string name="section_ui">Arayüz</string>
     <string name="menu_tmux_scroll_setup">tmux kaydırma</string>
-    <string name="menu_tmux_scroll_setup_desc">Kaydırınca tmux geçmişini gezer. Fare modunu diğer terminallerde de açar.</string>
+    <string name="menu_tmux_scroll_setup_desc">Parmağınızı kaydırarak tmux geçmişinde gezinin. Sunucuda tmux fare modu ve tekerleğin varsayılan işlevleri değişir. Diğer bağlantılar da etkilenir.</string>
     <string name="menu_keep_screen_on">Ekranı açık tut</string>
     <string name="update_found">Yeni sürüm %1$s kullanılabilir</string>
-    <string name="host_persistence">Terminal çoklama</string>
+    <string name="host_persistence">Terminal çoklayıcısı</string>
     <string name="persistence_none">Yok</string>
     <string name="persistence_none_desc">Bağlantı kesildiğinde terminaldeki programlar durabilir.</string>
     <string name="persistence_tmux">tmux</string>
@@ -433,9 +433,9 @@
     <string name="font_note_jetbrains_mono_nerd_font">JetBrains Mono · Nerd simgeleri</string>
     <string name="font_note_victor_mono">Bitişik harfler · El yazısı italik</string>
     <string name="font_note_dejavu_sans_mono">Geniş karakter kapsamı</string>
-    <string name="term_connect_failed">[bağlantı başarısız: %1$s]</string>
-    <string name="term_session_ended">[oturum sona erdi]</string>
-    <string name="term_session_ended_code">[oturum sona erdi, çıkış kodu %1$d]</string>
+    <string name="term_connect_failed">[moke-terminal] Bağlantı başarısız: %1$s</string>
+    <string name="term_session_ended">[moke-terminal] Oturum sona erdi</string>
+    <string name="term_session_ended_code">[moke-terminal] Oturum sona erdi, çıkış kodu %1$d</string>
     <string name="font_no_url">Bu yazı tipi indirilemiyor.</string>
     <string name="font_checksum_failed">İndirilen dosya eksik veya değiştirilmiş. Tekrar indirin.</string>
     <string name="font_zip_entry_missing">İndirilen arşiv yazı tipini (%1$s) içermiyor.</string>
@@ -489,11 +489,11 @@
     <string name="field_forward_ports">Yönlendirilecek portlar</string>
     <string name="field_forward_ports_hint">5173, 8080</string>
     <string name="field_forward_ports_invalid">Tanınmadı: %1$s</string>
-    <string name="alert_channel_name">Terminal uyarıları</string>
-    <string name="menu_terminal_alerts">Uyarı bildirimleri</string>
+    <string name="alert_channel_name">Oturum uyarıları</string>
+    <string name="menu_terminal_alerts">Oturum uyarıları</string>
     <string name="menu_terminal_alerts_desc">Uzak program ilgi gerektirdiğinde, zil çaldığında veya bildirim gönderdiğinde haber verir, açık oturum hariç.</string>
     <string name="alerts_not_received">Uyarı gelmiyor mu?</string>
-    <string name="alerts_offer_title">Arka planda da uyarı al</string>
+    <string name="alerts_offer_title">Arka planda oturum uyarıları</string>
     <string name="alerts_offer_body">Uzak program ilgi gerektirdiğinde bildirim gönderilir.</string>
     <string name="action_not_again">Bir daha gösterme</string>
     <string name="action_allow">İzin ver</string>
@@ -518,7 +518,7 @@
     <string name="net_err_target_refused">Sunucu bağlantıyı reddetti.</string>
     <string name="net_err_timeout">Bağlantı zaman aşımına uğradı.</string>
     <string name="net_err_proxy_unreachable">“%1$s” proxy sunucusuna ulaşılamadı.</string>
-    <string name="net_err_proxy_auth">“%1$s” proxy sunucusu kullanıcı adını veya parolayı reddetti.</string>
+    <string name="net_err_proxy_auth">“%1$s” proxy sunucusunda kimlik doğrulaması başarısız oldu. Kullanıcı adını ve parolayı kontrol edin.</string>
     <string name="net_err_proxy_refused">“%1$s” proxy sunucusu bağlantıyı reddetti.</string>
     <string name="net_err_proxy_tls">“%1$s” proxy sunucusunun sertifikası doğrulanamadı.</string>
     <string name="net_err_proxy_no_udp">“%1$s” proxy sunucusu UDP desteklemiyor; mosh bu proxy ile kullanılamaz.</string>
@@ -670,7 +670,7 @@
     <string name="store_failure_missing">Bu öğe silindi. Gerekirse geri dönüp tekrar ekleyin.</string>
     <string name="store_failure_conflict">Bu öğe başka bir yerde değiştirildi. Kaydetmeden önce geri dönüp tekrar açın.</string>
     <string name="store_failure_duplicate_name">Bu adda bir kayıt zaten var. Başka bir ad seçin.</string>
-    <string name="store_failure_tailnet_limit">Tailscale ağ sınırına ulaşıldı. Önce kullanılmayan bir ağı kaldırın.</string>
+    <string name="store_failure_tailnet_limit">Tailscale ağ sınırına ulaşıldı. Önce kullanılmayan bir ağı silin.</string>
     <string name="store_failure_invalid">Vurgulanan alanları kontrol edip tekrar deneyin.</string>
     <string name="networks_loading">Kayıtlı ağlar yükleniyor…</string>
     <string name="networks_unreadable">Kayıtlı ağlar okunamadı. Saklanan veriler korundu.</string>
@@ -694,7 +694,7 @@
     <string name="terminal_keyboard_space_hidden">Yeterli alan yok. Klavye gizlendi.</string>
     <string name="tmux_name_invalid">Nokta veya iki nokta içermeyen bir uzak oturum adı girin.</string>
     <string name="tmux_rename_title">Uzak oturumu yeniden adlandır</string>
-    <string name="error_unexpected">Bir sorun oluştu. Tekrar deneyin.</string>
+    <string name="error_unexpected">Bir iç hata oluştu. Tekrar deneyin.</string>
     <string name="error_local_file">Bu cihazdaki bir dosya okunamadı veya yazılamadı.</string>
     <string name="form_action_failed">İşlem tamamlanamadı. Girdileriniz korundu. Tekrar deneyin.</string>
     <string name="extra_key_slot">Satır %1$d, tuş %2$d: %3$s</string>
@@ -717,7 +717,7 @@
     <string name="viewer_local_path">Sayfanın klasörü dışında</string>
     <string name="viewer_local_unsupported">Yalnızca resimler gösterilir</string>
     <string name="viewer_local_limit">Dosya çok büyük</string>
-    <string name="viewer_local_unavailable">Okunamadı</string>
+    <string name="viewer_local_unavailable">Dosya okunamadı</string>
     <string name="viewer_mode_preview">Önizleme</string>
     <string name="viewer_mode_source">Kaynak</string>
     <string name="viewer_mode_edit">Düzenle</string>
@@ -754,7 +754,7 @@
     <string name="terminal_search_hint">Terminalde bul</string>
     <string name="telnet_cleartext_hint">Telnet, parolalar dahil her şeyi düz metin olarak gönderir.</string>
     <string name="telnet_connecting">[moke-terminal] %1$s bağlantısı kuruluyor (Telnet)…</string>
-    <string name="telnet_connection_lost">[Telnet bağlantısı koptu: %1$s]</string>
+    <string name="telnet_connection_lost">[moke-terminal] Telnet bağlantısı koptu: %1$s</string>
     <string name="telnet_connection_closed">bağlantı kapatıldı</string>
     <string name="field_telnet_charset">Karakter kodlaması</string>
     <string name="telnet_charset_utf8">UTF-8</string>
@@ -822,7 +822,7 @@
     <string name="list_close">Listeyi gizle</string>
     <string name="list_open">Listeyi göster</string>
     <string name="panel_forwards">Portlar</string>
-    <string name="panel_telnet">Telnet\'te dosya veya port yönlendirme yoktur.</string>
+    <string name="panel_telnet">Telnet dosya işlemlerini veya port yönlendirmeyi desteklemez.</string>
     <string name="session_switch">Oturum değiştir</string>
     <string name="action_more_of">%1$s için diğer işlemler</string>
     <string name="action_of">%1$s: %2$s</string>

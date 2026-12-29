@@ -9,7 +9,7 @@
     <string name="move_action_uninstall_old">이전 앱 삭제</string>
     <string name="move_action_allow">허용</string>
     <string name="move_action_open_old">이전 앱 열기</string>
-    <string name="move_action_replace_import">덮어쓰고 가져오기</string>
+    <string name="move_action_replace_import">덮어쓰고 이전</string>
     <string name="move_action_update_old">이전 앱 업데이트 후 이전</string>
 
     <string name="move_handed_title">한 단계 남았습니다</string>
@@ -23,7 +23,7 @@
         <item quantity="other">전송 %1$d건이 진행 중입니다. 완료되지 않은 전송은 삭제 후 이어갈 수 없습니다.</item>
     </plurals>
 
-    <string name="move_new_entry_import">이전 앱에서 데이터 가져오기</string>
+    <string name="move_new_entry_import">이전 앱에서 데이터 이전</string>
     <string name="move_new_entry_subtitle">호스트, 키, 네트워크 및 설정 이전</string>
     <string name="move_start_title">이전 앱에서 데이터 이전</string>
     <string name="move_start_body">이전할 항목: %1$s.</string>
@@ -53,9 +53,9 @@
     <string name="move_err_newer">이전 앱이 더 최신 버전입니다. 새 앱을 먼저 업데이트한 뒤 다시 시도하세요.</string>
 
     <string name="move_replace_title">현재 데이터를 덮어쓸까요?</string>
-    <string name="move_replace_body">이전 앱에서 가져오면 새 앱의 기존 호스트, 키, 네트워크 및 설정이 덮어씌워집니다. 이 작업은 되돌릴 수 없습니다.</string>
+    <string name="move_replace_body">이전 앱에서 데이터를 이전하면 새 앱의 호스트, 키, 네트워크 및 설정을 덮어씁니다. 이 작업은 되돌릴 수 없습니다.</string>
     <string name="move_end_sessions_title">먼저 세션을 종료하세요</string>
-    <string name="move_end_sessions_body">데이터를 가져오려면 새 앱을 다시 시작해야 합니다. 먼저 새 앱의 세션과 전송을 종료하세요.</string>
+    <string name="move_end_sessions_body">데이터를 이전하면 새 앱이 다시 시작됩니다. 먼저 새 앱의 세션과 전송을 종료하세요.</string>
     <string name="move_wake_failed_title">이전 앱에 연결할 수 없음</string>
     <string name="move_wake_failed_body">시스템이 앱 간 읽기를 차단했습니다. 먼저 이전 앱을 연 뒤 여기로 돌아오세요.</string>
     <string name="move_stuck_title">이전이 완료되지 않음</string>

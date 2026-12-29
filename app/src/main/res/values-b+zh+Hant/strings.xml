@@ -24,10 +24,10 @@
     <string name="tmux_open">此主機的遠端工作階段…</string>
     <string name="tmux_new">新增遠端工作階段</string>
     <string name="tmux_attach">開啟</string>
-    <string name="tmux_return">返回</string>
+    <string name="tmux_return">返回工作階段</string>
     <string name="tmux_take_over">接管</string>
     <string name="tmux_rename">重新命名</string>
-    <string name="tmux_detach">中斷所有用戶端</string>
+    <string name="tmux_detach">中斷所有連線</string>
     <string name="tmux_kill">結束遠端工作階段</string>
     <plurals name="tmux_windows">
         <item quantity="other">%1$d 個視窗</item>
@@ -60,15 +60,15 @@
     <string name="tmux_via_jump">透過 %1$s</string>
     <string name="tmux_take_over_confirm_title">要接管遠端工作階段嗎？</string>
     <plurals name="tmux_take_over_confirm_message">
-        <item quantity="other">這會中斷「%2$s」上的 %1$d 個用戶端，並改由本機連線。遠端工作階段中的程式會繼續執行。</item>
+        <item quantity="other">將中斷「%2$s」的 %1$d 個連線，並改由本機連線。遠端工作階段中的程式會繼續執行。</item>
     </plurals>
-    <string name="tmux_detach_confirm_title">要中斷所有用戶端嗎？</string>
+    <string name="tmux_detach_confirm_title">要中斷所有連線嗎？</string>
     <plurals name="tmux_detach_confirm_message">
-        <item quantity="other">這會中斷「%2$s」上的 %1$d 個用戶端。遠端工作階段中的程式會繼續執行。</item>
+        <item quantity="other">將中斷「%2$s」的 %1$d 個連線。遠端工作階段中的程式會繼續執行。</item>
     </plurals>
     <string name="tmux_kill_confirm_title">要結束遠端工作階段嗎？</string>
     <string name="tmux_kill_confirm_message">「%1$s」中的程式將會終止。此操作無法復原。</string>
-    <string name="tmux_plain_shell">使用一般 shell</string>
+    <string name="tmux_plain_shell">使用一般 Shell</string>
     <string name="tmux_create_open">建立並開啟</string>
     <string name="tmux_more_for">「%1$s」的操作</string>
     <string name="tmux_current_unknown">無法確認目前的遠端工作階段。</string>
@@ -83,10 +83,10 @@
     <string name="tmux_close_message">中斷連線會保留遠端工作階段。結束遠端工作階段會停止其中的程式。</string>
     <string name="tmux_close_unknown">無法檢查遠端工作階段。關閉連線可能會停止在其中執行的程式。</string>
     <plurals name="tmux_close_other_clients">
-        <item quantity="other">結束遠端工作階段也會中斷其他 %1$d 個用戶端的連線。</item>
+        <item quantity="other">結束遠端工作階段也會中斷其他 %1$d 個連線。</item>
     </plurals>
     <plurals name="tmux_end_clients">
-        <item quantity="other">這也會中斷 %1$d 個用戶端的連線。</item>
+        <item quantity="other">同時會中斷 %1$d 個連線。</item>
     </plurals>
     <string name="tmux_remote_ended">遠端工作階段已結束</string>
     <string name="tmux_target_changed">連線目標已變更。重新選擇遠端工作階段。</string>
@@ -113,7 +113,7 @@
     <string name="close_session">關閉工作階段</string>
     <string name="sessions_sorted_manually">已切換為手動排序</string>
     <string name="duplicate_session">複製工作階段</string>
-    <string name="session_set_title">設定標題</string>
+    <string name="session_set_title">編輯標題</string>
     <string name="session_title_hint">標題</string>
     <string name="session_title_prefix">標題前綴</string>
     <string name="session_title_automatic">自動：%1$s</string>
@@ -157,13 +157,13 @@
     <string name="mosh_jump_hint">跳板機僅用於啟動 mosh。之後本機會直接與此主機通訊。若本機無法直接連線至此主機，改用 SSH。</string>
     <string name="field_startup_command">啟動指令</string>
     <string name="startup_command_hint">例如 powershell.exe、wsl、zsh -l</string>
-    <string name="startup_command_tmux_note">終端機多工設為 tmux 時無法使用</string>
-    <string name="field_login_command">登入時執行</string>
+    <string name="startup_command_tmux_note">終端機多工器設為 tmux 時無法使用</string>
+    <string name="field_login_command">登入後指令</string>
     <string name="login_command_hint">例如 cd /var/www &amp;&amp; ls</string>
     <string name="session_connect_failed">連線失敗</string>
     <string name="session_ended">工作階段已結束</string>
     <string name="session_disconnected">連線已中斷</string>
-    <string name="session_restrained">系統可能限制了背景網路存取。允許背景使用可減少斷線。</string>
+    <string name="session_restrained">系統可能已限制背景網路存取。啟用「忽略電池最佳化」可減少斷線。</string>
     <string name="session_tmux_hint">此主機未開啟 tmux。開啟後，程式不會隨斷線停止。</string>
     <string name="reconnect">重新連線</string>
     <string name="offline">離線</string>
@@ -232,12 +232,12 @@
     <string name="up_to_date">已是最新版本</string>
     <string name="new_version">更新至 %1$s</string>
     <string name="about_pitch_title">協助改進</string>
-    <string name="about_pitch_body">Moke Terminal 是開源專案。歡迎回報問題與提供建議，也歡迎分享給朋友。</string>
+    <string name="about_pitch_body">Moke Terminal 是開放原始碼專案，歡迎回報問題或提供建議。</string>
     <string name="about_feedback">意見回饋</string>
     <string name="about_share">分享</string>
     <string name="about_share_chooser">分享 Moke Terminal</string>
-    <string name="about_share_text">Moke Terminal，Android 上的開源 SSH / mosh / Telnet 終端機\n%1$s</string>
-    <string name="licenses_header">開源與授權條款</string>
+    <string name="about_share_text">Moke Terminal：支援 SSH、mosh 與 Telnet 的跨平台開放原始碼終端機\n%1$s</string>
+    <string name="licenses_header">開放原始碼授權條款</string>
     <string name="licenses_body">Moke Terminal 採用 GPL-3.0-or-later 授權條款發布，並包含以下第三方元件。</string>
     <string name="licenses_app">應用程式與字型</string>
     <string name="licenses_terminal">終端機引擎</string>
@@ -324,8 +324,8 @@
     <string name="ssh_unknown_host">無法解析主機名稱。</string>
     <string name="ssh_connection_reset">SSH 連線已關閉。</string>
     <string name="ssh_protocol_error">SSH 協定錯誤。</string>
-    <string name="ssh_connection_lost">[SSH 連線中斷：%1$s]</string>
-    <string name="startup_command_exited">[moke-terminal] 啟動指令「%1$s」已結束（%2$d）</string>
+    <string name="ssh_connection_lost">[moke-terminal] SSH 連線中斷：%1$s</string>
+    <string name="startup_command_exited">[moke-terminal] 啟動指令「%1$s」已結束，結束碼 %2$d</string>
     <string name="mosh_waiting_first">正在等待伺服器首次回應…</string>
     <string name="mosh_waiting_server">正在等待伺服器回應 · %1$d 秒</string>
     <string name="mosh_waiting_ack">正在等待輸入確認 · %1$d 秒</string>
@@ -334,7 +334,7 @@
     <string name="mosh_send_resumes">%1$s。將自動恢復。</string>
     <string name="mosh_no_answer">未收到 mosh 伺服器的 UDP 回應。確認目標主機的 UDP 連接埠（預設 60000–61000）可供連線。</string>
     <string name="mosh_interrupted">mosh 連線已中斷。</string>
-    <string name="mosh_client_starting">[moke-terminal] 連接埠 %1$d</string>
+    <string name="mosh_client_starting">[moke-terminal] mosh UDP 連接埠 %1$d</string>
     <string name="hostkey_first_seen">首次連線至 %1$s，已儲存主機指紋 %2$s</string>
     <string name="hostkey_first_seen_unsaved">首次連線至 %1$s，本次已信任，但無法儲存主機指紋 %2$s</string>
     <string name="hostkey_changed">主機金鑰已變更，可能不是同一台伺服器，已拒絕連線。\n已儲存 %1$s\n本次連線 %2$s</string>
@@ -383,16 +383,16 @@
     <string name="menu_terminal_input">終端機與輸入</string>
     <string name="ignore_battery_optimizations">忽略電池最佳化</string>
     <string name="ignore_battery_optimizations_desc">減少應用程式在背景或螢幕關閉時斷線。</string>
-    <string name="action_allow_background">允許背景使用</string>
+    <string name="action_allow_background">忽略電池最佳化</string>
     <string name="menu_background_wakelock">在背景保持喚醒</string>
     <string name="menu_background_wakelock_desc">減少螢幕關閉後的斷線，但會增加耗電。</string>
     <string name="menu_ongoing_notification">常駐通知</string>
     <string name="section_ui">介面</string>
     <string name="menu_tmux_scroll_setup">tmux 捲動</string>
-    <string name="menu_tmux_scroll_setup_desc">滑動時捲動 tmux 歷史。會為遠端工作階段啟用滑鼠模式，其他終端機連線時同樣生效。</string>
+    <string name="menu_tmux_scroll_setup_desc">滑動查看 tmux 歷史記錄。這會變更伺服器上 tmux 的滑鼠模式與預設滾輪操作，也會影響其他連線。</string>
     <string name="menu_keep_screen_on">保持螢幕開啟</string>
     <string name="update_found">已有新版本 %1$s</string>
-    <string name="host_persistence">終端機多工</string>
+    <string name="host_persistence">終端機多工器</string>
     <string name="persistence_none">無</string>
     <string name="persistence_none_desc">中斷連線後，終端機中的程式可能會停止。</string>
     <string name="persistence_tmux">tmux</string>
@@ -426,9 +426,9 @@
     <string name="font_note_jetbrains_mono_nerd_font">JetBrains Mono · 含 Nerd 圖示</string>
     <string name="font_note_victor_mono">含連字 · 手寫風格斜體</string>
     <string name="font_note_dejavu_sans_mono">支援多種字元</string>
-    <string name="term_connect_failed">[連線失敗：%1$s]</string>
-    <string name="term_session_ended">[工作階段已結束]</string>
-    <string name="term_session_ended_code">[工作階段已結束，結束碼 %1$d]</string>
+    <string name="term_connect_failed">[moke-terminal] 連線失敗：%1$s</string>
+    <string name="term_session_ended">[moke-terminal] 工作階段已結束</string>
+    <string name="term_session_ended_code">[moke-terminal] 工作階段已結束，結束碼 %1$d</string>
     <string name="font_no_url">無法下載此字型。</string>
     <string name="font_checksum_failed">下載的檔案不完整或已遭竄改。重新下載。</string>
     <string name="font_zip_entry_missing">下載的壓縮檔中沒有此字型（%1$s）。</string>
@@ -481,11 +481,11 @@
     <string name="field_forward_ports">轉送連接埠</string>
     <string name="field_forward_ports_hint">5173, 8080</string>
     <string name="field_forward_ports_invalid">無法識別：%1$s</string>
-    <string name="alert_channel_name">終端機提醒</string>
-    <string name="menu_terminal_alerts">提醒通知</string>
+    <string name="alert_channel_name">工作階段提醒</string>
+    <string name="menu_terminal_alerts">工作階段提醒</string>
     <string name="menu_terminal_alerts_desc">遠端程式需要處理、響鈴或發出通知時提醒，正在檢視的工作階段除外。</string>
     <string name="alerts_not_received">未收到提醒？</string>
-    <string name="alerts_offer_title">在背景也收到提醒</string>
+    <string name="alerts_offer_title">背景工作階段提醒</string>
     <string name="alerts_offer_body">遠端程式需要處理時，透過通知提醒。</string>
     <string name="action_not_again">不再提示</string>
     <string name="action_allow">允許</string>
@@ -510,7 +510,7 @@
     <string name="net_err_target_refused">主機拒絕連線。</string>
     <string name="net_err_timeout">連線逾時。</string>
     <string name="net_err_proxy_unreachable">無法連線至代理伺服器「%1$s」。</string>
-    <string name="net_err_proxy_auth">代理伺服器「%1$s」拒絕使用者名稱或密碼。</string>
+    <string name="net_err_proxy_auth">代理伺服器「%1$s」驗證失敗。請檢查使用者名稱和密碼。</string>
     <string name="net_err_proxy_refused">代理伺服器「%1$s」拒絕連線。</string>
     <string name="net_err_proxy_tls">無法驗證代理伺服器「%1$s」的憑證。</string>
     <string name="net_err_proxy_no_udp">代理伺服器「%1$s」不支援 UDP，無法使用 mosh。</string>
@@ -657,7 +657,7 @@
     <string name="store_failure_missing">此項目已刪除。若仍需要，返回後重新新增。</string>
     <string name="store_failure_conflict">此項目已在其他位置變更。返回並重新開啟後再儲存。</string>
     <string name="store_failure_duplicate_name">已有相同名稱的項目。改用其他名稱。</string>
-    <string name="store_failure_tailnet_limit">已達 Tailscale 網路數量上限。先移除未使用的網路。</string>
+    <string name="store_failure_tailnet_limit">已達 Tailscale 網路數量上限。請先刪除不再使用的網路。</string>
     <string name="store_failure_invalid">檢查標示的欄位後再試。</string>
     <string name="networks_loading">正在載入已儲存的網路…</string>
     <string name="networks_unreadable">無法讀取已儲存的網路。原有資料已保留。</string>
@@ -681,7 +681,7 @@
     <string name="terminal_keyboard_space_hidden">空間不足，已隱藏鍵盤。</string>
     <string name="tmux_name_invalid">輸入不含點或冒號的遠端工作階段名稱。</string>
     <string name="tmux_rename_title">重新命名遠端工作階段</string>
-    <string name="error_unexpected">發生錯誤。再試一次。</string>
+    <string name="error_unexpected">發生內部錯誤，請再試一次。</string>
     <string name="error_local_file">無法讀取或寫入本機檔案。</string>
     <string name="form_action_failed">無法完成操作。輸入的內容已保留，再試一次。</string>
     <string name="extra_key_slot">第 %1$d 列，第 %2$d 格：%3$s</string>
@@ -703,7 +703,7 @@
     <string name="viewer_local_path">不在網頁所在的目錄中</string>
     <string name="viewer_local_unsupported">僅顯示圖片</string>
     <string name="viewer_local_limit">檔案過大</string>
-    <string name="viewer_local_unavailable">無法讀取</string>
+    <string name="viewer_local_unavailable">無法讀取檔案</string>
     <string name="viewer_mode_preview">預覽</string>
     <string name="viewer_mode_source">原始碼</string>
     <string name="viewer_mode_edit">編輯</string>
@@ -740,7 +740,7 @@
     <string name="terminal_search_hint">在終端機中尋找</string>
     <string name="telnet_cleartext_hint">Telnet 會以明文傳送所有內容，包含密碼。</string>
     <string name="telnet_connecting">[moke-terminal] 正在連線至 %1$s（Telnet）…</string>
-    <string name="telnet_connection_lost">[Telnet 連線中斷：%1$s]</string>
+    <string name="telnet_connection_lost">[moke-terminal] Telnet 連線中斷：%1$s</string>
     <string name="telnet_connection_closed">連線已關閉</string>
     <string name="field_telnet_charset">字元編碼</string>
     <string name="telnet_charset_utf8">UTF-8</string>
@@ -803,7 +803,7 @@
     <string name="list_close">隱藏清單</string>
     <string name="list_open">顯示清單</string>
     <string name="panel_forwards">轉送</string>
-    <string name="panel_telnet">Telnet 沒有檔案或連接埠轉送。</string>
+    <string name="panel_telnet">Telnet 不支援檔案操作與連接埠轉送。</string>
     <string name="session_switch">切換工作階段</string>
     <string name="action_more_of">%1$s 的更多操作</string>
     <string name="action_of">%1$s：%2$s</string>

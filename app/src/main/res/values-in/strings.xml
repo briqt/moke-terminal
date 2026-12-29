@@ -24,19 +24,19 @@
     <string name="tmux_open">Sesi jarak jauh di host ini…</string>
     <string name="tmux_new">Sesi jarak jauh baru</string>
     <string name="tmux_attach">Buka</string>
-    <string name="tmux_return">Kembali</string>
+    <string name="tmux_return">Kembali ke sesi</string>
     <string name="tmux_take_over">Ambil alih</string>
     <string name="tmux_rename">Ganti nama</string>
-    <string name="tmux_detach">Putuskan semua klien</string>
+    <string name="tmux_detach">Tutup semua koneksi</string>
     <string name="tmux_kill">Akhiri sesi jarak jauh</string>
     <plurals name="tmux_windows">
         <item quantity="other">%1$d jendela</item>
     </plurals>
     <plurals name="tmux_clients">
-        <item quantity="other">%1$d klien</item>
+        <item quantity="other">%1$d koneksi</item>
     </plurals>
     <plurals name="tmux_other_clients">
-        <item quantity="other">%1$d klien lain</item>
+        <item quantity="other">%1$d koneksi lain</item>
     </plurals>
     <string name="tmux_current">Saat ini</string>
     <string name="tmux_opened">Terbuka</string>
@@ -60,11 +60,11 @@
     <string name="tmux_via_jump">lewat %1$s</string>
     <string name="tmux_take_over_confirm_title">Ambil alih sesi jarak jauh?</string>
     <plurals name="tmux_take_over_confirm_message">
-        <item quantity="other">Ini akan memutuskan %1$d klien dari “%2$s” dan menghubungkan perangkat ini. Program dalam sesi jarak jauh tetap berjalan.</item>
+        <item quantity="other">Tindakan ini menutup %1$d koneksi ke “%2$s” dan menghubungkan perangkat ini. Program dalam sesi jarak jauh tetap berjalan.</item>
     </plurals>
-    <string name="tmux_detach_confirm_title">Putuskan semua klien?</string>
+    <string name="tmux_detach_confirm_title">Tutup semua koneksi?</string>
     <plurals name="tmux_detach_confirm_message">
-        <item quantity="other">Ini akan memutuskan %1$d klien dari “%2$s”. Program dalam sesi jarak jauh tetap berjalan.</item>
+        <item quantity="other">Tindakan ini menutup %1$d koneksi ke “%2$s”. Program dalam sesi jarak jauh tetap berjalan.</item>
     </plurals>
     <string name="tmux_kill_confirm_title">Akhiri sesi jarak jauh?</string>
     <string name="tmux_kill_confirm_message">Program di “%1$s” akan dihentikan. Tindakan ini tidak dapat dibatalkan.</string>
@@ -83,10 +83,10 @@
     <string name="tmux_close_message">Memutuskan koneksi tetap menjaga sesi jarak jauh. Mengakhiri sesi jarak jauh menghentikan programnya.</string>
     <string name="tmux_close_unknown">Tidak dapat memeriksa sesi jarak jauh. Menutup koneksi dapat menghentikan program yang berjalan.</string>
     <plurals name="tmux_close_other_clients">
-        <item quantity="other">Mengakhiri sesi jarak jauh juga memutuskan %1$d klien lain.</item>
+        <item quantity="other">Mengakhiri sesi jarak jauh juga akan menutup %1$d koneksi lain.</item>
     </plurals>
     <plurals name="tmux_end_clients">
-        <item quantity="other">Ini juga memutuskan %1$d klien.</item>
+        <item quantity="other">Tindakan ini juga menutup %1$d koneksi.</item>
     </plurals>
     <string name="tmux_remote_ended">Sesi jarak jauh berakhir</string>
     <string name="tmux_target_changed">Target koneksi berubah. Pilih sesi jarak jauh lagi.</string>
@@ -102,7 +102,7 @@
     <string name="session_ended_short">Berakhir</string>
     <string name="session_disconnected_short">Terputus</string>
     <string name="session_bell">Bel</string>
-    <string name="session_waits_permission">Menunggu persetujuan</string>
+    <string name="session_waits_permission">Menunggu izin</string>
     <string name="session_waits_answer">Menunggu jawaban</string>
     <string name="session_waits_login">Menunggu login</string>
     <string name="session_done">Selesai</string>
@@ -113,7 +113,7 @@
     <string name="close_session">Tutup sesi</string>
     <string name="sessions_sorted_manually">Beralih ke urutan manual</string>
     <string name="duplicate_session">Duplikat sesi</string>
-    <string name="session_set_title">Atur judul</string>
+    <string name="session_set_title">Edit judul</string>
     <string name="session_title_hint">Judul</string>
     <string name="session_title_prefix">Awalan judul</string>
     <string name="session_title_automatic">Otomatis: %1$s</string>
@@ -157,13 +157,13 @@
     <string name="mosh_jump_hint">Host perantara hanya memulai mosh. Setelah itu, perangkat ini berkomunikasi langsung dengan host. Jika tidak dapat menjangkau host secara langsung, gunakan SSH.</string>
     <string name="field_startup_command">Perintah awal</string>
     <string name="startup_command_hint">mis. powershell.exe, wsl, zsh -l</string>
-    <string name="startup_command_tmux_note">Tidak tersedia saat multipleksing terminal adalah tmux</string>
-    <string name="field_login_command">Jalankan saat masuk</string>
+    <string name="startup_command_tmux_note">Tidak tersedia jika multiplekser terminal diatur ke tmux</string>
+    <string name="field_login_command">Perintah setelah login</string>
     <string name="login_command_hint">mis. cd /var/www &amp;&amp; ls</string>
     <string name="session_connect_failed">Koneksi gagal</string>
     <string name="session_ended">Sesi berakhir</string>
     <string name="session_disconnected">Koneksi terputus</string>
-    <string name="session_restrained">Sistem mungkin membatasi akses jaringan di latar belakang. Izinkan penggunaan latar belakang untuk mengurangi putus koneksi.</string>
+    <string name="session_restrained">Sistem mungkin membatasi akses jaringan di latar belakang. Aktifkan “Abaikan pengoptimalan baterai” untuk mengurangi gangguan koneksi.</string>
     <string name="session_tmux_hint">tmux tidak diaktifkan untuk host ini. Jika diaktifkan, program tetap berjalan saat koneksi terputus.</string>
     <string name="reconnect">Hubungkan ulang</string>
     <string name="offline">offline</string>
@@ -232,12 +232,12 @@
     <string name="up_to_date">Versi terbaru</string>
     <string name="new_version">Perbarui ke %1$s</string>
     <string name="about_pitch_title">Bantu tingkatkan</string>
-    <string name="about_pitch_body">Moke Terminal bersifat sumber terbuka. Masukan, saran, dan berbagi dengan teman sangat diterima.</string>
+    <string name="about_pitch_body">Moke Terminal adalah proyek sumber terbuka. Kami menyambut laporan bug dan saran.</string>
     <string name="about_feedback">Masukan</string>
     <string name="about_share">Bagikan</string>
     <string name="about_share_chooser">Bagikan Moke Terminal</string>
-    <string name="about_share_text">Moke Terminal, terminal SSH / mosh / Telnet sumber terbuka untuk Android\n%1$s</string>
-    <string name="licenses_header">Sumber terbuka &amp; lisensi</string>
+    <string name="about_share_text">Moke Terminal, terminal sumber terbuka lintas platform untuk SSH, mosh, dan Telnet\n%1$s</string>
+    <string name="licenses_header">Lisensi sumber terbuka</string>
     <string name="licenses_body">Moke Terminal dirilis di bawah GPL-3.0-or-later dan menyertakan komponen pihak ketiga berikut.</string>
     <string name="licenses_app">Aplikasi dan font</string>
     <string name="licenses_terminal">Mesin terminal</string>
@@ -320,12 +320,12 @@
     <string name="files_recovery_pending">Koneksi file sebelumnya belum tertutup. Coba lagi.</string>
     <string name="sftp_operation_failed">Operasi file jarak jauh gagal.</string>
     <string name="ssh_auth_failed">Autentikasi SSH gagal. Periksa kredensial Anda.</string>
-    <string name="ssh_auth_input">Server ini meminta kode atau persetujuan untuk masuk, yang hanya dapat dilakukan di terminal.</string>
+    <string name="ssh_auth_input">Server ini memerlukan kode atau persetujuan untuk login. Proses ini hanya dapat dilakukan di terminal.</string>
     <string name="ssh_unknown_host">Tidak dapat menemukan nama host.</string>
     <string name="ssh_connection_reset">Koneksi SSH ditutup.</string>
     <string name="ssh_protocol_error">Kesalahan protokol SSH.</string>
-    <string name="ssh_connection_lost">[Koneksi SSH terputus: %1$s]</string>
-    <string name="startup_command_exited">[moke-terminal] perintah awal \"%1$s\" keluar dengan %2$d</string>
+    <string name="ssh_connection_lost">[moke-terminal] Koneksi SSH terputus: %1$s</string>
+    <string name="startup_command_exited">[moke-terminal] Perintah awal “%1$s” selesai dengan kode keluar %2$d</string>
     <string name="mosh_waiting_first">Menunggu respons pertama server…</string>
     <string name="mosh_waiting_server">Menunggu respons server · %1$d dtk</string>
     <string name="mosh_waiting_ack">Menunggu konfirmasi input · %1$d dtk</string>
@@ -334,7 +334,7 @@
     <string name="mosh_send_resumes">%1$s. Akan dilanjutkan otomatis.</string>
     <string name="mosh_no_answer">Tidak ada respons UDP dari server mosh. Pastikan port UDP (default 60000–61000) dapat dijangkau.</string>
     <string name="mosh_interrupted">Koneksi mosh terputus.</string>
-    <string name="mosh_client_starting">[moke-terminal] Port %1$d</string>
+    <string name="mosh_client_starting">[moke-terminal] Port UDP mosh: %1$d</string>
     <string name="hostkey_first_seen">Koneksi pertama ke %1$s; sidik jari host disimpan: %2$s</string>
     <string name="hostkey_first_seen_unsaved">Koneksi pertama ke %1$s; dipercaya kali ini, tetapi sidik jari host %2$s tidak dapat disimpan</string>
     <string name="hostkey_changed">Kunci host berubah. Ini mungkin server yang berbeda. Koneksi ditolak.\nDisimpan %1$s\nKoneksi ini %2$s</string>
@@ -383,16 +383,16 @@
     <string name="menu_terminal_input">Terminal &amp; input</string>
     <string name="ignore_battery_optimizations">Abaikan pengoptimalan baterai</string>
     <string name="ignore_battery_optimizations_desc">Mengurangi putus koneksi di latar belakang atau saat layar mati.</string>
-    <string name="action_allow_background">Izinkan latar belakang</string>
+    <string name="action_allow_background">Abaikan pengoptimalan baterai</string>
     <string name="menu_background_wakelock">Tetap aktif di latar belakang</string>
     <string name="menu_background_wakelock_desc">Mengurangi putus koneksi saat layar mati. Mengonsumsi lebih banyak baterai.</string>
     <string name="menu_ongoing_notification">Notifikasi persisten</string>
     <string name="section_ui">Antarmuka</string>
     <string name="menu_tmux_scroll_setup">Gulir tmux</string>
-    <string name="menu_tmux_scroll_setup_desc">Menggulir riwayat tmux saat diusap. Mengaktifkan mode mouse; juga berlaku di terminal lain.</string>
+    <string name="menu_tmux_scroll_setup_desc">Usap untuk menggulir riwayat tmux. Mode mouse dan fungsi bawaan roda mouse di server tmux berubah. Koneksi lain juga terpengaruh.</string>
     <string name="menu_keep_screen_on">Layar tetap menyala</string>
     <string name="update_found">Versi baru %1$s tersedia</string>
-    <string name="host_persistence">Multipleksing terminal</string>
+    <string name="host_persistence">Multiplekser terminal</string>
     <string name="persistence_none">Tidak ada</string>
     <string name="persistence_none_desc">Saat koneksi terputus, program di terminal dapat berhenti.</string>
     <string name="persistence_tmux">tmux</string>
@@ -426,9 +426,9 @@
     <string name="font_note_jetbrains_mono_nerd_font">JetBrains Mono · Ikon Nerd</string>
     <string name="font_note_victor_mono">Ligatur · Miring bergaya tulisan tangan</string>
     <string name="font_note_dejavu_sans_mono">Mencakup banyak karakter</string>
-    <string name="term_connect_failed">[koneksi gagal: %1$s]</string>
-    <string name="term_session_ended">[sesi berakhir]</string>
-    <string name="term_session_ended_code">[sesi berakhir, kode keluar %1$d]</string>
+    <string name="term_connect_failed">[moke-terminal] Koneksi gagal: %1$s</string>
+    <string name="term_session_ended">[moke-terminal] Sesi berakhir</string>
+    <string name="term_session_ended_code">[moke-terminal] Sesi berakhir, kode keluar %1$d</string>
     <string name="font_no_url">Font ini tidak dapat diunduh.</string>
     <string name="font_checksum_failed">File yang diunduh tidak lengkap atau berubah. Unduh lagi.</string>
     <string name="font_zip_entry_missing">Arsip yang diunduh tidak berisi font (%1$s).</string>
@@ -481,11 +481,11 @@
     <string name="field_forward_ports">Port penerusan</string>
     <string name="field_forward_ports_hint">5173, 8080</string>
     <string name="field_forward_ports_invalid">Tidak dikenali: %1$s</string>
-    <string name="alert_channel_name">Peringatan terminal</string>
-    <string name="menu_terminal_alerts">Notifikasi peringatan</string>
+    <string name="alert_channel_name">Peringatan sesi</string>
+    <string name="menu_terminal_alerts">Peringatan sesi</string>
     <string name="menu_terminal_alerts_desc">Memberi tahu saat program jarak jauh perlu ditangani, membunyikan bel, atau mengirim notifikasi, kecuali sesi yang dibuka.</string>
     <string name="alerts_not_received">Tidak menerima peringatan?</string>
-    <string name="alerts_offer_title">Terima peringatan di latar belakang</string>
+    <string name="alerts_offer_title">Peringatan sesi di latar belakang</string>
     <string name="alerts_offer_body">Notifikasi muncul saat program jarak jauh perlu ditangani.</string>
     <string name="action_not_again">Jangan tampilkan lagi</string>
     <string name="action_allow">Izinkan</string>
@@ -510,7 +510,7 @@
     <string name="net_err_target_refused">Host menolak koneksi.</string>
     <string name="net_err_timeout">Waktu koneksi habis.</string>
     <string name="net_err_proxy_unreachable">Tidak dapat menjangkau proksi “%1$s”.</string>
-    <string name="net_err_proxy_auth">Proksi “%1$s” menolak nama pengguna atau sandi.</string>
+    <string name="net_err_proxy_auth">Autentikasi dengan proksi “%1$s” gagal. Periksa nama pengguna dan sandi.</string>
     <string name="net_err_proxy_refused">Proksi “%1$s” menolak koneksi.</string>
     <string name="net_err_proxy_tls">Sertifikat proksi “%1$s” tidak dapat diverifikasi.</string>
     <string name="net_err_proxy_no_udp">Proksi “%1$s” tidak mendukung UDP, sehingga mosh tidak dapat menggunakannya.</string>
@@ -681,7 +681,7 @@
     <string name="terminal_keyboard_space_hidden">Ruang tidak cukup. Keyboard disembunyikan.</string>
     <string name="tmux_name_invalid">Masukkan nama sesi jarak jauh tanpa titik atau titik dua.</string>
     <string name="tmux_rename_title">Ganti nama sesi jarak jauh</string>
-    <string name="error_unexpected">Terjadi kesalahan. Coba lagi.</string>
+    <string name="error_unexpected">Terjadi kesalahan internal. Coba lagi.</string>
     <string name="error_local_file">Tidak dapat membaca atau menulis file di perangkat ini.</string>
     <string name="form_action_failed">Tidak dapat menyelesaikan tindakan. Input Anda tetap terjaga. Coba lagi.</string>
     <string name="extra_key_slot">Baris %1$d, tombol %2$d: %3$s</string>
@@ -703,7 +703,7 @@
     <string name="viewer_local_path">Di luar folder halaman</string>
     <string name="viewer_local_unsupported">Hanya gambar yang ditampilkan</string>
     <string name="viewer_local_limit">File terlalu besar</string>
-    <string name="viewer_local_unavailable">Tidak dapat dibaca</string>
+    <string name="viewer_local_unavailable">Tidak dapat membaca file</string>
     <string name="viewer_mode_preview">Pratinjau</string>
     <string name="viewer_mode_source">Sumber</string>
     <string name="viewer_mode_edit">Edit</string>
@@ -740,7 +740,7 @@
     <string name="terminal_search_hint">Cari di terminal</string>
     <string name="telnet_cleartext_hint">Telnet mengirim semua data, termasuk sandi, dalam teks biasa.</string>
     <string name="telnet_connecting">[moke-terminal] Menghubungkan ke %1$s (Telnet)…</string>
-    <string name="telnet_connection_lost">[Koneksi Telnet terputus: %1$s]</string>
+    <string name="telnet_connection_lost">[moke-terminal] Koneksi Telnet terputus: %1$s</string>
     <string name="telnet_connection_closed">koneksi ditutup</string>
     <string name="field_telnet_charset">Pengodean karakter</string>
     <string name="telnet_charset_utf8">UTF-8</string>
@@ -803,7 +803,7 @@
     <string name="list_close">Sembunyikan daftar</string>
     <string name="list_open">Tampilkan daftar</string>
     <string name="panel_forwards">Penerusan</string>
-    <string name="panel_telnet">Telnet tidak memiliki file atau penerusan port.</string>
+    <string name="panel_telnet">Telnet tidak mendukung operasi file atau penerusan port.</string>
     <string name="session_switch">Ganti sesi</string>
     <string name="action_more_of">Lainnya untuk %1$s</string>
     <string name="action_of">%1$s: %2$s</string>

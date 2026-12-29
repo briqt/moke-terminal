@@ -144,13 +144,13 @@
     <string name="sync_file_reuse">現在のパスワード</string>
     <string name="sync_file_other">別のパスワード</string>
     <string name="sync_file_reuse_hint">WebDAV のバックアップパスワードで暗号化します。</string>
-    <string name="sync_file_password_hint">8 文字以上で、12 文字以上を推奨します。パスワードを忘れると復元できません。</string>
+    <string name="sync_file_password_hint">8 文字以上、できれば 12 文字以上を使用してください。パスワードがないとこのファイルを復元できません。</string>
     <string name="sync_file_encrypt">暗号化して保存</string>
     <string name="sync_file_loading">読み込みと復号中…</string>
     <string name="sync_file_unrecognized">このファイルは Moke Terminal のバックアップではありません。</string>
-    <string name="sync_file_read_error">読み込めません。ファイルを確認して再試行してください。</string>
-    <string name="sync_file_save_error">保存できません。別のフォルダを選択してください。</string>
+    <string name="sync_file_read_error">このファイルを読み取れませんでした。ファイルが利用可能か確認し、再試行してください。</string>
+    <string name="sync_file_save_error">バックアップを保存できませんでした。別のフォルダを選択してください。</string>
     <string name="sync_file_saved">バックアップを保存しました</string>
-    <string name="sync_file_share_error">このバックアップを共有できません。</string>
+    <string name="sync_file_share_error">このバックアップを共有できませんでした。</string>
     <string name="sync_file_prefs">バックアップに含まれない環境設定は変更しません。</string>
 </resources>

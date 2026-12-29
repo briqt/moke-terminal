@@ -10,12 +10,12 @@
     <string name="sync_config_unreadable_hint">Nie można teraz odczytać ustawień WebDAV. Spróbuj ponownie. Jeśli problem nie ustąpi, połącz się ponownie tym samym hasłem kopii. Kopie na WebDAV pozostały nietknięte.</string>
     <string name="settings_started_over">Plik ustawień został uszkodzony. Przywrócono ustawienia domyślne, a oryginalny plik zachowano. Hosty, klucze i sieci pozostały bez zmian.</string>
     <string name="sync_setup_webdav">Połącz z WebDAV</string>
-    <string name="sync_upload">Prześlij konfigurację urządzenia</string>
+    <string name="sync_upload">Prześlij konfigurację tego urządzenia</string>
     <string name="sync_uploading">Szyfrowanie i przesyłanie…</string>
     <string name="sync_uploaded">Przesłano: %1$s</string>
     <string name="sync_backups">Kopie w WebDAV</string>
     <string name="sync_loading">Ładowanie…</string>
-    <string name="sync_no_backups">Brak kopii. Stuknij „Prześlij konfigurację urządzenia”, aby ją utworzyć.</string>
+    <string name="sync_no_backups">Brak kopii zapasowych. Stuknij „Prześlij konfigurację tego urządzenia”, aby utworzyć kopię.</string>
     <string name="webdav_url">URL serwera</string>
     <string name="webdav_url_hint">Zaczyna się od https://, np. https://dav.example.com/remote.php/dav/files/me/</string>
     <string name="webdav_url_invalid">Wpisz prawidłowy adres zaczynający się od https://.</string>
@@ -33,8 +33,8 @@
     <string name="sync_password_mismatch">Hasła nie są zgodne.</string>
     <string name="sync_password_note">Bez tego hasła nie przywrócisz kopii. Jego zmiana dotyczy tylko nowych kopii.</string>
     <string name="sync_connecting">Łączenie…</string>
-    <string name="webdav_remove">Usuń konfigurację WebDAV</string>
-    <string name="webdav_remove_title">Usunąć konfigurację WebDAV?</string>
+    <string name="webdav_remove">Usuń ustawienia WebDAV</string>
+    <string name="webdav_remove_title">Usunąć ustawienia WebDAV?</string>
     <string name="webdav_remove_message">Usunięte zostaną tylko dane serwera i hasło kopii na tym urządzeniu. Kopie na WebDAV pozostaną nietknięte.</string>
     <string name="webdav_remove_action">Usuń</string>
     <string name="sync_err_invalid_url">Nieprawidłowy adres. Musi zaczynać się od https://.</string>
@@ -159,13 +159,13 @@
     <string name="sync_file_reuse">Bieżące hasło</string>
     <string name="sync_file_other">Inne hasło</string>
     <string name="sync_file_reuse_hint">Plik zostanie zaszyfrowany hasłem kopii WebDAV.</string>
-    <string name="sync_file_password_hint">Minimum 8 znaków, najlepiej 12 lub więcej. Bez hasła nie przywrócisz kopii.</string>
+    <string name="sync_file_password_hint">Użyj co najmniej 8 znaków, najlepiej 12 lub więcej. Bez hasła nie można przywrócić tego pliku.</string>
     <string name="sync_file_encrypt">Zaszyfruj i zapisz</string>
     <string name="sync_file_loading">Odczyt i odszyfrowywanie…</string>
     <string name="sync_file_unrecognized">To nie jest kopia Moke Terminal.</string>
-    <string name="sync_file_read_error">Nie można odczytać pliku. Sprawdź go i spróbuj ponownie.</string>
-    <string name="sync_file_save_error">Nie można zapisać kopii. Wybierz inny folder.</string>
+    <string name="sync_file_read_error">Nie udało się odczytać pliku. Sprawdź, czy jest dostępny, i spróbuj ponownie.</string>
+    <string name="sync_file_save_error">Nie udało się zapisać kopii zapasowej. Wybierz inny folder.</string>
     <string name="sync_file_saved">Zapisano kopię</string>
-    <string name="sync_file_share_error">Nie można udostępnić kopii.</string>
+    <string name="sync_file_share_error">Nie udało się udostępnić tej kopii zapasowej.</string>
     <string name="sync_file_prefs">Preferencje nieobecne w kopii pozostaną bez zmian.</string>
 </resources>

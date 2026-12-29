@@ -12,7 +12,7 @@
     <string name="move_action_replace_import">取代並遷入</string>
     <string name="move_action_update_old">更新舊版並遷移</string>
 
-    <string name="move_handed_title">還差最後一步</string>
+    <string name="move_handed_title">最後一步</string>
     <string name="move_handed_body">資料已交給新版應用程式。開啟新版應用程式即可完成遷入，完成前請勿解除安裝舊版應用程式。</string>
     <string name="move_moved_title">資料已遷入新版應用程式</string>
     <string name="move_moved_body">舊版應用程式已停用，請使用新版應用程式。解除安裝舊版應用程式前，請先在新版應用程式中確認資料無誤。</string>
