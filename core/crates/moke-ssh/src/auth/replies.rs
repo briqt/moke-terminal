@@ -14,8 +14,9 @@ use russh::keys::{HashAlg, PublicKeyOrCertificate};
 use russh::{SshId, client, server};
 use ssh_key::private::Ed25519Keypair;
 use std::borrow::Cow;
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::AtomicUsize;
+use std::sync::{Mutex, OnceLock};
+use tokio::time;
 
 const SAVED: &str = "saved secret";
 /// Prompts the saved password answers.
@@ -228,6 +229,16 @@ struct Script {
     end: Verdict,
     /// How long it takes over the step that lets the user in.
     slow: Duration,
+    leaves: Leaves,
+}
+
+/// When the server closes the connection by itself, with a reason that repeats
+/// the last password it was sent.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Leaves {
+    Never,
+    AtOnce,
+    AfterPassword,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -245,8 +256,16 @@ struct Server {
     round: usize,
     wrong: usize,
     ahead: Arc<Mutex<Duration>>,
+    line: Arc<OnceLock<server::Handle>>,
 }
 impl Server {
+    fn leave(&self, reason: String) {
+        let line = self.line.get().unwrap().clone();
+        tokio::spawn(async move {
+            let code = russh::Disconnect::ByApplication;
+            let _ = line.disconnect(code, reason, String::new()).await;
+        });
+    }
     fn note(&self, sent: Sent) {
         self.sent.lock().unwrap().push(sent);
     }
@@ -290,6 +309,9 @@ impl server::Handler for Server {
         };
         if verdict == Verdict::Accept {
             *self.ahead.lock().unwrap() += self.script.slow;
+        }
+        if self.script.leaves == Leaves::AfterPassword {
+            self.leave(format!("no entry with {password}"));
         }
         Ok(verdict.auth())
     }
@@ -351,6 +373,9 @@ pub(super) struct User {
     slow: Duration,
     /// Entered one after another for a password that was refused.
     passwords: Option<&'static [&'static str]>,
+    /// The request for a password that is answered only after a report.
+    waits: Option<usize>,
+    told: Arc<Mutex<Vec<String>>>,
     given: AtomicUsize,
     next: AtomicUsize,
     asked: Mutex<Vec<(String, String, bool)>>,
@@ -362,6 +387,15 @@ pub(super) fn user(answers: Option<&'static [&'static str]>) -> User {
     }
 }
 impl AsyncHooks for User {
+    fn report(&self, hop: Hop, report: Report<'_>) {
+        assert_eq!(hop, Hop::Target);
+        self.told.lock().unwrap().push(match report {
+            Report::Closed(reason) => format!("closed {reason:?}"),
+            Report::PasswordAccepted => "accepted".into(),
+            Report::Protocol(reason) => reason.to_owned(),
+            Report::System(_) | Report::BeyondJump(_) => unreachable!(),
+        });
+    }
     fn configured_auth(&self, _: Hop) -> Option<ConfiguredAuth> {
         self.configured
     }
@@ -403,6 +437,15 @@ impl AsyncHooks for User {
                 Some(None) => return Box::pin(async { Err(SshError::AuthInput) }),
             }
         };
+        if self.waits == Some(self.given.load(Ordering::Relaxed)) {
+            let told = self.told.clone();
+            return Box::pin(async move {
+                while told.lock().unwrap().is_empty() {
+                    time::sleep(Duration::from_millis(1)).await;
+                }
+                Ok(credential)
+            });
+        }
         Box::pin(async { Ok(credential) })
     }
     fn retries(&self) -> bool {
@@ -448,16 +491,26 @@ async fn play(script: Script, user: Option<&Arc<User>>) -> Outcome {
     };
     let sent = Arc::new(Mutex::new(Vec::new()));
     let ahead = Arc::new(Mutex::default());
+    let line = Arc::new(OnceLock::new());
+    let at_once = script.leaves == Leaves::AtOnce;
     let peer = Server {
         script,
         sent: sent.clone(),
         round: 0,
         wrong: 0,
         ahead: ahead.clone(),
+        line: line.clone(),
     };
     let server = async {
         let server = server::run_stream(Arc::new(config), b, peer).await;
-        let _ = server.unwrap().await;
+        let server = server.unwrap();
+        let _ = line.set(server.handle());
+        if at_once {
+            let code = russh::Disconnect::ByApplication;
+            let reason = "try again later".to_owned();
+            let _ = server.handle().disconnect(code, reason, String::new()).await;
+        }
+        let _ = server.await;
     };
     let sign_in = async {
         let Some(user) = user else {
@@ -553,6 +606,7 @@ impl Random {
             again: self.of(&[0, 0, 1, 3, 40]),
             end: self.of(&[Verdict::Accept, Verdict::Accept, Verdict::Accept, REFUSED]),
             slow: Duration::ZERO,
+            leaves: Leaves::Never,
         }
     }
 }
@@ -617,6 +671,7 @@ fn script(rounds: Vec<Vec<Prompt>>) -> Script {
         again: 0,
         end: Verdict::Accept,
         slow: Duration::ZERO,
+        leaves: Leaves::Never,
     }
 }
 
@@ -819,6 +874,118 @@ fn a_password_typed_in_the_terminal_is_asked_for_there_again() {
     assert_eq!(result, Err(SshError::AuthFailed));
 }
 
+/// What the host is told about a login with the saved password, and whether the
+/// login succeeds. The user answers what else is asked.
+fn told(script: Script, person: User) -> (bool, Vec<String>) {
+    let person = Arc::new(person);
+    let (result, _) = block_on(play(script, Some(&person)));
+    let told = std::mem::take(&mut *person.told.lock().unwrap());
+    (result.is_ok(), told)
+}
+
+#[test]
+fn a_password_counts_as_accepted_only_if_nothing_else_let_the_user_in() {
+    let person = |passwords| User {
+        terminal: true,
+        passwords,
+        ..user(Some(&["246810"]))
+    };
+    let accepted = || vec!["accepted".to_owned()];
+    let password = |password| Script {
+        password,
+        ..script(vec![vec![CODE]])
+    };
+    let other = |script| Script {
+        name: "SSH-2.0-other",
+        ..script
+    };
+    let cases = [
+        // The server asks for nothing.
+        (
+            Script {
+                none: Verdict::Accept,
+                ..password(REFUSED)
+            },
+            true,
+            vec![],
+        ),
+        (other(password(Verdict::Accept)), true, accepted()),
+        // By conversation, with the password as the only answer.
+        (script(vec![vec![ASK]]), true, accepted()),
+        (script(vec![vec![ASK], vec![ASK]]), true, accepted()),
+        // Refused, and then a code is enough.
+        (other(password(REFUSED)), true, vec![]),
+        // A code in the same conversation may be what counted.
+        (script(vec![vec![ASK], vec![CODE]]), true, vec![]),
+        (script(vec![vec![ASK, CODE]]), true, vec![]),
+        // The first of two steps, whether the second one succeeds or not.
+        (other(password(ACCEPTED_FIRST)), true, accepted()),
+        (
+            Script {
+                end: REFUSED,
+                ..other(password(ACCEPTED_FIRST))
+            },
+            false,
+            accepted(),
+        ),
+    ];
+    for (script, succeeds, reports) in cases {
+        let case = format!("{script:?}");
+        assert_eq!(told(script, person(None)), (succeeds, reports), "{case}");
+    }
+    // Only the last of several passwords was accepted.
+    let method = Script {
+        password: Verdict::Refuse {
+            password: true,
+            interactive: false,
+            partial: false,
+        },
+        right: Some("right"),
+        ..other(script(Vec::new()))
+    };
+    assert_eq!(told(method, person(Some(&["right"]))), (true, accepted()));
+    // A password typed in the terminal is not the host's.
+    let typed = User {
+        configured: Some(ConfiguredAuth {
+            public_key: false,
+            keyboard_interactive: false,
+            password: true,
+        }),
+        terminal: true,
+        ..user(Some(&[SAVED]))
+    };
+    let server = Script {
+        password: REFUSED,
+        right: Some(SAVED),
+        ..script(Vec::new())
+    };
+    assert_eq!(told(server, typed), (true, vec![]));
+}
+
+#[test]
+fn a_server_is_not_quoted_once_it_was_sent_a_secret() {
+    let person = |waits| User {
+        waits: Some(waits),
+        passwords: Some(&["never asked for"]),
+        ..user(None)
+    };
+    let server = |leaves| Script {
+        name: "SSH-2.0-other",
+        password: REFUSED,
+        leaves,
+        ..script(Vec::new())
+    };
+    // It leaves before it was sent anything, and its reason may help.
+    let (success, reports) = told(server(Leaves::AtOnce), person(1));
+    assert_eq!(
+        (success, reports),
+        (false, vec!["closed Some(\"try again later\")".to_owned()])
+    );
+    // Afterwards it could repeat the password.
+    let (success, reports) = told(server(Leaves::AfterPassword), person(2));
+    assert_eq!((success, reports), (false, vec!["closed None".to_owned()]));
+}
+
 /// The server closes the connection while the password is being entered.
 #[test]
 fn a_server_that_leaves_ends_the_question_for_another_password() {
@@ -851,6 +1018,7 @@ fn a_server_that_leaves_ends_the_question_for_another_password() {
         hop: Hop::Target,
         hooks: &Slow(user(None)),
         server: b"",
+        disclosed: &AtomicBool::new(false),
     };
     let answer = block_on(async {
         let leave = async { gone.cancel() };

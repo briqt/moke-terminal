@@ -8,7 +8,7 @@ use super::*;
 use moke_ssh::{
     ByteStream, ChannelRead, ConnectOptions, Credential, DialTicket, Hop, HostKeyInfo,
     HostKeyVerdict, SshConnect, dial,
-    hooks::{AsyncHooks, Fault, GatewayLease, Hook, Question},
+    hooks::{AsyncHooks, GatewayLease, Hook, Question, Report},
 };
 use moke_telnet::{Backspace, Charset, Inbound, NawsGate, Outbound};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -90,11 +90,7 @@ async fn connect(
             );
             let route = Arc::new(attempt.connect(executor).await?);
             platform.before_dial(Hop::Target).await?;
-            let stream = route.open_direct_tcpip(&host, port).await.inspect_err(|e| {
-                if let SshError::Protocol { reason } = e {
-                    platform.fault(Hop::Target, Fault::BeyondJump(reason));
-                }
-            })?;
+            let stream = route.open_target(&host, port, platform.as_ref()).await?;
             platform.ask(platform.authenticated()).await?;
             Transport::Jump { stream, route }
         }
@@ -154,8 +150,8 @@ impl<H: AsyncHooks> AsyncHooks for JumpOnly<H> {
     fn before_local_auth(&self, _: Hop) -> Hook<()> {
         self.0.before_local_auth(Hop::Jump)
     }
-    fn fault(&self, _: Hop, fault: Fault<'_>) {
-        self.0.fault(Hop::Jump, fault)
+    fn report(&self, _: Hop, report: Report<'_>) {
+        self.0.report(Hop::Jump, report)
     }
     fn before_dial(&self, _: Hop) -> Hook<()> {
         self.0.before_dial(Hop::Jump)
@@ -603,7 +599,7 @@ mod tests {
         fn before_local_auth(&self, hop: Hop) -> Hook<()> {
             self.note(hop, ())
         }
-        fn fault(&self, hop: Hop, _: Fault<'_>) {
+        fn report(&self, hop: Hop, _: Report<'_>) {
             self.0.lock().unwrap().push(hop);
         }
         fn before_dial(&self, hop: Hop) -> Hook<()> {
@@ -645,7 +641,7 @@ mod tests {
             legacy_spki_sha256: None,
         };
         jump.before_dial(Hop::Target).await.unwrap();
-        jump.fault(Hop::Target, Fault::Server("closing"));
+        jump.report(Hop::Target, Report::PasswordAccepted);
         assert!(jump.local_ssh(Hop::Target).unwrap().is_none());
         jump.check_pin(Hop::Target, "key").unwrap();
         jump.before_local_auth(Hop::Target).await.unwrap();

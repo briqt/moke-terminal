@@ -5,7 +5,7 @@
 use super::{prompt_tests::desktop_with_hosts, *};
 use crate::control::Desktop;
 use moke_kernel::session::{HISTORY, Seed, Text};
-use moke_ssh::{IoKind, SshError, hooks::Fault};
+use moke_ssh::{IoKind, SshError, hooks::Report};
 use std::{io, time::Duration};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -123,6 +123,19 @@ fn a_failed_connection_names_its_cause_and_keeps_the_original_words() {
     })
 }
 
+/// The host, whether its jump host is being reached, and whether that hop has
+/// shown its key.
+type At = (usize, bool, bool);
+/// A failure at a hop, with what a hop reported before it (true for the jump
+/// host), the code for it and the detail.
+type Case<'a> = (
+    At,
+    Option<(bool, Report<'a>)>,
+    SshError,
+    &'a str,
+    Option<&'a str>,
+);
+
 #[test]
 fn each_failure_of_a_hop_has_a_sentence_of_its_own() {
     let d = desktop_with_hosts(
@@ -133,87 +146,69 @@ fn each_failure_of_a_hop_has_a_sentence_of_its_own() {
             {"id":"telnet","host":"node","hostProtocol":"TELNET"}
         ]),
     );
+    let failed = |kind| SshError::Io { kind };
+    let refused = io::Error::from(io::ErrorKind::ConnectionRefused);
+    let offline = io::Error::from(io::ErrorKind::NetworkUnreachable);
+    let denied = io::Error::other("access\u{202e} denied\r\nby policy");
+    let reason = || "from the server".to_owned();
+    let protocol = || SshError::Protocol { reason: reason() };
+    let mismatch = || SshError::NoCommonAlgorithm { reason: reason() };
+    const JUMP: At = (1, true, false);
+    const TARGET: At = (1, false, false);
+    const DIRECT: At = (0, false, false);
+    const LOGIN: At = (0, false, true);
+    let (some, none) = (|text: &'static str| Some(text), None);
+    let closed = |text| Report::Closed(text);
+    let io_error = |e: &io::Error| e.to_string();
+    let (refused_text, offline_text) = (io_error(&refused), io_error(&offline));
+    // The error itself is never quoted.
+    #[rustfmt::skip]
+    let cases: Vec<Case<'_>> = vec![
+        (JUMP, Some((true, Report::System(&refused))), failed(IoKind::Refused), "jumpRefused", Some(&refused_text)),
+        (JUMP, None, failed(IoKind::Unreachable), "jumpUnreachable", none),
+        (JUMP, None, failed(IoKind::UnknownHost), "unknownHost", none),
+        (TARGET, Some((false, Report::BeyondJump("Connect failed"))), protocol(), "beyondJump", some("Connect failed")),
+        (TARGET, Some((false, Report::Protocol("no MAC"))), mismatch(), "incompatible", some("no MAC")),
+        (TARGET, None, mismatch(), "incompatible", none),
+        (TARGET, None, protocol(), "protocol", none),
+        (TARGET, None, failed(IoKind::Reset), "reset", none),
+        (DIRECT, Some((false, closed(some("busy")))), failed(IoKind::Reset), "reset", some("busy")),
+        (DIRECT, Some((false, closed(none))), failed(IoKind::Reset), "reset", none),
+        (DIRECT, None, failed(IoKind::Timeout), "connectTimeout", none),
+        (LOGIN, None, failed(IoKind::Timeout), "timeout", none),
+        (DIRECT, None, failed(IoKind::Unreachable), "hostUnreachable", none),
+        (DIRECT, Some((false, Report::System(&offline))), failed(IoKind::Unreachable), "networkUnreachable", Some(&offline_text)),
+        (DIRECT, Some((false, Report::System(&denied))), failed(IoKind::Other), "connect", some("access denied  by policy")),
+        (DIRECT, None, failed(IoKind::Other), "connect", none),
+        (DIRECT, None, SshError::AuthInput, "authInput", none),
+        ((2, false, false), None, failed(IoKind::Reset), "disconnected", none),
+        // The jump host leaves while the target is being reached or logged in
+        // to. That is where it failed, unless the target had an answer.
+        (TARGET, Some((true, closed(some("restart")))), failed(IoKind::Reset), "reset", some("restart")),
+        (TARGET, Some((true, closed(some("restart")))), SshError::AuthFailed, "auth", none),
+    ];
     d.handle().block_on(async {
         let run = async {
             let list = d.catalog.list().await.unwrap();
-            let failed = |kind| SshError::Io { kind };
-            let refused = io::Error::from(io::ErrorKind::ConnectionRefused);
-            let offline = io::Error::from(io::ErrorKind::NetworkUnreachable);
-            let denied = io::Error::other("access\u{202e} denied\r\nby policy");
-            let protocol = SshError::Protocol {
-                reason: "no common algorithm".into(),
-            };
-            let system = Fault::System;
-            let cases = [
-                (
-                    1,
-                    true,
-                    Some(system(&refused)),
-                    failed(IoKind::Refused),
-                    "jumpRefused",
-                ),
-                (
-                    1,
-                    true,
-                    None,
-                    failed(IoKind::Unreachable),
-                    "jumpUnreachable",
-                ),
-                (1, true, None, failed(IoKind::UnknownHost), "unknownHost"),
-                (
-                    1,
-                    false,
-                    Some(Fault::BeyondJump("closed")),
-                    protocol.clone(),
-                    "beyondJump",
-                ),
-                (1, false, None, protocol.clone(), "protocol"),
-                (1, false, None, failed(IoKind::Reset), "reset"),
-                (1, false, None, failed(IoKind::Timeout), "connectTimeout"),
-                (
-                    0,
-                    false,
-                    None,
-                    failed(IoKind::Unreachable),
-                    "hostUnreachable",
-                ),
-                (
-                    0,
-                    false,
-                    Some(system(&offline)),
-                    failed(IoKind::Unreachable),
-                    "networkUnreachable",
-                ),
-                (
-                    0,
-                    false,
-                    Some(system(&denied)),
-                    failed(IoKind::Other),
-                    "connect",
-                ),
-                (0, false, None, SshError::AuthInput, "authInput"),
-                (2, false, None, failed(IoKind::Reset), "disconnected"),
-            ];
-            for (n, (host, jump, fault, error, code)) in cases.into_iter().enumerate() {
+            for (n, ((host, jump, secured), report, error, code, detail)) in
+                cases.into_iter().enumerate()
+            {
                 let host = d.catalog.resolve(&list["hosts"][host]).await.unwrap();
                 let login = login(&d, host, n as u64 + 1);
-                login.dialing(jump);
-                let said = fault.is_some();
-                if let Some(fault) = fault {
-                    login.heard(fault);
+                login.dialing(jump, secured);
+                let jump_left = matches!(report, Some((true, Report::Closed(_))));
+                if let Some((from, report)) = report {
+                    login.heard(from, report);
+                    // Whoever leaves afterwards only follows.
+                    login.heard(!from, Report::Closed(Some("bye")));
                 }
-                assert_eq!(login.failure(Some(&error)), code);
+                assert_eq!(login.failure(Some(&error)), code, "{n}");
                 assert!(crate::message::text(code, true).is_some(), "{code}");
                 login.closed(Some(&error));
-                let detail = login.detail();
-                assert_eq!(
-                    detail.is_some(),
-                    said || matches!(error, SshError::Protocol { .. }),
-                    "{code}"
-                );
-                if code == "connect" {
-                    assert_eq!(detail.as_deref(), Some("access denied  by policy"));
-                }
+                assert_eq!(login.failure(Some(&error)), code, "{n} once closed");
+                assert_eq!(login.detail().as_deref(), detail, "{n} {code}");
+                let at_jump = jump || jump_left && code == "reset";
+                assert_eq!(login.on_jump(), at_jump, "{n} {code}");
             }
             d.catalog.finish().await;
         };

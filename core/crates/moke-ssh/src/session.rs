@@ -13,7 +13,7 @@ use std::sync::{Arc, OnceLock};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
-use crate::hooks::{AsyncHooks, Fault};
+use crate::hooks::{AsyncHooks, Report};
 use crate::known_hosts::{HostStatus, Records};
 use crate::local::{LocalEvent, LocalSsh};
 use crate::runtime::SshExecutor;
@@ -156,6 +156,31 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for Transport<S> {
     }
 }
 
+/// A forwarding channel that did not open, and why the server refused it.
+struct Unopened {
+    error: SshError,
+    refusal: Option<String>,
+}
+impl From<SshError> for Unopened {
+    fn from(error: SshError) -> Self {
+        Self {
+            error,
+            refusal: None,
+        }
+    }
+}
+
+/// Why a server opened no channel, by its reason code alone.
+fn refusal(error: &russh::Error) -> Option<String> {
+    let russh::Error::ChannelOpenFailure(failure) = error else {
+        return None;
+    };
+    Some(match failure.code() {
+        1..=4 => failure.description().to_owned(),
+        code => format!("Reason code {code}"),
+    })
+}
+
 struct LocalTrust {
     records: Records,
     report: Arc<dyn Fn(LocalEvent) + Send + Sync>,
@@ -182,6 +207,8 @@ struct ClientHandler {
     server: Arc<OnceLock<Vec<u8>>>,
     /// The key the host trusted.
     host_key: Arc<OnceLock<String>>,
+    /// A server of this connection was sent a secret.
+    disclosed: Arc<AtomicBool>,
 }
 
 impl Drop for ClientHandler {
@@ -253,7 +280,9 @@ impl client::Handler for ClientHandler {
                     .filter(|c| !c.is_control())
                     .take(512)
                     .collect();
-                self.hooks.fault(self.hop, Fault::Server(&text));
+                let quotable = !self.disclosed.load(Ordering::Acquire);
+                self.hooks
+                    .report(self.hop, Report::Closed(quotable.then_some(&text)));
                 if let Some(local) = &self.local {
                     (local.report)(LocalEvent::Disconnected(text));
                 }
@@ -413,9 +442,8 @@ impl SshConnect {
             )
             .await?
             .inspect_err(|error| {
-                if matches!(error, russh::Error::ChannelOpenFailure(_)) {
-                    let reason = error.to_string();
-                    self.hooks.fault(Hop::Target, Fault::BeyondJump(&reason));
+                if let Some(reason) = refusal(error) {
+                    self.hooks.report(Hop::Target, Report::BeyondJump(&reason));
                 }
             })?;
             let target = self
@@ -445,6 +473,22 @@ impl SshConnect {
     }
 
     pub(crate) async fn login<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
+        &self,
+        stream: S,
+        hop: Hop,
+        stop: &Stop,
+        auth: &mut auth::Authentication,
+    ) -> Result<Link, SshError> {
+        let result = self.sign_in(stream, hop, stop, auth).await;
+        if let Err(SshError::NoCommonAlgorithm { reason } | SshError::Protocol { reason }) = &result
+            && !auth.disclosed.load(Ordering::Acquire)
+        {
+            self.hooks.report(hop, Report::Protocol(reason));
+        }
+        result
+    }
+
+    async fn sign_in<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         &self,
         stream: S,
         hop: Hop,
@@ -519,6 +563,7 @@ impl SshConnect {
             kex: kex.clone(),
             server: server.clone(),
             host_key: host_key.clone(),
+            disclosed: auth.disclosed.clone(),
         };
         let limit = if self.options.trust_wait {
             TRUST_TIMEOUT
@@ -542,6 +587,7 @@ impl SshConnect {
             hop,
             hooks: self.hooks.as_ref(),
             server: server.get().map_or(&[], Vec::as_slice),
+            disclosed: &auth.disclosed.clone(),
         };
         let result = if let Some(LocalSsh {
             identities: Some(ids),
@@ -791,6 +837,22 @@ impl SshSession {
         self.open_direct_tcpip_holding(host, port, ()).await
     }
 
+    /// Like `open_direct_tcpip` for the target of this jump host. Reports a
+    /// target that it does not reach.
+    pub async fn open_target(
+        &self,
+        host: &str,
+        port: u16,
+        hooks: &dyn AsyncHooks,
+    ) -> Result<crate::ByteStream, SshError> {
+        self.open_channel(host, port, ()).await.map_err(|failure| {
+            if let Some(reason) = failure.refusal {
+                hooks.report(Hop::Target, Report::BeyondJump(&reason));
+            }
+            failure.error
+        })
+    }
+
     /// Opens a forwarding channel. `hold` stays with the pending open, also
     /// after the caller stopped waiting, until the open completes or the
     /// route ends.
@@ -800,6 +862,16 @@ impl SshSession {
         port: u16,
         hold: T,
     ) -> Result<crate::ByteStream, SshError> {
+        let open = self.open_channel(host, port, hold);
+        open.await.map_err(|failure| failure.error)
+    }
+
+    async fn open_channel<T: Send + 'static>(
+        &self,
+        host: &str,
+        port: u16,
+        hold: T,
+    ) -> Result<crate::ByteStream, Unopened> {
         // Keep receiving an outstanding OPEN after the caller times out. A late
         // confirmation then drops its ByteStream and sends CLOSE on this shared route.
         let handle = self.target.handle.clone();
@@ -810,14 +882,19 @@ impl SshSession {
             let _hold = hold;
             tokio::select! {
                 biased;
-                _ = stop.cancelled() => Err(SshError::Cancelled),
+                _ = stop.cancelled() => Err(SshError::Cancelled.into()),
                 result = handle.channel_open_direct_tcpip(host, u32::from(port), "127.0.0.1", 0) => {
-                    Ok(crate::ByteStream::new(executor,result?, stop))
+                    let channel = result.map_err(|error| Unopened {
+                        refusal: refusal(&error),
+                        error: error.into(),
+                    })?;
+                    Ok(crate::ByteStream::new(executor, channel, stop))
                 },
             }
         });
         timeout(CONNECT_TIMEOUT, open)
-            .await?
+            .await
+            .map_err(SshError::from)?
             .map_err(|_| SshError::protocol("direct channel task failed"))?
     }
 

@@ -20,7 +20,7 @@ fn known(code: &'static str) -> &'static str {
     match code {
         "unknownHost" | "hostRefused" | "hostUnreachable" | "jumpRefused" | "jumpUnreachable"
         | "beyondJump" | "networkUnreachable" | "connectTimeout" | "reset" | "disconnected"
-        | "protocol" | "timeout" => "connect",
+        | "protocol" | "incompatible" | "timeout" => "connect",
         "authInput" => "auth",
         code => code,
     }
@@ -204,6 +204,11 @@ impl Pane {
         self.question = snap.map_or(0, |s| s.question);
         self.dirty = snap.is_some();
         self.publish(events);
+        if self.stage.terminal()
+            && let Some((login, _)) = &self.remote
+        {
+            login.closed(snap.and_then(|s| s.failure.as_ref()));
+        }
         if (self.stage == Stage::Ready || self.stage.terminal())
             && let Some((id, _)) = self.opening.take()
         {

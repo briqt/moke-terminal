@@ -68,44 +68,51 @@ fn password_route(row: &Row, rows: &[Row], networks: &[RouteNetwork]) -> String 
     moke_domain::tmux_target_stamp(&host, via.as_ref(), network)
 }
 
-/// Whether the saved password belongs to the route as it is now. One without
-/// a note of its route came with the record itself.
+/// Whether the saved password belongs to the route as it is now. Without a
+/// note of its route, nobody has entered it for this one.
 fn password_fits(row: &Row, rows: &[Row], networks: &[RouteNetwork]) -> bool {
     row.extra
         .get(PASSWORD_ROUTE)
-        .is_none_or(|route| *route == password_route(row, rows, networks))
+        .is_some_and(|route| *route == password_route(row, rows, networks))
 }
 
-/// The password saved for `hop`, or an empty one if it belongs to another
-/// route, and whether its route is noted.
-pub(super) fn saved_password(
-    mut rows: Vec<Row>,
-    networks: &[RouteNetwork],
-    hop: &moke_domain::RouteHost,
-) -> Result<(InputText, bool)> {
-    let row = find(&rows, &hop.id)?;
-    if route_host(&row.record) != *hop || auth(row) != "password" {
-        return Err("conflict");
+/// The saved password of a host at one moment, for telling whether it changed
+/// since. Means nothing outside this process.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct Version {
+    pub tag: u64,
+    pub edits: u64,
+}
+
+impl Catalog {
+    /// The password saved for `hop`, or an empty one if it was not saved for
+    /// this route.
+    pub(super) fn saved_password(
+        &self,
+        mut rows: Vec<Row>,
+        networks: &[RouteNetwork],
+        hop: &moke_domain::RouteHost,
+    ) -> Result<(InputText, Version)> {
+        let row = find(&rows, &hop.id)?;
+        if route_host(&row.record) != *hop || auth(row) != "password" {
+            return Err("conflict");
+        }
+        let (fits, version) = (password_fits(row, &rows, networks), self.version(row));
+        let row = rows.iter_mut().find(|r| r.record.id == hop.id);
+        let password = InputText::new(std::mem::take(&mut row.ok_or("missing")?.record.password));
+        Ok((if fits { password } else { Default::default() }, version))
     }
-    let (fits, noted) = (
-        password_fits(row, &rows, networks),
-        row.extra.contains_key(PASSWORD_ROUTE),
-    );
-    let row = rows.iter_mut().find(|r| r.record.id == hop.id);
-    let password = InputText::new(std::mem::take(&mut row.ok_or("missing")?.record.password));
-    Ok((if fits { password } else { Default::default() }, noted))
 }
 
-/// Keeps `password`, or the saved one without any, for the current route.
+/// Puts `password` into the record for the current route.
 pub(super) fn bind_password(
     row: &mut Row,
     rows: &[Row],
     networks: &[RouteNetwork],
-    password: Option<&str>,
+    password: &str,
 ) {
-    if let Some(password) = password {
-        row.record.password = password.into();
-    }
+    row.record.password.zeroize();
+    row.record.password = password.into();
     let route = password_route(row, rows, networks);
     row.extra.insert(PASSWORD_ROUTE.into(), route.into());
 }
@@ -305,7 +312,7 @@ pub(super) fn draft(args: &Value, id: String, base: Option<&Row>) -> Result<Row>
     if let Some(previous) = base
         && !same_tmux_target(&route_host(&previous.record), &route_host(h))
     {
-        h.password.clear();
+        h.password.zeroize();
     }
     if telnet {
         if row.extra.contains_key(USE_SSH_AGENT) {
@@ -318,7 +325,7 @@ pub(super) fn draft(args: &Value, id: String, base: Option<&Row>) -> Result<Row>
     h.auth_type = match authentication {
         "password" => RestoreAuthType::Password,
         "agent" => {
-            h.password.clear();
+            h.password.zeroize();
             RestoreAuthType::Password
         }
         "key" => {

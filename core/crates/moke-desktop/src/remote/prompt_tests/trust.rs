@@ -155,6 +155,7 @@ fn pins_are_separate_for_the_same_endpoint_on_two_networks() {
     let d = routed_desktop(json!({}));
     d.handle().block_on(async {
         tokio::time::timeout(Duration::from_secs(10), async {
+            save_passwords(&d, &["sample"; 3]).await;
             for (serial, card, fp) in [
                 (1, "one", &[(false, "one")]),
                 (2, "two", &[(false, "two")]),
@@ -180,6 +181,7 @@ fn only_the_first_hop_uses_the_network_pin() {
     let d = routed_desktop(json!({}));
     d.handle().block_on(async {
         tokio::time::timeout(Duration::from_secs(10), async {
+            save_passwords(&d, &["sample"; 3]).await;
             let (_, asked, count) =
                 connect(&d, 1, "via", &[(true, "outer"), (false, "inner")]).await;
             assert_eq!(asked, [true, false]);
@@ -203,6 +205,7 @@ fn matching_global_pin_cannot_authorize_a_conflicting_network() {
     let d = routed_desktop(trust);
     d.handle().block_on(async {
         tokio::time::timeout(Duration::from_secs(10), async {
+            save_passwords(&d, &["sample"; 3]).await;
             let (direct, asked, count) = connect(&d, 1, "one", &[(false, "global")]).await;
             assert_eq!(count, 0);
             assert!(asked.is_empty());
@@ -215,6 +218,9 @@ fn matching_global_pin_cannot_authorize_a_conflicting_network() {
                 .await
                 .unwrap();
             assert_eq!(pins(&d).await, keep);
+            // The saved password was there to be sent, once the key is trusted.
+            let (_, asked, count) = connect(&d, 3, "one", &[(false, "global")]).await;
+            assert_eq!((asked, count), (vec![false], 1));
             d.catalog.finish().await;
         })
         .await

@@ -7,7 +7,7 @@ use crate::network::Networks;
 use crate::remote::{Catalog, Login, sessions::Sessions};
 use moke_kernel::{
     Kernel,
-    control::{Notice, OperationId, RequestId},
+    control::{Decision, Notice, OperationId, RequestId},
     platform::{HostAnswer, HostRequest},
     port::Port,
     store::{Block, StoreCall, StoreReply},
@@ -143,6 +143,12 @@ impl Desktop {
     pub fn unregister(&self, attempt: u64) {
         if let Some(login) = self.routes.lock().unwrap().logins.remove(&attempt) {
             login.stop()
+        }
+    }
+    /// Unregister the login of an operation that has its result.
+    pub fn finish_login(&self, attempt: u64) {
+        if let Some(login) = self.routes.lock().unwrap().logins.remove(&attempt) {
+            login.finish()
         }
     }
     /// Subscribe before opening a session so even an immediate exit is observed.
@@ -296,13 +302,16 @@ async fn respond(
                 .unwrap_or(StoreReply::Io);
             HostAnswer::Storage { reply }
         }
-        Ok(Some((request, deadline))) => match login {
+        Ok(Some((request, deadline))) => match &login {
             Some(login) => login.reply(id, request, deadline).await,
             None => HostAnswer::Failed,
         },
         _ => HostAnswer::Failed,
     };
-    let _ = port.host_answer(id, answer).await;
+    let taken = port.host_answer(id, answer).await;
+    if let (Ok(Decision::Accepted), Some(login)) = (taken, login) {
+        login.settled(id);
+    }
     // Cancellation can deliver Terminal before this reply. Whichever
     // finishes second can dispose the reclaimed child.
     let _ = port.dispose(id.owner).await;
@@ -325,7 +334,7 @@ async fn drain(
                     if let moke_kernel::tmux::TmuxResource::Finished { root } = resource
                         && let Some(login) = routes.lock().unwrap().logins.remove(&root.serial)
                     {
-                        login.stop()
+                        login.finish()
                     }
                 }
                 sessions.deliver(delivery);

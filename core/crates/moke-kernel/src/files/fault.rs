@@ -85,7 +85,9 @@ pub fn browse_retry(error: &SshError, host_reported: bool) -> bool {
         SshError::Dial { code } => NetCode::parse(code).retryable(),
         SshError::Callback => !host_reported,
         SshError::Sftp { status } => matches!(*status, NO_CONNECTION | CONNECTION_LOST),
-        SshError::Io { .. } | SshError::Protocol { .. } => true,
+        SshError::Io { .. }
+        | SshError::NoCommonAlgorithm { .. }
+        | SshError::Protocol { .. } => true,
     }
 }
 
@@ -112,6 +114,7 @@ pub fn network_lost(error: &SshError) -> bool {
         | SshError::AuthInput
         | SshError::TailscaleAuth { .. }
         | SshError::Callback
+        | SshError::NoCommonAlgorithm { .. }
         | SshError::Protocol { .. } => false,
     }
 }

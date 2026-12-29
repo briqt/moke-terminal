@@ -18,7 +18,7 @@ use crate::network::{Binding, Connection, Grant, Holder, HolderKind, Lease, Revi
 use moke_domain::{EffectiveTarget, RouteNetworkConfig, network::codes::NetCode};
 use moke_ssh::{
     Credential, DialTicket, Hop, HostKeyInfo, HostKeyVerdict, SshError,
-    hooks::{AsyncHooks, Fault, GatewayLease, Hook, Question},
+    hooks::{AsyncHooks, GatewayLease, Hook, Question, Report},
 };
 use std::{
     collections::HashMap,
@@ -772,9 +772,9 @@ impl AsyncHooks for Platform {
             this.check_configured_source(hop)
         })
     }
-    fn fault(&self, hop: Hop, fault: Fault<'_>) {
-        if let Some(report) = &self.port.faults {
-            report(self.root, hop, fault);
+    fn report(&self, hop: Hop, report: Report<'_>) {
+        if let Some(listener) = &self.port.reports {
+            listener(self.root, hop, report);
         }
     }
     fn before_dial(&self, hop: Hop) -> Hook<()> {

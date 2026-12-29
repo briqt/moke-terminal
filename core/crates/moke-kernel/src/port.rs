@@ -93,13 +93,13 @@ impl ConfiguredSsh {
     }
 }
 
-/// Hears what the system or a server said about a failed connection, on the
-/// connection's own task. The kernel neither keeps nor logs it.
-pub type FaultReport = dyn Fn(OperationId, moke_ssh::Hop, moke_ssh::hooks::Fault<'_>) + Send + Sync;
+/// Hears what a connection does besides its result, on the connection's own
+/// task. The kernel neither keeps nor logs it.
+pub type Reports = dyn Fn(OperationId, moke_ssh::Hop, moke_ssh::hooks::Report<'_>) + Send + Sync;
 
 #[derive(Clone)]
 pub struct Port {
-    pub(crate) faults: Option<Arc<FaultReport>>,
+    pub(crate) reports: Option<Arc<Reports>>,
     pub(crate) password_retries: bool,
     pub(crate) local_ssh: Option<Arc<LocalSshResolver>>,
     pub(crate) configured_ssh: Option<Arc<ConfiguredSsh>>,
@@ -166,7 +166,7 @@ impl Port {
             handle: handle.clone(),
             interactive_credential_timeout: None,
             credential_prompt: false,
-            faults: None,
+            reports: None,
             password_retries: false,
             local_ssh: None,
             configured_ssh: None,
@@ -207,10 +207,10 @@ impl Port {
         self
     }
 
-    /// Report the details of failed connections made through this port.
-    /// Without it only their classified error is known.
-    pub fn with_fault_report(mut self, report: Arc<FaultReport>) -> Self {
-        self.faults = Some(report);
+    /// Report on the connections made through this port. Without it only their
+    /// classified error is known.
+    pub fn with_reports(mut self, reports: Arc<Reports>) -> Self {
+        self.reports = Some(reports);
         self
     }
 

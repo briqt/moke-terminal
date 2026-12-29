@@ -726,6 +726,7 @@ fn rejected_saved_password_prompts_next_time_only_for_the_rejected_hop() {
 
 async fn check_rejected_password(d: &Desktop) {
     let cat = &d.catalog;
+    save_passwords(d, &["first", "second"]).await;
     let list = cat.list().await.unwrap();
     let host = cat.resolve(&list["hosts"][1]).await.unwrap();
     let login = Login::new(
@@ -799,8 +800,24 @@ fn mosh_control_demands_the_right_kind_of_input() {
     });
 }
 
+/// As the form saves them, for the route as it is.
+async fn save_passwords(d: &Desktop, passwords: &[&str]) {
+    for (host, password) in passwords.iter().enumerate() {
+        let card = d.catalog.list().await.unwrap()["hosts"][host].clone();
+        let mut fields = json!({"tmux":false});
+        for key in ["source", "id", "revision", "address", "port", "user", "auth"] {
+            fields[key] = card[key].clone();
+        }
+        let password = Some(password.to_string().into());
+        let flag = AtomicBool::new(false);
+        let saved = d.catalog.save_with(&fields, password, &flag).await;
+        assert_eq!(saved.unwrap()["passwordSaved"], true);
+    }
+}
+
 async fn check_credentials(d: &Desktop) {
     let cat = &d.catalog;
+    save_passwords(d, &["one"]).await;
     let card = cat.list().await.unwrap()["hosts"][0].clone();
     let host = cat.resolve(&card).await.unwrap();
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();

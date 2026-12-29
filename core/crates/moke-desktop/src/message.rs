@@ -21,7 +21,8 @@ pub fn text(code: &str, chinese: bool) -> Option<&'static str> {
 
 const TEXTS: &[Entry] = &[
     // Reaching the host.
-    Entry(&["connect"], "连接失败。", "Connection failed."),
+    // Without evidence of the cause, no cause is given.
+    Entry(&["connect", "protocol"], "连接失败。", "Connection failed."),
     Entry(
         &["unknownHost"],
         "无法解析主机名。",
@@ -67,7 +68,11 @@ const TEXTS: &[Entry] = &[
         "SSH 连接已断开。",
         "The SSH connection was closed.",
     ),
-    Entry(&["protocol"], "SSH 协议错误。", "SSH protocol error."),
+    Entry(
+        &["incompatible"],
+        "服务器不支持本应用的加密算法。",
+        "The server supports none of this app's encryption algorithms.",
+    ),
     Entry(&["", "disconnected"], "连接已断开。", "Disconnected."),
     Entry(&["cancelled"], "已取消连接。", "Connection cancelled."),
     // Host keys.

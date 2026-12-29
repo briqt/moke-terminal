@@ -172,7 +172,7 @@ impl From<SshError> for Failure {
             SshError::Io { kind } => format!("{kind:?}"),
             SshError::AuthFailed => "Auth".into(),
             SshError::TailscaleAuth { kind, .. } => format!("{kind:?}"),
-            SshError::Protocol { .. } => "Protocol".into(),
+            SshError::NoCommonAlgorithm { .. } | SshError::Protocol { .. } => "Protocol".into(),
             SshError::OtherHostKey => "OtherServer".into(),
             _ => String::new(),
         };

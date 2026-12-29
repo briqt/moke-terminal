@@ -94,6 +94,8 @@ impl Directory {
 pub struct Catalog {
     // Per-process change tokens, never the passwords or a persistent digest.
     rejected_passwords: std::sync::Mutex<std::collections::HashMap<String, u64>>,
+    // How often this process has replaced or cleared the password of a host.
+    password_edits: std::sync::Mutex<std::collections::HashMap<String, u64>>,
     directory: watch::Sender<Directory>,
     config: Option<config::Source>,
     changes: watch::Sender<u64>,
@@ -123,7 +125,7 @@ fn invalid_id() -> std::result::Result<String, Error> {
 }
 
 fn encoded<T: Record>(record: &Stored<T>) -> moke_kernel::store::StoreBytes {
-    record.value().to_string().into_bytes().into()
+    json_bytes(record.value()).into()
 }
 
 fn now() -> i64 {
@@ -169,6 +171,7 @@ impl Catalog {
             writes: Mutex::new(root.serial),
             conflict: Default::default(),
             rejected_passwords: Default::default(),
+            password_edits: Default::default(),
             directory: watch::channel(Directory::default()).0,
             changes: watch::channel(0).0,
             config,
@@ -390,13 +393,16 @@ impl Catalog {
             }
             (crate::new_id().map_err(|_| "write")?, None)
         };
-        let mut entry = draft(args, id, base)?;
+        let mut entry = draft(args, id.clone(), base)?;
         self.validate_refs(&next, &entry, &rows, args).await?;
         if let Some(password) = password {
             if auth(&entry) != "password" {
                 return Err("invalid");
             }
-            bind_password(&mut entry, &rows, &self.routes().await, Some(&password));
+            bind_password(&mut entry, &rows, &self.routes().await, &password);
+            self.password_edited(&id);
+        } else if base.is_some_and(|base| base.record.password != entry.record.password) {
+            self.password_edited(&id);
         }
         let edit = StoreEdit::HostPut {
             entry: encoded(&entry),
@@ -407,31 +413,86 @@ impl Catalog {
         self.directory.send_modify(|d| d.remember(&entry));
         Ok(listed(&entry, &rows, &self.routes().await))
     }
-    /// The server accepted these passwords for the hops of `host`. Save the
-    /// ones the user wants to keep, unless the host leads elsewhere by now.
-    async fn keep_passwords(&self, host: &Host, keep: Vec<login::Keep>) -> Result<()> {
+    /// Saves the passwords of a login that has succeeded, each of them only if
+    /// the server accepted it and the saved one is still what it was when the
+    /// login asked. `commit` hands them over once nothing else is to be waited
+    /// for, and nothing if the login has ended by then. Returns the hops whose
+    /// password was not saved, true for the jump host.
+    async fn save_passwords(
+        &self,
+        host: &Host,
+        hops: &[(bool, Version)],
+        commit: impl FnOnce() -> Option<Vec<login::Keep>>,
+    ) -> Vec<bool> {
         let mut next = self.writes.lock().await;
-        self.revalidate_locked(&next, host).await?;
-        for hop in keep {
-            let (rows, _) = self.hosts(&next).await?;
-            let row = find(&rows, &hop.id)?;
+        let current = async {
+            self.revalidate_locked(&next, host).await?;
+            Ok::<_, &str>((self.hosts(&next).await?.0, self.routes().await))
+        };
+        let current = current.await;
+        let entry = |jump: bool| {
+            let (rows, _) = current.as_ref().ok()?;
+            let hop = if jump {
+                host.target.jump.as_ref()?
+            } else {
+                &host.target.host
+            };
+            find(rows, &hop.id).ok()
+        };
+        let unchanged: Vec<_> = hops
+            .iter()
+            .filter(|(jump, version)| {
+                entry(*jump)
+                    .is_some_and(|row| auth(row) == "password" && self.version(row) == *version)
+            })
+            .map(|(jump, _)| *jump)
+            .collect();
+        let mut unsaved = Vec::new();
+        for keep in commit().unwrap_or_default() {
+            let row = entry(keep.jump).filter(|_| keep.accepted && unchanged.contains(&keep.jump));
+            let (Some(row), Ok((rows, networks))) = (row, &current) else {
+                unsaved.push(keep.jump);
+                continue;
+            };
             let mut entry = row.clone();
-            let password = hop.password.as_ref().map(|p| p.as_str());
-            bind_password(&mut entry, &rows, &self.routes().await, password);
+            bind_password(&mut entry, rows, networks, &keep.password);
+            self.password_edited(&row.record.id);
             let edit = StoreEdit::HostPut {
                 entry: encoded(&entry),
                 editing: true,
                 base: Some(encoded(row)),
             };
-            self.submit(&mut next, edit, &AtomicBool::new(false))
-                .await?;
+            // Past the commit there is no way back.
+            let never = AtomicBool::new(false);
+            if self.submit(&mut next, edit, &never).await.is_err() {
+                unsaved.push(keep.jump);
+            }
         }
-        Ok(())
+        unsaved
+    }
+    fn password_edited(&self, id: &str) {
+        let mut edits = self.password_edits.lock().unwrap();
+        *edits.entry(id.to_owned()).or_default() += 1;
+    }
+    /// What tells whether the saved password of `row` has changed.
+    fn version(&self, row: &Row) -> Version {
+        use std::hash::BuildHasher;
+        let tag = {
+            let rejected = self.rejected_passwords.lock().unwrap();
+            let route = row.extra.get(PASSWORD_ROUTE).and_then(Value::as_str);
+            rejected.hasher().hash_one((&row.record.password, route))
+        };
+        let edits = self.password_edits.lock().unwrap();
+        Version {
+            tag,
+            edits: edits.get(&row.record.id).copied().unwrap_or_default(),
+        }
     }
     pub async fn delete(&self, reference: &Value, cancel: &AtomicBool) -> Result<()> {
         let mut next = self.writes.lock().await;
         let (rows, _) = self.hosts(&next).await?;
         let row = selected(&rows, reference)?;
+        self.password_edited(&row.record.id);
         self.submit(
             &mut next,
             StoreEdit::HostDelete {
@@ -529,6 +590,7 @@ mod tests {
             writes: Mutex::new(1),
             conflict: Default::default(),
             rejected_passwords: Default::default(),
+            password_edits: Default::default(),
             directory: watch::channel(Directory::default()).0,
             changes: watch::channel(0).0,
             config: None,
@@ -618,5 +680,7 @@ mod tests {
 mod failure_tests;
 #[cfg(test)]
 mod password_tests;
+#[cfg(test)]
+mod wipe_tests;
 #[cfg(test)]
 mod prompt_tests;

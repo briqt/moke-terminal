@@ -6,9 +6,10 @@
 mod local;
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use crate::hooks::{AsyncHooks, Question};
+use crate::hooks::{AsyncHooks, Question, Report};
 use crate::runtime::SshExecutor;
 use aws_lc_rs::{constant_time, hmac, rand};
 use russh::client::{
@@ -47,6 +48,8 @@ pub(crate) struct Peer<'a> {
     pub(crate) hooks: &'a dyn AsyncHooks,
     /// How the server names its software.
     pub(crate) server: &'a [u8],
+    /// Set before the first secret goes out to any server of the connection.
+    pub(crate) disclosed: &'a AtomicBool,
 }
 
 /// What a sign-in with a password or a conversation has left.
@@ -90,6 +93,8 @@ pub(crate) struct Authentication {
     stop: Stop,
     disconnected: Stop,
     jump_key: Option<JumpKey>,
+    /// Shared by both hops: one may tell the other what it was sent.
+    pub(crate) disclosed: Arc<AtomicBool>,
 }
 
 struct JumpKey {
@@ -127,6 +132,7 @@ impl Authentication {
             stop,
             disconnected,
             jump_key: None,
+            disclosed: Default::default(),
         }
     }
 
@@ -334,14 +340,38 @@ async fn offer<H: Handler>(
     if conversation {
         return talk(handle, peer, Some(password), true, turn).await;
     }
-    let reply = handle.authenticate_password(peer.user, password.as_str());
-    match within(&mut turn.left, reply).await? {
+    let reply = send_password(handle, peer, password, &mut turn.left).await?;
+    if proves(&reply) {
+        peer.hooks.report(peer.hop, Report::PasswordAccepted);
+    }
+    match reply {
         AuthResult::Failure {
             remaining_methods, ..
         } if remaining_methods.contains(&MethodKind::KeyboardInteractive) => {
             talk(handle, peer, Some(password), false, turn).await
         }
         reply => turn.done(reply),
+    }
+}
+
+async fn send_password<H: Handler>(
+    handle: &mut Handle<H>,
+    peer: &Peer<'_>,
+    password: &Zeroizing<String>,
+    left: &mut Duration,
+) -> Result<AuthResult, SshError> {
+    peer.disclosed.store(true, Ordering::Release);
+    let reply = handle.authenticate_password(peer.user, password.as_str());
+    within(left, reply).await
+}
+
+/// Whether the server took what it was sent, though it may want more.
+fn proves(reply: &AuthResult) -> bool {
+    match reply {
+        AuthResult::Success => true,
+        AuthResult::Failure {
+            partial_success, ..
+        } => *partial_success,
     }
 }
 
@@ -406,8 +436,10 @@ async fn give_password<H: Handler>(
         if peer.hooks.configured_auth(peer.hop).is_some() {
             peer.hooks.before_local_auth(peer.hop).await?;
         }
-        let reply = handle.authenticate_password(peer.user, password.as_str());
-        let reply = within(&mut turn.left, reply).await?;
+        let reply = send_password(handle, peer, password, &mut turn.left).await?;
+        if saved.is_some() && proves(&reply) {
+            peer.hooks.report(peer.hop, Report::PasswordAccepted);
+        }
         let result = turn.done(reply);
         let again = saved.is_none() && turn.again.contains(&MethodKind::Password);
         if result != Err(SshError::AuthFailed) || !again || !peer.hooks.retries() {
@@ -483,13 +515,25 @@ async fn converse<H: Handler>(
     let start = handle.authenticate_keyboard_interactive_start(peer.user, None);
     let mut request = within(left, start).await?;
     let (mut password_rounds, mut question_rounds, mut asked) = (0, 0, false);
+    // With another answer in the conversation, that may be what counted.
+    let proven = |password_rounds: usize, asked: bool| {
+        if password_rounds > 0 && !asked {
+            peer.hooks.report(peer.hop, Report::PasswordAccepted);
+        }
+    };
     loop {
         let (name, instructions, prompts) = match request {
-            Challenge::Success => return Ok(Talk::Accepted),
+            Challenge::Success => {
+                proven(password_rounds, asked);
+                return Ok(Talk::Accepted);
+            }
             Challenge::Failure {
                 remaining_methods: methods,
                 partial_success: partial,
             } => {
+                if partial {
+                    proven(password_rounds, asked);
+                }
                 return Ok(Talk::Refused {
                     methods,
                     partial,
@@ -530,6 +574,9 @@ async fn converse<H: Handler>(
         }
         if !answers.is_empty() && peer.hooks.configured_auth(peer.hop).is_some() {
             peer.hooks.before_local_auth(peer.hop).await?;
+        }
+        if !answers.is_empty() {
+            peer.disclosed.store(true, Ordering::Release);
         }
         let respond = handle.authenticate_keyboard_interactive_respond(hand_over(answers));
         request = within(left, respond).await?;
@@ -651,7 +698,6 @@ mod tests {
     use crate::runtime::block_on;
     use russh::{client, keys::PublicKeyOrCertificate, server};
     use ssh_key::private::Ed25519Keypair;
-    use std::sync::atomic::{AtomicBool, Ordering};
 
     struct Peer;
     impl client::Handler for Peer {
@@ -701,6 +747,7 @@ mod tests {
                 hop: Hop::Target,
                 hooks: &replies::user(None),
                 server: b"",
+                disclosed: &AtomicBool::new(false),
             };
             // A wrong passphrase is a local failure even if the network budget is zero.
             assert_eq!(

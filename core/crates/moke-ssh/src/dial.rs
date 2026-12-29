@@ -8,7 +8,7 @@ use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::hooks::{AsyncHooks, Fault, GatewayLease, Hook};
+use crate::hooks::{AsyncHooks, GatewayLease, Hook, Report};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpSocket, TcpStream, lookup_host};
 use tokio::time::timeout;
@@ -48,7 +48,7 @@ pub(crate) async fn first_hop_peer(
     hooks.before_dial(hop).await?;
     let lease = hooks.open_dial(hop).await?;
     let direct = lease.is_none();
-    let report = |error: &io::Error| hooks.fault(hop, Fault::System(error));
+    let report = |error: &io::Error| hooks.report(hop, Report::System(error));
     let stream = dial(
         host,
         port,

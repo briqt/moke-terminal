@@ -64,20 +64,29 @@ pub struct Question {
     pub echo: bool,
 }
 
-/// What was said about a failed connection, besides the error that classifies
-/// it. A server chooses its own text. None of this contains a credential.
-pub enum Fault<'a> {
+/// What a connection does besides its result. A server that was sent a secret
+/// could repeat it, so nothing that any server of the connection chose to say
+/// is passed on from then on.
+pub enum Report<'a> {
     /// The system's error for the address or the name.
     System(&'a std::io::Error),
-    /// The jump host opened no connection to the target.
+    /// The jump host opened no connection to the target. By its reason code.
     BeyondJump(&'a str),
-    /// The server's reason for closing the connection.
-    Server(&'a str),
+    /// The two sides do not understand each other, as the library puts it. Not
+    /// reported once a secret was sent, because it may quote the server.
+    Protocol(&'a str),
+    /// The server closed the connection. With its reason, before a secret was
+    /// sent.
+    Closed(Option<&'a str>),
+    /// The server accepted the last password from `credentials`, as all it
+    /// wants or as a first step. Not reported if anything else can have let the
+    /// user in, such as another answer in the same conversation.
+    PasswordAccepted,
 }
 
 pub trait AsyncHooks: Send + Sync + 'static {
-    /// Called before the failure itself is returned, without waiting.
-    fn fault(&self, _: Hop, _: Fault<'_>) {}
+    /// Called where it happens, before the result is returned.
+    fn report(&self, _: Hop, _: Report<'_>) {}
     /// A configured hop checks both sources of trust before using its allowed methods.
     fn configured_auth(&self, _: Hop) -> Option<ConfiguredAuth> {
         None
@@ -163,8 +172,8 @@ impl AsyncHooks for Expecting {
         }
         self.hooks.verify_host_key(hop, key)
     }
-    fn fault(&self, hop: Hop, fault: Fault<'_>) {
-        self.hooks.fault(hop, fault)
+    fn report(&self, hop: Hop, report: Report<'_>) {
+        self.hooks.report(hop, report)
     }
     fn before_dial(&self, hop: Hop) -> Hook<()> {
         self.hooks.before_dial(hop)

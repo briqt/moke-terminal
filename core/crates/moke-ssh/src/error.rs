@@ -59,6 +59,8 @@ pub enum SshError {
     Cancelled,
     /// A host callback failed; the host keeps its own exception and rethrows it.
     Callback,
+    /// The two sides have no algorithm in common for the connection.
+    NoCommonAlgorithm { reason: String },
     /// Any other protocol or implementation failure.
     Protocol { reason: String },
     /// The server asks for something only the user knows, such as a code, or
@@ -80,7 +82,9 @@ impl fmt::Display for SshError {
             Self::NoSftp => f.write_str("no usable SFTP on this server"),
             Self::Cancelled => f.write_str("cancelled"),
             Self::Callback => f.write_str("host callback failed"),
-            Self::Protocol { reason } => write!(f, "SSH protocol error: {reason}"),
+            Self::NoCommonAlgorithm { reason } | Self::Protocol { reason } => {
+                write!(f, "SSH protocol error: {reason}")
+            }
             Self::AuthInput => f.write_str("the server asks for input to sign in"),
         }
     }
@@ -144,6 +148,9 @@ impl From<russh::Error> for SshError {
             E::UnknownKey => Self::HostKeyRejected,
             E::KeyChanged { .. } => Self::HostKeyChanged,
             E::NotAuthenticated | E::NoAuthMethod => Self::AuthFailed,
+            E::NoCommonAlgo { .. } => Self::NoCommonAlgorithm {
+                reason: error.to_string(),
+            },
             other => Self::protocol(other.to_string()),
         }
     }
