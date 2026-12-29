@@ -43,6 +43,7 @@ internal sealed record RemoteHost(string Id, string Revision, string Name, strin
     internal string Mode { get; init; } = "native";
     internal string Reason { get; init; } = "";
     internal string ReasonFile { get; init; } = "";
+    internal string ReasonJump { get; init; } = "";
     internal string Aliases { get; init; } = "";
     internal string Unused { get; init; } = "";
     internal string File { get; init; } = "";
@@ -107,13 +108,15 @@ internal sealed record RemoteHost(string Id, string Revision, string Name, strin
         return new(item.Str("id"), item.Str("revision"), item.Str("name"), item.Str("group"),
             item.Str("address"), item.Int("port"), item.Str("user"), last)
         {
-            Source = source, Mode = mode, Reason = item.Str("reason"), ReasonFile = item.Str("reasonFile"), Route = item.Str("route"),
+            Source = source, Mode = mode, Reason = item.Str("reason"), ReasonFile = item.Str("reasonFile"),
+            ReasonJump = item.Str("reasonJump"), Route = item.Str("route"),
             Protocol = protocol, Charset = item.Str("telnetCharset"), Backspace = item.Str("telnetBackspace"),
             Login = item.Str("loginCommand"), Forwards = item.Str("forwardPorts"),
             Auth = item.Str("auth"), PasswordSaved = !config && item.Flag("passwordSaved"), KeyId = item.Str("keyId"),
             Startup = item.Str("startupCommand"), NetworkId = item.Str("networkId"), JumpId = jumpId,
-            Jump = !config && jumpId != "" && jump.Str("id") == jumpId ?
-                new JumpHost(jump.Str("user"), jump.Str("address"), jump.Int("port"), jump.Str("networkId")) : null,
+            Jump = jumpId != "" && jump.Str("id") == jumpId ?
+                new JumpHost(jump.Str("user"), jump.Str("address"), jump.Int("port"), jump.Str("networkId"))
+                { Name = jump.Str("name") } : null,
             Tmux = !config && !telnet && item.Flag("tmux"),
             File = item.Str("file"), Line = item.Int("line"), Aliases = Names(item.Field("aliases")),
             Unused = Names(item.Field("unused")), SystemGroup = item.Flag("system"), Hidden = item.Flag("hidden")
@@ -128,8 +131,9 @@ internal sealed record RemoteHost(string Id, string Revision, string Name, strin
     /// <summary>Whether the lists still lead to the same place, also through the saved host listed instead of an entry.</summary>
     internal bool ListedIn(List<RemoteHost> saved, List<RemoteHost> configuration) =>
         (Config ? configuration : saved).Exists(SameEndpoint) || Config && saved.Exists(h =>
-            OpenChoice.For(this).Names(h) && h is { Protocol: "ssh", JumpId: "", NetworkId: "" } &&
-            (h.User, h.Address, h.Port) == (User, Address, Port));
+            OpenChoice.For(this).Names(h) && h is { Protocol: "ssh", RouteNetwork: "" } &&
+            (h.User, h.Address, h.Port) == (User, Address, Port) &&
+            (h.JumpId == "") == (JumpId == "") && h.Jump?.Target == Jump?.Target);
 
     internal JsonObject Reference() => Lookup is { } choice
         ? new() { ["source"] = Source, ["id"] = Id, ["name"] = Label, ["default"] = choice.Patch() }
@@ -214,6 +218,8 @@ internal sealed record RemoteCatalog(string State, ulong Generation, bool Busy, 
 internal sealed record JumpHost(string User, string Address, int Port, string NetworkId = "")
 {
     internal string Target => RemoteHost.Endpoint(User, Address, Port, true);
+    /// <summary>As the SSH configuration writes it. A saved host is named by its record.</summary>
+    internal string Name { get; init; } = "";
 }
 
 internal sealed record LoginQuestion(ulong Attempt, ulong Ask, bool Trust, string Target,

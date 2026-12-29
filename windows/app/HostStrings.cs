@@ -21,13 +21,19 @@ internal static partial class Strings
     internal static string ConfigurationError(string reason) => HostError("config." + reason);
     internal static string ShowConfig(int count, bool expanded) => expanded
         ? (Zh ? "收起" : "Collapse") : Zh ? $"显示 {count} 台主机" : $"Show {count} hosts";
-    internal static string ConfigReason(string mode, string reason, string file)
+    internal static string ConfigReason(string mode, string reason, string file, string jump = "")
     {
         if (reason == "systemConfigUnreadable")
             return Zh ? $"无法读取系统 SSH 配置。请使用本机 ssh。\n{file}"
                 : $"Couldn't read the system SSH configuration. Use local ssh.\n{file}";
         string message = mode == "local" ? (Zh ? "此配置需要在本机终端使用 ssh 连接。" : "Use ssh in a local terminal for this configuration.")
             : (Zh ? "无法使用此配置连接。" : "Can't connect using this configuration.");
+        reason = reason switch
+        {
+            "JumpChain" => Zh ? "仅支持一台跳板机" : "Only one jump host is supported",
+            "JumpLoop" => Zh ? "跳板机相互引用" : "Its jump hosts lead back to each other",
+            _ => jump == "" ? reason : Concerning($"{JumpHost} {jump}", reason)
+        };
         return reason == "" ? message : $"{reason}  ·  {message}";
     }
     internal static string ConfigChanged => Zh ? "SSH 配置已变更。请在主机页确认后重新连接。" :

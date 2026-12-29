@@ -330,8 +330,8 @@ public sealed partial class MainWindow
             {
                 string hint = target.Mode switch { "local" => Strings.NativeClient, "blocked" => Strings.BlockedHost, _ => "" };
                 if (target.JumpId != "")
-                    hint = target.Jump == null ? Strings.JumpMissing : Strings.Via(
-                        savedHosts?.Find(h => h.Id == target.JumpId)?.Label ?? target.Jump.Address);
+                    hint = target.Jump is not { } jump ? Strings.JumpMissing : Strings.Via(
+                        savedHosts?.Find(h => h.Id == target.JumpId)?.Label ?? (jump.Name == "" ? jump.Address : jump.Name));
                 if (target.Protocol != "ssh")
                     hint = (target.Telnet ? "Telnet" : "mosh") + (hint.Length == 0 ? "" : "  ·  " + hint);
                 if (target.RouteNetwork.Length != 0)
@@ -375,7 +375,8 @@ public sealed partial class MainWindow
         Add(target.Target);
         Add($"{target.File}  ·  {target.Line}");
         if (target.Aliases != "") Add(target.Aliases);
-        if (!target.CanConnect) Add(Strings.ConfigReason(target.Mode, target.Reason, target.ReasonFile));
+        if (target.Jump is { } jump) Add($"{Strings.JumpHost}  {jump.Target}");
+        if (!target.CanConnect) Add(Strings.ConfigReason(target.Mode, target.Reason, target.ReasonFile, target.ReasonJump));
         if (target.Unused != "") Add($"{Strings.Omitted}  {target.Unused}");
         new Flyout { Content = details }.ShowAt(sender);
     }

@@ -506,6 +506,44 @@ internal static unsafe class Program
         return doc.RootElement.Clone();
     }
 
+    private static void CheckConfiguredJump()
+    {
+        void Check(string? actual, string? expected, string what)
+        {
+            if (actual != expected) throw new Exception($"{what}: {actual ?? "null"}");
+        }
+        static string Trust(string user, string address, int port) => LoginQuestion.Read(Parse($$"""
+            {"attempt":3,"ask":1,"kind":"trust","jump":true,"address":"{{address}}","port":{{port}},"user":"{{user}}",
+             "algorithm":"key","fingerprint":"sample"}
+            """), Over)?.Target ?? "";
+        Check(Over.Jump?.Name, "gate", "Name of a configured jump host");
+        Check(Over.Destination(true), "v@jump.invalid:2222", "Address of a configured jump host");
+        Check(Trust("v", "jump.invalid", 2222), "v@jump.invalid:2222", "Question about a configured jump host");
+        Check(Trust("u", "example.invalid", 22), "", "Question that takes the destination for the jump host");
+        bool zh = Strings.Language == "zh";
+        Check(Strings.ConfigReason("local", "JumpChain", ""), zh
+            ? "仅支持一台跳板机  ·  此配置需要在本机终端使用 ssh 连接。"
+            : "Only one jump host is supported  ·  Use ssh in a local terminal for this configuration.", "Two jump hosts");
+        Check(Strings.ConfigReason("local", "ProxyCommand", "", "gate"), zh
+            ? "跳板机 gate：ProxyCommand  ·  此配置需要在本机终端使用 ssh 连接。"
+            : "Jump host gate: ProxyCommand  ·  Use ssh in a local terminal for this configuration.", "Setting of a jump host");
+        // Imported since, it is the same connection only over the same jump host.
+        var saved = Over with { Source = "saved", Id = "b", Name = "Entry", Aliases = "entry", JumpId = "c" };
+        foreach (var (host, expected) in new[]
+        {
+            (saved, true), (saved with { JumpId = "", Jump = null }, false), (saved with { Jump = null }, false),
+            (saved with { Jump = saved.Jump! with { Address = "other.invalid" } }, false),
+            (saved with { Jump = saved.Jump! with { NetworkId = "net" } }, false)
+        })
+            if (Over.ListedIn([host], []) != expected) throw new Exception($"Imported host over {host.Jump?.Target ?? "nothing"}");
+    }
+
+    private static RemoteHost Over => RemoteHost.Read(Parse("""
+        {"source":"config","id":"a","revision":"r1","name":"entry","user":"u","address":"example.invalid","port":22,
+         "file":"config","line":2,"mode":"native","route":"frozen","jumpHostId":"a-jump",
+         "jump":{"id":"a-jump","name":"gate","address":"jump.invalid","port":2222,"user":"v"}}
+        """)) ?? throw new Exception("Missing configured host with a jump host");
+
     // Closing a connection must name its host and say what happens to the programs.
     private static void CheckDisconnectNotes()
     {
@@ -820,6 +858,7 @@ internal static unsafe class Program
                 throw new Exception("Unexpected window close on session exit");
         CheckImportKeys();
         CheckTerminalKeys();
+        CheckConfiguredJump();
         CheckDisconnectNotes();
         CheckSettingsKeys();
         Expect(WindowLayout.CaptionPixels(0, 1.25), 40);

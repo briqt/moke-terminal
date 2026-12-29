@@ -36,7 +36,7 @@ public sealed partial class MainWindow
         if (login.Target.RouteNetwork.Length != 0 && IsNetworkError(login.Error))
             return Strings.NetworkError(login.Error, NetworkName(login.Target.RouteNetwork));
         string message = Strings.HostError(login.Error);
-        if (login.Target.Config || login.Target.Address == "" || login.Error is "" or "cancelled") return message;
+        if (login.Target is { Config: true, Jump: null } || login.Target.Address == "" || login.Error is "" or "cancelled") return message;
         bool via = login.Target.Jump != null &&
             (jump || login.Error is "jumpKeyMissing" or "jumpUnsupported" or "jumpChain" or "jumpCycle");
         if (titled && !via) return message;

@@ -670,6 +670,14 @@ client. `blocked` cannot be used. Show the reason without executing a
 command or substituting a direct connection. Do not pass command text,
 key material, credentials or configuration file contents to the UI.
 
+An entry that goes over one jump host carries `jumpHostId` and `jump` like
+a saved card, with the id, address, port and user. `jump.name` is how the
+configuration writes it. Every hop has its own fingerprint, identities and
+strictness, so questions and failures name theirs by the boolean `jump`.
+With more jump hosts the card is `local` and its reason is `JumpChain`.
+With names that lead back to each other it is `blocked` with `JumpLoop`.
+`reasonJump` names the jump host if the reason is a setting of that one.
+
 Open with the same numbered command and only the frozen reference:
 `{"op":"open","view":4,"host":{"source":"config","id":"…","revision":"…"}}`.
 A restart uses the original reference. Both re-read and check the source.

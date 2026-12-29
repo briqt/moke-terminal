@@ -89,9 +89,11 @@ a jump host. Deleting the key keeps the hosts. Before reconnecting, select
 another key for the host or its jump host.
 
 **SSH configuration** lists read-only entries from your user and system SSH
-files. Supported direct connections can use configured keys. For entries
-marked **Local ssh required**, such as those using a jump host, run `ssh`
-in a local shell. Select an entry marked **Can't connect** to see why.
+files. A connection uses the configured keys and can go over one jump host,
+which uses the keys configured for it. For entries marked **Local ssh
+required**, such as those with more than one jump host, run `ssh` in a local
+shell. Select an entry marked **Local ssh required** or **Can't connect** to
+see why.
 
 To edit an entry, back it up or sync it, choose **Import** beside **SSH
 configuration**, or right-click one entry. **Add host → Import SSH
