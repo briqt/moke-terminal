@@ -39,7 +39,7 @@ public sealed partial class MainWindow
         }
 
         internal void Bind(StackPanel fields, TextBox user, TextBox port, StackPanel credentials,
-            Border? mux, TextBox startup, ComboBox jump, Action layout)
+            ComboBox? multiplexer, TextBox startup, ComboBox jump, Action layout)
         {
             var hint = new TextBlock { Text = Strings.MoshJump, TextWrapping = TextWrapping.Wrap };
             fields.Children.Add(hint);
@@ -59,7 +59,7 @@ public sealed partial class MainWindow
                 wasTelnet = Telnet;
                 var ssh = Telnet ? Visibility.Collapsed : Visibility.Visible;
                 user.Visibility = credentials.Visibility = startup.Visibility = forwards.Visibility = ssh;
-                if (mux != null) mux.Visibility = ssh;
+                if (multiplexer != null) multiplexer.Visibility = ssh;
                 warning.Visibility = charset.Visibility = erase.Visibility = Telnet ? Visibility.Visible : Visibility.Collapsed;
                 layout();
                 Hint();
