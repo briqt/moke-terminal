@@ -20,15 +20,18 @@ struct Slot {
     last: Option<(u64, StoreReply)>,
 }
 
+pub(super) const FILES: [(Block, &str); 5] = [
+    (Block::Hosts, "hosts.bin"),
+    (Block::Networks, "networks.bin"),
+    (Block::Keys, "keys.bin"),
+    (Block::Trust, "trust.bin"),
+    (Block::Layout, "layout.bin"),
+];
+
 fn file(name: Block) -> Option<&'static str> {
-    Some(match name {
-        Block::Hosts => "hosts.bin",
-        Block::Networks => "networks.bin",
-        Block::Keys => "keys.bin",
-        Block::Trust => "trust.bin",
-        Block::Layout => "layout.bin",
-        Block::Sync | Block::Transfers => return None,
-    })
+    FILES
+        .iter()
+        .find_map(|&(block, path)| (block == name).then_some(path))
 }
 
 fn version(bytes: &[u8]) -> u64 {

@@ -26,7 +26,7 @@ fn holder() {
     gate.set_read_timeout(Some(LIMIT)).unwrap();
     let home = std::env::current_dir().unwrap();
     assert_eq!(home.file_name(), std::env::var_os(CHILD).as_deref());
-    let mut store = Storage::open_profile(&home, Zeroizing::new([1; 32]))
+    let mut store = Storage::open_directory(&home.join("profile"), Zeroizing::new([1; 32]))
         .unwrap()
         .into_store();
     let call = StoreCall::Write {
@@ -82,7 +82,8 @@ fn concurrent_writers_wait_off_the_caller_and_survive_holder_exit() {
         let (tx, mut waiting) = tokio::sync::mpsc::unbounded_channel();
         let dir = home.clone();
         let desktop = Desktop::new(Catalog::open, move || {
-            let mut store = Storage::open_profile(&dir, Zeroizing::new([1; 32])).unwrap();
+            let mut store =
+                Storage::open_directory(&dir.join("profile"), Zeroizing::new([1; 32])).unwrap();
             store.waiting = Some(tx.clone());
             Some(store.into_store())
         });
@@ -107,7 +108,7 @@ fn concurrent_writers_wait_off_the_caller_and_survive_holder_exit() {
         });
         let status = rx.recv_timeout(LIMIT).unwrap().unwrap();
         assert_eq!(status.code(), Some(if crash { 42 } else { 0 }));
-        let mut reopened = Storage::open_profile(&home, Zeroizing::new([1; 32]))
+        let mut reopened = Storage::open_directory(&home.join("profile"), Zeroizing::new([1; 32]))
             .unwrap()
             .into_store();
         let mut read = |name| reopened(StoreCall::Read { name, round: 1 }, &|_| false);

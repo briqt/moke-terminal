@@ -84,6 +84,15 @@ pub struct Host<W> {
 
 impl<W: Wake + Send + Sync + 'static> Host<W> {
     pub fn new(wake: W, locale: String, isolated_home: Option<PathBuf>) -> std::io::Result<Self> {
+        Self::with_store(wake, locale, isolated_home, || Some(temporary_store()))
+    }
+
+    pub fn with_store(
+        wake: W,
+        locale: String,
+        isolated_home: Option<PathBuf>,
+        open: impl Fn() -> Option<crate::control::Store> + Send + Sync + 'static,
+    ) -> std::io::Result<Self> {
         let shared = Arc::new(Shared {
             events: Events::new(wake),
             image: Mutex::default(),
@@ -95,7 +104,7 @@ impl<W: Wake + Send + Sync + 'static> Host<W> {
             let tx = tx.clone();
             move || {
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    let desktop = Desktop::new(Catalog::open, || Some(temporary_store()));
+                    let desktop = Desktop::new(Catalog::open, open);
                     let mut window = Window {
                         desktop: &desktop,
                         shared: &shared,

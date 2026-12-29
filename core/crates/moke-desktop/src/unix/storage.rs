@@ -15,19 +15,24 @@ use std::{
     ffi::{CStr, CString},
     fs::{File, OpenOptions},
     io::{self, Read, Write},
+    os::unix::ffi::OsStrExt,
     os::unix::{
         fs::{MetadataExt, OpenOptionsExt},
         io::{AsRawFd, FromRawFd},
     },
     path::Path,
-    sync::Mutex,
+    sync::{Mutex, OnceLock},
 };
 use zeroize::Zeroizing;
+
+type Unlock = dyn Fn(bool) -> io::Result<Zeroizing<[u8; 32]>> + Send + Sync;
 
 pub struct Storage {
     directory: File,
     profile: File,
-    key: Zeroizing<[u8; 32]>,
+    name: CString,
+    key: OnceLock<Zeroizing<[u8; 32]>>,
+    unlock: Box<Unlock>,
     round: Mutex<blocks::Round>,
     #[cfg(test)]
     waiting: Option<tokio::sync::mpsc::UnboundedSender<std::thread::ThreadId>>,
@@ -95,12 +100,31 @@ fn reject_acl(file: &File) -> io::Result<()> {
 const MAX: u64 = 64 << 20;
 
 impl Storage {
-    /// Use an existing, trusted home directory. Create only its private
-    /// storage directory. Never follow a replacement or repair permissions.
-    pub fn open_profile(home: &Path, key: Zeroizing<[u8; 32]>) -> io::Result<Self> {
-        if !home.is_absolute() {
+    /// The platform chooses an absolute data directory. Only the last
+    /// component may be missing. Never repair an existing directory.
+    pub fn open_directory(path: &Path, key: Zeroizing<[u8; 32]>) -> io::Result<Self> {
+        Self::with_key(path, move |_| Ok(key.clone()))
+    }
+
+    /// Called only while opening existing data or sealing a write. Creation
+    /// is authorized only inside the cross-process lock on a new store.
+    pub fn with_key(
+        path: &Path,
+        unlock: impl Fn(bool) -> io::Result<Zeroizing<[u8; 32]>> + Send + Sync + 'static,
+    ) -> io::Result<Self> {
+        if !path.is_absolute()
+            || path
+                .components()
+                .any(|part| part == std::path::Component::ParentDir)
+        {
             return Err(io::ErrorKind::InvalidInput.into());
         }
+        let home = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+        let name = CString::new(
+            path.file_name()
+                .ok_or(io::ErrorKind::InvalidInput)?
+                .as_bytes(),
+        )?;
         let profile = OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
@@ -111,19 +135,21 @@ impl Storage {
             if meta.uid() != libc::geteuid() || meta.mode() & 0o022 != 0 {
                 return Err(io::ErrorKind::PermissionDenied.into());
             }
-            if libc::mkdirat(profile.as_raw_fd(), c".moke".as_ptr(), 0o700) < 0 {
+            if libc::mkdirat(profile.as_raw_fd(), name.as_ptr(), 0o700) < 0 {
                 let error = io::Error::last_os_error();
                 if error.kind() != io::ErrorKind::AlreadyExists {
                     return Err(error);
                 }
             }
         }
-        let directory = at(&profile, c".moke", libc::O_RDONLY | libc::O_DIRECTORY)?;
+        let directory = at(&profile, &name, libc::O_RDONLY | libc::O_DIRECTORY)?;
         check(&directory, true)?;
         Ok(Self {
             profile,
             directory,
-            key,
+            name,
+            key: OnceLock::new(),
+            unlock: Box::new(unlock),
             round: Mutex::default(),
             #[cfg(test)]
             waiting: None,
@@ -135,8 +161,12 @@ impl Storage {
     }
 
     fn validate(&self) -> io::Result<()> {
-        let current =
-            at(&self.profile, c".moke", libc::O_RDONLY | libc::O_DIRECTORY)?.metadata()?;
+        let current = at(
+            &self.profile,
+            &self.name,
+            libc::O_RDONLY | libc::O_DIRECTORY,
+        )?
+        .metadata()?;
         let held = self.directory.metadata()?;
         if (held.dev(), held.ino()) != (current.dev(), current.ino()) {
             return Err(io::ErrorKind::PermissionDenied.into());
@@ -145,8 +175,40 @@ impl Storage {
     }
 
     fn transform(&self, name: &str, data: &[u8], seal: bool) -> io::Result<Vec<u8>> {
-        let cipher = Aes256Gcm::new_from_slice(self.key.as_ref())
-            .map_err(|_| io::ErrorKind::InvalidInput)?;
+        let cipher = if let Some(key) = self.key.get() {
+            Aes256Gcm::new_from_slice(key.as_ref()).map_err(|_| io::ErrorKind::InvalidInput)?
+        } else {
+            // A missing block is not proof of a new profile. In particular a
+            // lost key for saved hosts must not create a second trust key.
+            let proof = if seal {
+                let mut existing = None;
+                for (_, name) in blocks::FILES {
+                    if let Some(bytes) = self.read(name)? {
+                        existing = Some((name, bytes));
+                        break;
+                    }
+                }
+                existing
+            } else {
+                None
+            };
+            let key = (self.unlock)(seal && proof.is_none())?;
+            let cipher =
+                Aes256Gcm::new_from_slice(key.as_ref()).map_err(|_| io::ErrorKind::InvalidInput)?;
+            if let Some((name, bytes)) = proof {
+                let _proof = Zeroizing::new(Self::decrypt(&cipher, name, &bytes)?);
+            }
+            // Do not cache a candidate key until it proves it can open the
+            // first block, or until a writer has established a fresh profile.
+            if seal {
+                let _ = self.key.set(key);
+            } else {
+                return Self::decrypt(&cipher, name, data).inspect(|_| {
+                    let _ = self.key.set(key);
+                });
+            }
+            cipher
+        };
         let aad = name.as_bytes();
         if seal {
             let mut nonce = [0u8; 12];
@@ -156,13 +218,17 @@ impl Storage {
                 .map_err(|_| io::ErrorKind::Other)?;
             Ok([nonce.as_slice(), &body].concat())
         } else {
-            let (nonce, body) = data
-                .split_at_checked(12)
-                .ok_or(io::ErrorKind::InvalidData)?;
-            cipher
-                .decrypt(Nonce::from_slice(nonce), Payload { msg: body, aad })
-                .map_err(|_| io::ErrorKind::InvalidData.into())
+            Self::decrypt(&cipher, name, data)
         }
+    }
+    fn decrypt(cipher: &Aes256Gcm, name: &str, data: &[u8]) -> io::Result<Vec<u8>> {
+        let aad = name.as_bytes();
+        let (nonce, body) = data
+            .split_at_checked(12)
+            .ok_or(io::ErrorKind::InvalidData)?;
+        cipher
+            .decrypt(Nonce::from_slice(nonce), Payload { msg: body, aad })
+            .map_err(|_| io::ErrorKind::InvalidData.into())
     }
 
     fn lock(&self) -> io::Result<File> {
@@ -282,12 +348,64 @@ mod tests {
     }
 
     #[test]
+    fn only_a_first_write_in_an_empty_profile_can_request_a_new_key() {
+        let root = std::env::temp_dir().join(crate::new_id().unwrap());
+        fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
+        let _profile = Profile(root.clone());
+        let dir = root.join("application");
+        let mut first = Storage::with_key(&dir, |create| {
+            assert!(create);
+            Ok(Zeroizing::new([1; 32]))
+        })
+        .unwrap()
+        .into_store();
+        let write = |name| StoreCall::Write {
+            name,
+            round: 1,
+            commit: 1,
+            expected: 0,
+            waiter: None,
+            bytes: Some(b"[]".to_vec().into()),
+        };
+        assert!(matches!(
+            first(
+                StoreCall::Read {
+                    name: Block::Hosts,
+                    round: 1
+                },
+                &|_| false
+            ),
+            Missing { .. }
+        ));
+        assert!(matches!(
+            first(write(Block::Hosts), &|_| false),
+            Durable { .. }
+        ));
+        let before = fs::read(dir.join("hosts.bin")).unwrap();
+        for denied in [true, false] {
+            let mut other = Storage::with_key(&dir, move |create| {
+                assert!(!create);
+                if denied {
+                    Err(io::ErrorKind::PermissionDenied.into())
+                } else {
+                    Ok(Zeroizing::new([2; 32]))
+                }
+            })
+            .unwrap()
+            .into_store();
+            assert!(matches!(other(write(Block::Trust), &|_| false), SealFailed));
+            assert!(!dir.join("trust.bin").exists());
+            assert_eq!(fs::read(dir.join("hosts.bin")).unwrap(), before);
+        }
+    }
+
+    #[test]
     fn encrypted_replacement_rejects_stale_keys_permissions_and_links() {
         let home = std::env::temp_dir().join(crate::new_id().unwrap());
         fs::DirBuilder::new().mode(0o700).create(&home).unwrap();
         let _profile = Profile(home.clone());
         let open = |key| {
-            Storage::open_profile(&home, Zeroizing::new([key; 32]))
+            Storage::open_directory(&home.join("profile"), Zeroizing::new([key; 32]))
                 .unwrap()
                 .into_store()
         };
@@ -322,7 +440,7 @@ mod tests {
             store(write(3, Some(42)), &|id| id == 42),
             Durable { .. }
         ));
-        let path = home.join(".moke/trust.bin");
+        let path = home.join("profile/trust.bin");
         let saved = fs::read(&path).unwrap();
         assert!(!saved.windows(17).any(|v| v == b"private-test-data"));
         assert!(matches!(open(2)(read(), &|_| false), Unreadable));
@@ -338,7 +456,7 @@ mod tests {
         symlink(home.join("outside"), &path).unwrap();
         assert!(matches!(store(read(), &|_| false), Io));
         assert_eq!(fs::read(home.join("outside")).unwrap(), saved);
-        fs::set_permissions(home.join(".moke"), fs::Permissions::from_mode(0o755)).unwrap();
-        assert!(Storage::open_profile(&home, Zeroizing::new([1; 32])).is_err());
+        fs::set_permissions(home.join("profile"), fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(Storage::open_directory(&home.join("profile"), Zeroizing::new([1; 32])).is_err());
     }
 }

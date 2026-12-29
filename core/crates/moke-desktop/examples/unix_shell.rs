@@ -75,7 +75,7 @@ mod demo {
         fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
         let profile = Profile(root.clone());
         let desktop = Desktop::new(Catalog::open, move || {
-            Storage::open_profile(&root, key.clone())
+            Storage::open_directory(&root.join("profile"), key.clone())
                 .ok()
                 .map(Storage::into_store)
         });
