@@ -243,7 +243,8 @@ impl Sessions {
         }
         let target = &host.target;
         let stamp = tmux_target_stamp(&target.host, target.jump.as_ref(), target.network.as_ref());
-        let enabled = host.config.is_none() && host.card["tmux"] == true;
+        let telnet = target.host.telnet;
+        let enabled = !telnet && host.config.is_none() && host.card["tmux"] == true;
         let scope = TmuxScope {
             target_stamp: stamp.clone(),
             connection_id: crate::new_id().map_err(|_| "start")?,
@@ -251,6 +252,7 @@ impl Sessions {
         };
         let host_id = target.host.id.clone();
         let ticket = match ticket {
+            _ if telnet => 0,
             Some(ticket) => ticket,
             None => self
                 .port
@@ -270,8 +272,8 @@ impl Sessions {
             ready: None,
             ticket,
             persistent: enabled,
-            uses_mosh: false,
-            ssh_fallback: false,
+            uses_mosh: host.uses_mosh(),
+            ssh_fallback: host.card["sshFallback"] == true,
             desktop: true,
         };
         let link = Arc::new(Link {
@@ -291,6 +293,9 @@ impl Sessions {
             read_at: Default::default(),
             refresh_after_write: Default::default(),
         });
+        if telnet {
+            return Ok(link);
+        }
         if let Some(server) = server {
             let _ = link.server.set(server);
         }
@@ -323,6 +328,9 @@ impl Sessions {
         Ok(link)
     }
     pub async fn rejected(&self, link: &Link) {
+        if link.host.target.host.telnet {
+            return;
+        }
         let _ = self
             .port
             .tmux_fact(TmuxInput::Eof {
@@ -350,6 +358,9 @@ impl Sessions {
     // A pane can be cancelled before the next layout pass. Give its link
     // an owner immediately so the same pass also retires that registration.
     pub fn adopt(&self, link: &Link) {
+        if link.host.target.host.telnet {
+            return;
+        }
         let mut data = self.data.lock().unwrap();
         if !data.order.contains(&link.scope.connection_id) {
             data.order.push(link.scope.connection_id.clone());

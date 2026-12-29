@@ -9,28 +9,44 @@ use std::collections::HashSet;
 
 pub(super) type Row = Stored<RestoreHost>;
 
+fn protocol(h: &RestoreHost) -> &'static str {
+    if h.host_protocol == RestoreHostProtocol::Telnet {
+        "telnet"
+    } else if h.use_mosh {
+        "mosh"
+    } else {
+        "ssh"
+    }
+}
+
+fn exact_code<T: Code + Copy>(value: &str) -> Result<T> {
+    let parsed = T::read(value);
+    if parsed.code() == value {
+        Ok(parsed)
+    } else {
+        Err("invalid")
+    }
+}
+
 pub(super) fn supported(h: &RestoreHost) -> bool {
-    h.host_protocol == RestoreHostProtocol::Ssh
-        && matches!(
-            h.auth_type,
-            RestoreAuthType::Password | RestoreAuthType::Key
-        )
-        && !h.use_mosh
-        && [
-            &h.network_id,
-            &h.private_key_pem,
-            &h.passphrase,
-            &h.login_command,
-            &h.forward_ports,
-        ]
-        .iter()
-        .all(|s| s.is_empty())
+    matches!(
+        h.auth_type,
+        RestoreAuthType::Password | RestoreAuthType::Key
+    ) && h.network_id.is_empty()
+        && h.private_key_pem.is_empty()
+        && h.passphrase.is_empty()
         && h.ssh_config.is_none()
+        && moke_domain::parse_forward_ports(&h.forward_ports)
+            .invalid
+            .is_empty()
 }
 
 pub(super) fn auth(row: &Row) -> &'static str {
     if !supported(&row.record) {
         return "unsupported";
+    }
+    if row.record.host_protocol == RestoreHostProtocol::Telnet {
+        return "none";
     }
     match (row.record.auth_type, row.extra.get(USE_SSH_AGENT)) {
         (RestoreAuthType::Key, _) => "key",
@@ -52,6 +68,7 @@ fn find<'a>(rows: &'a [Row], id: &str) -> Result<&'a Row> {
 pub(super) fn hop(row: &Row) -> Value {
     let h = &row.record;
     json!({"id":h.id,"user":h.username,"address":h.host,"port":h.port,
+        "protocol":protocol(h),
         "auth":auth(row),"keyId":h.key_id,"jumpHostId":h.jump_host_id})
 }
 
@@ -69,6 +86,10 @@ pub(super) fn card(row: &Row, rows: &[Row]) -> Value {
     fields["source"] = "saved".into();
     fields["name"] = h.label.clone().into();
     fields["group"] = h.group.clone().into();
+    fields["loginCommand"] = h.login_command.clone().into();
+    fields["forwardPorts"] = h.forward_ports.clone().into();
+    fields["telnetCharset"] = h.telnet_charset.code().into();
+    fields["telnetBackspace"] = h.telnet_backspace.code().into();
     fields["startupCommand"] = h.startup_command.clone().into();
     fields["tmux"] = (h.persistence == RestoreSessionPersistence::Tmux).into();
     fields["revision"] = format!("{:x}", Sha256::digest(fields.to_string())).into();
@@ -96,13 +117,22 @@ pub(super) fn selected<'a>(rows: &'a [Row], reference: &Value) -> Result<&'a Row
 
 pub(super) fn draft(args: &Value, id: String, base: Option<&Row>) -> Result<Row> {
     let text = |key: &str| args[key].as_str().unwrap_or("").trim();
+    let mode = match args.get("protocol") {
+        Some(v) => v.as_str().ok_or("invalid")?,
+        None => base.map_or("ssh", |h| protocol(&h.record)),
+    };
+    let telnet = match mode {
+        "telnet" => true,
+        "ssh" | "mosh" => false,
+        _ => return Err("unsupported"),
+    };
     let port = args
         .get("port")
-        .map_or(Some(22), Value::as_u64)
+        .map_or(Some(if telnet { 23 } else { 22 }), Value::as_u64)
         .filter(|p| (1..=65535).contains(p))
         .ok_or("invalid")?;
     if !form_host(text("address"))
-        || !form_username(text("user"))
+        || (!telnet && !form_username(text("user")))
         || ["address", "name", "group", "user"]
             .iter()
             .any(|k| text(k).chars().any(char::is_control))
@@ -113,6 +143,10 @@ pub(super) fn draft(args: &Value, id: String, base: Option<&Row>) -> Result<Row>
             "jumpHostId",
             "keyId",
             "startupCommand",
+            "loginCommand",
+            "forwardPorts",
+            "telnetCharset",
+            "telnetBackspace",
             "jumpRevision",
         ]
         .iter()
@@ -136,6 +170,11 @@ pub(super) fn draft(args: &Value, id: String, base: Option<&Row>) -> Result<Row>
                 | "jumpHostId"
                 | "keyId"
                 | "startupCommand"
+                | "protocol"
+                | "loginCommand"
+                | "forwardPorts"
+                | "telnetCharset"
+                | "telnetBackspace"
                 | "jumpRevision"
         )
     }) {
@@ -145,14 +184,41 @@ pub(super) fn draft(args: &Value, id: String, base: Option<&Row>) -> Result<Row>
         Some(row) => row.clone(),
         None => Stored::decode(json!({"id":id}), storage_id, invalid_id).map_err(|_| "invalid")?,
     };
-    let mode = args
+    let authentication = args
         .get("auth")
         .map_or_else(|| auth(&row), |_| text("auth"));
     let h = &mut row.record;
     h.label = text("name").into();
     h.group = text("group").into();
     h.host = text("address").into();
+    h.host_protocol = if telnet {
+        RestoreHostProtocol::Telnet
+    } else {
+        RestoreHostProtocol::Ssh
+    };
+    h.use_mosh = mode == "mosh";
     h.username = text("user").into();
+    if let Some(value) = args.get("loginCommand") {
+        h.login_command = value.as_str().ok_or("invalid")?.trim().to_owned();
+    }
+    if args.get("telnetCharset").is_some() {
+        h.telnet_charset = exact_code(text("telnetCharset"))?;
+    }
+    if args.get("telnetBackspace").is_some() {
+        h.telnet_backspace = exact_code(text("telnetBackspace"))?;
+    }
+    if !telnet && args.get("forwardPorts").is_some() {
+        let parsed = moke_domain::parse_forward_ports(text("forwardPorts"));
+        if !parsed.invalid.is_empty() {
+            return Err("forwardPorts");
+        }
+        h.forward_ports = parsed
+            .ports
+            .iter()
+            .map(i32::to_string)
+            .collect::<Vec<_>>()
+            .join(", ");
+    }
     h.port = port as i32;
     if let Some(enabled) = args.get("tmux") {
         h.persistence = if enabled.as_bool().ok_or("invalid")? {
@@ -172,7 +238,15 @@ pub(super) fn draft(args: &Value, id: String, base: Option<&Row>) -> Result<Row>
     {
         h.password.clear();
     }
-    h.auth_type = match mode {
+    if telnet {
+        if row.extra.contains_key(USE_SSH_AGENT) {
+            row.extra.insert(USE_SSH_AGENT.into(), false.into());
+        }
+        // Use the portable decoder's single Telnet projection, including
+        // clearing credentials, startup commands and multiplexer metadata.
+        return Stored::decode(row.value(), storage_id, invalid_id).map_err(|_| "invalid");
+    }
+    h.auth_type = match authentication {
         "password" => RestoreAuthType::Password,
         "agent" => {
             h.password.clear();
@@ -189,9 +263,9 @@ pub(super) fn draft(args: &Value, id: String, base: Option<&Row>) -> Result<Row>
         }
         _ => return Err("unsupported"),
     };
-    if mode == "agent" || row.extra.contains_key(USE_SSH_AGENT) {
+    if authentication == "agent" || row.extra.contains_key(USE_SSH_AGENT) {
         row.extra
-            .insert(USE_SSH_AGENT.into(), (mode == "agent").into());
+            .insert(USE_SSH_AGENT.into(), (authentication == "agent").into());
     }
     Ok(row)
 }
@@ -211,6 +285,9 @@ fn check_jump(row: &Row, rows: &[Row]) -> Result<Option<&'static str>> {
             Err("missing") if mode.is_some() => return Err("jumpChain"),
             Err("missing") => return Err("jumpMissing"),
             Err(e) => return Err(e),
+        }
+        if current.record.host_protocol == RestoreHostProtocol::Telnet {
+            return Err("jumpUnsupported");
         }
         mode = Some(auth(current));
     }
@@ -265,6 +342,8 @@ impl Catalog {
         if let Some(old) = previous
             && (!old.same_route(&host)
                 || host.card["tmux"] != old.card["tmux"]
+                || host.card["loginCommand"] != old.card["loginCommand"]
+                || host.card["forwardPorts"] != old.card["forwardPorts"]
                 || (host.card["tmux"] != true
                     && host.card["startupCommand"] != old.card["startupCommand"]))
         {
@@ -294,7 +373,7 @@ impl Catalog {
         for profile in &profiles {
             let e = &profile.endpoint;
             if !form_host(&e.address)
-                || !form_username(&e.username)
+                || (!profile.telnet && !form_username(&e.username))
                 || !(1..=65535).contains(&e.port)
             {
                 return Err(if profile.id == row.record.id {
@@ -392,4 +471,31 @@ fn a_saved_password_takes_precedence_over_a_stale_agent_preference() {
     assert_eq!(shown["auth"], "password");
     assert!(selected(std::slice::from_ref(&row), &shown).is_ok());
     assert!(shown.get("password").is_none());
+}
+
+#[test]
+fn phone_records_project_without_ssh_secrets_or_a_transport_downgrade() {
+    for (protocol, mosh, expected) in [
+        ("TELNET", true, "telnet"),
+        ("SSH", true, "mosh"),
+        ("SSH", false, "ssh"),
+    ] {
+        let row: Row = Stored::decode(
+            json!({"id":"saved","hostProtocol":protocol,"useMosh":mosh,
+            "host":"example.invalid","username":"u","password":"secret","loginCommand":"sample",
+            "telnetCharset":"GB18030","telnetBackspace":"CTRL_H","persistence":"TMUX"}),
+            storage_id,
+            invalid_id,
+        )
+        .unwrap();
+        let fields = card(&row, &[]);
+        assert_eq!(fields["protocol"], expected);
+        assert!(!fields.to_string().contains("secret"));
+        assert_eq!(fields["tmux"], protocol == "SSH");
+        assert_eq!(fields["telnetCharset"], "GB18030");
+        if protocol == "TELNET" {
+            assert!(row.record.password.is_empty() && row.record.username.is_empty());
+            assert_eq!(fields["port"], 23);
+        }
+    }
 }

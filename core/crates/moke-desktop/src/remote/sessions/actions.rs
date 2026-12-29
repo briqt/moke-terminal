@@ -317,7 +317,7 @@ impl Sessions {
                 target,
                 ticket,
                 take_over: false,
-                ssh_fallback: false,
+                ssh_fallback,
             } => {
                 let plan = self
                     .data
@@ -331,10 +331,13 @@ impl Sessions {
                     .cloned();
                 if let Some(plan) = plan
                     && !plan.cancelled()
-                    && let Some((seq, server, host)) =
+                    && let Some((seq, server, mut host)) =
                         self.claim_route(id, &plan.source, &cancel).await
                 {
                     execution = Some(seq);
+                    if ssh_fallback {
+                        host.card["sshFallback"] = true.into();
+                    }
                     if server.is_some()
                         && !plan.cancelled()
                         && let Ok(staged) = self

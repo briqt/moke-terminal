@@ -52,9 +52,10 @@ pub struct Login {
     pub host: Host,
     pub attempt: u64,
     base: Port,
-    catalog: Arc<Catalog>,
+    pub(super) catalog: Arc<Catalog>,
     cancel: Arc<AtomicBool>,
     stopped: AtomicBool,
+    pub(crate) cleanup: bool,
     state: Lock<State>,
     notify: Box<dyn Fn(&'static str, Value) + Send + Sync>,
 }
@@ -75,10 +76,27 @@ impl Login {
             catalog,
             cancel,
             stopped: AtomicBool::new(false),
+            cleanup: false,
             state: Default::default(),
             notify: Box::new(notify),
         })
     }
+    /// The cleanup root can outlive the pane. It may reuse a saved
+    /// credential on the verified route but must never open a new prompt.
+    pub(super) fn guard(&self) -> Arc<Self> {
+        Arc::new(Self {
+            base: self.base.clone(),
+            host: self.host.clone(),
+            attempt: self.attempt + 1,
+            catalog: self.catalog.clone(),
+            cancel: Default::default(),
+            stopped: AtomicBool::new(false),
+            cleanup: true,
+            state: Default::default(),
+            notify: Box::new(|_, _| {}),
+        })
+    }
+
     pub fn port(self: &Arc<Self>) -> Result<Port> {
         let Some(config) = &self.host.config else {
             let target = self.host.target.clone();
@@ -362,6 +380,9 @@ impl Login {
         kind: &str,
         key: Option<(&str, &str)>,
     ) -> Result<Prompt> {
+        if self.cleanup {
+            return Err("cancelled");
+        }
         let (tx, rx) = oneshot::channel();
         {
             let mut s = self.state.lock().unwrap();
@@ -495,10 +516,25 @@ impl Login {
                 if card["auth"] != "password" {
                     return Err("agentLogin");
                 }
-                let Prompt::Password(pass) = self.question(id, jump, "password", None).await?
-                else {
-                    return Err("invalid");
+                let mut pass = {
+                    let guard = self.catalog.writes.lock().await;
+                    let (rows, _) = self.catalog.hosts(&guard).await?;
+                    let mut row = rows
+                        .into_iter()
+                        .find(|r| r.record.id == hop.id)
+                        .ok_or("missing")?;
+                    if route_host(&row.record) != *hop || auth(&row) != "password" {
+                        return Err("conflict");
+                    }
+                    Zeroizing::new(std::mem::take(&mut row.record.password))
                 };
+                if pass.is_empty() {
+                    let Prompt::Password(input) = self.question(id, jump, "password", None).await?
+                    else {
+                        return Err("invalid");
+                    };
+                    pass = input;
+                }
                 (None, pass)
             }
             moke_domain::RouteAuth::Key { id: key_id, .. } => {
@@ -559,6 +595,14 @@ impl Login {
         deadline: u64,
     ) -> Result<HostAnswer> {
         self.check(id, &self.state.lock().unwrap())?;
+        if self.host.target.host.telnet
+            && matches!(
+                request,
+                HostRequest::Verify { jump: false, .. } | HostRequest::Authenticate { jump: false }
+            )
+        {
+            return Err("unsupported");
+        }
         match request {
             HostRequest::Prepare => Ok(HostAnswer::Commands {
                 startup: self.host.card["startupCommand"]
@@ -567,8 +611,11 @@ impl Login {
                         !self.host.restoring && !s.is_empty() && self.host.card["tmux"] != true
                     })
                     .map(str::to_owned),
-                login: String::new(),
-                trust_wait: true,
+                login: self.host.card["loginCommand"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
+                trust_wait: !self.host.target.host.telnet || self.host.target.jump.is_some(),
             }),
             HostRequest::Route { jump, .. } => {
                 self.hop(jump)?;

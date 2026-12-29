@@ -453,3 +453,45 @@ fn a_restored_host_never_supplies_a_startup_command_even_on_retry() {
         .unwrap()
     });
 }
+
+#[test]
+fn transport_edits_and_restored_hosts_keep_their_protocol() {
+    let d = desktop(json!({}));
+    d.handle().block_on(async {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            let cat = &d.catalog;
+            let cancel = AtomicBool::new(false);
+            let mosh = cat.save(&json!({"user":"u","address":"example.invalid","protocol":"mosh","tmux":true,
+                "startupCommand":"start","loginCommand":"hello","forwardPorts":"1234"}), &cancel).await.unwrap();
+            assert_eq!(mosh["port"],22);
+            let previous = cat.resolve(&mosh).await.unwrap();
+            assert!(previous.uses_mosh() && !previous.target.host.telnet);
+            let mut edit = json!({"source":"saved","id":mosh["id"],"revision":mosh["revision"],
+                "address":"example.invalid","protocol":"telnet","telnetCharset":"GB18030",
+                "telnetBackspace":"CTRL_H","tmux":false,"loginCommand":"manual"});
+            let telnet = cat.save(&edit,&cancel).await.unwrap();
+            assert_eq!(telnet["port"],23);
+            assert_eq!(telnet["auth"],"none");
+            assert_eq!(telnet["user"],"");
+            assert_eq!(telnet["startupCommand"],"");
+            assert_eq!(telnet["forwardPorts"],"");
+            assert!(matches!(cat.reconnect(&previous).await,Err("conflict")));
+            let host = cat.resolve(&telnet).await.unwrap();
+            assert!(host.target.host.telnet && !host.uses_mosh());
+            let link = d.sessions.first(host.clone()).await.unwrap();
+            assert!(!link.enabled);
+            let coding = host.telnet_coding(&host.card).unwrap();
+            assert_eq!(coding.charset, moke_kernel::session::TelnetCharset::Gb18030);
+            assert_eq!(coding.backspace, moke_kernel::session::TelnetBackspace::CtrlH);
+            let login = Login::new(d.port.clone(),host,1,cat.clone(),Default::default(),|_,_|panic!("unexpected prompt"));
+            let answer=login.reply(request(&d),HostRequest::Prepare,u64::MAX).await;
+            assert!(matches!(answer,HostAnswer::Commands{startup:None,login,trust_wait:false} if login=="manual"));
+            assert!(matches!(login.reply(request(&d),HostRequest::Authenticate{jump:false},u64::MAX).await,HostAnswer::Failed));
+            assert_eq!(cat.save(&json!({"user":"u","address":"target","jumpHostId":telnet["id"]}),&cancel).await,Err("jumpUnsupported"));
+            edit["revision"]=telnet["revision"].clone();
+            edit["telnetCharset"]="unknown".into();
+            assert_eq!(cat.save(&edit,&cancel).await,Err("invalid"));
+            cat.finish().await;
+        }).await.unwrap();
+    })
+}

@@ -95,6 +95,26 @@ impl Desktop {
             reader,
         }
     }
+    pub async fn finish_guards(&self) {
+        let mut changed = self.progress.clone();
+        let drain = async {
+            loop {
+                changed.borrow_and_update();
+                if !self
+                    .routes
+                    .lock()
+                    .unwrap()
+                    .logins
+                    .values()
+                    .any(|l| l.cleanup)
+                    || changed.changed().await.is_err()
+                {
+                    return;
+                }
+            }
+        };
+        let _ = tokio::time::timeout(Duration::from_secs(2), drain).await;
+    }
     pub fn register(&self, login: Arc<Login>) {
         self.routes
             .lock()
@@ -298,6 +318,21 @@ async fn drain(
                 Notice::Terminal { op, .. } if op.serial >= 1 << 63 => {
                     routes.lock().unwrap().pending.remove(&op);
                     let _ = port.dispose(op).await;
+                }
+                Notice::Terminal { op, .. } => {
+                    let cleanup = {
+                        let mut table = routes.lock().unwrap();
+                        if table.logins.get(&op.serial).is_some_and(|l| l.cleanup) {
+                            table.logins.remove(&op.serial)
+                        } else {
+                            table.deliver(item);
+                            None
+                        }
+                    };
+                    if let Some(login) = cleanup {
+                        login.stop();
+                        let _ = port.dispose(op).await;
+                    }
                 }
                 Notice::Result { op, .. } if op.serial >= 1 << 63 => (),
                 Notice::Tmux { .. } => (),

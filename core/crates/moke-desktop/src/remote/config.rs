@@ -146,7 +146,11 @@ async fn scan(
             }
         })?;
         // A record this client cannot use cannot stand in for a configuration card.
-        saved.retain(|h| supported(&h.record));
+        saved.retain(|h| {
+            supported(&h.record)
+                && h.record.host_protocol == RestoreHostProtocol::Ssh
+                && !h.record.use_mosh
+        });
         let directory = moke_domain::ssh_config_snapshot(
             &snapshot.files,
             &snapshot.context,
