@@ -92,12 +92,12 @@ public sealed partial class MainWindow
                 });
                 return;
             }
-            if (login is { Attempt: 0, Target.Lookup: { } lookup } && !result.Ok() && current == row)
+            if (login is { Attempt: 0, Target.Lookup: not null } && !result.Ok() && current == row)
             {
-                if (lookup.Source == "saved" && login.Error == "missing")
+                if (login.Error == "missing")
                 {
                     // Keep one session open so that removing this one leaves the window alone.
-                    Open(hostDeleted: true);
+                    Open(defaultGone: true);
                     if (current != row)
                     {
                         host.Send("close", row.Id, complete: _ => Remove(row, false));
@@ -225,8 +225,7 @@ public sealed partial class MainWindow
         else if (login.Stage == "disconnected")
         {
             bool staleConfig = login.Target.Config && login.Target.Lookup == null && login.Error is "conflict" or "missing";
-            string message = login.Target.Lookup is { Source: "config" } choice && login.Error == "missing"
-                ? Strings.MissingAlias(choice.Key) : staleConfig ? Strings.ConfigChanged : LoginError(login, pane.Jump);
+            string message = staleConfig ? Strings.ConfigChanged : LoginError(login, pane.Jump);
             bool cleared = login.Attempt != 0 && login.ClearedFingerprint == login.Attempt;
             if (cleared) message = Strings.KeyCleared;
             void Restart()
