@@ -136,7 +136,7 @@ flowchart TB
 
 ## 反馈
 
-欢迎通过 [issue](https://github.com/briqt/moke-terminal/issues) 反馈问题、提出建议。不接受外部 Pull Request，原因见 [CONTRIBUTING](CONTRIBUTING.zh-CN.md)。
+欢迎通过 [issue](https://github.com/briqt/moke-terminal/issues) 反馈问题、提出建议。安全问题请按 [SECURITY](SECURITY.md) 私下报告。不接受外部 Pull Request，原因见 [CONTRIBUTING](CONTRIBUTING.zh-CN.md)。
 
 ## 社区
 

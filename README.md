@@ -136,7 +136,7 @@ What this means for speed and feel:
 
 ## Feedback
 
-Report bugs and suggest changes in an [issue](https://github.com/briqt/moke-terminal/issues). Outside pull requests are not accepted; [CONTRIBUTING](CONTRIBUTING.md) explains why.
+Report bugs and suggest changes in an [issue](https://github.com/briqt/moke-terminal/issues). Report security problems privately, as [SECURITY](SECURITY.md) describes. Outside pull requests are not accepted; [CONTRIBUTING](CONTRIBUTING.md) explains why.
 
 ## Community
 
