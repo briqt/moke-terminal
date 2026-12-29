@@ -32,6 +32,9 @@ public sealed partial class MainWindow
         undoDeadline.Tick += (_, _) => UpdateUndo();
     }
 
+    private static CloseEffect Effect(SessionRow row) =>
+        row.Remote?.Closing(row.State.Str("moshWait")) ?? CloseEffect.None;
+
     private void RequestClose(SessionRow? row, bool forceCheck = false)
     {
         if (host.Phase != ClosePhase.Ready || row?.Hidden == true) return;
@@ -65,12 +68,12 @@ public sealed partial class MainWindow
                     return;
                 }
                 disconnect = proof;
-                if (!proof.Ask)
+                if (!proof.Ask || Effect(row) == CloseEffect.None)
                 {
                     CommitClose(requireUndo: !confirmClose && remote.Stage != "disconnected");
                     return;
                 }
-                message = Strings.DisconnectNote(remote.Target.GroupLabel(groupNames), proof.Name, proof.Unknown);
+                message = Strings.DisconnectNote(remote.Target.GroupLabel(groupNames), proof.Name, proof.Unknown, Effect(row));
             }
             else if (row != null)
             {
@@ -80,7 +83,7 @@ public sealed partial class MainWindow
                     CommitClose(requireUndo: !forceCheck && !lastVisible);
                     return;
                 }
-                message = row.Remote is { } direct ? Strings.DisconnectEnds([direct.Target.GroupLabel(groupNames)]) :
+                message = row.Remote is { } direct ? Strings.CloseNote(Effect(row), [direct.Target.GroupLabel(groupNames)]) :
                     data.Str("state") == "running" && data.Str("program") is { Length: > 0 } program
                         ? Strings.Running(program) : Strings.Unknown;
             }
@@ -88,15 +91,13 @@ public sealed partial class MainWindow
             {
                 int count = data.Int("running");
                 bool unknown = !result.Ok() || data.Int("unknown", 1) > 0;
-                var remotes = sessions.Where(s => !s.Hidden && s.Remote?.Stage == "ready")
-                    .ToLookup(s => s.Remote!.Persists, s => s.Remote!.Target.GroupLabel(groupNames));
-                string[] ends = [.. remotes[false].Distinct()], keeps = [.. remotes[true].Distinct()];
-                if (count == 0 && !unknown && ends.Length + keeps.Length == 0) { CommitClose(); return; }
                 List<string> notes = [];
                 if (count > 0) notes.Add(Strings.RunningCount(count));
                 if (unknown) notes.Add(Strings.Unknown);
-                if (ends.Length > 0) notes.Add(Strings.DisconnectEnds(ends));
-                if (keeps.Length > 0) notes.Add(Strings.DisconnectKeeps(keeps));
+                notes.AddRange(sessions.Where(s => !s.Hidden && Effect(s) != CloseEffect.None)
+                    .GroupBy(Effect, s => s.Remote!.Target.GroupLabel(groupNames)).OrderBy(g => g.Key)
+                    .Select(g => Strings.CloseNote(g.Key, [.. g.Distinct()])));
+                if (notes.Count == 0) { CommitClose(); return; }
                 message = string.Join("\n", notes);
             }
             host.Phase = ClosePhase.Confirming;
@@ -122,7 +123,7 @@ public sealed partial class MainWindow
         else if (row?.Remote != null)
         {
             // A direct connection has no local foreground process to inspect.
-            if (row.Remote.Pending || row.Remote.Stage == "disconnected") CommitClose();
+            if (Effect(row) == CloseEffect.None) CommitClose();
             else Inspected(default);
         }
         else if (!host.Send("foreground", row?.Id ?? 0, complete: Inspected))

@@ -127,11 +127,6 @@ internal static unsafe class Program
 
     private static void CheckRemote()
     {
-        static JsonElement Parse(string json)
-        {
-            using var doc = JsonDocument.Parse(json);
-            return doc.RootElement.Clone();
-        }
         var saved = RemoteHost.Read(Parse("""
             {"source":"saved","id":"a","revision":"r1","name":"","group":"","address":"example.invalid","user":"u","port":22,"auth":"password","last":0}
             """)) ?? throw new Exception("Missing saved host");
@@ -454,16 +449,68 @@ internal static unsafe class Program
             throw new Exception("Input carried across connection attempts");
     }
 
+    private static JsonElement Parse(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        return doc.RootElement.Clone();
+    }
+
     // Closing a connection must name its host and say what happens to the programs.
     private static void CheckDisconnectNotes()
     {
+        bool zh = Strings.Language == "zh";
+        string ends = zh ? "将断开与「box」的连接，其中的程序会被终止。" :
+            "The connection to box will close and its programs will be terminated.";
+        string unsure = zh ? "服务器未响应。断开与「box」的连接后，其中的程序可能仍在运行，且无法重新连接到该会话。" :
+            "The server isn't responding. If you close the connection to box, its programs may keep running, and you won't be able to reconnect to this session.";
+        string keeps = zh ? "将断开与「box」的连接，远端会话仍会运行。" :
+            "The connection to box will close. Its remote sessions will keep running.";
+
+        // The destination is empty on a host without remote sessions.
+        static CloseEffect Closing(string protocol, string destination, string wait = "", string stage = "ready")
+        {
+            bool telnet = protocol == "telnet";
+            string tmux = destination.Length > 0 ? "true" : "false";
+            var row = new Connection(RemoteHost.Read(Parse($$"""
+                {"source":"saved","id":"a","revision":"r1","name":"box","address":"example.invalid","port":22,"protocol":"{{protocol}}",
+                 "user":"{{(telnet ? "" : "u")}}","auth":"{{(telnet ? "none" : "password")}}","tmux":{{tmux}} }
+                """)) ?? throw new Exception("Missing " + protocol));
+            row.Begin(1);
+            if (!row.Snapshot(Parse($$"""
+                {"host":"a","source":"saved","attempt":9,"tmux":{{tmux}},"destination":"{{destination}}","stage":"{{stage}}"}
+                """))) throw new Exception("Missing session of " + protocol);
+            return row.Closing(wait);
+        }
+        void Says(string expected, CloseEffect effect)
+        {
+            if (Strings.CloseNote(effect, ["box"]) is var note && note != expected) throw new Exception($"Said “{note}”, not “{expected}”");
+            // A shell on a host with remote sessions reads the same.
+            if (expected.Length > 0 && Strings.DisconnectNote("box", "", false, effect) != expected) throw new Exception("Two wordings for " + effect);
+        }
+        Says(ends, Closing("ssh", ""));
+        Says(ends, Closing("ssh", "shell"));
+        Says(keeps, Closing("ssh", "remote"));
+        Says(ends, Closing("telnet", ""));
+        Says(ends, Closing("mosh", ""));
+        Says(ends, Closing("mosh", "shell"));
+        foreach (string wait in new[] { "first", "server", "ack", "offline", "unreachable" })
+        {
+            Says(unsure, Closing("mosh", "", wait));
+            Says(unsure, Closing("mosh", "shell", wait));
+            Says(keeps, Closing("mosh", "remote", wait));
+        }
+        // Nothing runs before the session is ready, so there is nothing to ask.
+        foreach (string protocol in new[] { "ssh", "mosh", "telnet" })
+            foreach (string stage in new[] { "connecting", "opening", "disconnected" })
+                if (Closing(protocol, "", "", stage) != CloseEffect.None) throw new Exception($"Asked about {protocol} while {stage}");
+        if (Closing("ssh", "pending", "", "selecting") != CloseEffect.None) throw new Exception("Asked before a remote session was chosen");
+
         foreach (string[] hosts in new string[][] { ["one"], ["one", "two"], ["one", "two", "three"] })
-            foreach (string note in new[] { Strings.DisconnectEnds(hosts), Strings.DisconnectKeeps(hosts) })
-                if (hosts.Any(h => note.Split(h).Length != 2)) throw new Exception("Host missing from " + note);
-        string many = Strings.DisconnectEnds(["one", "two", "three", "four", "five"]);
-        if (many.Contains("four") || !many.Contains(Strings.Language == "zh" ? "5" : "2 more")) throw new Exception(many);
-        if (Strings.DisconnectNote("one", "", false) != Strings.DisconnectEnds(["one"]))
-            throw new Exception("A plain shell on a host with remote sessions must name the consequence");
+            foreach (var effect in new[] { CloseEffect.Ends, CloseEffect.Unsure, CloseEffect.Keeps })
+                if (Strings.CloseNote(effect, hosts) is var note && hosts.Any(h => note.Split(h).Length != 2))
+                    throw new Exception("Host missing from " + note);
+        string many = Strings.CloseNote(CloseEffect.Ends, ["one", "two", "three", "four", "five"]);
+        if (many.Contains("four") || !many.Contains(zh ? "5" : "2 more")) throw new Exception(many);
     }
 
     // The entries of the shortcut table, and nothing else, may be taken from a focused terminal.
