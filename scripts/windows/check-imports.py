@@ -90,7 +90,7 @@ def check(app, installer, arch, *, installed=False):
     uninstaller = app / "unins000.exe"
     if uninstaller.is_file() != installed:
         raise ValueError("unexpected or missing generated uninstaller")
-    bundled = {(p.parent, p.name.lower()) for p in files}
+    bundled = {(p.parent, p.name.lower()) for p in files if p.suffix.lower() in (".exe", ".dll")}
     unresolved = []
     for path in [*files, installer]:
         data = path.read_bytes()

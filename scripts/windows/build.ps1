@@ -102,9 +102,10 @@ function Test-RustLibraries {
 
 # Use the Windows image's C++ desktop workload and SDK.
 $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-$vs = & $vswhere -latest -products '*' -requires $vcComponent `
-    Microsoft.VisualStudio.Component.Windows11SDK.26100 -format json | ConvertFrom-Json
-if (!$vs -or !$vs.installationVersion) { throw 'Expected Visual Studio with C++ tools and SDK 26100' }
+$components = @($vcComponent, 'Microsoft.VisualStudio.Component.Windows11SDK.26100')
+if ($Arch -eq 'arm64') { $components += 'Microsoft.VisualStudio.Component.VC.Llvm.Clang' }
+$vs = & $vswhere -latest -products '*' -requires @components -format json | ConvertFrom-Json
+if (!$vs -or !$vs.installationVersion) { throw "Expected Visual Studio with $($components -join ', ')" }
 $tools = "$($vs.installationPath)\VC\Tools\MSVC"
 $toolset = (Get-Content "$($vs.installationPath)\VC\Auxiliary\Build\Microsoft.VCToolsVersion.default.txt" -Raw).Trim()
 Write-Host "Runner image: $env:ImageOS $env:ImageVersion ($Arch)"
