@@ -122,7 +122,7 @@ does not upload crash reports. A forced termination may leave no record.
 ## Build on Windows x64
 
 Use a clean checkout with LF line endings. Install the C++ desktop workload
-for Visual Studio 2022 17.14, Windows SDK 26100, Git, Python 3.11 or newer, rustup,
+for Visual Studio 2026 (18.13.12503.80), Windows SDK 26100, Git, Python 3.11 or newer, rustup,
 and PowerShell 7.4 or newer. From the repository root, run
 
 ```powershell
