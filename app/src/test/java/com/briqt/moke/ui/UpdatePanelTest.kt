@@ -1,6 +1,7 @@
 package com.briqt.moke.ui
 
 import android.app.Application
+import android.content.Intent
 import android.os.Looper
 import android.view.inspector.WindowInspector
 import androidx.activity.ComponentActivity
@@ -65,7 +66,12 @@ class UpdatePanelTest {
                 .flatMap { all(it.semanticsOwner.unmergedRootSemanticsNode) }
             inspect(::nodes)
             val shown = nodes().flatMap { node -> node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } }
-            assertTrue("the panel is not there: $shown", text(R.string.new_version, release.tag) in shown || state is UpdateInstaller.State.Failed)
+            assertTrue("the panel is not there: $shown", when (state) {
+                is UpdateInstaller.State.Downloading -> text(R.string.update_downloading_title, release.tag) in shown
+                is UpdateInstaller.State.Failed -> true
+                UpdateInstaller.State.NeedsPermission -> text(R.string.update_permission_title) in shown
+                else -> text(R.string.new_version, release.tag) in shown
+            })
             return shown
         } finally {
             window.pause().stop().destroy()
@@ -84,6 +90,7 @@ class UpdatePanelTest {
         val ready = UpdateInstaller.State.Ready(replacesThisApp = true)
         for ((size, state, highlight) in listOf(
             Triple("zh-rTW-w360dp-h800dp-port", idle, "Chinese"),
+            Triple("de-w320dp-h720dp-port", idle, "English"),
             Triple("de-w800dp-h360dp-land", ready, "English"),
         )) {
             RuntimeEnvironment.setQualifiers(size)
@@ -99,12 +106,19 @@ class UpdatePanelTest {
                 visible(highlight)
                 val top = visible(title)
                 val bottom = visible(action)
+                val browser = text(R.string.update_browser)
+                if (state == idle) {
+                    val link = visible(browser)
+                    assertTrue(link.top > bottom.bottom)
+                    assertTrue(link.height > 0)
+                }
                 val scroll = nodes().single { SemanticsActions.ScrollToIndex in it.config }
                 assertTrue(scroll.config[SemanticsActions.ScrollToIndex].action!!.invoke(items.size + 1))
                 settle()
                 visible(items.last())
                 assertEquals(top, visible(title))
                 assertEquals(bottom, visible(action))
+                if (state == idle) assertTrue(visible(browser).top > bottom.bottom)
             }
         }
     }
@@ -143,6 +157,36 @@ class UpdatePanelTest {
             val shown = said(unknown)
             assertFalse(shown.toString(), two in shown || transfers in shown)
         }
+    }
+
+    @Test fun githubOpensTheOfferedReleaseFromTheDownloadAndRetryPanels() {
+        val details = ReleaseDetails(emptyList(), 1_000_000)
+        val browser = text(R.string.update_browser)
+        val work = WorkInUse(0, 0)
+        for (state in listOf(UpdateInstaller.State.Idle, UpdateInstaller.State.Downloading(2100, 1_000_000),
+            UpdateInstaller.State.Failed(UpdateInstaller.Failure.NETWORK))) {
+            val shown = panel(work, details, state) { nodes ->
+                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+                val label = nodes().single { node ->
+                    node.config.getOrNull(SemanticsProperties.Text)?.singleOrNull()?.text == browser
+                }
+                val button = generateSequence(label) { it.parent }.first { SemanticsActions.OnClick in it.config }
+                assertTrue(button.config[SemanticsActions.OnClick].action!!.invoke())
+                val intent = shadowOf(app).nextStartedActivity
+                assertEquals(Intent.ACTION_VIEW, intent.action)
+                assertEquals(release.pageUrl, intent.dataString)
+            }
+            assertEquals(1, shown.count { it == browser })
+            if (state is UpdateInstaller.State.Downloading) {
+                assertTrue(text(R.string.action_cancel) in shown && text(R.string.update_hide) in shown)
+            }
+            if (state is UpdateInstaller.State.Failed) {
+                assertTrue(text(R.string.action_retry) in shown && text(R.string.action_close) in shown)
+            }
+        }
+        val missing = panel(work, null, UpdateInstaller.State.Failed(UpdateInstaller.Failure.MISSING))
+        assertTrue(browser in missing && text(R.string.action_retry) !in missing)
+        assertTrue(browser in panel(work, details, UpdateInstaller.State.NeedsPermission))
     }
 
     @Test fun aReleaseWithoutThePackageLeadsToTheBrowser() {

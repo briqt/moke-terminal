@@ -2,8 +2,7 @@
 <resources>
     <string name="about_changelog">Änderungsprotokoll</string>
     <string name="update_download_install">Herunterladen und installieren</string>
-    <string name="update_notes">Vollständige Versionshinweise ansehen</string>
-    <string name="update_browser">Im Browser herunterladen</string>
+    <string name="update_browser">Von GitHub herunterladen</string>
     <string name="update_downloading_title">%1$s wird heruntergeladen</string>
     <string name="update_downloaded">%1$s von %2$s (%3$d %%)</string>
     <string name="update_downloaded_unknown">%1$s heruntergeladen</string>
