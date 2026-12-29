@@ -154,7 +154,7 @@ impl Login {
                         return;
                     }
                     let guard = login.catalog.writes.lock().await;
-                    let valid = match login.catalog.reconnect_locked(&guard, &login.host).await {
+                    let valid = match login.catalog.revalidate_locked(&guard, &login.host).await {
                         Ok(_) => true,
                         Err("read" | "keyRead" | "busy") => {
                             drop(guard);

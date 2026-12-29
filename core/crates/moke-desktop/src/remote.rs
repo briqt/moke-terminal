@@ -297,18 +297,36 @@ impl Catalog {
         let guard = self.writes.lock().await;
         self.saved(&guard, reference, None).await
     }
-    /// An existing connection remains bound to the actual route. A new
-    /// open or an edit must still match the entire card revision.
+    /// An explicit restart must still match the commands the user saw.
     pub async fn reconnect(&self, previous: &Host) -> Result<Host> {
+        let host = self.revalidate(previous).await?;
+        if ["tmux", "loginCommand", "forwardPorts"]
+            .iter()
+            .any(|key| host.card[*key] != previous.card[*key])
+            || (host.card["tmux"] != true
+                && host.card["startupCommand"] != previous.card["startupCommand"])
+        {
+            return Err("conflict");
+        }
+        Ok(host)
+    }
+
+    /// Live sessions keep their original launch settings. Only the connection
+    /// target and credentials determine whether a session remains authorized.
+    async fn revalidate(&self, previous: &Host) -> Result<Host> {
         if previous.config.is_some() {
             let mut host = self.resolve(&previous.card).await?;
             host.restoring = previous.restoring;
             return Ok(host);
         }
         let guard = self.writes.lock().await;
-        self.reconnect_locked(&guard, previous).await
+        self.revalidate_locked(&guard, previous).await
     }
-    async fn reconnect_locked(&self, guard: &MutexGuard<'_, u64>, previous: &Host) -> Result<Host> {
+    async fn revalidate_locked(
+        &self,
+        guard: &MutexGuard<'_, u64>,
+        previous: &Host,
+    ) -> Result<Host> {
         self.saved(guard, &previous.card, Some(previous)).await
     }
     pub async fn save(&self, args: &Value, cancel: &AtomicBool) -> Result<Value> {

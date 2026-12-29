@@ -541,7 +541,7 @@ impl Sessions {
     }
     async fn check_route(&self, scope: TmuxScope) {
         let Some(link) = self.get(&scope) else { return };
-        let stamp = match self.catalog.reconnect(&link.host).await {
+        let stamp = match self.catalog.revalidate(&link.host).await {
             Ok(_) => Some(scope.target_stamp.clone()),
             Err(
                 "missing" | "conflict" | "unsupported" | "jumpMissing" | "jumpChain" | "jumpCycle"

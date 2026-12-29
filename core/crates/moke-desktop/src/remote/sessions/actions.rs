@@ -263,8 +263,11 @@ impl Sessions {
                 break;
             }
             let guard = self.catalog.writes.lock().await;
-            let host = match self.catalog.reconnect_locked(&guard, &source.host).await {
-                Ok(h) if h.target == source.host.target && h.card["tmux"] == true => h,
+            let host = match self.catalog.revalidate_locked(&guard, &source.host).await {
+                Ok(h) => Host {
+                    lineage: h.lineage,
+                    ..source.host.clone()
+                },
                 _ => break,
             };
             let route = TmuxClaimRoute {

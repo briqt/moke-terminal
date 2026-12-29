@@ -303,9 +303,10 @@ fn check_jump(row: &Row, rows: &[Row]) -> Result<Option<&'static str>> {
 
 impl Host {
     pub fn same_route(&self, other: &Self) -> bool {
-        self.target == other.target
+        // The agent and a password share the portable password auth type.
+        moke_domain::same_connection_target(&self.target, &other.target)
             && self.card["auth"] == other.card["auth"]
-            && self.card["jump"] == other.card["jump"]
+            && self.card["jump"]["auth"] == other.card["jump"]["auth"]
     }
 }
 
@@ -341,12 +342,7 @@ impl Catalog {
             config: None,
         };
         if let Some(old) = previous
-            && (!old.same_route(&host)
-                || host.card["tmux"] != old.card["tmux"]
-                || host.card["loginCommand"] != old.card["loginCommand"]
-                || host.card["forwardPorts"] != old.card["forwardPorts"]
-                || (host.card["tmux"] != true
-                    && host.card["startupCommand"] != old.card["startupCommand"]))
+            && !old.same_route(&host)
         {
             return Err("conflict");
         }

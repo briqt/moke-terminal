@@ -564,3 +564,73 @@ async fn transport_checks(d: &Desktop) {
     assert_eq!(cat.save(&edit, &cancel).await, Err("invalid"));
     cat.finish().await;
 }
+
+#[test]
+fn live_mosh_rechecks_only_the_route_while_restart_checks_launch_settings() {
+    let d = desktop(json!({}));
+    d.handle().block_on(async {
+        tokio::time::timeout(Duration::from_secs(10), check_live_route(&d))
+            .await
+            .unwrap();
+    })
+}
+
+async fn check_live_route(d: &Desktop) {
+    let cat = &d.catalog;
+    let flag = AtomicBool::new(false);
+    let jump = cat
+        .save(&json!({"address":"jump","user":"user"}), &flag)
+        .await
+        .unwrap();
+    for (change, live) in [
+        (json!({"loginCommand":"run"}), true),
+        (json!({"forwardPorts":"8080"}), true),
+        (json!({"startupCommand":"hello"}), true),
+        (json!({"tmux":true}), true),
+        (json!({"address":"elsewhere"}), false),
+        (json!({"port":2200}), false),
+        (json!({"user":"other"}), false),
+        (json!({"auth":"agent"}), false),
+        (json!({"jumpHostId":jump["id"]}), false),
+        (json!({"protocol":"ssh"}), false),
+    ] {
+        let mut edit = json!({"address":"node","user":"user","protocol":"mosh"});
+        let card = cat.save(&edit, &flag).await.unwrap();
+        let original = cat.resolve(&card).await.unwrap();
+        for k in ["id", "revision", "source"] {
+            edit[k] = card[k].clone();
+        }
+        edit.as_object_mut()
+            .unwrap()
+            .extend(change.as_object().unwrap().clone());
+        cat.save(&edit, &flag).await.unwrap();
+        let login = Login::new(
+            d.port.clone(),
+            original.clone(),
+            1,
+            cat.clone(),
+            Default::default(),
+            |_, _| panic!("unexpected question"),
+        );
+        for owner in [login.guard(), login] {
+            let mut id = request(d);
+            id.owner.serial = owner.attempt;
+            let check = owner
+                .reply(
+                    id,
+                    HostRequest::Route {
+                        jump: false,
+                        approval: None,
+                    },
+                    u64::MAX,
+                )
+                .await;
+            assert_eq!(matches!(check, HostAnswer::Route { .. }), live, "{change}");
+        }
+        assert!(
+            matches!(cat.reconnect(&original).await, Err("conflict")),
+            "{change}"
+        );
+    }
+    cat.finish().await;
+}
