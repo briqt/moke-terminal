@@ -34,7 +34,7 @@ prompt for their passphrase at login unless you choose **Save passphrase**.
 Choose another saved SSH host as a single jump host. **Save and connect**
 checks each host key separately. Check the address and port on each prompt.
 A startup command runs on the destination when multiplexing is off.
-If a host key changes, Moke rejects the connection. After verifying the server,
+If a host key changes, the connection is rejected. After verifying the server,
 you can clear the saved fingerprint for that hop and reconnect manually.
 **Delete key** lists hosts that still need the selected key. Change their
 authentication settings before removing it.
