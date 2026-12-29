@@ -476,7 +476,10 @@ public final class TerminalView extends View {
             @Override
             public boolean sendKeyEvent(KeyEvent event) {
                 if (event.isSystem()) return super.sendKeyEvent(event);
-                if (event.getAction() != KeyEvent.ACTION_UP && !KeyEvent.isModifierKey(event.getKeyCode())) mClient.submitComposition();
+                int code = event.getKeyCode();
+                if (event.getAction() != KeyEvent.ACTION_UP && !KeyEvent.isModifierKey(code) && !isEnterKey(code)) {
+                    mClient.submitComposition();
+                }
                 dispatchKeyEvent(event);
                 return true;
             }
@@ -1475,6 +1478,10 @@ public final class TerminalView extends View {
         return super.onKeyPreIme(keyCode, event);
     }
 
+    private static boolean isEnterKey(int keyCode) {
+        return keyCode == KeyEvent.KEYCODE_ENTER || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER;
+    }
+
     /**
      * Key presses in software keyboards will generally NOT trigger this listener, although some
      * may elect to do so in some situations. Do not rely on this to catch software key presses.
@@ -1576,6 +1583,8 @@ public final class TerminalView extends View {
         if (TERMINAL_VIEW_KEY_LOGGING_ENABLED)
             mClient.logInfo(LOG_TAG, "onKeyDown(keyCode=" + keyCode + ", isSystem()=" + event.isSystem() + ", event=" + event + ")");
         if (mEmulator == null) return true;
+        // Enter can also arrive through the window without going through the input connection.
+        if (isEnterKey(keyCode)) mClient.submitComposition();
         if (mClient.onKeyDown(keyCode, event, mTermSession)) {
             invalidate();
             return true;
