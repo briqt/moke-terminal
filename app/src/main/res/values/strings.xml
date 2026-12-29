@@ -274,7 +274,7 @@
     <string name="about_feedback">Feedback</string>
     <string name="about_share">Share</string>
     <string name="about_share_chooser">Share Moke Terminal</string>
-    <string name="about_share_text">Moke Terminal, an open-source terminal for SSH, mosh and Telnet on Android\n%1$s</string>
+    <string name="about_share_text">Moke Terminal, an open-source cross-platform terminal for SSH, mosh and Telnet\n%1$s</string>
     <string name="licenses_header">Open source licenses</string>
     <string name="licenses_body">Moke Terminal is released under GPL-3.0-or-later and includes the third-party components below.</string>
     <string name="licenses_app">App and fonts</string>
@@ -451,7 +451,7 @@
     <string name="menu_ongoing_notification">Ongoing notification</string>
     <string name="section_ui">Interface</string>
     <string name="menu_tmux_scroll_setup">tmux scrolling</string>
-    <string name="menu_tmux_scroll_setup_desc">Swipe to scroll through tmux history. Enables mouse mode for all connections to the remote session and updates the tmux server’s default wheel bindings and those set by earlier app versions.</string>
+    <string name="menu_tmux_scroll_setup_desc">Swipe to scroll through tmux history. Turns on mouse mode for this remote session and adjusts the server\'s default tmux wheel bindings. Other connections are affected too.</string>
     <string name="menu_keep_screen_on">Keep screen on</string>
     <string name="update_found">New version %1$s available</string>
 
@@ -583,7 +583,7 @@
     <string name="net_err_target_refused">The host refused the connection.</string>
     <string name="net_err_timeout">The connection timed out.</string>
     <string name="net_err_proxy_unreachable">Couldn\'t reach the proxy “%1$s”.</string>
-    <string name="net_err_proxy_auth">The proxy “%1$s” rejected the username or password.</string>
+    <string name="net_err_proxy_auth">Authentication with the proxy “%1$s” failed. Check the username and password.</string>
     <string name="net_err_proxy_refused">The proxy “%1$s” refused the connection.</string>
     <string name="net_err_proxy_tls">The certificate of the proxy “%1$s” couldn\'t be verified.</string>
     <string name="net_err_proxy_no_udp">The proxy “%1$s” doesn\'t support UDP, so mosh can\'t use it.</string>
