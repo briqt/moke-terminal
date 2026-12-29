@@ -105,7 +105,11 @@ impl<W: Wake + Send + Sync + 'static> Host<W> {
             let tx = tx.clone();
             move || {
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    let desktop = Desktop::new(Catalog::open, open);
+                    let desktop = Desktop::new(
+                        |kernel| Catalog::open_with_profile(kernel, isolated_home.clone()),
+                        open,
+                    );
+                    let mut config = desktop.catalog.config_changes();
                     let mut window = Window {
                         desktop: &desktop,
                         shared: &shared,
@@ -132,7 +136,15 @@ impl<W: Wake + Send + Sync + 'static> Host<W> {
                             return;
                         }
                         while !shared.events.closing.load(Ordering::Acquire) {
-                            let Some(work) = rx.recv().await else { break };
+                            let work = tokio::select! {
+                                work=rx.recv()=>match work {Some(work)=>work,None=>break},
+                                changed=config.changed()=>{
+                                    if changed.is_err(){break}
+                                    let generation=*config.borrow_and_update();
+                                    shared.events.notify(0,"configChanged",json!(generation));
+                                    continue
+                                }
+                            };
                             window.handle(work).await;
                             window.refresh().await;
                         }
