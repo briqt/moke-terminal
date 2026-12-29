@@ -154,11 +154,18 @@ pub(crate) struct Lifecycle {
     pub(crate) bound: bool,
     /// How often focus reports were asked for.
     pub(crate) focus_requests: u64,
+    /// One bracketed-paste request can span other keyboard and mouse changes.
+    pub(crate) paste_requests: u64,
     /// What `ProgramSignal::Holds` said last.
     pub(crate) holds: bool,
 }
 
 impl Terminal {
+    /// The active request, invalidated by reset or disabling bracketed paste.
+    pub fn paste_request(&self) -> Option<u64> {
+        (self.engine().ok()?.input_state() & 16 != 0).then_some(self.life.paste_requests)
+    }
+
     pub(crate) fn check_writer(&self) -> Result<()> {
         self.engine()?;
         if self.life.bound && !self.life.formal {
@@ -420,6 +427,9 @@ impl Terminal {
                         self.life.focus_requests += 1;
                     }
                     let reset = matches!(op, 3 | 7 | 8);
+                    if reset || changed & 16 != 0 {
+                        self.life.paste_requests += 1;
+                    }
                     if reset || changed & 128 != 0 {
                         self.life.screen_epoch += 1;
                     }

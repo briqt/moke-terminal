@@ -10,6 +10,7 @@ pub(crate) mod fake;
 mod link;
 mod local;
 mod mosh;
+mod paste;
 mod predict;
 mod ssh;
 mod status;
@@ -38,6 +39,7 @@ pub use moke_vt::{
 };
 use moke_vt::{Size, engine::Mutation};
 pub use mosh::{MoshOptions, MoshText};
+pub use paste::{Paste, PastePreview};
 pub use ssh::{SshOptions, Start};
 pub(crate) use ssh::{address, command};
 pub use status::{ProgramStatus, display_label};
@@ -820,9 +822,9 @@ async fn serve(
         if authorized == Some(false) {
             live.login = Login::default();
         }
-        let login_allowed = authorized == Some(true) && (!live.login.held || d.shell_chosen);
-        if login_allowed && let Some(bytes) = live.login.due(d.now())
-        {
+        let login_allowed =
+            authorized == Some(true) && (!live.login.held || d.shell_chosen) && !d.pasting();
+        if login_allowed && let Some(bytes) = live.login.due(d.now()) {
             d.generated(bytes, Source::Login);
         }
         d.expire_predictions();
@@ -846,7 +848,17 @@ async fn serve(
         let next = (writable && !defer)
             .then(|| d.queue.take(d.context).or_else(|| d.report_focus()))
             .flatten();
-        if let Some(item) = next {
+        if let Some(mut item) = next {
+            if let Write::Data(bytes, Source::PasteEnd { sample, request }) = item {
+                if d.stage != Stage::Ready
+                    || d.terminal.paste_request() != Some(request)
+                    || sample != *d.pane.lock().unwrap()
+                    || *inbox.cancel.borrow()
+                {
+                    continue;
+                }
+                item = Write::Data(bytes, Source::User);
+            }
             if let Write::Resize { forced, .. } = item {
                 let now = d.now();
                 d.terminal().told(now < told + ANSWERS);
@@ -860,7 +872,7 @@ async fn serve(
                 initial_size = false;
             }
             if let Write::Data(_, Source::Attachment(expected)) = item {
-                let Some(receipt) = d.insert.take() else {
+                let Some(display::Insert { receipt, paste }) = d.insert.take() else {
                     continue;
                 };
                 let claim = d.claim.take();
@@ -875,7 +887,10 @@ async fn serve(
                 let accepted = {
                     let pane = d.pane.lock().unwrap();
                     let stopped = inbox.cancel.borrow();
-                    !*stopped && expected.sample == *pane && claim.as_ref().is_none_or(|c| c.claim())
+                    !*stopped
+                        && expected.sample == *pane
+                        && paste.as_ref().is_none_or(|p| p.current(d))
+                        && claim.as_ref().is_none_or(|c| c.claim())
                 };
                 if !accepted {
                     let _ = receipt.send(InputResult::Stale);
@@ -883,6 +898,12 @@ async fn serve(
                 }
                 if receipt.send(InputResult::Accepted).is_err() && claim.is_none() {
                     continue;
+                }
+                if let Some(open) = paste.and_then(|p| p.opener) {
+                    if let Some(request) = d.terminal.paste_request() {
+                        d.queue.reserve_paste_end(expected.sample, request);
+                    }
+                    open.store(true, Ordering::Release);
                 }
             }
             if let Write::Data(bytes, source) = &item {
@@ -953,7 +974,7 @@ async fn serve(
                             d.stop_predicting();
                             d.claim.take();
                             if let Some(insert) = d.insert.take() {
-                                let _ = insert.send(InputResult::Closed);
+                                let _ = insert.receipt.send(InputResult::Closed);
                             }
                             d.ready = None;
                             d.access = None;

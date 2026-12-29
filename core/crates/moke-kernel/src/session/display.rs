@@ -163,9 +163,14 @@ impl Effects {
     }
 }
 
+pub(super) struct Insert {
+    pub(super) receipt: oneshot::Sender<InputResult>,
+    pub(super) paste: Option<super::paste::Guard>,
+}
+
 pub struct Display {
     pub(super) approval_cancelled: bool,
-    pub(super) insert: Option<oneshot::Sender<InputResult>>,
+    pub(super) insert: Option<Insert>,
     /// Decides the queued insert once, between its dequeue and a withdrawal.
     pub(super) claim: Option<Arc<AttachClaim>>,
     #[cfg(test)]
@@ -514,7 +519,7 @@ impl Display {
                     p.pasted(bytes, end, now, screen);
                 });
             }
-            Source::Focus => {}
+            Source::Focus | Source::PasteEnd { .. } => {}
             Source::Submit
             | Source::Login
             | Source::Reply
@@ -627,8 +632,11 @@ impl Display {
             self.seen.store(true, std::sync::atomic::Ordering::Release);
         }
         if context != self.context
-            && let Some(receipt) = self.insert.take()
+            && let Some(Insert { receipt, paste }) = self.insert.take()
         {
+            if paste.is_some() {
+                self.queue.withdraw_paste(self.context);
+            }
             self.claim = None;
             let _ = receipt.send(InputResult::Stale);
         }
@@ -670,19 +678,31 @@ impl Display {
         }
         Ok(())
     }
+    pub fn encoding_revision(&self) -> i64 {
+        self.update.encoding_revision
+    }
     pub fn insert(
         &mut self,
         input: VtInput,
         expected: Context,
         receipt: oneshot::Sender<InputResult>,
     ) {
-        if self.insert.is_some() {
+        if self.insert.is_some() || self.queue.paste_open() {
             let _ = receipt.send(InputResult::Busy);
             return;
         }
-        let result = self.input(Input::Encode(input, 1), Source::Attachment(expected));
+        self.queue_insert(Input::Encode(input, 1), expected, receipt, None);
+    }
+    pub(super) fn queue_insert(
+        &mut self,
+        input: Input,
+        expected: Context,
+        receipt: oneshot::Sender<InputResult>,
+        paste: Option<super::paste::Guard>,
+    ) {
+        let result = self.enqueue(input, Source::Attachment(expected));
         if result == InputResult::Accepted {
-            self.insert = Some(receipt);
+            self.insert = Some(Insert { receipt, paste });
         } else {
             let _ = receipt.send(result);
         }
@@ -709,7 +729,23 @@ impl Display {
             self.claim = Some(claim);
         }
     }
-    pub fn input(&mut self, input: Input, mut source: Source) -> InputResult {
+    /// The opener can be waiting behind a blocked write. Once taken, the
+    /// reserved close keeps the same exclusion until it enters the queue.
+    pub(super) fn pasting(&self) -> bool {
+        self.queue.paste_open()
+            || self
+                .insert
+                .as_ref()
+                .and_then(|i| i.paste.as_ref())
+                .is_some_and(|p| p.opener.is_some())
+    }
+    pub fn input(&mut self, input: Input, source: Source) -> InputResult {
+        if self.pasting() && source != Source::Reply {
+            return InputResult::Busy;
+        }
+        self.enqueue(input, source)
+    }
+    fn enqueue(&mut self, input: Input, mut source: Source) -> InputResult {
         let asking = self.stage == Stage::Asking && matches!(source, Source::User | Source::Submit);
         if self.stage != Stage::Ready && !asking {
             return if self.stage.terminal() || self.stage == Stage::Draining {
@@ -771,11 +807,15 @@ impl Display {
         };
         if result == InputResult::Accepted
             && matches!(source, Source::Key | Source::User | Source::Submit)
-            && self.status.typed(self.now())
         {
-            self.dirty();
+            self.note_typing();
         }
         result
+    }
+    pub(super) fn note_typing(&mut self) {
+        if self.status.typed(self.now()) {
+            self.dirty();
+        }
     }
     pub fn detach(&mut self, binding: i64) {
         let _ = self.terminal.detach_view(binding);
