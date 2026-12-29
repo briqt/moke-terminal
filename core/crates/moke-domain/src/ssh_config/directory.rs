@@ -371,6 +371,49 @@ mod tests {
     }
 
     #[test]
+    fn desktop_readers_preserve_selected_file_order_and_unresolved_patterns() {
+        for (home, system, include) in [
+            (r"C:\Desk", r"C:\Site\ssh", r"parts\*.conf"),
+            ("/desk", "/etc/ssh", "parts/*.conf"),
+        ] {
+            let context = SshConfigContext {
+                home: home.into(),
+                username: "user".into(),
+                ..Default::default()
+            };
+            let files = [
+                file("config", &format!("Include {include}\nHost app\n")),
+                file("parts/Zulu.conf", "Port 2222"),
+                file("parts/alpha.conf", "Port 2223"),
+            ];
+            let pattern =
+                super::super::ssh_config_includes(&files[0].content, home, None).remove(0);
+            let read = |selection: Option<Vec<usize>>| {
+                let mut matches = super::super::SshConfigMatches::default();
+                if let Some(indices) = selection {
+                    matches.user.insert(pattern.clone(), indices);
+                }
+                ssh_config_snapshot(&files, &context, system, &[], Some(&matches)).unwrap()
+            };
+            let first = read(Some(vec![1, 2]));
+            let other = read(Some(vec![2, 1]));
+            assert_eq!(host(&first, "app").target.place.port, 2222);
+            assert_eq!(host(&other, "app").target.place.port, 2223);
+            assert_ne!(first.revision, other.revision);
+            assert_eq!(
+                host(&read(Some(vec![])), "app").usage,
+                SshConfigUse::Evaluated
+            );
+            for unresolved in [None, Some(vec![0]), Some(vec![3])] {
+                assert!(matches!(
+                    host(&read(unresolved), "app").usage,
+                    SshConfigUse::Blocked(_)
+                ));
+            }
+        }
+    }
+
+    #[test]
     fn system_alone_and_explicit_roots() {
         let system = vec![
             file(

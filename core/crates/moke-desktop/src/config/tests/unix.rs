@@ -150,3 +150,35 @@ fn include_paths_and_effective_options_agree_with_ssh() {
         assert_eq!(row.usage, moke_domain::SshConfigUse::Evaluated, "{pattern}");
     }
 }
+
+#[test]
+fn a_literal_key_path_does_not_gain_a_directory_separator() {
+    let p = Profile::new();
+    let literal = p.ssh.join(r"key\file");
+    fs::write(&literal, b"synthetic").unwrap();
+    mode(&literal, 0o600);
+    fs::write(
+        p.ssh.join("config"),
+        r"Host entry
+ IdentityFile ~/.ssh/key\file
+",
+    )
+    .unwrap();
+    let desktop = p.desktop();
+    desktop.handle().block_on(async {
+        tokio::time::timeout(Duration::from_secs(8), async {
+            let list = desktop.catalog.list().await.unwrap();
+            let host = desktop.catalog.resolve(&list["config"][0]).await.unwrap();
+            let approval = host.config.unwrap();
+            assert_eq!(
+                approval.identities.files.as_ref().unwrap(),
+                std::slice::from_ref(&literal)
+            );
+            approval.open_file(&literal).unwrap();
+            assert!(approval.open_file(&p.ssh.join("key/file")).is_err());
+            desktop.catalog.finish().await;
+        })
+        .await
+        .unwrap();
+    });
+}

@@ -74,7 +74,18 @@ fn user_and_system_roots_share_ordered_includes_and_deny_non_direct_connections(
     let p = Profile::new();
     let parts = p.ssh.join("parts");
     fs::create_dir(&parts).unwrap();
-    fs::write(p.ssh.join("config"),"Include missing/*.conf parts/*.conf\nHost box\n Port 3001\nHost other\n ProxyCommand arbitrary\nHost hop\n ProxyJump box\nHost disabled\n RefuseConnection denied\n").unwrap();
+    fs::write(
+        p.ssh.join("config"),
+        concat!(
+            "Include missing/*.conf parts/*.conf\n",
+            "Host box\n Port 3001\n",
+            "Host other\n ProxyCommand arbitrary\n",
+            "Host hop\n ProxyJump box\n",
+            "Host disabled\n RefuseConnection denied\n",
+            "Host unresolved\n Include %n.conf\n",
+        ),
+    )
+    .unwrap();
     fs::write(parts.join("20.conf"), "Host box\n User later\n Port 2201\n").unwrap();
     fs::write(
         parts.join("10.conf"),
@@ -92,7 +103,7 @@ fn user_and_system_roots_share_ordered_includes_and_deny_non_direct_connections(
         "Host site\n User site\nHost *\n Port 2223\n",
     )
     .unwrap();
-    assert_eq!(p.directory().missing_includes, 0);
+    assert_eq!(p.directory().missing_includes, 1);
     let desktop = p.desktop();
     desktop.handle().block_on(async {
         tokio::time::timeout(Duration::from_secs(10), async {
@@ -100,7 +111,7 @@ fn user_and_system_roots_share_ordered_includes_and_deny_non_direct_connections(
             assert!(list.get("configError").is_none(), "{list}");
             let cards = list["config"].as_array().unwrap();
             let card = |name: &str| cards.iter().find(|c| c["name"] == name).unwrap();
-            assert_eq!(list["missingIncludes"], 0);
+            assert_eq!(list["missingIncludes"], 1);
             assert_eq!(card("box")["user"], "first");
             assert_eq!(card("box")["port"], 2201);
             assert_eq!(card("site")["system"], true);
@@ -109,6 +120,7 @@ fn user_and_system_roots_share_ordered_includes_and_deny_non_direct_connections(
                 ("other", "local", "ProxyCommand"),
                 ("hop", "local", "ProxyJump"),
                 ("disabled", "blocked", "RefuseConnection"),
+                ("unresolved", "blocked", "Include"),
             ] {
                 assert_eq!(card(name)["mode"], mode);
                 assert_eq!(card(name)["reason"], reason);

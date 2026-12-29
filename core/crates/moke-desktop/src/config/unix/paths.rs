@@ -54,9 +54,14 @@ impl Scan {
         let mut left: VecDeque<_> =
             parts(path.strip_prefix(root).map_err(|_| "unsupported")?).collect();
         // /etc itself can be a system link. All later steps use the pinned directory.
+        let flags = if root == Path::new("/etc") {
+            libc::O_DIRECTORY
+        } else {
+            libc::O_DIRECTORY | libc::O_NOFOLLOW
+        };
         let base = OpenOptions::new()
             .read(true)
-            .custom_flags(libc::O_DIRECTORY)
+            .custom_flags(flags)
             .open(root)
             .map_err(io_error)?;
         let mut dirs = vec![base];
@@ -118,7 +123,7 @@ impl Scan {
             }
             let want_dir = directory || !left.is_empty();
             if want_dir && ty != libc::S_IFDIR {
-                return Ok(None);
+                return if directory { Ok(None) } else { Err("read") };
             }
             if !want_dir && ty != libc::S_IFREG {
                 return Err("permission");

@@ -220,30 +220,11 @@ impl<'a> Sources<'a> {
 
     /// The files an argument of `Include` stands for. `chain` are those being read.
     fn find(&self, pattern: &str, chain: &[usize]) -> Vec<usize> {
-        if let Some(system) = self.system_dir {
-            let system = (chain[0] >= self.users).then_some(system);
+        if let Some(root) = self.system_dir {
+            let system = (chain[0] >= self.users).then_some(root);
             let Some(pattern) = include_pattern(pattern, &self.context.home, system) else {
                 return Vec::new();
             };
-            if let Some(matches) = self.matches {
-                let is_system = system.is_some();
-                let base = if is_system { self.users } else { 0 };
-                let end = if is_system {
-                    self.files.len()
-                } else {
-                    self.users
-                };
-                let mut selected = Vec::new();
-                for &index in matches.lookup(is_system, &pattern).unwrap_or_default() {
-                    let file = base.saturating_add(index);
-                    if file >= end || chain.contains(&file) {
-                        return Vec::new();
-                    }
-                    selected.push(file);
-                }
-                return selected;
-            }
-            let root = self.system_dir.unwrap();
             let key = |s: &str| {
                 if root.starts_with('/') {
                     without_dots(s)
@@ -285,6 +266,30 @@ impl<'a> Sources<'a> {
             .collect();
         found.sort_by_key(|i| &self.files[*i].name);
         found
+    }
+
+    /// A successful scan with no matches is different from a pattern we
+    /// could not examine. Neither a cycle nor an invalid index proves absence.
+    fn selection(&self, arg: &str, chain: &[usize]) -> Option<Vec<usize>> {
+        let Some(matches) = self.matches else {
+            let files = self.find(arg, chain);
+            return (!files.is_empty()).then_some(files);
+        };
+        let system = chain[0] >= self.users;
+        let pattern = include_pattern(arg, &self.context.home, self.system_dir.filter(|_| system))?;
+        let (base, end) = if system {
+            (self.users, self.files.len())
+        } else {
+            (0, self.users)
+        };
+        matches
+            .lookup(system, &pattern)?
+            .iter()
+            .map(|index| {
+                let file = base.checked_add(*index)?;
+                (file < end && !chain.contains(&file)).then_some(file)
+            })
+            .collect()
     }
 
     fn includes(&self, file: usize) -> impl Iterator<Item = &str> {
@@ -472,30 +477,17 @@ impl<'a> Sources<'a> {
                 Line::Unknown(_) => continue,
                 Line::Include(args) => {
                     for arg in args {
-                        let found = self.find(arg, chain);
-                        if found.is_empty()
-                            && let (Some(matches), Some(dir)) = (self.matches, self.system_dir)
-                        {
-                            let system = chain[0] >= self.users;
-                            if let Some(pattern) =
-                                include_pattern(arg, &self.context.home, system.then_some(dir))
-                                && matches.lookup(system, &pattern) == Some(&[])
-                            {
-                                continue;
+                        let found = self.selection(arg, chain);
+                        let too_deep = chain.len() == MAX_DEPTH
+                            && found.as_ref().is_some_and(|v| !v.is_empty());
+                        if too_deep || self.system_dir.is_some() && found.is_none() {
+                            cut.insert((file, *n, arg.clone()));
+                            if self.system_dir.is_some() {
+                                push(steps, Op::Bad("Include"), *n)?;
                             }
-                        }
-                        if self.system_dir.is_some()
-                            && (found.is_empty() || chain.len() == MAX_DEPTH)
-                        {
-                            cut.insert((file, *n, arg.clone()));
-                            push(steps, Op::Bad("Include"), *n)?;
                             continue;
                         }
-                        if chain.len() == MAX_DEPTH && !found.is_empty() {
-                            cut.insert((file, *n, arg.clone()));
-                            continue;
-                        }
-                        for inner in found {
+                        for inner in found.unwrap_or_default() {
                             push(steps, Op::Enter, *n)?;
                             self.emit(inner, chain, steps, cut, budget)?;
                             push(steps, Op::Leave, *n)?;
