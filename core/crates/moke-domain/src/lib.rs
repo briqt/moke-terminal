@@ -2,12 +2,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 mod attachment;
+pub mod desktop_session;
 mod extra_keys;
 mod host_form;
 mod host_trust;
 mod identity;
+pub mod keyboard;
 mod lists;
 pub mod local_relay;
+pub mod local_shell;
+pub mod mouse;
 pub mod network;
 mod preview;
 mod remote_entry;
