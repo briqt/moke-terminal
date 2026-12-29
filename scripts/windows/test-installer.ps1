@@ -2,15 +2,18 @@
 # Copyright (C) 2026 briqt
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Run only on a disposable Windows runner.
+param([ValidateSet('x64','arm64')][string]$Arch = 'x64')
+
 $ErrorActionPreference = 'Stop'
 # Use the UI Automation assemblies included with Windows PowerShell.
 if ($PSVersionTable.PSEdition -eq 'Core') {
-    & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -File $PSCommandPath
+    & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -File $PSCommandPath -Arch $Arch
     exit $LASTEXITCODE
 }
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,System.Windows.Forms
 $out = (Resolve-Path "$PSScriptRoot\..\..\build\windows").Path
-$installer = @(Get-ChildItem "$out\*-windows-x64-setup.exe")
+$Arch = $Arch.ToLowerInvariant()
+$installer = @(Get-ChildItem "$out\*-windows-$Arch-setup.exe")
 if ($installer.Count -ne 1) { throw 'Expected one installer' }
 $version = $installer[0].VersionInfo.ProductVersion.TrimEnd()
 $dir = "$env:LOCALAPPDATA\Programs\Moke Terminal"
@@ -65,7 +68,36 @@ function Show-WindowState($Process) {
     } catch { Write-Warning "Window diagnostics failed: $_" }
 }
 
+function Send-ShellCommand($Process, $Shell, $Command) {
+    if ([Windows.Automation.AutomationElement]::FocusedElement.Current.ProcessId -ne $Process.Id) {
+        [void](New-Object -ComObject WScript.Shell).AppActivate($Process.Id)
+    }
+    $focused = [Windows.Automation.AutomationElement]::FocusedElement
+    if ($focused.Current.ProcessId -eq $Process.Id) {
+        Write-Host 'Typing in the active terminal window'
+        [Windows.Forms.SendKeys]::SendWait("$Command{ENTER}")
+        return
+    }
+
+    # A hosted desktop may keep focus in another process even after activation.
+    # Address only this app's local console and verify the same output and exit.
+    $owner = if ($focused) { Get-Process -Id $focused.Current.ProcessId -ErrorAction SilentlyContinue }
+    Write-Host "Inactive desktop (focus: $($owner.ProcessName)). Targeting the test console."
+    $helper = "$out\ShellInput.exe"
+    if (!(Test-Path $helper)) {
+        Add-Type -Path "$PSScriptRoot\ShellInput.cs" -OutputAssembly $helper -OutputType WindowsApplication
+    }
+    $pidFilter = "ProcessId=$($Shell.ProcessId) AND ParentProcessId=$($Process.Id) AND Name='pwsh.exe'"
+    if ($Process.HasExited -or !(Get-CimInstance Win32_Process -Filter $pidFilter)) {
+        throw 'Test shell exited before input'
+    }
+    $sender = Start-Process $helper -PassThru -ArgumentList @($Shell.ProcessId, ('"' + $Command + '"'))
+    if (!$sender.WaitForExit(5000) -or $sender.ExitCode) { throw "Console input failed: $($sender.ExitCode)" }
+}
+
 function Test-Window([bool]$Busy) {
+    $token = [guid]::NewGuid().ToString('N')
+    $receipt = Join-Path $env:USERPROFILE "moke-$token.txt"
     $process = Start-Process $app -PassThru
     try {
         $timer = [Diagnostics.Stopwatch]::StartNew()
@@ -87,12 +119,18 @@ function Test-Window([bool]$Busy) {
         $again = Start-Process $app -PassThru
         if (!$again.WaitForExit(15000)) { $again.Kill(); throw 'A second start opened another window' }
         if ($again.ExitCode -or $process.HasExited) { throw 'A second start did not use the open window' }
-        if ($Busy) {
-            $shell = Get-CimInstance Win32_Process -Filter "ParentProcessId=$($process.Id) AND Name='pwsh.exe'"
-            if (!$shell -or [Windows.Automation.AutomationElement]::FocusedElement.Current.ProcessId -ne $process.Id) {
-                throw 'Expected the installed terminal to own keyboard focus'
-            }
-            [Windows.Forms.SendKeys]::SendWait('cmd{ENTER}')
+        $shell = Get-CimInstance Win32_Process -Filter "ParentProcessId=$($process.Id) AND Name='pwsh.exe'"
+        if (!$shell) { throw 'No local PowerShell process' }
+        if (!$Busy) {
+            # Tee the shell output to a unique file as well as the terminal.
+            Send-ShellCommand $process $shell "echo $token | tee moke-$token.txt"
+            do {
+                if ($process.WaitForExit(100)) { throw 'Exited before the shell reply' }
+                if ($timer.Elapsed.TotalSeconds -gt 60) { throw 'No shell reply' }
+            } until ((Test-Path -LiteralPath $receipt) -and ([string](Get-Content -LiteralPath $receipt -Raw -ErrorAction SilentlyContinue)).Trim() -ceq $token)
+            Write-Host 'Local shell command returned the expected output'
+        } else {
+            Send-ShellCommand $process $shell 'cmd'
             do {
                 if ($process.WaitForExit(100)) { throw 'Exited before the foreground command' }
                 $command = Get-CimInstance Win32_Process -Filter "ParentProcessId=$($shell.ProcessId) AND Name='cmd.exe'"
@@ -120,6 +158,7 @@ function Test-Window([bool]$Busy) {
             if (!$process.HasExited) { $process.Kill() }
         } catch { Write-Warning "Process cleanup failed: $_" }
         $process.Dispose()
+        if (Test-Path -LiteralPath $receipt) { Remove-Item -LiteralPath $receipt }
     }
 }
 
@@ -136,7 +175,7 @@ try {
             if ((Get-FileHash $file.FullName).Hash -ne (Get-FileHash $path).Hash) { throw "Mismatch in $path" }
         }
         # Include the uninstaller generated during setup.
-        python -I "$PSScriptRoot\check-imports.py" $dir $installer[0].FullName
+        python -I "$PSScriptRoot\check-imports.py" $dir $installer[0].FullName --arch $Arch --installed
         if ($LASTEXITCODE) { throw 'Installed import check failed' }
         Test-Window ($phase -eq 'reinstall')
     }
