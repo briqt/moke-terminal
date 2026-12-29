@@ -22,7 +22,7 @@ public sealed partial class MainWindow
     private Control? paneFocus;
     private PasswordBox? password;
     private (SessionRow? Row, ulong Attempt, ulong ServerQuestion, string Stage, LoginQuestion? Prompt,
-        bool Pending, bool Cancelling, string Error, string OldKey, string NewKey, bool Jump, string Wait, bool Control) pane;
+        bool Pending, bool Cancelling, string Error, string OldKey, string NewKey, bool Jump, string Wait, bool Control, bool Challenge) pane;
 
     private static string LoginError(Connection login, bool jump)
     {
@@ -133,8 +133,9 @@ public sealed partial class MainWindow
         var nextPane = login == null ? default :
             (row, login.Attempt, login.ServerQuestion, stage!, login.ActiveQuestion, login.Command != 0,
                 login.Cancelling, login.Error, row!.State.Str("oldFingerprint"), row.State.Str("newFingerprint"), row.State.Flag("jump"),
-                Strings.MoshWait(row.State.Str("moshWait"), row.State.Int("moshSeconds")), login.ControlRequired);
-        if (login is { Choosing: true } && pane.Control == login.ControlRequired && pane.Row == row && pane.Attempt == login.Attempt && chooser != null)
+                Strings.MoshWait(row.State.Str("moshWait"), row.State.Int("moshSeconds")), login.ControlRequired, login.ControlChallenge);
+        if (login is { Choosing: true } && pane.Control == login.ControlRequired &&
+            pane.Challenge == login.ControlChallenge && pane.Row == row && pane.Attempt == login.Attempt && chooser != null)
         {
             pane = nextPane;
             UpdateChoices(chooser);
@@ -220,7 +221,9 @@ public sealed partial class MainWindow
             ConnectionBar.Children.Add(Bar(Strings.LoginStage(login.Stage), false,
                 (Strings.Cancel, () => { if (command == login.Command) CancelConnection(row); })));
         }
-        if (login.ControlRequired && login.Command == 0 && login.Stage is ("ready" or "selecting"))
+        if (login.ControlChallenge && login.Command == 0 && login.Stage is ("ready" or "selecting"))
+            ConnectionBar.Children.Add(Bar(Strings.ControlChallenge, false));
+        else if (login.ControlRequired && login.Command == 0 && login.Stage is ("ready" or "selecting"))
         {
             ulong attempt = login.Attempt;
             ConnectionBar.Children.Add(Bar(Strings.ControlLogin, false, (Strings.SignIn, () => LoginControl(row, attempt))));

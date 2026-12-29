@@ -167,6 +167,9 @@ internal static unsafe class Program
         control.EndControl(true);
         if (!control.AcceptsInput || control.ControlRequired || control.Attempt != 9)
             throw new Exception("Replaced the terminal during control login");
+        if (!control.RequireControl(9, challenge: true) || control.ControlRequired ||
+            !control.ControlChallenge || !control.AcceptsInput)
+            throw new Exception("Offered an unavailable control login");
         var telnet = RemoteHost.Read(Parse("""
             {"source":"saved","id":"a","revision":"r2","protocol":"telnet","auth":"none","address":"::1","port":23,"user":"",
              "telnetCharset":"GB18030","telnetBackspace":"CTRL_H","loginCommand":"show"}

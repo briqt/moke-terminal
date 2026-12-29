@@ -113,7 +113,7 @@ public sealed partial class MainWindow
                 RequestClose(row);
             }
             else if (!result.Ok() && !cancelled && current == row && !offTerminal && !host.Closing &&
-                login.Stage != "disconnected" && result.Str("code") is not ("stale" or "cancelled"))
+                !login.ControlChallenge && login.Stage != "disconnected" && result.Str("code") is not ("stale" or "cancelled" or "controlChallenge"))
                 ShowError("ssh", Strings.HostError(result.Str("code")));
         }, out var id)) return;
         login.BeginControl(id);

@@ -316,11 +316,13 @@ internal sealed class Connection(RemoteHost target)
         auth.Receive(value, Target, dismiss);
 
     internal bool ControlRequired { get; private set; }
+    internal bool ControlChallenge { get; private set; }
     internal bool ControlPending { get; private set; }
-    internal bool RequireControl(ulong attempt)
+    internal bool RequireControl(ulong attempt, bool challenge = false)
     {
         if (attempt == 0 || attempt != Attempt || Target.Protocol != "mosh" || Stage == "disconnected") return false;
-        ControlRequired = true;
+        ControlChallenge = challenge;
+        ControlRequired = !challenge;
         return true;
     }
     internal void BeginControl(ulong command)
@@ -433,7 +435,7 @@ internal sealed class Connection(RemoteHost target)
         else if (Attempt != previous) return false;
         Management = null;
         Attempt = attempt;
-        ControlRequired = false;
+        ControlRequired = ControlChallenge = false;
         Question = null;
         return true;
     }
@@ -490,7 +492,7 @@ internal sealed class Connection(RemoteHost target)
         }
         if (stage == "disconnected")
         {
-            ControlRequired = false;
+            ControlRequired = ControlChallenge = false;
             if (value.Str("reason") is { Length: > 0 } reason) Error = reason;
             Question = null;
         }

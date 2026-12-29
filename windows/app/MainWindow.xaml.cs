@@ -253,7 +253,7 @@ public sealed partial class MainWindow : Window
         switch (kind)
         {
             case "controlRequired":
-                if (row.Remote?.RequireControl(value.Number("attempt")) == true) UpdateHeader();
+                if (row.Remote?.RequireControl(value.Number("attempt"), value.Flag("challenge")) == true) UpdateHeader();
                 break;
             case "manageAsk":
             case "manageDismiss":

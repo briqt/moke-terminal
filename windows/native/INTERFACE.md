@@ -340,8 +340,13 @@ request send `{"op":"controlLogin","view":4,"attempt":5}`. A credential
 identifiers before showing the question. Use the usual answer and cancel
 paths. Cancellation or failure keeps the original terminal and the login
 option. Success restores the control connection without restarting mosh.
-A saved password rejected by the server is skipped for that host for the
-rest of the process. The next login asks for a password.
+A `challenge:true` notification means the server requires additional
+verification. Offer guidance to reconnect instead of another control login.
+A user-initiated credential prompt has the same 100-second deadline as initial
+login. An idle control connection that required manual credentials stays open
+until the session ends or the connection fails.
+A rejection asks for a password on the next login to that hop. A changed
+saved password or a successful login with the same password clears the mark.
 
 Telnet cards and edits use `telnetCharset` (`UTF_8` by default or `GB18030`)
 and `telnetBackspace` (`DEL` by default or `CTRL_H`). A mismatched attempt
