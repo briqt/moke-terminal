@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use super::*;
+use std::sync::atomic::AtomicBool;
 
 pub(super) static FAIL_NEXT: AtomicBool = AtomicBool::new(false);
 

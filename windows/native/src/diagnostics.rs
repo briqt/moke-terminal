@@ -14,7 +14,7 @@ use std::{
     ptr,
     sync::{
         OnceLock,
-        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::*},
+        atomic::{AtomicU32, AtomicU64, Ordering::*},
     },
 };
 
@@ -323,7 +323,7 @@ pub unsafe extern "C" fn moke_copy_report(window: usize, bytes: *const u8, len: 
         let Ok(text) = std::str::from_utf8(text) else {
             return INVALID;
         };
-        match crate::clipboard::access(window, Some(text.into()), &AtomicBool::new(false), 0) {
+        match crate::clipboard::access(window, Some(text.into()), &|| true, 0) {
             Ok(_) => OK,
             Err("busy") => BUSY,
             _ => FAILED,

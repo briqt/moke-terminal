@@ -36,6 +36,7 @@ pub struct Shell {
     pub history_generation: i64,
     pub encoding_revision: i64,
     context: Context,
+    pub(crate) visibility_owner: Arc<()>,
 }
 
 fn seed(view: u64, size: Size) -> Seed {
@@ -223,9 +224,11 @@ impl Shell {
             history_generation: 0,
             encoding_revision: 0,
             context: Context::default(),
+            visibility_owner: Default::default(),
         })
     }
     pub async fn close(self, kernel: &Kernel) {
+        drop(self.visibility_owner);
         kernel.unregister(self.op.serial);
         self.session.stop();
         let port = &kernel.port;
@@ -260,6 +263,7 @@ impl Shell {
         if self.context.epoch != 0 && self.context.visible == visible {
             return Ok(());
         }
+        self.visibility_owner = Arc::new(());
         self.bind_context(Context {
             visible,
             epoch: self.context.epoch + 1,

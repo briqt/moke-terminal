@@ -18,6 +18,7 @@ mod hub;
 mod public_key;
 use public_key::copy_public_key;
 mod links;
+mod osc52;
 mod probe;
 mod status;
 #[cfg(test)]
@@ -394,6 +395,7 @@ impl View {
         }
         timing::mark("snapshot");
         let _ = self.sync_visibility().await;
+        self.program_copy(&snapshot.update.events).await;
         self.observe(&snapshot);
         if self
             .shell
