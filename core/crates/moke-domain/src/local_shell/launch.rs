@@ -40,6 +40,26 @@ impl Shell {
         ) || matches!(&self.id,Unix(path) if matches!(path.rsplit('/').next(),Some("bash"|"zsh"|"fish"|"pwsh")))
     }
 
+    /// What the entry runs, short enough for one line of a list: the name of
+    /// the program with the arguments that tell it apart. Empty for a program
+    /// that was not found.
+    pub fn command(&self) -> String {
+        let Some(program) = &self.program else {
+            return String::new();
+        };
+        let program = program.to_string_lossy();
+        let name = program.rsplit(['/', '\\']).next().unwrap_or_default();
+        match (&self.id, &self.raw_arguments) {
+            // Its launcher runs in a command prompt.
+            (ShellId::Msys2, _) => "msys2_shell.cmd".into(),
+            (ShellId::Wsl { name: system, .. }, _) => format!("{name} -d {system}"),
+            (_, Some(arguments)) if !arguments.trim().is_empty() => {
+                format!("{name} {}", arguments.trim())
+            }
+            _ => name.into(),
+        }
+    }
+
     /// The caller checks this path off the UI thread. A failed or timed out
     /// check has the same result as None (the shell's own home).
     pub fn directory_candidate(&self, platform: Platform, start: Start<'_>) -> Option<String> {

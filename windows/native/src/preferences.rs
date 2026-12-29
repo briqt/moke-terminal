@@ -233,7 +233,7 @@ pub fn missing_item(key: &str) -> Value {
 }
 fn item(shell: &Shell, zh: bool) -> Value {
     json!({"id":identity(&shell.id),"kind":kind(&shell.id),"name":shell.name.as_deref().unwrap_or_else(||name(&shell.id,zh)),
-           "icon":shell.icon,"clean":shell.supports_clean_start()})
+           "icon":shell.icon,"clean":shell.supports_clean_start(),"command":shell.command()})
 }
 
 impl Service {

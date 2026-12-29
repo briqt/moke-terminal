@@ -227,10 +227,10 @@ public sealed partial class MainWindow
         {
             foreach (var item in items.EnumerateArray())
             {
-                string name = item.Str("name"), id = item.Str("id");
-                if (!Matches(name)) continue;
+                string name = item.Str("name"), id = item.Str("id"), command = item.Str("command");
+                if (!Matches(name) && !Matches(command)) continue;
                 bool isDefault = id == catalog.Str("default");
-                var card = HostCard(id, name, "", isDefault ? Strings.Default : item.Str("kind") == "wsl" ? "WSL" : "", null);
+                var card = HostCard(id, name, command, isDefault ? Strings.Default : item.Str("kind") == "wsl" ? "WSL" : "", null);
                 Cell(local, card, n % cardColumns, n / cardColumns);
                 ++n;
             }

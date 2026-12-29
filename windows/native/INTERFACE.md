@@ -173,10 +173,11 @@ sidebar settings. Resize the visible surface with the resolved theme and font.
 Shell menu data in shortcut order. Use name as supplied. automatic and default
 are the currently resolved IDs or null. kind is powerShell, windowsPowerShell,
 preview, cmd, gitBash, wsl, nu, msys2, cygwin or manual. After changing the
-default request shells again. No executable paths or arguments come from UI.
+default request shells again. Show command, the program that the entry runs, as
+its second line. No executable paths or arguments come from UI.
 
 ```json
-{"automatic":"powerShell","default":"powerShell","items":[{"id":"powerShell","kind":"powerShell","name":"PowerShell","icon":"window_console_20_regular","clean":true}]}
+{"automatic":"powerShell","default":"powerShell","items":[{"id":"powerShell","kind":"powerShell","name":"PowerShell","icon":"window_console_20_regular","clean":true,"command":"pwsh.exe"}]}
 ```
 
 The session event replaces title and directory events. One full value per
