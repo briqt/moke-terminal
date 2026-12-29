@@ -512,7 +512,9 @@ pub fn session_row_with_prefix(input: SessionRowInput<'_>, custom_prefix: &str) 
     };
     let path = directory.trim_end_matches(['/', '\\']);
     let home = row_field(input.home).trim_end_matches(['/', '\\']);
-    // A prompt can name the home whose absolute path only the shell knows.
+    // A prompt can name the home whose absolute path only the shell knows, so it wins over a reported
+    // directory. Otherwise every session at home would be titled with the last part of that path. The
+    // price: a shell that reports each directory but sets its prompt title only once stays at `~`.
     let at_home = path == "~"
         || prompt.is_some_and(|p| p.trim_end_matches('/') == "~")
         || !home.is_empty()
