@@ -6,6 +6,7 @@
 mod blocks;
 pub mod crashes;
 mod document;
+pub mod images;
 mod dpapi;
 mod private;
 
