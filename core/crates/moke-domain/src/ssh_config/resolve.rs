@@ -6,10 +6,10 @@
 //! Nothing is run or looked up. A condition that would need it stays open, and a setting that
 //! decides where a connection goes is in doubt if it depends on one.
 
-use super::SshConfigContext;
-use super::jump::{HopName, command_as_jump, parse_hops};
+use super::jump::{HopName, Purpose, command_as_jump, parse_hops, plain};
 use super::parse::{Keyword, any_of, expand, port};
 use super::program::{Op, Program, Step, Subject, Test};
+use super::{SshConfigContext, SshConfigReason};
 use std::collections::{BTreeMap, HashMap};
 
 /// Settings that decide where a connection goes and as whom, or whether it can be made here.
@@ -127,6 +127,10 @@ impl Resolved {
     /// and then it is not complete: they stand for something of the computer the file is from.
     pub fn fill(&self, text: &str, user: &str) -> (String, bool) {
         let (address, port) = (self.address(), self.port().to_string());
+        // Only the name of the jump host, as written.
+        let last = self.some("ProxyJump").and_then(parse_hops);
+        let last = last.and_then(|mut hops| hops.pop());
+        let last = last.map_or(String::new(), |hop| hop.host);
         let mut out = String::with_capacity(text.len());
         let mut rest = text;
         let mut complete = true;
@@ -141,7 +145,7 @@ impl Resolved {
                 "%p" => &port,
                 "%r" => user,
                 "%k" => self.get("HostKeyAlias").unwrap_or(&self.name),
-                "%j" => self.some("ProxyJump").unwrap_or_default(),
+                "%j" => &last,
                 other => {
                     complete = false;
                     if other == "%d" { "~" } else { other }
@@ -152,15 +156,49 @@ impl Resolved {
         (out + rest, complete)
     }
 
-    /// The hosts on the way, as named. None when a command makes the connection that is not one of
-    /// the two that mean the same as a jump host.
-    pub fn jump(&self, user: &str) -> Option<Vec<HopName>> {
+    /// The hosts on the way, as named. Otherwise the setting that only ssh can carry out: a command
+    /// that is not one of the two that mean the same as a jump host, or a name for one that can
+    /// come out as another in the command that ssh makes of it.
+    pub fn jump(&self, user: &str) -> Result<Vec<HopName>, SshConfigReason> {
+        let only_ssh = |name: Keyword| SshConfigReason::Setting { name: name.into() };
         if let Some(jump) = self.some("ProxyJump") {
-            return parse_hops(&self.fill(jump, user).0);
+            let (address, port) = (self.address(), self.port().to_string());
+            let written = expand(jump, |c| match c {
+                'h' => Some(&address),
+                'n' => Some(&self.name),
+                'p' => Some(&port),
+                'r' => Some(user),
+                _ => None,
+            });
+            let mut hops = written.as_deref().and_then(parse_hops);
+            // The shell that ssh starts takes the quotes off a name of its own.
+            for hop in hops.iter_mut().flatten() {
+                let quoted = hop.host.strip_prefix('"');
+                if let Some(name) = quoted.and_then(|h| h.strip_suffix('"')) {
+                    hop.host = name.to_owned();
+                }
+            }
+            let same = |hop: &HopName| plain(&hop.host) && hop.user.as_deref().is_none_or(plain);
+            let hops = hops.filter(|h| h.iter().all(same));
+            let hops = hops.ok_or_else(|| only_ssh("ProxyJump"))?;
+            // ssh gives up on a jump host that is written like the host it is meant to lead to.
+            let itself = |hop: &HopName| {
+                hop.host.eq_ignore_ascii_case(&address)
+                    && hop.port.unwrap_or(22) == self.port()
+                    && hop.user.as_deref().is_none_or(|u| u == user)
+            };
+            return if hops.last().is_some_and(itself) {
+                Err(SshConfigReason::JumpLoop)
+            } else {
+                Ok(hops)
+            };
         }
         match self.some("ProxyCommand") {
-            Some(command) => command_as_jump(command).map(|hop| vec![hop]),
-            None => Some(Vec::new()),
+            Some(command) => match command_as_jump(command) {
+                Some(hop) => Ok(vec![hop]),
+                None => Err(only_ssh("ProxyCommand")),
+            },
+            None => Ok(Vec::new()),
         }
     }
 }
@@ -170,6 +208,7 @@ struct Reader<'a> {
     context: &'a SshConfigContext,
     /// Files from this one on belong to the system.
     users: usize,
+    purpose: Purpose,
     out: Resolved,
 }
 
@@ -180,6 +219,7 @@ pub(super) fn resolve(
     name: &str,
     user: Option<&str>,
     port: Option<i32>,
+    purpose: Purpose,
 ) -> Resolved {
     let given = [
         ("User", user.map(str::to_owned)),
@@ -190,6 +230,7 @@ pub(super) fn resolve(
         program,
         context,
         users,
+        purpose,
         out: Resolved {
             name: name.to_owned(),
             values: values.collect(),
@@ -357,6 +398,7 @@ impl Reader<'_> {
         let open = tests.iter().find_map(|t| match &t.subject {
             Subject::Unanswered(name) => Some(name.clone()),
             Subject::LocalUser => Some("Match localuser".to_owned()),
+            Subject::Command => Some("Match command".to_owned()),
             _ => None,
         });
         open.map_or(Doubt::Line("Match", step.at()), Doubt::Condition)
@@ -405,8 +447,14 @@ impl Reader<'_> {
             Subject::LocalUser if self.context.local_user.is_empty() => return None,
             Subject::LocalUser => among(&self.context.local_user),
             Subject::Tagged => optional(self.out.get("Tag")),
+            // It is not known how the address and the port are written in it.
+            Subject::Command if self.purpose == Purpose::Command => return None,
             Subject::Command => optional(None),
-            Subject::SessionType => among("shell"),
+            Subject::SessionType => among(match self.purpose {
+                Purpose::Shell => "shell",
+                Purpose::Relay => "none",
+                Purpose::Command => "exec",
+            }),
             Subject::Unanswered(_) | Subject::Broken => return None,
         })
     }

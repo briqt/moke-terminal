@@ -8,7 +8,7 @@
 //! home folder for a relative `Include`, so every one of them is absolute.
 
 use super::*;
-use crate::ssh_config::jump::parse_hops;
+use crate::ssh_config::jump::{Purpose, parse_hops};
 use crate::ssh_config::parse::Line;
 use crate::ssh_config::program::{Op, Program, Sources};
 use crate::ssh_config::resolve::{Resolved, resolve};
@@ -16,10 +16,10 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
-struct Folder(PathBuf);
+pub(super) struct Folder(pub PathBuf);
 
 impl Folder {
-    fn new(name: &str) -> Self {
+    pub fn new(name: &str) -> Self {
         let name = format!("moke-ssh-config-{name}-{}", std::process::id());
         let path = std::env::temp_dir().join(name);
         std::fs::create_dir_all(&path).unwrap();
@@ -35,7 +35,7 @@ impl Drop for Folder {
 }
 
 /// The settings of a host by lower-case keyword, or the message if ssh refuses the file.
-fn ask(config: &str, name: &str) -> Result<HashMap<String, Vec<String>>, String> {
+pub(super) fn ask(config: &str, name: &str) -> Result<HashMap<String, Vec<String>>, String> {
     let out = Command::new("ssh")
         .args(["-G", "-F", config, name])
         .stdin(Stdio::null())
@@ -44,27 +44,31 @@ fn ask(config: &str, name: &str) -> Result<HashMap<String, Vec<String>>, String>
     if !out.status.success() {
         return Err(String::from_utf8_lossy(&out.stderr).into_owned());
     }
+    Ok(settings(&String::from_utf8_lossy(&out.stdout)))
+}
+
+pub(super) fn settings(text: &str) -> HashMap<String, Vec<String>> {
     let mut settings: HashMap<String, Vec<String>> = HashMap::new();
-    for line in String::from_utf8_lossy(&out.stdout).lines() {
+    for line in text.lines() {
         let (keyword, value) = line.split_once(' ').unwrap_or((line, ""));
         settings
             .entry(keyword.into())
             .or_default()
             .push(value.into());
     }
-    Ok(settings)
+    settings
 }
 
 /// The same files as ssh sees them, with the names they have on disk.
-struct Case {
-    files: Vec<SshConfigFile>,
-    context: SshConfigContext,
+pub(super) struct Case {
+    pub files: Vec<SshConfigFile>,
+    pub context: SshConfigContext,
 }
 
 impl Case {
     /// Writes the files below `home`. Those of the system are included at the end of the first:
     /// ssh does not read its own when it is given a file.
-    fn write(files: &[(&str, &str)], home: &str, user: &str) -> Self {
+    pub fn write(files: &[(&str, &str)], home: &str, user: &str) -> Self {
         // A verbatim Windows path cannot be extended with the slash-separated
         // names used in Include directives. Give ssh and the fixture the same path.
         #[cfg(windows)]
@@ -130,7 +134,7 @@ impl Case {
     }
 }
 
-fn names(program: &Program) -> Vec<String> {
+pub(super) fn names(program: &Program) -> Vec<String> {
     let mut names = vec!["other".to_owned(), "node7".to_owned(), "zz.corp".to_owned()];
     for step in &program.steps {
         if let Op::Host(patterns) = &step.op {
@@ -204,7 +208,15 @@ fn check(case: &Case, user: &str, senseless: bool) -> bool {
         match ask(&case.files[0].name, &name) {
             Ok(theirs) => {
                 let users = case.files.len();
-                let ours = resolve(&programs[0], &case.context, users, &name, None, None);
+                let ours = resolve(
+                    &programs[0],
+                    &case.context,
+                    users,
+                    &name,
+                    None,
+                    None,
+                    Purpose::Shell,
+                );
                 let found = differences(&ours, &theirs, user);
                 assert!(found.is_empty(), "{name}: {found:#?}\n{}", text());
                 assert!(
@@ -236,7 +248,7 @@ fn check(case: &Case, user: &str, senseless: bool) -> bool {
 }
 
 /// The local user as ssh sees it. None without ssh.
-fn installed() -> Option<String> {
+pub(super) fn installed() -> Option<String> {
     let version = Command::new("ssh").arg("-V").stdin(Stdio::null()).output();
     let Ok(version) = version else {
         println!("skipped: there is no ssh to compare with");
@@ -318,6 +330,8 @@ const SENSELESS: &[&str] = &[
     "ProxyJump a,,b",
     "ProxyJump ::1",
     "ProxyJump a:x",
+    "ProxyJump \"a:22\"",
+    "HostKeyAlias a b",
     "IdentityFile a b",
     "Host",
     "Host \"web",

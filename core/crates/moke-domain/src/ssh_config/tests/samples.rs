@@ -333,8 +333,26 @@ Host *
     ),
 ];
 
+/// In `ProxyJump` a comment needs no space before it, unlike elsewhere.
+pub const SIGNS: Files = &[(
+    "~/.ssh/config",
+    "
+Host one
+  ProxyJump gw#2
+Host two
+  ProxyJump user#1@gw
+Host three
+  ProxyJump \"gw\"
+  HostName a#b
+Host four
+  ProxyJump \"ops@gw\"
+Host gw#2 gw
+  Port 2200
+",
+)];
+
 /// Those that ssh takes in as they are, at any version since 9.
 pub const ACCEPTED: &[Files] = &[
     PLAIN, NAMES, WILDCARDS, FOLDERS, ONE_FILE, CODE, JUMPS, KEYS, MACHINE, EXTRAS, ORDER, SAVED,
-    SYSTEM,
+    SYSTEM, SIGNS,
 ];

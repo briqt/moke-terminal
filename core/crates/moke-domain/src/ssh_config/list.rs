@@ -3,7 +3,7 @@
 
 //! The hosts a configuration names, one entry for each.
 
-use super::jump::HopName;
+use super::jump::{HopName, Purpose};
 use super::parse::words;
 use super::program::{Op, Program, Sources, Step};
 use super::resolve::{At, Doubt, Resolved, resolve};
@@ -38,6 +38,18 @@ const CODE_HOSTS: &[&str] = &[
     "vs-ssh.visualstudio.com",
     "gitcode.com",
     "codeup.aliyun.com",
+];
+
+/// ssh replaces every token in these. An alias of a host key and the lists of the system keep
+/// what is written.
+const WITH_TOKENS: &[&str] = &[
+    "CertificateFile",
+    "IdentityAgent",
+    "IdentityFile",
+    "KnownHostsCommand",
+    "RemoteCommand",
+    "RevokedHostKeys",
+    "UserKnownHostsFile",
 ];
 
 /// Turned off, these are what happens here anyway.
@@ -178,15 +190,13 @@ fn listable(name: &str) -> bool {
         })
 }
 
-type Asked = (String, Option<String>, Option<i32>);
-
 pub(super) struct Names<'a> {
     program: &'a Program,
     context: &'a SshConfigContext,
     users: usize,
     sources: &'a Sources<'a>,
     /// Many hosts share a jump host.
-    known: HashMap<Asked, Rc<Resolved>>,
+    known: HashMap<HopName, Rc<Resolved>>,
     pub unknown: HashSet<(usize, u32)>,
 }
 
@@ -241,7 +251,9 @@ impl<'a> Names<'a> {
         let mut out: Vec<Entry> = Vec::new();
         let mut lines: HashMap<At, Vec<usize>> = HashMap::new();
         for name in names {
-            let resolved = resolve(self.program, self.context, self.users, name, None, None);
+            let (program, context) = (self.program, self.context);
+            let shell = Purpose::Shell;
+            let resolved = resolve(program, context, self.users, name, None, None, shell);
             // Not every line can be reached, such as those of a file included for another host.
             let Some(at) = resolved.declared.clone() else {
                 continue;
@@ -269,8 +281,7 @@ impl<'a> Names<'a> {
     }
 
     fn resolve(&mut self, hop: &HopName) -> Rc<Resolved> {
-        let key = (hop.host.clone(), hop.user.clone(), hop.port);
-        if let Some(known) = self.known.get(&key) {
+        if let Some(known) = self.known.get(hop) {
             return known.clone();
         }
         let user = hop.user.as_deref();
@@ -281,10 +292,11 @@ impl<'a> Names<'a> {
             &hop.host,
             user,
             hop.port,
+            hop.purpose,
         );
         self.note_unknown(&found);
         let found = Rc::new(found);
-        self.known.insert(key, found.clone());
+        self.known.insert(hop.clone(), found.clone());
         found
     }
 
@@ -434,14 +446,15 @@ impl<'a> Names<'a> {
                 .options
                 .iter()
                 .map(|(&keyword, values)| {
-                    let expanded = values
-                        .iter()
-                        .map(|v| {
-                            let (value, complete) = resolved.fill(v, user);
-                            if complete { value } else { v.clone() }
-                        })
-                        .collect();
-                    (keyword, expanded)
+                    let filled = |v: &String| {
+                        let (value, complete) = resolved.fill(v, user);
+                        if complete && WITH_TOKENS.contains(&keyword) {
+                            value
+                        } else {
+                            v.clone()
+                        }
+                    };
+                    (keyword, values.iter().map(filled).collect())
                 })
                 .collect(),
         }
@@ -500,9 +513,12 @@ impl<'a> Names<'a> {
         let mut from = String::new();
         let mut next = target.jump(self.user(target));
         loop {
-            let Some(mut hops) = next else {
-                let name = "ProxyCommand".to_owned();
-                return Err((from, SshConfigReason::Setting { name }));
+            let mut hops = match next {
+                Ok(hops) => hops,
+                Err(SshConfigReason::JumpLoop) => {
+                    return Err((String::new(), SshConfigReason::JumpLoop));
+                }
+                Err(reason) => return Err((from, reason)),
             };
             let Some(first) = hops.first().cloned() else {
                 return Ok(route);

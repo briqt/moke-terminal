@@ -110,12 +110,13 @@ pub(super) fn sensitive(key: &str) -> bool {
     )
 }
 
-fn external(options: &BTreeMap<Keyword, Vec<String>>) -> Option<Keyword> {
+/// `jumps` tells that the way there is over jump hosts, so that a command to connect with only
+/// names them.
+fn external(options: &BTreeMap<Keyword, Vec<String>>, jumps: bool) -> Option<Keyword> {
     options.iter().find_map(|(&key, values)| {
         let first = values[0].to_ascii_lowercase();
         let supported = match key {
-            // A parsed jump is a distinct route. It still needs local
-            // handling below until all hops have been admitted.
+            // A jump host is judged by settings of its own.
             "ProxyJump" => true,
             "IdentityFile"
             | "UserKnownHostsFile"
@@ -139,8 +140,9 @@ fn external(options: &BTreeMap<Keyword, Vec<String>>) -> Option<Keyword> {
             | "CheckHostIP"
             | "VerifyHostKeyDNS"
             | "ProxyUseFdpass" => first == "no",
-            "ProxyCommand" | "KnownHostsCommand" | "LocalCommand" | "RemoteCommand"
-            | "CertificateFile" | "PKCS11Provider" => first == "none",
+            "ProxyCommand" => jumps || first == "none",
+            "KnownHostsCommand" | "LocalCommand" | "RemoteCommand" | "CertificateFile"
+            | "PKCS11Provider" => first == "none",
             _ => false,
         };
         (!supported).then_some(key)
@@ -160,11 +162,11 @@ fn unused(mut names: Vec<String>, forwards: bool) -> Vec<String> {
 pub(super) fn equivalent_known(target: &Target) -> bool {
     !target.needs_user
         && target.problem.is_none()
-        && external(&target.options).is_none()
+        && external(&target.options, !target.hops.is_empty()).is_none()
         && target
             .hops
             .iter()
-            .all(|(_, hop)| external(&hop.options).is_none())
+            .all(|(_, hop)| external(&hop.options, false).is_none())
 }
 
 fn usage(entry: &Entry) -> SshConfigUse {
@@ -187,16 +189,13 @@ fn usage(entry: &Entry) -> SshConfigUse {
     if target.needs_user {
         return Local(issue("", "User"));
     }
-    if let Some(key) = external(&target.options) {
+    if let Some(key) = external(&target.options, !target.hops.is_empty()) {
         return Local(issue("", key));
     }
     for (hop, peer) in &target.hops {
-        if let Some(key) = external(&peer.options) {
+        if let Some(key) = external(&peer.options, false) {
             return Local(issue(hop, key));
         }
-    }
-    if !target.hops.is_empty() {
-        return Local(issue("", "ProxyJump"));
     }
     Evaluated
 }
@@ -656,8 +655,214 @@ Host git
             through.via[0].1.options["IdentityFile"],
             ["first-key", "second-key"]
         );
-        assert!(matches!(through.usage, SshConfigUse::Local(_)));
+        assert_eq!(through.usage, SshConfigUse::Evaluated);
         assert_eq!(dir.code_hosts.len(), 1);
+    }
+
+    #[test]
+    fn one_jump_host_is_opened_with_settings_of_its_own() {
+        let dir = read(
+            &[file(
+                "config",
+                r#"Host app
+ HostName inside
+ Port 2201
+ User deploy
+ IdentityFile app-key
+ HostKeyAlias app-name
+ ProxyJump gw
+Host named
+ ProxyJump ops@gw:2202
+Host old
+ ProxyCommand ssh -W %h:%p gw
+Host older
+ ProxyCommand ssh gw nc %h %p
+Host gw
+ HostName outside
+Match user desk
+ IdentityFile gw-key
+Match user ops
+ StrictHostKeyChecking yes
+Match user deploy
+ IdentitiesOnly yes
+Match sessiontype none
+ UserKnownHostsFile relayed
+Match originalhost gw
+ Port 2203
+Match final host outside
+ GlobalKnownHostsFile none
+"#,
+            )],
+            vec![],
+            &[],
+        );
+        let option = |peer: &SshConfigPeer, name| peer.options.get(name).cloned();
+        for (name, user, port, keys) in [
+            ("app", "desk", 2203, Some(vec!["gw-key".to_owned()])),
+            ("named", "ops", 2202, None),
+            ("old", "desk", 2203, Some(vec!["gw-key".to_owned()])),
+        ] {
+            let row = host(&dir, name);
+            assert_eq!(row.usage, SshConfigUse::Evaluated, "{name}");
+            let [(_, gw)] = row.via.as_slice() else {
+                panic!("{name}")
+            };
+            let place = &gw.place;
+            assert_eq!(
+                (&*place.address, &*place.username, place.port),
+                ("outside", user, port),
+                "{name}"
+            );
+            assert_eq!(option(gw, "IdentityFile"), keys, "{name}");
+            assert_eq!(option(gw, "HostKeyAlias"), None);
+            assert_eq!(option(gw, "IdentitiesOnly"), None);
+            let strict = option(gw, "StrictHostKeyChecking");
+            assert_eq!(strict.is_some(), user == "ops", "{name}");
+            // ssh only opens a connection there, and no shell.
+            assert_eq!(option(gw, "UserKnownHostsFile").unwrap(), ["relayed"]);
+            assert_eq!(option(gw, "GlobalKnownHostsFile").unwrap(), ["none"]);
+        }
+        let app = &host(&dir, "app").target;
+        assert_eq!(app.place.port, 2201);
+        assert_eq!(option(app, "IdentityFile").unwrap(), ["app-key"]);
+        assert_eq!(option(app, "HostKeyAlias").unwrap(), ["app-name"]);
+        assert!(option(app, "UserKnownHostsFile").is_none());
+        // There ssh runs a command.
+        let older = &host(&dir, "older").via[0].1;
+        assert!(option(older, "UserKnownHostsFile").is_none());
+    }
+
+    #[test]
+    fn tokens_are_replaced_where_ssh_replaces_them() {
+        let known = "UserKnownHostsFile";
+        let app = |lines: &str| {
+            let text = format!("Host app\n HostName inside\n User u\n {lines}\n");
+            let mut dir = read(&[file("config", &text)], vec![], &[]);
+            dir.groups[0].1.remove(0)
+        };
+        for (lines, path) in [
+            // Only the name of the last jump host, as written.
+            ("ProxyJump ops@gw:2200", "k-gw"),
+            ("ProxyJump ssh://ops@gw:2200", "k-gw"),
+            ("ProxyJump ops@[::1]:22", "k-::1"),
+            ("ProxyJump a,ops@gw", "k-gw"),
+            ("ProxyJump gw-%p", "k-gw-%p"),
+            ("ProxyJump none", "k-"),
+            ("ProxyCommand ssh -W %h:%p gw", "k-"),
+            ("Port 22", "k-"),
+        ] {
+            let row = app(&format!("{lines}\n UserKnownHostsFile k-%j"));
+            assert_eq!(row.target.options[known], [path], "{lines}");
+        }
+        for (lines, path) in [
+            ("HostKeyAlias a", "k-a"),
+            ("HostKeyAlias a-%h", "k-a-%h"),
+            ("Port 22", "k-app"),
+        ] {
+            let row = app(&format!("{lines}\n UserKnownHostsFile k-%k"));
+            assert_eq!(row.target.options[known], [path], "{lines}");
+        }
+        // An alias and the files of the system are taken as they are. Such names are left to ssh.
+        for (name, value) in [
+            ("HostKeyAlias", "a-%h"),
+            ("HostKeyAlias", "a%%b"),
+            ("GlobalKnownHostsFile", "/etc/ssh/k-%h"),
+        ] {
+            let row = app(&format!("{name} {value}"));
+            assert_eq!(row.target.options[name], [value]);
+            let reason = SshConfigReason::Setting { name: name.into() };
+            let problem = SshConfigProblem {
+                jump: String::new(),
+                reason,
+            };
+            assert_eq!(row.usage, SshConfigUse::Local(problem), "{name} {value}");
+        }
+        // One value only, unless it is quoted.
+        assert_ne!(app("HostKeyAlias a b").usage, SshConfigUse::Evaluated);
+        let quoted = app("HostKeyAlias \"a b\"");
+        assert_eq!(quoted.target.options["HostKeyAlias"], ["a b"]);
+        assert_eq!(quoted.usage, SshConfigUse::Evaluated);
+    }
+
+    #[test]
+    fn a_way_that_is_not_certain_or_too_long_is_not_opened() {
+        let setting = |jump: &str, name: &str| {
+            SshConfigUse::Local(SshConfigProblem {
+                jump: jump.into(),
+                reason: SshConfigReason::Setting { name: name.into() },
+            })
+        };
+        let chain = |count| {
+            SshConfigUse::Local(SshConfigProblem {
+                jump: String::new(),
+                reason: SshConfigReason::JumpChain { count },
+            })
+        };
+        let looped = || {
+            SshConfigUse::Blocked(SshConfigProblem {
+                jump: String::new(),
+                reason: SshConfigReason::JumpLoop,
+            })
+        };
+        for (text, expected) in [
+            // More than one, by either way to say so.
+            (" ProxyJump gw,b\nHost gw\n", chain(2)),
+            (" ProxyJump gw\nHost gw\n ProxyJump b\n", chain(2)),
+            (
+                " ProxyJump gw\nHost gw\n ProxyCommand ssh -W %h:%p b\n",
+                chain(2),
+            ),
+            (
+                " ProxyCommand ssh -W %h:%p gw\nHost gw\n ProxyJump b,c\n",
+                chain(3),
+            ),
+            // Names that lead to each other or to themselves.
+            (" ProxyJump gw\nHost gw\n ProxyJump app\n", looped()),
+            (" ProxyJump gw\nHost *\n ProxyJump gw\n", looped()),
+            (" ProxyJump app\n", looped()),
+            (" HostName gw\n ProxyJump gw\n", looped()),
+            (
+                " ProxyCommand ssh gw nc %h %p\nHost gw\n ProxyCommand ssh app nc %h %p\n",
+                looped(),
+            ),
+            // What the jump host would need.
+            (
+                " ProxyJump gw\nHost gw\n ProxyCommand other %h\n",
+                setting("gw", "ProxyCommand"),
+            ),
+            (
+                " ProxyJump me@gw\nHost gw\n CertificateFile c\n",
+                setting("gw", "CertificateFile"),
+            ),
+            (
+                " ProxyJump me@gw\nHost gw\n PreferredAuthentications password\n",
+                setting("me@gw", "PreferredAuthentications"),
+            ),
+            // A condition that only holds for one of the two, and one nobody can tell.
+            (
+                " ProxyJump gw\nHost gw\nMatch originalhost gw exec x\n Port 2\n",
+                setting("gw", "Match exec"),
+            ),
+            (
+                " ProxyCommand ssh gw nc %h %p\nMatch command nc*\n User u\n",
+                setting("gw", "Match command"),
+            ),
+            // A name that the shell or ssh changes.
+            (" ProxyJump $GW\n", setting("", "ProxyJump")),
+            (" ProxyJump a\\b@gw\n", setting("", "ProxyJump")),
+            (" ProxyJump gw-%k\n", setting("", "ProxyJump")),
+        ] {
+            let dir = read(&[file("config", &format!("Host app\n{text}"))], vec![], &[]);
+            assert!(
+                host(&dir, "app").usage == expected,
+                "{text}: {:?}",
+                host(&dir, "app").usage
+            );
+        }
+        // The same condition can be certain for one and not matter for the other.
+        let text = "Host app\n ProxyJump gw\nMatch !originalhost app,gw exec x\n Port 2\n";
+        let dir = read(&[file("config", text)], vec![], &[]);
+        assert_eq!(host(&dir, "app").usage, SshConfigUse::Evaluated);
     }
 
     #[test]

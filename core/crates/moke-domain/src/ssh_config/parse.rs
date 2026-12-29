@@ -9,7 +9,7 @@ use super::jump::parse_hops;
 pub(super) type Keyword = &'static str;
 
 /// Every keyword that ssh accepts, including those it has retired or that only some builds have.
-const KEYWORDS: &[Keyword] = &[
+pub(super) const KEYWORDS: &[Keyword] = &[
     "AddKeysToAgent",
     "AddressFamily",
     "AfsTokenPassing",
@@ -245,7 +245,7 @@ fn read(keyword: Keyword, rest: &str) -> Option<Line> {
         "Match" => return Some(Line::Match(args)),
         "Include" => return Some(Line::Include(args)),
         "UserKnownHostsFile" | "GlobalKnownHostsFile" => return Some(Line::Paths(keyword, args)),
-        "HostName" | "Port" | "User" | "IdentityFile" | "CertificateFile" => {
+        "HostName" | "Port" | "User" | "IdentityFile" | "CertificateFile" | "HostKeyAlias" => {
             let [value] = args.as_slice() else {
                 return None;
             };
