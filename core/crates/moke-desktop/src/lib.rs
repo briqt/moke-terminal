@@ -7,6 +7,7 @@ mod config;
 pub mod control;
 pub mod find;
 pub mod remote;
+pub mod window;
 pub use moke_domain::local_shell;
 
 #[cfg(windows)]

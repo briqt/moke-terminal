@@ -74,6 +74,12 @@ impl Link {
     pub fn take_refresh(&self) -> bool {
         self.refresh_after_write.swap(false, Ordering::AcqRel)
     }
+    pub(crate) fn verified_keys(&self) -> Option<&HostKeys> {
+        self.server.get()
+    }
+    pub(crate) fn plain_shell(&self) -> bool {
+        self.plain.load(Ordering::Acquire)
+    }
     pub fn pending(&self) -> bool {
         self.enabled
             && !self.confirmed.load(Ordering::Acquire)
