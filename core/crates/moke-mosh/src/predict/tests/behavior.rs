@@ -218,10 +218,10 @@ fn threshold_hysteresis_and_unbounded_wait() {
         r.link(n);
         r.shows("$ abc", 5);
     }
-    assert_eq!(r.e.deadline(), Some(ms(160)));
-    r.e.tick(ms(159));
+    assert_eq!(r.e.deadline(), Some(ms(220)));
+    r.e.tick(ms(219));
     assert!(!r.e.shadow().cells[0].underline);
-    r.e.tick(ms(160));
+    r.e.tick(ms(220));
     assert!(r.e.shadow().cells[0].underline);
     assert_eq!(r.e.deadline(), None);
     r.link(40);
@@ -234,7 +234,7 @@ fn threshold_hysteresis_and_unbounded_wait() {
     r.settle("$ abcd");
     r.key(b"e");
     r.shows("$ abcde", 7);
-    assert_eq!(r.e.deadline(), Some(ms(3000)));
+    assert_eq!(r.e.deadline(), Some(ms(3500)));
     r.e.tick(ms(12000));
     r.shows("$ abcde", 7);
     assert!(r.e.shadow().cells[0].underline);
@@ -411,6 +411,73 @@ fn suggested_text_can_only_authorize_cursor_motion() {
     r.shows("[me@box:~]# ab", 14);
 }
 
+/// Both sides pace their packets, and the peer holds its report back a little.
+/// Steady typing over such a link must never look like a stalled one.
+#[test]
+fn steady_typing_on_a_healthy_link_is_never_marked() {
+    for (interval, gap) in [(50, 40), (150, 90), (150, 200), (250, 120)] {
+        let rtt = 2 * interval - 1;
+        let mut r = Rig::new("$ ", rtt);
+        let typed = "abcdefghijklmnop";
+        // Both sides send on multiples of the interval. What a report covers
+        // had reached the peer 50 ms before that was sent.
+        let covered = |now: u64| {
+            let back = now.checked_sub(rtt / 2 + 50 + rtt / 2);
+            back.map_or(0, |t| {
+                (t / interval * interval / gap + 1).min(typed.len() as u64)
+            })
+        };
+        let mut shown = false;
+        for t in 0..gap * 16 + 4 * rtt + 200 {
+            r.t = t;
+            if t % gap == 0
+                && let Some(key) = typed.as_bytes().get((t / gap) as usize)
+            {
+                r.key(&[*key]);
+            }
+            if t % interval == 0 {
+                let n = covered(t);
+                r.screen = ScreenRow::new(&format!("$ {}", &typed[..n as usize]));
+                r.report(n);
+            }
+            r.e.tick(ms(t));
+            shown |= !r.e.shadow().cells.is_empty();
+            let marked = r.e.shadow().cells.iter().any(|c| c.underline);
+            assert!(!marked, "{interval} {gap} {t}");
+        }
+        assert!(shown && !r.e.waiting(), "{interval} {gap}");
+    }
+}
+
+#[test]
+fn other_scripts_follow_what_is_shown_without_taking_it_back() {
+    let mut r = Rig::warm();
+    for b in b"bc" {
+        r.key(&[*b]);
+    }
+    r.shows("$ abc", 5);
+    for text in ["中", "é"] {
+        r.key(text.as_bytes());
+        r.shows("$ abc", 5);
+    }
+    // Nothing is added to it until the peer has caught up.
+    r.key(b"d");
+    r.shows("$ abc", 5);
+    r.screen = ScreenRow::new("$ ab");
+    r.report(2);
+    r.shows("$ abc", 5);
+    r.settle("$ abc中éd");
+    r.empty();
+    // In an answer they are as hidden as anything else.
+    let mut r = Rig::new("Password: ", 300);
+    for text in ["s", "中", "e"] {
+        r.key(text.as_bytes());
+        r.empty();
+        r.settle("Password: ");
+        r.empty();
+    }
+}
+
 #[test]
 fn tab_and_enter_hold_only_the_proven_line() {
     for key in *b"\t\r" {
@@ -430,7 +497,7 @@ fn tab_and_enter_hold_only_the_proven_line() {
         r.screen = ScreenRow::new("$ cat");
         r.report(2);
         r.shows("$ cat al", 8);
-        r.e.tick(ms(400));
+        r.e.tick(ms(700));
         assert!(r.e.shadow().cells.iter().all(|c| c.underline));
         r.screen = ScreenRow::new(if key == b'\t' {
             "$ cat alpha"

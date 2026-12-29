@@ -10,7 +10,9 @@ use zeroize::Zeroize;
 const CAPACITY: usize = 34;
 const ENABLE: Duration = Duration::from_millis(60);
 const DISABLE: Duration = Duration::from_millis(40);
+// The peer holds its report of an echo for 50 ms. The rest is jitter.
 const SLACK: Duration = Duration::from_millis(100);
+const MAX_WAIT: Duration = Duration::from_millis(1500);
 
 /// Provenance of a single write to the peer.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -96,6 +98,14 @@ impl<S: Copy + PartialEq> PendingLine<S> {
         work.diff(raw, area.suggestion, out);
         Some(())
     }
+}
+
+/// Text that is not foretold, as its width and form are the peer's to decide.
+/// It follows what is shown and says nothing against it.
+fn beyond_ascii(bytes: &[u8]) -> bool {
+    std::str::from_utf8(bytes).is_ok_and(|text| {
+        !text.is_empty() && text.chars().all(|c| !c.is_ascii() && !c.is_control())
+    })
 }
 
 /// A bounded overlay for one ordered stream of input and peer snapshots.
@@ -321,6 +331,7 @@ impl<S: Copy + PartialEq> Echo<S> {
             return;
         }
         if source == Source::Paste
+            || (source == Source::Key && beyond_ascii(bytes))
             || (self.held.is_some()
                 && source == Source::Key
                 && !matches!(bytes, [b' '..=b'~'] | []))
@@ -344,7 +355,9 @@ impl<S: Copy + PartialEq> Echo<S> {
             return None;
         }
         let key = Key::parse(bytes)?;
-        let delay = self.rtt.saturating_add(SLACK).min(Duration::from_secs(1));
+        // Either side sends its next packet up to half a round trip later.
+        // Within that time a healthy link has no reason to mark anything.
+        let delay = (self.rtt.saturating_mul(2).saturating_add(SLACK)).min(MAX_WAIT);
         let warn = self.now.saturating_add(delay);
         if warn <= self.now {
             return None;

@@ -26,6 +26,10 @@ CASES = [
      "threshold_hysteresis_and_unbounded_wait"),
     ("pending indication", "cell.underline = true", "cell.underline = false",
      "threshold_hysteresis_and_unbounded_wait"),
+    ("healthy delay", "self.rtt.saturating_mul(2)", "self.rtt",
+     "steady_typing_on_a_healthy_link_is_never_marked"),
+    ("other scripts", "(source == Source::Key && beyond_ascii(bytes))", "false",
+     "other_scripts_follow_what_is_shown_without_taking_it_back"),
     ("bound", "self.queue.len() == CAPACITY", "false",
      "limits_and_invalid_reports_fail_closed"),
 ]
