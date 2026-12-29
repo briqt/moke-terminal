@@ -4,7 +4,11 @@
 //! Search belongs to the displayed terminal. Only a change of grid or
 //! search scope keeps the text while retiring pending navigation.
 mod capture;
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+mod desktop;
 pub use capture::{Highlights, Report, Status, Update, capture};
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+pub use desktop::{Candidate, Finder, read_frame};
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

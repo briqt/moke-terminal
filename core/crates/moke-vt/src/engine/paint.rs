@@ -24,6 +24,18 @@ pub fn symbol(cp: u32) -> bool {
     SYMBOLS.get(index).is_some_and(|&(start, _)| start <= cp)
 }
 
+/// The color to draw the cursor with: its own, which a program can change, or a neutral one
+/// where the ground would hide it.
+pub fn caret(own: [u8; 3], ground: [u8; 3]) -> [u8; 3] {
+    let bright =
+        |[r, g, b]: [u8; 3]| u32::from(r) * 299 + u32::from(g) * 587 + u32::from(b) * 114 > 128_000;
+    match (bright(ground), bright(own)) {
+        (true, true) => [0; 3],
+        (false, false) => [255; 3],
+        _ => own,
+    }
+}
+
 const BOLD: u16 = 1;
 const ITALIC: u16 = 2;
 const DIM: u16 = 4;
@@ -152,4 +164,15 @@ impl Borrow {
         }
         if self.cursor || next.cursor { 1 } else { 3 }
     }
+}
+
+#[test]
+fn a_cursor_keeps_its_color_where_it_can_be_seen() {
+    let (dark, light, own) = ([16; 3], [250; 3], [0xc0, 0x40, 0]);
+    assert_eq!(caret([255; 3], dark), [255; 3]);
+    assert_eq!(caret([0; 3], light), [0; 3]);
+    // What a program chose, on the paper and on a cell that would hide it.
+    assert_eq!(caret(own, light), own);
+    assert_eq!(caret(own, dark), [255; 3]);
+    assert_eq!(caret([255, 220, 0], light), [0; 3]);
 }

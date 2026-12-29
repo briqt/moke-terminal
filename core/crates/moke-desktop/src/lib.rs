@@ -12,6 +12,7 @@ pub mod notice;
 pub mod paste;
 pub mod protocol;
 pub mod remote;
+pub mod transfer;
 pub mod window;
 pub use moke_domain::{colors, local_shell};
 
@@ -22,6 +23,8 @@ mod color_abi;
 mod device;
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 pub mod diagnostics;
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+pub mod pointer;
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub mod preferences;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
