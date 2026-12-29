@@ -17,7 +17,8 @@ use moke_vt::engine::Mutation;
 pub(super) struct Pane {
     pub view: u64,
     pub attempt: u64,
-    name: String,
+    pub name: String,
+    pub row: rows::Row,
     id: String,
     pub session: Session,
     inbox: Inbox,
@@ -166,6 +167,7 @@ impl Pane {
             attempt,
             id,
             name,
+            row: Default::default(),
             session,
             inbox,
             remote,
@@ -208,7 +210,7 @@ impl Pane {
             _ => ("starting", "connecting"),
         };
         let mut body = json!({"source":self.remote.as_ref().map_or("local",|(l,_)|l.host.card["source"].as_str().unwrap_or("saved")),
-            "name":self.name,"title":self.name,"phase":phase,"stage":stage,"attempt":self.attempt,
+            "name":self.name,"title":self.row.text.title,"idle":self.row.text.idle,"userTitle":self.row.custom,"phase":phase,"stage":stage,"attempt":self.attempt,
             "question":self.question,"paneSample":0});
         if let Some((login, link)) = &self.remote {
             body["tmux"] = link.enabled.into();
@@ -235,6 +237,9 @@ impl Pane {
             return;
         }
         self.collect_process();
+        if let Some(s) = snap {
+            self.row.observe(s);
+        }
         self.stage = snap.map_or(Stage::Failed, |s| s.stage);
         self.question = snap.map_or(0, |s| s.question);
         self.dirty |= snap.is_some();

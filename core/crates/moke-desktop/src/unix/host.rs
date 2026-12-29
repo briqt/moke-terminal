@@ -8,6 +8,7 @@ mod find;
 mod mouse;
 mod pane;
 mod profile;
+mod rows;
 use super::{Foreground, Launch};
 pub use crate::pointer::{Pointer, PointerAction};
 use crate::{
@@ -115,6 +116,7 @@ struct Command {
 enum Work {
     Command(Command),
     Appearance(bool, bool),
+    Directory(u64, u64, Option<String>),
     Surface(Focus, Size),
     Pointer(Focus, u64, Pointer),
     DragTick,
@@ -178,6 +180,9 @@ impl<W: Wake + Send + Sync + 'static> Host<W> {
                         desktop: &desktop,
                         dark: true,
                         system_high: false,
+                        marks: Default::default(),
+                        home: isolated_home.clone().or_else(|| std::env::var_os("HOME").map(PathBuf::from))
+                            .and_then(|p| p.canonicalize().ok()).and_then(|p|p.into_os_string().into_string().ok()).unwrap_or_default(),
                         options,
                         shared: &shared,
                         tx,
@@ -426,6 +431,8 @@ pub fn temporary_store() -> crate::control::Store {
 struct Window<'a, W> {
     desktop: &'a Desktop,
     options: profile::Options,
+    marks: moke_domain::SessionRowMarks,
+    home: String,
     dark: bool,
     system_high: bool,
     shared: &'a Arc<Shared<W>>,
@@ -538,9 +545,17 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                     events.complete(id, result);
                 }
             }
+            Work::Directory(view, attempt, path) => {
+                if let Some(p) = self.panes.get_mut(&view).filter(|p| p.attempt == attempt) {
+                    p.row.directory(path);
+                }
+            }
             Work::Update(view, attempt, snap, ack) => {
                 if let Some(p) = self.panes.get_mut(&view).filter(|p| p.attempt == attempt) {
                     p.update(events, snap.as_deref());
+                    if let Some(s) = snap.as_ref() {
+                        p.inspect_directory(&self.tx, s);
+                    }
                 }
                 let _ = ack.send(());
             }
@@ -573,7 +588,10 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             self.shared.image.lock().unwrap().take();
             pane.show(true, self.active.binding, self.size).await;
         }
-        pane.publish(&self.shared.events);
+        if let Some(previous) = self.panes.get(&view) {
+            pane.row.custom.clone_from(&previous.row.custom);
+        }
+        pane.row.dirty = true;
         if let Some(previous) = self.panes.insert(view, pane) {
             let _ = previous.close(self.desktop).await;
         }
@@ -627,6 +645,15 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                 }
                 let pane = Pane::open(self, &c, reference, old, None).await?;
                 self.install(pane).await;
+                Ok(None)
+            }
+            Op::Rename => {
+                let p = self.panes.get_mut(&view).ok_or("missing")?;
+                if c.args.get("attempt").is_some_and(|a| *a != p.attempt) {
+                    return Err("stale");
+                }
+                p.row.rename(&c.args)?;
+                self.labels();
                 Ok(None)
             }
             Op::Settings | Op::Set => {
@@ -884,6 +911,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         {
             self.sync_remote().await;
         }
+        self.labels();
         let Some(p) = self.panes.get_mut(&active.view) else {
             return;
         };

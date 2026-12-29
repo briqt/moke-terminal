@@ -435,7 +435,18 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                 Destination::Shell => "shell",
                 Destination::Remote { .. } => "remote",
             };
-            p.remote_name = projection.name;
+            if p.remote_name != projection.name {
+                p.remote_name = projection.name;
+                p.row.dirty = true;
+            }
+            let state = p.link().and_then(|l| l.state());
+            p.row.tmux(
+                state
+                    .as_ref()
+                    .filter(|_| projection.connection.verified)
+                    .and_then(|s| s.pane.as_ref())
+                    .map(|sample| &sample.pane),
+            );
             p.list = list;
             p.publish(&self.shared.events);
         }
