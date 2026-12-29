@@ -3,9 +3,11 @@
 
 //! A saved window is a list of destinations. Nothing read here is a
 //! command, a trust decision or a live connection handle.
+mod record;
 use crate::remote::{Host, sessions::Link};
 use moke_domain::{TmuxIntent, TmuxSessionRef, TmuxWireServer, tmux_target_stamp, tmux_valid_ref};
 use moke_ssh::HostKeys;
+pub use record::{Fence, Recorder};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
