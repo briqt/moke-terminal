@@ -184,3 +184,71 @@ fn an_open_question_rechecks_the_destination_and_each_credential_source() {
         .unwrap()
     });
 }
+
+#[test]
+fn clear_only_the_record_shown_for_the_rejected_hop() {
+    let d = desktop(json!({"outer:22":"a","inner:22":"b"}));
+    d.handle().block_on(async {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let cat = &d.catalog;
+            let flag = AtomicBool::new(false);
+            let via = cat
+                .save(&json!({"address":"outer","user":"user"}), &flag)
+                .await
+                .unwrap();
+            let card = cat
+                .save(
+                    &json!({"address":"inner","user":"user","jumpHostId":via["id"]}),
+                    &flag,
+                )
+                .await
+                .unwrap();
+            let host = cat.resolve(&card).await.unwrap();
+            let changed = async |jump: bool| {
+                let login = Login::new(
+                    d.port.clone(),
+                    host.clone(),
+                    1,
+                    cat.clone(),
+                    Default::default(),
+                    |_, _| panic!("changed host"),
+                );
+                let verify = HostRequest::Verify {
+                    jump,
+                    algorithm: "ssh-ed25519".into(),
+                    fingerprint: "new".into(),
+                    legacy: None,
+                };
+                let reply = login.reply(request(&d), verify, u64::MAX).await;
+                assert!(matches!(
+                    reply,
+                    HostAnswer::Verified {
+                        changed: true,
+                        trusted: false,
+                        ..
+                    }
+                ));
+                login.stop();
+                login
+            };
+            let outer = changed(true).await;
+            let inner = changed(false).await;
+            for (attempt, jump, saved) in [(2, true, "a"), (1, false, "a"), (1, true, "b")] {
+                assert_eq!(
+                    outer.clear_fingerprint(attempt, jump, saved, &flag).await,
+                    Err("stale")
+                );
+            }
+            outer.clear_fingerprint(1, true, "a", &flag).await.unwrap();
+            assert!(outer.change().is_none());
+            let (bytes, _) = cat.read(Block::Trust).await.unwrap();
+            assert_eq!(parse(bytes.as_ref()).unwrap(), json!({"inner:22":"b"}));
+            inner.clear_fingerprint(1, false, "b", &flag).await.unwrap();
+            let (bytes, _) = cat.read(Block::Trust).await.unwrap();
+            assert_eq!(parse(bytes.as_ref()).unwrap(), json!({}));
+            cat.finish().await;
+        })
+        .await
+        .unwrap()
+    })
+}

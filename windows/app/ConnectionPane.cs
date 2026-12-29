@@ -169,18 +169,23 @@ public sealed partial class MainWindow
         {
             bool staleConfig = login.Target.Config && login.Error is "conflict" or "missing";
             string message = staleConfig ? Strings.ConfigChanged : LoginError(login, pane.Jump);
-            if (login.Error == "changed")
+            bool cleared = login.Attempt != 0 && login.ClearedFingerprint == login.Attempt;
+            if (cleared) message = Strings.KeyCleared;
+            else if (login.Error == "changed")
             {
                 if (pane.OldKey.Length != 0) message += $"\n{Strings.PreviousKey}  {pane.OldKey}";
                 if (pane.NewKey.Length != 0) message += $"\n{Strings.NewKey}  {pane.NewKey}";
             }
-            if (login.Command == 0)
+            void Restart()
             {
-                void Restart()
-                {
-                    if (current == row && !row.Hidden && host.Phase == ClosePhase.Ready &&
-                        login.Command == 0 && login.Stage == "disconnected") StartConnection(row);
-                }
+                if (current == row && !row.Hidden && host.Phase == ClosePhase.Ready &&
+                    login.Command == 0 && login.Stage == "disconnected") StartConnection(row);
+            }
+            if (!cleared && login.Command == 0 && login.Error == "changed" &&
+                pane.OldKey.Length != 0 && pane.NewKey.Length != 0)
+                OfferFingerprintClear(row, login, Restart);
+            else if (login.Command == 0)
+            {
                 ConnectionBar.Children.Add(Bar(message, false,
                     staleConfig ? (Strings.Hosts, ShowHosts) : (Strings.Reconnect, Restart),
                     (Strings.ClosePane, () => RequestClose(row))));

@@ -24,6 +24,31 @@ impl Hub {
     pub(super) fn request(&mut self, kernel: &Kernel, mut job: Job) -> Result<Option<Value>> {
         let catalog = kernel.catalog.clone();
         match job.op {
+            Op::ClearFingerprint => {
+                let login = self
+                    .index(job.view)
+                    .map(|i| &self.views[i])
+                    .filter(|v| {
+                        v.phase == "failed"
+                            && v.reason == "changed"
+                            && v.expires.is_none()
+                            && v.opening.is_none()
+                    })
+                    .and_then(|v| v.login.clone())
+                    .ok_or("stale")?;
+                let shared = self.shared.clone();
+                tokio::spawn(async move {
+                    let result = login
+                        .clear_fingerprint(
+                            job.args["attempt"].as_u64().unwrap(),
+                            job.args["jump"] == true,
+                            job.args["saved"].as_str().unwrap(),
+                            &job.cancel,
+                        )
+                        .await;
+                    shared.events.finish(job.id, result);
+                });
+            }
             Op::Hosts | Op::SaveHost | Op::DeleteHost | Op::Keys => {
                 let shared = self.shared.clone();
                 tokio::spawn(async move {

@@ -46,6 +46,7 @@ pub enum Op {
     Panic,
     Keys,
     SaveKey,
+    ClearFingerprint,
 }
 impl Op {
     pub fn parse(json: &[u8]) -> Option<(Self, u64, Value)> {
@@ -67,6 +68,11 @@ impl Op {
             "answer" if view > 0 && v["ask"].is_u64() && v["attempt"].is_u64() => Self::Answer,
             "foreground" => Self::Foreground,
             _ if view == 0 => return None,
+            "clearFingerprint"
+                if v["attempt"].is_u64() && v["jump"].is_boolean() && v["saved"].is_string() =>
+            {
+                Self::ClearFingerprint
+            }
             "remoteCreate"
                 if v["name"].is_string()
                     && v["sourceView"].is_u64()

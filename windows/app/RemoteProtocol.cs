@@ -273,6 +273,7 @@ internal sealed class Connection(RemoteHost target)
 {
     internal RemoteHost Target { get; } = target;
     internal ulong Command { get; private set; }
+    internal ulong ClearedFingerprint { get; set; }
     internal ulong Attempt { get; private set; }
     internal LoginQuestion? Question { get; private set; }
     internal bool Cancelling { get; private set; }

@@ -169,8 +169,22 @@ internal static partial class Strings
     internal static string Password => Zh ? "密码" : "Password";
     internal static string Connect => Zh ? "连接" : "Connect";
     internal static string Fingerprint => Zh ? "主机指纹" : "Host key";
-    internal static string PreviousKey => Zh ? "原指纹" : "Previous fingerprint";
-    internal static string NewKey => Zh ? "新指纹" : "New fingerprint";
+    internal static string PreviousKey => Zh ? "已保存" : "Saved";
+    internal static string TargetHost => Zh ? "目标主机" : "Destination";
+    internal static string ChangedKey(string target) => Zh ?
+        $"{target} 的主机密钥与已保存的不同，可能不是同一台服务器，已拒绝连接。" :
+        $"The key of {target} differs from the saved one. This may be a different server. Connection rejected.";
+    internal static string CheckKey => Zh ? "仅当确认服务器更换过密钥时，才清除已保存的主机指纹。" :
+        "Clear the saved fingerprint only if you know the server’s key was replaced.";
+    internal static string ClearSavedKey => Zh ? "清除已保存的主机指纹" : "Clear saved host fingerprint";
+    internal static string ClearKey => Zh ? "清除" : "Clear";
+    internal static string ClearKeyConfirm(string target) => Zh ?
+        $"清除为 {target} 保存的主机指纹？下次连接时会按新主机处理。" :
+        $"Clear the fingerprint saved for {target}? The next connection treats it as a new host.";
+    internal static string ClearKeyFailed => Zh ? "无法清除主机指纹，请重试。" : "Could not clear the host fingerprint. Try again.";
+    internal static string KeyRecordChanged => Zh ? "已保存的指纹有变更，未清除。" : "The saved fingerprint changed. It was not cleared.";
+    internal static string KeyCleared => Zh ? "已清除主机指纹。" : "Host fingerprint cleared.";
+    internal static string NewKey => Zh ? "本次连接" : "This connection";
     internal static string Cancelling => Zh ? "正在取消…" : "Cancelling…";
     internal static string LoginStage(string stage) => stage switch
     {

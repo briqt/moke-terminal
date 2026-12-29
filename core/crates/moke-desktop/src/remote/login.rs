@@ -28,6 +28,13 @@ struct Question {
     tx: oneshot::Sender<Prompt>,
 }
 
+struct ChangedKey {
+    key: String,
+    saved: String,
+    presented: String,
+    jump: bool,
+}
+
 #[derive(Default)]
 struct State {
     pending: Option<Question>,
@@ -38,7 +45,7 @@ struct State {
     jump: bool,
     agent_problem: Option<&'static str>,
     failure: Option<&'static str>,
-    change: Option<(String, String)>,
+    change: Option<ChangedKey>,
 }
 
 pub struct Login {
@@ -248,7 +255,50 @@ impl Login {
         }
     }
     pub fn change(&self) -> Option<(String, String)> {
-        self.state.lock().unwrap().change.clone()
+        self.state
+            .lock()
+            .unwrap()
+            .change
+            .as_ref()
+            .map(|c| (c.saved.clone(), c.presented.clone()))
+    }
+
+    /// Only the rejected handshake identifies the record. The UI echoes
+    /// the displayed value, never a storage key or a replacement fingerprint.
+    pub async fn clear_fingerprint(
+        &self,
+        attempt: u64,
+        jump: bool,
+        saved: &str,
+        cancel: &AtomicBool,
+    ) -> Result<()> {
+        let mut guard = self.catalog.writes.lock().await;
+        let key = {
+            let s = self.state.lock().unwrap();
+            let change = s.change.as_ref().ok_or("stale")?;
+            if self.attempt != attempt
+                || change.jump != jump
+                || change.saved != saved
+                || s.failure != Some("changed")
+            {
+                return Err("stale");
+            }
+            change.key.clone()
+        };
+        self.catalog.read(Block::Trust).await?;
+        self.catalog
+            .submit(
+                &mut guard,
+                StoreEdit::TrustSet {
+                    key,
+                    expected: Some(saved.to_owned()),
+                    waiter: None,
+                },
+                cancel,
+            )
+            .await?;
+        self.state.lock().unwrap().change = None;
+        Ok(())
     }
     fn dismiss(&self, id: RequestId) {
         (self.notify)(
@@ -372,7 +422,12 @@ impl Login {
         };
         let decision = host_key_decision(stored, fingerprint, legacy);
         if let HostKeyDecision::Changed { saved } = &decision {
-            self.state.lock().unwrap().change = Some((saved.clone(), fingerprint.to_owned()));
+            self.state.lock().unwrap().change = Some(ChangedKey {
+                key: key.clone(),
+                saved: saved.clone(),
+                presented: fingerprint.to_owned(),
+                jump,
+            });
         }
         let (ask, write) = verification(
             &decision,

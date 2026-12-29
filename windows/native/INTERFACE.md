@@ -268,6 +268,15 @@ generate, selectKey, passphraseRequired and wrongPassphrase. The server
 can return keyRejected. Agent errors include agentLogin, agentUnavailable
 and agentRefused. Failure after authentication can return opening.
 
+When a failed session reports changed with both oldFingerprint and
+newFingerprint, offer to clear the displayed pin after confirmation.
+Send `{"op":"clearFingerprint","view":4,"attempt":5,"jump":true,"saved":"…"}`.
+The rejected handshake supplies the exact storage key. Only a matching
+attempt, hop and saved fingerprint can clear it. A conflicting record is
+left untouched. Clearing never opens a connection or trusts a new key.
+A system-only mismatch has no application pin to clear. Agent failures
+also include agentEmpty for a successful lookup with no identities.
+
 The last connection time (`last`) is in Unix milliseconds. Zero means
 there is no recorded connection time. On failure before the first session
 or ask event remove the provisional row and display the error. Once the
