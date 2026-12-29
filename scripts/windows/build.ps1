@@ -153,7 +153,8 @@ try {
     go mod verify
     git diff --exit-code HEAD -- go.mod go.sum
 } finally { Pop-Location }
-& "$env:ProgramFiles\Git\bin\bash.exe" scripts/build-netbridge-host.sh windows amd64
+$python = (Get-Command python -CommandType Application).Source.Replace('\', '/')
+& "$env:ProgramFiles\Git\bin\bash.exe" scripts/build-netbridge-host.sh windows amd64 $python
 Copy-Item "$root\build\netbridge\windows-amd64\moke-netbridge.exe" $payload
 Copy-Item "$root\build\netbridge\windows-amd64\moke-netbridge.exe.licenses.txt" "$licenses\network.txt"
 Write-Host '::endgroup::'
