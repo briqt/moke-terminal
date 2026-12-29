@@ -464,7 +464,7 @@ The startup command is retained but inactive with tmux.
 | Request | Result data and effect |
 | --- | --- |
 | `{"op":"keys"}` | A keys array of public summaries with id, name, algorithm, fingerprint and publicKey. |
-| `{"op":"saveKey","name":"…","method":"ed25519","remember":false}` | Generate and save a key. Returns one public summary. Also accepts rsa4096, file with path, or import with pem. |
+| `{"op":"saveKey","name":"…","method":"ed25519","remember":false}` | Generate and save a key. Returns one public summary. Also accepts rsa4096, file with path, or import with pem. With `reuse:true` a key that is stored already, by any name, is returned instead of saving it again. |
 
 | `{"op":"importPreview"}` | What importing the SSH configuration would mean for the saved hosts. Add `files` with 1 to 32 paths the user picked to read those instead. |
 | `{"op":"import","revision":"…","choices":[{"row":1,"action":"add"}]}` | Carry out the choices in one write. Pass the same `files` as in the preview. Returns the counts `added` and `updated`, and `keys`. |
@@ -474,15 +474,19 @@ The preview has `groups` of rows, each with a name or `system:true`. A row has a
 id, the name, address, port, user and `via`, and a `status`: new, imported,
 sameAsSaved, changed, changedBoth, sameName, needsUsername or unsupported. Only
 offer what `actions` lists, `add` or `update`, the usual one first. `checked` is
-the first choice. `brings` names the row of a jump host that comes along, and
-`waitsFor` one the user has to choose first. `changes` and `problem` explain the
-status. `codeHosts` are left out of the groups but can be chosen by id.
+the first choice. `digest` changes with anything the import would save for the
+row or its jump host, also what the row does not show. `brings` names the row of
+a jump host that comes along, and `waitsFor` one the user has to choose first.
+`changes` and `problem` explain the status. `codeHosts` are left out of the
+groups but can be chosen by id. `keys` lists the private key files with the rows
+that need them. A row that is saved as a new host instead can need another one.
 
 The files are read again for the import. If the list would look different by
 then, nothing is written and the result is `conflict`. Show a new preview.
 These commands never write to the configuration. The private key files of the
-imported hosts are not read either. Each entry of `keys` names such a file, the
-IDs and names of the hosts that need it, and its path on this computer if known.
+imported hosts are not read either. Each entry of `keys` in the result names such
+a file, the IDs and names of the hosts that need it, and its path on this computer
+if known. Only read a file without asking if the preview named it.
 Save the key with `saveKey`, or let the user select a stored one, and then send
 `useKey`.
 

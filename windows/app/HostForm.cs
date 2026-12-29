@@ -30,6 +30,7 @@ public sealed partial class MainWindow
         editorFocus = null;
         editPage = null;
         HostEditor.Content = null;
+        HostEditor.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
         HostEditor.Visibility = Visibility.Collapsed;
         HostList.IsEnabled = true;
         HostList.Visibility = Visibility.Visible;

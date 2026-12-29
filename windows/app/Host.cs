@@ -119,7 +119,7 @@ internal sealed class Host
     }
 
     internal bool SaveKey(string method, string name, string source, string passphrase, bool remember,
-        Action<JsonElement> complete)
+        Action<JsonElement> complete, bool reuse = false)
     {
         if (Closing) return false;
         var bytes = new ArrayBufferWriter<byte>(checked(512 + (name.Length + source.Length + passphrase.Length) * 6));
@@ -134,6 +134,7 @@ internal sealed class Host
             if (method == "import") writer.WriteString("pem", source);
             writer.WriteString("passphrase", passphrase);
             writer.WriteBoolean("remember", remember);
+            if (reuse) writer.WriteBoolean("reuse", true);
             writer.WriteEndObject();
             writer.Flush();
             return Submit(bytes.WrittenSpan, true, complete, out _);

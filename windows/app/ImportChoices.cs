@@ -12,10 +12,14 @@ internal sealed record ImportChange(string Field, string From, string To);
 
 internal sealed record ImportRow(uint Id, string Name, string Address, int Port, string User, string Via,
     string Status, bool Checked, string[] Actions, uint? Brings, uint? WaitsFor, string SavedName,
-    ImportChange[] Changes, JsonElement Problem)
+    string Digest, ImportChange[] Changes, JsonElement Problem)
 {
     internal string Target => (User.Length == 0 ? "" : User + "@") +
         (Port == 22 ? Address : Address.Contains(':') ? $"[{Address}]:{Port}" : $"{Address}:{Port}");
+
+    /// <summary>It leads to the same place, and choosing it would do and save the same.</summary>
+    internal bool Same(ImportRow row) => Name == row.Name && Status == row.Status && Digest == row.Digest &&
+        Via == row.Via && SavedName == row.SavedName && Changes.SequenceEqual(row.Changes);
 
     internal static ImportRow Read(JsonElement row)
     {
@@ -25,7 +29,7 @@ internal sealed record ImportRow(uint Id, string Name, string Address, int Port,
         return new((uint)row.Number("id"), row.Str("name"), row.Str("address"), row.Int("port"), row.Str("user"),
             string.Join(" · ", List(row.Field("via"), v => v.GetString())), row.Str("status"), row.Flag("checked"),
             List(row.Field("actions"), v => v.GetString()!), Row(row.Field("brings")), Row(row.Field("waitsFor")),
-            row.Str("savedName"), List(row.Field("changes"), c => new ImportChange(c.Str("field"), c.Str("from"), c.Str("to"))),
+            row.Str("savedName"), row.Str("digest"), List(row.Field("changes"), c => new ImportChange(c.Str("field"), c.Str("from"), c.Str("to"))),
             row.Field("problem").ValueKind == JsonValueKind.Object ? row.Field("problem").Clone() : default);
     }
 }
@@ -36,6 +40,9 @@ internal sealed record ImportGroup(string Name, bool System, ImportRow[] Rows)
         ? rows.EnumerateArray().Select(ImportRow.Read).ToArray() : [];
 }
 
+/// <summary>A private key file on this computer, and the rows that need it once they are imported.</summary>
+internal sealed record ImportKey(string Name, string Path, uint[] Rows);
+
 /// <summary>What the user chose in the list the kernel made. What can be chosen, and what comes along with it,
 /// the list says itself.</summary>
 internal sealed class ImportChoices
@@ -45,11 +52,18 @@ internal sealed class ImportChoices
     private readonly Dictionary<uint, ImportRow> rows;
     private readonly HashSet<uint> wanted;
     private readonly Dictionary<uint, string> actions = [];
+    private readonly string? only;
+    private readonly ImportKey[] keys;
+    private bool withKeys;
 
     /// <summary>With a name only that host is chosen, also when it is one of those that are not listed.</summary>
     internal ImportChoices(JsonElement preview, string? only = null)
     {
+        this.only = only;
         Revision = preview.Str("revision");
+        keys = [.. preview.Field("keys").ValueKind != JsonValueKind.Array ? [] : preview.Field("keys").EnumerateArray()
+            .Select(k => new ImportKey(k.Str("name"), k.Str("path"), [.. k.Field("rows").EnumerateArray().Select(r => r.GetUInt32())]))
+            .Where(k => k.Path.Length > 0)];
         var groups = preview.Field("groups").EnumerateArray()
             .Select(g => new ImportGroup(g.Str("name"), g.Flag("system"), ImportGroup.Read(g.Field("rows")))).ToList();
         var hidden = new ImportGroup("", false, ImportGroup.Read(preview.Field("codeHosts")));
@@ -76,6 +90,15 @@ internal sealed class ImportChoices
     /// <summary>The rows that will be imported.</summary>
     internal IEnumerable<ImportRow> Taken => rows.Values.Where(Takes);
 
+    /// <summary>The private keys that can be imported along with what is chosen.</summary>
+    internal ImportKey[] Keys => [.. keys.Where(k => k.Rows.Any(id => Takes(rows[id])))];
+
+    /// <summary>Whether to import them. That has to be said again after there were none.</summary>
+    internal bool WithKeys { get => withKeys; set => withKeys = value && Keys.Length > 0; }
+
+    /// <summary>The files to read without another question, which are those the user saw and agreed to.</summary>
+    internal HashSet<string> KeysToRead => withKeys ? [.. Keys.Select(k => k.Path)] : [];
+
     internal string Action(ImportRow row) => actions.GetValueOrDefault(row.Id, row.Actions[0]);
 
     /// <summary>Null when some are chosen. No group is shown with a box if nothing in it can be.</summary>
@@ -90,6 +113,7 @@ internal sealed class ImportChoices
     {
         if (on) wanted.Add(row.Id);
         else wanted.Remove(row.Id);
+        WithKeys = withKeys;
     }
 
     internal void Set(ImportGroup group, bool on)
@@ -101,19 +125,21 @@ internal sealed class ImportChoices
     internal void Pick(ImportRow row, string action)
     {
         actions[row.Id] = action;
-        wanted.Add(row.Id);
+        Set(row, true);
     }
 
-    /// <summary>The same choices in a list that was made anew, for the hosts it says the same of.</summary>
+    /// <summary>The same choices in a list that was made anew, for the hosts it says the same of. The others are
+    /// as the new list has them at first.</summary>
     internal ImportChoices On(JsonElement preview)
     {
-        var next = new ImportChoices(preview);
+        var next = new ImportChoices(preview, only);
         foreach (var row in next.Groups.SelectMany(g => g.Rows))
         {
-            if (rows.Values.FirstOrDefault(r => r.Name == row.Name && r.Status == row.Status) is not { } old) continue;
+            if (rows.Values.FirstOrDefault(row.Same) is not { } old) continue;
             next.Set(row, wanted.Contains(old.Id));
             if (actions.TryGetValue(old.Id, out var action)) next.actions[row.Id] = action;
         }
+        next.WithKeys = withKeys && next.Keys.Select(k => k.Path).SequenceEqual(Keys.Select(k => k.Path));
         return next;
     }
 
