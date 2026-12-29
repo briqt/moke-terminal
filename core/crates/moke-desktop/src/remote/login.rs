@@ -119,6 +119,7 @@ impl Login {
                             let code = match event {
                                 LocalEvent::AgentRefused => "agentRefused",
                                 LocalEvent::AgentUnavailable => "agentUnavailable",
+                                LocalEvent::AgentEmpty => "agentEmpty",
                                 LocalEvent::Rejected { .. } => "keyRejected",
                                 _ => return,
                             };

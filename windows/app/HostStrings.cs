@@ -212,6 +212,7 @@ internal static partial class Strings
         "keyRejected" => Zh ? "服务器未接受此密钥。" : "The server did not accept the key.",
         "agentLogin" => Zh ? "无法使用密钥代理登录。" : "Could not sign in using the SSH agent.",
         "agentUnavailable" => Zh ? "无法连接密钥代理。" : "Could not reach the SSH agent.",
+        "agentEmpty" => Zh ? "密钥代理中暂无密钥。" : "The SSH agent has no keys.",
         "agentRefused" => Zh ? "密钥代理拒绝签名。" : "The SSH agent declined to sign.",
         "opening" => Zh ? "登录成功，无法打开终端。" : "Signed in but could not open a terminal.",
         "auth" => Zh ? "登录失败。请检查用户名和凭据。" : "Sign-in failed. Check your username and credentials.",

@@ -73,6 +73,7 @@ pub enum LocalEvent {
     AgentUnavailable,
     Rejected { fingerprint: String },
     Disconnected(String),
+    AgentEmpty,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
