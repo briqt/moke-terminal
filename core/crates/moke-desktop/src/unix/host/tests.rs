@@ -156,32 +156,45 @@ fn only_a_copy_receipt_for_the_drawn_revision_releases_a_selection() {
     let host = Host::new(Bell(tx), String::new(), Some(home)).unwrap();
     let deadline = Instant::now() + Duration::from_secs(15);
     let mut latest = None;
+    let mut presented = HashMap::new();
     let mut receive = |event: &str, id: u64, condition: fn(&Image) -> bool| {
         loop {
-            let mut result = None;
-            loop {
-                let mut bytes = [0; 4096];
-                let mut n = 0;
-                match host.poll(&mut bytes, &mut n) {
-                    EMPTY => break,
-                    OK => {
-                        let value: Value = serde_json::from_slice(&bytes[..n]).unwrap();
-                        assert_ne!(value["event"], "error", "{value}");
-                        if (!event.is_empty() && value["event"] == event)
-                            || (id != 0 && value["id"] == id)
-                        {
-                            result = Some(value);
-                        }
+            let mut bytes = [0; 4096];
+            let mut n = 0;
+            match host.poll(&mut bytes, &mut n) {
+                OK => {
+                    let mut value: Value = serde_json::from_slice(&bytes[..n]).unwrap();
+                    assert_ne!(value["event"], "error", "{value}");
+                    if id != 0 && value["id"] == id {
+                        return value;
                     }
-                    _ => panic!("unexpected message size {n}"),
+                    if !event.is_empty() && value["event"] == event {
+                        if event == "selectionReady" {
+                            // Presentation and event delivery are independent.
+                            // Copy from the current frame only if the exact
+                            // selection and revision are still visible.
+                            let image: &Image = latest.as_ref().unwrap();
+                            let data = &mut value["value"];
+                            assert_eq!(data["binding"], image.binding);
+                            assert_eq!(data["attempt"], image.attempt);
+                            let (selection, revision) = image.selection.unwrap();
+                            assert_eq!(data["selection"], selection);
+                            assert_eq!(data["revision"], revision);
+                            let reported = data["serial"].as_u64().unwrap();
+                            assert_eq!(presented[&reported], image.selection);
+                            data["serial"] = image.serial.into();
+                        }
+                        return value;
+                    }
+                    continue;
                 }
+                EMPTY => (),
+                _ => panic!("unexpected message size {n}"),
             }
             if let Some(image) = host.take_frame() {
                 host.presented(image.binding, image.serial);
+                presented.insert(image.serial, image.selection);
                 latest = Some(image);
-            }
-            if let Some(value) = result {
-                return value;
             }
             if let Some(image) = &latest
                 && condition(image)
@@ -189,7 +202,12 @@ fn only_a_copy_receipt_for_the_drawn_revision_releases_a_selection() {
                 return json!({"serial":image.serial,"selection":image.selection});
             }
             rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
-                .unwrap_or_else(|_| panic!("missed {event:?} reply {id}"));
+                .unwrap_or_else(|_| {
+                    panic!(
+                        "missed {event:?} reply {id}, last frame {:?}",
+                        latest.as_ref().map(|v| (v.serial, v.selection))
+                    )
+                });
         }
     };
     let focus = Focus {
@@ -271,7 +289,16 @@ fn only_a_copy_receipt_for_the_drawn_revision_releases_a_selection() {
     ask(2, "copy", &first);
     let copied = receive("", 2, |_| false);
     assert_eq!(copied["data"]["text"], "alpha", "{copied}");
-    select(&first, 7, 2, 1);
+    // A repaint between the copy and shift-click can replace the visible
+    // frame even when the selected range is unchanged.
+    assert_eq!(host.appearance(true, true), OK);
+    let repainted = receive("", 0, |i| i.high_contrast && i.selection.is_some());
+    assert_ne!(repainted["serial"], first["serial"]);
+    assert_eq!(
+        repainted["selection"],
+        json!([first["selection"], first["revision"]])
+    );
+    select(&repainted, 7, 2, 1);
     let second = receive("selectionReady", 0, |_| false)["value"].clone();
     assert_eq!(first["selection"], second["selection"]);
     assert_ne!(first["revision"], second["revision"]);
