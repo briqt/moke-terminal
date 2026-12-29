@@ -29,7 +29,12 @@ mod shell;
 mod timing;
 mod worker;
 
-use protocol::{Events, Op, Wake};
+use moke_desktop::protocol::{
+    ABI, BUSY, CLOSED, Destination, FAILED, INVALID, OK, Op, PANIC, PASS, PREVIEW, VERSION,
+};
+#[cfg(test)]
+use moke_desktop::protocol::{EMPTY, MORE};
+use protocol::{Events, Wake};
 use std::{
     ffi::c_void,
     panic::{AssertUnwindSafe, catch_unwind},
@@ -43,18 +48,6 @@ use tokio::sync::mpsc;
 use windows::Win32::Graphics::Dxgi::IDXGISwapChain1;
 use windows_core::{IUnknown, Interface};
 
-const ABI: u32 = 3;
-const PREVIEW: u64 = i64::MAX as u64;
-const OK: i32 = 0;
-const EMPTY: i32 = 1;
-const MORE: i32 = 2;
-const PASS: i32 = 3;
-const VERSION: i32 = -1;
-const INVALID: i32 = -2;
-const CLOSED: i32 = -3;
-const BUSY: i32 = -4;
-const PANIC: i32 = -5;
-const FAILED: i32 = -6;
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 thread_local! {
     static UI_HOST: std::cell::Cell<*mut Host> = const { std::cell::Cell::new(ptr::null_mut()) };
@@ -124,28 +117,6 @@ pub struct Pointer {
     button: u32,
     modifiers: u32,
     clicks: u32,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct Destination {
-    view: u64,
-    attempt: u64,
-    sample: u64,
-    question: u64,
-    allowed: bool,
-}
-impl Destination {
-    fn permits_paste(self, args: &serde_json::Value) -> bool {
-        self.allowed
-            && args["attempt"] == self.attempt
-            && args["question"] == self.question
-            && args
-                .get("paneSample")
-                .map_or(self.sample == 0, |n| *n == self.sample)
-    }
-    fn bind(self, message: Message) -> Message {
-        Message::Bound(self, Box::new(message))
-    }
 }
 
 enum Message {
@@ -276,7 +247,7 @@ impl Host {
     fn post(&self, m: Message) -> i32 {
         let m = match (&m, self.shared.events.destination(self.view)) {
             (Message::Key(_) | Message::Text(_) | Message::Pointer(..), Some(target)) => {
-                target.bind(m)
+                Message::Bound(target, Box::new(m))
             }
             _ => m,
         };
