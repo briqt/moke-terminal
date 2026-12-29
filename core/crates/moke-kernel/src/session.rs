@@ -1086,7 +1086,7 @@ mod tests {
         let port = Port::start(
             &handle,
             1,
-            Arc::new(crate::port::SystemClock(tokio::time::Instant::now())),
+            Arc::new(crate::port::TestClock(tokio::time::Instant::now())),
         );
         let executor = SshExecutor::new(handle);
         let op = OperationId {

@@ -552,18 +552,23 @@ fn awake() -> Duration {
 impl Clock for SystemClock {
     fn sample(&self) -> Sample {
         let runnable = self.0.elapsed();
-        #[cfg(target_os = "android")]
+        #[cfg(any(target_os = "android", target_os = "linux", target_os = "macos"))]
         let elapsed = {
+            // The monotonic clock includes suspend on Darwin, but not on Linux.
+            #[cfg(target_os = "macos")]
+            let id = libc::CLOCK_MONOTONIC;
+            #[cfg(any(target_os = "android", target_os = "linux"))]
+            let id = libc::CLOCK_BOOTTIME;
             let mut t = libc::timespec {
                 tv_sec: 0,
                 tv_nsec: 0,
             };
             // SAFETY: t is a valid writable timespec for this call.
-            let status = unsafe { libc::clock_gettime(libc::CLOCK_BOOTTIME, &mut t) };
+            let status = unsafe { libc::clock_gettime(id, &mut t) };
             assert_eq!(status, 0);
             Duration::new(t.tv_sec as u64, t.tv_nsec as u32)
         };
-        #[cfg(not(target_os = "android"))]
+        #[cfg(not(any(target_os = "android", target_os = "linux", target_os = "macos")))]
         let elapsed = runnable;
         // The performance counter behind `elapsed` also counts sleep.
         #[cfg(windows)]
@@ -571,6 +576,18 @@ impl Clock for SystemClock {
         Sample { elapsed, runnable }
     }
 }
+
+/// For tests that explicitly advance paused runtime time.
+#[cfg(test)]
+pub(crate) struct TestClock(pub tokio::time::Instant);
+#[cfg(test)]
+impl Clock for TestClock {
+    fn sample(&self) -> Sample {
+        let elapsed = self.0.elapsed();
+        Sample { elapsed, runnable: elapsed }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -578,13 +595,32 @@ mod tests {
         future::Future,
         task::{Context, Poll, Waker},
     };
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn deadlines_use_the_suspend_inclusive_clock() {
+        #[cfg(target_os = "macos")]
+        let id = libc::CLOCK_MONOTONIC;
+        #[cfg(target_os = "linux")]
+        let id = libc::CLOCK_BOOTTIME;
+        let now = || {
+            let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+            // SAFETY: t is writable for the duration of the call.
+            assert_eq!(unsafe { libc::clock_gettime(id, &mut t) }, 0);
+            Duration::new(t.tv_sec as u64, t.tv_nsec as u32)
+        };
+        let clock = SystemClock(tokio::time::Instant::now());
+        let before = now();
+        let sample = clock.sample();
+        assert!((before..=now()).contains(&sample.elapsed));
+    }
+
     #[tokio::test(start_paused = true)]
     async fn a_panicked_dispatch_reaches_the_fatal_handler() {
         let (report, fatal) = oneshot::channel();
         let port = Port::start_supervised(
             &Handle::current(),
             1,
-            Arc::new(SystemClock(tokio::time::Instant::now())),
+            Arc::new(TestClock(tokio::time::Instant::now())),
             move || report.send(()).unwrap(),
         );
         let result: Result<(), Closed> = port.dispatch(|_, _| panic!("injected failure")).await;
@@ -600,7 +636,7 @@ mod tests {
         let p = Port::start(
             &Handle::current(),
             3,
-            Arc::new(SystemClock(tokio::time::Instant::now())),
+            Arc::new(TestClock(tokio::time::Instant::now())),
         );
         let op = OperationId {
             instance: 3,
@@ -701,7 +737,7 @@ mod bridge_tests {
         let port = Port::start(
             &Handle::current(),
             10,
-            Arc::new(SystemClock(tokio::time::Instant::now())),
+            Arc::new(TestClock(tokio::time::Instant::now())),
         );
         let root = OperationId {
             instance: 10,
@@ -766,7 +802,7 @@ mod bridge_tests {
         let port = Port::start(
             &Handle::current(),
             9,
-            Arc::new(SystemClock(tokio::time::Instant::now())),
+            Arc::new(TestClock(tokio::time::Instant::now())),
         );
         let root = OperationId {
             instance: 9,
@@ -832,7 +868,7 @@ mod bridge_tests {
         let port = Port::start(
             &Handle::current(),
             8,
-            Arc::new(SystemClock(tokio::time::Instant::now())),
+            Arc::new(TestClock(tokio::time::Instant::now())),
         );
         let root = OperationId {
             instance: 8,
@@ -884,7 +920,7 @@ mod bridge_tests {
         use crate::platform::{DialApproval, NetworkDial, Platform};
         use moke_ssh::{Hop, SshError, hooks::AsyncHooks, local::LocalSsh};
 
-        let port = Port::start(&Handle::current(), 16, Arc::new(SystemClock(tokio::time::Instant::now())));
+        let port = Port::start(&Handle::current(), 16, Arc::new(TestClock(tokio::time::Instant::now())));
         let root = OperationId { instance: 16, serial: 1 };
         let target = Arc::new(crate::session::fake::seed().target);
         let (notices, _rx) = tokio::sync::mpsc::channel(4);
@@ -937,7 +973,7 @@ mod bridge_tests {
         let port = Port::start(
             &Handle::current(),
             15,
-            Arc::new(SystemClock(tokio::time::Instant::now())),
+            Arc::new(TestClock(tokio::time::Instant::now())),
         );
         let measure = |port: Port, serial: u64, visible: bool| {
             let target = Arc::new(crate::session::fake::seed().target);

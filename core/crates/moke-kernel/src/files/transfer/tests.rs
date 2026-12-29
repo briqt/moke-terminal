@@ -10,7 +10,7 @@ use crate::{
         queue::{Leftover, row},
         remote::connect_owned,
     },
-    port::{Port, SystemClock},
+    port::{Port, TestClock},
 };
 use moke_domain::{RouteAuth, RouteEndpoint, RouteHost, transfer_destination};
 use std::{fs, path::PathBuf};
@@ -126,7 +126,7 @@ impl Fixture {
         let pools = crate::executor::Pools::new(Handle::current(), 1, 2, 1);
         let local = HostFiles {
             root: root(2),
-            port: Port::start(&Handle::current(), 1, Arc::new(SystemClock(Instant::now()))),
+            port: Port::start(&Handle::current(), 1, Arc::new(TestClock(Instant::now()))),
             lane: Lane::new(pools.cleanup().clone()),
         };
         let dir = std::env::temp_dir().join(temporary("item").unwrap());
@@ -2556,7 +2556,7 @@ fn failures() -> (Arc<Registry>, Port, u64) {
     let mut book = files.book.lock().unwrap();
     book.queue.restore(run, rows, None, false);
     drop(book);
-    let port = Port::start(&Handle::current(), 1, Arc::new(SystemClock(Instant::now())));
+    let port = Port::start(&Handle::current(), 1, Arc::new(TestClock(Instant::now())));
     (files, port, run)
 }
 fn discarding(files: &Arc<Registry>, port: &Port, run: u64) -> tokio::task::JoinHandle<Discarded> {
