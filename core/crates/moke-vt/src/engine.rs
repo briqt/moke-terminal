@@ -58,7 +58,7 @@ pub use shadow::{Shadow, ShadowCell};
 mod symbols;
 mod wire;
 use crate::native::RowStamp;
-pub use overlay::{Find, FindResult, Overlay, Selection};
+pub use overlay::{Find, FindResult, Highlight, Overlay, Selection};
 use overlay::{Mark, Overlays};
 use std::sync::Arc;
 

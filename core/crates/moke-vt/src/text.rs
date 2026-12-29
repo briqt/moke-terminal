@@ -118,6 +118,9 @@ pub(crate) struct Scan {
     // screen already reached by the last completed page, independent of
     // output. Each continuation advances the latter by at least a page.
     next: i32,
+    // The last complete logical line before the mutable part of the grid.
+    pub stable_until: i32,
+    window: bool,
     frontier: i32,
     needle: String,
     text: String,
@@ -129,15 +132,21 @@ pub(crate) struct Scan {
 impl Scan {
     pub fn new(term: &Terminal, query: &str) -> Result<Self> {
         let oldest = -(term.history()? as i32);
-        Ok(Self {
+        Ok(Self::from_row(oldest, query, false))
+    }
+
+    pub fn from_row(oldest: i32, query: &str, window: bool) -> Self {
+        Self {
             next: oldest,
+            stable_until: oldest,
+            window,
             frontier: oldest,
             needle: fold(query),
             text: String::new(),
             map: Vec::new(),
             utf16: 0,
             matches: Vec::new(),
-        })
+        }
     }
 
     /// Only immutable history is retained between pages. A shift can
@@ -149,6 +158,7 @@ impl Scan {
         let delta = delta.min(depth as u64) as i32;
         let oldest = -(depth as i32);
         self.next = (self.next - delta).max(oldest);
+        self.stable_until = (self.stable_until - delta).max(oldest);
         let lost = self
             .matches
             .partition_point(|hit| hit[0].row - delta < oldest);
@@ -167,8 +177,14 @@ impl Scan {
     }
 
     pub fn advance(&mut self, term: &Terminal) -> Result<bool> {
+        self.advance_page(term, false)
+    }
+
+    pub fn advance_page(&mut self, term: &Terminal, live: bool) -> Result<bool> {
         let Self {
             next,
+            stable_until,
+            window,
             frontier,
             needle,
             text,
@@ -179,21 +195,26 @@ impl Scan {
         let raw = term.screen.0;
         let rows = i32::from(term.size.rows);
         let cols = i32::from(term.size.cols);
-        let page = (65536 / cols).min(128);
+        // A live view yields often on deep history but validates the last
+        // short history suffix and the mutable screen in a single turn.
+        let page = (65536 / cols).min(if live { 32 } else { 128 });
         // Cover any intervening scroll as well as a fresh page. Do not
         // split mutable rows over two versions. Bound catch-up to one
         // maximum frame of cells, surfacing excessive work explicitly.
         if *frontier - *next > 1_048_576 / cols {
             return Err(Error::Limit);
         }
-        let stop = if *frontier == 0 || *frontier + page >= rows {
+        let last_page = if live { 0 } else { rows };
+        let stop = if *window {
+            *next + rows
+        } else if *frontier == 0 || *frontier + page >= last_page {
             rows
         } else {
             (*frontier + page).min(0)
         };
         for y in *next..stop {
             let row = term.text_row(raw, y)?;
-            let wrapped = row.wrapped && y + 1 < i32::from(term.size.rows);
+            let wrapped = row.wrapped && (if *window { y + 1 < stop } else { y + 1 < rows });
             let mut end = row.cells.len();
             if !wrapped {
                 while end > 0 && row.cells[end - 1].glyph() == " " {
@@ -201,9 +222,14 @@ impl Scan {
                 }
             }
             for cell in row.cells[..end].iter().filter(|c| c.printable()) {
-                let part = fold(cell.glyph());
-                *utf16 += part.encode_utf16().count();
-                text.push_str(&part);
+                if let [byte @ 0..=127] = cell.glyph().as_bytes() {
+                    *utf16 += 1;
+                    text.push(char::from(byte.to_ascii_lowercase()));
+                } else {
+                    let part = fold(cell.glyph());
+                    *utf16 += part.encode_utf16().count();
+                    text.push_str(&part);
+                }
                 map.resize(
                     text.len(),
                     Span {
@@ -229,13 +255,16 @@ impl Scan {
                 }
                 matches.push(spans);
             }
+            if y < 0 {
+                *stable_until = y + 1;
+            }
             text.clear();
             map.clear();
             *utf16 = 0;
         }
         *next = stop;
         *frontier = stop;
-        Ok(stop == i32::from(term.size.rows))
+        Ok(*window || stop == rows)
     }
 }
 
