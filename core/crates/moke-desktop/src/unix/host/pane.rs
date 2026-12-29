@@ -1,0 +1,370 @@
+// Copyright (C) 2026 briqt
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use super::*;
+use crate::{
+    control::Inbox,
+    remote::{Login, sessions::Link},
+    unix::{Process, Started, local_seed},
+};
+use moke_kernel::{
+    control::{Admission, Notice, OperationId},
+    rules::{Context, Source},
+    session::Session,
+};
+use moke_vt::engine::{Mutation, VtFrameRequest};
+
+pub(super) struct Pane {
+    pub view: u64,
+    name: String,
+    id: String,
+    pub session: Session,
+    inbox: Inbox,
+    pub opening: Option<(u64, Flag)>,
+    pub remote: Option<(Arc<Login>, Arc<Link>)>,
+    started: Option<Started>,
+    process: Option<Process>,
+    monitor: tokio::task::JoinHandle<()>,
+    pub context: Context,
+    pub stage: Stage,
+    pub question: u64,
+    pub dirty: bool,
+    size: Size,
+    last: Value,
+}
+
+impl Pane {
+    pub async fn open<W: Wake + Send + Sync + 'static>(
+        w: &Window<'_, W>,
+        c: &Command,
+    ) -> Result<Self> {
+        let d = w.desktop;
+        let view = c.view;
+        let owner = OperationId {
+            instance: d.port.instance(),
+            serial: view,
+        };
+        let inbox = d.listen(owner).ok_or("rejected")?;
+        let mut seed = local_seed(format!("local-{view}"), w.size);
+        let mut remote = None;
+        let mut started = None;
+        let (name, port, membership, connector) = if let Some(reference) = c.args.get("host") {
+            let host = d.catalog.resolve(reference).await?;
+            if host.card["tmux"] == true || host.card["auth"] != "password" {
+                return Err("unsupported");
+            }
+            let name = host.card["address"].as_str().ok_or("invalid")?.to_owned();
+            let shared = w.shared.clone();
+            let login = Login::new(
+                d.port.clone(),
+                host.clone(),
+                view,
+                d.catalog.clone(),
+                c.cancel.clone(),
+                move |event, body| shared.events.notify(view, event, body),
+            );
+            let port = login.port()?;
+            let link = d.sessions.first(host).await?;
+            let options = match link.options() {
+                Ok(options) => options,
+                Err(code) => {
+                    d.sessions.rejected(&link).await;
+                    d.sessions.close(&link).await;
+                    return Err(code);
+                }
+            };
+            seed.id = link.scope.connection_id.clone();
+            seed.target = login.host.target.clone();
+            let (membership, connector) = options.link(d.ssh.clone());
+            d.sessions.adopt(&link);
+            d.register(login.clone());
+            remote = Some((login, link));
+            (name, port, membership, connector)
+        } else {
+            let launch = if let Some(home) = &w.isolated_home {
+                #[cfg(target_os = "macos")]
+                let (program, args) = ("/bin/zsh", vec!["-f".into()]);
+                #[cfg(target_os = "linux")]
+                let (program, args) = ("/bin/bash", vec!["--noprofile".into(), "--norc".into()]);
+                Launch::isolated(
+                    home,
+                    home,
+                    program.as_ref(),
+                    args,
+                    env!("CARGO_PKG_VERSION"),
+                )
+            } else {
+                Launch::automatic(env!("CARGO_PKG_VERSION"), &w.locale)
+            }
+            .map_err(|_| "shell")?;
+            let name = launch.name.clone();
+            let (membership, connector, receipt) = launch.link_observed();
+            started = Some(receipt);
+            (name, d.port.clone(), membership, connector)
+        };
+        let id = seed.id.clone();
+        let admitted =
+            port.open_session(owner, seed, membership, connector).await == Ok(Admission::Accepted);
+        let Some(session) = (if admitted {
+            port.session(owner).await.ok().flatten()
+        } else {
+            None
+        }) else {
+            if let Some((_, link)) = &remote {
+                d.unregister(view);
+                d.sessions.rejected(link).await;
+                d.sessions.close(link).await;
+            }
+            if admitted {
+                let _ = port.dispose(owner).await;
+            }
+            return Err("start");
+        };
+        let tx = w.tx.clone();
+        let watch = session.clone();
+        let monitor = tokio::spawn(async move {
+            let mut through = 0;
+            loop {
+                let update = watch.next(through).await.ok();
+                if let Some(s) = &update {
+                    through = s.through;
+                }
+                let last = update.as_ref().is_none_or(|s| s.stage.terminal());
+                let (ack, wait) = oneshot::channel();
+                if tx
+                    .send(Work::Update(view, update.map(Box::new), ack))
+                    .await
+                    .is_err()
+                    || last
+                    || wait.await.is_err()
+                {
+                    break;
+                }
+            }
+        });
+        Ok(Self {
+            view,
+            id,
+            name,
+            session,
+            inbox,
+            remote,
+            started,
+            process: None,
+            monitor,
+            opening: Some((c.id, c.cancel.clone())),
+            stage: Stage::Connecting,
+            context: Context::default(),
+            size: w.size,
+            dirty: false,
+            question: 0,
+            last: Value::Null,
+        })
+    }
+
+    pub fn cancelled(&self) -> bool {
+        self.opening
+            .as_ref()
+            .is_some_and(|(_, flag)| flag.load(Ordering::Acquire))
+    }
+
+    pub fn publish<W: Wake>(&mut self, events: &Events<W>) {
+        let (phase, stage) = match self.stage {
+            Stage::Ready => ("ready", "ready"),
+            Stage::Asking => ("starting", "asking"),
+            Stage::Ended => ("ended", "disconnected"),
+            s if s.terminal() => ("failed", "disconnected"),
+            _ => ("starting", "connecting"),
+        };
+        let body = json!({"source":if self.remote.is_some(){"saved"}else{"local"},
+            "name":self.name,"title":self.name,"phase":phase,"stage":stage,"attempt":self.view,
+            "question":self.question,"paneSample":0});
+        if body != self.last {
+            events.notify(self.view, "session", body.clone());
+            self.last = body;
+        }
+    }
+    pub fn update<W: Wake>(&mut self, events: &Events<W>, snap: Option<&Snapshot>) {
+        if self.cancelled() {
+            return;
+        }
+        self.stage = snap.map_or(Stage::Failed, |s| s.stage);
+        self.question = snap.map_or(0, |s| s.question);
+        self.dirty = snap.is_some();
+        self.publish(events);
+        if (self.stage == Stage::Ready || self.stage.terminal())
+            && let Some((id, _)) = self.opening.take()
+        {
+            let result = if self.stage == Stage::Ready {
+                Ok(Some(json!({"view":self.view})))
+            } else {
+                Err(self.remote.as_ref().map_or("shell", |(login, _)| {
+                    login.failure(snap.and_then(|s| s.failure.as_ref()))
+                }))
+            };
+            events.complete_open(self.view, id, result);
+        }
+    }
+    pub async fn show(&mut self, visible: bool, binding: u64, size: Size) {
+        let mut ctx = self.context;
+        if ctx.visible != visible {
+            ctx.epoch += 1;
+            ctx.visible = visible;
+        }
+        let resize = visible && self.size != size;
+        if self.context == ctx && !resize {
+            return;
+        }
+        let ok = self
+            .session
+            .turn(move |d| {
+                if !visible {
+                    d.detach(binding as i64);
+                }
+                d.context(ctx, ctx.epoch as u64)?;
+                if resize {
+                    d.control(Mutation::Resize { size, anchor: None })?;
+                }
+                Ok::<_, moke_vt::Error>(())
+            })
+            .await;
+        if matches!(ok, Ok(Ok(()))) {
+            self.context = ctx;
+            if visible {
+                self.size = size;
+                self.dirty = true;
+            }
+        }
+    }
+    pub async fn capture(&self, binding: u64) -> Result<(Frame, VtFrameStamp)> {
+        let id = self.id.clone();
+        let size = self.size;
+        self.session
+            .turn(move |d| {
+                let t = d.terminal();
+                let first = t.reading().map_or(0, |r| r.row.min(0));
+                let rows = usize::from(size.rows);
+                let batch = 256.min(65536 / usize::from(size.cols));
+                let mut frame = t.read_rows(t.version(), first, rows.min(batch))?;
+                while frame.rows.len() < rows {
+                    let n = frame.rows.len();
+                    let mut more =
+                        t.read_rows(frame.version, first + n as i32, batch.min(rows - n))?;
+                    for row in &mut more.rows {
+                        for cell in &mut row.cells {
+                            if let Some(index) = &mut cell.link_index {
+                                *index += frame.links.len();
+                            }
+                        }
+                    }
+                    frame.rows.extend(more.rows);
+                    frame.links.extend(more.links);
+                }
+                let stamp = d
+                    .frame(VtFrameRequest {
+                        session_id: id,
+                        binding: binding as i64,
+                        window_id: 1,
+                        first_row: first,
+                        shift: Some(frame.shift as i64),
+                        extra_rows: 0,
+                        base_id: 0,
+                        pending_id: 0,
+                        part: 0,
+                    })?
+                    .stamp()
+                    .clone();
+                Ok::<_, moke_vt::Error>((frame, stamp))
+            })
+            .await
+            .map_err(|_| "closed")?
+            .map_err(|_| "frame")
+    }
+
+    pub async fn write(
+        &self,
+        question: u64,
+        key: Option<VtInput>,
+        text: Option<InputText>,
+    ) -> Result<()> {
+        self.session
+            .turn(move |d| {
+                let input = match (key, text) {
+                    (Some(key), None) => Input::Encode(key, 1),
+                    (None, Some(mut text)) => {
+                        let text = std::mem::take(&mut *text);
+                        if question != 0 {
+                            return d
+                                .paste_answer(question, text)
+                                .map(|_| ())
+                                .map_err(|_| "stale");
+                        }
+                        Input::Bytes(text.into_bytes())
+                    }
+                    _ => return Err("invalid"),
+                };
+                let _ = d.terminal().read_from(None);
+                match d.typed(question, input, Source::User) {
+                    InputResult::Accepted => Ok(()),
+                    InputResult::Busy => Err("busy"),
+                    _ => Err("stale"),
+                }
+            })
+            .await
+            .map_err(|_| "closed")?
+    }
+    pub async fn foreground(&mut self) -> Foreground {
+        if self.stage.terminal() {
+            return Foreground::Idle;
+        }
+        if let Some(started) = &mut self.started
+            && let Ok(process) = started.try_recv()
+        {
+            self.process = process.ok();
+            self.started = None;
+        }
+        if let Some(p) = &self.process {
+            p.foreground().await
+        } else {
+            Foreground::Unknown
+        }
+    }
+
+    pub async fn close(mut self, d: &Desktop) -> Result<()> {
+        self.monitor.abort();
+        d.unregister(self.view);
+        self.session.stop();
+        let op = self.inbox.owner();
+        let stopped = tokio::time::timeout(Duration::from_secs(5), async {
+            while let Some(item) = self.inbox.next().await {
+                if matches!(item,Notice::Terminal{op:id,..} if id==op) {
+                    return true;
+                }
+            }
+            false
+        })
+        .await
+        .unwrap_or(false);
+        let _ = d.port.dispose(op).await;
+        if let Some((_, link)) = self.remote {
+            d.sessions.close(&link).await;
+        }
+        let reaped = tokio::time::timeout(Duration::from_secs(5), async {
+            if let Some(started) = self.started {
+                self.process = started.await.ok().and_then(|r| r.ok());
+            }
+            if let Some(process) = self.process {
+                process.reaped().await.is_ok()
+            } else {
+                true
+            }
+        })
+        .await
+        .unwrap_or(false);
+        if stopped && reaped {
+            Ok(())
+        } else {
+            Err("close")
+        }
+    }
+}
