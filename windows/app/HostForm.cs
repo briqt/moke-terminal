@@ -35,7 +35,7 @@ public sealed partial class MainWindow
     {
         var field = new TextBox
         {
-            Header = new TextBlock { Text = required ? label + " *" : label, Style = StyleFor("Subtle") },
+            Header = FormLabel(required ? label + " *" : label),
             IsSpellCheckEnabled = false, IsTextPredictionEnabled = false, Text = value, MinWidth = 0
         };
         AutomationProperties.SetName(field, label);
@@ -46,20 +46,8 @@ public sealed partial class MainWindow
     private void EditHost(RemoteHost? original, bool delete = false)
     {
         if (original?.Config == true || hostWrite || !browsing || modal || host.Closing) return;
-        var page = new StackPanel { MaxWidth = 720, Padding = new Thickness(16, 16, 32, 24), Spacing = 14 };
-        var title = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        var back = new Button { Style = StyleFor("Tool"), Content = new FontIcon { Glyph = "\uE72B", FontSize = 14 } };
-        Describe(back, Strings.Back);
-        back.Click += (_, _) => ShowList();
-        title.Children.Add(back);
-        title.Children.Add(new TextBlock
-        {
-            Text = delete ? Strings.DeleteHost : original == null ? Strings.AddHost : Strings.EditHost,
-            FontSize = 20, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center
-        });
-        page.Children.Add(title);
-        var fields = new StackPanel { Spacing = 12, Margin = new Thickness(36, 0, 0, 0) };
-        page.Children.Add(fields);
+        var (surface, fields, _) = FormPage(
+            delete ? Strings.DeleteHost : original == null ? Strings.AddHost : Strings.EditHost, ShowList);
         var name = HostField(Strings.HostName, original?.Name ?? "");
         var group = HostField(Strings.HostGroup, original?.Group ?? "");
         var user = HostField(Strings.UserName, original?.User ?? "", true);
@@ -131,9 +119,8 @@ public sealed partial class MainWindow
             }
             void LayoutFields()
             {
-                bool small = page.ActualWidth < 548;
+                bool small = surface.ActualWidth < NarrowFormWidth;
                 bool single = !transport.Telnet && small;
-                fields.Margin = new Thickness(small ? 0 : 36, 0, 0, 0);
                 if (single && endpoint.RowDefinitions.Count == 1)
                     endpoint.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
                 Grid.SetColumnSpan(user, small ? 5 : 1);
@@ -145,22 +132,18 @@ public sealed partial class MainWindow
                 Grid.SetRow(colon, row);
                 Grid.SetRow(port, row);
             }
-            page.SizeChanged += (_, _) => LayoutFields();
-            var editor = EditLogin(page, credentials, fields, original, multiplexer, transport, address);
+            surface.SizeChanged += (_, _) => LayoutFields();
+            var editor = EditLogin(fields, credentials, original, multiplexer, transport, address);
             login = editor.Apply;
             refreshJumps = editor.Refresh;
             transport.Bind(fields, user, port, credentials, mux, editor.Startup, editor.Jump, LayoutFields);
         }
         var issue = new StackPanel { Spacing = 8, Visibility = Visibility.Collapsed };
         fields.Children.Add(issue);
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8 };
-        fields.Children.Add(actions);
         var connect = new Button { Content = Strings.SaveConnect, Style = StyleFor("AccentButtonStyle") };
         var save = new Button { Content = delete ? Strings.Delete : Strings.Save };
         var cancel = new Button { Content = Strings.Cancel };
-        if (!delete) actions.Children.Add(connect);
-        actions.Children.Add(save);
-        actions.Children.Add(cancel);
+        fields.Children.Add(delete ? FormActions(save, cancel) : FormActions(null, connect, save, cancel));
         editorFocus = delete ? cancel : name;
         connect.Click += (_, _) => Submit(true);
         save.Click += (_, _) => Submit(false);
@@ -184,7 +167,7 @@ public sealed partial class MainWindow
             if (hostWrite) return;
             ReadHosts(error =>
             {
-                if (editPage != page || hostWrite) return;
+                if (editPage != fields || hostWrite) return;
                 if (error != "" && error != "unsupported") { Warning(error); return; }
                 refreshJumps?.Invoke();
                 if (original == null)
@@ -224,7 +207,7 @@ public sealed partial class MainWindow
 
         void Submit(bool andConnect)
         {
-            if (hostWrite || !browsing || modal || editPage != page) return;
+            if (hostWrite || !browsing || modal || editPage != fields) return;
             System.Text.Json.Nodes.JsonObject args;
             if (delete) args = original!.Reference();
             else if (RemoteHost.Draft(original, name.Text, group.Text, user.Text, address.Text, port.Text, out args,
@@ -289,8 +272,8 @@ public sealed partial class MainWindow
         HostList.IsEnabled = false;
         HostList.Visibility = Visibility.Collapsed;
         HostEditor.Visibility = Visibility.Visible;
-        editPage = page;
-        HostEditor.Content = new Grid { Children = { page } };
+        editPage = fields;
+        HostEditor.Content = surface;
         HostEditor.ChangeView(null, 0, null, true);
         Root.UpdateLayout();
         EnterPage(HostEditor);
