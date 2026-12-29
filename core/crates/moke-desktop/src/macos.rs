@@ -29,11 +29,14 @@ static ACTIVE: AtomicBool = AtomicBool::new(false);
 #[unsafe(no_mangle)]
 unsafe extern "C" fn moke_create(
     abi: u32,
-    wake: extern "C" fn(usize),
+    wake: Option<extern "C" fn(usize)>,
     context: usize,
     locale: *const c_char,
     home: *const c_char,
 ) -> *mut App {
+    let Some(wake) = wake else {
+        return ptr::null_mut();
+    };
     if abi != ABI || locale.is_null() || ACTIVE.swap(true, Ordering::AcqRel) {
         return ptr::null_mut();
     }
@@ -64,31 +67,45 @@ fn guard(call: impl FnOnce() -> i32) -> i32 {
     catch_unwind(AssertUnwindSafe(call)).unwrap_or(PANIC)
 }
 
+// A nullable C pointer must never enter an exported function as a Rust
+// reference. The caller owns the live handle and serializes UI calls.
+fn enter(app: *const App, call: impl FnOnce(&App) -> i32) -> i32 {
+    guard(|| match unsafe { app.as_ref() } {
+        Some(app) => call(app),
+        None => INVALID,
+    })
+}
+
 #[unsafe(no_mangle)]
-unsafe extern "C" fn moke_command(app: &App, id: u64, bytes: *const u8, len: usize) -> i32 {
-    if bytes.is_null() || len > 1024 * 1024 {
-        return INVALID;
-    }
-    guard(|| app.command(id, unsafe { slice::from_raw_parts(bytes, len) }))
+unsafe extern "C" fn moke_command(app: *const App, id: u64, bytes: *const u8, len: usize) -> i32 {
+    enter(app, |app| {
+        if bytes.is_null() || len > 1024 * 1024 {
+            return INVALID;
+        }
+        app.command(id, unsafe { slice::from_raw_parts(bytes, len) })
+    })
 }
 #[unsafe(no_mangle)]
-extern "C" fn moke_cancel(app: &App, id: u64) -> i32 {
-    guard(|| app.cancel(id))
+extern "C" fn moke_cancel(app: *const App, id: u64) -> i32 {
+    enter(app, |h| h.cancel(id))
 }
 #[unsafe(no_mangle)]
-unsafe extern "C" fn moke_poll(app: &App, buf: *mut u8, cap: usize, len: &mut usize) -> i32 {
-    if (cap != 0 && buf.is_null()) || cap > isize::MAX as usize {
-        return INVALID;
-    }
-    guard(|| {
-        app.poll(
+unsafe extern "C" fn moke_poll(app: *const App, buf: *mut u8, cap: usize, len: *mut usize) -> i32 {
+    enter(app, |h| {
+        if len.is_null() || (cap != 0 && buf.is_null()) || cap > isize::MAX as usize {
+            return INVALID;
+        }
+        let mut n = 0;
+        let status = h.poll(
             if cap == 0 {
                 &mut []
             } else {
                 unsafe { slice::from_raw_parts_mut(buf, cap) }
             },
-            len,
-        )
+            &mut n,
+        );
+        unsafe { len.write(n) };
+        status
     })
 }
 #[repr(C)]
@@ -99,9 +116,9 @@ struct Grid {
     height: u16,
 }
 #[unsafe(no_mangle)]
-extern "C" fn moke_surface(app: &App, focus: Focus, g: Grid) -> i32 {
-    guard(|| {
-        app.surface(
+extern "C" fn moke_surface(app: *const App, focus: Focus, g: Grid) -> i32 {
+    enter(app, |h| {
+        h.surface(
             focus,
             Size {
                 cols: g.cols,
@@ -114,21 +131,21 @@ extern "C" fn moke_surface(app: &App, focus: Focus, g: Grid) -> i32 {
 }
 #[unsafe(no_mangle)]
 unsafe extern "C" fn moke_text(
-    app: &App,
+    app: *const App,
     focus: Focus,
     bytes: *const u8,
     len: usize,
     paste: u8,
 ) -> i32 {
-    if bytes.is_null() || len > 1024 * 1024 {
-        return INVALID;
-    }
-    guard(
-        || match std::str::from_utf8(unsafe { slice::from_raw_parts(bytes, len) }) {
-            Ok(text) => app.text(focus, text, paste != 0),
+    enter(app, |h| {
+        if bytes.is_null() || len > 1024 * 1024 {
+            return INVALID;
+        }
+        match std::str::from_utf8(unsafe { slice::from_raw_parts(bytes, len) }) {
+            Ok(text) => h.text(focus, text, paste != 0),
             Err(_) => INVALID,
-        },
-    )
+        }
+    })
 }
 
 fn key(code: u16, scalar: u32, modifiers: u8) -> Option<VtInput> {
@@ -194,30 +211,54 @@ fn key(code: u16, scalar: u32, modifiers: u8) -> Option<VtInput> {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn moke_key(app: &App, focus: Focus, code: u16, scalar: u32, modifiers: u8) -> i32 {
-    guard(|| key(code, scalar, modifiers).map_or(PASS, |k| app.key(focus, k)))
+extern "C" fn moke_key(
+    app: *const App,
+    focus: Focus,
+    code: u16,
+    scalar: u32,
+    modifiers: u8,
+) -> i32 {
+    enter(app, |h| {
+        key(code, scalar, modifiers).map_or(PASS, |k| h.key(focus, k))
+    })
 }
 #[unsafe(no_mangle)]
-extern "C" fn moke_presented(app: &App, binding: u64, serial: u64) {
-    let _ = guard(|| {
-        app.presented(binding, serial);
+extern "C" fn moke_presented(app: *const App, binding: u64, serial: u64) {
+    let _ = enter(app, |h| {
+        h.presented(binding, serial);
         OK
     });
 }
 #[unsafe(no_mangle)]
-extern "C" fn moke_shutdown(app: &App) {
-    app.shutdown();
+extern "C" fn moke_shutdown(app: *const App) {
+    let _ = enter(app, |h| {
+        h.shutdown();
+        OK
+    });
 }
-#[unsafe(no_mangle)]
-unsafe extern "C" fn moke_destroy(app: *mut App) -> i32 {
+
+unsafe fn release(app: *mut App, abandoned: bool) -> i32 {
     guard(|| {
-        if app.is_null() || !unsafe { &*app }.drained() {
+        if app.is_null() {
+            return INVALID;
+        }
+        if !abandoned && !unsafe { &*app }.drained() {
             return BUSY;
         }
+        // Host::drop revokes admission and joins the worker. No signal can
+        // reference the caller's context after this returns.
         drop(unsafe { Box::from_raw(app) });
         ACTIVE.store(false, Ordering::Release);
         OK
     })
+}
+#[unsafe(no_mangle)]
+unsafe extern "C" fn moke_destroy(app: *mut App) -> i32 {
+    unsafe { release(app, false) }
+}
+#[unsafe(no_mangle)]
+unsafe extern "C" fn moke_abandon(app: *mut App) -> i32 {
+    unsafe { release(app, true) }
 }
 
 #[test]
@@ -239,5 +280,50 @@ fn control_letters_use_keyboard_positions_even_with_another_layout() {
                 modifiers: 4
             })
         );
+    }
+}
+
+#[test]
+fn nullable_c_inputs_and_abandonment_do_not_strand_the_host() {
+    extern "C" fn signal(_: usize) {}
+    let null = ptr::null_mut();
+    let f = Focus::default();
+    unsafe {
+        assert!(moke_create(ABI, None, 0, c"en".as_ptr(), ptr::null()).is_null());
+        assert!(moke_create(ABI, Some(signal), 0, ptr::null(), ptr::null()).is_null());
+        assert_eq!(moke_destroy(null), INVALID);
+        assert_eq!(moke_abandon(null), INVALID);
+        assert_eq!(moke_cancel(null, 1), INVALID);
+        assert_eq!(moke_command(null, 1, b"x".as_ptr(), 1), INVALID);
+        assert_eq!(moke_text(null, f, b"x".as_ptr(), 1, 0), INVALID);
+        assert_eq!(moke_key(null, f, 0, 0, 0), INVALID);
+        assert_eq!(
+            moke_surface(
+                null,
+                f,
+                Grid {
+                    cols: 80,
+                    rows: 24,
+                    width: 8,
+                    height: 18
+                }
+            ),
+            INVALID
+        );
+        assert_eq!(moke_poll(null, ptr::null_mut(), 0, &mut 0), INVALID);
+        moke_shutdown(null);
+        moke_presented(null, 0, 0);
+        frame::test_null(null);
+        for _ in 0..2 {
+            let app = moke_create(ABI, Some(signal), 0, c"en".as_ptr(), ptr::null());
+            assert!(!app.is_null());
+            assert_eq!(moke_destroy(app), BUSY);
+            assert_eq!(moke_command(app, 1, ptr::null(), 1), INVALID);
+            assert_eq!(moke_text(app, f, ptr::null(), 1, 0), INVALID);
+            assert_eq!(moke_poll(app, ptr::null_mut(), 1, &mut 0), INVALID);
+            assert_eq!(moke_poll(app, ptr::null_mut(), 0, ptr::null_mut()), INVALID);
+            frame::test_null(app);
+            assert_eq!(moke_abandon(app), OK);
+        }
     }
 }
