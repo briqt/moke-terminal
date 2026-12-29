@@ -207,7 +207,8 @@ public sealed partial class SessionRow : UserControl
             ? operation.Question != null ? Strings.LoginStage("login") : Strings.RemoteChange(operation.Create, operation.Name)
             : Remote?.Stage switch
         {
-            null or "ready" => Strings.Detail(State, (int)((Environment.TickCount64 - updated) / 1000)),
+            // Which host it is matters most while the remote session is still to be chosen.
+            null or "ready" or "selecting" => Strings.Detail(State, (int)((Environment.TickCount64 - updated) / 1000)),
             "disconnected" => Strings.Disconnected,
             var stage => Strings.LoginStage(stage)
         };
