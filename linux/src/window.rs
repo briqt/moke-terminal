@@ -6,6 +6,8 @@ mod find;
 mod keys;
 mod pointer;
 mod remote;
+mod reports;
+mod settings;
 #[cfg(test)]
 mod tests;
 
@@ -61,6 +63,7 @@ pub struct Window {
     screen: Terminal,
     mouse: pointer::PointerState,
     find: find::Find,
+    settings: settings::Settings,
     toast: adw::ToastOverlay,
     messages: RefCell<Vec<glib::WeakRef<adw::Toast>>>,
     controls: controls::Controls,
@@ -130,7 +133,6 @@ impl Window {
             .build();
         // A window breakpoint temporarily unmaps its content. Keep the
         // terminal and its input context live throughout interactive resizing.
-        let threshold = 248 + 80 * grid.width + 2 * PAD;
         window.connect_realize(glib::clone!(
             #[weak]
             screen,
@@ -147,7 +149,7 @@ impl Window {
                     #[weak]
                     split,
                     move |_| {
-                        let narrow = split.width() < threshold;
+                        let narrow = split.width() < 248 + 80 * screen.grid().width + 2 * PAD;
                         if split.width() > 0 && narrow != split.is_collapsed() {
                             if narrow {
                                 wide_sidebar.set(split.shows_sidebar());
@@ -171,6 +173,7 @@ impl Window {
             screen,
             mouse: Default::default(),
             find: find::Find::new(),
+            settings: settings::Settings::new(),
             title: adw::WindowTitle::new("Moke Terminal", ""),
             list: gtk::ListBox::new(),
             toast: adw::ToastOverlay::new(),
@@ -699,7 +702,10 @@ impl Window {
         if self.retired.borrow_mut().remove(&id) {
             return;
         }
-        if self.remote_result(id, &event) || self.copied(id, &event) {
+        if self.setting_result(id, &event)
+            || self.remote_result(id, &event)
+            || self.copied(id, &event)
+        {
             return;
         }
         let ok = event["status"] == "ok";
@@ -830,11 +836,18 @@ impl Window {
             self.controls.reconnect.set_visible(false);
         }
     }
+    fn should_confirm(&self) -> bool {
+        self.panes.borrow().len() <= 1 || self.settings.enabled("confirmClose")
+    }
     fn check_close(self: &Rc<Self>, view: u64) {
         if self.closing.get() || self.confirming.get() || self.checking.get().is_some() {
             return;
         }
         if view != 0 && self.check_remote_close(view) {
+            return;
+        }
+        if view > 0 && !self.should_confirm() {
+            self.close(view);
             return;
         }
         let mut command = json!({"op":"foreground"});

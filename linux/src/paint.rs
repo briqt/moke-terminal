@@ -10,25 +10,29 @@ use gtk::{
 use moke_vt::{Frame, Size, Width};
 
 pub const PAD: i32 = 12;
-const FONT: &str = "Monospace 11";
 
 pub struct Grid {
     layout: pango::Layout,
     fonts: [pango::FontDescription; 4],
+    pub font_size: i32,
     pub width: i32,
     pub height: i32,
 }
 
 impl Grid {
-    pub fn new(widget: &impl IsA<gtk::Widget>) -> Self {
+    pub fn new(widget: &impl IsA<gtk::Widget>, font_size: i32) -> Self {
         let layout = widget.create_pango_layout(Some("M"));
         let fonts = [
-            FONT,
-            "Monospace Bold 11",
-            "Monospace Italic 11",
-            "Monospace Bold Italic 11",
+            "Monospace",
+            "Monospace Bold",
+            "Monospace Italic",
+            "Monospace Bold Italic",
         ]
-        .map(pango::FontDescription::from_string);
+        .map(|name| {
+            let mut desc = pango::FontDescription::from_string(name);
+            desc.set_size(font_size * pango::SCALE / 2);
+            desc
+        });
         layout.set_font_description(Some(&fonts[0]));
         layout.set_auto_dir(false);
         layout.set_single_paragraph_mode(true);
@@ -36,6 +40,7 @@ impl Grid {
         Self {
             layout,
             fonts,
+            font_size,
             width: width.max(1),
             height: height.max(1) + 2,
         }

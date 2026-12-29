@@ -1,0 +1,345 @@
+// Copyright (C) 2026 briqt
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use super::*;
+use std::collections::HashMap;
+
+#[derive(Copy, Clone, PartialEq)]
+enum Request {
+    Load,
+    Save,
+    Shells,
+    Notice,
+    Reports,
+    Delete,
+}
+
+const THEMES: [&str; 3] = ["system", "light", "dark"];
+pub(super) struct Settings {
+    pub dialog: adw::PreferencesDialog,
+    pub theme: adw::ComboRow,
+    pub font: adw::SpinRow,
+    shell: adw::ComboRow,
+    shells: RefCell<Vec<Value>>,
+    switches: Vec<(&'static str, adw::SwitchRow)>,
+    values: RefCell<Value>,
+    updating: Cell<bool>,
+    pending: RefCell<HashMap<u64, Request>>,
+}
+
+impl Settings {
+    pub fn new() -> Self {
+        let dialog = adw::PreferencesDialog::builder()
+            .title(tr("Settings", "设置"))
+            .search_enabled(false)
+            .build();
+        let page = adw::PreferencesPage::new();
+        dialog.add(&page);
+        let appearance = adw::PreferencesGroup::builder()
+            .title(tr("Appearance", "外观"))
+            .build();
+        let theme = adw::ComboRow::builder()
+            .title(tr("Theme", "主题"))
+            .model(&gtk::StringList::new(&[
+                tr("System", "跟随系统"),
+                tr("Light", "浅色"),
+                tr("Dark", "深色"),
+            ]))
+            .build();
+        let font = adw::SpinRow::with_range(6., 36., 0.5);
+        font.set_title(tr("Font size (pt)", "字号（磅）"));
+        font.set_digits(1);
+        appearance.add(&theme);
+        appearance.add(&font);
+        page.add(&appearance);
+        let sessions = adw::PreferencesGroup::builder()
+            .title(tr("Sessions", "会话"))
+            .build();
+        let shell = adw::ComboRow::builder()
+            .title(tr("Default shell", "默认 Shell"))
+            .sensitive(false)
+            .build();
+        sessions.add(&shell);
+        page.add(&sessions);
+        let input = adw::PreferencesGroup::builder()
+            .title(tr("Terminal input", "终端输入"))
+            .build();
+        page.add(&input);
+        let mut switches = Vec::new();
+        for (group, key, title) in [
+            (
+                &sessions,
+                "newTabAtHome",
+                tr(
+                    "Open new tabs in the home directory",
+                    "新标签页从主目录打开",
+                ),
+            ),
+            (
+                &sessions,
+                "confirmClose",
+                tr("Ask before closing a session", "关闭会话前询问"),
+            ),
+            (
+                &input,
+                "copyOnSelect",
+                tr("Copy on selection", "选中即复制"),
+            ),
+            (
+                &input,
+                "rightClickPaste",
+                tr("Right-click to paste", "右键粘贴"),
+            ),
+            (
+                &input,
+                "tmuxScroll",
+                tr("Scroll in remote sessions", "远端会话滚动"),
+            ),
+        ] {
+            let row = adw::SwitchRow::builder().title(title).build();
+            group.add(&row);
+            switches.push((key, row));
+        }
+        Self {
+            dialog,
+            theme,
+            font,
+            shell,
+            shells: RefCell::default(),
+            switches,
+            values: RefCell::default(),
+            updating: Cell::default(),
+            pending: RefCell::default(),
+        }
+    }
+
+    pub fn enabled(&self, key: &str) -> bool {
+        self.values.borrow()[key]
+            .as_bool()
+            .unwrap_or(key == "confirmClose")
+    }
+
+    #[cfg(test)]
+    pub(super) fn ready(&self) -> bool {
+        self.pending.borrow().is_empty() && !self.values.borrow().is_null()
+    }
+    fn show_values(&self) {
+        self.updating.set(true);
+        let data = self.values.borrow();
+        self.theme
+            .set_selected(THEMES.iter().position(|s| data["theme"] == *s).unwrap_or(0) as u32);
+        self.font
+            .set_value(data["font"].as_f64().unwrap_or(21.) / 2.);
+        for (key, row) in &self.switches {
+            row.set_active(self.enabled(key));
+        }
+        let id = &data["defaultShell"];
+        let selected = self
+            .shells
+            .borrow()
+            .iter()
+            .position(|s| s == id)
+            .map_or(gtk::INVALID_LIST_POSITION, |n| n as u32);
+        self.shell.set_selected(selected);
+        self.updating.set(false);
+    }
+
+    fn show_shells(&self, data: &Value) {
+        let Some(items) = data["items"].as_array() else {
+            return;
+        };
+        let auto = items
+            .iter()
+            .find(|s| s["id"] == data["automatic"])
+            .and_then(|s| s["name"].as_str());
+        let names = gtk::StringList::new(&[]);
+        let label = tr("Automatic", "自动");
+        names.append(&auto.map_or_else(|| label.to_owned(), |s| format!("{label} ({s})")));
+        let mut ids = vec![Value::Null];
+        for item in items {
+            if let Some(name) = item["name"].as_str() {
+                names.append(name);
+                ids.push(item["id"].clone());
+            }
+        }
+        self.updating.set(true);
+        self.shells.replace(ids);
+        self.shell.set_model(Some(&names));
+        self.shell.set_sensitive(true);
+        self.show_values();
+    }
+}
+
+impl Window {
+    pub(super) fn install_settings(self: &Rc<Self>, bar: &adw::HeaderBar) {
+        let main = gio::Menu::new();
+        let actions = gio::SimpleActionGroup::new();
+        for (name, label) in [
+            ("settings", tr("Settings", "设置")),
+            ("reports", tr("Crash reports", "崩溃记录")),
+            ("about", tr("About Moke Terminal", "关于 Moke Terminal")),
+        ] {
+            main.append(Some(label), Some(&format!("appmenu.{name}")));
+            let action = gio::SimpleAction::new(name, None);
+            action.connect_activate(glib::clone!(
+                #[weak(rename_to=ui)]
+                self,
+                move |_, _| match name {
+                    "settings" => ui.show_settings(),
+                    "reports" => ui.reports(),
+                    _ => ui.about(),
+                }
+            ));
+            actions.add_action(&action);
+        }
+        self.window.insert_action_group("appmenu", Some(&actions));
+        bar.pack_end(
+            &gtk::MenuButton::builder()
+                .menu_model(&main)
+                .icon_name("open-menu-symbolic")
+                .tooltip_text(tr("Main menu", "主菜单"))
+                .build(),
+        );
+        let s = &self.settings;
+        s.theme.connect_selected_notify(glib::clone!(
+            #[weak(rename_to=ui)]
+            self,
+            move |row| {
+                if let Some(theme) = THEMES.get(row.selected() as usize) {
+                    ui.patch(json!({"theme":theme}));
+                }
+            }
+        ));
+        s.font.connect_value_notify(glib::clone!(
+            #[weak(rename_to=ui)]
+            self,
+            move |row| ui.patch(json!({"font":(row.value()*2.).round() as u32}))
+        ));
+        s.shell.connect_selected_notify(glib::clone!(
+            #[weak(rename_to=ui)]
+            self,
+            move |row| {
+                let selected = ui
+                    .settings
+                    .shells
+                    .borrow()
+                    .get(row.selected() as usize)
+                    .cloned();
+                if let Some(id) = selected {
+                    ui.patch(json!({"defaultShell":id}));
+                }
+            }
+        ));
+        for &(key, ref row) in &s.switches {
+            row.connect_active_notify(glib::clone!(
+                #[weak(rename_to=ui)]
+                self,
+                move |row| ui.patch(json!({(key):row.is_active()}))
+            ));
+        }
+        self.preference(Request::Load, json!({"op":"settings"}));
+        self.preference(Request::Notice, json!({"op":"crashNotice"}));
+    }
+
+    pub(super) fn show_settings(&self) {
+        self.preference(Request::Load, json!({"op":"settings"}));
+        self.preference(Request::Shells, json!({"op":"shells"}));
+        self.settings.dialog.present(Some(&self.window));
+    }
+    fn preference(&self, kind: Request, cmd: Value) {
+        if let Some(id) = self.request(cmd) {
+            self.settings.pending.borrow_mut().insert(id, kind);
+        } else if kind == Request::Save {
+            self.settings.show_values();
+            self.unsaved();
+        }
+    }
+    fn unsaved(&self) {
+        let message = tr("Settings weren't saved.", "设置未保存。");
+        if self.settings.dialog.is_mapped() {
+            self.settings
+                .dialog
+                .add_toast(adw::Toast::builder().title(message).timeout(5).build());
+        } else {
+            self.error(message);
+        }
+    }
+    pub(super) fn patch(&self, patch: Value) {
+        if !self.settings.updating.get() {
+            self.preference(Request::Save, json!({"op":"set","patch":patch}));
+        }
+    }
+    pub(super) fn reports(&self) {
+        self.preference(Request::Reports, json!({"op":"crashes"}));
+    }
+    pub(super) fn delete_report(&self, id: &str) {
+        self.preference(Request::Delete, json!({"op":"deleteCrash","reportId":id}));
+    }
+    pub(super) fn setting_result(self: &Rc<Self>, id: u64, event: &Value) -> bool {
+        let s = &self.settings;
+        let Some(kind) = s.pending.borrow_mut().remove(&id) else {
+            return false;
+        };
+        let data = &event["data"];
+        let ok = event["status"] == "ok";
+        match kind {
+            Request::Load | Request::Save => {
+                if ok {
+                    s.values.replace(data.clone());
+                    let scheme = match data["theme"].as_str() {
+                        Some("light") => adw::ColorScheme::ForceLight,
+                        Some("dark") => adw::ColorScheme::ForceDark,
+                        _ => adw::ColorScheme::Default,
+                    };
+                    adw::StyleManager::default().set_color_scheme(scheme);
+                    if let Some(size) = data["font"].as_u64() {
+                        self.screen.set_font(size as i32);
+                    }
+                } else if kind == Request::Save {
+                    self.unsaved();
+                } else {
+                    self.error(tr("Can't read settings.", "无法读取设置。"));
+                }
+                if !s.pending.borrow().values().any(|r| *r == Request::Save) {
+                    s.show_values();
+                }
+            }
+            Request::Shells if ok => s.show_shells(data),
+            Request::Shells => s.shell.set_sensitive(false),
+            Request::Notice => {
+                if ok && data["reportId"].is_string() {
+                    self.crash_notice();
+                }
+            }
+            Request::Reports if ok => self.show_reports(data),
+            Request::Delete if ok => self.reports(),
+            Request::Reports => self.error(tr("Can't read crash reports.", "无法读取崩溃记录。")),
+            Request::Delete => self.error(tr("Can't delete the report.", "无法删除崩溃记录。")),
+        }
+        true
+    }
+    fn about(&self) {
+        let dialog = adw::AboutDialog::builder()
+            .application_name("Moke Terminal")
+            .application_icon(crate::storage::APPLICATION)
+            .developer_name("briqt")
+            .version(env!("MOKE_VERSION"))
+            .license_type(gtk::License::Gpl30)
+            .build();
+        for file in [
+            "/usr/share/doc/moke-terminal/copyright",
+            "/usr/share/licenses/moke-terminal/copyright",
+        ] {
+            if let Ok(text) = std::fs::read_to_string(file) {
+                dialog.add_legal_section(
+                    tr("Third-party notices", "第三方声明"),
+                    None,
+                    gtk::License::Custom,
+                    Some(&glib::markup_escape_text(&text)),
+                );
+                break;
+            }
+        }
+        dialog.present(Some(&self.window));
+    }
+}

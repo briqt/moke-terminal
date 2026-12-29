@@ -90,6 +90,7 @@ fn desktop_session() {
     selection_and_search(&ui, &dir);
     paste_preview(&ui);
     exit_during_close_check(&ui);
+    settings_and_directory(&ui, &dir);
     let old = screen.context().unwrap();
     screen.preedit("zhong");
     assert!(screen.composing());
@@ -651,7 +652,14 @@ fn multiplex_session() {
     });
     r.button.emit_clicked();
     until("verified session", || {
-        known() && state()["remoteList"]["items"][0]["canManage"] == true
+        known()
+            && state()["remoteList"]["items"][0]["canManage"] == true
+            && state()["remoteList"]["ownToken"] == state()["remoteList"]["items"][0]["token"]
+    });
+    let generation = state()["remoteList"]["generation"].clone();
+    activate(2);
+    until("refreshed session list", || {
+        known() && state()["remoteList"]["generation"] != generation
     });
     capture(&ui, &dir, "remote-list.png");
     let row = r.list.row_at_index(0).unwrap();
@@ -714,4 +722,75 @@ fn multiplex_session() {
     });
     ui.shutdown();
     until("stopped", || ui.host.drained());
+}
+
+fn settings_and_directory(ui: &Rc<Window>, dir: &Path) {
+    let s = &ui.settings;
+    ui.show_settings();
+    until("settings", || s.ready() && s.dialog.is_mapped());
+    s.font.set_value(12.);
+    until("new font", || {
+        s.ready() && ui.screen.grid().font_size == 24 && ui.screen.fitted()
+    });
+    until("settings controls", || {
+        let Some(rect) = s.font.compute_bounds(&ui.window) else {
+            return false;
+        };
+        ui.window
+            .pick(
+                (rect.x() + rect.width() / 2.).into(),
+                (rect.y() + rect.height() / 2.).into(),
+                gtk::PickFlags::DEFAULT,
+            )
+            .is_some_and(|w| w == s.font || w.is_ancestor(&s.font))
+    });
+    capture(ui, dir, "settings.png");
+    s.font.set_value(10.5);
+    until("reset font", || {
+        s.ready() && ui.screen.grid().font_size == 21 && ui.screen.fitted()
+    });
+    s.dialog.close();
+    until("settings dismissed", || {
+        ui.window.visible_dialog().is_none() && ui.screen.context().is_some()
+    });
+    let original = ui.focus.get().view;
+    enter(
+        ui,
+        "mkdir nested && cd nested && printf '%s %s\\n' directory ready",
+    );
+    until("nested directory", || {
+        ui.screen.output().contains("directory ready")
+    });
+    for at_home in [false, true] {
+        ui.patch(json!({"newTabAtHome":at_home}));
+        until("preference saved", || {
+            s.ready() && s.enabled("newTabAtHome") == at_home
+        });
+        ui.open_pane(None);
+        until("new tab", || {
+            ui.screen.context().is_some() && !ui.screen.output().trim().is_empty()
+        });
+        enter(ui, "pwd >$HOME/path; printf '%s %s\\n' path recorded");
+        until("recorded path", || {
+            ui.screen.output().contains("path recorded")
+        });
+        let path = fs::read_to_string(dir.join("path")).unwrap();
+        assert_eq!(
+            Path::new(path.trim()),
+            if at_home {
+                dir.to_owned()
+            } else {
+                dir.join("nested")
+            }
+        );
+        ui.close(ui.focus.get().view);
+        until("source tab", || {
+            ui.focus.get().view == original && ui.screen.context().is_some()
+        });
+    }
+    ui.patch(json!({"newTabAtHome":false}));
+    enter(ui, "cd");
+    until("reset preference", || {
+        s.ready() && !s.enabled("newTabAtHome")
+    });
 }

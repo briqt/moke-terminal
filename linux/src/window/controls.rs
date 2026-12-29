@@ -179,6 +179,7 @@ impl Window {
         header.set_title_widget(Some(&adw::WindowTitle::new(tr("Sessions", "会话"), "")));
         side.add_top_bar(&header);
         let bar = adw::HeaderBar::new();
+        self.install_settings(&bar);
         self.install_remote(&bar);
         bar.set_title_widget(Some(&self.title));
         let menu = gtk::Button::from_icon_name("sidebar-show-symbolic");

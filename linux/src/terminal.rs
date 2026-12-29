@@ -14,7 +14,7 @@ mod imp {
 
     #[derive(Default)]
     pub struct Terminal {
-        pub(super) grid: OnceCell<Grid>,
+        pub(super) grid: RefCell<Option<Rc<Grid>>>,
         pub(super) owner: OnceCell<Weak<Window>>,
         pub(super) image: RefCell<Option<Image>>,
         pub(super) accepted: Cell<Option<Focus>>,
@@ -86,7 +86,7 @@ impl Terminal {
             .property("vexpand", true)
             .build();
         view.set_overflow(gtk::Overflow::Hidden);
-        view.imp().grid.get_or_init(|| Grid::new(&view));
+        view.imp().grid.replace(Some(Rc::new(Grid::new(&view, 21))));
         view
     }
     pub fn install(&self, owner: &Rc<Window>) {
@@ -95,8 +95,18 @@ impl Terminal {
         self.connect_has_focus_notify(|view| view.sync_im());
         input::install(self);
     }
-    pub fn grid(&self) -> &Grid {
-        self.imp().grid.get().unwrap()
+    pub fn grid(&self) -> Rc<Grid> {
+        self.imp().grid.borrow().as_ref().unwrap().clone()
+    }
+    pub fn set_font(&self, size: i32) {
+        if self.grid().font_size != size {
+            self.imp()
+                .grid
+                .replace(Some(Rc::new(Grid::new(self, size))));
+            self.resize();
+            self.cursor();
+            self.queue_draw();
+        }
     }
     pub fn owner(&self) -> Option<Rc<Window>> {
         self.imp().owner.get()?.upgrade()

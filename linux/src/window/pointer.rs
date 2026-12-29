@@ -36,7 +36,19 @@ impl Window {
                 };
                 let button = click.current_button() as u8;
                 if button == 3 {
-                    ui.menu(f, x, y);
+                    if !ui.settings.enabled("rightClickPaste")
+                        || click
+                            .current_event_state()
+                            .contains(gdk::ModifierType::SHIFT_MASK)
+                    {
+                        ui.menu(f, x, y);
+                    } else if ui.screen.selection().is_some()
+                        && !ui.settings.enabled("copyOnSelect")
+                    {
+                        ui.copy(false);
+                    } else {
+                        ui.screen.paste(None);
+                    }
                     return;
                 }
                 if !matches!(button, 1 | 2) {
@@ -279,7 +291,18 @@ impl Window {
                 self.error(tr("Can't copy text.", "无法复制文本。"));
             }
         } else if primary {
-            self.mouse.primary.replace(Some((provider, selection)));
+            self.mouse
+                .primary
+                .replace(Some((provider.clone(), selection)));
+            if self.settings.enabled("copyOnSelect")
+                && self
+                    .screen
+                    .clipboard()
+                    .set_content(Some(&provider))
+                    .is_err()
+            {
+                self.error(tr("Can't copy text.", "无法复制文本。"));
+            }
         } else {
             self.request(json!({"op":"copyDone","view":focus.view,"binding":focus.binding,"attempt":focus.attempt,
                 "question":focus.question,"serial":serial,"selection":selection.0,"revision":selection.1}));

@@ -9,6 +9,13 @@ struct Choice {
     session: Value,
 }
 
+struct Pending {
+    target: u64,
+    original: Focus,
+    fresh: bool,
+    refresh: bool,
+}
+
 pub(super) struct Remote {
     pub enable: adw::SwitchRow,
     pub button: gtk::Button,
@@ -16,7 +23,7 @@ pub(super) struct Remote {
     pub list: gtk::ListBox,
     pub browse: Cell<bool>,
     shown: RefCell<Option<(Focus, Value)>>,
-    pending: RefCell<std::collections::HashMap<u64, (u64, Focus, bool)>>,
+    pending: RefCell<std::collections::HashMap<u64, Pending>>,
     close: Cell<Option<(u64, u64, u64)>>,
 }
 
@@ -324,9 +331,15 @@ impl Window {
             }
         }
         if let Some(id) = self.request(cmd) {
-            r.pending
-                .borrow_mut()
-                .insert(id, (target, self.focus.get(), fresh));
+            r.pending.borrow_mut().insert(
+                id,
+                Pending {
+                    target,
+                    original: self.focus.get(),
+                    fresh,
+                    refresh: op == "remoteRefresh",
+                },
+            );
         } else if fresh {
             self.remove(target);
         }
@@ -339,7 +352,7 @@ impl Window {
                 .pending
                 .borrow()
                 .get(&cmd)
-                .is_some_and(|(target, _, _)| *target == view)
+                .is_some_and(|p| p.target == view)
         })
     }
     pub(super) fn cancel_login(&self) {
@@ -416,7 +429,13 @@ impl Window {
             return true;
         }
         let pending = remote.pending.borrow_mut().remove(&id);
-        let Some((target, original, fresh)) = pending else {
+        let Some(Pending {
+            target,
+            original,
+            fresh,
+            refresh,
+        }) = pending
+        else {
             return false;
         };
         let ok = event["status"] == "ok";
@@ -438,16 +457,25 @@ impl Window {
             self.remove(target);
         }
         if ok
+            && !refresh
             && active
             && let Some(actual) = event["data"]["view"].as_u64()
         {
             remote.browse.set(false);
             self.select(actual);
-        } else if !ok && event["status"] != "cancelled" {
-            self.error(tr(
-                "Can't confirm the result. Refresh the session list.",
-                "无法确认结果，请刷新会话列表。",
-            ));
+        } else if !ok && event["status"] != "cancelled" && event["code"] != "busy" {
+            self.error(match event["code"].as_str() {
+                Some("stale") => tr(
+                    "The session list changed. Choose again.",
+                    "会话列表已更新，请重新选择。",
+                ),
+                Some("invalid") => tr("Check the session name.", "请检查会话名称。"),
+                Some("exists") => tr("This name is already in use.", "此名称已被使用。"),
+                _ => tr(
+                    "Can't confirm the result. Refresh the session list.",
+                    "无法确认结果，请刷新会话列表。",
+                ),
+            });
         }
         self.refresh();
         true
@@ -459,7 +487,7 @@ impl Window {
             .pending
             .borrow()
             .iter()
-            .find(|(_, (v, _, fresh))| *v == view && *fresh)
+            .find(|(_, p)| p.target == view && p.fresh)
             .map(|(n, _)| *n)
         {
             self.host.cancel(cmd);
@@ -477,7 +505,7 @@ impl Window {
         if state["tmux"] != true || state["destination"] == "pending" {
             return false;
         }
-        if remote.close.get().is_none() && let Some(id)=self.request(json!({"op":"remoteCloseCheck","view":view,"attempt":state["attempt"],"confirmClose":true})) {
+        if remote.close.get().is_none() && let Some(id)=self.request(json!({"op":"remoteCloseCheck","view":view,"attempt":state["attempt"],"confirmClose":self.should_confirm()})) {
             remote.close.set(Some((id,view,state["attempt"].as_u64().unwrap_or_default())));
         }
         true
