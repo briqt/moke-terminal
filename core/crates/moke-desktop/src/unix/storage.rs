@@ -48,7 +48,7 @@ fn at(dir: &File, name: &CStr, flags: i32) -> io::Result<File> {
     Ok(unsafe { File::from_raw_fd(fd) })
 }
 
-fn check(file: &File, directory: bool) -> io::Result<()> {
+pub(super) fn check(file: &File, directory: bool) -> io::Result<()> {
     let meta = file.metadata()?;
     // SAFETY: geteuid takes no arguments.
     if meta.uid() != unsafe { libc::geteuid() }
