@@ -5,6 +5,7 @@ use super::*;
 use gtk::Orientation::{Horizontal, Vertical};
 
 pub(super) struct Controls {
+    pub keys: keys::Keys,
     pub form: gtk::Box,
     pub address: adw::EntryRow,
     pub user: adw::EntryRow,
@@ -70,6 +71,7 @@ impl Controls {
         fields.append(&address);
         fields.append(&port);
         fields.append(&user);
+        let keys = keys::Keys::new(&fields);
         let form = center();
         form.append(
             &gtk::Label::builder()
@@ -108,6 +110,7 @@ impl Controls {
         Self {
             form,
             saved,
+            keys,
             name,
             editing: RefCell::default(),
             cards: RefCell::default(),
@@ -136,6 +139,7 @@ impl Controls {
 
 impl Window {
     pub(super) fn setup(self: &Rc<Self>) {
+        self.install_keys();
         let side = adw::ToolbarView::new();
         let header = adw::HeaderBar::new();
         header.set_title_widget(Some(&adw::WindowTitle::new(tr("Sessions", "会话"), "")));
@@ -272,7 +276,7 @@ impl Window {
         c.reconnect.connect_button_clicked(glib::clone!(
             #[weak(rename_to=ui)]
             self,
-            move |_| ui.restart()
+            move |_| ui.verify_change()
         ));
         c.connect.connect_clicked(glib::clone!(
             #[weak(rename_to=ui)]
@@ -411,6 +415,14 @@ impl Window {
                 || self.profile.as_ref().and_then(Profile::status) == Some(State::Temporary),
         );
         c.cards.replace(cards.clone());
+        c.keys.jumps(
+            cards,
+            &c.editing
+                .borrow()
+                .as_ref()
+                .map(|h| h["jumpHostId"].clone())
+                .unwrap_or_default(),
+        );
         for card in cards {
             let label = card["name"]
                 .as_str()
@@ -477,6 +489,7 @@ impl Window {
         c.user.set_text(item["user"].as_str().unwrap_or_default());
         c.name.set_text(item["name"].as_str().unwrap_or_default());
         c.port.set_value(item["port"].as_f64().unwrap_or(22.));
+        c.keys.edit(item, &c.cards.borrow());
         if card.is_some() {
             c.name.grab_focus();
         }
@@ -521,6 +534,9 @@ impl Window {
     }
 
     pub(super) fn cancel_form(&self) {
+        if let Some((id, _)) = self.controls.keys.pending.take() {
+            self.retire(id);
+        }
         if let Some(id) = self.listing.take() {
             self.retire(id);
         }
@@ -549,6 +565,10 @@ impl Window {
             for name in ["id", "revision", "source", "group"] {
                 command[name] = card[name].clone();
             }
+        }
+        if let Err(message) = c.keys.apply(&mut command, &c.cards.borrow()) {
+            self.error(message);
+            return;
         }
         self.save_action(command, connect);
     }
@@ -596,6 +616,12 @@ impl Window {
             c.identity
                 .set_text(&format!("{user}@{host} · {}", q["port"]));
             let trust = q["kind"] == "trust";
+            c.password
+                .set_placeholder_text(Some(if q["kind"] == "passphrase" {
+                    tr("Passphrase", "私钥口令")
+                } else {
+                    tr("Password", "密码")
+                }));
             c.password.set_visible(!trust);
             c.detail.set_visible(trust);
             if trust {
@@ -630,14 +656,7 @@ impl Window {
             // Keep the password out of the command tree and wipe the serialized copy.
             let secret = InputText::new(c.password.text().into());
             c.password.set_text("");
-            let mut bytes = Vec::with_capacity(128 + secret.len() * 6);
-            serde_json::to_writer(&mut bytes, &command).unwrap();
-            bytes.pop();
-            bytes.extend_from_slice(b",\"value\":");
-            serde_json::to_writer(&mut bytes, secret.as_str()).unwrap();
-            bytes.push(b'}');
-            let encoded = InputText::new(String::from_utf8(bytes).unwrap());
-            self.issue(encoded.as_bytes())
+            self.secret_command(command, &[("value", &secret)])
         } else {
             command["accept"] = true.into();
             self.request(command)

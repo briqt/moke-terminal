@@ -131,6 +131,7 @@ fn desktop_session() {
             .is_some_and(|h| h["name"] == "Test")
     });
     capture(&ui, &dir, "hosts.png");
+    key_actions(&ui, &dir);
     let reference = c.cards.borrow()[0].clone();
     ui.open_pane(Some(reference));
     until("password after cancel", || {
@@ -220,6 +221,64 @@ fn desktop_session() {
     assert!(c.password.text().is_empty());
     until("stopped", || ui.host.drained());
     assert!(!Path::new(&format!("/proc/{pid}")).exists());
+}
+
+fn key_actions(ui: &Rc<Window>, dir: &Path) {
+    let keys = &ui.controls.keys;
+    keys.auth.set_selected(1);
+    until("private key list", || keys.pending.get().is_none());
+    let command = json!({"op":"saveKey","name":"Session","method":"ed25519"});
+    let request = ui
+        .secret_command(command, &[("passphrase", ""), ("pem", "")])
+        .unwrap();
+    keys.pending.set(Some((request, keys::Action::Add)));
+    until("generate key", || keys.pending.get().is_none());
+    assert_eq!(keys.records.borrow().len(), 1);
+    keys.copy.emit_clicked();
+    let copied = Rc::new(RefCell::new(None));
+    ui.screen.clipboard().read_text_async(
+        gio::Cancellable::NONE,
+        glib::clone!(
+            #[strong]
+            copied,
+            move |v| {
+                copied.replace(v.unwrap());
+            }
+        ),
+    );
+    until("copied public key", || copied.borrow().is_some());
+    assert!(
+        copied
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .starts_with("ssh-ed25519 ")
+    );
+    let cards = ui.controls.cards.borrow().clone();
+    keys.jump.set_selected(1);
+    let mut args = json!({});
+    keys.apply(&mut args, &cards).unwrap();
+    assert_eq!(args["jumpRevision"], cards[0]["revision"]);
+    assert_eq!(args["keyId"], keys.records.borrow()[0]["id"]);
+    capture(ui, dir, "keys.png");
+    keys.jump.set_selected(0);
+    keys.remove.emit_clicked();
+    let dialog = ui
+        .window
+        .visible_dialog()
+        .unwrap()
+        .downcast::<adw::AlertDialog>()
+        .unwrap();
+    respond(ui, &dialog, "delete");
+    until("delete unused key", || {
+        keys.pending.get().is_none()
+            && keys.records.borrow().is_empty()
+            && ui.window.visible_dialog().is_none()
+    });
+    keys.auth.set_selected(2);
+    keys.apply(&mut args, &cards).unwrap();
+    assert_eq!(args["auth"], "agent");
+    keys.auth.set_selected(0);
 }
 
 fn clipboard_sources(ui: &Rc<Window>) {

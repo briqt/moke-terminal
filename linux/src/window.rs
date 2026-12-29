@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 mod controls;
+mod keys;
 #[cfg(test)]
 mod tests;
 
@@ -65,6 +66,7 @@ pub struct Window {
     listing: Cell<Option<u64>>,
     profile: Option<Profile>,
     checking: Cell<Option<(u64, u64)>>,
+    clearing: Cell<Option<(u64, Focus)>>,
     closing: Cell<bool>,
     confirming: Cell<bool>,
 }
@@ -164,6 +166,7 @@ impl Window {
             listing: Cell::default(),
             profile,
             checking: Cell::default(),
+            clearing: Cell::default(),
             closing: Cell::default(),
             confirming: Cell::default(),
         });
@@ -429,6 +432,17 @@ impl Window {
         self.title
             .set_subtitle(pane.group.as_deref().unwrap_or_default());
         let ready = pane.session["stage"] == "ready";
+        let changed = pane.session["oldFingerprint"].is_string();
+        self.controls.reconnect.set_title(if changed {
+            tr("Host key changed.", "主机密钥已变更。")
+        } else {
+            tr("Session ended.", "会话已结束。")
+        });
+        self.controls.reconnect.set_button_label(Some(if changed {
+            tr("Verify fingerprint", "核实指纹")
+        } else {
+            tr("Reconnect", "重新连接")
+        }));
         self.controls.reconnect.set_visible(
             pane.session["stage"] == "disconnected" && !self.controls.form.is_visible(),
         );
@@ -578,7 +592,31 @@ impl Window {
             return;
         }
         let ok = event["status"] == "ok";
-        if self.listing.get() == Some(id) {
+        if let Some((request, focus)) = self.clearing.get()
+            && request == id
+        {
+            self.clearing.set(None);
+            if !ok {
+                self.error(tr(
+                    "Can't clear the host fingerprint.",
+                    "无法清除主机指纹。",
+                ));
+                return;
+            }
+            if let Some(pane) = self
+                .panes
+                .borrow_mut()
+                .iter_mut()
+                .find(|p| p.view == focus.view && p.session["attempt"] == focus.attempt)
+            {
+                pane.session["oldFingerprint"] = Value::Null;
+            }
+            self.refresh();
+        } else if let Some((pending, action)) = self.controls.keys.pending.get()
+            && pending == id
+        {
+            self.key_result(action, &event);
+        } else if self.listing.get() == Some(id) {
             self.listing.set(None);
             self.hosts(if ok { Some(&event["data"]) } else { None });
         } else if let Some((pending, connect)) = self.saving.get()
@@ -630,6 +668,15 @@ impl Window {
                     "The host changed. Open it again.",
                     "主机信息已变更，请重新打开。",
                 ),
+                Some("keyRejected" | "keyMissing" | "keyChanged") => {
+                    tr("Can't use this private key.", "无法使用此私钥。")
+                }
+                Some("agentLogin" | "agentMissing" | "agentUnavailable") => {
+                    tr("Can't log in with the SSH agent.", "无法通过密钥代理登录。")
+                }
+                Some("wrongPassphrase" | "passphraseRequired") => {
+                    tr("Check the key passphrase.", "请检查私钥口令。")
+                }
                 Some("refused") => tr("Host key rejected.", "已拒绝主机密钥。"),
                 Some("changed") => tr(
                     "Server fingerprint changed. Connection refused.",
