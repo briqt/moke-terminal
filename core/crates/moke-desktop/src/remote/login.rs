@@ -387,6 +387,10 @@ impl Login {
         {
             let mut s = self.state.lock().unwrap();
             self.check(id, &s)?;
+            if s.authenticated && self.host.uses_mosh() {
+                // Background control dials cannot ask through a ready terminal.
+                return Err("cancelled");
+            }
             if s.pending.is_some() {
                 return Err("busy");
             }

@@ -39,6 +39,7 @@ pub use moke_vt::{
     engine::{Find, Highlight, Place},
 };
 use moke_vt::{Size, engine::Mutation};
+pub use moke_telnet::{Backspace as TelnetBackspace, Charset as TelnetCharset};
 pub use mosh::{MoshOptions, MoshText};
 pub use paste::{Paste, PastePreview};
 pub use ssh::{SshOptions, Start};
@@ -47,7 +48,6 @@ pub use status::{ProgramStatus, display_label};
 use std::sync::{Mutex, atomic::Ordering};
 use std::{pin::Pin, sync::Arc, time::Duration};
 pub use telnet::{TelnetCoding, TelnetOptions};
-pub use moke_telnet::{Backspace as TelnetBackspace, Charset as TelnetCharset};
 use tokio::sync::{mpsc, oneshot, watch};
 
 /// Rows a terminal keeps unless its host asks for another number.

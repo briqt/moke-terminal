@@ -153,16 +153,20 @@ impl Login {
                     if !session.reviewing(epoch) {
                         return;
                     }
-                    let valid = match login.catalog.reconnect(&login.host).await {
+                    let guard = login.catalog.writes.lock().await;
+                    let valid = match login.catalog.reconnect_locked(&guard, &login.host).await {
                         Ok(_) => true,
                         Err("read" | "keyRead" | "busy") => {
+                            drop(guard);
                             tokio::time::sleep(delay).await;
                             delay = (delay * 2).min(Duration::from_secs(2));
                             continue;
                         }
                         Err(_) => false,
                     };
-                    session.reconcile_resume(epoch, valid);
+                    if session.reviewing(epoch) {
+                        session.reconcile_resume(epoch, valid);
+                    }
                     return;
                 }
             };
@@ -172,9 +176,7 @@ impl Login {
             }
         });
     }
-}
 
-impl Login {
     pub fn open_failure(&self, key: &str, error: Option<&moke_ssh::SshError>) -> &'static str {
         if self.host.uses_mosh() {
             if moke_domain::mosh_ssh_retry(key) {
