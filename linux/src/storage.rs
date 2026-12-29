@@ -191,6 +191,57 @@ async fn key(create: bool) -> Result<Zeroizing<[u8; 32]>, State> {
     Ok(out)
 }
 
+pub fn desktop_profile(isolated: Option<&Path>) -> moke_desktop::unix::host::Profile {
+    let directory = |variable: &str, fallback: &str| {
+        let parent = if let Some(root) = isolated {
+            root.join(fallback)
+        } else {
+            env::var_os(variable)
+                .map(PathBuf::from)
+                .filter(|p| p.is_absolute())
+                .unwrap_or_else(|| gtk::glib::home_dir().join(fallback))
+        };
+        // Let the worker report errors for each directory independently.
+        let _ = fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&parent);
+        parent.join(APPLICATION)
+    };
+    moke_desktop::unix::host::Profile {
+        settings: directory("XDG_CONFIG_HOME", ".config"),
+        crashes: directory("XDG_STATE_HOME", ".local/state"),
+        build: isolated.is_none().then(build),
+    }
+}
+
+fn build() -> moke_desktop::unix::crash::Build {
+    use moke_desktop::unix::crash::{Architecture, Build};
+    let mut version = [0; 4];
+    let release = env!("MOKE_VERSION").replace("-rc.", ".");
+    for (part, value) in version.iter_mut().zip(release.split('.')) {
+        *part = value.parse().expect("invalid application version");
+    }
+    let mut os = [0; 3];
+    let kernel = fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default();
+    for (part, value) in os.iter_mut().zip(kernel.trim().split(['.', '-'])) {
+        *part = value.parse().unwrap_or_default();
+    }
+    Build {
+        version,
+        version_code: env!("MOKE_VERSION_CODE")
+            .parse()
+            .expect("invalid build number"),
+        os,
+        arch: if cfg!(target_arch = "aarch64") {
+            Architecture::Arm64
+        } else {
+            Architecture::X64
+        },
+        debug: cfg!(debug_assertions),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

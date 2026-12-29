@@ -100,10 +100,19 @@ impl Window {
             .map(|s| s.to_string())
             .unwrap_or_default();
         let profile = home.is_none().then(Profile::default);
-        let host = match profile.clone() {
-            Some(storage) => Host::with_store(Bell(writer), locale, None, move || storage.open())?,
-            None => Host::new(Bell(writer), locale, home)?,
-        };
+        let desktop = crate::storage::desktop_profile(home.as_deref());
+        let storage = profile.clone();
+        let host =
+            Host::with_profile(
+                Bell(writer),
+                locale,
+                home,
+                Some(desktop),
+                move || match &storage {
+                    Some(storage) => storage.open(),
+                    None => Some(moke_desktop::unix::host::temporary_store()),
+                },
+            )?;
         let screen = Terminal::new();
         let grid = screen.grid();
         let window = adw::ApplicationWindow::builder()
