@@ -15,6 +15,8 @@
     <Compile Include="../Protocol.cs" Link="Protocol.cs" />
     <Compile Include="../DefaultStrings.cs" Link="DefaultStrings.cs" />
     <Compile Include="../HostStrings.cs" Link="HostStrings.cs" />
+    <Compile Include="../ImportChoices.cs" Link="ImportChoices.cs" />
+    <Compile Include="../ImportStrings.cs" Link="ImportStrings.cs" />
     <Compile Include="../Strings.cs" Link="Strings.cs" />
     <Compile Include="../TitleEdit.cs" Link="TitleEdit.cs" />
     <Compile Include="../Native.cs" Link="Native.cs" />
