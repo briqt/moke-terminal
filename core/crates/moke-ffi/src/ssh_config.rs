@@ -46,6 +46,8 @@ pub struct SshConfigRow {
     pub saved_name: String,
     pub changes: Vec<SshConfigChange>,
     pub problem: Option<SshConfigProblem>,
+    #[uniffi(default = "")]
+    pub digest: String,
 }
 
 #[uniffi::remote(Enum)]
