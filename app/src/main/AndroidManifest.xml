@@ -41,7 +41,7 @@
             android:name=".MainActivity"
             android:exported="true"
             android:launchMode="singleTop"
-            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|density|uiMode"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|density|fontScale|fontWeightAdjustment|uiMode"
             android:windowSoftInputMode="adjustResize|stateUnchanged"
             android:theme="@style/Theme.Moke">
             <intent-filter>
@@ -83,7 +83,7 @@
             android:process=":crash"
             android:taskAffinity="${applicationId}.crash"
             android:excludeFromRecents="true"
-            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|density|uiMode"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|density|fontScale|fontWeightAdjustment|uiMode"
             android:theme="@style/Theme.Moke" />
 
         <service
