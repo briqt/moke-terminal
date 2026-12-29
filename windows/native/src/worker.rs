@@ -160,6 +160,7 @@ struct View {
     typed: bool,
     focus: bool,
     on_show: bool,
+    window_lease: Arc<AtomicBool>,
     preedit: String,
     anchor: Option<Mark>,
     end: Option<Mark>,
@@ -194,6 +195,7 @@ impl View {
     }
     fn new(shared: Arc<Shared>, draw: watch::Sender<Option<Scene>>) -> Self {
         Self {
+            window_lease: shared.window_lease(),
             shared,
             draw,
             window: 0,
@@ -767,6 +769,7 @@ impl View {
                 self.preedit = s;
                 self.paint();
             }
+            Message::Activation => self.sync_visibility().await?,
             Message::Focus(binding) => {
                 if self.pasting() {
                     self.finish_transfer(Err("cancelled")).await;

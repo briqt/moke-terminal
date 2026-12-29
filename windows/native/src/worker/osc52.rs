@@ -59,11 +59,7 @@ impl View {
         if !current || self.cancelled() || self.shared.events.closing.load(Ordering::Acquire) {
             return;
         }
-        let cancel = if self.focus {
-            self.revoked.clone()
-        } else {
-            Default::default()
-        };
+        let cancel = self.window_lease.clone();
         #[cfg(not(test))]
         crate::clipboard::offer(
             self.window,

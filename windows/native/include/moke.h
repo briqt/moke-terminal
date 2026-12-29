@@ -51,6 +51,7 @@ int32_t moke_resize(Moke *, uint64_t view, const MokeSize *);
 // Optional composition path. The caller owns the returned ID2D1Device reference.
 int32_t moke_material_device(void **out);
 int32_t moke_material_resize(Moke *, uint64_t view, const MokeSize *, void *surface, uint32_t opacity, uint64_t token);
+int32_t moke_window_active(Moke *, uint32_t active);
 int32_t moke_focus(Moke *, uint64_t view, void *input_window);
 // OK for an application shortcut, PASS for composition or AltGr. No key is sent.
 int32_t moke_shortcut(Moke *, const MokeKey *);
