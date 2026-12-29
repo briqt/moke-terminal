@@ -29,13 +29,15 @@ public sealed partial class MainWindow
         else RestoreFocus();
     }
 
-    private bool DropTarget => CanType && current?.Remote == null && !host.Closing &&
+    private bool DropTarget => CanType && current?.Remote is not { ServerQuestion: not 0 } && !host.Closing &&
         !offTerminal && !modal && !expandOnce && pendingPaste == null;
 
     private void FilesOver(object sender, DragEventArgs e)
     {
         e.AcceptedOperation = DropTarget && e.DataView.Contains(StandardDataFormats.StorageItems)
             ? DataPackageOperation.Copy : DataPackageOperation.None;
+        if (e.AcceptedOperation != DataPackageOperation.None && current?.Remote is { Target: { Telnet: false } target })
+            e.DragUIOverride.Caption = Strings.UploadTo(target.Label);
         e.Handled = true;
     }
 
@@ -74,8 +76,12 @@ public sealed partial class MainWindow
             if (active && Current()) RestoreAfterActivation();
             if (!await ready.Task.WaitAsync(TimeSpan.FromSeconds(3))) return;
             if (Current() && active && focus)
-                host.Send("dropFiles", view, new() { ["paths"] = paths }, result =>
+            {
+                var target = current?.Remote?.PasteTarget() ?? new JsonObject();
+                target["paths"] = paths;
+                host.Send("dropFiles", view, target, result =>
                     Report("drop", result.Str("code"), attached: Current() && active && focus));
+            }
         }
         catch (TimeoutException) { }
         finally

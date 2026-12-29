@@ -179,6 +179,21 @@ insert their paths. Pasting an image inserts the path of a private temporary
 file. The app removes images older than seven days at startup. Text takes
 priority when the clipboard offers both text and images.
 
+In an SSH or mosh session, pasting an image uploads it to the server and
+inserts its remote path. Pasting or dropping files first shows their names,
+sizes and the destination, and uploads them after you confirm. Uploads use the
+connection of the session, without another login. The files are stored in
+`/tmp/moke-terminal-<user>` on the server, readable by that user only, until
+the server cleans its temporary files. If you type, switch to another
+session, page or tmux pane, or a full-screen program starts or exits during an
+upload, or another window is in front when it finishes, the path isn't
+inserted automatically. Choose **Insert path** instead. Full-screen programs
+aren't recognized in a mosh session without tmux, or in tmux on a host that
+isn't set to use it. On a host that is, the app checks every five seconds, so
+a program that started just before the upload finishes can be missed. Folders
+can't be uploaded, and neither can anything in a Telnet session or to a Windows
+server.
+
 Programs in the visible foreground terminal can write to the clipboard
 using OSC 52. Clipboard queries receive no reply.
 

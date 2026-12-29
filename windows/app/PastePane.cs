@@ -11,7 +11,7 @@ namespace MokeTerminal;
 
 public sealed partial class MainWindow
 {
-    private sealed record PastePrompt(ulong View, ulong Token, ulong Attempt, ulong Sample, long Epoch, int Top);
+    private sealed record PastePrompt(ulong View, ulong Token, ulong Attempt, ulong Sample, long Epoch, int Top, bool Upload = false);
     private PastePrompt? pendingPaste;
     private readonly HashSet<uint> pasteKeys = [];
 
@@ -53,11 +53,17 @@ public sealed partial class MainWindow
                 FontSize = 12, MinHeight = 17, TextTrimming = TextTrimming.CharacterEllipsis
             });
         int more = lines - first.GetArrayLength();
-        if (more > 0) PastePreview.Children.Add(new TextBlock
-        {
-            Text = Strings.PasteMore(more), Style = StyleFor("Subtle"), MinHeight = 17
-        });
+        if (more > 0) PreviewMore(Strings.PasteMore(more));
+        ShowPaste(prompt, Strings.Paste);
+    }
 
+    private void PreviewMore(string text) => PastePreview.Children.Add(new TextBlock
+    {
+        Text = text, Style = StyleFor("Subtle"), MinHeight = 17
+    });
+
+    private void ShowPaste(PastePrompt prompt, string action)
+    {
         // Keep the keyboard and text services on the original terminal.
         // Each button captures the prompt it was created for.
         Button Choice(string label, bool accept)
@@ -72,7 +78,7 @@ public sealed partial class MainWindow
             button.Click += (_, _) => FinishPaste(prompt, accept);
             return button;
         }
-        PasteButtons.Children.Add(Choice(Strings.Paste, true));
+        PasteButtons.Children.Add(Choice(action, true));
         PasteButtons.Children.Add(Choice(Strings.Cancel, false));
         PositionPaste();
         PastePane.Visibility = Visibility.Visible;
@@ -89,17 +95,27 @@ public sealed partial class MainWindow
     private void FinishPaste(PastePrompt prompt, bool accept)
     {
         if (!ReferenceEquals(pendingPaste, prompt)) return;
-        if (ReplyPaste(prompt, accept && CanConfirm(prompt))) ClearPaste();
+        if (!ReplyPaste(prompt, accept && CanConfirm(prompt))) return;
+        pendingPaste = null;
+        HidePaste();
     }
 
-    private bool ReplyPaste(PastePrompt prompt, bool accept) =>
-        host.Send("pasteDecision", prompt.View, new() { ["token"] = prompt.Token, ["accept"] = accept },
+    private bool ReplyPaste(PastePrompt prompt, bool accept) => prompt.Upload
+        ? DecideUpload(prompt.View, prompt.Token, accept ? "confirm" : "close")
+        : host.Send("pasteDecision", prompt.View, new() { ["token"] = prompt.Token, ["accept"] = accept },
             result => Report("paste", result.Str("code"), attached: accept && CanConfirm(prompt) && pendingPaste == null));
 
     private void ClearPaste()
     {
-        if (pendingPaste == null) return;
+        if (pendingPaste is not { } prompt) return;
         pendingPaste = null;
+        HidePaste();
+        // The terminal withdraws its text by itself. Files wait for an answer.
+        if (prompt.Upload) DecideUpload(prompt.View, prompt.Token, "close");
+    }
+
+    private void HidePaste()
+    {
         PastePane.Visibility = Visibility.Collapsed;
         PastePreview.Children.Clear();
         PasteButtons.Children.Clear();

@@ -32,6 +32,9 @@ use serde_json::Value;
 use tests::exchange;
 use transfer::Action;
 
+/// For a clipboard access that is about text alone.
+const TEXT: moke_desktop::paste::Target = moke_desktop::paste::Target::Text("no_text");
+
 pub fn run(shared: Arc<Shared>, rx: mpsc::UnboundedReceiver<Message>) {
     let _ = std::thread::Builder::new()
         .name("image cleanup".into())
@@ -161,6 +164,8 @@ struct View {
     created_opening: bool,
     previous: Option<Box<Previous>>,
     transfer: Option<transfer::Transfer>,
+    /// Files on their way to the server of this view, over any reconnect.
+    uploads: Option<moke_desktop::remote::upload::Uploads>,
     revoked: Arc<AtomicBool>,
     early: Vec<Message>,
     shift_enter: Option<input::Stroke>,
@@ -246,6 +251,7 @@ impl View {
             created_opening: false,
             previous: None,
             transfer: None,
+            uploads: None,
             revoked: Default::default(),
             early: Vec::new(),
             shift_enter: None,
@@ -385,7 +391,21 @@ impl View {
             }
         }
     }
+    /// Closes for good. A batch on its way is stopped before, as removing its
+    /// files needs the connection.
+    async fn discard(&mut self, kernel: &Kernel) {
+        let uploads = self.uploads.take();
+        moke_desktop::remote::upload::Uploads::finish(uploads.as_slice()).await;
+        self.close(kernel).await;
+    }
     async fn close(&mut self, kernel: &Kernel) {
+        // A live connection still removes what an upload wrote. A lost one is
+        // not worth the wait.
+        if self.phase == "ready"
+            && let Some(uploads) = &self.uploads
+        {
+            uploads.interrupt().await;
+        }
         self.close_find().await;
         self.close_proof = None;
         self.answered = None;
@@ -637,6 +657,13 @@ impl View {
                             )
                             .await
                         }
+                        Op::Upload => {
+                            self.decide_upload(
+                                args["token"].as_u64().unwrap(),
+                                args["action"].as_str().unwrap(),
+                            )
+                            .await
+                        }
                         Op::Copy | Op::Paste | Op::DropFiles => {
                             let action = if op == Op::Copy {
                                 Action::Copy { automatic: false }
@@ -774,8 +801,13 @@ impl View {
                     self.preedit.clear();
                     return Ok(());
                 }
-                if !s.is_empty() && self.frame.as_ref().is_some_and(|f| f.first != 0) {
-                    self.scroll(i32::MIN).await?;
+                if !s.is_empty() {
+                    if let Some(shell) = &self.shell {
+                        shell.session.moved_on();
+                    }
+                    if self.frame.as_ref().is_some_and(|f| f.first != 0) {
+                        self.scroll(i32::MIN).await?;
+                    }
                 }
                 self.preedit = s;
                 self.paint();

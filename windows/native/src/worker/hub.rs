@@ -8,6 +8,7 @@ mod remote;
 mod transport;
 mod window;
 use crate::preferences::{self, Answer, Job, Reply};
+use moke_desktop::remote::upload::Uploads;
 use std::{task::Poll, time::Duration};
 use tokio::time::Instant;
 
@@ -157,6 +158,7 @@ impl Hub {
             writer.finish().await;
         }
         self.cancel_choices(kernel, true).await;
+        self.finish_uploads(|_| true).await;
         for v in &self.views {
             if let Some(s) = &v.shell {
                 s.session.stop();
@@ -174,6 +176,12 @@ impl Hub {
         if kernel.networks.close(deadline).await.is_err() {
             kernel.networks.terminate();
         }
+    }
+    /// For views that are about to close for good. They wait together.
+    async fn finish_uploads(&mut self, of: impl Fn(&View) -> bool) {
+        let views = self.views.iter_mut().filter(|v| of(v));
+        let uploads: Vec<_> = views.filter_map(|v| v.uploads.take()).collect();
+        Uploads::finish(&uploads).await;
     }
     fn index(&self, id: u64) -> Option<usize> {
         self.views.iter().position(|v| v.id == id)
@@ -296,6 +304,8 @@ impl Hub {
     }
     async fn settle(&mut self, kernel: &Kernel, mut changed: bool) {
         let now = Instant::now();
+        let expired = |v: &View| v.expires.is_some_and(|end| now >= end);
+        self.finish_uploads(expired).await;
         let mut answered = vec![];
         for v in &mut self.views {
             if v.cancelled() && v.created_opening {
@@ -331,8 +341,8 @@ impl Hub {
                 v.status.changed = true;
                 v.finish_open(Err("conflict"));
                 v.close(kernel).await;
-            } else if v.expires.is_some_and(|end| now >= end) {
-                v.close(kernel).await;
+            } else if expired(v) {
+                v.discard(kernel).await;
                 v.removed = true;
             }
             v.sync_pane().await;
@@ -465,6 +475,11 @@ impl Hub {
             } => {
                 if let Some(i) = self.index(self.active) {
                     let v = &mut self.views[i];
+                    if (window == 0 || view != v.id)
+                        && let Some(shell) = &v.shell
+                    {
+                        shell.session.moved_on();
+                    }
                     v.window = 0;
                     v.close_find().await;
                     v.focus = false;
@@ -915,6 +930,9 @@ impl Hub {
                     return Err("last");
                 }
                 v.window = 0;
+                if let Some(shell) = &v.shell {
+                    shell.session.moved_on();
+                }
                 if self.active == view {
                     self.active = 0;
                     self.draw.send_replace(None);
@@ -939,7 +957,7 @@ impl Hub {
                 if undo {
                     v.expires = Some(Instant::now() + Duration::from_secs(5))
                 } else {
-                    v.close(kernel).await;
+                    v.discard(kernel).await;
                     v.removed = true;
                 }
                 data = json!({"undo":undo})
@@ -1256,10 +1274,10 @@ mod tests {
                 links::copy(1, "https://example.org/a".into(), Default::default())
                     .await
                     .unwrap();
-                let copied = exchange(1, None, Default::default(), 0, None)
+                let copied = exchange(1, None, Default::default(), 0, TEXT)
                     .await
                     .unwrap();
-                assert_eq!(copied.text.as_str(), "https://example.org/a");
+                assert_eq!(copied.text(), "https://example.org/a");
                 hub.close(&kernel).await;
             })
             .await
@@ -1635,7 +1653,10 @@ mod tests {
                 };
                 hub.views[i].shell = Some(shell);
                 hub.views[i].phase = "ready";
+                let place = session.place().await;
                 hub.command(&kernel, job(Op::Close)).await.unwrap();
+                // Whoever closed it was away, also after undoing that.
+                assert_ne!(session.place().await, place);
                 assert!(
                     hub.views[i].expires.unwrap().duration_since(Instant::now())
                         > Duration::from_secs(4)

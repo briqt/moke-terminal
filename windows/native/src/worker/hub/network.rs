@@ -49,20 +49,19 @@ impl Hub {
         kernel: &Kernel,
         cuts: &std::collections::HashMap<String, u64>,
     ) {
+        let cut = |view: &View| {
+            let host = view.login.as_ref().map(|login| &login.host);
+            let network = host.and_then(|h| Some((h.epoch, h.target.network.as_ref()?)));
+            !view.removed
+                && network.is_some_and(|(at, network)| {
+                    cuts.get(&network.id).is_some_and(|epoch| at < *epoch)
+                })
+        };
+        self.finish_uploads(cut).await;
         for view in &mut self.views {
-            let Some(login) = view.login.as_ref() else {
-                continue;
-            };
-            let Some(network) = login.host.target.network.as_ref() else {
-                continue;
-            };
-            if !view.removed
-                && cuts
-                    .get(&network.id)
-                    .is_some_and(|epoch| login.host.epoch < *epoch)
-            {
+            if cut(view) {
                 view.removed = true;
-                view.close(kernel).await;
+                view.discard(kernel).await;
                 self.shared.retired().push(view.id);
                 self.shared.events.notify(view.id, "exit", Value::Null);
             }

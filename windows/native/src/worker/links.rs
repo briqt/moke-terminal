@@ -33,7 +33,7 @@ fn route(p: Pointer, pressed: bool) -> Route {
 
 /// Copy a link without touching the selection or a paste in progress.
 pub(super) async fn copy(window: usize, url: String, cancel: Arc<AtomicBool>) -> Result<()> {
-    let write = exchange(window, Some(url), cancel.clone(), 0, None);
+    let write = exchange(window, Some(url), cancel.clone(), 0, TEXT);
     match tokio::time::timeout(std::time::Duration::from_secs(2), write).await {
         Ok(result) => result.map(|_| ()),
         Err(_) => {

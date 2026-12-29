@@ -19,11 +19,6 @@ use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
 const FOLDER: &str = "MokeTerminal-Paste";
 const RETENTION: Duration = Duration::from_secs(7 * 86400);
 
-pub enum Image {
-    Png(Vec<u8>),
-    Bmp(Vec<u8>),
-}
-
 fn protected(file: &File) -> bool {
     file.metadata()
         .is_ok_and(|m| m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0)
@@ -64,21 +59,17 @@ impl Drop for Pending {
     }
 }
 
-pub fn save(image: Image, current: impl FnMut() -> bool) -> io::Result<Pending> {
-    write(&std::env::temp_dir().join(FOLDER), image, current)
+pub fn save(png: Vec<u8>, current: impl FnMut() -> bool) -> io::Result<Pending> {
+    write(&std::env::temp_dir().join(FOLDER), &png, current)
 }
 
-fn write(root: &Path, image: Image, mut current: impl FnMut() -> bool) -> io::Result<Pending> {
+fn write(root: &Path, png: &[u8], mut current: impl FnMut() -> bool) -> io::Result<Pending> {
     if !current() {
         return Err(io::ErrorKind::Interrupted.into());
     }
     let directory = directory(root)?;
-    let (ext, bytes) = match image {
-        Image::Png(bytes) => ("png", bytes),
-        Image::Bmp(bytes) => ("bmp", bytes),
-    };
     let path = root.join(format!(
-        "paste-{}.{ext}",
+        "paste-{}.png",
         crate::new_id().map_err(|e| io::Error::other(e.to_string()))?
     ));
     let file = private::image(&path)?;
@@ -93,7 +84,7 @@ fn write(root: &Path, image: Image, mut current: impl FnMut() -> bool) -> io::Re
         if !protected(&file) {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
-        for chunk in bytes.chunks(64 * 1024) {
+        for chunk in png.chunks(64 * 1024) {
             if !current() {
                 return Err(io::ErrorKind::Interrupted.into());
             }
@@ -145,7 +136,7 @@ fn expire(root: &Path, now: SystemTime) {
 #[test]
 fn only_expired_private_images_are_removed() {
     let root = std::env::temp_dir().join(crate::new_id().unwrap());
-    let pending = write(&root, Image::Png(vec![1, 2, 3]), || true).unwrap();
+    let pending = write(&root, &[1, 2, 3], || true).unwrap();
     let path = pending.path().to_owned();
     pending.retain();
     let file = private::read(&path).unwrap();
@@ -166,17 +157,17 @@ fn only_expired_private_images_are_removed() {
 #[test]
 fn cancellation_and_failed_handoff_remove_only_the_pending_image() {
     let root = std::env::temp_dir().join(crate::new_id().unwrap());
-    let bytes = || Image::Png(vec![42; 512 * 1024]);
-    let held = write(&root, bytes(), || true).unwrap();
+    let bytes = vec![42; 512 * 1024];
+    let held = write(&root, &bytes, || true).unwrap();
     let first = held.path().to_owned();
     held.retain();
     let mut remaining = 2;
-    let result = write(&root, bytes(), || {
+    let result = write(&root, &bytes, || {
         remaining -= 1;
         remaining >= 0
     });
     assert_eq!(result.err().unwrap().kind(), io::ErrorKind::Interrupted);
-    let pending = write(&root, bytes(), || true).unwrap();
+    let pending = write(&root, &bytes, || true).unwrap();
     let second = pending.path().to_owned();
     drop(pending);
     assert!(!second.try_exists().unwrap());

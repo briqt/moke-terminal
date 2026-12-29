@@ -83,7 +83,7 @@ impl View {
             && sequence == crate::clipboard_sequence()
             && !cancel.load(Ordering::Acquire)
         {
-            let _ = exchange(self.window, Some(text.to_owned()), cancel, 0, None).await;
+            let _ = exchange(self.window, Some(text.to_owned()), cancel, 0, TEXT).await;
         }
     }
 }

@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use super::*;
-use crate::attachment::{buffer, choose_image};
-use moke_desktop::windows::storage::images::Image;
+use crate::{
+    attachment::{buffer, choose_image},
+    image::{Image, pixel_bytes},
+};
 use windows::Win32::Graphics::Gdi::*;
 use windows_core::w;
 
@@ -97,33 +99,20 @@ fn read_bitmap() -> Result<Image> {
         if w <= 0 || h <= 0 {
             return Err("clipboard");
         }
-        let bytes = (w as usize)
-            .checked_mul(h as usize)
-            .and_then(|n| n.checked_mul(4))
-            .filter(|&n| n <= MAX_BYTES)
-            .ok_or("too_large")?;
+        let bytes = pixel_bytes(w as u32, h as u32)?;
         let mut info = BITMAPINFO {
             bmiHeader: BITMAPINFOHEADER {
                 biSize: 40,
                 biWidth: w,
-                biHeight: h,
+                // From the top row down.
+                biHeight: -h,
                 biPlanes: 1,
                 biBitCount: 32,
-                biSizeImage: bytes as u32,
                 ..Default::default()
             },
             ..Default::default()
         };
-        let mut bmp = buffer(54 + bytes)?;
-        bmp[..2].copy_from_slice(b"BM");
-        bmp[2..6].copy_from_slice(&(54 + bytes as u32).to_le_bytes());
-        bmp[10..14].copy_from_slice(&54u32.to_le_bytes());
-        // BITMAPINFOHEADER is a 40-byte, padding-free little-endian header.
-        std::ptr::copy_nonoverlapping(
-            (&raw const info.bmiHeader).cast(),
-            bmp[14..].as_mut_ptr(),
-            40,
-        );
+        let mut pixels = buffer(bytes)?;
         let dc = CreateCompatibleDC(None);
         if dc.is_invalid() {
             return Err("clipboard");
@@ -133,7 +122,7 @@ fn read_bitmap() -> Result<Image> {
             bitmap,
             0,
             h as u32,
-            Some(bmp[54..].as_mut_ptr().cast()),
+            Some(pixels.as_mut_ptr().cast()),
             &mut info,
             DIB_RGB_COLORS,
         );
@@ -141,6 +130,10 @@ fn read_bitmap() -> Result<Image> {
         if rows != h {
             return Err("clipboard");
         }
-        Ok(Image::Bmp(bmp))
+        Ok(Image::Pixels {
+            width: w as u32,
+            height: h as u32,
+            pixels,
+        })
     }
 }

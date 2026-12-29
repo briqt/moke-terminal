@@ -6,7 +6,7 @@ use std::{cell::RefCell, time::Duration};
 
 // Do not read or replace the interactive user's clipboard.
 thread_local! {
-    pub(super) static TEXT: RefCell<String> = const {RefCell::new(String::new())};
+    pub(super) static COPIED: RefCell<String> = const {RefCell::new(String::new())};
     static FILES: RefCell<Option<crate::attachment::Attachment>> = const {RefCell::new(None)};
 }
 pub(super) async fn exchange(
@@ -14,19 +14,18 @@ pub(super) async fn exchange(
     text: Option<String>,
     _: Arc<AtomicBool>,
     _: u32,
-    local: Option<moke_desktop::local_shell::PasteShell>,
+    target: moke_desktop::paste::Target,
 ) -> Result<crate::attachment::Prepared> {
     if text.is_none()
         && let Some(data) = FILES.take()
     {
-        return data.prepare(local.as_ref(), || true);
+        return data.prepare(&target, || true);
     }
-    TEXT.with(|slot| {
+    COPIED.with(|slot| {
         if let Some(text) = text {
             slot.replace(text);
         }
-        crate::attachment::Attachment::Text(slot.borrow().clone().into())
-            .prepare(local.as_ref(), || true)
+        crate::attachment::Attachment::Text(slot.borrow().clone().into()).prepare(&target, || true)
     })
 }
 
@@ -112,6 +111,30 @@ async fn shown(open: impl AsyncFnOnce(moke_vt::Size) -> Result<Shell>) -> View {
 }
 
 #[test]
+fn composed_text_counts_as_input_and_its_end_does_not() {
+    let kernel = Kernel::new();
+    kernel.handle().block_on(async {
+        tokio::time::timeout(Duration::from_secs(15), async {
+            let mut view = command_view(&kernel).await;
+            let session = view.shell.as_ref().unwrap().session.clone();
+            // Leaving the window ends a composition, or tells of none.
+            for (text, counts) in [("", false), ("ni", true), ("nih", true), ("", false)] {
+                let place = session.place().await;
+                assert!(place.is_some());
+                view.action(&kernel, Message::Compose(text.into()))
+                    .await
+                    .unwrap();
+                assert_eq!(session.place().await != place, counts, "{text}");
+                assert_eq!(view.place().await.is_some(), text.is_empty());
+            }
+            view.close(&kernel).await;
+        })
+        .await
+        .unwrap()
+    })
+}
+
+#[test]
 fn drag_copy_clears_selection_and_paste_reaches_shell() {
     let kernel = Kernel::new();
     kernel.handle().block_on(async {
@@ -183,11 +206,10 @@ fn drag_copy_clears_selection_and_paste_reaches_shell() {
             view.finish_transfer(copied).await;
             assert_eq!(text(&view).await, "echo MOKE-OK");
             assert_eq!(
-                exchange(0, None, Default::default(), 1, None)
+                exchange(0, None, Default::default(), 1, TEXT)
                     .await
                     .unwrap()
-                    .text
-                    .as_str(),
+                    .text(),
                 "echo MOKE-OK"
             );
             // Nor does a blank that is double-clicked replace it.
@@ -214,11 +236,10 @@ fn drag_copy_clears_selection_and_paste_reaches_shell() {
             let answered = json!({"id":7,"status":"ok"});
             assert!(crate::tests::drain(&view.shared.events).contains(&answered));
             assert_eq!(
-                exchange(0, None, Default::default(), 1, None)
+                exchange(0, None, Default::default(), 1, TEXT)
                     .await
                     .unwrap()
-                    .text
-                    .as_str(),
+                    .text(),
                 "echo MOKE-OK"
             );
             view.shared.auto_copy.store(false, Ordering::Release);
@@ -256,11 +277,10 @@ fn drag_copy_clears_selection_and_paste_reaches_shell() {
                 view.finish_transfer(result).await;
                 assert!(!view.shared.selected.load(Ordering::Acquire));
                 assert_eq!(
-                    exchange(0, None, Default::default(), 1, None)
+                    exchange(0, None, Default::default(), 1, TEXT)
                         .await
                         .unwrap()
-                        .text
-                        .as_str(),
+                        .text(),
                     "echo MOKE-OK"
                 );
             }
@@ -438,7 +458,7 @@ fn paste_requires_the_original_decision_and_never_rereads_the_clipboard() {
             view.decide_paste(old, false).await.unwrap();
             assert!(!view.pasting());
 
-            TEXT.with(|slot| slot.replace("echo ^FIRST\r\necho ^LAST\r\n".into()));
+            COPIED.with(|slot| slot.replace("echo ^FIRST\r\necho ^LAST\r\n".into()));
             let flag = view.shared.events.accept(1).unwrap();
             view.action(
                 &kernel,
@@ -455,7 +475,7 @@ fn paste_requires_the_original_decision_and_never_rereads_the_clipboard() {
             let token = value["token"].as_u64().unwrap();
             assert_ne!(old, token);
             assert_eq!(view.decide_paste(old, true).await, Err("stale"));
-            TEXT.with(|slot| slot.replace("echo ^REPLACED\r".into()));
+            COPIED.with(|slot| slot.replace("echo ^REPLACED\r".into()));
             view.decide_paste(token, true).await.unwrap();
             assert!(view.early.is_empty());
             assert_eq!(view.decide_paste(token, true).await, Err("stale"));
@@ -690,7 +710,7 @@ fn osc52_writes_once_only_in_the_receiving_visibility_epoch() {
                         .events
                 }
             };
-            TEXT.with(|t| t.replace("old".into()));
+            COPIED.with(|t| t.replace("old".into()));
             for payload in ["?".into(), "A".repeat(1 << 20)] {
                 let events = output(format!("\x1b]52;c;{payload}\x07").into_bytes(), true, 1).await;
                 assert!(events.is_empty());
@@ -698,14 +718,14 @@ fn osc52_writes_once_only_in_the_receiving_visibility_epoch() {
             let request = b"\x1b]52;c;bmV3\x07";
             let events = output(request.to_vec(), true, 1).await;
             v.program_copy(osc52::sample(&events)).await;
-            TEXT.with(|t| assert_eq!(t.replace("later".into()), "new"));
+            COPIED.with(|t| assert_eq!(t.replace("later".into()), "new"));
             let old = Arc::downgrade(&v.shell.as_ref().unwrap().visibility_owner);
             v.shell.as_mut().unwrap().visibility(false).await.unwrap();
             assert!(output(request.to_vec(), false, 2).await.is_empty());
             v.shell.as_mut().unwrap().visibility(true).await.unwrap();
             assert!(old.upgrade().is_none());
             v.program_copy(osc52::sample(&events)).await;
-            TEXT.with(|t| assert_eq!(t.borrow().as_str(), "later"));
+            COPIED.with(|t| assert_eq!(t.borrow().as_str(), "later"));
             v.close(&kernel).await;
         })
         .await
@@ -716,7 +736,7 @@ fn osc52_writes_once_only_in_the_receiving_visibility_epoch() {
 #[test]
 fn dropped_files_and_clipboard_files_share_the_local_paste_path() {
     use crate::attachment::Attachment;
-    use moke_desktop::windows::storage::images::Image;
+    use crate::image::Image;
     let kernel = Kernel::new();
     kernel.handle().block_on(async {
         tokio::time::timeout(Duration::from_secs(15), async {
@@ -741,9 +761,9 @@ fn dropped_files_and_clipboard_files_share_the_local_paste_path() {
             wait_for_line(&mut v, r#"FILES "C:\a b&1" "C:\a b&1" done"#).await;
             assert_eq!(
                 Attachment::Image(Image::Png(vec![1]))
-                    .prepare(None, || true)
+                    .prepare(&TEXT, || true)
                     .err(),
-                Some("stale")
+                Some("no_text")
             );
             v.close(&kernel).await;
         })

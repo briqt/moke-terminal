@@ -8,6 +8,7 @@ use moke_desktop::remote::{
         Link,
         projection::{state_name, token},
     },
+    upload::Report,
 };
 use moke_domain::{
     Destination as Choice, Landing, ListedSession, ListingState, SessionGrouping, SessionListRow,
@@ -256,9 +257,32 @@ impl Hub {
             v.item["name"] = v.item["address"].clone()
         }
         v.rollback_from = None;
+        // Paths on one server mean nothing on another.
+        let to = &login.host.target;
+        let from = v.login.as_ref().map(|old| &old.host.target);
+        if from.is_some_and(|from| !moke_domain::same_connection_target(from, to))
+            && let Some(uploads) = v.uploads.take()
+        {
+            uploads.stop();
+        }
         kernel.sessions.adopt(&link);
         v.login = Some(login.clone());
         v.link = Some(link.clone());
+        if !login.host.target.host.telnet {
+            v.uploads.get_or_insert_with(|| {
+                let shared = self.shared.clone();
+                Uploads::new(
+                    kernel,
+                    Arc::new(move |report| match report {
+                        Report::State(state) => shared.events.notify(view, "upload", state),
+                        Report::Refused(code) => {
+                            let code = json!(format!("upload.{code}"));
+                            shared.events.notify(view, "error", code)
+                        }
+                    }),
+                )
+            });
+        }
         v.stage = "connecting";
         v.phase = "starting";
         v.reason = "";

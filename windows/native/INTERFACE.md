@@ -110,8 +110,9 @@ optional fields use the defaults below. Global commands omit view.
 | `{"op":"copy","view":2}`, `paste`, `selectAll` | Clipboard or selection operation on this view. |
 | `{"op":"link","view":2,"x":120,"y":64}` | Look up the link at a panel position, in the picture shown when the command is sent. Data is `{"link":null}` or `{"link":{"url":"https://…","opens":true}}`. Without `opens`, offer only to copy it. |
 | `{"op":"copyLink","view":2,"url":"https://…"}` | Copy a link from that reply. The selection stays. |
-| `{"op":"dropFiles","view":2,"paths":["C:\\one.txt"]}` | Insert a nonempty list of absolute paths into the focused local shell. |
+| `{"op":"dropFiles","view":2,"paths":["C:\\one.txt"]}` | Insert a nonempty list of absolute paths into the focused local shell, or offer to upload the files of a remote one. A remote view adds the input target of `paste`. |
 | `{"op":"pasteDecision","view":2,"token":7,"accept":true}` | Answer the current paste prompt once. False cancels. |
+| `{"op":"upload","view":2,"token":3,"action":"confirm"}` | `confirm` sends the shown or failed files, `insert` inserts their paths, `close` stops or forgets the batch. |
 
 Pass optional `"requireUndo":true` on close when relying on the undo period.
 If this would now close the last session, the command returns status error
@@ -277,7 +278,8 @@ whether what it belongs to is still there. An empty code means that the
 request was not accepted. The text is `moke_message` of `place.code`. The
 places are `window`, `start`, `settings`, `storage`, `layout`, `paste`, `drop`,
 `copy`, `terminal`, `launch`, `duplicate`, `close`, `disconnect`, `undo`,
-`login`, `answer`, `control`, `manage`, `hosts`, `shells` and `report`.
+`login`, `answer`, `control`, `manage`, `hosts`, `shells`, `report` and
+`upload`.
 An `error` event without a place in its code belongs to `terminal`. A failed
 copy or paste without a command arrives as `copy.` or `paste.` and the code.
 
@@ -289,6 +291,42 @@ output is under its place at the top. While it is shown ask again after each
 wake with its present place, 0 or 1. Only the cursor moves it then. The result
 is BUSY until the view has shown a picture. Ask with -1 again after another
 view or page came to the front.
+
+## Files for a remote terminal
+
+Pasting or dropping files onto an SSH or mosh terminal offers to upload them.
+A picture on the clipboard is uploaded at once. Both use the connection of
+the session, without another login. The files get private access rights in
+`/tmp/moke-terminal-<user>`, and their paths are inserted with a space after
+each and without a return.
+
+The `upload` event is the whole state of the one batch a view can have. A
+newer token replaces an older one.
+
+```json
+{"event":"upload","view":2,"value":{"token":3,"state":"sending","code":"","files":[{"name":"a.png","size":52431}],"sent":32768,"total":52431}}
+```
+
+- `reading`: the files are looked up or the picture is converted, and that
+  takes longer than 400 ms. Offer `close`.
+- `asking`: show the files, their sizes and the target. Answer with `confirm`
+  or `close`.
+- `sending`: show the progress with a way to `close`. A batch of less than
+  400 ms sends no progress.
+- `sent`: the files arrived, but the window was not in front by then, or
+  something was typed or composed, a full screen program started or ended,
+  another pane was entered or another view or none was bound meanwhile. Offer
+  `insert`.
+- `failed`: `code` names the reason, worded as `upload.code`. Offer `confirm`
+  to send them again. Nothing is sent again by itself, also after a reconnect.
+- `closed`: remove whatever is shown.
+
+A stopped or failed batch removes the files it wrote. Those a lost connection
+left behind are removed before the next upload of the view. Files that could
+not be read, a folder among them or an unreadable picture arrive as an `error` event
+with `upload.` and the code. A paste during another upload fails with
+`uploading`, one of files into a Telnet session with `telnet`, and one into a
+session on a Windows server with `windowsServer`.
 
 ## Program clipboard writes
 
@@ -304,14 +342,15 @@ and session or window closure. Clipboard queries receive no reply.
 ## Files and images
 
 A clipboard read prefers Unicode text, then original file paths, then an
-image. Only a local shell can receive paths. The window passes dropped
+image. A local shell receives paths, a remote one
+[uploads](#files-for-a-remote-terminal). The window passes dropped
 paths in order after checking the original view and input binding. The
 worker uses the shell identity selected at launch, quotes each argument,
 and adds a separating space without sending Return. Image files live in
 a private subdirectory of the system temporary directory for seven days
 or until a later startup removes them. Only paths accepted by the paste
 queue retain their image. A failed or cancelled transfer removes the staged
-file. An unreadable PNG falls back to a bitmap. An image exceeding the
+file. An unreadable PNG falls back to a bitmap, which is encoded as PNG. An image exceeding the
 buffer budget or a failed allocation returns `too_large`.
 
 For manual profiles the executable determines quoting. An unknown shell

@@ -1,0 +1,83 @@
+// Copyright (C) 2026 briqt
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+using System.Text.Json;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml;
+
+namespace MokeTerminal;
+
+public sealed partial class MainWindow
+{
+    private bool DecideUpload(ulong view, ulong token, string action) =>
+        host.Send("upload", view, new() { ["token"] = token, ["action"] = action },
+            result => Report("upload", result.Str("code"), sessions.Find(s => s.Id == view)));
+
+    // Each event is the whole state of the one batch a session can have.
+    private void UploadEvent(SessionRow row, JsonElement value)
+    {
+        ulong token = value.Number("token");
+        string state = value.Str("state");
+        if (pendingPaste is { Upload: true } open && open.View == row.Id)
+        {
+            pendingPaste = null;
+            HidePaste();
+        }
+        if (state is "closed" or "asking") Withdraw("upload", row);
+        var files = value.Field("files").ValueKind == JsonValueKind.Array ? value.Field("files").EnumerateArray().ToArray() : [];
+        void Decide(string action) => DecideUpload(row.Id, token, action);
+        switch (state)
+        {
+            case "reading":
+                Notify(NoticeKind.Offer, "upload", Strings.PreparingUpload, row, actions: (Strings.Cancel, () => Decide("close")));
+                break;
+            case "asking": AskUpload(row, token, files, (long)value.Number("total")); break;
+            case "sending":
+                long total = (long)value.Number("total");
+                Notify(NoticeKind.Offer, "upload", Strings.Uploading(files.Length, files.Length > 0 ? files[0].Str("name") : "",
+                    total > 0 ? (int)((long)value.Number("sent") * 100 / total) : 0), row, actions: (Strings.Cancel, () => Decide("close")));
+                break;
+            case "sent":
+                Notify(NoticeKind.Offer, "upload", Strings.Uploaded(files.Length), row,
+                    close: () => Decide("close"), actions: (Strings.InsertPath(files.Length), () => Decide("insert")));
+                break;
+            case "failed":
+                Notify(NoticeKind.Offer, "upload", Strings.Notice("upload", value.Str("code")), row,
+                    close: () => Decide("close"), actions: (Strings.Retry, () => Decide("confirm")));
+                break;
+        }
+    }
+
+    private void AskUpload(SessionRow row, ulong token, JsonElement[] files, long total)
+    {
+        var remote = row.Remote!;
+        // Over the end of the page that has room beside the current line.
+        bool low = attached && Native.moke_strip(host.Handle, bound,
+            (uint)Math.Ceiling(234 * Root.XamlRoot.RasterizationScale), -1) == 1;
+        var prompt = new PastePrompt(row.Id, token, remote.Attempt, remote.PaneSample, inputEpoch, low ? int.MaxValue : 10, true);
+        if (row != current || !CanConfirm(prompt))
+        {
+            DecideUpload(row.Id, token, "close");
+            return;
+        }
+        ClearPaste();
+        pendingPaste = prompt;
+        PasteTitle.Text = Strings.AskUpload(remote.Target.Label);
+        PasteNote.Text = remote.Target.Destination(false) + " · " + Strings.FileCount(files.Length, total);
+        const int most = 5;
+        foreach (var file in files.Take(files.Length > most ? most - 1 : most))
+        {
+            var line = new Grid { ColumnSpacing = 16, MinHeight = 17 };
+            line.ColumnDefinitions.Add(new ColumnDefinition());
+            line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var name = new TextBlock { Text = file.Str("name"), FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis };
+            var size = new TextBlock { Text = Strings.FileSize((long)file.Number("size")), Style = StyleFor("Subtle") };
+            Grid.SetColumn(size, 1);
+            line.Children.Add(name);
+            line.Children.Add(size);
+            PastePreview.Children.Add(line);
+        }
+        if (files.Length > most) PreviewMore(Strings.MoreFiles(files.Length - most + 1));
+        ShowPaste(prompt, Strings.Upload);
+    }
+}

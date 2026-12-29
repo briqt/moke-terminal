@@ -51,7 +51,7 @@ macOS 与 Linux 版开发中，iOS、iPadOS 与 HarmonyOS 版计划中。
 | SSH 与 tmux 远端会话 | ✓ | ✓ |
 | mosh、Telnet | ✓ | ✓ |
 | Tailscale、代理、端口转发 | ✓ | 已保存的 SSH 和 mosh 主机可自动转发端口 |
-| 远端文件 | ✓ | — |
+| 远端文件 | ✓ | 粘贴或拖入终端上传 |
 | 滚屏历史查找 | ✓ | ✓ |
 | [会话提醒](docs/android.zh-CN.md#会话提醒) | ✓ | ✓ |
 | 加密备份、应用内更新 | ✓ | — |

@@ -8,12 +8,22 @@ pub enum Format {
     Image,
 }
 
-/// Query formats in preference order. Do not materialize local resources
-/// for a connection which accepts only text.
-pub fn preferred(local: bool, mut available: impl FnMut(Format) -> bool) -> Option<Format> {
+/// What the programs in a terminal can do with a file of this computer.
+#[derive(Clone)]
+pub enum Target {
+    /// They read it, by its path in this shell.
+    Local(crate::local_shell::PasteShell),
+    /// It has to be sent to them first.
+    Remote,
+    /// Nothing. The code says why.
+    Text(&'static str),
+}
+
+/// Query formats in preference order: text, even beside a picture of it.
+pub fn preferred(mut available: impl FnMut(Format) -> bool) -> Option<Format> {
     [Format::Text, Format::Files, Format::Image]
         .into_iter()
-        .find(|&f| (local || f == Format::Text) && available(f))
+        .find(|&f| available(f))
 }
 
 use std::sync::{
@@ -200,7 +210,7 @@ impl Drop for Writer<'_> {
 }
 
 #[test]
-fn mixed_clipboard_prefers_text_and_never_probes_remote_attachments() {
+fn a_mixed_clipboard_prefers_text_and_an_unknown_one_offers_nothing() {
     use Format::*;
     for (offered, expected) in [
         (&[Image, Text][..], Some(Text)),
@@ -208,12 +218,7 @@ fn mixed_clipboard_prefers_text_and_never_probes_remote_attachments() {
         (&[Image], Some(Image)),
         (&[], None),
     ] {
-        assert_eq!(preferred(true, |f| offered.contains(&f)), expected);
-        let remote = preferred(false, |f| {
-            assert_eq!(f, Text);
-            offered.contains(&f)
-        });
-        assert_eq!(remote, expected.filter(|f| *f == Text));
+        assert_eq!(preferred(|f| offered.contains(&f)), expected);
     }
 }
 
