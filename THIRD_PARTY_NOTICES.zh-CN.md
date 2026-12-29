@@ -107,6 +107,8 @@ Windows 应用使用上文的终端引擎与 Rust 内核，不含内置网络、
 | [Noto Sans Symbols 2](https://github.com/notofonts/symbols) | SIL OFL 1.1；未修改 |
 | [Symbols Nerd Font Mono](https://github.com/ryanoasis/nerd-fonts) | MIT；官方 v3.4.0 Regular，未修改。所含图标集另有各自许可，列于 `app.txt` |
 
+Linux 安装包包含上表中的两份符号字体，均未修改。字体许可随应用声明安装。
+
 ### 按需下载
 
 这些字体不在 APK 中，用户可在字体设置中下载，文件存于应用私有目录。具体文件与校验值见 [FontCatalog.kt](app/src/main/java/com/briqt/moke/terminal/FontCatalog.kt)。

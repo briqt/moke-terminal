@@ -14,6 +14,9 @@ pub const PAD: i32 = 12;
 pub struct Grid {
     layout: pango::Layout,
     fonts: [pango::FontDescription; 4],
+    symbols: pango::FontDescription,
+    runs: [pango::Layout; 4],
+    baseline: f32,
     pub font_size: i32,
     pub width: i32,
     pub height: i32,
@@ -37,13 +40,68 @@ impl Grid {
         layout.set_auto_dir(false);
         layout.set_single_paragraph_mode(true);
         let (width, height) = layout.pixel_size();
+        // Pango lays out a run in fractional units. Match the measured grid
+        // advance so a letter after a symbol starts at the same pixel as one
+        // after a plain ASCII blank, without changing the font options.
+        let runs = fonts.each_ref().map(|font| {
+            let run = layout.copy();
+            run.set_font_description(Some(font));
+            let spacing = width * pango::SCALE - run.size().0;
+            let attrs = pango::AttrList::new();
+            attrs.insert(pango::AttrInt::new_letter_spacing(spacing));
+            run.set_attributes(Some(&attrs));
+            run
+        });
+        let baseline = layout.baseline() as f32 / pango::SCALE as f32 + 1.;
+        let mut symbols = fonts[0].clone();
+        symbols.set_family("Symbols Nerd Font Mono,Noto Sans Symbols 2,Monospace");
         Self {
             layout,
             fonts,
+            symbols,
+            runs,
+            baseline,
             font_size,
             width: width.max(1),
             height: height.max(1) + 2,
         }
+    }
+
+    #[cfg(test)]
+    pub fn missing_symbols(&self, text: &str) -> i32 {
+        let layout = self.layout.copy();
+        layout.set_font_description(Some(&self.symbols));
+        layout.set_text(text);
+        layout.unknown_glyphs_count()
+    }
+    fn draw_symbol(&self, out: &gtk::Snapshot, text: &str, limit: i32, ink: RGBA) {
+        self.layout.set_font_description(Some(&self.symbols));
+        self.layout.set_text(text);
+        let (rect, _) = self.layout.pixel_extents();
+        let width = rect.width().max(1) as f32;
+        let height = rect.height().max(1) as f32;
+        let zoom = (limit as f32 / width)
+            .min(self.height as f32 / height)
+            .min(1.);
+        let target = if width > self.width as f32 {
+            limit
+        } else {
+            self.width
+        };
+        let x = ((target as f32 - width * zoom) / 2.).floor().max(0.) - rect.x() as f32 * zoom;
+        let baseline = self.layout.baseline() as f32 / pango::SCALE as f32;
+        let top = (self.baseline - (baseline - rect.y() as f32) * zoom)
+            .round()
+            .clamp(0., (self.height as f32 - height * zoom).max(0.));
+        out.push_clip(&Rect::new(0., 0., limit as f32, self.height as f32));
+        out.save();
+        out.translate(&Point::new(x, top - rect.y() as f32 * zoom));
+        if zoom < 1. {
+            out.scale(zoom, zoom);
+        }
+        out.append_layout(&self.layout, &ink);
+        out.restore();
+        out.pop();
     }
 
     pub fn size(&self, width: i32, height: i32, scale: i32) -> Size {
@@ -235,6 +293,37 @@ impl Grid {
                         .filter(|c| c.len_utf8() == text.len() && moke_glyph::classify(*c as u32))
                     {
                         glyph(out, c, w, ch, ink);
+                    } else if cell.width == Width::Single
+                        && text.len() > 1
+                        && text.chars().next().is_some_and(|c| {
+                            c.len_utf8() == text.len() && moke_vt::engine::symbol(c as u32)
+                        })
+                    {
+                        use moke_vt::engine::Borrow;
+                        let borrow = cells.peek().is_some_and(|next| {
+                            if next.col != cell.col + 1
+                                || next.width != Width::Single
+                                || !matches!(next.text.as_str(), "" | " ")
+                            {
+                                return false;
+                            }
+                            let entry = |c: &moke_vt::Cell, paper| Borrow {
+                                style: c.style,
+                                background: paper,
+                                covered: mark(c.col) != 0,
+                                cursor: frame.visible
+                                    && y == cursor.y()
+                                    && c.col == frame.cursor.col,
+                            };
+                            entry(cell, background).mask(entry(next, paint(next.style).1)) & 2 != 0
+                        });
+                        self.draw_symbol(out, &text, if borrow { 2 * cw } else { cw }, ink);
+                    } else if cols > 1 && plain(cell) {
+                        let layout = &self.runs[usize::from(flags & 3)];
+                        layout.set_text(&text);
+                        let (_, th) = layout.pixel_size();
+                        out.translate(&Point::new(0., ((ch - th) as f32 / 2.).round()));
+                        out.append_layout(layout, &ink);
                     } else {
                         self.layout
                             .set_font_description(Some(&self.fonts[usize::from(flags & 3)]));

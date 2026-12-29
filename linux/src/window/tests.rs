@@ -67,6 +67,7 @@ fn desktop_session() {
     let secret = fs::read_to_string(dir.join("password")).unwrap();
     let fingerprint = fs::read_to_string(dir.join("fingerprint")).unwrap();
     let port = env::var("MOKE_TEST_PORT").unwrap().parse::<u16>().unwrap();
+    crate::fonts::register();
     adw::init().unwrap();
     gtk::Settings::default()
         .unwrap()
@@ -572,6 +573,7 @@ fn multiplex_session() {
     let dir = PathBuf::from(env::var_os("MOKE_TEST_HOME").unwrap());
     let secret = fs::read_to_string(dir.join("password")).unwrap();
     let fingerprint = fs::read_to_string(dir.join("fingerprint")).unwrap();
+    crate::fonts::register();
     adw::init().unwrap();
     gtk::Settings::default()
         .unwrap()
@@ -866,6 +868,7 @@ fn remote_clipboard(ui: &Window) {
 #[ignore = "requires an isolated Wayland session"]
 fn session_rows() {
     let dir = PathBuf::from(env::var_os("MOKE_TEST_HOME").unwrap());
+    crate::fonts::register();
     adw::init().unwrap();
     gtk::Settings::default()
         .unwrap()
@@ -1075,6 +1078,7 @@ fn background_trust_notice(ui: &Rc<Window>, dir: &Path, view: u64) {
 #[ignore = "requires a disposable Wayland session with a virtual keyboard"]
 fn terminal_keys() {
     let dir = PathBuf::from(env::var_os("MOKE_TEST_HOME").unwrap());
+    crate::fonts::register();
     adw::init().unwrap();
     let app = adw::Application::builder()
         .flags(gio::ApplicationFlags::NON_UNIQUE)
@@ -1135,6 +1139,68 @@ fn terminal_keys() {
     until("leave terminal", || !screen.has_focus());
     send(&["-k", "F6"]);
     until("return to terminal", || screen.context().is_some());
+    ui.shutdown();
+    until("shutdown", || ui.host.drained());
+}
+
+#[test]
+#[ignore = "requires a disposable Wayland session and the application fonts"]
+fn terminal_symbols() {
+    let dir = PathBuf::from(env::var_os("MOKE_TEST_HOME").unwrap());
+    crate::fonts::register();
+    adw::init().unwrap();
+    let app = adw::Application::builder()
+        .flags(gio::ApplicationFlags::NON_UNIQUE)
+        .build();
+    app.register(gio::Cancellable::NONE).unwrap();
+    let ui = Window::open(&app, Some(dir.clone())).unwrap();
+    let screen = &ui.screen;
+    until("symbol terminal", || {
+        screen.context().is_some() && !screen.output().trim().is_empty()
+    });
+    enter(
+        &ui,
+        r#"printf '\033[2J\033[H\033[38;2;255;255;255;48;2;0;0;0m\uf115X \ue725X \u2714X\n X  X  X\033[0m\n\uf115 src   \ue725 main   \u2714 ready\n\033[44m src \033[34;46m\ue0b0\033[30;46m main \033[36;49m\ue0b0\033[0m\n%s %s\n' sample ready"#,
+    );
+    until("symbol output", || screen.output().contains("sample ready"));
+    capture(&ui, &dir, "symbols.png");
+    let grid = screen.grid();
+    let (w, h) = (grid.width, grid.height);
+    let renderer = ui.window.renderer().unwrap();
+    let pixels = |node: &gtk::gsk::RenderNode, x: i32, y: i32| {
+        let area = gtk::graphene::Rect::new(x as f32, y as f32, w as f32, h as f32);
+        let texture = renderer.render_texture(node, Some(&area));
+        let mut data = vec![0; (w * h * 4) as usize];
+        texture.download(&mut data, w as usize * 4);
+        data
+    };
+    // Compare the terminal with a label layout at the same size and origin.
+    let label = ui.find.count.create_pango_layout(Some("X"));
+    label.set_font_description(Some(&gtk::pango::FontDescription::from_string(
+        "Monospace 10.5",
+    )));
+    let reference = gtk::Snapshot::new();
+    reference.append_color(
+        &gdk::RGBA::BLACK,
+        &gtk::graphene::Rect::new(0., 0., w as f32, h as f32),
+    );
+    reference.translate(&gtk::graphene::Point::new(0., 1.));
+    reference.append_layout(&label, &gdk::RGBA::WHITE);
+    let expected = pixels(&reference.to_node().unwrap(), 0, 0);
+    let snap = gtk::Snapshot::new();
+    gtk::WidgetPaintable::new(Some(screen)).snapshot(
+        &snap,
+        screen.width().into(),
+        screen.height().into(),
+    );
+    let node = snap.to_node().unwrap();
+    for col in [1, 4, 7] {
+        let beside = pixels(&node, PAD + col * w, PAD);
+        let alone = pixels(&node, PAD + col * w, PAD + h);
+        assert_eq!(beside, alone, "symbol changed column {col}");
+        assert_eq!(alone, expected, "text smoothing changed in column {col}");
+    }
+    assert_eq!(screen.grid().missing_symbols("\u{f115}\u{e725}\u{2714}"), 0);
     ui.shutdown();
     until("shutdown", || ui.host.drained());
 }

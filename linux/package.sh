@@ -16,6 +16,11 @@ install -Dm644 "linux/$app-48.png" "$root/$icons/48x48/apps/$app.png"
 install -Dm644 "linux/$app.png" "$root/$icons/256x256/apps/$app.png"
 install -Dm644 "linux/$app-512.png" "$root/$icons/512x512/apps/$app.png"
 install -Dm644 "linux/$app.svg" "$root/$icons/scalable/apps/$app.svg"
+bash scripts/verify-bundled-fonts.sh check
+sha256sum -c scripts/app-notices.sha256
+for font in "${fonts[@]}"; do
+    install -Dm644 "app/src/main/res/font/$font" "$root/$fontdir/$font"
+done
 install -d "$root/$(dirname "$man")"
 gzip -9n <linux/moke-terminal.1 >"$root/$man"
 
@@ -27,7 +32,12 @@ cargo tree --locked --manifest-path linux/Cargo.toml --target "$target" \
     -e normal,no-proc-macro --prefix none --format '{p}' >"$work/tree"
 python3 -B scripts/rust-notices.py "$work/meta.json" "$work/tree" \
     "$(rustc --print target-libdir)" "$work/rust.txt"
-cat COPYRIGHT.md LICENSE "$MOKE_VT_NATIVE/NOTICES.txt" "$work/rust.txt" >"$work/copyright"
+sed -n '/^Noto Sans Symbols 2: Copyright/,$p' app/src/main/assets/notices/app.txt |
+    sed -e 's/(see AndroidX)/(see Apache License below)/' \
+        -e 's/(see JetBrains Mono)/(see SIL Open Font License above)/g' >"$work/fonts.txt"
+test -s "$work/fonts.txt"
+cat COPYRIGHT.md LICENSE "$MOKE_VT_NATIVE/NOTICES.txt" "$work/rust.txt" \
+    "$work/fonts.txt" LICENSE-APACHE-2.0.txt >"$work/copyright"
 
 # Build both distribution packages from the same executable and license texts.
 top="$work/rpm"

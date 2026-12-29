@@ -36,9 +36,14 @@ for root in "$work/deb" "$work/rpm"; do
     cmp "linux/$app.png" "$root/$icons/256x256/apps/$app.png"
     cmp "linux/$app-512.png" "$root/$icons/512x512/apps/$app.png"
     cmp "linux/$app.svg" "$root/$icons/scalable/apps/$app.svg"
+    for font in "${fonts[@]}"; do
+        cmp "app/src/main/res/font/$font" "$root/$fontdir/$font"
+    done
     gzip -cd "$root/$man" | cmp - linux/moke-terminal.1
     [[ -z $(find "$root" -type f -perm /6000 -print -quit) ]]
 done
 copyright=usr/share/doc/moke-terminal/copyright
 test -s "$work/deb/$copyright"
+grep -Fq 'Noto Sans Symbols 2: Copyright' "$work/deb/$copyright"
+grep -Fq '== Symbols Nerd Font Mono ==' "$work/deb/$copyright"
 cmp "$work/deb/$copyright" "$work/rpm/usr/share/licenses/moke-terminal/copyright"
