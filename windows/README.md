@@ -1,11 +1,8 @@
 # Windows terminal
 
-The unpackaged x64 release ships with Windows App Runtime 2.7.2. Keep the full
-publish directory, including the language folders and XAML resources. It loads
-the native host next to the executable. The host owns local console sessions,
-composition surfaces and text services. Use a matching [ABI 3 host](native/INTERFACE.md).
-Extract each update into a new folder so the app and native host match.
-Mixing versions can leave SSH unavailable.
+The unsigned x64 installer installs the terminal and Windows App Runtime
+2.7.2 for the current user. Close the terminal before installing an update.
+Uninstalling leaves your settings and hosts in `.moke`.
 
 ## Local sessions
 
@@ -122,74 +119,35 @@ unexpected exit, open the notice or go to **Settings → About** to inspect
 a report. You can copy its JSON, save a file or delete the record. The app
 does not upload crash reports. A forced termination may leave no record.
 
-## Native build inputs
+## Build on Windows x64
 
-Set `MOKE_VT_NATIVE` to a directory containing `include/ghostty/vt.h` and the
-static library for the Rust target. The build checks the COFF machine type
-of each object before linking.
+Use a clean checkout with LF line endings. Install the C++ desktop workload
+and Windows SDK for Visual Studio 2022, Git, Python 3.11 or newer, rustup,
+the .NET SDK and PowerShell 7.4 or newer. From the repository root, run
 
-| Rust target | Library under `MOKE_VT_NATIVE` | Console architecture |
-| --- | --- | --- |
-| `x86_64-pc-windows-msvc` | `windows/ghostty-vt.lib` | `x64` (default) |
-| `aarch64-pc-windows-msvc` | `windows-arm64/ghostty-vt.lib` | `arm64` |
-
-Use a separate output directory for each architecture. The app project and
-capture script currently target x64. The following commands stage the console
-runtime from the pinned package and check the application directory offline.
-
-```sh
-python3 scripts/windows/stage-conpty.py "$APP_DIR" --arch x64 --package "$MOKE_CONPTY_PACKAGE"
-python3 scripts/windows/stage-conpty.py "$APP_DIR" --arch x64 --check
+```powershell
+pwsh -NoProfile -File scripts/windows/build.ps1 -Test
 ```
 
-Use `--arch arm64` for ARM64 inputs. Staging checks the package digest and
-both console files before writing them. The read-only `--check` command
-requires `MokeTerminal.exe`, `moke_win.dll`, `conpty/conpty.dll` and
-`conpty/OpenConsole.exe` to match the requested architecture.
+The script selects the Rust toolchain from `core/rust-toolchain.toml` and
+uses .NET SDK 10.0.405, downloading a verified local copy if needed.
+It builds the terminal engine, the [native host](native/INTERFACE.md) and
+the Native AOT app, then stages the pinned console binaries and licenses.
+The installer compiler runs from a private build directory.
 
-## Development capture
-
-Run from the repository root on a cross-build machine with Bash, Python 3,
-tar, SSH, the Rust toolchain pinned in core and its x86_64-pc-windows-msvc
-target. Set MOKE_VT_NATIVE to a terminal engine build containing
-`include/ghostty/vt.h` and `windows/ghostty-vt.lib`. Set MOKE_MSVC_ROOT to
-the extracted x64 CRT and Windows SDK tree (crt/include, crt/lib/x86_64,
-sdk/include and sdk/lib), with clang-cl, llvm-lib and lld-link on PATH.
-Alternatively supply the target-specific compiler and linker environment
-directly. MOKE_CONPTY_PACKAGE can point to an offline console runtime package.
-The staging script checks its pinned digest.
-
-On the Windows side use a dedicated build directory with no spaces. Extract
-the x64 .NET SDK 10.0.405 into its dotnet directory. The expected SHA-512
-from the [release metadata](https://dotnetcli.blob.core.windows.net/dotnet/release-metadata/10.0/releases.json)
-is `0f6f74b00a3a610520f722ae54ef00fdd5039df797eae23f42ed705a0d7d156759ca4aedbf888f5039d60d75e9a547e330e03e3f73a567a06c519fb09237c282`.
-Provide the x64 linker under linker/bin and libraries under linker/crt,
-linker/um and linker/ucrt. The build checks the executable signatures and
-uses the locked package graph. The Windows account must have an interactive
-session and be able to create a limited scheduled task. Set TARGET to the
-SSH destination and REMOTE to the build directory in drive-letter notation
-with forward slashes. MOKE_SSH_CONTROL optionally selects a local SSH socket.
-
-```sh
-bash windows/run.sh "$TARGET" "$REMOTE" window.png
-```
-
-This command cross-compiles the native host with optimizations and debug
-checks, stages it with the console runtime, publishes the UI with Native AOT,
-launches the app in an isolated test home after ten idle minutes, captures
-only its window and closes it. The capture exits immediately if the session
-was recently used. Each run gets its own directory. The parent of the build
-directory contains the temporary build.lock directory during compilation.
-Use a normal release build without debug assertions for distribution.
+The output is `build/windows/moke-terminal-v<version>-windows-x64-setup.exe`.
+To run without installing, keep the entire `build/windows/app` directory
+together and start `MokeTerminal.exe` there. Move or remove `build/windows`
+before building again.
 
 ## Checks
 
-Run `python3 scripts/windows/test-stage-conpty.py "$MOKE_CONPTY_PACKAGE"`
-to exercise both console architectures with the pinned archive offline.
+`-Test` runs the Rust and C# tests on Windows. The native integration
+tests use temporary profiles. The C# tests use the debug host and include
+an intentional worker panic to check error handling. Omit `-Test` to
+build only. Both modes check the x64 binaries, runtime imports and versions.
 
-Build the native debug library and run its tests with Cargo on Windows, or
-cross-compile the tests with `cargo test --locked --no-run --lib` and run the
-result on Windows. Build `app/tests/HostTests.csproj` and put the debug
-moke_win.dll alongside the test executable before running it. The panic
-test intentionally fails a worker and verifies that its request gets one
-error result and the process stays alive.
+On a disposable Windows runner, CI also runs
+`pwsh -NoProfile -File scripts/windows/test-installer.ps1`. It installs
+the app, verifies the files, opens and closes the window, repeats these
+checks after installing over the same version, then uninstalls the app.
