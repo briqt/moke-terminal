@@ -279,10 +279,7 @@ fn opening_and_expired_calls_do_not_start_a_process() {
 #[ignore = "requires a bridge connected to the local control fixture"]
 fn desktop_tailnet() {
     use moke_domain::network::codes::NetCode;
-    use moke_kernel::{
-        network::{Boxed, Grant, Holder, HolderKind, LoginDraft, Review},
-        store::StoreStatus,
-    };
+    use moke_kernel::network::{Boxed, Grant, Holder, HolderKind, Review};
     use std::io::{Read, Write};
     struct Fixed(Grant);
     impl Review for Fixed {
@@ -304,21 +301,28 @@ fn desktop_tailnet() {
             assert!(d.network.listed().await);
             assert_eq!(d.networks.status().await.unwrap()["state"], "idle");
             let record = json!({
-                "id":"sample","name":"example","kind":"TAILSCALE",
+                "name":"example","kind":"TAILSCALE","login":true,"useKey":true,
                 "deviceName":"client","controlUrl":"https://control.invalid"
             });
-            let result = d
-                .network
-                .login(
-                    d.store.login_steps().unwrap(),
-                    LoginDraft {
-                        entry: record.to_string().into_bytes().into(),
-                        editing: false,
-                        auth_key: Secret::new("test-only"),
-                    },
+            let saved = d
+                .catalog
+                .save_network(
+                    &d.network,
+                    &record,
+                    Zeroizing::new("test-only".into()),
+                    &AtomicBool::new(false),
                 )
-                .await;
-            assert_eq!(result.status, StoreStatus::Saved);
+                .await
+                .unwrap();
+            let id = saved["id"].as_str().unwrap();
+            let card = d
+                .catalog
+                .save(
+                    &json!({"address":"peer","user":"guest","networkId":id}),
+                    &AtomicBool::new(false),
+                )
+                .await
+                .unwrap();
             let mut version = 0;
             loop {
                 let view = d.network.changes(version).await;
@@ -333,11 +337,13 @@ fn desktop_tailnet() {
                     }
                 }
             }
-            let peers = d.network.devices("sample").await.unwrap();
+            let destination = d.catalog.resolve(&card).await.unwrap();
+            d.networks.check_host(&destination.target).await.unwrap();
+            let peers = d.network.devices(id).await.unwrap();
             assert_eq!(peers.len(), 1);
             assert_eq!(peers[0].hostname, "peer");
             let catalog = d.store.network_catalog(&d.port).unwrap();
-            let (config, lineage) = catalog.read("sample").await.unwrap().unwrap();
+            let (config, lineage) = catalog.read(id).await.unwrap().unwrap();
             let grant = config.grant(lineage);
             let holder = Holder {
                 root: OperationId {
@@ -394,6 +400,24 @@ fn desktop_tailnet() {
             while !d.networks.file_dials_drained(90).await.unwrap() {
                 poll.tick().await;
             }
+            let entry = d.catalog.network_list().await.unwrap()["items"][0].clone();
+            d.catalog
+                .retire_network(&entry, true, &AtomicBool::new(false))
+                .await
+                .unwrap();
+            assert!(matches!(
+                d.catalog.reconnect(&destination).await,
+                Err("conflict")
+            ));
+            let updated = d.catalog.network_list().await.unwrap()["items"][0].clone();
+            d.catalog
+                .retire_network(&updated, false, &AtomicBool::new(false))
+                .await
+                .unwrap();
+            assert!(matches!(
+                d.catalog.resolve(&card).await,
+                Err("networkMissing")
+            ));
             d.networks
                 .close(tokio::time::Instant::now() + Duration::from_secs(6))
                 .await
@@ -545,4 +569,102 @@ read -r third
     });
     assert_eq!(fs::read(dir.join("starts")).unwrap(), b"x");
     fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn proxy_selection_follows_the_first_hop_and_never_becomes_direct() {
+    let d = desktop();
+    let cancel = AtomicBool::new(false);
+    d.handle().block_on(async {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            let mut args = json!({
+                "kind":"PROXY","name":"relay","proxyHost":"relay.invalid","proxyPort":1080,
+                "username":"user","proxyType":"SOCKS5"
+            });
+            let saved = d
+                .catalog
+                .save_network(
+                    &d.network,
+                    &args,
+                    Zeroizing::new("example-password".into()),
+                    &cancel,
+                )
+                .await
+                .unwrap();
+            let list = d.catalog.network_list().await.unwrap();
+            assert!(!list.to_string().contains("example-password"));
+            let row = &list["items"][0];
+            assert_eq!(row["id"], saved["id"]);
+            assert_eq!(row["hasPassword"], true);
+            let fields = json!({"user":"guest","address":"remote.invalid","networkId":"gone"});
+            assert_eq!(
+                d.catalog.save(&fields, &cancel).await,
+                Err("networkMissing")
+            );
+            for protocol in ["mosh", "telnet"] {
+                let mut draft = fields.clone();
+                draft["protocol"] = protocol.into();
+                assert_eq!(d.catalog.save(&draft, &cancel).await, Err("networkMissing"));
+                draft["networkId"] = saved["id"].clone();
+                let card = d.catalog.save(&draft, &cancel).await.unwrap();
+                let host = d.catalog.resolve(&card).await.unwrap();
+                assert_eq!(host.target.network.as_ref().unwrap().id, saved["id"]);
+                assert_eq!(host.uses_mosh(), protocol == "mosh");
+                assert_eq!(host.target.host.telnet, protocol == "telnet");
+                assert_eq!(
+                    d.networks.check_host(&host.target).await,
+                    Err("NOT_INITIALIZED")
+                );
+                d.catalog.delete(&card, &cancel).await.unwrap();
+            }
+            let gateway = d
+                .catalog
+                .save(
+                    &json!({
+                        "user":"user","address":"jump.invalid","networkId":saved["id"]
+                    }),
+                    &cancel,
+                )
+                .await
+                .unwrap();
+            let mut target = fields;
+            target["jumpHostId"] = gateway["id"].clone();
+            let destination = d.catalog.save(&target, &cancel).await.unwrap();
+            let host = d.catalog.resolve(&destination).await.unwrap();
+            assert_eq!(host.target.network.as_ref().unwrap().id, saved["id"]);
+            assert_eq!(
+                d.networks.check_host(&host.target).await,
+                Err("NOT_INITIALIZED")
+            );
+            assert_eq!(
+                d.catalog.network_list().await.unwrap()["items"][0]["hosts"],
+                2
+            );
+            args["id"] = row["id"].clone();
+            args["stamp"] = row["stamp"].clone();
+            args["keepPassword"] = true.into();
+            args["proxyHost"] = "other.invalid".into();
+            assert_eq!(
+                d.catalog
+                    .save_network(&d.network, &args, Default::default(), &cancel)
+                    .await,
+                Err("proxyCredentials")
+            );
+            args["keepPassword"] = false.into();
+            d.catalog
+                .save_network(&d.network, &args, Default::default(), &cancel)
+                .await
+                .unwrap();
+            assert!(matches!(d.catalog.reconnect(&host).await, Err("conflict")));
+            assert_eq!(
+                d.catalog
+                    .save_network(&d.network, &args, Default::default(), &cancel)
+                    .await,
+                Err("conflict")
+            );
+            d.catalog.finish().await;
+        })
+        .await
+        .unwrap()
+    });
 }

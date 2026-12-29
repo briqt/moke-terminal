@@ -143,7 +143,10 @@ impl Hub {
     pub async fn close(&mut self, kernel: &Kernel) {
         let deadline = self.shared.deadline();
         kernel.networks.seal();
-        if tokio::time::timeout_at(deadline, self.drain(kernel, deadline)).await.is_err() {
+        if tokio::time::timeout_at(deadline, self.drain(kernel, deadline))
+            .await
+            .is_err()
+        {
             kernel.networks.terminate();
         }
     }
@@ -186,6 +189,7 @@ impl Hub {
         if kernel.port.tmux_start().await.is_err() {
             return;
         }
+        let mut cuts = kernel.networks.cuts();
         let mut remote = kernel.sessions.changes();
         let mut changes = kernel.catalog.config_changes();
         let mut directory = kernel.catalog.directory();
@@ -217,6 +221,10 @@ impl Hub {
                 Ok(())=changes.changed()=>{
                     let generation=*changes.borrow_and_update();
                     self.shared.events.notify(0,"configChanged",json!(generation));
+                }
+                Ok(())=cuts.changed()=>{
+                    let snapshot=cuts.borrow_and_update().clone();
+                    self.evict_networks(kernel,&snapshot).await;
                 }
                 Ok(())=remote.changed()=>{},
                 Ok(())=directory.changed()=>{
@@ -498,6 +506,18 @@ impl Hub {
                     v.error(e)
                 }
             }
+            Message::NetworkSave(id, args, secret, cancel) => {
+                let networks = kernel.networks.clone();
+                let shared = self.shared.clone();
+                let catalog = kernel.catalog.clone();
+                tokio::spawn(async move {
+                    let result = match networks.active() {
+                        Ok(network) => catalog.save_network(&network, &args, secret, &cancel).await,
+                        Err(code) => Err(code),
+                    };
+                    shared.events.complete(id, result.map(Some));
+                });
+            }
             Message::SaveKey(id, input, cancel) => {
                 let shared = self.shared.clone();
                 let catalog = kernel.catalog.clone();
@@ -615,7 +635,16 @@ impl Hub {
                 self.views[i].find_command(id, op, &job.args).await?;
             }
             Op::RestoreWindow => return self.restore_window(kernel, &job).await.map(Some),
-            Op::NetworkOpen | Op::NetworkClose | Op::NetworkStatus => {
+            Op::NetworkOpen
+            | Op::NetworkClose
+            | Op::NetworkStatus
+            | Op::NetworkDevices
+            | Op::NetworkDelete
+            | Op::NetworkLogout
+            | Op::NetworkList
+            | Op::NetworkWatch
+            | Op::NetworkLoginUrl
+            | Op::NetworkCancel => {
                 self.network(kernel, job);
                 return Ok(None);
             }

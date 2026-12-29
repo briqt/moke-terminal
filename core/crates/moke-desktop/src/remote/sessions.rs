@@ -248,7 +248,7 @@ impl Sessions {
         let scope = TmuxScope {
             target_stamp: stamp.clone(),
             connection_id: crate::new_id().map_err(|_| "start")?,
-            network_epoch: 0,
+            network_epoch: host.epoch as i64,
         };
         let host_id = target.host.id.clone();
         let ticket = match ticket {
@@ -268,7 +268,7 @@ impl Sessions {
             scope: scope.clone(),
             host_id,
             intent: intent.clone(),
-            network_id: None,
+            network_id: target.network.as_ref().map(|n| n.id.clone()),
             ready: None,
             ticket,
             persistent: enabled,
@@ -321,7 +321,7 @@ impl Sessions {
                 .tmux_fact(TmuxInput::RouteChanged {
                     scope: scope.clone(),
                     stamp: Some(stamp),
-                    epoch: 0,
+                    epoch: scope.network_epoch,
                 })
                 .await;
         }
@@ -408,7 +408,7 @@ impl Sessions {
                 .tmux_fact(TmuxInput::RouteChanged {
                     scope: link.scope.clone(),
                     stamp: None,
-                    epoch: 0,
+                    epoch: link.scope.network_epoch,
                 })
                 .await;
         }
@@ -547,16 +547,17 @@ impl Sessions {
             Ok(_) => Some(scope.target_stamp.clone()),
             Err(
                 "missing" | "conflict" | "unsupported" | "jumpMissing" | "jumpChain" | "jumpCycle"
-                | "jumpUnsupported" | "jumpKeyMissing" | "keyMissing",
+                | "jumpUnsupported" | "jumpKeyMissing" | "keyMissing" | "networkMissing"
+                | "CONTROL_CHANGED",
             ) => None,
             Err(_) => return,
         };
         let _ = self
             .port
             .tmux_fact(TmuxInput::RouteChanged {
+                epoch: scope.network_epoch,
                 scope,
                 stamp,
-                epoch: 0,
             })
             .await;
     }

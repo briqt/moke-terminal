@@ -8,6 +8,7 @@ impl Hub {
     pub(super) fn network(&self, kernel: &Kernel, job: Job) {
         let shared = self.shared.clone();
         let networks = kernel.networks.clone();
+        let catalog = kernel.catalog.clone();
         tokio::spawn(async move {
             let result = if job.cancel.load(Ordering::Acquire) {
                 Err("cancelled")
@@ -25,11 +26,83 @@ impl Hub {
                         .map(|()| json!({})),
                     Op::NetworkClose => networks.close(shared.deadline()).await.map(|()| json!({})),
                     Op::NetworkStatus => networks.status().await,
-                    _ => unreachable!(),
+                    Op::NetworkList => catalog.network_list().await,
+                    Op::NetworkDelete | Op::NetworkLogout => match networks.active() {
+                        Ok(_) => {
+                            catalog
+                                .retire_network(&job.args, job.op == Op::NetworkLogout, &job.cancel)
+                                .await
+                        }
+                        Err(code) => Err(code),
+                    },
+                    _ => operation(&networks, job.op, &job.args).await,
                 }
             };
             shared.events.complete(job.id, result.map(Some));
         });
+    }
+}
+
+impl Hub {
+    pub(super) async fn evict_networks(
+        &mut self,
+        kernel: &Kernel,
+        cuts: &std::collections::HashMap<String, u64>,
+    ) {
+        for view in &mut self.views {
+            let Some(login) = view.login.as_ref() else {
+                continue;
+            };
+            let Some(network) = login.host.target.network.as_ref() else {
+                continue;
+            };
+            if !view.removed
+                && cuts
+                    .get(&network.id)
+                    .is_some_and(|epoch| login.host.epoch < *epoch)
+            {
+                view.removed = true;
+                view.close(kernel).await;
+                self.shared.retired().push(view.id);
+                self.shared.events.notify(view.id, "exit", Value::Null);
+            }
+        }
+    }
+}
+
+async fn operation(
+    networks: &moke_desktop::network::Networks,
+    op: Op,
+    args: &Value,
+) -> Result<Value> {
+    let network = networks.active()?;
+    if op == Op::NetworkWatch {
+        network.watch(args["on"] == true).await;
+        return Ok(json!({}));
+    }
+    let id = args["id"].as_str().ok_or("invalid")?;
+    match op {
+        Op::NetworkDevices => {
+            let devices = network.devices(id).await.map_err(|e| e.as_str())?;
+            Ok(
+                json!({"items":devices.iter().map(|d|json!({"id":d.id,"name":d.name(),"address":d.address(),"online":d.online,"os":d.os})).collect::<Vec<_>>()}),
+            )
+        }
+        Op::NetworkLoginUrl => {
+            let url = network
+                .login_url(
+                    id,
+                    args["attempt"].as_u64().ok_or("invalid")?,
+                    args["auto"] == true,
+                )
+                .await;
+            Ok(json!({"url":url}))
+        }
+        Op::NetworkCancel => {
+            network.cancel_attempt(id, args["attempt"].as_u64().ok_or("invalid")?);
+            Ok(json!({}))
+        }
+        _ => Err("invalid"),
     }
 }
 

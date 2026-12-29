@@ -68,6 +68,7 @@ impl Desktop {
         };
         let host = &login.host;
         seed.target = host.target.clone();
+        seed.epoch = host.epoch;
         seed.id = link.scope.connection_id.clone();
         let options = link.options()?;
         if let Some(ports) = host.card["forwardPorts"].as_str() {

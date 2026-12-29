@@ -722,3 +722,35 @@ and a state of `busy`, `browser` or `failed`. A failed login has an `error` of
 kind `inUse`, `network` (bridge code) or `store` (storage status code).
 No credentials or authorization URLs appear in this snapshot. A `read` error
 leaves the catalog unknown. Discard a `stale` result from a replaced root.
+
+### Network editing and selection
+
+All network commands are global. Read `networkList` for `items` and
+`defaultControl`. Each row includes `id`, `stamp`, `revision`, `name`, `kind` and
+the number of referring hosts (null when unavailable). Pass the ID and stamp
+back for edits, logout and deletion. They protect the selected revision.
+Passwords and registration keys are absent from the listing.
+
+- `networkSave` creates a row when the ID is absent. For `PROXY`, supply
+  `proxyType` (SOCKS5, SOCKS4, HTTP or HTTPS), `proxyHost`, `proxyPort`,
+  `username` and `extraCaPem`. Set `keepPassword` to retain an existing
+  credential at the same endpoint. For `TAILSCALE`, supply `controlUrl`
+  and `deviceName`. Set `login` to start login after saving and `useKey`
+  to register with a key. Only the top-level `value` supplies a password
+  or registration key. Return the saved ID. A save is not a login receipt.
+- `networkWatch` takes a boolean `on` indicating page visibility.
+  `networkStatus` reports the current attempt, including a presentation
+  code on failure. Use that same code at connection time.
+- `networkLoginUrl` takes `id`, `attempt` and `auto`. Consume the optional
+  `url` only for that attempt and never log it. Automatic delivery is
+  single-use. `networkCancel` takes the ID and attempt.
+- `networkDevices` takes `id` and returns `items` with device ID, name,
+  address, online flag and OS. Selecting a device only fills the host form.
+- `networkLogout` retains the entry. `networkDelete` removes it after
+  retirement. An `offline` result means local cleanup completed without
+  confirmed server logout. On `unconfirmed`, reload the saved state.
+
+Saved hosts and jump records carry `networkId`. An empty ID selects a direct
+first hop. With a jump host its network determines the first hop. An invalid
+or missing reference prevents the connection. A changed network revision
+or identity invalidates the previous connection and remote-session references.

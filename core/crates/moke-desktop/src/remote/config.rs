@@ -312,6 +312,7 @@ impl Source {
             remembered: None,
             card,
             target,
+            epoch: 0,
             lineage,
             config: Some(Arc::new(ConfigLogin {
                 profile: self.profile.clone(),

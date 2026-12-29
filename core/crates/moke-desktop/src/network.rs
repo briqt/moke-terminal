@@ -102,12 +102,13 @@ impl Host {
             self.lost.store(true, Ordering::Release);
             return None;
         };
-        state.pipe = Some(pipe.clone());
         if state.closing {
-            drop(state);
+            // Publish only a disconnected pipe for the closer to reap.
             pipe.abort();
+            state.pipe = Some(pipe);
             return None;
         }
+        state.pipe = Some(pipe.clone());
         drop(state);
         pipe.submit(request, deadline)
     }
@@ -175,6 +176,7 @@ struct Binding {
 
 pub struct Networks {
     port: Port,
+    cuts: tokio::sync::watch::Sender<std::collections::HashMap<String, u64>>,
     network: Network,
     storage: Storage,
     binding: Mutex<Binding>,
@@ -186,6 +188,7 @@ impl Networks {
     pub(crate) fn new(kernel: &Kernel) -> Arc<Self> {
         Arc::new(Self {
             port: kernel.port.clone(),
+            cuts: tokio::sync::watch::channel(Default::default()).0,
             network: kernel.network.clone(),
             storage: kernel.store.clone(),
             binding: Mutex::new(Binding {
@@ -259,6 +262,13 @@ impl Networks {
         let Some(host) = self.current().filter(|h| h.root.serial == source) else {
             return answered(NetReply::NotExecuted);
         };
+        if let NetCall::Evicted { network, epoch } = call {
+            self.cuts.send_modify(|cuts| {
+                let current = cuts.entry(network).or_default();
+                *current = (*current).max(epoch);
+            });
+            return answered(NetReply::Done);
+        }
         host.execute(call, self.port.clone(), until).await
     }
 
@@ -285,6 +295,52 @@ impl Networks {
                 reply: NetReply::Exists(b),
             } => Some(b),
             _ => None,
+        }
+    }
+
+    pub fn cuts(&self) -> tokio::sync::watch::Receiver<std::collections::HashMap<String, u64>> {
+        self.cuts.subscribe()
+    }
+
+    pub fn active(&self) -> Result<Network> {
+        let host = self.current().ok_or("NOT_INITIALIZED")?;
+        if host.lost.load(Ordering::Acquire) || host.lifecycle.lock().unwrap().closing {
+            return Err("bridgeLost");
+        }
+        Ok(self.network.clone())
+    }
+
+    pub async fn check_host(&self, target: &moke_domain::EffectiveTarget) -> Result<()> {
+        use moke_domain::network::view::Preflight;
+        let Some(route) = &target.network else {
+            return Ok(());
+        };
+        let net = self.active()?;
+        let (check, decision) = net.preflight(&target.host.id).await;
+        if !matches!(decision,moke_domain::RouteDecision::Ready{target:current} if current==*target)
+        {
+            return Err("ROUTE_CHANGED");
+        }
+        let changes = tokio::time::timeout(Duration::from_secs(2), net.changes(0))
+            .await
+            .map_err(|_| "networkRead")?;
+        let view = changes
+            .networks
+            .into_iter()
+            .find(|item| item.network == route.id)
+            .ok_or("networkMissing")?;
+        if let Some(failure) = view.login.and_then(|l| l.failure) {
+            return Err(login_error(failure));
+        }
+        if view.phase == Some(TailnetPhase::WaitingApproval) {
+            return Err("NEEDS_MACHINE_AUTH");
+        }
+        match check {
+            Preflight::Ok => Ok(()),
+            Preflight::Checking | Preflight::ReadMarker => Err("checking"),
+            Preflight::NeedsLogin { expired: true } => Err("LOGIN_EXPIRED"),
+            Preflight::NeedsLogin { expired: false } => Err("NEEDS_LOGIN"),
+            Preflight::Refused(_) => Err("ROUTE_CHANGED"),
         }
     }
 
@@ -373,11 +429,31 @@ impl Networks {
     }
 }
 
+fn login_error(error: LoginError) -> &'static str {
+    use moke_domain::network::codes::NetCode;
+    match error {
+        LoginError::InUse => "inUse",
+        LoginError::Net(NetCode::Busy) => "loginPaused",
+        LoginError::Net(code) => code.as_str(),
+        LoginError::Store(status) => match status {
+            StoreStatus::Unreadable => "loginStoreUnreadable",
+            StoreStatus::Encryption => "loginStoreEncryption",
+            StoreStatus::Missing => "loginStoreMissing",
+            StoreStatus::Conflict => "loginStoreConflict",
+            StoreStatus::DuplicateName => "loginStoreDuplicate",
+            StoreStatus::TailnetLimit => "loginStoreLimit",
+            StoreStatus::Invalid => "loginStoreInvalid",
+            _ => "loginStoreIo",
+        },
+    }
+}
+
 fn login(view: LoginView) -> Value {
     let mut result = json!({"attempt":view.attempt});
     result["state"] = match (view.flow, view.failure) {
         (Flow::Browser { .. }, _) => "browser",
         (Flow::Failed, Some(error)) => {
+            result["code"] = login_error(error).into();
             result["error"] = match error {
                 LoginError::InUse => json!({"kind":"inUse"}),
                 LoginError::Net(code) => json!({"kind":"network","code":code.as_str()}),

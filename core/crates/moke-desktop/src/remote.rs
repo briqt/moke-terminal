@@ -24,6 +24,8 @@ mod answer;
 mod config;
 mod keys;
 mod login;
+mod networks;
+pub(crate) use networks::DEFAULT_CONTROL;
 mod saved;
 mod transport;
 use saved::*;
@@ -110,6 +112,7 @@ pub struct Host {
     pub(crate) restoring: bool,
     pub card: Value,
     pub target: EffectiveTarget,
+    pub epoch: u64,
     pub lineage: u64,
     pub config: Option<Arc<ConfigLogin>>,
     pub remembered: Option<String>,
@@ -452,11 +455,13 @@ mod tests {
             selected(std::slice::from_ref(&row), &saved),
             Err("conflict")
         ));
+        let old = card(&row, &[]);
         row.record.network_id = "other".into();
         assert!(matches!(
-            selected(std::slice::from_ref(&row), &card(&row, &[])),
-            Err("unsupported")
+            selected(std::slice::from_ref(&row), &old),
+            Err("conflict")
         ));
+        assert!(selected(std::slice::from_ref(&row), &card(&row, &[])).is_ok());
     }
 
     #[test]

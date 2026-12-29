@@ -34,8 +34,7 @@ pub(super) fn supported(h: &RestoreHost) -> bool {
     matches!(
         h.auth_type,
         RestoreAuthType::Password | RestoreAuthType::Key
-    ) && h.network_id.is_empty()
-        && h.private_key_pem.is_empty()
+    ) && h.private_key_pem.is_empty()
         && h.passphrase.is_empty()
         && moke_domain::parse_forward_ports(&h.forward_ports)
             .invalid
@@ -70,7 +69,7 @@ pub(super) fn hop(row: &Row) -> Value {
     let h = &row.record;
     json!({"id":h.id,"user":h.username,"address":h.host,"port":h.port,
         "protocol":protocol(h),
-        "auth":auth(row),"keyId":h.key_id,"jumpHostId":h.jump_host_id})
+        "auth":auth(row),"keyId":h.key_id,"jumpHostId":h.jump_host_id,"networkId":h.network_id})
 }
 
 pub(super) fn card(row: &Row, rows: &[Row]) -> Value {
@@ -149,6 +148,7 @@ pub(super) fn draft(args: &Value, id: String, base: Option<&Row>) -> Result<Row>
             "telnetCharset",
             "telnetBackspace",
             "jumpRevision",
+            "networkId",
         ]
         .iter()
         .any(|k| args.get(*k).is_some_and(|v| !v.is_string()))
@@ -177,6 +177,7 @@ pub(super) fn draft(args: &Value, id: String, base: Option<&Row>) -> Result<Row>
                 | "telnetCharset"
                 | "telnetBackspace"
                 | "jumpRevision"
+                | "networkId"
         )
     }) {
         return Err("unsupported");
@@ -233,6 +234,9 @@ pub(super) fn draft(args: &Value, id: String, base: Option<&Row>) -> Result<Row>
     }
     if args.get("jumpHostId").is_some() {
         h.jump_host_id = text("jumpHostId").into();
+    }
+    if args.get("networkId").is_some() {
+        h.network_id = text("networkId").into();
     }
     if let Some(previous) = base
         && !same_tmux_target(&route_host(&previous.record), &route_host(h))
@@ -304,7 +308,8 @@ fn check_jump(row: &Row, rows: &[Row]) -> Result<Option<&'static str>> {
 impl Host {
     pub fn same_route(&self, other: &Self) -> bool {
         // The agent and a password share the portable password auth type.
-        moke_domain::same_connection_target(&self.target, &other.target)
+        self.epoch == other.epoch
+            && moke_domain::same_connection_target(&self.target, &other.target)
             && self.card["auth"] == other.card["auth"]
             && self.card["jump"]["auth"] == other.card["jump"]["auth"]
     }
@@ -319,7 +324,7 @@ impl Catalog {
     ) -> Result<Host> {
         let (rows, lineage) = self.hosts(guard).await?;
         let row = find(&rows, reference["id"].as_str().ok_or("invalid")?)?;
-        let target = self.validate_refs(guard, row, &rows, reference).await?;
+        let (target, epoch) = self.validate_refs(guard, row, &rows, reference).await?;
         let fields = card(row, &rows);
         if previous.is_none() {
             selected(&rows, reference)?;
@@ -331,12 +336,17 @@ impl Catalog {
         let remembered = (fields["tmux"] == true
             && !h.tmux_session_name.is_empty()
             && h.tmux_target_stamp
-                == moke_domain::tmux_target_stamp(&target.host, target.jump.as_ref(), None))
+                == moke_domain::tmux_target_stamp(
+                    &target.host,
+                    target.jump.as_ref(),
+                    target.network.as_ref(),
+                ))
         .then(|| h.tmux_session_name.clone());
         let host = Host {
             restoring: previous.is_some_and(|h| h.restoring),
             card: fields,
             target,
+            epoch,
             lineage,
             remembered,
             config: None,
@@ -355,7 +365,7 @@ impl Catalog {
         row: &Row,
         rows: &[Row],
         args: &Value,
-    ) -> Result<EffectiveTarget> {
+    ) -> Result<(EffectiveTarget, u64)> {
         let via = check_jump(row, rows)?;
         let mut profiles = vec![route_host(&row.record)];
         if via.is_some() {
@@ -392,20 +402,30 @@ impl Catalog {
         } else {
             vec![]
         };
-        let target =
-            match resolve_host_route(&row.record.id, Ready, &profiles, Ready, &[], Ready, &keys) {
-                RouteDecision::Ready { target } => target,
-                RouteDecision::Missing {
-                    kind: MissingReference::Key | MissingReference::KeyUnset,
-                    ..
-                } => return Err("keyMissing"),
-                RouteDecision::Missing {
-                    kind: MissingReference::JumpKey | MissingReference::JumpKeyUnset,
-                    ..
-                } => return Err("jumpKeyMissing"),
-                _ => return Err("unsupported"),
-            };
-        Ok(target)
+        let effective = profiles.last().ok_or("missing")?;
+        let (networks, epoch) = self.route_for(&effective.network_id).await?;
+        let target = match resolve_host_route(
+            &row.record.id,
+            Ready,
+            &profiles,
+            Ready,
+            &networks,
+            Ready,
+            &keys,
+        ) {
+            RouteDecision::Ready { target } => target,
+            RouteDecision::Missing {
+                kind: MissingReference::Key | MissingReference::KeyUnset,
+                ..
+            } => return Err("keyMissing"),
+            RouteDecision::Missing {
+                kind: MissingReference::JumpKey | MissingReference::JumpKeyUnset,
+                ..
+            } => return Err("jumpKeyMissing"),
+            RouteDecision::InvalidNetwork { .. } => return Err("CONTROL_CHANGED"),
+            _ => return Err("unsupported"),
+        };
+        Ok((target, epoch))
     }
 }
 
@@ -522,6 +542,13 @@ fn restored_hosts_use_saved_routes_without_following_import_paths() {
             "current.invalid"
         );
         row.record.network_id = "unavailable".into();
-        assert_eq!(auth(&row), "unsupported");
+        let routed = card(&row, &[]);
+        assert_eq!(routed["auth"], mode);
+        assert_eq!(routed["protocol"], fields["protocol"]);
+        assert_eq!(routed["networkId"], "unavailable");
+        assert!(matches!(
+            selected(std::slice::from_ref(&row), &fields),
+            Err("conflict")
+        ));
     }
 }
