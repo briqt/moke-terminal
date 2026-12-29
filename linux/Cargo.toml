@@ -12,3 +12,7 @@ moke-desktop = { path = "../core/crates/moke-desktop" }
 moke-glyph = { path = "../core/crates/moke-glyph" }
 moke-vt = { path = "../core/crates/moke-vt" }
 serde_json = "=1.0.157"
+getrandom = "=0.4.3"
+oo7 = "=0.7.3"
+tokio = { version = "=1.54.1", features = ["rt", "time"] }
+zeroize = "=1.9.2"

@@ -67,11 +67,23 @@ fn desktop_session() {
     let secret = fs::read_to_string(dir.join("password")).unwrap();
     let fingerprint = fs::read_to_string(dir.join("fingerprint")).unwrap();
     let port = env::var("MOKE_TEST_PORT").unwrap().parse::<u16>().unwrap();
+    crate::fonts::register();
     adw::init().unwrap();
+    gtk::Settings::default()
+        .unwrap()
+        .set_gtk_enable_animations(false);
     let app = adw::Application::builder()
         .flags(gtk::gio::ApplicationFlags::NON_UNIQUE)
         .build();
     app.register(gtk::gio::Cancellable::NONE).unwrap();
+    let ssh = dir.join(".ssh");
+    fs::create_dir(&ssh).unwrap();
+    let config = ssh.join("config");
+    fs::write(
+        &config,
+        "Host sample\n  IdentityFile none\nHost via\n  ProxyJump sample\nHost far\n  ProxyJump via\n",
+    )
+    .unwrap();
     let ui = Window::open(&app, Some(dir.clone())).unwrap();
     let screen = &ui.screen;
     until("login shell", || screen.focus().is_some());
@@ -79,8 +91,11 @@ fn desktop_session() {
     until("keyboard focus", || screen.context().is_some());
     let local = ui.focus.get();
     clipboard_sources(&ui);
-    paste_preview(&ui);
+    selection_and_search(&ui, &dir);
+    paste_preview(&ui, &dir);
+    hint_geometry(&ui, &dir);
     exit_during_close_check(&ui);
+    settings_and_directory(&ui, &dir);
     let old = screen.context().unwrap();
     screen.preedit("zhong");
     assert!(screen.composing());
@@ -104,6 +119,30 @@ fn desktop_session() {
         .set_text(&std::net::Ipv4Addr::LOCALHOST.to_string());
     c.user.set_text(&user);
     c.port.set_value(port.into());
+    until("host list", || c.connect.is_sensitive());
+    let row = |name: &str| {
+        let cards = c.configured.borrow();
+        let i = cards.iter().position(|h| h["name"] == name).unwrap();
+        let row = c.sources.row_at_index(i as i32).unwrap();
+        let row = row.downcast::<adw::ActionRow>().unwrap();
+        (row.is_activatable(), row.subtitle().unwrap())
+    };
+    assert!(row("sample").0);
+    let (opens, via) = row("via");
+    assert!(opens && via.contains("sample"), "{via}");
+    // Only ssh goes over two of them.
+    let (opens, far) = row("far");
+    assert!(!opens && far.contains(message("config.JumpChain")), "{far}");
+    fs::write(
+        ssh.join("replacement"),
+        format!("Host changed\n  HostName localhost\n  Port {port}\n  User {user}\n  IdentityFile none\n"),
+    )
+    .unwrap();
+    fs::rename(ssh.join("replacement"), &config).unwrap();
+    until("configuration replacement", || {
+        c.configured.borrow().iter().any(|h| h["name"] == "changed")
+    });
+    assert_eq!(c.user.text(), user.as_str());
     c.connect.emit_clicked();
     until("fingerprint", || {
         c.question.get().is_some() && c.detail.is_visible()
@@ -116,7 +155,23 @@ fn desktop_session() {
     });
     cancel_login(&ui);
     ui.show_form();
-    c.connect.emit_clicked();
+    until("saved host", || {
+        c.connect.is_sensitive() && !c.cards.borrow().is_empty()
+    });
+    let saved = c.cards.borrow()[0].clone();
+    ui.edit_host(Some(saved));
+    c.name.set_text("Test");
+    c.save.emit_clicked();
+    until("host revision", || {
+        c.cards
+            .borrow()
+            .first()
+            .is_some_and(|h| h["name"] == "Test")
+    });
+    capture(&ui, &dir, "hosts.png");
+    key_actions(&ui, &dir);
+    let reference = c.cards.borrow()[0].clone();
+    ui.open_pane(Some(reference));
     until("password after cancel", || {
         c.password.is_visible() && c.answer.is_sensitive()
     });
@@ -132,7 +187,30 @@ fn desktop_session() {
     enter(&ui, r#"printf '%s %s\n' 'SSH' '已连接'"#);
     until("SSH output", || screen.output().contains("SSH 已连接"));
     assert!(!screen.output().contains("stale"));
+    remote_clipboard(&ui);
     capture(&ui, &dir, "ssh.png");
+    let dimensions = || (screen.width(), screen.height(), ui.size.get());
+    let connected = dimensions();
+    enter(&ui, "exit");
+    until("disconnected", || c.hint.action.is_visible());
+    capture(&ui, &dir, "disconnected.png");
+    assert_eq!(dimensions(), connected);
+    c.hint.action.grab_focus();
+    c.hint.action.emit_clicked();
+    // A question of the server can be next, and that is answered in the terminal.
+    assert!(screen.has_focus());
+    until("new login attempt", || {
+        c.password.is_visible() && c.answer.is_sensitive()
+    });
+    assert_eq!(remote.view, ui.focus.get().view);
+    assert_ne!(remote.attempt, ui.focus.get().attempt);
+    c.password.set_text(&secret);
+    c.answer.emit_clicked();
+    until("reconnected", || screen.context().is_some());
+    enter(&ui, r#"printf '%s %s\n' 'SSH' 'reconnected'"#);
+    until("new remote shell", || {
+        screen.output().contains("SSH reconnected")
+    });
     screen.preedit("still composing");
     let other = screen.context().unwrap();
     ui.cycle(false);
@@ -150,6 +228,8 @@ fn desktop_session() {
     until("same shell", || screen.output().contains("same shell"));
     assert!(!screen.output().contains("stale"));
     capture(&ui, &dir, "return.png");
+    background_trust_notice(&ui, &dir, remote.view);
+    question_in_the_terminal(&ui, &secret);
     // Crossing the sidebar threshold must not unmap the input client.
     let input = screen.context().unwrap();
     let unmapped = Rc::new(Cell::new(false));
@@ -191,6 +271,179 @@ fn desktop_session() {
     assert!(!Path::new(&format!("/proc/{pid}")).exists());
 }
 
+fn key_actions(ui: &Rc<Window>, dir: &Path) {
+    let keys = &ui.controls.keys;
+    keys.auth.set_selected(1);
+    until("private key list", || keys.pending.get().is_none());
+    let command = json!({"op":"saveKey","name":"Session","method":"ed25519"});
+    let request = ui
+        .secret_command(command, &[("passphrase", ""), ("pem", "")])
+        .unwrap();
+    keys.pending.set(Some((request, keys::Action::Add)));
+    until("generate key", || keys.pending.get().is_none());
+    assert_eq!(keys.records.borrow().len(), 1);
+    keys.copy.emit_clicked();
+    let copied = Rc::new(RefCell::new(None));
+    ui.screen.clipboard().read_text_async(
+        gio::Cancellable::NONE,
+        glib::clone!(
+            #[strong]
+            copied,
+            move |v| {
+                copied.replace(v.unwrap());
+            }
+        ),
+    );
+    until("copied public key", || copied.borrow().is_some());
+    assert!(
+        copied
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .starts_with("ssh-ed25519 ")
+    );
+    let cards = ui.controls.cards.borrow().clone();
+    keys.jump.set_selected(1);
+    let mut args = json!({});
+    keys.apply(&mut args, &cards).unwrap();
+    assert_eq!(args["jumpRevision"], cards[0]["revision"]);
+    assert_eq!(args["keyId"], keys.records.borrow()[0]["id"]);
+    capture(ui, dir, "keys.png");
+    keys.jump.set_selected(0);
+    key_from_a_copied_file(ui, dir);
+    keys.remove.emit_clicked();
+    until("key removal preview", || {
+        keys.pending.get().is_none() && ui.window.visible_dialog().is_some()
+    });
+    let dialog = ui
+        .window
+        .visible_dialog()
+        .unwrap()
+        .downcast::<adw::AlertDialog>()
+        .unwrap();
+    reachable(ui, &dialog);
+    capture(ui, dir, "delete-key.png");
+    respond(ui, &dialog, "delete");
+    until("delete unused key", || {
+        keys.pending.get().is_none()
+            && keys.records.borrow().is_empty()
+            && ui.window.visible_dialog().is_none()
+    });
+    keys.auth.set_selected(2);
+    keys.apply(&mut args, &cards).unwrap();
+    assert_eq!(args["auth"], "agent");
+    keys.auth.set_selected(0);
+}
+
+/// Nothing of a file that was copied is a key, not even its name.
+fn key_from_a_copied_file(ui: &Rc<Window>, dir: &Path) {
+    fn find<T: IsA<gtk::Widget>>(root: &gtk::Widget, wanted: &dyn Fn(&T) -> bool) -> Option<T> {
+        if let Some(found) = root.downcast_ref::<T>().filter(|w| wanted(w)) {
+            return Some(found.clone());
+        }
+        let mut child = root.first_child();
+        while let Some(widget) = child {
+            if let Some(found) = find(&widget, wanted) {
+                return Some(found);
+            }
+            child = widget.next_sibling();
+        }
+        None
+    }
+    let files = gdk::FileList::from_array(&[gio::File::for_path("/tmp/id_ed25519")]);
+    let copied = gdk::ContentProvider::for_value(&files.to_value());
+    ui.screen.clipboard().set_content(Some(&copied)).unwrap();
+    ui.controls.keys.add.emit_clicked();
+    until("new key", || ui.window.visible_dialog().is_some());
+    let dialog = ui.window.visible_dialog().unwrap();
+    let dialog = dialog.downcast::<adw::AlertDialog>().unwrap();
+    let content = dialog.extra_child().unwrap();
+    let source = find::<adw::ComboRow>(&content, &|_| true).unwrap();
+    source.set_selected(1);
+    let label = tr("Paste private key", "粘贴私钥");
+    let paste = |b: &gtk::Button| b.label().is_some_and(|text| text == label);
+    let paste = find::<gtk::Button>(&content, &paste).unwrap();
+    paste.emit_clicked();
+    assert!(!dialog.body().is_empty());
+    dialog.set_default_response(Some("save"));
+    reachable(ui, &dialog);
+    capture(ui, dir, "copied-file.png");
+    source.set_selected(0);
+    assert!(dialog.body().is_empty());
+    respond(ui, &dialog, "cancel");
+    until("no new key", || ui.window.visible_dialog().is_none());
+}
+
+fn selection_and_search(ui: &Rc<Window>, dir: &Path) {
+    use moke_desktop::unix::host::PointerAction::{Down, Move, Smooth, Up};
+    let screen = &ui.screen;
+    enter(ui, r#"printf '\033[2J\033[H%s%s\n' 选择 文本"#);
+    until("text for selection", || {
+        screen.output().contains("选择文本")
+    });
+    capture(ui, dir, "selection-before.png");
+    let point = |action, col: i32| {
+        ui.point(
+            action,
+            (
+                (PAD + col * screen.grid().width + 1).into(),
+                (PAD + 2).into(),
+            ),
+            1,
+            1,
+            gdk::ModifierType::empty(),
+            0,
+        )
+    };
+    let primary = screen.primary_clipboard();
+    let regular = screen.clipboard();
+    regular.set_text("retain");
+    let previous = primary.content();
+    point(Down, 0);
+    point(Move, 7);
+    point(Up, 7);
+    until("selection offered", || {
+        screen.selection().is_some() && primary.content() != previous
+    });
+    let read = |board: &gdk::Clipboard| {
+        let copied = Rc::new(RefCell::new(None));
+        board.read_text_async(
+            gio::Cancellable::NONE,
+            glib::clone!(
+                #[strong]
+                copied,
+                move |data| {
+                    copied.replace(data.unwrap());
+                }
+            ),
+        );
+        until("clipboard contents", || copied.borrow().is_some());
+        copied.take().unwrap()
+    };
+    assert_eq!(read(&primary), "选择文本");
+    assert_eq!(read(&regular), "retain");
+    capture(ui, dir, "selection.png");
+    ui.copy(false);
+    until("copy receipt", || screen.selection().is_none());
+    assert_eq!(read(&regular), "选择文本");
+    ui.open_find();
+    ui.find.entry.set_text("选择文本");
+    until("match", || ui.find.count.text() == "1/1");
+    capture(ui, dir, "find.png");
+    ui.close_find(true);
+    until("focus after search", || screen.context().is_some());
+    enter(
+        ui,
+        r#"for i in {1..60}; do echo line$i; done; printf '%s %s\n' history ready"#,
+    );
+    until("scrollback", || screen.output().contains("history ready"));
+    capture(ui, dir, "bottom.png");
+    ui.point(Smooth, (20., 20.), 0, 0, gdk::ModifierType::empty(), 60);
+    until("fractional row", || screen.crop() > 0.);
+    ui.point(Smooth, (20., 20.), 0, 0, gdk::ModifierType::empty(), -60);
+    until("bottom", || screen.crop() == 0.);
+}
+
 fn clipboard_sources(ui: &Rc<Window>) {
     let screen = &ui.screen;
     let f = ui.focus.get();
@@ -200,6 +453,10 @@ fn clipboard_sources(ui: &Rc<Window>) {
     let enabled = settings.is_gtk_enable_primary_paste();
     let primary = screen.primary_clipboard();
     let standard = screen.clipboard();
+    standard.set_content(gdk::ContentProvider::NONE).unwrap();
+    screen.paste(None);
+    until("empty clipboard", || !screen.reading_clipboard());
+    assert!(ui.messages.borrow().is_empty());
     primary.set_text("primary");
     standard.set_text("regular");
     let middle = json!({"view":f.view,"event":"primaryPaste","value":{"attempt":f.attempt,
@@ -235,7 +492,15 @@ fn clipboard_sources(ui: &Rc<Window>) {
 // A focusable preview can receive focus before the dialog opens.
 // Wait until the requested button is an actual hit target in the window.
 fn respond(ui: &Window, dialog: &adw::AlertDialog, action: &str) {
+    if dialog.response_appearance(action) == adw::ResponseAppearance::Destructive {
+        assert_eq!(dialog.default_response().as_deref(), Some("cancel"));
+    }
     dialog.set_default_response(Some(action));
+    reachable(ui, dialog).emit_clicked();
+}
+
+/// Its default button, once it is where the user can press it.
+fn reachable(ui: &Window, dialog: &adw::AlertDialog) -> gtk::Button {
     let button = dialog
         .default_widget()
         .unwrap()
@@ -251,10 +516,10 @@ fn respond(ui: &Window, dialog: &adw::AlertDialog, action: &str) {
             .pick(x.into(), y.into(), gtk::PickFlags::DEFAULT)
             .is_some_and(|hit| hit == button || hit.is_ancestor(&button))
     });
-    button.emit_clicked();
+    button
 }
 
-fn paste_preview(ui: &Rc<Window>) {
+fn paste_preview(ui: &Rc<Window>, dir: &Path) {
     enter(
         ui,
         r#"bind 'set enable-bracketed-paste off'; printf '%s %s\n' ready now"#,
@@ -262,6 +527,7 @@ fn paste_preview(ui: &Rc<Window>) {
     until("unbracketed prompt", || {
         ui.screen.output().contains("ready now")
     });
+    let size = ui.size.get();
     ui.text(ui.focus.get(), "echo first\r\necho 中文\n", true);
     until("paste preview", || ui.window.visible_dialog().is_some());
     let dialog = ui
@@ -276,9 +542,31 @@ fn paste_preview(ui: &Rc<Window>) {
         .downcast::<gtk::Label>()
         .unwrap();
     assert_eq!(preview.text(), "echo first\necho 中文");
+    reachable(ui, &dialog);
+    capture(ui, dir, "paste.png");
     respond(ui, &dialog, "cancel");
     until("paste dismissed", || ui.window.visible_dialog().is_none());
     until("paste focus restored", || ui.screen.context().is_some());
+    assert_eq!(ui.size.get(), size);
+    // The host takes a question back when something is typed past it, and asks about the last one.
+    let paste = || ui.text(ui.focus.get(), "echo first\necho second\n", true);
+    let asked = || ui.window.visible_dialog();
+    paste();
+    until("asked", || asked().is_some());
+    let first = asked().unwrap();
+    paste();
+    until("asked about the last one", || {
+        asked().is_some_and(|dialog| dialog != first)
+    });
+    let past = VtInput::Physical {
+        key: "ENTER".into(),
+        modifiers: 0,
+    };
+    ui.key(ui.focus.get(), past);
+    until("no question", || asked().is_none());
+    until("focus restored again", || ui.screen.context().is_some());
+    assert!(ui.pasting.borrow().is_none());
+    assert!(!ui.screen.output().contains("second"));
 }
 
 fn exit_during_close_check(ui: &Rc<Window>) {
@@ -294,7 +582,9 @@ fn exit_during_close_check(ui: &Rc<Window>) {
     ui.close(view);
     ui.check_close(view);
     until("foreground after exit", || {
-        ui.checking.get().is_none() && ui.panes.borrow().len() == 1
+        ui.checking.get().is_none()
+            && ui.retired.borrow().is_empty()
+            && ui.panes.borrow().len() == 1
     });
     assert_eq!(ui.focus.get().view, original);
     assert!(!ui.confirming.get());
@@ -331,7 +621,7 @@ fn measure(ui: &Window) {
             let frame = vt.read_rows(vt.version(), 0, 60).unwrap();
             let start = Instant::now();
             let snap = gtk::Snapshot::new();
-            grid.draw(&snap, &frame, w, h, "", runs);
+            grid.draw(&snap, &frame, (w, h), "", runs, (&[], 0., false));
             let node = snap.to_node().unwrap();
             let build = start.elapsed();
             let texture = renderer.render_texture(&node, None);
@@ -351,4 +641,716 @@ fn measure(ui: &Window) {
             );
         }
     }
+}
+
+#[test]
+#[ignore = "requires an isolated compositor and a disposable SSH account with tmux"]
+fn multiplex_session() {
+    let dir = PathBuf::from(env::var_os("MOKE_TEST_HOME").unwrap());
+    let secret = fs::read_to_string(dir.join("password")).unwrap();
+    let fingerprint = fs::read_to_string(dir.join("fingerprint")).unwrap();
+    crate::fonts::register();
+    adw::init().unwrap();
+    gtk::Settings::default()
+        .unwrap()
+        .set_gtk_enable_animations(false);
+    let app = adw::Application::builder()
+        .flags(gio::ApplicationFlags::NON_UNIQUE)
+        .build();
+    app.register(gio::Cancellable::NONE).unwrap();
+    let ui = Window::open(&app, Some(dir.clone())).unwrap();
+    until("local shell", || ui.screen.context().is_some());
+    let local = ui.focus.get().view;
+    ui.show_form();
+    let c = &ui.controls;
+    let r = &c.remote;
+    until("host form", || c.connect.is_sensitive());
+    c.address
+        .set_text(&std::net::Ipv4Addr::LOCALHOST.to_string());
+    c.user.set_text(&env::var("MOKE_TEST_USER").unwrap());
+    c.port
+        .set_value(env::var("MOKE_TEST_PORT").unwrap().parse().unwrap());
+    r.enable.set_active(true);
+    c.connect.emit_clicked();
+    until("fingerprint", || {
+        c.question.get().is_some() && c.detail.is_visible()
+    });
+    assert!(c.detail.text().contains(fingerprint.trim()));
+    c.answer.emit_clicked();
+    let login = || {
+        if c.question.get().is_some() && c.password.is_visible() && c.answer.is_sensitive() {
+            c.password.set_text(&secret);
+            c.answer.emit_clicked();
+        }
+    };
+    let state = || {
+        ui.panes
+            .borrow()
+            .iter()
+            .find(|p| p.view == ui.focus.get().view)
+            .unwrap()
+            .session
+            .clone()
+    };
+    let known = || {
+        login();
+        let s = state();
+        r.panel.is_visible()
+            && s["remoteList"]["state"] == "known"
+            && s["remoteList"]["busy"] == false
+    };
+    until("empty remote list", known);
+    let s = state();
+    assert_eq!(s["remoteList"]["items"].as_array().unwrap().len(), 0);
+    let host = s["host"].clone();
+    let activate = |index| {
+        r.list
+            .row_at_index(index)
+            .unwrap()
+            .downcast::<adw::ActionRow>()
+            .unwrap()
+            .emit_by_name::<()>("activated", &[])
+    };
+    let apply = |name: &str| {
+        until("session name", || ui.window.visible_dialog().is_some());
+        let dialog = ui
+            .window
+            .visible_dialog()
+            .unwrap()
+            .downcast::<adw::AlertDialog>()
+            .unwrap();
+        dialog
+            .extra_child()
+            .unwrap()
+            .downcast::<gtk::Entry>()
+            .unwrap()
+            .set_text(name);
+        respond(&ui, &dialog, "apply");
+    };
+    activate(0);
+    apply("work");
+    until("attached shell", || {
+        login();
+        ui.screen.context().is_some() && state()["destination"] == "remote"
+    });
+    enter(
+        &ui,
+        "export SAMPLE=retained; printf '%s %s\\n' session started",
+    );
+    until("remote output", || {
+        ui.screen.output().contains("session started")
+    });
+    r.button.emit_clicked();
+    until("verified session", || {
+        known()
+            && state()["remoteList"]["items"][0]["canManage"] == true
+            && state()["remoteList"]["ownToken"] == state()["remoteList"]["items"][0]["token"]
+    });
+    let generation = state()["remoteList"]["generation"].clone();
+    activate(2);
+    until("refreshed session list", || {
+        known() && state()["remoteList"]["generation"] != generation
+    });
+    capture(&ui, &dir, "remote-list.png");
+    let row = r.list.row_at_index(0).unwrap();
+    fn edit(widget: &gtk::Widget) -> Option<gtk::Button> {
+        if let Some(b) = widget.downcast_ref::<gtk::Button>() {
+            return Some(b.clone());
+        }
+        let mut child = widget.first_child();
+        while let Some(w) = child {
+            if let Some(b) = edit(&w) {
+                return Some(b);
+            }
+            child = w.next_sibling();
+        }
+        None
+    }
+    edit(row.upcast_ref()).unwrap().emit_clicked();
+    apply("renamed");
+    until("renamed", || {
+        login();
+        state()["remoteName"] == "renamed" && ui.screen.context().is_some()
+    });
+    let attached = ui.focus.get().view;
+    r.button.emit_clicked();
+    until("reuse session", known);
+    activate(0);
+    until("reused", || {
+        ui.screen.context().is_some() && ui.focus.get().view == attached
+    });
+    assert_eq!(ui.panes.borrow().len(), 2);
+    ui.check_close(attached);
+    until("disconnect check", || ui.window.visible_dialog().is_some());
+    let dialog = ui
+        .window
+        .visible_dialog()
+        .unwrap()
+        .downcast::<adw::AlertDialog>()
+        .unwrap();
+    respond(&ui, &dialog, "disconnect");
+    until("detached", || {
+        ui.focus.get().view == local && ui.window.visible_dialog().is_none()
+    });
+    ui.open_pane(Some(host));
+    until("retained session", || {
+        known() && state()["remoteList"]["items"][0]["name"] == "renamed"
+    });
+    activate(0);
+    until("reattached", || {
+        login();
+        ui.screen.context().is_some() && state()["destination"] == "remote"
+    });
+    enter(&ui, r#"printf '%s %s\n' session "$SAMPLE""#);
+    until("same process", || {
+        ui.screen.output().contains("session retained")
+    });
+    capture(&ui, &dir, "remote-return.png");
+    enter(&ui, "exit");
+    until("remote session ended", || {
+        c.hint.action.is_visible() || r.panel.is_visible() || ui.focus.get().view == local
+    });
+    ui.shutdown();
+    until("stopped", || ui.host.drained());
+}
+
+fn settings_and_directory(ui: &Rc<Window>, dir: &Path) {
+    let s = &ui.settings;
+    ui.show_settings();
+    until("settings", || s.ready() && s.dialog.is_mapped());
+    s.font.set_value(12.);
+    until("new font", || {
+        s.ready() && ui.screen.grid().font_size == 24 && ui.screen.fitted()
+    });
+    until("settings controls", || {
+        let Some(rect) = s.font.compute_bounds(&ui.window) else {
+            return false;
+        };
+        ui.window
+            .pick(
+                (rect.x() + rect.width() / 2.).into(),
+                (rect.y() + rect.height() / 2.).into(),
+                gtk::PickFlags::DEFAULT,
+            )
+            .is_some_and(|w| w == s.font || w.is_ancestor(&s.font))
+    });
+    capture(ui, dir, "settings.png");
+    s.colors.scheme.emit_by_name::<()>("activated", &[]);
+    capture(ui, dir, "schemes.png");
+    assert!(s.dialog.pop_subpage());
+    s.theme.set_selected(2);
+    s.colors.contrast.set_active(true);
+    let catalog = moke_desktop::colors::schemes();
+    let pair = &catalog.pairs[1];
+    ui.patch(json!({"schemeDark":pair.dark,"schemeLight":pair.light}));
+    until("paired colors", || {
+        s.ready() && ui.screen.has_colors(&pair.dark, true)
+    });
+    let extra = &catalog.more[0];
+    ui.patch(json!({"schemeDark":extra.id}));
+    until("extra dark colors", || {
+        s.ready() && ui.screen.has_colors(&extra.id, true)
+    });
+    s.theme.set_selected(1);
+    s.colors.contrast.set_active(false);
+    until("preserved light colors", || {
+        s.ready() && ui.screen.has_colors(&pair.light, false)
+    });
+    s.theme.set_selected(0);
+    ui.patch(json!({"schemeDark":"default","schemeLight":"default_light"}));
+    s.font.set_value(10.5);
+    until("reset font", || {
+        s.ready() && ui.screen.grid().font_size == 21 && ui.screen.fitted()
+    });
+    s.dialog.close();
+    until("settings dismissed", || {
+        ui.window.visible_dialog().is_none() && ui.screen.context().is_some()
+    });
+    let original = ui.focus.get().view;
+    enter(
+        ui,
+        "mkdir nested && cd nested && printf '%s %s\\n' directory ready",
+    );
+    until("nested directory", || {
+        ui.screen.output().contains("directory ready")
+    });
+    for at_home in [false, true] {
+        ui.patch(json!({"newTabAtHome":at_home}));
+        until("preference saved", || {
+            s.ready() && s.enabled("newTabAtHome") == at_home
+        });
+        ui.open_pane(None);
+        until("new tab", || {
+            ui.screen.context().is_some() && !ui.screen.output().trim().is_empty()
+        });
+        enter(ui, "pwd >$HOME/path; printf '%s %s\\n' path recorded");
+        until("recorded path", || {
+            ui.screen.output().contains("path recorded")
+        });
+        let path = fs::read_to_string(dir.join("path")).unwrap();
+        assert_eq!(
+            Path::new(path.trim()),
+            if at_home {
+                dir.to_owned()
+            } else {
+                dir.join("nested")
+            }
+        );
+        ui.close(ui.focus.get().view);
+        until("source tab", || {
+            ui.focus.get().view == original && ui.screen.context().is_some()
+        });
+    }
+    ui.patch(json!({"newTabAtHome":false}));
+    enter(ui, "cd");
+    until("reset preference", || {
+        s.ready() && !s.enabled("newTabAtHome")
+    });
+}
+
+fn remote_clipboard(ui: &Window) {
+    let screen = &ui.screen;
+    let path = "file:///tmp/first.png";
+    let file = gdk::ContentProvider::for_bytes(
+        "text/uri-list",
+        &glib::Bytes::from_owned(format!("{path}\r\n").into_bytes()),
+    );
+    let plain = gdk::ContentProvider::for_value(&path.to_value());
+    let board = screen.clipboard();
+    board
+        .set_content(Some(&gdk::ContentProvider::new_union(&[file, plain])))
+        .unwrap();
+    screen.paste(None);
+    until("remote file offer", || !screen.reading_clipboard());
+    board.set_text("text-only");
+    screen.paste(None);
+    until("remote text", || screen.output().contains("text-only"));
+    assert!(!screen.output().contains(path));
+    ui.key(
+        ui.focus.get(),
+        VtInput::Character {
+            scalar: 'u' as u32,
+            physical: true,
+            modifiers: 4,
+        },
+    );
+    until("clear pasted text", || {
+        !screen.output().contains("text-only")
+    });
+}
+
+#[test]
+#[ignore = "requires an isolated Wayland session"]
+fn session_rows() {
+    let dir = PathBuf::from(env::var_os("MOKE_TEST_HOME").unwrap());
+    crate::fonts::register();
+    adw::init().unwrap();
+    gtk::Settings::default()
+        .unwrap()
+        .set_gtk_enable_animations(false);
+    let app = adw::Application::builder()
+        .flags(gio::ApplicationFlags::NON_UNIQUE)
+        .build();
+    app.register(gio::Cancellable::NONE).unwrap();
+    let ui = Window::open(&app, Some(dir.clone())).unwrap();
+    let mut views = Vec::new();
+    for n in 1..=6 {
+        if n > 1 {
+            ui.open_pane(None);
+        }
+        until("shell", || {
+            ui.screen.context().is_some() && !ui.screen.output().trim().is_empty()
+        });
+        let view = ui.focus.get().view;
+        views.push(view);
+        enter(&ui, &format!("printf '%s %s\\n' session {n}"));
+        until("session marker", || {
+            ui.screen.output().contains(&format!("session {n}"))
+        });
+    }
+    let titles = || {
+        ui.panes
+            .borrow()
+            .iter()
+            .map(|p| p.row.title().to_string())
+            .collect::<Vec<_>>()
+    };
+    until("distinct numbered rows", || {
+        titles()
+            .iter()
+            .collect::<std::collections::HashSet<_>>()
+            .len()
+            == 6
+    });
+    let home = dir.canonicalize().unwrap();
+    until("shell home directory", || {
+        let panes = ui.panes.borrow();
+        let mut idle = panes.iter().map(|p| &p.session["idle"]);
+        idle.all(|idle| idle.as_str().map(Path::new) == Some(&home))
+    });
+    let before = titles();
+    capture(&ui, &dir, "six.png");
+    for (n, view) in views.iter().enumerate() {
+        ui.cycle(false);
+        until("correct session", || {
+            ui.screen.context().is_some()
+                && ui.focus.get().view == *view
+                && ui.screen.output().contains(&format!("session {}", n + 1))
+        });
+    }
+    let last = views[5];
+    let row = ui.panes.borrow()[5].row.clone();
+    ui.row_menu(last, &row, 40., 15.);
+    let menu = row
+        .last_child()
+        .unwrap()
+        .downcast::<gtk::Popover>()
+        .unwrap();
+    until("row menu", || menu.is_mapped());
+    menu.child()
+        .unwrap()
+        .downcast::<gtk::Button>()
+        .unwrap()
+        .emit_clicked();
+    let field = ui.panes.borrow()[5].editor.clone();
+    until("editing the title", || {
+        gtk::prelude::WidgetExt::is_visible(&field)
+    });
+    capture(&ui, &dir, "edit-title.png");
+    field.set_text("Build");
+    field.emit_activate();
+    until("rename", || {
+        ui.title.title() == "Build" && titles()[5] == "Build"
+    });
+    // What the title would be without it.
+    assert!(ui.edit_title(last));
+    let automatic = ui.panes.borrow()[5].session["automaticTitle"].clone();
+    assert_eq!(field.placeholder_text().as_deref(), automatic.as_str());
+    assert_eq!(field.text(), "Build");
+    field.emit_activate();
+    ui.close(views[1]);
+    until("stable marks", || {
+        titles().len() == 5 && titles()[1] == before[2]
+    });
+    capture(&ui, &dir, "renamed.png");
+    assert!(ui.edit_title(last));
+    field.set_text("");
+    field.emit_activate();
+    until("restore automatic title", || {
+        titles()[4] != "Build" && ui.screen.context().is_some()
+    });
+    enter(&ui, "mkdir sources && cd sources");
+    until("directory title", || {
+        ui.title.title() == "sources"
+            && ui.panes.borrow()[4]
+                .row
+                .subtitle()
+                .is_some_and(|s| s.ends_with("/sources"))
+    });
+    capture(&ui, &dir, "directory-title.png");
+    ui.shutdown();
+    until("stopped", || ui.host.drained());
+}
+
+fn hint_geometry(ui: &Rc<Window>, dir: &Path) {
+    let hint = &ui.controls.hint;
+    let screen = &ui.screen;
+    let bounds = || (screen.width(), screen.height(), ui.size.get());
+    let before = bounds();
+    let settings = json!({"stage":"ready","moshWait":"server","moshSeconds":12});
+    let draw = |s: &Value, name: &str, expected| {
+        hint.update(s, None, true);
+        ui.place_hint();
+        until(name, || {
+            let Some(bounds) = hint.bar.compute_bounds(screen) else {
+                return false;
+            };
+            let centered = (2. * bounds.x() + bounds.width() - screen.width() as f32).abs() <= 2.;
+            let below = bounds.y() > screen.height() as f32 / 2.;
+            bounds.width() > 0. && centered && below == (expected == gtk::Align::End)
+        });
+        capture(ui, dir, name);
+        assert!(hint.bar.is_visible());
+        assert_eq!(hint.bar.valign(), expected);
+        assert_eq!(bounds(), before);
+        assert!(screen.context().is_some());
+    };
+    enter(ui, r#"printf '\033[2J\033[H%s %s\n' top line"#);
+    until("first line", || screen.output().contains("top line"));
+    draw(&settings, "hint-below.png", gtk::Align::End);
+    assert!(hint.text.text().contains("12"));
+    enter(
+        ui,
+        r#"printf '\033[2J\033[H%s %s\033[9;1H' last row; read -r"#,
+    );
+    until("last line near top", || {
+        screen.output().contains("last row")
+    });
+    draw(&settings, "hint-last.png", gtk::Align::End);
+    enter(ui, "");
+    enter(ui, r#"printf '\033[2J\033[9;1H%s %s\n' lower text"#);
+    until("lower lines", || screen.output().contains("lower text"));
+    draw(&settings, "hint-above.png", gtk::Align::Start);
+    draw(
+        &json!({"stage":"connecting"}),
+        "connecting.png",
+        gtk::Align::Start,
+    );
+    hint.update(&json!({"stage":"ready"}), None, true);
+    assert!(!hint.bar.is_visible());
+    assert_eq!(bounds(), before);
+}
+
+/// A host of the SSH configuration asks there, as ssh does.
+fn question_in_the_terminal(ui: &Rc<Window>, secret: &str) {
+    let c = &ui.controls;
+    let before = ui.focus.get().view;
+    ui.show_form();
+    let listed = || c.configured.borrow().first().cloned();
+    until("configuration", || {
+        c.connect.is_sensitive() && listed().is_some_and(|h| h["name"] == "changed")
+    });
+    ui.open_pane(listed());
+    until("its fingerprint", || {
+        c.question.get().is_some() && c.detail.is_visible()
+    });
+    c.answer.emit_clicked();
+    until("the question", || {
+        ui.focus.get().question != 0 && ui.screen.context().is_some()
+    });
+    assert!(c.question.get().is_none());
+    // Whatever an input method holds back is never seen, and nothing takes the keyboard away.
+    let screen = &ui.screen;
+    let purpose = || screen.context().unwrap().input_purpose();
+    assert_eq!(purpose(), gtk::InputPurpose::Password);
+    screen.preedit("mi");
+    assert!(screen.composing() && screen.composed().is_empty());
+    screen.preedit("");
+    ui.open_find();
+    assert!(!ui.find.bar.is_visible() && screen.has_focus());
+    let offered = |ui: &Rc<Window>| {
+        ui.keyboard_menu(ui.focus.get());
+        let pop = ui.screen.last_child().unwrap();
+        let pop = pop.downcast::<gtk::Popover>().unwrap();
+        let mut item = pop.child().unwrap().first_child();
+        let mut offered = vec![];
+        while let Some(button) = item {
+            offered.push(button.is_sensitive());
+            item = button.next_sibling();
+        }
+        pop.popdown();
+        until("no menu", || ui.screen.last_child().is_none());
+        ui.screen.grab_focus();
+        offered
+    };
+    assert_eq!(offered(ui), [false, true, false, false]);
+    until("the keyboard is back", || screen.context().is_some());
+    enter(ui, secret);
+    until("its shell", || {
+        ui.focus.get().question == 0 && ui.screen.context().is_some()
+    });
+    assert_ne!(purpose(), gtk::InputPurpose::Password);
+    screen.preedit("mi");
+    assert_eq!(screen.composed(), "mi");
+    screen.preedit("");
+    assert_eq!(offered(ui), [false, true, true, true]);
+    until("the keyboard is back again", || screen.context().is_some());
+    enter(ui, r#"printf '%s %s\n' 'answered' 'there'"#);
+    until("its output", || {
+        ui.screen.output().contains("answered there")
+    });
+    ui.close(ui.focus.get().view);
+    until("closed", || {
+        ui.focus.get().view != 0 && ui.panes.borrow().len() == 2
+    });
+    ui.select(before);
+    until("the session before", || ui.screen.context().is_some());
+}
+
+fn background_trust_notice(ui: &Rc<Window>, dir: &Path, view: u64) {
+    let active = ui.focus.get();
+    let size = ui.size.get();
+    let attempt = ui
+        .panes
+        .borrow()
+        .iter()
+        .find(|p| p.view == view)
+        .unwrap()
+        .session["attempt"]
+        .as_u64()
+        .unwrap();
+    for (jump, host, port) in [
+        (false, "target.invalid", 22),
+        (true, "gateway.invalid", 2222),
+    ] {
+        let prompt =
+            json!({"kind":"trust","attempt":attempt,"jump":jump,"address":host,"port":port});
+        ui.panes
+            .borrow_mut()
+            .iter_mut()
+            .find(|p| p.view == view)
+            .unwrap()
+            .trust = Trust::from_prompt(&prompt);
+        let event = |n: u64, j: bool| json!({"event":"trustNotSaved","view":view,"value":{"attempt":n,"jump":j}});
+        ui.receive(event(attempt + 1, jump));
+        ui.receive(event(attempt, !jump));
+        assert!(ui.messages.borrow().iter().all(|w| w.upgrade().is_none()));
+        ui.receive(event(attempt, jump));
+        let toast = ui.messages.borrow().last().unwrap().upgrade().unwrap();
+        let text = toast.title().unwrap();
+        assert!(text.contains(host) && text.contains(&port.to_string()));
+        assert!(text.contains(if jump {
+            tr("Jump host", "跳板机")
+        } else {
+            tr("Host", "主机")
+        }));
+        assert!(text.contains(message("trustNotSaved")));
+        capture(
+            ui,
+            dir,
+            if jump {
+                "jump-notice.png"
+            } else {
+                "host-notice.png"
+            },
+        );
+        assert_eq!(active, ui.focus.get());
+        assert_eq!(size, ui.size.get());
+        toast.dismiss();
+        drop(toast);
+        until("cleared notice", || {
+            ui.messages.borrow().iter().all(|w| w.upgrade().is_none())
+        });
+    }
+}
+
+#[test]
+#[ignore = "requires a disposable Wayland session with a virtual keyboard"]
+fn terminal_keys() {
+    let dir = PathBuf::from(env::var_os("MOKE_TEST_HOME").unwrap());
+    crate::fonts::register();
+    adw::init().unwrap();
+    let app = adw::Application::builder()
+        .flags(gio::ApplicationFlags::NON_UNIQUE)
+        .build();
+    app.register(gio::Cancellable::NONE).unwrap();
+    let ui = Window::open(&app, Some(dir.clone())).unwrap();
+    let screen = &ui.screen;
+    until("keyboard", || {
+        screen.context().is_some() && !screen.output().trim().is_empty()
+    });
+    enter(
+        &ui,
+        r#"stty raw -echo; printf '\033[?1049h\033[H%s %s' keys re''ady; IFS= read -r -d q keys; printf %s "$keys" >keys.bin; stty sane; printf '\033[?1049l%s %s\n' keys do''ne"#,
+    );
+    until("alternate screen", || {
+        screen.output().contains("keys ready")
+    });
+    let mut input = std::process::Command::new("wtype");
+    for n in 1..=12 {
+        input.args(["-k", &format!("F{n}")]);
+    }
+    for (modifier, key) in [
+        ("shift", "F10"),
+        ("shift", "Page_Up"),
+        ("shift", "Page_Down"),
+        ("ctrl", "f"),
+        ("ctrl", "b"),
+        ("alt", "b"),
+    ] {
+        input.args(["-M", modifier, "-k", key, "-m", modifier]);
+    }
+    assert!(input.args(["-k", "q"]).status().unwrap().success());
+    until("keys delivered", || screen.output().contains("keys done"));
+    let actual = fs::read(dir.join("keys.bin")).unwrap();
+    assert_eq!(actual,b"\x1bOP\x1bOQ\x1bOR\x1bOS\x1b[15~\x1b[17~\x1b[18~\x1b[19~\x1b[20~\x1b[21~\x1b[23~\x1b[24~\x1b[21;2~\x1b[5;2~\x1b[6;2~\x06\x02\x1bb");
+    capture(&ui, &dir, "keys-delivered.png");
+    let send = |args: &[&str]| {
+        assert!(
+            std::process::Command::new("wtype")
+                .args(args)
+                .status()
+                .unwrap()
+                .success()
+        );
+    };
+    enter(
+        &ui,
+        r#"for i in {1..90}; do echo row$i; done; printf '%s %s\n' last line"#,
+    );
+    until("normal screen", || screen.output().contains("last line"));
+    capture(&ui, &dir, "keyboard-bottom.png");
+    send(&["-M", "shift", "-k", "Page_Up", "-m", "shift"]);
+    until("local history", || !screen.output().contains("last line"));
+    capture(&ui, &dir, "keyboard-history.png");
+    send(&["-M", "shift", "-k", "Page_Down", "-m", "shift"]);
+    until("current screen", || screen.output().contains("last line"));
+    send(&["-M", "ctrl", "-k", "F6", "-m", "ctrl"]);
+    until("leave terminal", || !screen.has_focus());
+    send(&["-k", "F6"]);
+    until("return to terminal", || screen.context().is_some());
+    ui.shutdown();
+    until("shutdown", || ui.host.drained());
+}
+
+#[test]
+#[ignore = "requires a disposable Wayland session and the application fonts"]
+fn terminal_symbols() {
+    let dir = PathBuf::from(env::var_os("MOKE_TEST_HOME").unwrap());
+    crate::fonts::register();
+    adw::init().unwrap();
+    let app = adw::Application::builder()
+        .flags(gio::ApplicationFlags::NON_UNIQUE)
+        .build();
+    app.register(gio::Cancellable::NONE).unwrap();
+    let ui = Window::open(&app, Some(dir.clone())).unwrap();
+    let screen = &ui.screen;
+    until("symbol terminal", || {
+        screen.context().is_some() && !screen.output().trim().is_empty()
+    });
+    enter(
+        &ui,
+        r#"printf '\033[2J\033[H\033[38;2;255;255;255;48;2;0;0;0m\uf115X \ue725X \u2714X\n X  X  X\033[0m\n\uf115 src   \ue725 main   \u2714 ready\n\033[44m src \033[34;46m\ue0b0\033[30;46m main \033[36;49m\ue0b0\033[0m\n%s %s\n' sample ready"#,
+    );
+    until("symbol output", || screen.output().contains("sample ready"));
+    capture(&ui, &dir, "symbols.png");
+    let grid = screen.grid();
+    let (w, h) = (grid.width, grid.height);
+    let renderer = ui.window.renderer().unwrap();
+    let pixels = |node: &gtk::gsk::RenderNode, x: i32, y: i32| {
+        let area = gtk::graphene::Rect::new(x as f32, y as f32, w as f32, h as f32);
+        let texture = renderer.render_texture(node, Some(&area));
+        let mut data = vec![0; (w * h * 4) as usize];
+        texture.download(&mut data, w as usize * 4);
+        data
+    };
+    // Compare the terminal with a label layout at the same size and origin.
+    let label = ui.find.count.create_pango_layout(Some("X"));
+    label.set_font_description(Some(&gtk::pango::FontDescription::from_string(
+        "Monospace 10.5",
+    )));
+    let reference = gtk::Snapshot::new();
+    reference.append_color(
+        &gdk::RGBA::BLACK,
+        &gtk::graphene::Rect::new(0., 0., w as f32, h as f32),
+    );
+    reference.translate(&gtk::graphene::Point::new(0., 1.));
+    reference.append_layout(&label, &gdk::RGBA::WHITE);
+    let expected = pixels(&reference.to_node().unwrap(), 0, 0);
+    let snap = gtk::Snapshot::new();
+    gtk::WidgetPaintable::new(Some(screen)).snapshot(
+        &snap,
+        screen.width().into(),
+        screen.height().into(),
+    );
+    let node = snap.to_node().unwrap();
+    for col in [1, 4, 7] {
+        let beside = pixels(&node, PAD + col * w, PAD);
+        let alone = pixels(&node, PAD + col * w, PAD + h);
+        assert_eq!(beside, alone, "symbol changed column {col}");
+        assert_eq!(alone, expected, "text smoothing changed in column {col}");
+    }
+    assert_eq!(screen.grid().missing_symbols("\u{f115}\u{e725}\u{2714}"), 0);
+    ui.shutdown();
+    until("shutdown", || ui.host.drained());
 }

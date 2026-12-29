@@ -5,11 +5,31 @@ use super::*;
 use gtk::Orientation::{Horizontal, Vertical};
 
 pub(super) struct Controls {
+    pub keys: keys::Keys,
+    pub remote: remote::Remote,
     pub form: gtk::Box,
     pub address: adw::EntryRow,
     pub user: adw::EntryRow,
+    pub name: adw::EntryRow,
+    pub save: gtk::Button,
+    pub hint: hint::Hint,
+    pub details: gtk::Button,
+    pub remember: gtk::CheckButton,
+    pub change: adw::PasswordEntryRow,
+    pub clear: adw::SwitchRow,
+    again: gtk::Label,
+    pub editing: RefCell<Option<Value>>,
+    pub cards: RefCell<Vec<Value>>,
+    pub configured: RefCell<Vec<Value>>,
+    pub sources: gtk::ListBox,
+    filter: gtk::SearchEntry,
+    config_status: gtk::Label,
     pub port: adw::SpinRow,
     pub connect: gtk::Button,
+    saved: gtk::ListBox,
+    notice: gtk::Label,
+    invalid: gtk::Label,
+    section: gtk::Box,
     pub ask: gtk::Box,
     pub question: Cell<Option<(u64, u64, u64)>>,
     pub detail: gtk::Label,
@@ -57,9 +77,24 @@ impl Controls {
             .selection_mode(gtk::SelectionMode::None)
             .css_classes(["boxed-list"])
             .build();
+        let name = adw::EntryRow::builder().title(tr("Name", "名称")).build();
+        fields.append(&name);
         fields.append(&address);
         fields.append(&port);
         fields.append(&user);
+        let keys = keys::Keys::new(&fields);
+        let change = adw::PasswordEntryRow::builder()
+            .title(tr("New password", "新密码"))
+            .visible(false)
+            .build();
+        let clear = adw::SwitchRow::builder()
+            .title(tr("Remove saved password", "清除已保存的密码"))
+            .visible(false)
+            .build();
+        fields.append(&change);
+        fields.append(&clear);
+        let remote = remote::Remote::new();
+        fields.append(&remote.enable);
         let form = center();
         form.append(
             &gtk::Label::builder()
@@ -67,7 +102,38 @@ impl Controls {
                 .css_classes(["title-2"])
                 .build(),
         );
+        let saved = gtk::ListBox::builder()
+            .selection_mode(gtk::SelectionMode::None)
+            .css_classes(["boxed-list"])
+            .build();
+        let sources = gtk::ListBox::builder()
+            .selection_mode(gtk::SelectionMode::None)
+            .css_classes(["boxed-list"])
+            .build();
+        let filter = gtk::SearchEntry::builder()
+            .placeholder_text(tr("Search hosts", "搜索主机"))
+            .visible(false)
+            .build();
+        let config_status = line();
+        config_status.set_xalign(0.);
+        config_status.add_css_class("heading");
+        let groups = gtk::Box::new(Vertical, 8);
+        groups.append(&saved);
+        groups.append(&config_status);
+        groups.append(&sources);
+        form.append(&filter);
+        let section = groups;
+        section.set_visible(false);
+        form.append(&section);
         form.append(&fields);
+        let notice = line();
+        notice.add_css_class("dim-label");
+        notice.set_visible(false);
+        form.append(&notice);
+        let invalid = line();
+        invalid.add_css_class("error");
+        invalid.set_visible(false);
+        form.append(&invalid);
         let ask = center();
         let identity = line();
         identity.add_css_class("title-3");
@@ -78,9 +144,38 @@ impl Controls {
             .build();
         ask.append(&identity);
         ask.append(&detail);
+        let remember = gtk::CheckButton::with_label(tr("Save password", "保存密码"));
+        let again = line();
+        again.add_css_class("error");
+        ask.append(&again);
         ask.append(&password);
+        ask.append(&remember);
         Self {
             form,
+            remember,
+            again,
+            change,
+            clear,
+            details: gtk::Button::builder()
+                .label(tr("Details", "详情"))
+                .visible(false)
+                .valign(gtk::Align::Center)
+                .build(),
+            saved,
+            keys,
+            remote,
+            name,
+            editing: RefCell::default(),
+            cards: RefCell::default(),
+            configured: RefCell::default(),
+            sources,
+            filter,
+            config_status,
+            save: gtk::Button::with_label(tr("Save", "保存")),
+            hint: hint::Hint::new(),
+            notice,
+            invalid,
+            section,
             address,
             user,
             port,
@@ -95,13 +190,35 @@ impl Controls {
     }
 }
 
+/// Why an entry can't be opened here. A setting has no words but its own name.
+fn config_reason(card: &Value) -> String {
+    let reason = card["reason"].as_str().unwrap_or_default();
+    let text = moke_desktop::message::text(&format!("config.{reason}"), chinese());
+    let text = text.unwrap_or(reason);
+    match card["reasonJump"].as_str().filter(|s| !s.is_empty()) {
+        Some(jump) => {
+            let hop = tr("Jump host", "跳板机");
+            format!("{hop} {jump}{}{text}", tr(": ", "："))
+        }
+        None => text.to_owned(),
+    }
+}
+
 impl Window {
     pub(super) fn setup(self: &Rc<Self>) {
+        self.install_keys();
+        self.controls.filter.connect_search_changed(glib::clone!(
+            #[weak(rename_to=ui)]
+            self,
+            move |_| ui.filter_hosts()
+        ));
         let side = adw::ToolbarView::new();
         let header = adw::HeaderBar::new();
         header.set_title_widget(Some(&adw::WindowTitle::new(tr("Sessions", "会话"), "")));
         side.add_top_bar(&header);
         let bar = adw::HeaderBar::new();
+        self.install_settings(&bar);
+        self.install_remote(&bar);
         bar.set_title_widget(Some(&self.title));
         let menu = gtk::Button::from_icon_name("sidebar-show-symbolic");
         menu.set_tooltip_text(Some(tr("Show sessions", "显示会话")));
@@ -113,13 +230,7 @@ impl Window {
         bar.pack_start(&menu);
         for (head, sidebar) in [(&header, true), (&bar, false)] {
             let buttons = gtk::Box::new(Horizontal, 0);
-            let add = gtk::Button::from_icon_name("list-add-symbolic");
-            add.set_tooltip_text(Some(tr("New local session", "新建本机会话")));
-            add.connect_clicked(glib::clone!(
-                #[weak(rename_to=ui)]
-                self,
-                move |_| ui.open_pane(None)
-            ));
+            let add = self.launcher();
             let ssh = gtk::Button::from_icon_name("network-server-symbolic");
             ssh.set_tooltip_text(Some(tr("Connect via SSH", "SSH 连接")));
             ssh.connect_clicked(glib::clone!(
@@ -210,7 +321,7 @@ impl Window {
                 self,
                 move |_| {
                     if login {
-                        ui.close(ui.focus.get().view);
+                        ui.cancel_login();
                     } else {
                         ui.cancel_form();
                         ui.refresh();
@@ -219,18 +330,46 @@ impl Window {
                 }
             ));
             buttons.append(&cancel);
+            if !login {
+                buttons.append(&c.save);
+            }
             buttons.append(action);
             box_.append(&buttons);
         }
+        c.save.connect_clicked(glib::clone!(
+            #[weak(rename_to=ui)]
+            self,
+            move |_| ui.submit_host(false)
+        ));
+        c.clear.connect_active_notify(glib::clone!(
+            #[weak(rename_to=ui)]
+            self,
+            move |_| ui.update_password_editor()
+        ));
+        c.details.connect_clicked(glib::clone!(
+            #[weak(rename_to=ui)]
+            self,
+            move |_| ui.show_detail()
+        ));
+        c.hint.action.connect_clicked(glib::clone!(
+            #[weak(rename_to=ui)]
+            self,
+            move |_| ui.verify_change()
+        ));
+        c.hint.ssh.connect_clicked(glib::clone!(
+            #[weak(rename_to=ui)]
+            self,
+            move |_| ui.restart(true)
+        ));
         c.connect.connect_clicked(glib::clone!(
             #[weak(rename_to=ui)]
             self,
-            move |_| ui.connect()
+            move |_| ui.submit_host(true)
         ));
         c.user.connect_entry_activated(glib::clone!(
             #[weak(rename_to=ui)]
             self,
-            move |_| ui.connect()
+            move |_| ui.submit_host(true)
         ));
         c.answer.connect_clicked(glib::clone!(
             #[weak(rename_to=ui)]
@@ -243,11 +382,28 @@ impl Window {
             move |_| ui.answer()
         ));
         let content = gtk::Box::new(Vertical, 0);
-        for panel in [&c.form, &c.ask] {
-            panel.set_vexpand(true);
-            content.append(panel);
+        for panel in [&c.form, &c.ask, &c.remote.panel] {
+            let scroll = gtk::ScrolledWindow::builder()
+                .child(panel)
+                .hscrollbar_policy(gtk::PolicyType::Never)
+                .vexpand(true)
+                .build();
+            panel
+                .bind_property("visible", &scroll, "visible")
+                .sync_create()
+                .build();
+            content.append(&scroll);
         }
-        content.append(&self.screen);
+        let overlay = gtk::Overlay::new();
+        overlay.set_child(Some(&self.screen));
+        self.install_find(&overlay);
+        self.screen
+            .bind_property("visible", &overlay, "visible")
+            .sync_create()
+            .build();
+        content.append(&overlay);
+        c.hint.bar.append(&c.details);
+        overlay.add_overlay(&c.hint.bar);
         let main = adw::ToolbarView::new();
         main.add_top_bar(&bar);
         self.toast.set_child(Some(&content));
@@ -260,22 +416,69 @@ impl Window {
         keys.connect_key_pressed(glib::clone!(
             #[weak(rename_to=ui)]
             self,
+            #[weak]
+            menu,
             #[upgrade_or]
             Propagation::Proceed,
             move |_, key, _, state| {
                 use gdk::{Key, ModifierType as M};
-                if ui.confirming.get() {
+                if ui.window.visible_dialog().is_some() {
                     return Propagation::Proceed;
                 }
                 let mods = state & (M::CONTROL_MASK | M::SHIFT_MASK | M::ALT_MASK);
-                if mods == M::CONTROL_MASK | M::SHIFT_MASK && key.to_lower() == Key::t {
+                let command = mods == M::CONTROL_MASK | M::SHIFT_MASK;
+                if key == Key::F6 && mods == M::CONTROL_MASK && ui.screen.has_focus() {
+                    if ui.split.shows_sidebar() {
+                        ui.list.grab_focus();
+                    } else {
+                        menu.grab_focus();
+                    }
+                } else if key == Key::F6
+                    && mods.is_empty()
+                    && !ui.screen.has_focus()
+                    && ui.screen.focus().is_some()
+                {
+                    ui.screen.grab_focus();
+                } else if command && key.to_lower() == Key::h {
+                    ui.show_form();
+                } else if command && key.to_lower() == Key::b {
+                    let show = !ui.split.shows_sidebar();
+                    ui.split.set_show_sidebar(show);
+                    if !show {
+                        ui.focus_input();
+                    }
+                } else if mods == M::CONTROL_MASK && key == Key::comma {
+                    ui.show_settings();
+                } else if ui.screen.has_focus()
+                    && (mods == M::CONTROL_MASK || command && key == Key::plus)
+                    && ui.settings.font_key(key)
+                {
+                    return Propagation::Stop;
+                } else if command && key.to_lower() == Key::f {
+                    ui.open_find();
+                } else if key == Key::Escape && ui.find.bar.is_visible() {
+                    ui.close_find(true);
+                } else if matches!(key, Key::Return | Key::KP_Enter)
+                    && ui.find.bar.is_visible()
+                    && gtk::prelude::GtkWindowExt::focus(&ui.window)
+                        .is_some_and(|w| w == ui.find.entry || w.is_ancestor(&ui.find.entry))
+                {
+                    ui.find_step(mods.contains(M::SHIFT_MASK));
+                } else if command && key.to_lower() == Key::t {
                     ui.open_pane(None);
-                } else if mods == M::CONTROL_MASK | M::SHIFT_MASK && key.to_lower() == Key::w {
+                } else if command && key.to_lower() == Key::w {
                     ui.check_close(ui.focus.get().view);
-                } else if mods.contains(M::CONTROL_MASK)
+                } else if (mods == M::CONTROL_MASK || command)
                     && matches!(key, Key::Tab | Key::ISO_Left_Tab)
                 {
                     ui.cycle(mods.contains(M::SHIFT_MASK));
+                } else if key == Key::Escape && ui.controls.remote.panel.is_visible() {
+                    if ui.controls.remote.browse.replace(false) {
+                        ui.refresh();
+                        ui.focus_input();
+                    } else {
+                        ui.close(ui.focus.get().view);
+                    }
                 } else if key == Key::Escape && ui.controls.form.is_visible() {
                     ui.cancel_form();
                     ui.refresh();
@@ -293,42 +496,416 @@ impl Window {
         if self.split.is_collapsed() {
             self.split.set_show_sidebar(false);
         }
+        self.close_find(false);
+        self.reset_pointer();
         self.screen.accept(None);
         self.controls.password.set_text("");
         self.controls.question.set(None);
         self.controls.ask.set_visible(false);
         self.screen.set_visible(false);
-        self.controls.form.set_visible(true);
-        self.controls.address.grab_focus();
-    }
-    pub(super) fn cancel_form(&self) {
-        if let Some(id) = self.saving.take() {
-            self.host.cancel(id);
-        }
-        self.controls.connect.set_sensitive(true);
-        self.controls.form.set_visible(false);
-    }
-    fn connect(&self) {
+        self.controls.hint.hide();
+        self.controls.remote.panel.set_visible(false);
+        self.controls.remote.button.set_visible(false);
         let c = &self.controls;
-        if self.saving.get().is_some() || !c.form.is_visible() {
+        c.invalid.set_visible(false);
+        c.form.set_visible(true);
+        c.address.grab_focus();
+        if self.listing.get().is_none() && self.saving.get().is_none() {
+            c.section.set_visible(false);
+            c.notice.set_visible(false);
+            c.connect.set_sensitive(false);
+            c.save.set_sensitive(false);
+            self.listing.set(self.request(json!({"op":"hosts"})));
+        }
+    }
+    pub(super) fn reload_sources(&self) {
+        if self.controls.form.is_visible() && self.saving.get().is_none() && !self.closing.get() {
+            if let Some(id) = self.listing.take() {
+                self.retire(id);
+            }
+            self.listing.set(self.request(json!({"op":"hosts"})));
+        }
+    }
+
+    fn filter_hosts(&self) {
+        let c = &self.controls;
+        let needle = c.filter.text().trim().to_lowercase();
+        for (list, cards) in [(&c.saved, &c.cards), (&c.sources, &c.configured)] {
+            for (i, card) in cards.borrow().iter().enumerate() {
+                let visible = if needle.is_empty() {
+                    card["hidden"] != true
+                } else {
+                    ["name", "group", "address", "user"]
+                        .into_iter()
+                        .map(|k| &card[k])
+                        .chain(card["aliases"].as_array().into_iter().flatten())
+                        .filter_map(Value::as_str)
+                        .any(|s| s.to_lowercase().contains(&needle))
+                };
+                if let Some(row) = list.row_at_index(i as i32) {
+                    row.set_visible(visible);
+                }
+            }
+        }
+    }
+
+    fn configured_hosts(self: &Rc<Self>, data: &Value) {
+        let c = &self.controls;
+        while let Some(row) = c.sources.row_at_index(0) {
+            c.sources.remove(&row);
+        }
+        let error = data["configError"].as_str();
+        let cards = data["config"]
+            .as_array()
+            .filter(|_| error.is_none())
+            .cloned()
+            .unwrap_or_default();
+        c.config_status.set_label(if let Some(code) = error {
+            message(&format!("config.{code}"))
+        } else {
+            tr("SSH configuration", "SSH 配置")
+        });
+        c.config_status
+            .set_visible(error.is_some() || !cards.is_empty());
+        c.sources.set_visible(!cards.is_empty());
+        for card in &cards {
+            let mode = card["mode"].as_str().unwrap_or_default();
+            let unreadable = card["reason"] == "systemConfigUnreadable";
+            let subtitle = match mode {
+                "local" if unreadable => {
+                    let mut summary = format!(
+                        "{} · {}",
+                        tr("Local ssh required", "需本机 ssh"),
+                        config_reason(card)
+                    );
+                    if let Some(path) = card["reasonFile"].as_str().filter(|s| !s.is_empty()) {
+                        summary.push('\n');
+                        summary.push_str(path);
+                    }
+                    summary
+                }
+                "native" => {
+                    let mut place = format!(
+                        "{}@{} · {}",
+                        card["user"].as_str().unwrap_or_default(),
+                        card["address"].as_str().unwrap_or_default(),
+                        card["port"]
+                    );
+                    if let Some(name) = card["jump"]["name"].as_str() {
+                        place.push_str(&format!(" · {} {name}", tr("Via", "经")));
+                    }
+                    place
+                }
+                _ => format!(
+                    "{} · {}",
+                    if mode == "local" {
+                        tr("Local ssh required", "需本机 ssh")
+                    } else {
+                        tr("Can't connect", "不可连接")
+                    },
+                    config_reason(card)
+                ),
+            };
+            let row = adw::ActionRow::builder()
+                .use_markup(false)
+                .title_lines(1)
+                .subtitle_lines(if unreadable { 0 } else { 1 })
+                .title(card["name"].as_str().unwrap_or_default())
+                .subtitle(subtitle)
+                .activatable(mode == "native")
+                .build();
+            row.set_tooltip_text(Some(&format!(
+                "{} · {}",
+                card["file"].as_str().unwrap_or_default(),
+                card["line"]
+            )));
+            if mode == "native" {
+                let reference = card.clone();
+                row.connect_activated(glib::clone!(
+                    #[weak(rename_to=ui)]
+                    self,
+                    move |_| ui.open_pane(Some(reference.clone()))
+                ));
+            }
+            c.sources.append(&row);
+        }
+        let total = cards.len() + c.cards.borrow().len();
+        c.filter.set_visible(total > 0);
+        c.section.set_visible(total > 0 || error.is_some());
+        c.configured.replace(cards);
+        self.filter_hosts();
+    }
+
+    fn set_temporary(&self, temporary: bool) {
+        let c = &self.controls;
+        c.notice.set_text(tr(
+            "Hosts and fingerprints are kept until you quit.",
+            "主机和指纹仅保留至应用退出。",
+        ));
+        c.notice.set_visible(temporary);
+        c.connect.set_label(if temporary {
+            tr("Connect", "连接")
+        } else {
+            tr("Save and connect", "保存并连接")
+        });
+    }
+    pub(super) fn form_error(&self, message: &str) {
+        let invalid = &self.controls.invalid;
+        invalid.set_text(message);
+        invalid.set_visible(true);
+    }
+    pub(super) fn host_error(&self, code: &str) {
+        let code = match (code, self.profile.as_ref().and_then(Profile::status)) {
+            ("read" | "write", Some(State::Denied)) => "keyring.denied",
+            ("read" | "write", Some(State::Locked)) => "keyring.locked",
+            ("read" | "write", Some(State::Missing | State::Invalid)) => "keyring.missing",
+            ("read" | "write", Some(State::Unavailable)) => "keyring.unavailable",
+            _ => code,
+        };
+        self.form_error(message(code));
+    }
+    pub(super) fn hosts(self: &Rc<Self>, event: &Value) {
+        let c = &self.controls;
+        while let Some(row) = c.saved.row_at_index(0) {
+            c.saved.remove(&row);
+        }
+        let data = &event["data"];
+        let Some(cards) = data["hosts"].as_array().filter(|_| event["status"] == "ok") else {
+            self.host_error(event["code"].as_str().unwrap_or("read"));
+            return;
+        };
+        self.set_temporary(
+            self.profile.is_none()
+                || self.profile.as_ref().and_then(Profile::status) == Some(State::Temporary),
+        );
+        let jump = c.keys.jump.selected();
+        let selected = jump
+            .checked_sub(1)
+            .and_then(|n| c.cards.borrow().get(n as usize).map(|h| h["id"].clone()))
+            .unwrap_or_default();
+        c.cards.replace(cards.clone());
+        c.keys.jumps(cards, &selected);
+        for card in cards {
+            let label = card["name"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .or_else(|| card["address"].as_str())
+                .unwrap_or_default();
+            let row = adw::ActionRow::builder()
+                .use_markup(false)
+                .activatable(true)
+                .title(label)
+                .subtitle(format!(
+                    "{}@{} · {}",
+                    card["user"].as_str().unwrap_or_default(),
+                    card["address"].as_str().unwrap_or_default(),
+                    card["port"]
+                ))
+                .title_lines(1)
+                .subtitle_lines(1)
+                .build();
+            let edit = gtk::Button::builder()
+                .icon_name("document-edit-symbolic")
+                .tooltip_text(tr("Edit", "编辑"))
+                .valign(gtk::Align::Center)
+                .css_classes(["flat"])
+                .build();
+            let item = card.clone();
+            edit.connect_clicked(glib::clone!(
+                #[weak(rename_to=ui)]
+                self,
+                move |_| ui.edit_host(Some(item.clone()))
+            ));
+            row.add_suffix(&edit);
+            let remove = gtk::Button::builder()
+                .icon_name("user-trash-symbolic")
+                .tooltip_text(tr("Delete", "删除"))
+                .valign(gtk::Align::Center)
+                .css_classes(["flat"])
+                .build();
+            let item = card.clone();
+            remove.connect_clicked(glib::clone!(
+                #[weak(rename_to=ui)]
+                self,
+                move |_| ui.delete_host(item.clone())
+            ));
+            row.add_suffix(&remove);
+            let reference = card.clone();
+            row.connect_activated(glib::clone!(
+                #[weak(rename_to=ui)]
+                self,
+                move |_| ui.open_pane(Some(reference.clone()))
+            ));
+            c.saved.append(&row);
+        }
+        c.saved.set_visible(!cards.is_empty());
+        self.configured_hosts(data);
+        c.connect.set_sensitive(true);
+        c.save.set_sensitive(true);
+    }
+
+    pub(super) fn update_password_editor(&self) {
+        let c = &self.controls;
+        let saved = c.keys.auth.selected() == 0
+            && c.editing
+                .borrow()
+                .as_ref()
+                .is_some_and(|h| h["passwordSaved"] == true);
+        c.clear.set_visible(saved);
+        if !saved {
+            c.clear.set_active(false);
+        }
+        let replacing = saved && !c.clear.is_active();
+        c.change.set_visible(replacing);
+        if !replacing {
+            c.change.set_text("");
+        }
+    }
+
+    fn show_detail(&self) {
+        let panes = self.panes.borrow();
+        let Some(p) = panes
+            .iter()
+            .find(|p| p.view == self.focus.get().view && p.session["stage"] == "disconnected")
+        else {
+            return;
+        };
+        let Some(detail) = p.session["failureDetail"].as_str() else {
+            return;
+        };
+        let label = line();
+        label.set_text(detail);
+        drop(panes);
+        let dialog = adw::AlertDialog::new(Some(tr("Details", "详情")), None);
+        dialog.set_extra_child(Some(&label));
+        dialog.add_response("close", tr("Close", "关闭"));
+        dialog.set_close_response("close");
+        dialog.present(Some(&self.window));
+    }
+
+    pub(super) fn edit_host(&self, card: Option<Value>) {
+        let c = &self.controls;
+        let item = card.as_ref().unwrap_or(&Value::Null);
+        c.address
+            .set_text(item["address"].as_str().unwrap_or_default());
+        c.user.set_text(item["user"].as_str().unwrap_or_default());
+        c.name.set_text(item["name"].as_str().unwrap_or_default());
+        c.port.set_value(item["port"].as_f64().unwrap_or(22.));
+        c.keys.edit(item, &c.cards.borrow());
+        c.remote.enable.set_active(item["tmux"] == true);
+        if card.is_some() {
+            c.name.grab_focus();
+        }
+        c.editing.replace(card);
+        c.change.set_text("");
+        c.clear.set_active(false);
+        self.update_password_editor();
+    }
+
+    pub(super) fn delete_host(self: &Rc<Self>, card: Value) {
+        let dialog = destructive(
+            tr("Delete host?", "删除主机？"),
+            tr("This can't be undone.", "此操作无法撤销。"),
+            "delete",
+            tr("Delete", "删除"),
+        );
+        let label = line();
+        label.set_selectable(false);
+        label.set_text(&format!(
+            "{}@{} · {}",
+            card["user"].as_str().unwrap_or_default(),
+            card["address"].as_str().unwrap_or_default(),
+            card["port"]
+        ));
+        dialog.set_extra_child(Some(&label));
+        dialog.connect_response(
+            None,
+            glib::clone!(
+                #[weak(rename_to=ui)]
+                self,
+                move |_, answer| {
+                    if answer == "delete"
+                        && ui.controls.form.is_visible()
+                        && ui.saving.get().is_none()
+                    {
+                        let mut command = card.clone();
+                        command["op"] = "deleteHost".into();
+                        ui.save_action(command, false);
+                    }
+                }
+            ),
+        );
+        dialog.present(Some(&self.window));
+    }
+
+    pub(super) fn cancel_form(&self) {
+        if let Some((id, _)) = self.controls.keys.pending.take() {
+            self.retire(id);
+        }
+        if let Some(id) = self.listing.take() {
+            self.retire(id);
+        }
+        if let Some((id, _)) = self.saving.take() {
+            self.retire(id);
+        }
+        self.controls.form.set_sensitive(true);
+        self.controls.form.set_visible(false);
+        self.edit_host(None);
+    }
+    fn submit_host(&self, connect: bool) {
+        let c = &self.controls;
+        if self.saving.get().is_some() || !c.form.is_visible() || !c.connect.is_sensitive() {
             return;
         }
-        let id = self.request(json!({
+        c.invalid.set_visible(false);
+        let mut command = json!({
             "op": "saveHost",
+            "name": c.name.text().as_str(),
             "address": c.address.text().as_str(),
             "user": c.user.text().as_str(),
             "port": c.port.value() as u16,
             "auth": "password",
-            "tmux": false
-        }));
-        self.saving.set(id);
-        c.connect.set_sensitive(id.is_none());
+            "tmux": c.remote.enable.is_active()
+        });
+        if let Some(card) = c.editing.borrow().as_ref() {
+            for name in ["id", "revision", "source", "group"] {
+                command[name] = card[name].clone();
+            }
+        }
+        if let Err(message) = c.keys.apply(&mut command, &c.cards.borrow()) {
+            self.form_error(message);
+            return;
+        }
+        self.save_action(command, connect);
+    }
+    fn save_action(&self, command: Value, connect: bool) {
+        let c = &self.controls;
+        let id =
+            if command["op"] == "saveHost" && command["auth"] == "password" && c.clear.is_visible()
+            {
+                let password = moke_desktop::remote::InputText::new(c.change.text().into());
+                c.change.set_text("");
+                if c.clear.is_active() || !password.is_empty() {
+                    self.secret_command(command, &[("password", &password)])
+                } else {
+                    self.request(command)
+                }
+            } else {
+                self.request(command)
+            };
+        if let Some(id) = id {
+            self.saving.set(Some((id, connect)));
+            gtk::prelude::GtkWindowExt::set_focus(&self.window, gtk::Widget::NONE);
+            self.controls.form.set_sensitive(false);
+        }
     }
 
     pub(super) fn focus_input(&self) {
         let c = &self.controls;
         if c.form.is_visible() {
             c.address.grab_focus();
+        } else if c.remote.panel.is_visible() {
+            c.remote.list.grab_focus();
         } else if c.ask.is_visible() {
             if c.password.is_visible() {
                 c.password.grab_focus();
@@ -349,18 +926,52 @@ impl Window {
                 q["ask"].as_u64()?,
             ))
         });
-        self.screen.set_visible(key.is_none());
+        self.screen
+            .set_visible(key.is_none() && !c.remote.panel.is_visible());
         c.ask.set_visible(key.is_some());
         if c.question.replace(key) == key {
             return;
         }
         c.password.set_text("");
+        c.remember.set_active(false);
+        c.remember.set_visible(false);
+        c.again.set_visible(false);
         if let Some(q) = data {
             let host = q["address"].as_str().unwrap_or_default();
             let user = q["user"].as_str().unwrap_or_default();
+            let hop = if q["jump"] == true {
+                format!("{} ", tr("Jump host", "跳板机"))
+            } else {
+                String::new()
+            };
             c.identity
-                .set_text(&format!("{user}@{host} · {}", q["port"]));
+                .set_text(&format!("{hop}{user}@{host} · {}", q["port"]));
             let trust = q["kind"] == "trust";
+            if q["kind"] == "password" {
+                let saved = self
+                    .panes
+                    .borrow()
+                    .iter()
+                    .find(|p| p.view == self.focus.get().view)
+                    .is_some_and(|p| p.session["source"] == "saved" || q["command"].is_u64());
+                c.remember.set_visible(
+                    saved
+                        && self
+                            .profile
+                            .as_ref()
+                            .is_some_and(|profile| profile.status().is_none()),
+                );
+                if q["again"] == true {
+                    c.again.set_text(message("passwordRejected"));
+                    c.again.set_visible(true);
+                }
+            }
+            c.password
+                .set_placeholder_text(Some(if q["kind"] == "passphrase" {
+                    tr("Key passphrase", "私钥口令")
+                } else {
+                    tr("Password", "密码")
+                }));
             c.password.set_visible(!trust);
             c.detail.set_visible(trust);
             if trust {
@@ -395,39 +1006,39 @@ impl Window {
             // Keep the password out of the command tree and wipe the serialized copy.
             let secret = InputText::new(c.password.text().into());
             c.password.set_text("");
-            let mut bytes = Vec::with_capacity(128 + secret.len() * 6);
-            serde_json::to_writer(&mut bytes, &command).unwrap();
-            bytes.pop();
-            bytes.extend_from_slice(b",\"value\":");
-            serde_json::to_writer(&mut bytes, secret.as_str()).unwrap();
-            bytes.push(b'}');
-            let encoded = InputText::new(String::from_utf8(bytes).unwrap());
-            self.issue(encoded.as_bytes())
+            if c.remember.is_visible() && c.remember.is_active() {
+                command["save"] = true.into();
+            }
+            c.remember.set_active(false);
+            self.secret_command(command, &[("value", &secret)])
         } else {
             command["accept"] = true.into();
-            self.request(command)
+            let request = self.request(command);
+            if request.is_some()
+                && let Some(pane) = self.panes.borrow_mut().iter_mut().find(|p| p.view == view)
+            {
+                pane.trust = pane.prompt.as_ref().and_then(Trust::from_prompt);
+            }
+            request
         };
         c.answer.set_sensitive(accepted.is_none());
     }
 
     pub(super) fn confirm_close(self: &Rc<Self>, view: u64) {
         self.confirming.set(true);
-        let dialog = adw::AlertDialog::new(
-            Some(if view == 0 {
+        let dialog = destructive(
+            if view == 0 {
                 tr("Close window?", "关闭窗口？")
             } else {
                 tr("Close session?", "关闭会话？")
-            }),
-            Some(tr(
+            },
+            tr(
                 "Connections will close and local programs may stop.",
                 "连接将断开，本机程序可能会结束。",
-            )),
+            ),
+            "close",
+            tr("Close", "关闭"),
         );
-        dialog.add_response("cancel", tr("Cancel", "取消"));
-        dialog.add_response("close", tr("Close", "关闭"));
-        dialog.set_close_response("cancel");
-        dialog.set_default_response(Some("cancel"));
-        dialog.set_response_appearance("close", adw::ResponseAppearance::Destructive);
         dialog.connect_response(
             None,
             glib::clone!(
@@ -444,9 +1055,23 @@ impl Window {
         dialog.present(Some(&self.window));
     }
 
+    /// Takes the question about a paste away. That is its answer, too.
+    pub(super) fn end_paste(&self) {
+        let asked = self.pasting.borrow().clone();
+        if let Some((_, dialog)) = asked {
+            dialog.close();
+        }
+    }
     pub(super) fn ask_paste(self: &Rc<Self>, view: u64, data: &Value) {
         let focus = self.focus.get();
         let token = data["token"].clone();
+        let over = data["closed"] == true;
+        if !over || self.pasting.borrow().as_ref().is_some_and(|p| p.0 == token) {
+            self.end_paste();
+        }
+        if over {
+            return;
+        }
         let lines = data["first"]
             .as_array()
             .and_then(|items| items.iter().map(Value::as_str).collect::<Option<Vec<_>>>());
@@ -456,15 +1081,23 @@ impl Window {
             self.request(json!({"op":"pasteDecision","view":view,"token":token,"accept":false}));
             return;
         };
+        let count = data["lines"].as_u64().unwrap_or(lines.len() as u64);
+        let title = match count {
+            1 => tr("Paste 1 line of text?", "粘贴 1 行文本？").to_owned(),
+            n => tr("Paste {} lines of text?", "粘贴 {} 行文本？").replace("{}", &n.to_string()),
+        };
         let prompt = adw::AlertDialog::new(
-            Some(tr("Paste multiple lines?", "粘贴多行文本？")),
+            Some(&title),
             Some(tr(
-                "The current program may run each line.",
-                "当前程序可能会逐行执行。",
+                "The current program will run the pasted text line by line.",
+                "当前程序会逐行执行粘贴的内容。",
             )),
         );
         let preview = line();
         preview.set_text(&lines.join("\n"));
+        // A text that can be selected would take the keyboard.
+        preview.set_selectable(false);
+        preview.set_xalign(0.);
         preview.set_lines(4);
         preview.set_ellipsize(gtk::pango::EllipsizeMode::End);
         prompt.set_extra_child(Some(&preview));
@@ -472,12 +1105,14 @@ impl Window {
         prompt.add_response("paste", tr("Paste", "粘贴"));
         prompt.set_close_response("cancel");
         prompt.set_default_response(Some("paste"));
+        self.pasting.replace(Some((token.clone(), prompt.clone())));
         prompt.connect_response(
             None,
             glib::clone!(
                 #[weak(rename_to=ui)]
                 self,
                 move |_, response| {
+                    ui.pasting.borrow_mut().take_if(|p| p.0 == token);
                     ui.request(json!({
                         "op": "pasteDecision",
                         "view": view,

@@ -1,11 +1,25 @@
 // Copyright (C) 2026 briqt
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+mod colors;
 mod controls;
+mod find;
+mod hint;
+mod keys;
+mod launcher;
+mod pointer;
+mod remote;
+mod reports;
+mod rows;
+mod settings;
 #[cfg(test)]
 mod tests;
 
-use crate::{paint::PAD, terminal::Terminal};
+use crate::{
+    paint::PAD,
+    storage::{Profile, State},
+    terminal::Terminal,
+};
 use adw::prelude::*;
 use gtk::{
     gdk, gio,
@@ -38,9 +52,61 @@ struct Pane {
     view: u64,
     group: Option<String>,
     row: adw::ActionRow,
+    editor: gtk::Entry,
+    edit_attempt: Cell<Option<u64>>,
     session: Value,
     prompt: Option<Value>,
+    trust: Option<Trust>,
     opening: u64,
+    failure: Option<&'static str>,
+}
+
+// The question can be dismissed before the storage result arrives.
+// Keep only the endpoint the user approved, even for a provisional pane.
+struct Trust {
+    attempt: u64,
+    command: Option<u64>,
+    owner: Option<u64>,
+    jump: bool,
+    address: String,
+    port: u64,
+}
+
+impl Trust {
+    fn from_prompt(q: &Value) -> Option<Self> {
+        if q["kind"] != "trust" {
+            return None;
+        }
+        Some(Self {
+            attempt: q["attempt"].as_u64()?,
+            command: q["command"].as_u64(),
+            owner: q["ownerAttempt"].as_u64(),
+            jump: q["jump"].as_bool()?,
+            address: q["address"].as_str()?.to_owned(),
+            port: q["port"].as_u64()?,
+        })
+    }
+
+    fn matches(&self, data: &Value) -> bool {
+        data["attempt"] == self.attempt
+            && data["jump"] == self.jump
+            && data["command"].as_u64() == self.command
+            && data["ownerAttempt"].as_u64() == self.owner
+    }
+
+    fn notice(&self) -> String {
+        let label = if self.jump {
+            tr("Jump host", "跳板机")
+        } else {
+            tr("Host", "主机")
+        };
+        format!(
+            "{label} {} · {} — {}",
+            self.address,
+            self.port,
+            message("trustNotSaved")
+        )
+    }
 }
 
 pub struct Window {
@@ -50,27 +116,68 @@ pub struct Window {
     title: adw::WindowTitle,
     list: gtk::ListBox,
     screen: Terminal,
+    mouse: pointer::PointerState,
+    find: find::Find,
+    settings: settings::Settings,
     toast: adw::ToastOverlay,
+    messages: RefCell<Vec<glib::WeakRef<adw::Toast>>>,
     controls: controls::Controls,
     panes: RefCell<Vec<Pane>>,
     size: Cell<Option<Size>>,
     focus: Cell<Focus>,
     sequence: Cell<u64>,
-    saving: Cell<Option<u64>>,
+    retired: RefCell<std::collections::HashSet<u64>>,
+    saving: Cell<Option<(u64, bool)>>,
+    listing: Cell<Option<u64>>,
+    launcher: RefCell<Option<launcher::Launcher>>,
+    profile: Option<Profile>,
     checking: Cell<Option<(u64, u64)>>,
+    clearing: Cell<Option<(u64, Focus)>>,
     closing: Cell<bool>,
     confirming: Cell<bool>,
+    /// The question about a paste that is on the screen.
+    pasting: RefCell<Option<(Value, adw::AlertDialog)>>,
+}
+
+fn chinese() -> bool {
+    glib::language_names()
+        .first()
+        .is_some_and(|s| s.starts_with("zh_CN") || s.starts_with("zh_Hans"))
 }
 
 fn tr(en: &'static str, zh: &'static str) -> &'static str {
-    if glib::language_names()
-        .first()
-        .is_some_and(|s| s.starts_with("zh_CN") || s.starts_with("zh_Hans"))
-    {
-        zh
-    } else {
-        en
-    }
+    if chinese() { zh } else { en }
+}
+
+/// Asks before something is lost. Return stays with Cancel.
+fn destructive(title: &str, note: &str, action: &str, label: &str) -> adw::AlertDialog {
+    let dialog = adw::AlertDialog::new(Some(title), Some(note));
+    dialog.add_response("cancel", tr("Cancel", "取消"));
+    dialog.add_response(action, label);
+    dialog.set_close_response("cancel");
+    dialog.set_default_response(Some("cancel"));
+    dialog.set_response_appearance(action, adw::ResponseAppearance::Destructive);
+    dialog
+}
+
+fn message(code: &str) -> &'static str {
+    moke_desktop::message::text(code, chinese())
+        .unwrap_or_else(|| tr("Operation failed.", "操作失败。"))
+}
+
+/// Names the hop that a question or a failure is about when it is the one before the host itself.
+fn concerning(jump: &Value, text: &str) -> String {
+    let Some(address) = jump["address"].as_str() else {
+        return text.to_owned();
+    };
+    let hop = tr("Jump host", "跳板机");
+    let user = jump["user"].as_str().unwrap_or_default();
+    let port = &jump["port"];
+    format!("{hop} {user}@{address} · {port}{}{text}", tr(": ", "："))
+}
+
+fn error_code(event: &Value) -> &str {
+    event["code"].as_str().unwrap_or("unknown")
 }
 
 impl Window {
@@ -83,7 +190,20 @@ impl Window {
             .first()
             .map(|s| s.to_string())
             .unwrap_or_default();
-        let host = Host::new(Bell(writer), locale, home)?;
+        let profile = home.is_none().then(Profile::default);
+        let desktop = crate::storage::desktop_profile(home.as_deref());
+        let storage = profile.clone();
+        let host =
+            Host::with_profile(
+                Bell(writer),
+                locale,
+                home,
+                Some(desktop),
+                move || match &storage {
+                    Some(storage) => storage.open(),
+                    None => Some(moke_desktop::unix::storage::temporary()),
+                },
+            )?;
         let screen = Terminal::new();
         let grid = screen.grid();
         let window = adw::ApplicationWindow::builder()
@@ -101,7 +221,6 @@ impl Window {
             .build();
         // A window breakpoint temporarily unmaps its content. Keep the
         // terminal and its input context live throughout interactive resizing.
-        let threshold = 248 + 80 * grid.width + 2 * PAD;
         window.connect_realize(glib::clone!(
             #[weak]
             screen,
@@ -118,7 +237,7 @@ impl Window {
                     #[weak]
                     split,
                     move |_| {
-                        let narrow = split.width() < threshold;
+                        let narrow = split.width() < 248 + 80 * screen.grid().width + 2 * PAD;
                         if split.width() > 0 && narrow != split.is_collapsed() {
                             if narrow {
                                 wide_sidebar.set(split.shows_sidebar());
@@ -140,25 +259,44 @@ impl Window {
             window,
             split,
             screen,
+            mouse: Default::default(),
+            find: find::Find::new(),
+            settings: settings::Settings::new(),
             title: adw::WindowTitle::new("Moke Terminal", ""),
             list: gtk::ListBox::new(),
             toast: adw::ToastOverlay::new(),
+            messages: RefCell::default(),
             controls: controls::Controls::new(),
             panes: RefCell::default(),
             size: Cell::default(),
             focus: Cell::default(),
             sequence: Cell::default(),
+            retired: RefCell::default(),
             saving: Cell::default(),
+            listing: Cell::default(),
+            launcher: RefCell::default(),
+            profile,
             checking: Cell::default(),
+            clearing: Cell::default(),
             closing: Cell::default(),
             confirming: Cell::default(),
+            pasting: RefCell::default(),
         });
+        owner.install_colors();
         owner.setup();
         owner.screen.install(&owner);
+        owner.install_pointer();
         owner.window.connect_is_active_notify(glib::clone!(
             #[weak]
             owner,
-            move |_| owner.screen.sync_im()
+            move |window| {
+                owner.screen.sync_im();
+                if window.is_active() {
+                    owner.reload_sources();
+                } else {
+                    owner.cancel_pointer();
+                }
+            }
         ));
         owner.window.connect_close_request(glib::clone!(
             #[weak]
@@ -197,19 +335,38 @@ impl Window {
         Ok(owner)
     }
 
+    pub(crate) fn find_query(&self) -> Option<u64> {
+        self.find.query.get()
+    }
     fn next(&self) -> u64 {
         let n = self.sequence.get() + 1;
         self.sequence.set(n);
         n
     }
     fn error(&self, message: &str) {
-        self.toast.add_toast(adw::Toast::new(message));
+        let mut messages = self.messages.borrow_mut();
+        messages.retain(|weak| weak.upgrade().is_some());
+        if messages
+            .iter()
+            .filter_map(|w| w.upgrade())
+            .any(|t| t.title().as_deref() == Some(message))
+        {
+            return;
+        }
+        let toast = adw::Toast::builder()
+            .title(message)
+            .use_markup(false)
+            .timeout(5)
+            .build();
+        messages.push(toast.downgrade());
+        drop(messages);
+        self.toast.add_toast(toast);
     }
     fn submitted(&self, status: i32) -> bool {
         if status == protocol::OK {
             return true;
         }
-        if !self.closing.get() {
+        if !self.closing.get() && status != protocol::BUSY {
             self.error(tr("Unable to send. Try again.", "无法发送，请重试。"));
         }
         false
@@ -220,6 +377,13 @@ impl Window {
     fn issue(&self, command: &[u8]) -> Option<u64> {
         let id = self.next();
         self.submitted(self.host.command(id, command)).then_some(id)
+    }
+
+    pub(crate) fn remote_session(&self, focus: Focus) -> bool {
+        self.panes
+            .borrow()
+            .iter()
+            .any(|p| p.view == focus.view && p.group.is_some())
     }
 
     pub fn text(&self, f: Focus, text: &str, paste: bool) {
@@ -258,11 +422,42 @@ impl Window {
     }
 
     fn open_pane(self: &Rc<Self>, card: Option<Value>) {
+        self.open_target(card, None);
+    }
+
+    fn open_target(self: &Rc<Self>, card: Option<Value>, shell: Option<&str>) {
         if self.closing.get() || self.checking.get().is_some() {
             return;
         }
         self.screen.resize();
         let view = self.next();
+        let index = self.add_row(view, card.as_ref());
+        let from = self.focus.get();
+        let mut command = json!({"op":"open","view":view});
+        if let Some(card) = card.as_ref() {
+            command["host"] = if card["source"] == "config" {
+                json!({"id":card["id"],"source":"config","revision":card["revision"]})
+            } else {
+                card.clone()
+            };
+        }
+        if let Some(id) = shell {
+            command["shell"] = id.into();
+        }
+        if card.is_none() && from.view != 0 {
+            command["after"] = from.view.into();
+            command["sourceAttempt"] = from.attempt.into();
+        }
+        if self.select(view)
+            && let Some(id) = self.request(command)
+        {
+            self.panes.borrow_mut()[index].opening = id;
+        } else {
+            self.remove(view);
+        }
+    }
+
+    fn add_row(self: &Rc<Self>, view: u64, card: Option<&Value>) -> usize {
         let group = card
             .as_ref()
             .map(|v| v["address"].as_str().unwrap_or_default().to_owned());
@@ -289,6 +484,7 @@ impl Window {
             self,
             move |_| ui.check_close(view)
         ));
+        let editor = self.title_editor(view, &row, &close);
         row.add_suffix(&close);
         let index = {
             let mut panes = self.panes.borrow_mut();
@@ -302,25 +498,19 @@ impl Window {
                     view,
                     group,
                     row: row.clone(),
+                    editor,
+                    edit_attempt: Cell::default(),
                     session: Value::Null,
                     prompt: None,
+                    trust: None,
                     opening: 0,
+                    failure: None,
                 },
             );
             i
         };
         self.list.insert(&row, index as i32);
-        let mut command = json!({"op":"open","view":view});
-        if let Some(card) = card {
-            command["host"] = card;
-        }
-        if self.select(view)
-            && let Some(id) = self.request(command)
-        {
-            self.panes.borrow_mut()[index].opening = id;
-        } else {
-            self.remove(view);
-        }
+        index
     }
 
     fn select(self: &Rc<Self>, view: u64) -> bool {
@@ -353,9 +543,12 @@ impl Window {
             if !self.submitted(self.host.surface(focus, size)) {
                 return false;
             }
+            self.close_find(false);
+            self.reset_pointer();
             self.screen.clear();
             self.focus.set(focus);
         }
+        self.controls.remote.browse.set(false);
         self.cancel_form();
         self.list.select_row(Some(&row));
         if self.split.is_collapsed() {
@@ -389,11 +582,12 @@ impl Window {
         if let Some((id, target)) = self.checking.get()
             && target == view
         {
-            self.host.cancel(id);
+            self.retire(id);
             self.checking.set(None);
             self.window.set_sensitive(true);
         }
         if self.focus.get().view == view {
+            self.end_paste();
             self.screen.clear();
             if let Some(next) = next {
                 self.select(next);
@@ -402,7 +596,7 @@ impl Window {
             }
         }
     }
-    fn refresh(&self) {
+    fn refresh(self: &Rc<Self>) {
         let mut f = self.focus.get();
         let panes = self.panes.borrow();
         let Some(pane) = panes.iter().find(|p| p.view == f.view) else {
@@ -411,18 +605,55 @@ impl Window {
         f.attempt = pane.session["attempt"].as_u64().unwrap_or_default();
         f.question = pane.session["question"].as_u64().unwrap_or_default();
         self.focus.set(f);
-        self.title.set_title(&pane.row.title());
+        if !gtk::prelude::WidgetExt::is_visible(&pane.editor) {
+            self.title.set_title(&pane.row.title());
+        }
         self.title
             .set_subtitle(pane.group.as_deref().unwrap_or_default());
-        let ready = pane.session["stage"] == "ready";
+        // A server can also ask in the terminal itself.
+        let ready = match pane.session["stage"].as_str() {
+            Some("ready") => true,
+            Some("asking") => f.question != 0,
+            _ => false,
+        };
+        // A session can also turn out to be unusable after it opened.
+        let reason = pane.session["reason"].as_str().filter(|s| !s.is_empty());
+        let failure = pane.failure.or(reason.map(message)).map(|text| {
+            if pane.session["jump"] == true {
+                concerning(&pane.session["host"]["jump"], text)
+            } else {
+                text.to_owned()
+            }
+        });
+        let remote = pane.group.is_some();
+        self.controls.details.set_visible(
+            pane.session["stage"] == "disconnected"
+                && pane.session["failureDetail"]
+                    .as_str()
+                    .is_some_and(|s| !s.is_empty()),
+        );
         let prompt = pane.prompt.clone();
+        let state = pane.session.clone();
         drop(panes);
         if self.controls.form.is_visible() {
             return;
         }
-        self.screen
-            .accept((ready && prompt.is_none() && !self.closing.get()).then_some(f));
+        let picker = self.remote_panel(&state, prompt.is_some());
+        let typing = ready && !picker && prompt.is_none() && !self.closing.get();
+        self.screen.accept(typing.then_some(f));
+        if self.find.bar.is_visible() && (!typing || f.question != 0) {
+            // What is typed next must not end up there.
+            self.close_find(true);
+        }
         self.show_prompt(prompt.as_ref());
+        if prompt.is_some() || picker {
+            self.controls.hint.hide();
+        } else {
+            self.controls
+                .hint
+                .update(&state, failure.as_deref(), remote);
+            self.place_hint();
+        }
     }
 
     fn drain(self: &Rc<Self>) -> ControlFlow {
@@ -449,8 +680,10 @@ impl Window {
                     }
                 }
                 _ => {
+                    // Nothing more will come from there.
                     self.shutdown();
-                    break;
+                    self.window.destroy();
+                    return ControlFlow::Break;
                 }
             }
         }
@@ -459,6 +692,7 @@ impl Window {
             && (image.view, image.binding, image.attempt) == (f.view, f.binding, f.attempt)
         {
             self.screen.set_image(image);
+            self.place_hint();
         }
         ControlFlow::Continue
     }
@@ -472,8 +706,32 @@ impl Window {
         };
         let data = &event["value"];
         let kind = event["event"].as_str().unwrap_or_default();
+        if kind == "configChanged" {
+            self.reload_sources();
+            return;
+        }
         if kind == "exit" {
             self.remove(view);
+            return;
+        }
+        if kind == "find" {
+            self.find_result(view, data);
+            return;
+        }
+        if kind == "selectionReady" {
+            let f = self.focus.get();
+            if view == f.view
+                && data["attempt"] == f.attempt
+                && data["binding"] == f.binding
+                && data["question"] == f.question
+                && self.screen.presented().is_some_and(|n| data["serial"] == n)
+                && self
+                    .screen
+                    .selection()
+                    .is_some_and(|(id, rev)| data["selection"] == id && data["revision"] == rev)
+            {
+                self.copy(true);
+            }
             return;
         }
         if kind == "primaryPaste" {
@@ -498,40 +756,75 @@ impl Window {
         };
         match kind {
             "session" => {
-                p.session = data.clone();
-                let stage = match data["stage"].as_str() {
-                    Some("ready") if p.group.is_none() => tr("Running", "运行中"),
-                    Some("ready") => tr("Connected", "已连接"),
-                    Some("disconnected") => tr("Disconnected", "已断开"),
-                    Some("asking") => tr("Sign in", "登录"),
-                    _ => tr("Connecting…", "连接中…"),
-                };
-                p.row.set_subtitle(stage);
-                if p.group.is_none()
-                    && let Some(name) = data["name"].as_str()
-                {
-                    p.row.set_title(name);
+                if p.session["attempt"] != data["attempt"] {
+                    p.failure = None;
+                    p.trust = None;
+                    p.prompt = None;
+                    if self.focus.get().view == view {
+                        self.screen.accept(None);
+                    }
                 }
+                p.session = data.clone();
+                p.display();
                 if data["stage"] == "disconnected" {
                     p.prompt = None;
                 }
             }
-            "trustNotSaved" if data["attempt"] == view => {
-                self.error(tr(
-                    "Host fingerprint not saved. This key is trusted for this connection only.",
-                    "主机指纹未保存，仅本次连接信任此密钥。",
-                ));
+            "passwordNotSaved"
+                if data["attempt"].is_u64()
+                    && data["attempt"] == p.session["attempt"]
+                    && !data["command"].is_u64() =>
+            {
+                let address = p.session["host"]["address"]
+                    .as_str()
+                    .or(p.group.as_deref())
+                    .unwrap_or_default()
+                    .to_owned();
+                drop(panes);
+                self.error(&format!("{} — {}", address, message("passwordNotSaved")));
+                return;
             }
-            "ask" if data["attempt"] == view => p.prompt = Some(data.clone()),
-            "dismiss"
+            "trustNotSaved" => {
+                let Some(trust) = p.trust.as_ref().filter(|t| t.matches(data)) else {
+                    return;
+                };
+                let current = if trust.command.is_some() {
+                    self.management_prompt(view, data)
+                        && trust.owner == Some(p.session["attempt"].as_u64().unwrap_or(0))
+                } else {
+                    trust.owner.is_none() && p.session["attempt"] == trust.attempt
+                };
+                if !current {
+                    return;
+                }
+                let trust = p.trust.take().unwrap();
+                drop(panes);
+                self.error(&trust.notice());
+                return;
+            }
+            "ask" if data["attempt"].is_u64() && data["attempt"] == p.session["attempt"] => {
+                p.prompt = Some(data.clone())
+            }
+            "manageAsk"
+                if self.management_prompt(view, data)
+                    && data["ownerAttempt"] == p.session["attempt"].as_u64().unwrap_or(0) =>
+            {
+                p.prompt = Some(data.clone())
+            }
+            "dismiss" | "manageDismiss"
                 if p.prompt.as_ref().is_some_and(|q| {
-                    q["attempt"] == data["attempt"] && q["ask"] == data["ask"]
+                    q["attempt"] == data["attempt"]
+                        && q["ask"] == data["ask"]
+                        && q["command"] == data["command"]
+                        && q["ownerAttempt"] == data["ownerAttempt"]
                 }) =>
             {
                 p.prompt = None
             }
-            "error" if event["code"] != "stale" => {
-                self.error(tr("Unable to update session.", "无法更新会话。"))
+            "error" if !matches!(event["code"].as_str(), Some("busy" | "stale" | "cancelled")) => {
+                drop(panes);
+                self.error(message(error_code(&event)));
+                return;
             }
             _ => return,
         }
@@ -541,42 +834,138 @@ impl Window {
         }
     }
 
+    fn retire(&self, id: u64) {
+        // A reply may already be queued when the foreground check is cancelled.
+        self.retired.borrow_mut().insert(id);
+        self.host.cancel(id);
+    }
     fn completed(self: &Rc<Self>, id: u64, event: Value) {
+        if self.retired.borrow_mut().remove(&id) {
+            return;
+        }
+        if self.launcher_result(id, &event)
+            || self.setting_result(id, &event)
+            || self.remote_result(id, &event)
+            || self.copied(id, &event)
+        {
+            return;
+        }
         let ok = event["status"] == "ok";
-        if self.saving.get() == Some(id) {
+        if ok && let Some(actual) = event["data"]["view"].as_u64() {
+            let provisional = self
+                .panes
+                .borrow()
+                .iter()
+                .find(|p| p.opening == id && p.view != actual && p.session.is_null())
+                .map(|p| p.view);
+            if let Some(view) = provisional {
+                if self.focus.get().view == view && !self.controls.form.is_visible() {
+                    self.select(actual);
+                }
+                self.remove(view);
+                return;
+            }
+        }
+        if let Some((request, focus)) = self.clearing.get()
+            && request == id
+        {
+            self.clearing.set(None);
+            if !ok {
+                self.error(message(error_code(&event)));
+                return;
+            }
+            if let Some(pane) = self
+                .panes
+                .borrow_mut()
+                .iter_mut()
+                .find(|p| p.view == focus.view && p.session["attempt"] == focus.attempt)
+            {
+                pane.session["oldFingerprint"] = Value::Null;
+            }
+            self.refresh();
+        } else if let Some((pending, action)) = self.controls.keys.pending.get()
+            && pending == id
+        {
+            self.key_result(action, &event);
+        } else if self.listing.get() == Some(id) {
+            self.listing.set(None);
+            self.hosts(&event);
+        } else if let Some((pending, connect)) = self.saving.get()
+            && pending == id
+        {
             self.saving.set(None);
-            self.controls.connect.set_sensitive(true);
-            if ok {
+            self.controls.form.set_sensitive(true);
+            if ok && connect {
                 self.open_pane(Some(event["data"].clone()));
+            } else if ok {
+                self.edit_host(None);
+                self.show_form();
             } else {
-                self.error(tr(
-                    "Check the address, port and username.",
-                    "请检查地址、端口和用户名。",
-                ));
+                self.host_error(error_code(&event));
             }
         } else if let Some((check, view)) = self.checking.get()
             && check == id
         {
             self.finish_check(id, view, ok && event["data"]["state"] == "idle");
         } else if !ok && event["status"] != "cancelled" && event["status"] != "closed" {
-            let failed = self.panes.borrow().iter().any(|p| p.opening == id);
-            self.error(match event["code"].as_str() {
-                Some("changed") => tr(
-                    "Server fingerprint changed. Connection refused.",
-                    "服务器指纹已变更，已拒绝连接。",
-                ),
-                Some("auth") => tr(
-                    "Sign-in failed. Check the username and password.",
-                    "登录失败，请检查用户名和密码。",
-                ),
-                Some("connect") => tr("Unable to connect to the server.", "无法连接到服务器。"),
-                _ if failed => tr("Unable to start session.", "无法启动会话。"),
-                _ => tr("Operation failed.", "操作失败。"),
-            });
+            let mut panes = self.panes.borrow_mut();
+            let pane = panes.iter_mut().find(|p| p.opening == id);
+            let code = error_code(&event);
+            if pane.is_none() && matches!(code, "busy" | "stale") {
+                return;
+            }
+            let description = message(code);
+            if let Some(p) = pane {
+                p.session["stage"] = "disconnected".into();
+                p.prompt = None;
+                p.failure = Some(description);
+                p.row.set_subtitle(tr("Disconnected", "已断开"));
+                drop(panes);
+                self.refresh();
+            } else {
+                self.error(description);
+            }
         }
+    }
+    /// Opens the session again, once over SSH if mosh does not get through.
+    fn restart(self: &Rc<Self>, ssh: bool) {
+        let focus = self.focus.get();
+        let mut command = json!({"op":"restart","view":focus.view});
+        if ssh {
+            command["useSsh"] = true.into();
+            command["attempt"] = focus.attempt.into();
+        }
+        if let Some(id) = self.request(command) {
+            if let Some(p) = self
+                .panes
+                .borrow_mut()
+                .iter_mut()
+                .find(|p| p.view == focus.view)
+            {
+                p.opening = id;
+                p.failure = None;
+                // Looking up the host can take as long as the keyring does.
+                p.session["phase"] = "starting".into();
+                p.session["stage"] = "connecting".into();
+                p.session["reason"] = "".into();
+            }
+            self.refresh();
+            // The button that was pressed is gone, and the server can ask at once.
+            self.focus_input();
+        }
+    }
+    fn should_confirm(&self) -> bool {
+        self.panes.borrow().len() <= 1 || self.settings.enabled("confirmClose")
     }
     fn check_close(self: &Rc<Self>, view: u64) {
         if self.closing.get() || self.confirming.get() || self.checking.get().is_some() {
+            return;
+        }
+        if view != 0 && self.check_remote_close(view) {
+            return;
+        }
+        if view > 0 && !self.should_confirm() {
+            self.close(view);
             return;
         }
         let mut command = json!({"op":"foreground"});
@@ -597,7 +986,7 @@ impl Window {
                 self,
                 move || {
                     if ui.checking.get() == Some((id, view)) {
-                        ui.host.cancel(id);
+                        ui.retire(id);
                         ui.finish_check(id, view, false);
                     }
                 }
@@ -635,6 +1024,9 @@ impl Window {
             return;
         }
         self.controls.password.set_text("");
+        self.controls.change.set_text("");
+        gtk::prelude::GtkWindowExt::set_focus(&self.window, gtk::Widget::NONE);
+        self.reset_pointer();
         self.screen.clear();
         self.window.set_sensitive(false);
         self.host.shutdown();

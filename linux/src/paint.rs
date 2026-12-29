@@ -10,35 +10,98 @@ use gtk::{
 use moke_vt::{Frame, Size, Width};
 
 pub const PAD: i32 = 12;
-const FONT: &str = "Monospace 11";
 
 pub struct Grid {
     layout: pango::Layout,
     fonts: [pango::FontDescription; 4],
+    symbols: pango::FontDescription,
+    runs: [pango::Layout; 4],
+    baseline: f32,
+    pub font_size: i32,
     pub width: i32,
     pub height: i32,
 }
 
 impl Grid {
-    pub fn new(widget: &impl IsA<gtk::Widget>) -> Self {
+    pub fn new(widget: &impl IsA<gtk::Widget>, font_size: i32) -> Self {
         let layout = widget.create_pango_layout(Some("M"));
         let fonts = [
-            FONT,
-            "Monospace Bold 11",
-            "Monospace Italic 11",
-            "Monospace Bold Italic 11",
+            "Monospace",
+            "Monospace Bold",
+            "Monospace Italic",
+            "Monospace Bold Italic",
         ]
-        .map(pango::FontDescription::from_string);
+        .map(|name| {
+            let mut desc = pango::FontDescription::from_string(name);
+            desc.set_size(font_size * pango::SCALE / 2);
+            desc
+        });
         layout.set_font_description(Some(&fonts[0]));
         layout.set_auto_dir(false);
         layout.set_single_paragraph_mode(true);
         let (width, height) = layout.pixel_size();
+        // Pango lays out a run in fractional units. Match the measured grid
+        // advance so a letter after a symbol starts at the same pixel as one
+        // after a plain ASCII blank, without changing the font options.
+        let runs = fonts.each_ref().map(|font| {
+            let run = layout.copy();
+            run.set_font_description(Some(font));
+            let spacing = width * pango::SCALE - run.size().0;
+            let attrs = pango::AttrList::new();
+            attrs.insert(pango::AttrInt::new_letter_spacing(spacing));
+            run.set_attributes(Some(&attrs));
+            run
+        });
+        let baseline = layout.baseline() as f32 / pango::SCALE as f32 + 1.;
+        let mut symbols = fonts[0].clone();
+        symbols.set_family("Symbols Nerd Font Mono,Noto Sans Symbols 2,Monospace");
         Self {
             layout,
             fonts,
+            symbols,
+            runs,
+            baseline,
+            font_size,
             width: width.max(1),
             height: height.max(1) + 2,
         }
+    }
+
+    #[cfg(test)]
+    pub fn missing_symbols(&self, text: &str) -> i32 {
+        let layout = self.layout.copy();
+        layout.set_font_description(Some(&self.symbols));
+        layout.set_text(text);
+        layout.unknown_glyphs_count()
+    }
+    fn draw_symbol(&self, out: &gtk::Snapshot, text: &str, limit: i32, ink: RGBA) {
+        self.layout.set_font_description(Some(&self.symbols));
+        self.layout.set_text(text);
+        let (rect, _) = self.layout.pixel_extents();
+        let width = rect.width().max(1) as f32;
+        let height = rect.height().max(1) as f32;
+        let zoom = (limit as f32 / width)
+            .min(self.height as f32 / height)
+            .min(1.);
+        let target = if width > self.width as f32 {
+            limit
+        } else {
+            self.width
+        };
+        let x = ((target as f32 - width * zoom) / 2.).floor().max(0.) - rect.x() as f32 * zoom;
+        let baseline = self.layout.baseline() as f32 / pango::SCALE as f32;
+        let top = (self.baseline - (baseline - rect.y() as f32) * zoom)
+            .round()
+            .clamp(0., (self.height as f32 - height * zoom).max(0.));
+        out.push_clip(&Rect::new(0., 0., limit as f32, self.height as f32));
+        out.save();
+        out.translate(&Point::new(x, top - rect.y() as f32 * zoom));
+        if zoom < 1. {
+            out.scale(zoom, zoom);
+        }
+        out.append_layout(&self.layout, &ink);
+        out.restore();
+        out.pop();
     }
 
     pub fn size(&self, width: i32, height: i32, scale: i32) -> Size {
@@ -62,22 +125,47 @@ impl Grid {
     pub fn paint(
         &self,
         out: &gtk::Snapshot,
-        frame: &Frame,
-        width: i32,
-        height: i32,
+        image: &moke_desktop::unix::host::Image,
+        (width, height): (i32, i32),
         preedit: &str,
+        crop: f64,
+        query: Option<u64>,
     ) {
-        self.draw(out, frame, width, height, preedit, true);
+        let frame = &image.frame;
+        let mut marks = Vec::new();
+        if !image.highlights.is_empty() {
+            let cols = usize::from(frame.size.cols);
+            marks.resize(cols * frame.rows.len(), 0u8);
+            for highlight in &image.highlights {
+                if highlight.kind != 1 && (query.is_none() || query != image.find_query) {
+                    continue;
+                }
+                let offset = usize::from(highlight.row) * cols;
+                if let Some(range) = marks.get_mut(
+                    offset + usize::from(highlight.start)..offset + usize::from(highlight.end),
+                ) {
+                    range.fill(highlight.kind);
+                }
+            }
+        }
+        self.draw(
+            out,
+            frame,
+            (width, height),
+            preedit,
+            true,
+            (&marks, crop as f32, image.high_contrast),
+        );
     }
 
     pub(crate) fn draw(
         &self,
         out: &gtk::Snapshot,
         frame: &Frame,
-        width: i32,
-        height: i32,
+        (width, height): (i32, i32),
         preedit: &str,
         runs: bool,
+        (marks, crop, high_contrast): (&[u8], f32, bool),
     ) {
         let paint = moke_vt::engine::grid_paint(frame);
         let channels = |argb: u32| {
@@ -91,9 +179,23 @@ impl Grid {
         rect(rgb(paper), 0, 0, width, height);
         let (cw, ch) = (self.width, self.height);
         let cursor = self.cursor(frame);
+        out.push_clip(&Rect::new(
+            PAD as f32,
+            PAD as f32,
+            f32::from(frame.size.cols) * cw as f32,
+            f32::from(frame.size.rows) * ch as f32,
+        ));
+        out.save();
+        out.translate(&Point::new(0., -crop));
         let mut text = String::with_capacity(frame.size.cols.into());
         for (line, row) in frame.rows.iter().enumerate() {
             let y = PAD + line as i32 * ch;
+            let mark = |col: u16| {
+                marks
+                    .get(line * usize::from(frame.size.cols) + usize::from(col))
+                    .copied()
+                    .unwrap_or(0)
+            };
             let mut cells = row.cells.iter().peekable();
             while let Some(cell) = cells.next() {
                 if matches!(cell.width, Width::Tail | Width::Padding) {
@@ -103,6 +205,22 @@ impl Grid {
                 let style = cell.style;
                 let (foreground, background, flags) = paint(style);
                 let (mut fg, mut bg) = (channels(foreground), channels(background));
+                let highlight = mark(cell.col);
+                match highlight {
+                    1 => {
+                        fg = [255; 3];
+                        bg = [36, 94, 160];
+                    }
+                    2 => {
+                        fg = [22; 3];
+                        bg = [255, 225, 132];
+                    }
+                    3 => {
+                        fg = [20; 3];
+                        bg = [255, 165, 70];
+                    }
+                    _ => (),
+                }
                 let at_cursor = frame.visible && x == cursor.x() && y == cursor.y();
                 let mut cols = if cell.width == Width::Double { 2 } else { 1 };
                 text.clear();
@@ -110,6 +228,7 @@ impl Grid {
                 if runs && !at_cursor && plain(cell) {
                     while let Some(next) = cells.next_if(|c| {
                         c.col == cell.col + cols
+                            && mark(c.col) == highlight
                             && c.style == style
                             && plain(c)
                             && !(frame.visible && y == cursor.y() && c.col == frame.cursor.col)
@@ -119,18 +238,7 @@ impl Grid {
                     }
                 }
                 let w = i32::from(cols) * cw;
-                let cursor_color = if bg
-                    .map(u32::from)
-                    .into_iter()
-                    .zip([299, 587, 114])
-                    .map(|(c, k)| c * k)
-                    .sum::<u32>()
-                    > 128000
-                {
-                    [0; 3]
-                } else {
-                    [255; 3]
-                };
+                let cursor_color = moke_vt::engine::caret(frame.colors[258], bg);
                 if at_cursor && frame.shape == 1 {
                     fg = bg;
                     bg = cursor_color;
@@ -155,6 +263,15 @@ impl Grid {
                 if flags & 8 != 0 {
                     continue;
                 }
+                if high_contrast {
+                    let color = |[r, g, b]: [u8; 3]| u32::from_be_bytes([255, r, g, b]);
+                    fg = channels(moke_vt::engine::high_contrast(
+                        style,
+                        &cell.text,
+                        color(fg),
+                        color(bg),
+                    ));
+                }
                 let ink = rgb(fg);
                 if !text.trim().is_empty() {
                     out.save();
@@ -165,6 +282,37 @@ impl Grid {
                         .filter(|c| c.len_utf8() == text.len() && moke_glyph::classify(*c as u32))
                     {
                         glyph(out, c, w, ch, ink);
+                    } else if cell.width == Width::Single
+                        && text.len() > 1
+                        && text.chars().next().is_some_and(|c| {
+                            c.len_utf8() == text.len() && moke_vt::engine::symbol(c as u32)
+                        })
+                    {
+                        use moke_vt::engine::Borrow;
+                        let borrow = cells.peek().is_some_and(|next| {
+                            if next.col != cell.col + 1
+                                || next.width != Width::Single
+                                || !matches!(next.text.as_str(), "" | " ")
+                            {
+                                return false;
+                            }
+                            let entry = |c: &moke_vt::Cell, paper| Borrow {
+                                style: c.style,
+                                background: paper,
+                                covered: mark(c.col) != 0,
+                                cursor: frame.visible
+                                    && y == cursor.y()
+                                    && c.col == frame.cursor.col,
+                            };
+                            entry(cell, background).mask(entry(next, paint(next.style).1)) & 2 != 0
+                        });
+                        self.draw_symbol(out, &text, if borrow { 2 * cw } else { cw }, ink);
+                    } else if cols > 1 && plain(cell) {
+                        let layout = &self.runs[usize::from(flags & 3)];
+                        layout.set_text(&text);
+                        let (_, th) = layout.pixel_size();
+                        out.translate(&Point::new(0., ((ch - th) as f32 / 2.).round()));
+                        out.append_layout(layout, &ink);
                     } else {
                         self.layout
                             .set_font_description(Some(&self.fonts[usize::from(flags & 3)]));
@@ -209,12 +357,14 @@ impl Grid {
                 }
             }
         }
+        out.restore();
+        out.pop();
         if !preedit.is_empty() {
             self.layout.set_font_description(Some(&self.fonts[0]));
             self.layout.set_text(preedit);
             let (tw, th) = self.layout.pixel_size();
             let x = cursor.x().min(width - tw).max(0);
-            let y = cursor.y().min(height - th).max(0);
+            let y = (cursor.y() - crop as i32).min(height - th).max(0);
             rect(RGBA::WHITE, x, y, tw, th);
             rect(RGBA::BLACK, x, y + th - 1, tw, 1);
             out.save();

@@ -1,0 +1,224 @@
+// Copyright (C) 2026 briqt
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use super::*;
+
+// A menu belongs to the binding which opened it. Do not leave changed
+// targets in a hidden popover after a menu is dismissed.
+pub(super) struct Launcher {
+    popup: gtk::PopoverMenu,
+    origin: Focus,
+    actions: gio::SimpleActionGroup,
+    sections: [gio::Menu; 2],
+    requests: [Option<u64>; 2],
+}
+
+fn selected_host(data: &Value, target: &Value) -> Option<Value> {
+    let (cards, field, id) = if let Some(id) = target["host"].as_str() {
+        (&data["hosts"], "id", id)
+    } else {
+        (&data["config"], "name", target["sshConfig"].as_str()?)
+    };
+    let mut matches = cards.as_array()?.iter().filter(|c| c[field] == id);
+    let host = matches.next()?;
+    if matches.next().is_some() || (field == "name" && host["mode"] != "native") {
+        return None;
+    }
+    Some(host.clone())
+}
+
+enum Target {
+    Shell(String),
+    Host(Value),
+}
+
+impl Window {
+    pub(super) fn launcher(self: &Rc<Self>) -> adw::SplitButton {
+        let button = adw::SplitButton::builder()
+            .icon_name("list-add-symbolic")
+            .tooltip_text(tr("New session", "新建会话"))
+            .build();
+        button.set_dropdown_tooltip(tr("Choose a shell or host", "选择 Shell 或主机"));
+        button.connect_clicked(glib::clone!(
+            #[weak(rename_to=ui)]
+            self,
+            move |_| ui.open_pane(None)
+        ));
+        let model = gio::Menu::new();
+        let shells = gio::Menu::new();
+        let hosts = gio::Menu::new();
+        model.append_section(Some(tr("Local shells", "本机 Shell")), &shells);
+        model.append_section(Some(tr("Hosts", "主机")), &hosts);
+        let more = gio::Menu::new();
+        more.append(Some(tr("All hosts…", "全部主机…")), Some("launcher.hosts"));
+        model.append_section(None, &more);
+        let popup = gtk::PopoverMenu::from_model(Some(&model));
+        popup.connect_map(glib::clone!(
+            #[weak(rename_to=ui)]
+            self,
+            move |menu| {
+                ui.dismiss_launcher();
+                let actions = gio::SimpleActionGroup::new();
+                let show = gio::SimpleAction::new("hosts", None);
+                show.connect_activate(glib::clone!(
+                    #[weak]
+                    ui,
+                    #[weak]
+                    menu,
+                    move |_, _| {
+                        menu.popdown();
+                        ui.show_form();
+                    }
+                ));
+                actions.add_action(&show);
+                menu.insert_action_group("launcher", Some(&actions));
+                let requests = [
+                    ui.request(json!({"op":"shells","refresh":true})),
+                    ui.request(json!({"op":"hosts"})),
+                ];
+                ui.launcher.replace(Some(Launcher {
+                    popup: menu.clone(),
+                    origin: ui.focus.get(),
+                    actions,
+                    sections: [shells.clone(), hosts.clone()],
+                    requests,
+                }));
+            }
+        ));
+        popup.connect_unmap(glib::clone!(
+            #[weak(rename_to=ui)]
+            self,
+            move |menu| {
+                let current = ui
+                    .launcher
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|p| p.popup == *menu);
+                if current {
+                    ui.dismiss_launcher();
+                }
+            }
+        ));
+        button.set_popover(Some(&popup));
+        button
+    }
+
+    fn dismiss_launcher(&self) {
+        if let Some(launcher) = self.launcher.take() {
+            for id in launcher.requests.into_iter().flatten() {
+                self.retire(id);
+            }
+            for section in launcher.sections {
+                section.remove_all();
+            }
+            launcher
+                .popup
+                .insert_action_group("launcher", gio::ActionGroup::NONE);
+        }
+    }
+
+    pub(super) fn launcher_result(self: &Rc<Self>, id: u64, reply: &Value) -> bool {
+        let mut slot = self.launcher.borrow_mut();
+        let Some(p) = slot.as_mut() else { return false };
+        let Some(group) = p.requests.iter().position(|n| *n == Some(id)) else {
+            return false;
+        };
+        p.requests[group] = None;
+        let origin = p.origin;
+        if origin != self.focus.get() || reply["status"] != "ok" {
+            return true;
+        }
+        let data = &reply["data"];
+        let section = p.sections[group].clone();
+        let actions = p.actions.clone();
+        let popup = p.popup.clone();
+        drop(slot);
+        let add = |label: &str, target: Target| {
+            let name = format!("item-{group}-{}", section.n_items());
+            let action = gio::SimpleAction::new(&name, None);
+            action.connect_activate(glib::clone!(
+                #[weak(rename_to=ui)]
+                self,
+                #[weak]
+                popup,
+                move |_, _| {
+                    popup.popdown();
+                    if ui.focus.get() != origin || ui.closing.get() {
+                        return;
+                    }
+                    match &target {
+                        Target::Host(card) => ui.open_pane(Some(card.clone())),
+                        Target::Shell(id) => ui.open_target(None, Some(id)),
+                    }
+                }
+            ));
+            actions.add_action(&action);
+            section.append(
+                Some(&label.replace('_', "__")),
+                Some(&format!("launcher.{name}")),
+            );
+        };
+        if group == 0 {
+            for id in data["menu"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+            {
+                if let Some(shell) = data["items"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .find(|s| s["id"] == id)
+                    && let Some(name) = shell["name"].as_str()
+                {
+                    let label = if data["default"] == id {
+                        format!("{} · {}", name, tr("Default", "默认"))
+                    } else {
+                        name.to_owned()
+                    };
+                    add(&label, Target::Shell(id.to_owned()));
+                }
+            }
+        } else {
+            for target in data["menu"].as_array().into_iter().flatten() {
+                if let Some(card) = selected_host(data, target) {
+                    let label = card["name"]
+                        .as_str()
+                        .filter(|s| !s.is_empty())
+                        .map(|s| format!("{s} · "))
+                        .unwrap_or_default();
+                    let title = format!(
+                        "{label}{}@{} · {}",
+                        card["user"].as_str().unwrap_or_default(),
+                        card["address"].as_str().unwrap_or_default(),
+                        card["port"]
+                    );
+                    add(&title, Target::Host(card));
+                }
+            }
+        }
+        true
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn menu_identity_never_falls_back_to_an_address_or_display_label() {
+    let data = json!({"hosts":[{"id":"a","name":"lab","address":"example.invalid"}],
+        "config":[{"name":"lab","mode":"native","id":"b","address":"example.invalid"},
+        {"name":"unsupported","mode":"local","id":"c"}]});
+    assert_eq!(
+        selected_host(&data, &json!({"host":"a"})).unwrap()["id"],
+        "a"
+    );
+    assert_eq!(
+        selected_host(&data, &json!({"sshConfig":"lab"})).unwrap()["id"],
+        "b"
+    );
+    assert!(selected_host(&data, &json!({"host":"lab"})).is_none());
+    assert!(selected_host(&data, &json!({"sshConfig":"unsupported"})).is_none());
+    let mut ambiguous = data.clone();
+    ambiguous["config"][1] = data["config"][0].clone();
+    assert!(selected_host(&ambiguous, &json!({"sshConfig":"lab"})).is_none());
+}
