@@ -7,6 +7,15 @@
 #define MOKE_ABI 3u
 enum { MOKE_OK = 0, MOKE_EMPTY = 1, MOKE_MORE = 2 };
 
+// Borrowed UTF-8 JSON for the lifetime of the library, or NULL on failure.
+// pairs: [{name,dark,light}], more: [{name,id}].
+const char *moke_schemes(void);
+// NUL-terminated UTF-8 id and tone ("" for ink). Writes 0xRRGGBB values
+// for ANSI 0..15, foreground and background. Returns MOKE_OK on success.
+int32_t moke_palette(const char *id, const char *tone, uint32_t out[18]);
+// Setting 0 follows the system, 1 is standard, 2 is high. Returns 0 or 1.
+uint32_t moke_resolve_contrast(uint32_t setting, uint32_t system_high);
+
 typedef struct Moke Moke;
 typedef struct MokeImage MokeImage;
 typedef struct { uint16_t cols, rows, width, height; } MokeSize;

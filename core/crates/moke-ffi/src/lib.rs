@@ -4,6 +4,7 @@
 //! Unified UniFFI export surface (`libmoke_core`) aggregating pure-Rust domain crates.
 
 mod attachment;
+mod colors;
 mod extra_keys;
 mod files;
 mod glyph;
@@ -36,6 +37,7 @@ mod transfer_plan;
 mod transfers;
 
 pub use attachment::*;
+pub use colors::*;
 pub use extra_keys::*;
 pub use files::*;
 pub use glyph::*;

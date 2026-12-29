@@ -10,7 +10,10 @@ pub mod paste;
 pub mod protocol;
 pub mod remote;
 pub mod window;
-pub use moke_domain::local_shell;
+pub use moke_domain::{colors, local_shell};
+
+#[cfg(any(windows, target_os = "macos", test))]
+mod color_abi;
 
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 mod device;

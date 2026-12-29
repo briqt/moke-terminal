@@ -1,0 +1,607 @@
+{
+ "pairs": [
+  {
+   "name": "Moke",
+   "dark": "default",
+   "light": "default_light"
+  },
+  {
+   "name": "GitHub",
+   "dark": "github_dark",
+   "light": "github_light"
+  },
+  {
+   "name": "Catppuccin",
+   "dark": "catppuccin_mocha",
+   "light": "catppuccin_latte"
+  },
+  {
+   "name": "Dracula",
+   "dark": "dracula",
+   "light": "alucard"
+  },
+  {
+   "name": "Gruvbox",
+   "dark": "gruvbox_dark",
+   "light": "gruvbox_light"
+  },
+  {
+   "name": "Tokyo Night",
+   "dark": "tokyo_night",
+   "light": "tokyo_night_day"
+  },
+  {
+   "name": "Solarized",
+   "dark": "solarized_dark",
+   "light": "solarized_light"
+  },
+  {
+   "name": "One",
+   "dark": "one_dark",
+   "light": "one_light"
+  }
+ ],
+ "more": [
+  "nord",
+  "ayu_dark",
+  "monokai",
+  "april_dark",
+  "rose_pine",
+  "owl",
+  "seafoam",
+  "night",
+  "xterm"
+ ],
+ "schemes": {
+  "default": {
+   "bg": "#0D0D0D",
+   "fg": "#DDDDDD",
+   "ansi": [
+    "#2A2A2A",
+    "#EF8987",
+    "#70C07D",
+    "#CCA641",
+    "#73AEF8",
+    "#D38ED6",
+    "#0DC1D0",
+    "#C4C4C4",
+    "#868686",
+    "#FFB4B1",
+    "#95DFA0",
+    "#EAC66E",
+    "#A8CEFE",
+    "#F1B0F4",
+    "#5DE0EE",
+    "#FFFFFF"
+   ]
+  },
+  "tokyo_night": {
+   "bg": "#1A1B26",
+   "fg": "#C0CAF5",
+   "ansi": [
+    "#15161E",
+    "#F7768E",
+    "#9ECE6A",
+    "#E0AF68",
+    "#7AA2F7",
+    "#BB9AF7",
+    "#7DCFFF",
+    "#A9B1D6",
+    "#414868",
+    "#FF899D",
+    "#9FE044",
+    "#FABA4A",
+    "#8DB0FF",
+    "#C7A9FF",
+    "#A4DAFF",
+    "#C0CAF5"
+   ]
+  },
+  "dracula": {
+   "bg": "#282A36",
+   "fg": "#F8F8F2",
+   "ansi": [
+    "#21222C",
+    "#FF5555",
+    "#50FA7B",
+    "#F1FA8C",
+    "#BD93F9",
+    "#FF79C6",
+    "#8BE9FD",
+    "#F8F8F2",
+    "#6272A4",
+    "#FF6E6E",
+    "#69FF94",
+    "#FFFFA5",
+    "#D6ACFF",
+    "#FF92DF",
+    "#A4FFFF",
+    "#FFFFFF"
+   ]
+  },
+  "nord": {
+   "bg": "#2E3440",
+   "fg": "#F1F6FF",
+   "ansi": [
+    "#3B4252",
+    "#BF616A",
+    "#A3BE8C",
+    "#EBCB8B",
+    "#81A1C1",
+    "#B48EAD",
+    "#88C0D0",
+    "#E5E9F0",
+    "#4C566A",
+    "#BF616A",
+    "#A3BE8C",
+    "#EBCB8B",
+    "#81A1C1",
+    "#B48EAD",
+    "#8FBCBB",
+    "#ECEFF4"
+   ]
+  },
+  "one_dark": {
+   "bg": "#282C34",
+   "fg": "#ABB2BF",
+   "ansi": [
+    "#1E2127",
+    "#E06C75",
+    "#98C379",
+    "#D19A66",
+    "#61AFEF",
+    "#C678DD",
+    "#56B6C2",
+    "#ABB2BF",
+    "#5C6370",
+    "#E06C75",
+    "#98C379",
+    "#D19A66",
+    "#61AFEF",
+    "#C678DD",
+    "#56B6C2",
+    "#FFFFFF"
+   ]
+  },
+  "catppuccin_mocha": {
+   "bg": "#1E1E2E",
+   "fg": "#CDD6F4",
+   "ansi": [
+    "#45475A",
+    "#F38BA8",
+    "#A6E3A1",
+    "#F9E2AF",
+    "#89B4FA",
+    "#F5C2E7",
+    "#94E2D5",
+    "#BAC2DE",
+    "#585B70",
+    "#F38BA8",
+    "#A6E3A1",
+    "#F9E2AF",
+    "#89B4FA",
+    "#F5C2E7",
+    "#94E2D5",
+    "#A6ADC8"
+   ]
+  },
+  "gruvbox_dark": {
+   "bg": "#282828",
+   "fg": "#EBDBB2",
+   "ansi": [
+    "#282828",
+    "#CC241D",
+    "#98971A",
+    "#D79921",
+    "#458588",
+    "#B16286",
+    "#689D6A",
+    "#A89984",
+    "#928374",
+    "#FB4934",
+    "#B8BB26",
+    "#FABD2F",
+    "#83A598",
+    "#D3869B",
+    "#8EC07C",
+    "#EBDBB2"
+   ]
+  },
+  "ayu_dark": {
+   "bg": "#0A0E14",
+   "fg": "#B3B1AD",
+   "ansi": [
+    "#01060E",
+    "#EA6C73",
+    "#91B362",
+    "#F9AF4F",
+    "#53BDFA",
+    "#FAE994",
+    "#90E1C6",
+    "#C7C7C7",
+    "#686868",
+    "#F07178",
+    "#C2D94C",
+    "#FFB454",
+    "#59C2FF",
+    "#FFEE99",
+    "#95E6CB",
+    "#FFFFFF"
+   ]
+  },
+  "solarized_dark": {
+   "bg": "#002B36",
+   "fg": "#839496",
+   "ansi": [
+    "#073642",
+    "#DC322F",
+    "#859900",
+    "#B58900",
+    "#268BD2",
+    "#D33682",
+    "#2AA198",
+    "#EEE8D5",
+    "#335E69",
+    "#CB4B16",
+    "#586E75",
+    "#657B83",
+    "#839496",
+    "#6C71C4",
+    "#93A1A1",
+    "#FDF6E3"
+   ]
+  },
+  "monokai": {
+   "bg": "#272822",
+   "fg": "#FDFFF1",
+   "ansi": [
+    "#272822",
+    "#F92672",
+    "#A6E22E",
+    "#E6DB74",
+    "#FD971F",
+    "#AE81FF",
+    "#66D9EF",
+    "#FDFFF1",
+    "#6E7066",
+    "#F92672",
+    "#A6E22E",
+    "#E6DB74",
+    "#FD971F",
+    "#AE81FF",
+    "#66D9EF",
+    "#FDFFF1"
+   ]
+  },
+  "april_dark": {
+   "bg": "#141B18",
+   "fg": "#FFFFFF",
+   "ansi": [
+    "#101513",
+    "#E06C75",
+    "#98C379",
+    "#E5C07B",
+    "#61AFEF",
+    "#B876B8",
+    "#5FB8A0",
+    "#8A9992",
+    "#5C6B64",
+    "#EB8A91",
+    "#C5E86C",
+    "#F0D499",
+    "#82C2F3",
+    "#D098D0",
+    "#85CDB6",
+    "#FFFFFF"
+   ]
+  },
+  "rose_pine": {
+   "bg": "#191724",
+   "fg": "#E0DEF4",
+   "ansi": [
+    "#26233A",
+    "#EB6F92",
+    "#31748F",
+    "#F6C177",
+    "#9CCFD8",
+    "#C4A7E7",
+    "#EBBCBA",
+    "#E0DEF4",
+    "#6E6A86",
+    "#EB6F92",
+    "#31748F",
+    "#F6C177",
+    "#9CCFD8",
+    "#C4A7E7",
+    "#EBBCBA",
+    "#E0DEF4"
+   ]
+  },
+  "owl": {
+   "bg": "#2F2B2C",
+   "fg": "#DEDEDE",
+   "ansi": [
+    "#302C2C",
+    "#5A5A5A",
+    "#989898",
+    "#CACACA",
+    "#656565",
+    "#B1B1B1",
+    "#7F7F7F",
+    "#DEDEDE",
+    "#5D595B",
+    "#DA5B2C",
+    "#989898",
+    "#CACACA",
+    "#656565",
+    "#B1B1B1",
+    "#7F7F7F",
+    "#FFFFFF"
+   ]
+  },
+  "seafoam": {
+   "bg": "#243435",
+   "fg": "#D4E7D4",
+   "ansi": [
+    "#757575",
+    "#825D4D",
+    "#728C62",
+    "#ADA16D",
+    "#4D7B82",
+    "#8A7267",
+    "#729494",
+    "#E0E0E0",
+    "#8A8A8A",
+    "#CF937A",
+    "#98D9AA",
+    "#FAE79D",
+    "#7AC3CF",
+    "#D6B2A1",
+    "#ADE0E0",
+    "#E0E0E0"
+   ]
+  },
+  "night": {
+   "bg": "#363B40",
+   "fg": "#FFFFFF",
+   "ansi": [
+    "#1F2226",
+    "#F07178",
+    "#C3E88D",
+    "#FFCB6B",
+    "#82AAFF",
+    "#C792EA",
+    "#89DDFF",
+    "#BFC7D5",
+    "#676E95",
+    "#FF8B92",
+    "#D2EE9F",
+    "#FFD68A",
+    "#9CBEFF",
+    "#D5A8F0",
+    "#A5E5FF",
+    "#FFFFFF"
+   ]
+  },
+  "default_light": {
+   "bg": "#FDFDFD",
+   "fg": "#2B2C2E",
+   "ansi": [
+    "#2B2C2E",
+    "#A6244A",
+    "#2F6B3C",
+    "#8A5200",
+    "#2F5FA8",
+    "#6E4A8E",
+    "#1F6674",
+    "#6F6E68",
+    "#5B5B58",
+    "#C22F57",
+    "#2A7A40",
+    "#9A5B00",
+    "#2F6BC4",
+    "#8253AB",
+    "#1C7585",
+    "#2B2C2E"
+   ]
+  },
+  "solarized_light": {
+   "bg": "#FDF6E3",
+   "fg": "#657B83",
+   "ansi": [
+    "#EEE8D5",
+    "#DC322F",
+    "#859900",
+    "#B58900",
+    "#268BD2",
+    "#D33682",
+    "#2AA198",
+    "#073642",
+    "#002B36",
+    "#CB4B16",
+    "#93A1A1",
+    "#839496",
+    "#657B83",
+    "#6C71C4",
+    "#586E75",
+    "#002B36"
+   ]
+  },
+  "github_light": {
+   "bg": "#FFFFFF",
+   "fg": "#24292F",
+   "ansi": [
+    "#24292F",
+    "#CF222E",
+    "#116329",
+    "#4D2D00",
+    "#0969DA",
+    "#8250DF",
+    "#1B7C83",
+    "#6E7781",
+    "#57606A",
+    "#A40E26",
+    "#1A7F37",
+    "#633C01",
+    "#218BFF",
+    "#A475F9",
+    "#3192AA",
+    "#24292F"
+   ]
+  },
+  "one_light": {
+   "bg": "#FAFAFA",
+   "fg": "#383A42",
+   "ansi": [
+    "#383A42",
+    "#E45649",
+    "#50A14F",
+    "#C18401",
+    "#4078F2",
+    "#A626A4",
+    "#0184BC",
+    "#A0A1A7",
+    "#4F525E",
+    "#DF6C75",
+    "#4DB05A",
+    "#B1811B",
+    "#4A85F0",
+    "#A342A0",
+    "#0997B3",
+    "#383A42"
+   ]
+  },
+  "catppuccin_latte": {
+   "bg": "#EFF1F5",
+   "fg": "#4C4F69",
+   "ansi": [
+    "#5C5F77",
+    "#D20F39",
+    "#40A02B",
+    "#DF8E1D",
+    "#1E66F5",
+    "#EA76CB",
+    "#179299",
+    "#ACB0BE",
+    "#6C6F85",
+    "#D20F39",
+    "#40A02B",
+    "#DF8E1D",
+    "#1E66F5",
+    "#EA76CB",
+    "#179299",
+    "#BCC0CC"
+   ]
+  },
+  "gruvbox_light": {
+   "bg": "#FBF1C7",
+   "fg": "#3C3836",
+   "ansi": [
+    "#FBF1C7",
+    "#9D0006",
+    "#79740E",
+    "#B57614",
+    "#076678",
+    "#8F3F71",
+    "#427B58",
+    "#7C6F64",
+    "#928374",
+    "#9D0006",
+    "#79740E",
+    "#B57614",
+    "#076678",
+    "#8F3F71",
+    "#427B58",
+    "#3C3836"
+   ]
+  },
+  "xterm": {
+   "bg": "#000000",
+   "fg": "#FFFFFF",
+   "ansi": [
+    "#000000",
+    "#CD0000",
+    "#00CD00",
+    "#CDCD00",
+    "#6495ED",
+    "#CD00CD",
+    "#00CDCD",
+    "#E5E5E5",
+    "#7F7F7F",
+    "#FF0000",
+    "#00FF00",
+    "#FFFF00",
+    "#5C5CFF",
+    "#FF00FF",
+    "#00FFFF",
+    "#FFFFFF"
+   ]
+  },
+  "github_dark": {
+   "bg": "#0D1117",
+   "fg": "#F0F6FC",
+   "ansi": [
+    "#2F3742",
+    "#FF7B72",
+    "#3FB950",
+    "#D29922",
+    "#58A6FF",
+    "#BE8FFF",
+    "#39C5CF",
+    "#F0F6FC",
+    "#656C76",
+    "#FFA198",
+    "#56D364",
+    "#E3B341",
+    "#79C0FF",
+    "#D2A8FF",
+    "#56D4DD",
+    "#FFFFFF"
+   ]
+  },
+  "alucard": {
+   "bg": "#FFFBEB",
+   "fg": "#1F1F1F",
+   "ansi": [
+    "#21222C",
+    "#CB3A2A",
+    "#14710A",
+    "#846E15",
+    "#644AC9",
+    "#A3144D",
+    "#036A96",
+    "#FFFBEB",
+    "#635D97",
+    "#D74C3D",
+    "#198D0C",
+    "#9E841A",
+    "#7862D0",
+    "#BF185A",
+    "#047FB4",
+    "#FFFFFF"
+   ]
+  },
+  "tokyo_night_day": {
+   "bg": "#E1E2E7",
+   "fg": "#3760BF",
+   "ansi": [
+    "#E9E9ED",
+    "#F52A65",
+    "#587539",
+    "#8C6C3E",
+    "#2E7DE9",
+    "#9854F1",
+    "#007197",
+    "#6172B0",
+    "#A1A6C5",
+    "#FF4774",
+    "#5C8524",
+    "#A27629",
+    "#358AFF",
+    "#A463FF",
+    "#007EA8",
+    "#3760BF"
+   ]
+  }
+ }
+}
