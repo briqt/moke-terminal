@@ -330,6 +330,143 @@ const TEXTS: &[Entry] = &[
         "远端会话已变更，请重新选择。",
         "Remote sessions changed. Select again.",
     ),
+    // The window, its settings and its layout.
+    Entry(
+        &["start.terminal"],
+        "无法初始化终端，请重新启动应用。",
+        "Couldn't initialize the terminal. Restart the app.",
+    ),
+    Entry(
+        &["settings.read", "storage.read"],
+        "无法读取设置，已使用默认设置。",
+        "Couldn't read settings. The defaults are in use.",
+    ),
+    Entry(
+        &["settings.write", "storage.write"],
+        "设置未保存。",
+        "Settings weren't saved.",
+    ),
+    Entry(
+        &["storage.recovered"],
+        "已从备份恢复设置。",
+        "Restored settings from a backup.",
+    ),
+    Entry(
+        &["storage.tooBroad"],
+        "其他用户可以访问设置目录。",
+        "Other users have access to the settings folder.",
+    ),
+    Entry(
+        &["storage.unverified"],
+        "无法确认设置目录的权限。",
+        "Couldn't verify permissions on the settings folder.",
+    ),
+    Entry(
+        &["storage.layoutWrite"],
+        "窗口布局未保存。",
+        "The window layout wasn't saved.",
+    ),
+    Entry(
+        &["layout.read"],
+        "无法恢复上次的窗口。",
+        "Couldn't restore the previous window.",
+    ),
+    // The clipboard and dropped files.
+    Entry(
+        &["paste.clipboard"],
+        "无法粘贴剪贴板内容。",
+        "Couldn't paste from the clipboard.",
+    ),
+    Entry(
+        &["drop.clipboard"],
+        "文件路径无效，未插入。",
+        "Invalid file path. Nothing was inserted.",
+    ),
+    Entry(
+        &["paste.too_large", "drop.too_large"],
+        "内容过大，未插入。",
+        "The content is too large. Nothing was inserted.",
+    ),
+    Entry(
+        &["paste.path_quoting", "drop.path_quoting"],
+        "无法确定此 Shell 的路径引号规则，未插入文件路径。",
+        "Unknown quoting rules for this shell. No paths were inserted.",
+    ),
+    Entry(
+        &["copy.clipboard"],
+        "剪贴板不可用，未复制。",
+        "The clipboard is unavailable. Nothing was copied.",
+    ),
+    Entry(
+        &["copy.too_large"],
+        "选中的内容过大，未复制。",
+        "The selection is too large. Nothing was copied.",
+    ),
+    // The terminal and its sessions.
+    Entry(
+        &["terminal.ime"],
+        "输入法不可用。",
+        "Text input is unavailable.",
+    ),
+    Entry(
+        &["terminal.input", "terminal.too_large"],
+        "输入未送达终端。",
+        "The input didn't reach the terminal.",
+    ),
+    Entry(
+        &["terminal.resize"],
+        "无法调整终端大小。",
+        "Couldn't resize the terminal.",
+    ),
+    Entry(
+        &["terminal.render", "terminal.surface", "terminal.frame"],
+        "无法显示终端。",
+        "Couldn't display the terminal.",
+    ),
+    Entry(
+        &[
+            "launch.start",
+            "launch.missing",
+            "launch.denied",
+            "launch.blocked",
+            "launch.rejected",
+            "launch.unsupported",
+            "duplicate.start",
+        ],
+        "无法打开会话。",
+        "Couldn't open the session.",
+    ),
+    Entry(
+        &["disconnect.stale"],
+        "远端会话已变更，未断开连接。",
+        "The remote session changed. The connection wasn't closed.",
+    ),
+    Entry(
+        &["hosts.conflict"],
+        "主机已保存，未连接。请重新选择主机。",
+        "The host was saved but not connected. Select the host again.",
+    ),
+    Entry(
+        &["shells.read"],
+        "无法刷新 Shell 列表。",
+        "Couldn't refresh the shell list.",
+    ),
+    // Crash reports.
+    Entry(
+        &["report.clipboard"],
+        "剪贴板不可用，未复制。",
+        "The clipboard is unavailable. The report wasn't copied.",
+    ),
+    Entry(
+        &["report.write"],
+        "无法保存记录。",
+        "Couldn't save the report.",
+    ),
+    Entry(
+        &["report.delete"],
+        "无法删除记录。",
+        "Couldn't delete the report.",
+    ),
 ];
 
 #[test]
