@@ -27,7 +27,7 @@ pub struct Scene {
     pub frame: Arc<Frame>,
     pub crop: i32,
     pub selection: Option<(Point, Point)>,
-    pub highlights: crate::find::Highlights,
+    pub highlights: moke_desktop::find::Highlights,
     pub size: Size,
     pub generation: u64,
     #[cfg(debug_assertions)]

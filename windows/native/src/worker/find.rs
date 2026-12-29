@@ -4,9 +4,8 @@
 //! Yield to the host loop between history pages. Final navigation, viewport
 //! placement and capture all use the same session turn as the displayed rows.
 use super::*;
-use crate::find::{Highlights, Report, Status, Update};
 use crate::selection::BINDING;
-use moke_desktop::find::{Change, Context, Search};
+use moke_desktop::find::{Change, Context, Highlights, Report, Search, Status, Update};
 use moke_vt::engine::Find;
 
 #[derive(Default)]
@@ -143,15 +142,12 @@ impl View {
                     .session
                     .turn(move |d| d.terminal().find_bound(BINDING, query.id, Find::Clear))
                     .await;
-                let status = if error == moke_vt::Error::Limit {
-                    Status::Limit
-                } else {
-                    Status::Failed
-                };
+                let status = Status::from(error);
                 self.find_update(Update {
                     query,
                     report: Report { window, status },
                     marks: Default::default(),
+                    align_top: false,
                 });
                 self.paint();
             }
@@ -164,18 +160,23 @@ impl View {
             query,
             report,
             marks,
+            align_top,
         } = update;
+        if align_top {
+            self.cropped = 0;
+        }
         let id = query.id;
         self.find.marks = marks;
         self.find.query = Some(query);
         self.find.paging = report.status == Status::Searching;
+        self.dirty |= report.status == Status::AwaitingFrame;
         if self.find.report == Some(report) {
             return;
         }
         self.find.report = Some(report);
         let mut value = json!({"query":id, "screenOnly":report.window});
         match report.status {
-            Status::Searching => value["pending"] = true.into(),
+            Status::AwaitingFrame | Status::Searching => value["pending"] = true.into(),
             Status::Found(current, total) => {
                 value["current"] = current.into();
                 value["total"] = total.into();

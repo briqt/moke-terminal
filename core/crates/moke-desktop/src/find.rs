@@ -3,6 +3,8 @@
 
 //! Search belongs to the displayed terminal. Only a change of grid or
 //! search scope keeps the text while retiring pending navigation.
+mod capture;
+pub use capture::{Highlights, Report, Status, Update, capture};
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -81,7 +83,14 @@ impl Search {
     /// Use only coordinates from the same engine turn as the result. Manual
     /// scrolling after a jump is respected. While following output, pin the
     /// match before it disappears under the bar.
-    pub fn scroll_to(&self, target: i32, first: i32, rows: i32, covered: i32) -> Option<i32> {
+    fn scroll_to(
+        &self,
+        target: i32,
+        first: i32,
+        rows: i32,
+        covered: i32,
+        history: usize,
+    ) -> Option<i32> {
         let reserved = covered.min(rows - 1);
         if self.context.tmux
             || (!self.reveal && first != 0)
@@ -89,7 +98,7 @@ impl Search {
         {
             return None;
         }
-        let top = (target - (reserved + rows) / 2).min(0);
+        let top = (target - (reserved + rows) / 2).clamp(-(history as i32), 0);
         (top != first).then_some(top)
     }
 }
@@ -147,16 +156,18 @@ mod tests {
             (-90, -1, Some(-96)),
             (9, -10, Some(0)),
         ] {
-            assert_eq!(q.scroll_to(target, first, 10, 2), expected);
+            assert_eq!(q.scroll_to(target, first, 10, 2, 100), expected);
         }
+        assert_eq!(q.scroll_to(0, 0, 10, 2, 0), None);
+        assert_eq!(q.scroll_to(0, 0, 10, 2, 3), Some(-3));
         q.complete();
-        assert_eq!(q.scroll_to(3, -40, 10, 2), None);
+        assert_eq!(q.scroll_to(3, -40, 10, 2, 100), None);
         q.step(false);
-        assert_eq!(q.scroll_to(3, -40, 10, 2), Some(-3));
+        assert_eq!(q.scroll_to(3, -40, 10, 2, 100), Some(-3));
         q.restart(Context {
             tmux: true,
             ..q.context
         });
-        assert_eq!(q.scroll_to(0, 0, 10, 2), None);
+        assert_eq!(q.scroll_to(0, 0, 10, 2, 100), None);
     }
 }
