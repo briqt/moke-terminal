@@ -1,5 +1,5 @@
 name: Bug 反馈 / Bug report
-description: 报告一个问题，尤其欢迎真机反馈 / Report a problem — real-device reports especially welcome
+description: 报告一个问题 / Report a problem
 title: "[bug] "
 labels: ["bug"]
 body:

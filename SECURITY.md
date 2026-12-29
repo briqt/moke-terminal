@@ -18,7 +18,7 @@ Of most concern are problems that expose saved credentials, private keys or sess
 
 **支持的版本**：安全修复随下一个版本发布。已发布的各平台上，只支持最新的正式版与最新的预览版。
 
-**报告漏洞**：安全问题请勿提交公开 issue。请在 GitHub 上私下报告：打开本仓库的 [Security 页](https://github.com/briqt/moke-terminal/security)，选择「Report a vulnerability」。
+**报告漏洞**：安全问题请勿提交公开 Issue。请在 GitHub 上私下报告：打开本仓库的 [Security 页](https://github.com/briqt/moke-terminal/security)，选择「Report a vulnerability」。
 
 请写明版本与平台、复现步骤和影响。请使用测试凭据，不要发送真实的密码、私钥或令牌。
 

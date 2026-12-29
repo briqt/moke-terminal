@@ -57,4 +57,4 @@ How long a session lasts depends on the network and on Android background restri
 - **Port forwarding** listens only on the device's loopback interface.
 - **SSH keys** can be generated as Ed25519 or RSA 4096, or imported in OpenSSH, PEM, PKCS#8 and PPK formats.
 - **Text editing** handles remote text files up to 5 MB. If the connection drops, reconnect in place and save without losing the draft.
-- **Languages** other than English and Simplified Chinese are machine-translated and have not been checked by native speakers yet. [Corrections are welcome](../CONTRIBUTING.md#translations).
+- **Languages** other than English and Simplified Chinese are machine-translated. [Corrections are welcome](../CONTRIBUTING.md#translations).

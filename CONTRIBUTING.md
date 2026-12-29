@@ -6,7 +6,7 @@
 
 Bug reports and suggestions are welcome, and every one is read.
 
-Moke Terminal does not accept outside pull requests. Merged code has to be maintained for years, and that is where we want to spend our time. If you have a fix in mind, describe it in an issue. You are also free to fork and modify the project under its license.
+Moke Terminal does not accept outside pull requests. Merged code has to be maintained for years, so we merge only code we write ourselves. If you have a fix in mind, describe it in an issue. You are also free to fork and modify the project under its license.
 
 - **Bug reports**: Include steps to reproduce, expected and actual behavior, the platform and its system version, and relevant server or proxy capabilities.
 - **Labels**: Issues are classified as `bug`, `enhancement` or `question`. When a change ships in a pre-release, its issue is labeled `released-in-rc` and stays open until the stable release or until the reporter confirms the fix. Requests that will not be pursued are closed as *not planned*.

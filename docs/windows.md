@@ -58,9 +58,10 @@ Choose **Rename remote session** from the session menu when available.
 uncertain result, refresh the list before trying again.
 
 **Disconnect** closes this connection and leaves the remote session running.
-**Reconnect** retries the original destination in the same pane. A different
-session with the same name requires a new choice. If an SSH entry points
-elsewhere, review it in **Hosts**.
+**Reconnect** retries the original destination in the same pane. If the
+remote session has been replaced by a new one with the same name, choose a
+session again. If the SSH config entry now points to a different destination,
+review it in **Hosts**.
 
 ## Navigation and input
 
@@ -83,7 +84,7 @@ running program. Escape cancels a title edit before leaving Settings.
 | Toggle sidebar | Ctrl+Shift+B |
 | Find in the terminal | Ctrl+Shift+F |
 | Move focus between terminal and window controls | F6 |
-| Settings | Ctrl+, if the keystroke reaches the window |
+| Settings | Ctrl+, |
 | Adjust or reset font size | Ctrl+Plus, Ctrl+Minus or Ctrl+0 |
 
 Find starts at the newest match. Press Enter to go to an earlier match,
@@ -114,10 +115,9 @@ Open Settings from the sidebar to change the theme, transparency, font size,
 copy and paste behavior and close prompts. Under **Terminal and input**,
 choose a shell with **Open by default**. Set its starting folder with
 **Starting folder for new sessions**.
-Changes apply immediately. Repeated font changes are saved together. The
-host stores these settings, the sidebar state and window bounds in the
-profile's `.moke` directory. Each launch starts a fresh session.
-The appearance preview uses the terminal renderer without opening a shell.
+Changes apply immediately. These settings, the sidebar state and the window
+position are saved in the `.moke` folder of your user directory. Each launch
+starts a fresh session.
 
 ## About and crash reports
 

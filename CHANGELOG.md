@@ -11,7 +11,7 @@ This project follows [Semantic Versioning](https://semver.org/). Versions up to 
 
 #### Changed
 
-- Renamed "Alert notifications" to "Session alerts" under Settings → Terminal & input.
+- "Alert notifications" under Settings → Terminal & input is now "Session alerts".
 - The remote session list shows the status on the same line as the session name, with activity and connections below it.
 - "New remote session" and "Use a plain shell" stay at the bottom of the page, side by side when there is room.
 - When a remote session fails to open, the error appears on that entry.
@@ -37,7 +37,7 @@ This project follows [Semantic Versioning](https://semver.org/). Versions up to 
 - SSH: password, private key and SSH agent authentication, with a single jump host. Hosts in your SSH config file are listed automatically, and the file is never modified.
 - Remote sessions with tmux: once enabled on a saved SSH host, create, rename and reconnect to sessions that keep running after you disconnect. Scroll back with the wheel and drag to select text; hold Shift while dragging when there are multiple panes or the program uses the mouse.
 - Find in the terminal: Ctrl+Shift+F.
-- Crash reports are stored only on the device and can be viewed in Settings > About.
+- Crash reports are stored only on the device and can be viewed in Settings → About.
 
 #### Not supported yet
 
