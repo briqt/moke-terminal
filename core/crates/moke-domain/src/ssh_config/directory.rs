@@ -147,6 +147,16 @@ fn external(options: &BTreeMap<Keyword, Vec<String>>) -> Option<Keyword> {
     })
 }
 
+/// A connection to a card opens no forwards, not even those a saved host would keep.
+fn unused(mut names: Vec<String>, forwards: bool) -> Vec<String> {
+    names.retain(|name| !sensitive(name));
+    let forward = "LocalForward";
+    if forwards && !names.iter().any(|n| n == forward) {
+        names.push(forward.to_owned());
+    }
+    names
+}
+
 pub(super) fn equivalent_known(target: &Target) -> bool {
     !target.needs_user
         && target.problem.is_none()
@@ -264,16 +274,8 @@ pub fn ssh_config_snapshot(
         code_hosts: vec![],
         represented: vec![],
         missing_includes: program.cut.len() as u32,
-        skipped: sources.skipped_in_directory(&names.unknown),
+        skipped: sources.skipped_in_directory(&program, &names.unknown),
     };
-    let used = program
-        .steps
-        .iter()
-        .map(|s| sources.files[s.file].name.as_str())
-        .collect::<std::collections::HashSet<_>>();
-    result
-        .skipped
-        .retain(|file| used.contains(file.file.as_str()));
     let labels = group_names(
         &sources
             .files
@@ -301,11 +303,7 @@ pub fn ssh_config_snapshot(
             },
             via: target.hops,
             usage,
-            unused: target
-                .unused
-                .into_iter()
-                .filter(|name| !sensitive(name.as_str()))
-                .collect(),
+            unused: unused(target.unused, !target.forward_ports.is_empty()),
         };
         if let Some(id) = saved {
             result.represented.push((id, row));
@@ -351,6 +349,7 @@ mod tests {
             local_user: "desk".into(),
             home: r"C:\Desk".into(),
             system,
+            expansion: None,
         };
         ssh_config_directory(files, &context, r"C:\Site\ssh", saved).unwrap()
     }

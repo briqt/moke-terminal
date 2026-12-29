@@ -200,6 +200,7 @@ impl Snapshot {
             local_user: username.clone(),
             username,
             system: vec![],
+            expansion: None,
         };
         let mut files = vec![];
         let mut matches = SshConfigMatches::default();

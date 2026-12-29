@@ -290,7 +290,7 @@ const TEXTS: &[Entry] = &[
     Entry(&["generate"], "无法生成密钥。", "Couldn't generate a key."),
     // The SSH configuration.
     Entry(
-        &["config.read"],
+        &["config.read", "import.read"],
         "无法读取 SSH 配置。",
         "Couldn't read the SSH configuration.",
     ),
@@ -305,14 +305,19 @@ const TEXTS: &[Entry] = &[
         "The SSH configuration is too large to read.",
     ),
     Entry(
-        &["config.unsupported"],
+        &["config.unsupported", "import.unsupported"],
         "部分 SSH 配置项不受支持。",
         "Some SSH configuration options aren't supported.",
     ),
     Entry(
-        &["config.busy"],
+        &["config.busy", "import.busy"],
         "SSH 配置正在更新，请稍后重试。",
         "The SSH configuration is changing. Try again shortly.",
+    ),
+    Entry(
+        &["import.file"],
+        "无法读取所选文件。",
+        "Couldn't read the selected files.",
     ),
     // Managing remote sessions.
     Entry(
