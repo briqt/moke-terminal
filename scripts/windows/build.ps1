@@ -69,6 +69,19 @@ function Test-RustLibraries {
     }
 }
 
+# Use the Windows image's C++ desktop workload and SDK.
+$vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+$vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 `
+    Microsoft.VisualStudio.Component.Windows11SDK.26100 -format json | ConvertFrom-Json
+if (!$vs -or $vs.installationVersion -ne '18.13.12503.80') { throw 'Expected Visual Studio 18.13.12503.80 with C++ tools and SDK 26100' }
+$tools = "$($vs.installationPath)\VC\Tools\MSVC"
+$toolset = (Get-Content "$($vs.installationPath)\VC\Auxiliary\Build\Microsoft.VCToolsVersion.default.txt" -Raw).Trim()
+foreach ($name in 'cl.exe','link.exe') {
+    $file = "$tools\$toolset\bin\Hostx64\x64\$name"
+    if ((Get-AuthenticodeSignature $file).Status -ne 'Valid') { throw "Invalid signature on $file" }
+    Write-Host "$name $((Get-Item $file).VersionInfo.FileVersion) $((Get-FileHash $file).Hash)"
+}
+
 Write-Host '::group::Build the terminal engine'
 python -X utf8 scripts/vt/native.py fetch
 python -X utf8 scripts/vt/native.py build-host $env:MOKE_VT_NATIVE
@@ -92,18 +105,6 @@ for name in ("cargo", "rustc", "rust-std", "rust-docs"):
     if any(want[key] != got[key] for key in ("hash", "xz_hash")):
         sys.exit(f"Unexpected Rust component: {name}")
 '@ | python -I - "$out\rust.toml" "$sysroot\lib\rustlib\multirust-channel-manifest.toml" $target
-# Use the Windows image's C++ desktop workload and SDK.
-$vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-$vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 `
-    Microsoft.VisualStudio.Component.Windows11SDK.26100 -format json | ConvertFrom-Json
-if (!$vs -or $vs.installationVersion -notlike '17.14.*') { throw 'Expected the 17.14 C++ tools and SDK 26100' }
-$tools = "$($vs.installationPath)\VC\Tools\MSVC"
-$toolset = (Get-Content "$($vs.installationPath)\VC\Auxiliary\Build\Microsoft.VCToolsVersion.default.txt" -Raw).Trim()
-foreach ($name in 'cl.exe','link.exe') {
-    $file = "$tools\$toolset\bin\Hostx64\x64\$name"
-    if ((Get-AuthenticodeSignature $file).Status -ne 'Valid') { throw "Invalid signature on $file" }
-    Write-Host "$name $((Get-Item $file).VersionInfo.FileVersion) $((Get-FileHash $file).Hash)"
-}
 # Load the host's Hybrid CRT flags from windows/native/.cargo/config.toml.
 Push-Location windows/native
 try {
