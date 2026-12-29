@@ -512,6 +512,7 @@ public sealed partial class MainWindow : Window
         placement.Stop();
         undoDeadline.Stop();
         CancelDrop();
+        ResetNetworkPage();
         ClearLogin();
         ClearPaste();
         StopMaterial(flush);

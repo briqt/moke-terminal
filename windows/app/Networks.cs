@@ -23,8 +23,22 @@ public sealed partial class MainWindow
     private bool networksVisible => NetworkPanel.Visibility == Visibility.Visible;
     private Action? networkBack, networkReturn, networkUpdate;
     private Control? networkFocus;
+    private PasswordBox? networkSecret;
     private long networkRead;
     private int networkPage;
+
+    private void ClearNetworkSecret()
+    {
+        if (networkSecret != null) networkSecret.Password = "";
+    }
+
+    private void ResetNetworkPage()
+    {
+        ClearNetworkSecret();
+        networkSecret = null;
+        networkPage++;
+        networkBack = networkUpdate = null;
+    }
 
     private static bool IsNetworkError(string code) =>
         code is "checking" or "loginPaused" or "inUse" or "networkMissing" or "networkRead" or "bridgeLost"
@@ -80,6 +94,7 @@ public sealed partial class MainWindow
     private void WatchNetworks()
     {
         bool on = networksVisible && browsing && !settings && !host.Closing && networkReady;
+        if (!on) ClearNetworkSecret();
         if (networkWatching == on) return;
         networkWatching = on;
         host.Send("networkWatch", args: new() { ["on"] = on });
@@ -106,6 +121,7 @@ public sealed partial class MainWindow
             var data = result.Field("data");
             if (!result.Ok() || data.Field("networks") is not { ValueKind: JsonValueKind.Array } rows)
             {
+                ClearNetworkSecret();
                 networkLive.Clear();
                 if (data.Str("state") == "failed") networkTimer?.Stop();
                 ShowError("network", Strings.NetworkError(data.Str("state") == "failed" ? "bridgeLost" : "read"));
@@ -155,8 +171,7 @@ public sealed partial class MainWindow
 
     private StackPanel NetworkPage(string title, Action back)
     {
-        networkPage++;
-        networkUpdate = null;
+        ResetNetworkPage();
         networkBack = back;
         var page = new StackPanel { MaxWidth = 720, Padding = new Thickness(20, 16, 24, 24), Spacing = 14 };
         var header = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
@@ -197,8 +212,7 @@ public sealed partial class MainWindow
     private void LeaveNetworks()
     {
         if (hostWrite) return;
-        networkPage++;
-        networkBack = networkUpdate = null;
+        ResetNetworkPage();
         NetworkPanel.Content = null;
         NetworkPanel.Visibility = Visibility.Collapsed;
         WatchNetworks();
