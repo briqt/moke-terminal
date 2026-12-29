@@ -4,7 +4,7 @@
 //! Public key summaries and the private, per-authentication read.
 use super::*;
 use moke_ssh::keys::{self as ssh, KeyAlgorithm, KeyError};
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 const LIMIT: usize = 256 * 1024;
 
@@ -34,14 +34,37 @@ fn read_file(path: &str) -> Result<Zeroizing<String>> {
     Ok(text)
 }
 
-fn create(mut input: Value) -> Result<RestoreKey> {
-    let take = |field: &mut Value| match field.take() {
-        Value::String(s) => Ok(Zeroizing::new(s)),
-        Value::Null => Ok(Default::default()),
-        _ => Err("invalidKey"),
-    };
-    let mut pass = take(&mut input["passphrase"])?;
-    let private = take(&mut input["pem"])?;
+/// Take ownership before admission. Queuing, cancellation and a busy
+/// generation worker must all drop the same wiping buffers.
+pub struct KeyInput {
+    options: Value,
+    passphrase: Zeroizing<String>,
+    pem: Zeroizing<String>,
+}
+
+impl KeyInput {
+    pub fn take(input: &mut Value) -> Result<Self> {
+        let take = |field: &mut Value| match field.take() {
+            Value::String(s) => Ok(Zeroizing::new(s)),
+            Value::Null => Ok(Default::default()),
+            _ => Err("invalidKey"),
+        };
+        let pass = take(&mut input["passphrase"]);
+        let pem = take(&mut input["pem"]);
+        Ok(Self {
+            passphrase: pass?,
+            pem: pem?,
+            options: input.take(),
+        })
+    }
+}
+
+fn create(input: KeyInput) -> Result<RestoreKey> {
+    let KeyInput {
+        options: input,
+        passphrase: mut pass,
+        pem: private,
+    } = input;
     let name = input["name"].as_str().unwrap_or_default().trim();
     if name.is_empty() || name.chars().any(char::is_control) {
         return Err("keyName");
@@ -97,7 +120,7 @@ impl Catalog {
         let rows = self.stored_keys(&guard).await?;
         Ok(json!({"keys":rows.iter().map(|row| summary(&row.record)).collect::<Vec<_>>()}))
     }
-    pub async fn save_key(&self, input: Value, cancel: &AtomicBool) -> Result<Value> {
+    pub async fn save_key(&self, input: KeyInput, cancel: &AtomicBool) -> Result<Value> {
         if cancel.load(Ordering::Acquire) {
             return Err("cancelled");
         }
@@ -111,16 +134,19 @@ impl Catalog {
         .await
         .map_err(|_| "invalidKey")??;
         let result = summary(&record);
-        let entry = Stored {
+        let mut entry = Stored {
             record,
             extra: Object::new(),
         };
+        let bytes = encoded(&entry);
+        entry.record.private_key_pem.zeroize();
+        entry.record.passphrase.zeroize();
         let mut guard = self.writes.lock().await;
         self.read(Block::Keys).await.map_err(|_| "keyRead")?;
         self.submit(
             &mut guard,
             StoreEdit::KeyPut {
-                entry: encoded(&entry),
+                entry: bytes,
                 editing: false,
                 base: None,
             },
@@ -133,8 +159,9 @@ impl Catalog {
 
 #[test]
 fn android_key_round_trip_only_projects_public_fields() {
+    let make = |mut args| create(KeyInput::take(&mut args)?);
     let key =
-        create(json!({"method":"ed25519","name":"local","passphrase":"protect","remember":true}))
+        make(json!({"method":"ed25519","name":"local","passphrase":"protect","remember":true}))
             .unwrap();
     let raw = encode(&[Stored {
         record: key.clone(),
@@ -151,8 +178,8 @@ fn android_key_round_trip_only_projects_public_fields() {
             .starts_with("ssh-ed25519 ")
     );
     let mut input = json!({"method":"import","name":"second","pem":saved.private_key_pem,"passphrase":"incorrect"});
-    assert!(matches!(create(input.clone()), Err("wrongPassphrase")));
+    assert!(matches!(make(input.clone()), Err("wrongPassphrase")));
     input["passphrase"] = key.passphrase.into();
-    let imported = create(input).unwrap();
+    let imported = make(input).unwrap();
     assert!(imported.passphrase.is_empty() && imported.fingerprint == saved.fingerprint);
 }

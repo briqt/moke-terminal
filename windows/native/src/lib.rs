@@ -159,6 +159,7 @@ enum Message {
     Command(u64, u64, Op, Arc<AtomicBool>, serde_json::Value),
     Cancel,
     Shutdown,
+    SaveKey(u64, Box<moke_desktop::remote::KeyInput>, Arc<AtomicBool>),
 }
 struct Shared {
     events: Events,
@@ -295,6 +296,14 @@ impl Host {
         let Some((op, view, mut args)) = Op::parse(data) else {
             return INVALID;
         };
+        let key = if op == Op::SaveKey {
+            let Ok(input) = moke_desktop::remote::KeyInput::take(&mut args) else {
+                return INVALID;
+            };
+            Some(Box::new(input))
+        } else {
+            None
+        };
         if id == 0 {
             return INVALID;
         }
@@ -340,7 +349,10 @@ impl Host {
                 prompt,
                 cancel: flag,
             },
-            None => Message::Command(view, id, op, flag, args),
+            None => match key {
+                Some(input) => Message::SaveKey(id, input, flag),
+                None => Message::Command(view, id, op, flag, args),
+            },
         };
         if self.tx.send(message).is_err() {
             self.shared.events.finish(id, Err("closed"));

@@ -462,6 +462,14 @@ impl Hub {
                     v.error(e)
                 }
             }
+            Message::SaveKey(id, input, cancel) => {
+                let shared = self.shared.clone();
+                let catalog = kernel.catalog.clone();
+                tokio::spawn(async move {
+                    let result = catalog.save_key(*input, &cancel).await;
+                    shared.events.complete(id, result.map(Some));
+                });
+            }
             Message::Answer {
                 view,
                 id,
@@ -571,7 +579,7 @@ impl Hub {
             | Op::RemoteSelect => {
                 return self.choose(kernel, job).await;
             }
-            Op::Hosts | Op::DeleteHost | Op::SaveHost | Op::Keys | Op::SaveKey => {
+            Op::Hosts | Op::DeleteHost | Op::SaveHost | Op::Keys => {
                 return self.request(kernel, job);
             }
             Op::Open if job.args.get("host").is_some() => return self.request(kernel, job),

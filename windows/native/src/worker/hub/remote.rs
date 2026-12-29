@@ -24,12 +24,11 @@ impl Hub {
     pub(super) fn request(&mut self, kernel: &Kernel, mut job: Job) -> Result<Option<Value>> {
         let catalog = kernel.catalog.clone();
         match job.op {
-            Op::Hosts | Op::SaveHost | Op::DeleteHost | Op::Keys | Op::SaveKey => {
+            Op::Hosts | Op::SaveHost | Op::DeleteHost | Op::Keys => {
                 let shared = self.shared.clone();
                 tokio::spawn(async move {
                     let result = match job.op {
                         Op::Keys => catalog.list_keys().await,
-                        Op::SaveKey => catalog.save_key(job.args, &job.cancel).await,
                         Op::Hosts => catalog.list().await,
                         Op::SaveHost => catalog.save(&job.args, &job.cancel).await,
                         Op::DeleteHost => catalog

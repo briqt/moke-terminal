@@ -27,6 +27,7 @@ mod saved;
 use saved::*;
 pub mod sessions;
 pub use config::ConfigLogin;
+pub use keys::KeyInput;
 pub use login::{Login, Prompt};
 
 pub type Result<T> = std::result::Result<T, &'static str>;
