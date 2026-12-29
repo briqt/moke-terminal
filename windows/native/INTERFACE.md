@@ -268,7 +268,9 @@ No notice changes the size of the panel. One strip lies over its top. Ask
 pixels it reaches into the panel from its edge, margin included, and -1 for
 `was`. A result of 1 puts it at the bottom, because the cursor or the last
 output is under its place at the top. While it is shown ask again after each
-wake with its present place, 0 or 1. Only the cursor moves it then.
+wake with its present place, 0 or 1. Only the cursor moves it then. The result
+is BUSY until the view has shown a picture. Ask with -1 again after another
+view or page came to the front.
 
 ## Program clipboard writes
 

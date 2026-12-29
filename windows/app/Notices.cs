@@ -37,7 +37,8 @@ public sealed partial class MainWindow
     private Notice? shown;
     private TextBlock? shownText;
     private bool? stripBelow;
-    private bool held;
+    private (bool Settings, bool Browsing, SessionRow? Row, bool Form) stripPage;
+    private bool pointerHeld;
     private (ulong View, string Phase, string? Fallback, string Reason, bool Clean, string Name, string Code) noticeKey;
 
     private void SetupNotices()
@@ -48,11 +49,10 @@ public sealed partial class MainWindow
         host.Drained += () => { if (shown != null) PlaceStrip(); };
         passing.Tick += (_, _) => { if (shown is { Passing: true } done) Withdraw(done); };
         // Reading it takes as long as it takes.
-        void Hold(bool on) { held = on; Expire(); }
-        Strip.PointerEntered += (_, _) => Hold(true);
-        Strip.PointerExited += (_, _) => Hold(false);
-        Strip.GotFocus += (_, _) => Hold(true);
-        Strip.LostFocus += (_, _) => Hold(false);
+        Strip.PointerEntered += (_, _) => HoldPointer(true);
+        Strip.PointerExited += (_, _) => HoldPointer(false);
+        Strip.GotFocus += (_, _) => Expire();
+        Strip.LostFocus += (_, _) => Expire();
         Root.ActualThemeChanged += (_, _) => InvertStrip();
         InvertStrip();
     }
@@ -76,7 +76,9 @@ public sealed partial class MainWindow
         // The terminal can report several things at a time. Otherwise the last
         // result of an operation replaces the one before.
         string key = place is "terminal" or "storage" or "trust" ? place + "." + code : place;
-        Notify(NoticeKind.Failure, key, message, row != null && Alive(row) ? row : null, passes: true);
+        // Whoever copied goes on elsewhere, and believes that it worked.
+        bool here = place != "copy" && row != null && Alive(row);
+        Notify(NoticeKind.Failure, key, message, here ? row : null, passes: true);
     }
 
     private void StorageNotice(string code)
@@ -99,7 +101,8 @@ public sealed partial class MainWindow
         code = code[(dot + 1)..];
         if (place == "terminal" && code is ("render" or "surface"))
             Notify(NoticeKind.Failure, place + "." + code, Strings.Notice(place, code), row);
-        else Report(place, code, row);
+        // Nobody waits for a paste into a terminal they have left.
+        else Report(place, code, row, attached: place == "paste" ? row == current && !offTerminal && focus && CanType : null);
     }
 
     // One notice for one thing: a new text replaces the old one in place.
@@ -121,6 +124,8 @@ public sealed partial class MainWindow
             {
                 shown = notice;
                 shownText.Text = text;
+                // A wait which counts is read once, another failure is not the same.
+                if (text != old.Text && kind != NoticeKind.Status) Announce(shownText);
                 Expire();
                 return;
             }
@@ -139,20 +144,21 @@ public sealed partial class MainWindow
         if (notices.RemoveAll(n => n.Key == key) > 0) UpdateStrip();
     }
 
-    // A session shows its notices only while it is the one in front.
-    // One that nobody has seen yet does not run out.
+    // A session shows its notices only while it is the one in front, and the
+    // open sidebar of a narrow window covers all of them. One that nobody has
+    // seen yet does not run out.
     private void UpdateStrip()
     {
         notices.RemoveAll(n => n.Row is { } row && !Alive(row));
-        var next = notices.Where(n => n.Row == null || (n.Row == current && !offTerminal))
+        var next = notices.Where(n => !expandOnce && (n.Row == null || (n.Row == current && !offTerminal)))
             .Where(n => n.Kind != NoticeKind.Undo || !settings)
             // The newest of a kind, and the kinds in their order.
             .Reverse().MinBy(n => n.Kind);
-        if (next == shown) return;
+        if (next == shown) { PlaceStrip(); return; }
         // Keep the keyboard on the action it was on, or on the first and
         // harmless one, never on another that took its place.
         var focused = StripFocus;
-        string? pressed = next?.Key == shown?.Key ? focused?.Content as string : null;
+        string? pressed = next?.Key == shown?.Key ? focused?.Tag as string : null;
         var state = focused?.FocusState ?? FocusState.Programmatic;
         shown = next;
         passing.Stop();
@@ -162,8 +168,8 @@ public sealed partial class MainWindow
         Strip.ColumnDefinitions.Clear();
         Strip.Visibility = next == null ? Visibility.Collapsed : Visibility.Visible;
         // It can go from under a resting pointer without any further event.
-        if (next == null) held = false;
-        else
+        pointerHeld = false;
+        if (next != null)
         {
             FillStrip(next);
             Strip.UpdateLayout();
@@ -171,9 +177,9 @@ public sealed partial class MainWindow
             Expire();
         }
         if (focused == null || host.Closing) return;
-        if (next?.Actions.Length > 0)
-            (Strip.Children.OfType<Button>().FirstOrDefault(b => pressed != null && b.Content as string == pressed) ?? StripButton)!.Focus(state);
-        else RestorePageFocus();
+        var button = Strip.Children.OfType<Button>().FirstOrDefault(b => pressed != null && b.Tag as string == pressed) ?? StripButton;
+        if (button == null) RestorePageFocus();
+        else button.Focus(state);
     }
 
     private Button? StripFocus => Root.XamlRoot != null && FocusManager.GetFocusedElement(Root.XamlRoot) is Button at &&
@@ -181,10 +187,16 @@ public sealed partial class MainWindow
 
     private Button? StripButton => Strip.Children.OfType<Button>().FirstOrDefault();
 
+    private void HoldPointer(bool on)
+    {
+        pointerHeld = on;
+        Expire();
+    }
+
     private void Expire()
     {
         passing.Stop();
-        if (!held && shown is { Passing: true }) passing.Start();
+        if (!pointerHeld && StripFocus == null && shown is { Passing: true }) passing.Start();
     }
 
     // Only a strip which can be read longer or pressed takes the pointer from
@@ -204,7 +216,7 @@ public sealed partial class MainWindow
         Cell(shownText, new GridLength(1, GridUnitType.Star));
         foreach (var (label, run) in notice.Actions)
         {
-            var action = new Button { Content = label, Style = StyleFor("StripButton"), AllowFocusOnInteraction = false };
+            var action = new Button { Content = label, Tag = label, Style = StyleFor("StripButton"), AllowFocusOnInteraction = false };
             action.Click += (_, _) => run();
             Cell(action, GridLength.Auto);
         }
@@ -212,7 +224,8 @@ public sealed partial class MainWindow
         {
             var dismiss = new Button
             {
-                Content = new FontIcon { Glyph = "\uE711", FontSize = 11 }, Style = StyleFor("StripButton"), AllowFocusOnInteraction = false
+                Content = new FontIcon { Glyph = "\uE711", FontSize = 11 }, Tag = Strings.Close,
+                Style = StyleFor("StripButton"), AllowFocusOnInteraction = false
             };
             Describe(dismiss, Strings.Close);
             dismiss.Click += (_, _) => close();
@@ -232,18 +245,26 @@ public sealed partial class MainWindow
         double left = page.TransformToVisual(Root).TransformPoint(new Point(0, 0)).X;
         double top = Finding && !settings ? 18 + FindBar.ActualHeight : 10;
         bool form = LoginPane.Visibility == Visibility.Visible || ChoosePane.Visibility == Visibility.Visible;
-        bool below = !offTerminal && form;
+        // Where it was says nothing about another page or session.
+        var at = (settings, browsing, offTerminal ? null : current, form);
+        if (at != stripPage) stripBelow = null;
+        stripPage = at;
+        bool? below = !offTerminal && form;
         if (!offTerminal && !form && attached)
         {
             int side = Native.moke_strip(host.Handle, bound,
                 (uint)Math.Ceiling((Math.Max(top, 12) + Strip.ActualHeight) * Root.XamlRoot.RasterizationScale),
                 stripBelow is { } was ? was ? 1 : 0 : -1);
-            below = side < 0 ? stripBelow == true : side == 1;
+            // Undecided before the terminal has shown a picture.
+            below = side < 0 ? stripBelow : side == 1;
         }
+        bool low = below == true;
+        bool moved = low != (stripBelow == true);
         stripBelow = below;
-        var margin = new Thickness(left + 12, below ? 0 : top, Math.Max(0, Root.ActualWidth - left - page.ActualWidth) + 12, below ? 12 : 0);
+        var margin = new Thickness(left + 12, low ? 0 : top, Math.Max(0, Root.ActualWidth - left - page.ActualWidth) + 12, low ? 12 : 0);
         if (Strip.Margin != margin) Strip.Margin = margin;
-        Strip.VerticalAlignment = below ? VerticalAlignment.Bottom : VerticalAlignment.Top;
+        Strip.VerticalAlignment = low ? VerticalAlignment.Bottom : VerticalAlignment.Top;
+        if (moved) HoldPointer(false);
     }
 
     // What a session needs to go on, at most two buttons.
@@ -253,12 +274,14 @@ public sealed partial class MainWindow
     private static TextBlock Announced(TextBlock text, AutomationLiveSetting live)
     {
         AutomationProperties.SetLiveSetting(text, live);
-        text.Loaded += (_, _) =>
-        {
-            var peer = FrameworkElementAutomationPeer.FromElement(text) ?? FrameworkElementAutomationPeer.CreatePeerForElement(text);
-            peer?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
-        };
+        text.Loaded += (_, _) => Announce(text);
         return text;
+    }
+
+    private static void Announce(TextBlock text)
+    {
+        var peer = FrameworkElementAutomationPeer.FromElement(text) ?? FrameworkElementAutomationPeer.CreatePeerForElement(text);
+        peer?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
     }
 
     // Launch failures have an actionable, persistent notice on the affected view.
