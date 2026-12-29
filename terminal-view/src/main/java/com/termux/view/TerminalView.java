@@ -510,6 +510,12 @@ public final class TerminalView extends View {
                 }
             }
 
+            /** The terminal keeps nothing of what it sent, so one key for each code point is all that there is to it. */
+            @Override
+            public boolean deleteSurroundingTextInCodePoints(int beforeLength, int afterLength) {
+                return deleteSurroundingText(beforeLength, afterLength);
+            }
+
             void sendTextToTerminal(CharSequence text) {
                 final int textLengthInChars = text.length();
                 if (textLengthInChars == 0) return;

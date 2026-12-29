@@ -271,6 +271,14 @@ class ImeLongInputTest {
     }
 
     @Test(timeout = 60_000)
+    fun deletingByCodePointsSendsOneDeleteForEach() = withEditor { terminal, _, _, _, connection ->
+        drain(terminal)
+        assertTrue(connection.deleteSurroundingTextInCodePoints(2, 0))
+        drain(terminal)
+        assertEquals(List(2) { Recorded.Input(VtInput.Physical("DEL", 0u), 1u, 0uL) }, terminal.events)
+    }
+
+    @Test(timeout = 60_000)
     fun longDeleteSurroundingTextDeliversAllDeletesAndNotesUserInputOnce() = withEditor { terminal, _, _, _, connection ->
         drain(terminal)
         val contextBefore = terminal.contextChanges.size
