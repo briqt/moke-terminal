@@ -40,7 +40,7 @@ Crates in `core/crates/`:
 
 ## Build requirements
 
-Run the commands below from the repository root with Bash 4 or newer, GNU coreutils, Python 3.9+, Git, curl, tar with xz support and unzip. macOS ships Bash 3.2, so install a newer one and put it before `/bin` in `PATH`.
+Run the commands below from the repository root with Bash 4 or newer, GNU coreutils, Python 3.11+, Git, curl, tar with xz support and unzip. macOS ships Bash 3.2, so install a newer one and put it before `/bin` in `PATH`.
 
 - **JDK 25**, matching CI; use the checked-in Gradle wrapper. Gradle, Android Gradle Plugin and Kotlin versions are locked in `gradle/wrapper/gradle-wrapper.properties` and `gradle/libs.versions.toml`.
 - **Android SDK platform 37.2**, with the Build-Tools required by the locked Android Gradle Plugin, and **NDK r30 (`30.0.16248370`)**. The app requires Android 11 or newer and packages only `arm64-v8a`.

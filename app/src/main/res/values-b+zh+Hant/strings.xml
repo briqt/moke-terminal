@@ -738,8 +738,6 @@
     <string name="viewer_pdf_page">第 %1$d 頁</string>
     <string name="terminal_find">尋找</string>
     <string name="terminal_search_hint">在終端機中尋找</string>
-    <string name="terminal_search_prev">上一個</string>
-    <string name="terminal_search_next">下一個</string>
     <string name="telnet_cleartext_hint">Telnet 會以明文傳送所有內容，包含密碼。</string>
     <string name="telnet_connecting">[moke-terminal] 正在連線至 %1$s（Telnet）…</string>
     <string name="telnet_connection_lost">[Telnet 連線中斷：%1$s]</string>

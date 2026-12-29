@@ -752,8 +752,6 @@
     <string name="viewer_pdf_page">Seite %1$d</string>
     <string name="terminal_find">Suchen</string>
     <string name="terminal_search_hint">Im Terminal suchen</string>
-    <string name="terminal_search_prev">Vorheriger Treffer</string>
-    <string name="terminal_search_next">Nächster Treffer</string>
     <string name="telnet_cleartext_hint">Telnet überträgt alles im Klartext, auch Passwörter.</string>
     <string name="telnet_connecting">[moke-terminal] Verbindung zu %1$s (Telnet)…</string>
     <string name="telnet_connection_lost">[Telnet-Verbindung unterbrochen: %1$s]</string>

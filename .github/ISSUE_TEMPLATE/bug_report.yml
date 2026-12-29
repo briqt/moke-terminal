@@ -38,7 +38,7 @@ body:
     attributes:
       label: 版本 / Version
       description: Release tag 或 commit / Release tag or commit
-      placeholder: v0.2.6
+      placeholder: v0.3.0
     validations:
       required: true
 

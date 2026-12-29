@@ -738,8 +738,6 @@
     <string name="viewer_pdf_page">%1$d ページ</string>
     <string name="terminal_find">検索</string>
     <string name="terminal_search_hint">ターミナル内を検索</string>
-    <string name="terminal_search_prev">前の一致</string>
-    <string name="terminal_search_next">次の一致</string>
     <string name="telnet_cleartext_hint">Telnet はパスワードを含めすべての内容を平文で送信します。</string>
     <string name="telnet_connecting">[moke-terminal] %1$s に接続中（Telnet）…</string>
     <string name="telnet_connection_lost">[Telnet 接続が切れました: %1$s]</string>

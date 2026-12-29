@@ -562,7 +562,6 @@
     <string name="alerts_offer_body">Get a notification when a remote program needs attention.</string>
     <string name="action_not_again">Don\'t show again</string>
     <string name="action_allow">Allow</string>
-    <!-- D10 网络：文案草稿，待第 5 步文案批次确认 -->
     <string name="route_missing_host">This host no longer exists.</string>
     <string name="route_missing_jump">This host\'s jump host was deleted. Edit the host to choose another.</string>
     <string name="route_missing_network">This host\'s network was deleted. Edit the host to choose another.</string>
@@ -824,8 +823,6 @@
     <!-- Terminal local scrollback search -->
     <string name="terminal_find">Find</string>
     <string name="terminal_search_hint">Find in terminal</string>
-    <string name="terminal_search_prev">Previous match</string>
-    <string name="terminal_search_next">Next match</string>
 
     <!-- Telnet -->
     <string name="telnet_cleartext_hint">Telnet sends everything, including passwords, in plain text.</string>
