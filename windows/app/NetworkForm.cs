@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Windows.System;
 
@@ -23,10 +24,9 @@ public sealed partial class MainWindow
         var name = HostField(Strings.Net("field_name_required"), row.Str("name"));
         page.Children.Add(name);
         var status = new StackPanel { Spacing = 8 };
-        var errors = new StackPanel();
-        var confirmation = new StackPanel { Spacing = 8 };
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        var secret = new PasswordBox { PasswordRevealMode = PasswordRevealMode.Hidden };
+        var errors = new StackPanel { Visibility = Visibility.Collapsed };
+        var confirmation = new StackPanel { Visibility = Visibility.Collapsed };
+        var secret = FormPassword(Strings.Net(tail ? "field_auth_key" : "field_proxy_password"));
         networkSecret = secret;
         void ShowSecret(bool visible)
         {
@@ -50,16 +50,14 @@ public sealed partial class MainWindow
             var device = HostField(Strings.Net("field_device_name"), row.Str("deviceName"));
             device.PlaceholderText = Strings.Net("device_name_hint");
             var method = Choices(Strings.Net("field_login_method"), Strings.Net("login_method_browser"), Strings.Net("field_auth_key"));
-            secret.Header = Strings.Net("field_auth_key");
             secret.PlaceholderText = Strings.Net("auth_key_hint");
             page.Children.Add(official);
             page.Children.Add(control);
             page.Children.Add(locked);
             page.Children.Add(device);
-            page.Children.Add(status);
+            if (existing) page.Children.Add(status);
             page.Children.Add(method);
             page.Children.Add(secret);
-            page.Children.Add(login);
             string ControlUrl() => official.SelectedIndex == 0 ? officialControl : control.Text.Trim();
             void UpdateSave()
             {
@@ -103,22 +101,21 @@ public sealed partial class MainWindow
                 official.IsEnabled = control.IsEnabled = canEdit;
                 locked.Visibility = canEdit ? Visibility.Collapsed : Visibility.Visible;
                 login.Visibility = method.Visibility = canLogIn ? Visibility.Visible : Visibility.Collapsed;
+                save.Style = canLogIn ? null : StyleFor("AccentButtonStyle");
                 if (error.Length != 0) secret.Password = "";
                 ShowSecret(canLogIn && sendSecret());
                 save.IsEnabled = phase is not ("checking" or "connecting" or "waitingBrowser" or "waitingApproval");
                 status.Children.Clear();
                 if (existing) status.Children.Add(NetworkNote(state.Length != 0 ? state : Strings.Net("net_state_checking")));
-                if (error.Length != 0) status.Children.Add(Bar(Strings.NetworkError(error, row.Str("name")), false));
+                if (phase == "waitingApproval")
+                    status.Children.Add(NetworkNote(Strings.NetworkError("NEEDS_MACHINE_AUTH")));
+                if (error.Length != 0 && (phase != "waitingApproval" || error != "NEEDS_MACHINE_AUTH"))
+                    status.Children.Add(Bar(Strings.NetworkError(error, row.Str("name")), false));
                 void Cancel()
                 {
                     secret.Password = "";
                     if (!host.Send("networkCancel", args: new() { ["id"] = id, ["attempt"] = attempt },
                         complete: _ => RefreshNetworkState())) Error("busy");
-                }
-                if (phase == "waitingApproval")
-                {
-                    status.Children.Add(NetworkNote(Strings.Net("net_waiting_approval_hint")));
-                    status.Children.Add(NetworkNote(Strings.NetworkError("NEEDS_MACHINE_AUTH", row.Str("name"))));
                 }
                 if (phase == "waitingBrowser")
                 {
@@ -153,7 +150,6 @@ public sealed partial class MainWindow
             Cell(endpoint, port, 1);
             var username = HostField(Strings.Net("field_proxy_username"), row.Str("username"));
             var keep = new CheckBox { Content = Strings.KeepProxyPassword, IsChecked = row.Flag("hasPassword") };
-            secret.Header = Strings.Net("field_proxy_password");
             var certificate = HostField(Strings.Net("field_extra_ca"), row.Str("extraCaPem"));
             certificate.AcceptsReturn = true;
             certificate.MinHeight = 88;
@@ -179,7 +175,12 @@ public sealed partial class MainWindow
                 bool noPassword = selected == "SOCKS4";
                 keep.Visibility = !noPassword && row.Flag("hasPassword") ? Visibility.Visible : Visibility.Collapsed;
                 ShowSecret(!noPassword && keep.IsChecked != true);
-                username.Header = Strings.Net(noPassword ? "field_user_id_optional" : "field_proxy_username");
+                string label = Strings.Net(noPassword ? "field_user_id_optional" : "field_proxy_username");
+                if (username.Header is TextBlock header && header.Text != label)
+                {
+                    header.Text = label;
+                    AutomationProperties.SetName(username, label);
+                }
                 certificate.Visibility = selected == "HTTPS" ? Visibility.Visible : Visibility.Collapsed;
                 note.Text = Strings.Net(selected == "SOCKS5" ? "proxy_socks5_udp_note" : "proxy_no_udp_note");
                 caution.Visibility = selected == "HTTP" && (username.Text != "" || keep.IsChecked == true || secret.Password.Length != 0)
@@ -210,10 +211,9 @@ public sealed partial class MainWindow
 
         page.Children.Add(errors);
         page.Children.Add(confirmation);
-        page.Children.Add(actions);
-        actions.Children.Add(save);
-        actions.Children.Add(NetworkAction(Strings.Cancel, NetworkList));
-        if (existing) page.Children.Add(NetworkAction(Strings.Net("network_delete"), () => Confirm(false)));
+        var delete = existing ? NetworkAction(Strings.Net("network_delete"), () => Confirm(false)) : null;
+        var cancel = NetworkAction(Strings.Cancel, NetworkList);
+        page.Children.Add(tail ? FormActions(delete, login, save, cancel) : FormActions(delete, save, cancel));
         networkUpdate = updateLogin;
         updateLogin?.Invoke();
         networkFocus = name;
@@ -224,6 +224,7 @@ public sealed partial class MainWindow
             secret.Password = "";
             errors.Children.Clear();
             errors.Children.Add(Bar(Strings.NetworkError(code, name.Text), false));
+            errors.Visibility = Visibility.Visible;
             errors.StartBringIntoView();
         }
 
@@ -278,8 +279,15 @@ public sealed partial class MainWindow
                 if (tail && Live(id).Str("phase") != "notLoggedIn") text += "\n" + Strings.Net("network_delete_tailnet");
                 text += "\n" + Strings.Net("network_delete_plain");
             }
-            confirmation.Children.Add(Bar(text, false, (Strings.Cancel, () => { secret.Password = ""; confirmation.Children.Clear(); }),
+            void CancelConfirmation()
+            {
+                secret.Password = "";
+                confirmation.Visibility = Visibility.Collapsed;
+                confirmation.Children.Clear();
+            }
+            confirmation.Children.Add(Bar(text, false, (Strings.Cancel, CancelConfirmation),
                 (logout ? Strings.Net("action_logout") : Strings.Delete, () => Retire(logout))));
+            confirmation.Visibility = Visibility.Visible;
             confirmation.StartBringIntoView();
         }
 

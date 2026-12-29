@@ -22,14 +22,14 @@ public sealed partial class MainWindow
 
     private static ComboBox Choices(string label, params string[] options)
     {
-        var field = new ComboBox { Header = label, HorizontalAlignment = HorizontalAlignment.Stretch, MinWidth = 0 };
+        var field = new ComboBox { Header = FormLabel(label), HorizontalAlignment = HorizontalAlignment.Stretch, MinWidth = 0 };
         AutomationProperties.SetName(field, label);
         foreach (string option in options) field.Items.Add(option);
         if (options.Length != 0) field.SelectedIndex = 0;
         return field;
     }
 
-    private (Action<JsonObject> Apply, Action Refresh, TextBox Startup, ComboBox Jump) EditLogin(StackPanel page, StackPanel credentials, StackPanel fields,
+    private (Action<JsonObject> Apply, Action Refresh, TextBox Startup, ComboBox Jump) EditLogin(StackPanel page, StackPanel credentials,
         RemoteHost? original, ComboBox? multiplexer, TransportFields transport, TextBox address)
     {
         string[] modes = ["password", "key", "agent"];
@@ -203,8 +203,8 @@ public sealed partial class MainWindow
             jump.PlaceholderText = Strings.JumpMissing;
         }
         RefreshJumps();
-        fields.Children.Add(jump);
-        var selectedNetwork = NetworkSelector(fields, page, original?.NetworkId ?? "", address,
+        page.Children.Add(jump);
+        var selectedNetwork = NetworkSelector(page, original?.NetworkId ?? "", address,
             jump, () => jump.SelectedIndex > 0 && jump.SelectedIndex <= choices.Count ? choices[jump.SelectedIndex - 1] : null);
         var startup = HostField(Strings.Startup, original?.Startup ?? "");
 
@@ -295,8 +295,7 @@ public sealed partial class MainWindow
         }
         method.SelectionChanged += (_, _) => UpdateMethod();
         UpdateMethod();
-        var pass = new PasswordBox { Header = Strings.Passphrase, PasswordRevealMode = PasswordRevealMode.Hidden };
-        AutomationProperties.SetName(pass, Strings.Passphrase);
+        var pass = FormPassword(Strings.Passphrase);
         form.Children.Add(pass);
         var remember = new CheckBox { Content = Strings.RememberPassphrase };
         form.Children.Add(remember);

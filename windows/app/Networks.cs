@@ -173,21 +173,13 @@ public sealed partial class MainWindow
     {
         ResetNetworkPage();
         networkBack = back;
-        var page = new StackPanel { MaxWidth = 720, Padding = new Thickness(20, 16, 24, 24), Spacing = 14 };
-        var header = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        var button = new Button { Style = StyleFor("Tool"), Content = new FontIcon { Glyph = "\uE72B", FontSize = 14 } };
-        Describe(button, Strings.Back);
-        button.Click += (_, _) => { if (!hostWrite) back(); };
+        var (surface, fields, button) = FormPage(title, back);
         networkFocus = button;
-        header.Children.Add(button);
-        header.Children.Add(new TextBlock { Text = title, FontSize = 20, FontWeight = FontWeights.SemiBold,
-            VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
-        page.Children.Add(header);
-        NetworkPanel.Content = page;
+        NetworkPanel.Content = surface;
         NetworkPanel.ChangeView(null, 0, null, true);
         EnterPage(NetworkPanel);
         FocusHosts();
-        return page;
+        return fields;
     }
 
     private void ShowNetworks(Action? returned = null, Action? initial = null)
