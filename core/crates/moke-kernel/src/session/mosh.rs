@@ -584,7 +584,7 @@ impl Start {
         };
         let override_command = self.options.startup.as_ref().filter(|s| !s.trim().is_empty());
         let original = override_command.cloned().or(startup);
-        let mut command = original.clone();
+        let mut command = original.as_deref().and_then(remote::child);
         let mut nonce = None;
         let mut capability = None;
         let mut system = None;

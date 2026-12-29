@@ -16,6 +16,13 @@ pub(crate) fn instance_nonce(bytes: [u8; 16]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// The words that run what the user has set, in the login shell like over SSH.
+/// The server starts its words as a program, and `cd project && make` would end
+/// them after the first command.
+pub(crate) fn child(startup: &str) -> Option<String> {
+    (!startup.trim().is_empty()).then(|| format!("\"$SHELL\" -c {}", quote(startup)))
+}
+
 /// The bootstrap command. The inert instance marker precedes the optional
 /// child command so a cleanup can prove which server it found.
 pub(crate) fn server_command(startup: Option<&str>, nonce: &str) -> Option<String> {
