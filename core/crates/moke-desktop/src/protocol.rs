@@ -358,7 +358,10 @@ impl<W: Wake> Events<W> {
         if s.stopped {
             return;
         }
-        if matches!(event, "ask" | "manageAsk" | "controlRequired") {
+        if matches!(
+            event,
+            "ask" | "manageAsk" | "controlRequired" | "trustNotSaved"
+        ) {
             s.preserve_session(view);
         }
         if key.is_some() {

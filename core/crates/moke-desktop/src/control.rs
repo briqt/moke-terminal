@@ -218,14 +218,18 @@ fn answer_store(disk: Arc<Disk>, routes: Arc<Mutex<Routes>>, call: StoreCall) ->
     let Some(store) = store.as_mut() else {
         return StoreReply::Io;
     };
-    let hosts = matches!(
+    let checked = matches!(
         call,
         StoreCall::Write {
             name: Block::Hosts | Block::Keys,
             ..
+        } | StoreCall::Write {
+            name: Block::Trust,
+            waiter: Some(_),
+            ..
         }
     );
-    let write = hosts.then(|| disk.catalog.host_write());
+    let write = checked.then(|| disk.catalog.host_write());
     let answer = store(call, &|waiter| {
         let table = routes.lock().unwrap();
         table

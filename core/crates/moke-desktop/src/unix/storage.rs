@@ -305,9 +305,21 @@ mod tests {
             round: 1,
         };
         assert!(matches!(store(write(1, Some(42)), &|_| false), Refused));
+        let directory = home.join(".moke");
+        let failed = store(write(2, Some(42)), &|id| {
+            // Fail the rename after authorization, leaving the old version intact.
+            let staged = fs::read_dir(&directory)
+                .unwrap()
+                .flatten()
+                .find(|e| e.file_name() != "store.lock")
+                .unwrap();
+            fs::remove_file(staged.path()).unwrap();
+            id == 42
+        });
+        assert!(matches!(failed, TrustRolledBack));
         assert!(matches!(store(read(), &|_| false), Missing { .. }));
         assert!(matches!(
-            store(write(2, Some(42)), &|id| id == 42),
+            store(write(3, Some(42)), &|id| id == 42),
             Durable { .. }
         ));
         let path = home.join(".moke/trust.bin");
@@ -318,7 +330,7 @@ mod tests {
         assert!(
             matches!(open(1)(read(),&|_|false),Present{bytes,..} if bytes.as_ref()==b"private-test-data")
         );
-        assert!(matches!(store(write(3, None), &|_| false), Conflict));
+        assert!(matches!(store(write(4, None), &|_| false), Conflict));
         fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
         assert!(matches!(store(read(), &|_| false), Io));
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();

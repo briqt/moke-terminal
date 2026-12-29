@@ -118,9 +118,13 @@ impl Storage {
                 let Some(bytes) = bytes else {
                     return Refused;
                 };
-                let reply = self.commit(name, expected, bytes.as_ref(), dependency, || {
-                    waiter.is_none_or(claim)
-                });
+                let reply = self.commit(
+                    name,
+                    expected,
+                    bytes.as_ref(),
+                    dependency,
+                    waiter.map(|id| move || claim(id)),
+                );
                 slot.last = Some((commit, reply.clone()));
                 slot.observed = None;
                 if let Some(other) = related.and_then(|b| state.slots.get_mut(&b)) {
@@ -153,7 +157,7 @@ impl Storage {
         expected: u64,
         data: &[u8],
         dependency: Option<(&str, u64)>,
-        claim: impl FnOnce() -> bool,
+        mut claim: Option<impl FnOnce() -> bool>,
     ) -> StoreReply {
         use StoreReply::*;
         let Ok(_lock) = self.lock() else {
@@ -175,11 +179,25 @@ impl Storage {
         let Ok(cipher) = self.transform(name, data, true) else {
             return SealFailed;
         };
-        match self.write(name, &cipher, claim) {
+        let handshake = claim.is_some();
+        match self.write(name, &cipher, || claim.take().is_none_or(|f| f())) {
             Ok(true) => Durable {
                 version: version(&cipher),
             },
             Ok(false) => Refused,
+            // A failure can happen before staging or even after replacement.
+            // Only confirm a rollback under the lock, with the original
+            // version still readable and a live claim taken exactly once.
+            Err(_) if handshake => match self.snapshot(name) {
+                Present { version, .. } | Missing { version } if version == expected => {
+                    if claim.is_none_or(|f| f()) {
+                        TrustRolledBack
+                    } else {
+                        Refused
+                    }
+                }
+                _ => Io,
+            },
             Err(_) => Io,
         }
     }

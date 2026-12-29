@@ -233,11 +233,16 @@ impl Catalog {
         });
         Ok((records, lineage))
     }
-    /// The caller takes a token before starting a physical host write.
+    /// Preserve a physical version conflict even when the kernel cannot retry the edit.
     pub fn host_write(&self) -> HostWrite {
         HostWrite(self.conflict.lock().unwrap().clone())
     }
-    async fn submit(&self, next: &mut u64, edit: StoreEdit, cancel: &AtomicBool) -> Result<()> {
+    async fn submit_status(
+        &self,
+        next: &mut u64,
+        edit: StoreEdit,
+        cancel: &AtomicBool,
+    ) -> Result<StoreStatus> {
         if cancel.load(Ordering::Acquire) {
             return Err("cancelled");
         }
@@ -252,12 +257,19 @@ impl Catalog {
             return Err("busy");
         }
         let result = self.store.result(self.root, id).await.ok_or("write")?;
+        if result.status == StoreStatus::Cancelled && conflict.load(Ordering::Acquire) {
+            // The adapter compared physical versions after the kernel had
+            // consumed any handshake proof. A second write is not authorized.
+            return Err("conflict");
+        }
+        Ok(result.status)
+    }
+    async fn submit(&self, next: &mut u64, edit: StoreEdit, cancel: &AtomicBool) -> Result<()> {
         use StoreStatus::*;
-        match result.status {
+        match self.submit_status(next, edit, cancel).await? {
             Saved | Unchanged | AlreadyDone => Ok(()),
             Missing => Err("missing"),
             Conflict => Err("conflict"),
-            Cancelled if conflict.load(Ordering::Acquire) => Err("conflict"),
             Invalid => Err("invalid"),
             DuplicateName => Err("keyExists"),
             Busy => Err("busy"),

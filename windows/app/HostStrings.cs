@@ -216,6 +216,9 @@ internal static partial class Strings
         $"Clear the fingerprint saved for {target}? The next connection treats it as a new host.";
     internal static string ClearKeyFailed => Zh ? "无法清除主机指纹，请重试。" : "Couldn't clear the host fingerprint. Try again.";
     internal static string KeyRecordChanged => Zh ? "已保存的指纹有变更，未清除。" : "The saved fingerprint changed. It wasn't cleared.";
+    internal static string TrustNotSaved(string target) => Zh
+        ? $"未保存 {target} 的主机指纹，仅本次连接信任此密钥。"
+        : $"The host fingerprint for {target} wasn't saved. This key is trusted for this connection only.";
     internal static string KeyCleared => Zh ? "已清除主机指纹。" : "Host fingerprint cleared.";
     internal static string NewKey => Zh ? "本次连接" : "This connection";
     internal static string Cancelling => Zh ? "正在取消…" : "Cancelling…";

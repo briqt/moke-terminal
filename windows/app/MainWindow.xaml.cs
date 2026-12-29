@@ -255,6 +255,13 @@ public sealed partial class MainWindow : Window
             case "controlRequired":
                 if (row.Remote?.RequireControl(value.Number("attempt"), value.Flag("challenge")) == true) UpdateHeader();
                 break;
+            case "trustNotSaved":
+                if (row.Remote is { } login && login.TrustNotice(value))
+                {
+                    bool jump = value.Flag("jump");
+                    ShowError($"trustNotSaved-{id}-{jump}", Strings.TrustNotSaved(login.Target.Destination(jump)));
+                }
+                break;
             case "manageAsk":
             case "manageDismiss":
                 if (row.Remote?.ManageEvent(value, kind == "manageDismiss") == true)

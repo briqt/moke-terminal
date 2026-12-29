@@ -228,10 +228,10 @@ impl Hub {
                     body["command"] = command.into();
                     shared.events.notify(
                         view,
-                        if event == "ask" {
-                            "manageAsk"
-                        } else {
-                            "manageDismiss"
+                        match event {
+                            "ask" => "manageAsk",
+                            "dismiss" => "manageDismiss",
+                            _ => event,
                         },
                         body,
                     )

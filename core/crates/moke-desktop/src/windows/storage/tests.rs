@@ -359,9 +359,12 @@ fn a_busy_name_retries_one_fingerprint_claim() {
         .share_mode(3)
         .open(root.0.join("trust.bin"))
         .unwrap();
+    // The first replacement exhausts its retries with the old file intact.
+    let failed = store.answer(write(2, version, Some(11)), |serial| serial == 11);
+    assert!(matches!(failed.reply, TrustRolledBack));
     private::ON_RETRY.set(Some(Box::new(move || drop(busy))));
     let mut claims = 0;
-    let answer = store.answer(write(2, version, Some(12)), |serial| {
+    let answer = store.answer(write(3, version, Some(12)), |serial| {
         claims += 1;
         let tmp = fs::read_dir(&root.0)
             .unwrap()

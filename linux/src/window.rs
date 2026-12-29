@@ -516,6 +516,12 @@ impl Window {
                     p.prompt = None;
                 }
             }
+            "trustNotSaved" if data["attempt"] == view => {
+                self.error(tr(
+                    "Host fingerprint not saved. This key is trusted for this connection only.",
+                    "主机指纹未保存，仅本次连接信任此密钥。",
+                ));
+            }
             "ask" if data["attempt"] == view => p.prompt = Some(data.clone()),
             "dismiss"
                 if p.prompt.as_ref().is_some_and(|q| {

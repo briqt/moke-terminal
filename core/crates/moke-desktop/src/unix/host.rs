@@ -277,7 +277,7 @@ fn temporary_store() -> crate::control::Store {
                 return StoreReply::Conflict;
             }
             if waiter.is_some_and(|id| !claim(id)) {
-                return StoreReply::TrustRolledBack;
+                return StoreReply::Refused;
             }
             let version = expected + 1;
             data.insert(name, (version, bytes));

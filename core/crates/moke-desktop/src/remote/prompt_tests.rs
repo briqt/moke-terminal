@@ -17,20 +17,45 @@ fn desktop(trust: Value) -> Desktop {
 }
 
 fn desktop_with_hosts(trust: Value, hosts: Value) -> Desktop {
+    store_desktop(trust, hosts, Write::Reply(StoreReply::Refused))
+}
+
+fn with_trust_write(trust: Value, outcome: Write) -> Desktop {
+    store_desktop(trust, Value::Null, outcome)
+}
+
+#[derive(Clone)]
+enum Write {
+    Reply(StoreReply),
+    Winner(Value),
+    Refreshed(Value),
+    Cancel(Arc<AtomicBool>),
+}
+
+fn store_desktop(trust: Value, hosts: Value, outcome: Write) -> Desktop {
     Desktop::new(Catalog::open, move || {
+        let outcome = outcome.clone();
         let mut disk: HashMap<Block, (u64, StoreBytes)> =
             [(Block::Trust, (1, trust.to_string().into_bytes().into()))].into();
         if !hosts.is_null() {
             disk.insert(Block::Hosts, (1, hosts.to_string().into_bytes().into()));
         }
-        Some(Box::new(move |call, _| match call {
-            StoreCall::Read { name, .. } => match disk.get(&name) {
-                Some((v, bytes)) => StoreReply::Present {
-                    version: *v,
-                    bytes: bytes.clone(),
-                },
-                None => StoreReply::Missing { version: 0 },
-            },
+        Some(Box::new(move |call, claim| match call {
+            StoreCall::Read { name, .. } => {
+                let reply = match disk.get(&name) {
+                    Some((v, bytes)) => StoreReply::Present {
+                        version: *v,
+                        bytes: bytes.clone(),
+                    },
+                    None => StoreReply::Missing { version: 0 },
+                };
+                if name == Block::Trust
+                    && let Write::Refreshed(winner) = &outcome
+                {
+                    disk.insert(name, (2, winner.to_string().into_bytes().into()));
+                }
+                reply
+            }
             StoreCall::Write {
                 name,
                 expected,
@@ -46,6 +71,29 @@ fn desktop_with_hosts(trust: Value, hosts: Value) -> Desktop {
                 StoreReply::Durable {
                     version: version + 1,
                 }
+            }
+            StoreCall::Write {
+                name: Block::Trust,
+                waiter: Some(waiter),
+                expected,
+                ..
+            } => {
+                let current = disk.get_mut(&Block::Trust).unwrap();
+                assert_eq!(current.0, expected);
+                if let Write::Winner(winner) = &outcome {
+                    // A second process won the version check before the claim.
+                    *current = (expected + 1, winner.to_string().into_bytes().into());
+                    return StoreReply::Conflict;
+                }
+                assert!(claim(waiter));
+                if let Write::Cancel(cancel) = &outcome {
+                    cancel.store(true, Ordering::Release);
+                    return StoreReply::TrustRolledBack;
+                }
+                let Write::Reply(reply) = &outcome else {
+                    unreachable!()
+                };
+                reply.clone()
             }
             StoreCall::Seal { .. } => StoreReply::Sealed,
             _ => StoreReply::Refused,
@@ -839,4 +887,129 @@ async fn check_credentials(d: &Desktop) {
     assert_eq!(event, "controlRequired");
     assert_eq!(notice["challenge"], true);
     cat.finish().await;
+}
+
+// Use a real session request so the store sees the kernel's single-use proof.
+fn verify_write(trust: Value, outcome: Write) -> (bool, bool, Vec<Value>, Value) {
+    use moke_kernel::session::{Membership, Seed, Text};
+    let first = trust["node:22"].is_null();
+    let refresh = matches!(outcome, Write::Refreshed(_));
+    let cancel = if let Write::Cancel(flag) = &outcome {
+        flag.clone()
+    } else {
+        Arc::default()
+    };
+    let d = with_trust_write(trust, outcome);
+    d.handle().block_on(async {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let card = d.catalog.save(&json!({"address":"node","user":"user"}), &cancel).await.unwrap();
+            let host = d.catalog.resolve(&card).await.unwrap();
+            let op = request(&d).owner;
+            let (tx, mut events) = tokio::sync::mpsc::unbounded_channel();
+            let login = Login::new(d.port.clone(), host, op.serial, d.catalog.clone(), cancel,
+                move |event, body| tx.send((event, body)).unwrap());
+            d.register(login.clone());
+            let seed = Seed {
+                id: "verify".into(), target: login.host.target.clone(), epoch: 0,
+                text: Text {
+                    connecting: String::new(), failed: String::new(), errors: Default::default(),
+                    disconnected: String::new(), normal: String::new(), interrupted: String::new(),
+                    command_exit: String::new(),
+                },
+                size: moke_vt::Size { cols: 80, rows: 24, cell_width: 8, cell_height: 16 },
+                cursor: 0, palette: None, history: 100, forwards: vec![],
+            };
+            let (tx, mut answer) = tokio::sync::oneshot::channel();
+            let admitted = d.port.open_session(op, seed, Membership::Absent, Box::new(move |opening| {
+                Box::pin(async move {
+                    let reply = opening.platform.ask(HostRequest::Verify {
+                        jump: false, algorithm: "ssh-ed25519".into(), fingerprint: "new".into(),
+                        legacy: Some("legacy".into()),
+                    }).await;
+                    let _ = tx.send(reply);
+                    Err(moke_ssh::SshError::Cancelled.into())
+                })
+            })).await.unwrap();
+            assert_eq!(admitted, Admission::Accepted);
+            let mut warnings = vec![];
+            let mut asked = false;
+            let result = loop {
+                tokio::select! {
+                    biased;
+                    Some((event, data)) = events.recv() => match event {
+                        "ask" => {
+                            assert!(!asked);
+                            asked = true;
+                            if refresh {
+                                // Another reader refreshes the kernel cache while the prompt is open.
+                                d.catalog.read(Block::Trust).await.unwrap();
+                            }
+                            login.answer(op.serial, data["ask"].as_u64().unwrap(), Prompt::Trust(true)).unwrap();
+                        }
+                        "trustNotSaved" => warnings.push(data),
+                        "dismiss" => (),
+                        _ => panic!("unexpected event"),
+                    },
+                    reply = &mut answer => break reply.unwrap(),
+                }
+            };
+            assert_eq!(asked, first);
+            let trusted = matches!(result, Ok(HostAnswer::Verified { trusted: true, changed: false, .. }));
+            let changed = matches!(result, Ok(HostAnswer::Verified { trusted: false, changed: true, .. }));
+            if changed {
+                assert_eq!(login.change(), Some(("other".into(), "new".into())));
+            }
+            let (raw, _) = d.catalog.read(Block::Trust).await.unwrap();
+            d.unregister(op.serial);
+            d.catalog.finish().await;
+            (trusted, changed, warnings, parse(raw.as_ref()).unwrap())
+        }).await.unwrap()
+    })
+}
+
+#[test]
+fn first_use_warns_and_only_trusts_this_handshake_after_rollback() {
+    let (trusted, changed, notices, saved) =
+        verify_write(json!({}), Write::Reply(StoreReply::TrustRolledBack));
+    assert!(trusted && !changed);
+    assert_eq!(notices, [json!({"attempt":1,"jump":false})]);
+    assert_eq!(saved, json!({}));
+    let legacy = json!({"node:22":"legacy"});
+    assert_eq!(
+        verify_write(legacy.clone(), Write::Reply(StoreReply::TrustRolledBack)),
+        (true, false, vec![], legacy)
+    );
+    assert_eq!(
+        verify_write(json!({}), Write::Cancel(Arc::default())),
+        (false, false, vec![], json!({}))
+    );
+    for error in [StoreReply::Io, StoreReply::Refused, StoreReply::Unreadable] {
+        assert_eq!(
+            verify_write(json!({}), Write::Reply(error)),
+            (false, false, vec![], json!({}))
+        );
+    }
+}
+
+#[test]
+fn a_competing_fingerprint_is_rechecked_without_overwriting_it() {
+    // A change elsewhere in the same file consumed the proof but did not
+    // confirm this host. It must not become a one-time trust decision.
+    let unrelated = json!({"elsewhere:22":"pin"});
+    assert_eq!(
+        verify_write(json!({}), Write::Winner(unrelated.clone())),
+        (false, false, vec![], unrelated)
+    );
+    for fp in ["other", "new"] {
+        let winner = json!({"node:22":fp});
+        for race in [
+            Write::Winner(winner.clone()),
+            Write::Refreshed(winner.clone()),
+        ] {
+            assert_eq!(
+                verify_write(json!({}), race),
+                (fp == "new", fp == "other", vec![], winner.clone())
+            );
+        }
+    }
 }
