@@ -16,8 +16,10 @@ public sealed partial class MainWindow
 {
     private int reportsRequest;
 
-    private void CheckCrashNotice()
+    private async void CheckCrashNotice()
     {
+        await App.Diagnostics;
+        if (host.Closing) return;
         host.Send("crashNotice", complete: result =>
         {
             string id = result.Field("data").Str("reportId");

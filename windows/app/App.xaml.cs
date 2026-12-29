@@ -9,10 +9,16 @@ public partial class App : Application
 {
     private Host? host;
     private MainWindow? window;
+    internal static Task<bool> Diagnostics { get; }
+
+    static App() => Diagnostics = Task.Run(CrashHandling.Install);
+
     public App()
     {
-        if (CrashHandling.Install())
-            UnhandledException += (_, e) => CrashHandling.Record(e.Exception);
+        UnhandledException += (_, e) =>
+        {
+            if (Diagnostics.IsCompletedSuccessfully && Diagnostics.Result) CrashHandling.Record(e.Exception);
+        };
         InitializeComponent();
     }
 
