@@ -20,8 +20,10 @@ pub(super) async fn exchange(
     })
 }
 
-// What a view gives to its session, in the encoding of the mouse.
-thread_local! {static SENT: RefCell<Vec<(u8, i32, i32, bool, usize)>> = const {RefCell::new(vec![])};}
+// What a view gives to its session: the button, the cell, whether it is
+// pressed and how many times.
+type Sent = (u8, i32, i32, bool, usize);
+thread_local! {static SENT: RefCell<Vec<Sent>> = const {RefCell::new(vec![])};}
 pub(crate) fn record(inputs: &[Input]) {
     for input in inputs {
         if let Input::Encode(
