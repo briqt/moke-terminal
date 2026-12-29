@@ -344,6 +344,191 @@ pub(super) fn route_cache() -> (exec::Cache, moke_domain::RouteHost) {
 }
 
 #[tokio::test(start_paused = true)]
+async fn another_operation_or_route_cannot_request_configured_trust() {
+    use crate::platform::HostRequest;
+    use crate::port::{ConfiguredSsh, Unanswered};
+    let target = moke_domain::EffectiveTarget {
+        host: route_cache().1,
+        jump: None,
+        network: None,
+    };
+    let mut changed = target.clone();
+    changed.host.endpoint.port += 1;
+    let p = port().with_configured_ssh(ConfiguredSsh {
+        root: id(10),
+        target: target.clone(),
+        alias: None,
+        remember: true,
+        auth: Default::default(),
+        current: Arc::new(|| true),
+        open_file: Arc::new(|_| unreachable!()),
+    });
+    for (op, route, epoch, jump) in [
+        (id(11), target.clone(), 0, false),
+        (id(10), changed, 0, false),
+        (id(10), target.clone(), 1, false),
+        (id(10), target, 0, true),
+    ] {
+        let request = HostRequest::Verify {
+            jump,
+            algorithm: "key".into(),
+            fingerprint: "new".into(),
+            legacy: None,
+        };
+        let result = p
+            .ask_with_proof(
+                op,
+                request,
+                Some((Arc::new(route), epoch)),
+                Some(Duration::from_secs(1)),
+                |_| panic!("must not register a proof"),
+            )
+            .await;
+        assert!(matches!(result, Err(Unanswered::Refused)));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn configured_fingerprint_writes_need_a_live_verified_source_not_a_saved_host() {
+    use crate::platform::HostRequest;
+    use crate::port::{ConfiguredSsh, configured_fingerprint_key};
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    for case in [
+        "save",
+        "io",
+        "revoked",
+        "wrong-key",
+        "off",
+        "changed",
+        "expired",
+    ] {
+        let p = port();
+        let mut host = route_cache().1;
+        host.endpoint.address = "example.invalid".into();
+        host.endpoint.port = 2200;
+        let target = moke_domain::EffectiveTarget {
+            host,
+            jump: None,
+            network: None,
+        };
+        let live = Arc::new(AtomicBool::new(true));
+        let current = live.clone();
+        let alias = Some("Alias".to_owned());
+        let key = configured_fingerprint_key(&target, alias.as_deref());
+        assert_eq!(key, "alias:22");
+        let source = p.clone().with_configured_ssh(ConfiguredSsh {
+            root: id(10),
+            target: target.clone(),
+            alias,
+            remember: case != "off",
+            auth: Default::default(),
+            current: Arc::new(move || current.load(Ordering::Acquire)),
+            open_file: Arc::new(|_| unreachable!()),
+        });
+        let (tx, waiter) = oneshot::channel();
+        let pending = tokio::spawn(async move {
+            source
+                .ask_with_proof(
+                    id(10),
+                    HostRequest::Verify {
+                        jump: false,
+                        algorithm: "key".into(),
+                        fingerprint: "new".into(),
+                        legacy: None,
+                    },
+                    Some((Arc::new(target), 0)),
+                    Some(Duration::from_secs(12)),
+                    |id| {
+                        tx.send(id).unwrap();
+                    },
+                )
+                .await
+        });
+        let op = tokio::time::timeout(Duration::from_secs(1), waiter)
+            .await
+            .unwrap()
+            .unwrap();
+        let command = StoreEdit::TrustSet {
+            key: if case == "wrong-key" {
+                "other".into()
+            } else {
+                key
+            },
+            expected: (case == "changed").then(|| "old".to_string()),
+            waiter: Some(op.serial),
+        };
+        let (store, root) = (Storage::default(), id(1));
+        let mut rx = start(&store, &p, root);
+        assert_eq!(store.submit(root, id(2), command), Admission::Accepted);
+        let (call, tx) = next(&mut rx).await;
+        assert!(matches!(
+            call,
+            StoreCall::Read {
+                name: Block::Trust,
+                ..
+            }
+        ));
+        if case == "revoked" {
+            live.store(false, Ordering::Release);
+        }
+        if case == "expired" {
+            assert!(p.before_deadline(12_000));
+            tokio::time::advance(Duration::from_secs(12)).await;
+            assert!(!p.before_deadline(12_000));
+        }
+        let bytes: &[u8] = if case == "changed" {
+            br#"{"alias:22":"old"}"#
+        } else {
+            b"{}"
+        };
+        answer(
+            tx,
+            StoreReply::Present {
+                version: 41,
+                bytes: bytes.to_vec().into(),
+            },
+        );
+        let expected = match case {
+            "save" | "io" => {
+                let (call, tx) = next(&mut rx).await;
+                let StoreCall::Write {
+                    name: Block::Trust,
+                    waiter: Some(serial),
+                    expected: 41,
+                    bytes: Some(data),
+                    ..
+                } = call
+                else {
+                    panic!()
+                };
+                assert_eq!(serial, op.serial);
+                assert_eq!(data.as_ref(), br#"{"alias:22":"new"}"#);
+                assert!(p.gates.inspect(op).is_none());
+                if case == "save" {
+                    answer(tx, StoreReply::Durable { version: 42 });
+                    StoreStatus::Saved
+                } else {
+                    answer(tx, StoreReply::Io);
+                    StoreStatus::Unavailable
+                }
+            }
+            "changed" => StoreStatus::Conflict,
+            _ => StoreStatus::Cancelled,
+        };
+        let result = tokio::time::timeout(Duration::from_secs(2), store.result(root, id(2)))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(result.status, expected, "{case}");
+        assert!(rx.try_recv().is_err());
+        pending.abort();
+        let _ = pending.await;
+        finish(&store, root, &mut rx).await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn fingerprint_proof_is_bound_to_the_hop_epoch_and_absolute_deadline() {
     let p = port();
     let (c, h) = route_cache();

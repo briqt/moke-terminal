@@ -5,7 +5,7 @@ use super::*;
 use crate::{
     control::OperationId,
     platform::{HostAnswer, HostRequest},
-    port::{Port, Unanswered},
+    port::{ConfiguredSsh, Port, Unanswered},
 };
 use std::sync::Arc;
 
@@ -97,7 +97,7 @@ impl Blobs for Host {
 }
 
 #[derive(Clone, Default)]
-pub struct TrustGates(Arc<std::sync::Mutex<std::collections::HashMap<OperationId, Proof>>>);
+pub struct TrustGates(Arc<std::sync::Mutex<std::collections::HashMap<OperationId, Registered>>>);
 #[derive(Clone)]
 pub struct Proof {
     pub target: Arc<moke_domain::EffectiveTarget>,
@@ -106,12 +106,59 @@ pub struct Proof {
     pub fingerprint: String,
     pub deadline: std::time::Duration,
 }
+
+#[derive(Clone)]
+pub(super) struct Registered {
+    pub proof: Proof,
+    pub configured: Option<Arc<ConfiguredSsh>>,
+    pub legacy: Option<String>,
+}
+
+impl Registered {
+    fn live(&self, now: impl FnOnce() -> std::time::Duration) -> bool {
+        self.configured
+            .as_ref()
+            .is_none_or(|source| source.remember && (source.current)())
+            && now() < self.proof.deadline
+    }
+}
+
 impl TrustGates {
-    pub(super) fn inspect(&self, id: OperationId) -> Option<Proof> {
+    pub(super) fn inspect(&self, id: OperationId) -> Option<Registered> {
         self.0.lock().unwrap().get(&id).cloned()
     }
     pub(crate) fn register(&self, id: OperationId, proof: Proof) {
-        self.0.lock().unwrap().insert(id, proof);
+        self.0.lock().unwrap().insert(
+            id,
+            Registered {
+                proof,
+                configured: None,
+                legacy: None,
+            },
+        );
+    }
+    pub(crate) fn register_configured(
+        &self,
+        id: OperationId,
+        proof: Proof,
+        source: Arc<ConfiguredSsh>,
+        legacy: Option<String>,
+    ) {
+        self.0.lock().unwrap().insert(
+            id,
+            Registered {
+                proof,
+                configured: Some(source),
+                legacy,
+            },
+        );
+    }
+    pub(super) fn configured(&self, id: OperationId) -> bool {
+        self.0
+            .lock()
+            .unwrap()
+            .get(&id)
+            .is_some_and(|entry| entry.configured.is_some())
     }
     pub(crate) fn close(&self, id: OperationId) {
         self.0.lock().unwrap().remove(&id);
@@ -126,7 +173,7 @@ impl TrustGates {
             .lock()
             .unwrap()
             .get(&id)
-            .is_some_and(|proof| now() < proof.deadline)
+            .is_some_and(|entry| entry.live(now))
     }
     /// The request owner and the store compete for the same single-use proof.
     pub fn claim(
@@ -135,6 +182,9 @@ impl TrustGates {
         now: impl FnOnce() -> std::time::Duration,
     ) -> Option<Proof> {
         let mut entries = self.0.lock().unwrap();
-        entries.remove(&id).filter(|p| now() < p.deadline)
+        entries
+            .remove(&id)
+            .filter(|entry| entry.live(now))
+            .map(|entry| entry.proof)
     }
 }

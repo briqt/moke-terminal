@@ -586,7 +586,7 @@ impl<B: Blobs> Executor<B> {
         result
     }
     async fn commit_edit(&mut self, edit: StoreEdit, retry: bool) -> StoreResult {
-        let (reads, write) = edit.blocks();
+        let (reads, write) = edit.blocks(&self.port);
         if write == Some(Block::Transfers) || reads.contains(&Block::Transfers) {
             return StoreStatus::Invalid.into();
         }

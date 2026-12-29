@@ -34,9 +34,57 @@ pub type LocalSshResolver = dyn Fn(OperationId, &moke_domain::EffectiveTarget, m
     + Send
     + Sync;
 
+/// A single direct connection. The source owner must revoke this snapshot
+/// when the effective settings change. `current` only reads in-memory state,
+/// without blocking, performing I/O or calling back into the kernel.
+pub struct ConfiguredSsh {
+    pub root: OperationId,
+    pub target: moke_domain::EffectiveTarget,
+    pub alias: Option<String>,
+    pub remember: bool,
+    pub auth: moke_ssh::local::ConfiguredAuth,
+    pub current: Arc<dyn Fn() -> bool + Send + Sync>,
+    pub open_file: Arc<moke_ssh::local::OpenFile>,
+}
+
+/// A host key alias replaces the complete lookup name, including the port.
+pub fn configured_fingerprint_key(
+    target: &moke_domain::EffectiveTarget,
+    alias: Option<&str>,
+) -> String {
+    let endpoint = &target.host.endpoint;
+    match alias.filter(|s| !s.is_empty()) {
+        Some(name) => moke_domain::fingerprint_key(&name.to_ascii_lowercase(), 22, None),
+        None => moke_domain::fingerprint_key(&endpoint.address, endpoint.port, None),
+    }
+}
+
+impl ConfiguredSsh {
+    pub(crate) fn accepts(
+        &self,
+        root: OperationId,
+        target: &moke_domain::EffectiveTarget,
+        epoch: u64,
+        jump: bool,
+    ) -> bool {
+        self.root == root
+            && !jump
+            && epoch == 0
+            && self.target == *target
+            && target.jump.is_none()
+            && target.network.is_none()
+            && target.host.jump_id.is_empty()
+            && target.host.network_id.is_empty()
+            && !target.host.telnet
+            && !target.host.use_mosh
+            && (self.current)()
+    }
+}
+
 #[derive(Clone)]
 pub struct Port {
     pub(crate) local_ssh: Option<Arc<LocalSshResolver>>,
+    pub(crate) configured_ssh: Option<Arc<ConfiguredSsh>>,
     pub(crate) handle: Handle,
     pub(crate) interactive_credential_timeout: Option<Duration>,
     #[cfg(feature = "vt")]
@@ -98,6 +146,7 @@ impl Port {
             handle: handle.clone(),
             interactive_credential_timeout: None,
             local_ssh: None,
+            configured_ssh: None,
             #[cfg(feature = "vt")]
             effects: Arc::new(tokio::sync::Semaphore::new(256 << 10)),
             #[cfg(feature = "vt")]
@@ -132,6 +181,12 @@ impl Port {
     /// Clones made before this call keep their original behavior.
     pub fn with_local_ssh(mut self, resolve: Arc<LocalSshResolver>) -> Self {
         self.local_ssh = Some(resolve);
+        self
+    }
+
+    /// Bind the resolver on this clone to one configuration snapshot.
+    pub fn with_configured_ssh(mut self, source: ConfiguredSsh) -> Self {
+        self.configured_ssh = Some(Arc::new(source));
         self
     }
 
@@ -264,6 +319,18 @@ impl Port {
         let (sink, rx) = oneshot::channel();
         let port = self.clone();
         let deadline = timeout.unwrap_or_else(|| request.timeout());
+        let configured = match (&self.configured_ssh, &request) {
+            (Some(source), HostRequest::Verify { jump, legacy, .. }) => {
+                let Some((target, epoch)) = &target else {
+                    return Err(Unanswered::Refused);
+                };
+                if !source.accepts(root, target, *epoch, *jump) {
+                    return Err(Unanswered::Refused);
+                }
+                Some((source.clone(), legacy.clone()))
+            }
+            _ => None,
+        };
         let proof = match (&request, target) {
             (
                 HostRequest::Verify {
@@ -293,7 +360,12 @@ impl Port {
                 )?;
                 if let Some(mut proof) = proof {
                     proof.deadline = now.saturating_add(proof.deadline);
-                    port.gates.register(op, proof);
+                    match configured {
+                        Some((source, legacy)) => {
+                            port.gates.register_configured(op, proof, source, legacy)
+                        }
+                        None => port.gates.register(op, proof),
+                    }
                 }
                 Some(Child {
                     op,
@@ -311,6 +383,11 @@ impl Port {
     }
     pub async fn host_request(&self, id: RequestId) -> Result<Option<(HostRequest, u64)>, Closed> {
         self.dispatch(move |l, _| l.body(id)).await
+    }
+    /// Check the absolute millisecond deadline returned by `host_request`
+    /// when claiming a delayed operation at the host.
+    pub fn before_deadline(&self, deadline_millis: u64) -> bool {
+        self.clock.sample().elapsed < Duration::from_millis(deadline_millis)
     }
     pub async fn host_answer(&self, id: RequestId, value: HostAnswer) -> Result<Decision, Closed> {
         self.dispatch(move |l, _| l.answer(id, value)).await

@@ -167,7 +167,7 @@ impl Cache {
     }
 }
 impl StoreEdit {
-    pub(super) fn blocks(&self) -> (Vec<Block>, Option<Block>) {
+    pub(super) fn blocks(&self, port: &Port) -> (Vec<Block>, Option<Block>) {
         use Block::*;
         use StoreEdit::*;
         let dest = match self {
@@ -192,8 +192,15 @@ impl StoreEdit {
             SyncPut { .. } | SyncRecord { .. } | SyncClear => Sync,
             LayoutSet { .. } | LayoutMerge { .. } => Layout,
             TrustSet {
-                waiter: Some(_), ..
-            } => return (vec![Hosts, Networks, Keys, Trust], Some(Trust)),
+                waiter: Some(serial),
+                ..
+            } if !port.gates.configured(OperationId {
+                instance: port.instance(),
+                serial: *serial,
+            }) =>
+            {
+                return (vec![Hosts, Networks, Keys, Trust], Some(Trust));
+            }
             TrustSet { .. } => Trust,
         };
         (vec![dest], Some(dest))
@@ -207,7 +214,7 @@ impl StoreEdit {
     )]
     pub(super) fn evaluate(&self, cache: &Cache, port: &Port) -> Result<Change, StoreResult> {
         use StoreEdit::*;
-        let name = self.blocks().1.expect("persistent edit");
+        let name = self.blocks(port).1.expect("persistent edit");
         let raw = cache.raw(name);
         let mut value = None;
         let mut waiter = None;
@@ -452,25 +459,43 @@ impl StoreEdit {
                         instance: port.instance(),
                         serial: *serial,
                     };
-                    let p = port.gates.inspect(id).ok_or(StoreStatus::Cancelled)?;
-                    let (target, epoch) = cache
-                        .route(port, &p.target.host.id)
-                        .map_err(|_| StoreStatus::Cancelled)?;
-                    if p.epoch != epoch || !same_connection_target(&p.target, &target) {
-                        return Err(StoreStatus::Cancelled.into());
-                    }
-                    let hop = if p.jump {
-                        target.jump.as_ref().ok_or(Error::Invalid)?
+                    let entry = port.gates.inspect(id).ok_or(StoreStatus::Cancelled)?;
+                    let p = entry.proof;
+                    if let Some(source) = entry.configured {
+                        if !port.gates.check_open(id, || port.clock.sample().elapsed)
+                            || crate::port::configured_fingerprint_key(
+                                &p.target,
+                                source.alias.as_deref(),
+                            ) != *key
+                        {
+                            return Err(StoreStatus::Cancelled.into());
+                        }
+                        if matches!(
+                            host_key_decision(current, &p.fingerprint, entry.legacy.as_deref()),
+                            HostKeyDecision::Changed { .. }
+                        ) {
+                            return Err(StoreStatus::Conflict.into());
+                        }
                     } else {
-                        &target.host
-                    };
-                    let ns = target
-                        .network
-                        .as_ref()
-                        .filter(|_| p.jump || target.jump.is_none())
-                        .map(|n| n.id.as_str());
-                    if fingerprint_key(&hop.endpoint.address, hop.endpoint.port, ns) != *key {
-                        return Err(StoreStatus::Cancelled.into());
+                        let (target, epoch) = cache
+                            .route(port, &p.target.host.id)
+                            .map_err(|_| StoreStatus::Cancelled)?;
+                        if p.epoch != epoch || !same_connection_target(&p.target, &target) {
+                            return Err(StoreStatus::Cancelled.into());
+                        }
+                        let hop = if p.jump {
+                            target.jump.as_ref().ok_or(Error::Invalid)?
+                        } else {
+                            &target.host
+                        };
+                        let ns = target
+                            .network
+                            .as_ref()
+                            .filter(|_| p.jump || target.jump.is_none())
+                            .map(|n| n.id.as_str());
+                        if fingerprint_key(&hop.endpoint.address, hop.endpoint.port, ns) != *key {
+                            return Err(StoreStatus::Cancelled.into());
+                        }
                     }
                     waiter = Some(*serial);
                     Some((id, p.fingerprint))
