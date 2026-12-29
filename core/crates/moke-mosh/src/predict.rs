@@ -10,10 +10,19 @@ use std::time::Duration;
     not(test),
     expect(
         dead_code,
-        reason = "Non-key writes share the paste path in a terminal session"
+        reason = "Autofill and a fresh stream reset are used only in the engine tests"
     )
 )]
-mod echo;
+mod echo {
+    include!("predict/echo.rs");
+
+    impl<S: Copy + PartialEq> super::Predictor<S> {
+        /// Number of bytes the predictor has seen leave for the peer.
+        pub fn sent(&self) -> u64 {
+            self.0.sent
+        }
+    }
+}
 mod line;
 #[cfg(test)]
 mod tests;
@@ -104,14 +113,27 @@ impl<S: Copy + PartialEq> Predictor<S> {
         self.0.send(now, end, Source::Paste, bytes, screen);
     }
 
+    /// Account for a write that cannot prove an echo or extend an edit.
+    /// Its bytes are counted, never interpreted as keyboard input.
+    pub fn opaque(
+        &mut self,
+        bytes: &[u8],
+        end: u64,
+        now: Duration,
+        screen: &impl Screen<Style = S>,
+    ) {
+        self.0.send(now, end, Source::Macro, bytes, screen);
+    }
+
     /// A pointer action or a change of pane interrupts the current edit.
     pub fn part(&mut self) {
         self.0.interrupt(Duration::ZERO);
     }
 
-    /// Discard the line on reset, resize or an application write.
+    /// Resetting the screen does not start another input stream or end
+    /// an answer the user is still typing.
     pub fn clear(&mut self) {
-        self.0.reset(0);
+        self.part();
     }
 
     pub fn shown(

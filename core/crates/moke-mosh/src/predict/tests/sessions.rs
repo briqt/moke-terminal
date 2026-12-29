@@ -374,23 +374,25 @@ fn sessions() {
                 s.retreat_time += trial.retreat_time;
                 s.lost += trial.lost;
             }
-            println!(
-                "RESULT {name} {source} {ms} {loss} {} {} {} {} {} {} {} {} {} {}",
-                s.early,
-                s.chars,
-                s.early_edits,
-                s.edits,
-                s.wrong,
-                s.duration,
-                s.longest,
-                s.leaks,
-                s.lost,
-                s.attempts
-            );
-            println!(
-                "STABILITY {name} {ms} {loss} {} {} {}",
-                s.retreats, s.retreat_time, s.text_retreats
-            );
+            if std::env::var_os("MOKE_ECHO_STATS").is_some() {
+                println!(
+                    "RESULT {name} {source} {ms} {loss} {} {} {} {} {} {} {} {} {} {}",
+                    s.early,
+                    s.chars,
+                    s.early_edits,
+                    s.edits,
+                    s.wrong,
+                    s.duration,
+                    s.longest,
+                    s.leaks,
+                    s.lost,
+                    s.attempts
+                );
+                println!(
+                    "STABILITY {name} {ms} {loss} {} {} {}",
+                    s.retreats, s.retreat_time, s.text_retreats
+                );
+            }
             if name == "bash-type" && matches!(ms, 100 | 300) {
                 assert!(s.early * 4 >= s.chars * 3, "{ms} {loss} {s:?}");
             }
