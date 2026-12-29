@@ -6,7 +6,7 @@ case "${1:-}/${2:-}" in
   darwin/amd64|darwin/arm64|linux/amd64|linux/arm64|windows/amd64|windows/arm64) ;;
   *) echo "Usage: $0 {darwin|linux|windows} {amd64|arm64} [python]" >&2; exit 1 ;;
 esac
-[[ $# == 2 || $# == 3 ]] || exit 1
+[[ $# == 2 || $# == 3 ]] || { echo "Expected a target and at most one Python executable" >&2; exit 1; }
 python="${3:-python3}"
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root/netbridge"

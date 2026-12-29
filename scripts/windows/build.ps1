@@ -100,6 +100,22 @@ foreach ($name in 'cl.exe','link.exe') {
     }
 }
 
+Write-Host '::group::Build the network helper and its notices'
+Push-Location netbridge
+try {
+    $env:GOTOOLCHAIN = 'local'
+    $env:GOWORK = 'off'
+    go mod download
+    go mod verify
+    git diff --exit-code HEAD -- go.mod go.sum
+} finally { Pop-Location }
+$python = python -I -c "import sys; from pathlib import Path; print(Path(sys.executable).as_posix())"
+& "$env:ProgramFiles\Git\bin\bash.exe" scripts/build-netbridge-host.sh windows amd64 $python
+$licenses = New-Item -ItemType Directory "$payload\licenses"
+Copy-Item "$root\build\netbridge\windows-amd64\moke-netbridge.exe" $payload
+Copy-Item "$root\build\netbridge\windows-amd64\moke-netbridge.exe.licenses.txt" "$licenses\network.txt"
+Write-Host '::endgroup::'
+
 Write-Host '::group::Build the terminal engine'
 python -X utf8 scripts/vt/native.py fetch
 python -X utf8 scripts/vt/native.py build-host $env:MOKE_VT_NATIVE
@@ -128,7 +144,6 @@ Push-Location windows/native
 try {
     cargo build --release --lib --target $target --locked
     Copy-Item "$env:CARGO_TARGET_DIR\$target\release\moke_win.dll" $payload
-    $licenses = New-Item -ItemType Directory "$payload\licenses"
     cargo metadata --locked --format-version 1 > "$out\metadata.json"
     cargo tree --locked --target $target -e normal,no-proc-macro --prefix none --format '{p}' > "$out\tree.txt"
     $libdir = rustc --print target-libdir --target $target
@@ -142,21 +157,6 @@ try {
         Test-RustLibraries
     }
 } finally { Pop-Location }
-Write-Host '::endgroup::'
-
-Write-Host '::group::Build the network helper and its notices'
-Push-Location netbridge
-try {
-    $env:GOTOOLCHAIN = 'local'
-    $env:GOWORK = 'off'
-    go mod download
-    go mod verify
-    git diff --exit-code HEAD -- go.mod go.sum
-} finally { Pop-Location }
-$python = (Get-Command python -CommandType Application).Source.Replace('\', '/')
-& "$env:ProgramFiles\Git\bin\bash.exe" scripts/build-netbridge-host.sh windows amd64 $python
-Copy-Item "$root\build\netbridge\windows-amd64\moke-netbridge.exe" $payload
-Copy-Item "$root\build\netbridge\windows-amd64\moke-netbridge.exe.licenses.txt" "$licenses\network.txt"
 Write-Host '::endgroup::'
 
 Write-Host '::group::Publish the x64 application'
