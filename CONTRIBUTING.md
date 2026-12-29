@@ -8,7 +8,7 @@ Bug reports and suggestions are welcome, and every one is read.
 
 Moke Terminal does not accept outside pull requests. Merged code has to be maintained for years, and that is where we want to spend our time. If you have a fix in mind, describe it in an issue. You are also free to fork and modify the project under its license.
 
-- **Bug reports**: Include steps to reproduce, expected and actual behavior, Android version, and relevant server or proxy capabilities.
+- **Bug reports**: Include steps to reproduce, expected and actual behavior, the platform and its system version, and relevant server or proxy capabilities.
 - **Labels**: Issues are classified as `bug`, `enhancement` or `question`. When a change ships in a pre-release, its issue is labeled `released-in-rc` and stays open until the stable release or until the reporter confirms the fix. Requests that will not be pursued are closed as *not planned*.
 
 Do not include passwords, private keys, tokens or other sensitive information in issues, logs or screenshots.
@@ -19,10 +19,13 @@ Do not include passwords, private keys, tokens or other sensitive information in
 |---|---|
 | `app/` | Android app: Jetpack Compose interface, session hosting, and system services such as files, notifications and the Keystore (Kotlin) |
 | `terminal-view/` | Terminal view: drawing, gestures and text input; adapted from Termux (Java) |
-| `core/` | Rust workspace, built into `libmoke_core.so` |
+| `core/` | Rust workspace shared by every platform: built into `libmoke_core.so` for Android and linked into the Windows host |
 | `netbridge/` | Built-in network: Tailscale nodes, proxies and the UDP relay for mosh (Go) |
 | `webviewer/` | File preview and text editor page (JavaScript); the built bundle is checked in under `app/src/main/assets/viewer/` |
-| `scripts/` | Build, verification and audit scripts |
+| `windows/app/` | Windows app: WinUI 3 interface (C#) |
+| `windows/native/` | Windows host, built into `moke_win.dll`: terminal drawing, text input, the clipboard and the [C interface](windows/native/INTERFACE.md) to the app (Rust) |
+| `windows/installer/` | Installer script for Windows |
+| `scripts/` | Build, verification and audit scripts; those for Windows are in `scripts/windows/` |
 
 Crates in `core/crates/`:
 
@@ -34,13 +37,24 @@ Crates in `core/crates/`:
 | `moke-sync` | Backup encryption, restore planning and version comparison |
 | `moke-domain` | Rules for hosts, routes, tmux, file transfers, networks and stored records |
 | `moke-kernel` | Runtime for sessions, port forwarding, file transfers, storage and networks |
+| `moke-pty` | Local pseudoterminals for desktop platforms; Windows so far |
+| `moke-desktop` | What desktop apps share: local shells, saved hosts, SSH config, settings and crash records; Windows so far |
 | `moke-ffi`, `moke-bindgen` | Kotlin bindings and their generator (UniFFI) |
 
 `scripts/verify-core-layering.py` checks the dependency direction between these crates.
 
+## Building each platform
+
+| Platform | Build on | Start at |
+|---|---|---|
+| Android | macOS or Linux | [Build requirements](#build-requirements) below, through [Release build](#release-build) |
+| Windows | Windows x64 | [windows/README.md](windows/README.md) |
+
+macOS and Linux apps are in development and have no build yet.
+
 ## Build requirements
 
-Run the commands below from the repository root with Bash 4 or newer, GNU coreutils, Python 3.11+, Git, curl, tar with xz support and unzip. macOS ships Bash 3.2, so install a newer one and put it before `/bin` in `PATH`.
+This section and the next three build the Android app. Run the commands below from the repository root with Bash 4 or newer, GNU coreutils, Python 3.11+, Git, curl, tar with xz support and unzip. macOS ships Bash 3.2, so install a newer one and put it before `/bin` in `PATH`.
 
 - **JDK 25**, matching CI; use the checked-in Gradle wrapper. Gradle, Android Gradle Plugin and Kotlin versions are locked in `gradle/wrapper/gradle-wrapper.properties` and `gradle/libs.versions.toml`.
 - **Android SDK platform 37.2**, with the Build-Tools required by the locked Android Gradle Plugin, and **NDK r30 (`30.0.16248370`)**. The app requires Android 11 or newer and packages only `arm64-v8a`.
@@ -132,9 +146,9 @@ bash scripts/test-verify-netbridge.sh
 python3 -I scripts/test-release-metadata.py
 ```
 
-The unqualified Gradle tasks cover all modules. Rust tests link the host library built by `scripts/build-rust-core.sh`, so run that first. Clippy needs `rustup component add clippy`, run in `core/`. Go race tests require a host C compiler.
+These are the checks for Android and the shared core; the Windows checks are in [windows/README.md](windows/README.md#checks). The unqualified Gradle tasks cover all modules. Rust tests link the host library built by `scripts/build-rust-core.sh`, so run that first. Clippy needs `rustup component add clippy`, run in `core/`. Go race tests require a host C compiler.
 
-CI builds the Rust core and Go network bridge in parallel with Rust tests, Clippy and the crate layering check. The bridge job runs Go race tests. Once both builds finish, CI assembles the debug APK and runs JVM tests and Android Lint, then checks the APK's fonts, 16 KB alignment, packaged core and notices. CI also runs Android Lint on the legacy build.
+CI builds the Rust core and Go network bridge in parallel with Rust tests, Clippy and the crate layering check. The bridge job runs Go race tests. Once both builds finish, CI assembles the debug APK and runs JVM tests and Android Lint, then checks the APK's fonts, 16 KB alignment, packaged core and notices. CI also runs Android Lint on the legacy build. A Windows job builds the app and installer, runs the Rust and C# tests, then installs, starts, reinstalls and uninstalls the app.
 
 Pull requests can read build caches. Only pushes to `main` populate them. Pushes to `main` and release builds also compare the Android core library, Kotlin bindings and notices against an independent rebuild.
 
@@ -144,23 +158,25 @@ The Security Audit workflow checks Rust, Go and web viewer dependencies weekly a
 
 Run `python3 scripts/audit-vt.py` online to check upstream advisories for the native lock, including Zig packages and vendored C/C++. The security workflow runs the same check. Review new or changed advisories against the locked revisions and targets before updating `scripts/vt-advisories.json`. The feeds can be incomplete.
 
-The release workflow reruns the Rust tests and checks the package name, release signing certificate, native libraries and fonts. It also downloads and verifies the v0.3.0 APK needed for migration. Each release publishes one `moke-terminal-<tag>.apk` with a build provenance attestation.
+The release workflow reruns the Rust tests and checks the package name, release signing certificate, native libraries and fonts. It also downloads and verifies the v0.3.0 APK needed for migration. A Windows job builds and tests the unsigned x64 installer from the same tag. Each release publishes `moke-terminal-<tag>.apk`, `moke-terminal-<tag>-windows-x64-setup.exe`, `release-notes.json` and `SHA256SUMS.txt`, with a build provenance attestation.
 
 ## Code conventions
 
-- Protocols, connection rules, transfers and stored data belong in `core/`. `app/` holds the interface and Android system services, and implements the `TerminalSession`, `TerminalEngine` and `DrawSource` interfaces of `terminal-view/`.
+- Protocols, connection rules, transfers and stored data belong in `core/`, so that every platform follows the same rules. `app/` holds the interface and Android system services, and implements the `TerminalSession`, `TerminalEngine` and `DrawSource` interfaces of `terminal-view/`. `windows/` holds the Windows interface, drawing and system services.
 - Minimize changes to the vendored Apache-2.0 module `terminal-view/` and document necessary modifications in its README.
 - Builds reject GPL, AGPL and LGPL dependencies in `core/` and `netbridge/`, unless a permissive license can be chosen for a Rust crate. When a change affects a component listed in [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES.md), update both language versions.
 - The build scripts collect the license texts that ship in the APK from the locked sources of Rust, Go and web viewer dependencies. For Android libraries, fonts and `terminal-view/`, edit `app/src/main/assets/notices/app.txt`, check the text against the upstream licenses, and update `scripts/app-notices.sha256`. The build fails when it finds no license for a component itself, when a component names no copyright holder and `scripts/notices.py` does not say so, when a file or copyright line listed there is gone, or when an Android library group is not listed. These checks do not find every missing file or upstream attribution, nor other terms in a new component of a listed group, so review the sources of new and updated dependencies by hand.
 - Write the commit title as a short English sentence in the imperative that says what changes, and give the reason in the body. Releases and documentation may use the `chore:` and `docs:` prefixes.
 - Follow the official Kotlin code style (`kotlin.code.style=official`).
-- Put all interface text in `res/values` and every other `res/values-*`, all in the same change. A machine translation will do for languages you do not know. Say in short, plain sentences what happened and what to do next. Leave out internal mechanics and implementation limits.
+- On Android, put all interface text in `res/values` and every other `res/values-*`, all in the same change. A machine translation will do for languages you do not know. Say in short, plain sentences what happened and what to do next. Leave out internal mechanics and implementation limits.
 
 ## Translations
 
-The texts of the interface are in `app/src/main/res/values/` in English and in one `values-*` directory per language, with the same files and names. To correct a translation, open an issue with the language, the current text and your suggestion.
+The texts of the Android interface are in `app/src/main/res/values/` in English and in one `values-*` directory per language, with the same files and names. To correct a translation, open an issue with the language, the current text and your suggestion.
 
-A new language also has to be added to `Language` in `LocaleManager.kt`, to `languages.xml` and to `ResourceConsistencyTest`, which checks that nothing is missing and that parameters and plural forms fit.
+The Windows app has English and Simplified Chinese, side by side in `Strings.cs`, `HostStrings.cs` and `AboutStrings.cs` under `windows/app/`.
+
+A new Android language also has to be added to `Language` in `LocaleManager.kt`, to `languages.xml` and to `ResourceConsistencyTest`, which checks that nothing is missing and that parameters and plural forms fit.
 
 - Placeholders such as `%1$s` stay as they are, in whatever order the sentence needs.
 - Names of protocols and products are not translated.
@@ -168,10 +184,10 @@ A new language also has to be added to `Language` in `LocaleManager.kt`, to `lan
 
 ## Release convention
 
-- Stable tags use `vX.Y.Z`; pre-releases use a SemVer suffix such as `vX.Y.Z-rc.1`. `versionName` is the tag without the leading `v`.
+- Stable tags use `vX.Y.Z`; pre-releases use a SemVer suffix such as `vX.Y.Z-rc.1`. `versionName` in `app/build.gradle.kts` and `Version` in `windows/app/MokeTerminal.csproj` are the tag without the leading `v`.
 - Increase `versionCode` for every distributed APK, including a stable release following a pre-release of the same `X.Y.Z`.
 - Tags with a SemVer suffix are published as GitHub Pre-releases and never become Latest. In-app update checks use the latest stable release by default; users can opt into pre-releases in Settings.
-- Before tagging, update `CHANGELOG.md` and `CHANGELOG.zh-CN.md` with the same items in the same order, and run the tests, debug build and lint checks above. Each version has a `### Android` or `### Windows` heading per platform. Start each with one to three highlights, then group the rest under `####` headings, every item a single line beginning with `- `. The release workflow validates the tag against `versionName` and publishes the signed APK, a release page in both languages and `release-notes.json`, which holds the notes by platform and language.
+- Before tagging, update `CHANGELOG.md` and `CHANGELOG.zh-CN.md` with the same items in the same order, and run the tests, debug build and lint checks above. Each version has a `### Android` or `### Windows` heading per platform. Start each with one to three highlights, then group the rest under `####` headings, every item a single line beginning with `- `. The release workflow validates the tag against both versions and publishes the signed APK, the Windows installer, a release page in both languages and `release-notes.json`, which holds the notes by platform and language.
 
 ## License
 

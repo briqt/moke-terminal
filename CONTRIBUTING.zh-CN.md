@@ -8,7 +8,7 @@
 
 本项目不接受外部 Pull Request：合入的代码需要长期维护，我们希望把精力放在这上面。如果你已经有了解决思路，欢迎写在 Issue 里；也可以按许可证自行 fork 和修改。
 
-- **问题反馈**：请提供复现步骤、预期与实际表现、Android 版本，以及相关服务器或代理的能力。
+- **问题反馈**：请提供复现步骤、预期与实际表现、所用的系统及其版本，以及相关服务器或代理的能力。
 - **标签**：Issue 按 `bug`、`enhancement`、`question` 分类。改动随预览版发布后，对应 Issue 标记 `released-in-rc` 并保持开放，待正式版发布或反馈者确认后关闭；不打算实现的需求以「不打算做」（not planned）关闭。
 
 请勿在 Issue、日志或截图中包含密码、私钥、令牌及其他敏感信息。
@@ -19,10 +19,13 @@
 |---|---|
 | `app/` | Android 应用：Jetpack Compose 界面、会话宿主，以及文件、通知、Keystore 等系统能力（Kotlin） |
 | `terminal-view/` | 终端视图：绘制、手势与文字输入，改自 Termux（Java） |
-| `core/` | Rust 工作区，编译为 `libmoke_core.so` |
+| `core/` | 各系统共用的 Rust 工作区：Android 上编译为 `libmoke_core.so`，Windows 上链接进宿主库 |
 | `netbridge/` | 内置网络：Tailscale 节点、代理与 mosh 的 UDP 中继（Go） |
 | `webviewer/` | 文件预览与文本编辑页面（JavaScript），构建产物已入库，位于 `app/src/main/assets/viewer/` |
-| `scripts/` | 构建、校验与巡检脚本 |
+| `windows/app/` | Windows 应用：WinUI 3 界面（C#） |
+| `windows/native/` | Windows 宿主，编译为 `moke_win.dll`：终端绘制、文字输入、剪贴板，以及供应用调用的 [C 接口](windows/native/INTERFACE.md)（Rust） |
+| `windows/installer/` | Windows 安装程序脚本 |
+| `scripts/` | 构建、校验与巡检脚本，Windows 的在 `scripts/windows/` |
 
 `core/crates/` 中的模块：
 
@@ -34,13 +37,24 @@
 | `moke-sync` | 备份加密、恢复规划与版本比较 |
 | `moke-domain` | 主机、路由、tmux、文件传输、网络与存储记录的规则 |
 | `moke-kernel` | 会话、端口转发、文件传输、存储与网络的运行时 |
+| `moke-pty` | 电脑端的本机伪终端，目前只有 Windows |
+| `moke-desktop` | 电脑端共用的部分：本机 Shell、已保存的主机、SSH 配置、设置与崩溃记录，目前只有 Windows |
 | `moke-ffi`、`moke-bindgen` | Kotlin 绑定及其生成器（UniFFI） |
 
 `scripts/verify-core-layering.py` 检查这些模块之间的依赖方向。
 
+## 各系统的构建入口
+
+| 系统 | 构建环境 | 从哪里开始 |
+|---|---|---|
+| Android | macOS 或 Linux | 下文[构建条件](#构建条件)至[Release 构建](#release-构建) |
+| Windows | Windows x64 | [windows/README.md](windows/README.md)（英文） |
+
+macOS 与 Linux 版开发中，暂无构建方法。
+
 ## 构建条件
 
-以下命令在仓库根目录执行，需要 Bash 4 及以上、GNU coreutils、Python 3.9 及以上、Git、curl、支持 xz 的 tar 与 unzip。macOS 自带 Bash 3.2，须另装新版，并在 `PATH` 中排在 `/bin` 之前。
+本节与随后三节构建 Android 应用。以下命令在仓库根目录执行，需要 Bash 4 及以上、GNU coreutils、Python 3.11 及以上、Git、curl、支持 xz 的 tar 与 unzip。macOS 自带 Bash 3.2，须另装新版，并在 `PATH` 中排在 `/bin` 之前。
 
 - **JDK 25**，与 CI 一致；使用仓库自带的 Gradle wrapper。Gradle、Android Gradle Plugin 与 Kotlin 版本锁定在 `gradle/wrapper/gradle-wrapper.properties` 和 `gradle/libs.versions.toml`。
 - **Android SDK 平台 37.2**、锁定的 Android Gradle Plugin 所需的 Build-Tools，以及 **NDK r30（`30.0.16248370`）**。应用支持 Android 11 及以上，仅打包 `arm64-v8a`。
@@ -132,9 +146,9 @@ bash scripts/test-verify-netbridge.sh
 python3 -I scripts/test-release-metadata.py
 ```
 
-不带模块前缀的 Gradle 任务覆盖全部模块。Rust 测试链接 `scripts/build-rust-core.sh` 构建的宿主库，请先运行该脚本。Clippy 需在 `core/` 中执行 `rustup component add clippy` 安装。Go race 测试需要主机 C 编译器。
+以上是 Android 与共用内核的检查，Windows 的检查见 [windows/README.md](windows/README.md#checks)。不带模块前缀的 Gradle 任务覆盖全部模块。Rust 测试链接 `scripts/build-rust-core.sh` 构建的宿主库，请先运行该脚本。Clippy 需在 `core/` 中执行 `rustup component add clippy` 安装。Go race 测试需要主机 C 编译器。
 
-CI 并行构建 Rust 核心和 Go 网络桥接，同时执行 Rust 测试、Clippy 与模块依赖方向检查。网络桥接任务包含 Go race 测试。两项构建完成后，CI 组装 Debug APK，执行 JVM 测试与 Android Lint，再校验 APK 的随包字体、16 KB 对齐、核心库和声明文件。旧版应用另跑一次 Android Lint。
+CI 并行构建 Rust 核心和 Go 网络桥接，同时执行 Rust 测试、Clippy 与模块依赖方向检查。网络桥接任务包含 Go race 测试。两项构建完成后，CI 组装 Debug APK，执行 JVM 测试与 Android Lint，再校验 APK 的随包字体、16 KB 对齐、核心库和声明文件。旧版应用另跑一次 Android Lint。Windows 任务构建应用与安装程序，执行 Rust 与 C# 测试，再安装、启动、覆盖安装并卸载。
 
 拉取请求只读取构建缓存，只有推送到 `main` 时才写入缓存。推送到 `main` 和发版时还会独立重建核心，逐字节比对 Android 核心库、Kotlin 绑定和声明文件。
 
@@ -144,23 +158,25 @@ Android 仪器测试工作流每周在模拟器上运行一次，也可手动启
 
 联网执行 `python3 scripts/audit-vt.py` 可核对原生依赖的上游通告，覆盖 Zig 包和内嵌 C/C++。安全巡检也会执行该命令。遇到新增或修订的通告，请按锁定版本和目标架构评估后再更新 `scripts/vt-advisories.json`。公开通告源可能不完整。
 
-发布工作流重新执行 Rust 测试，检查包名、正式签名、原生库和字体，并下载校验迁移所需的 v0.3.0 安装包。每版只发布一个 `moke-terminal-<tag>.apk`，附构建来源证明。
+发布工作流重新执行 Rust 测试，检查包名、正式签名、原生库和字体，并下载校验迁移所需的 v0.3.0 安装包。Windows 任务从同一个 tag 构建并测试未签名的 x64 安装程序。每版发布 `moke-terminal-<tag>.apk`、`moke-terminal-<tag>-windows-x64-setup.exe`、`release-notes.json` 与 `SHA256SUMS.txt`，附构建来源证明。
 
 ## 代码约定
 
-- 协议、连接规则、传输与存储数据放在 `core/`。`app/` 负责界面与 Android 系统能力，并实现 `terminal-view/` 的 `TerminalSession`、`TerminalEngine` 与 `DrawSource` 接口。
+- 协议、连接规则、传输与存储数据放在 `core/`，各系统遵循同一套规则。`app/` 负责界面与 Android 系统能力，并实现 `terminal-view/` 的 `TerminalSession`、`TerminalEngine` 与 `DrawSource` 接口。`windows/` 负责 Windows 的界面、绘制与系统能力。
 - 尽量减少对内置 Apache-2.0 模块 `terminal-view/` 的修改，必要改动在模块 README 中说明。
 - 构建时会拒绝 `core/` 与 `netbridge/` 引入 GPL、AGPL 或 LGPL 依赖，可选用宽松许可的 Rust crate 除外。改动涉及 [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES.zh-CN.md) 所列组件时，同步更新中英两版。
 - 随 APK 提供的许可文本由构建脚本从 Rust、Go 与文件查看器依赖的锁定源码中收集。Android 库、字体与 `terminal-view/` 的文本在 `app/src/main/assets/notices/app.txt` 中维护，修改后须对照上游许可核对，并更新 `scripts/app-notices.sha256`。以下情况构建会失败：找不到组件自身的许可；组件没有版权行且未在 `scripts/notices.py` 中注明；其中登记的文件或版权行不见了；没有列出某个 Android 库的组名。这些检查不能发现缺少的每一份文件和上游的全部署名，也看不出已列出的组中新增组件的许可是否不同，新增和升级依赖时须人工核对源码。
 - 提交标题用一句简短的英文祈使句说明改动，正文写原因。发版与文档可用 `chore:`、`docs:` 前缀。
 - Kotlin 遵循官方代码风格（`kotlin.code.style=official`）。
-- 界面文字一律放进 `res/values` 与其他各 `res/values-*`，同一次改动中补齐。不熟悉的语言可用机器翻译。用简短的书面语说明发生了什么、接下来怎么做，不写内部机制和实现限制。
+- Android 的界面文字一律放进 `res/values` 与其他各 `res/values-*`，同一次改动中补齐。不熟悉的语言可用机器翻译。用简短的书面语说明发生了什么、接下来怎么做，不写内部机制和实现限制。
 
 ## 翻译
 
-界面文案的英文在 `app/src/main/res/values/`，其他语言各有一个 `values-*` 目录，文件与条目名相同。译文有误请提 Issue，写明语言、现在的文字和建议的改法。
+Android 界面文案的英文在 `app/src/main/res/values/`，其他语言各有一个 `values-*` 目录，文件与条目名相同。译文有误请提 Issue，写明语言、现在的文字和建议的改法。
 
-新增语言还需加入 `LocaleManager.kt` 的 `Language`、`languages.xml` 和 `ResourceConsistencyTest`，后者会检查有无遗漏，以及参数和复数形式是否正确。
+Windows 应用有简体中文和英语，两种文字并排写在 `windows/app/` 的 `Strings.cs`、`HostStrings.cs` 与 `AboutStrings.cs` 中。
+
+Android 新增语言还需加入 `LocaleManager.kt` 的 `Language`、`languages.xml` 和 `ResourceConsistencyTest`，后者会检查有无遗漏，以及参数和复数形式是否正确。
 
 - `%1$s` 这类占位符原样保留，可按句子需要调整顺序。
 - 协议与产品名称不翻译。
@@ -168,10 +184,10 @@ Android 仪器测试工作流每周在模拟器上运行一次，也可手动启
 
 ## 发布规范
 
-- 正式版 tag 使用 `vX.Y.Z`，预发布使用 `vX.Y.Z-rc.1` 之类的 SemVer 后缀；`versionName` 等于去掉前导 `v` 的 tag。
+- 正式版 tag 使用 `vX.Y.Z`，预发布使用 `vX.Y.Z-rc.1` 之类的 SemVer 后缀；`app/build.gradle.kts` 的 `versionName` 与 `windows/app/MokeTerminal.csproj` 的 `Version` 都等于去掉前导 `v` 的 tag。
 - 每个分发的 APK 都必须递增 `versionCode`，同一 `X.Y.Z` 的预发布转正式版也不例外。
 - 带 SemVer 后缀的 tag 发布为 GitHub Pre-release，不占用 Latest。应用内默认检查最新正式版，用户可在设置中开启包含预览版。
-- 打 tag 前更新 `CHANGELOG.md` 与 `CHANGELOG.zh-CN.md`，两份条目与次序相同，并执行上述测试、Debug 构建与 lint。每个版本下按平台写 `### Android` 或 `### Windows`，各自先写一至三条要点，其余归入 `####` 分组，每条一行、以 `- ` 开头。发布工作流校验 tag 与 `versionName`，发布签名 APK、中英双语的说明页，以及按平台和语言存放说明的 `release-notes.json`。
+- 打 tag 前更新 `CHANGELOG.md` 与 `CHANGELOG.zh-CN.md`，两份条目与次序相同，并执行上述测试、Debug 构建与 lint。每个版本下按平台写 `### Android` 或 `### Windows`，各自先写一至三条要点，其余归入 `####` 分组，每条一行、以 `- ` 开头。发布工作流校验 tag 与这两处版本，发布签名 APK、Windows 安装程序、中英双语的说明页，以及按平台和语言存放说明的 `release-notes.json`。
 
 ## 许可
 
