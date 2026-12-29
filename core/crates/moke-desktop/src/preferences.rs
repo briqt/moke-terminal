@@ -17,6 +17,8 @@ pub struct Settings {
     pub shells: Preferences,
     pub appearance: Map<String, Value>,
     pub terminal: Terminal,
+    #[serde(skip_serializing_if = "Map::is_empty")]
+    pub updates: Map<String, Value>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -70,7 +72,10 @@ fn valid(key: &str, v: &Value) -> bool {
         "terminalTransparent" => v.is_boolean(),
         "sidebarWidth" => matches!(v.as_u64(), Some(200..=360)),
         "collapsed" | "transparent" | "newTabAtHome" | "confirmClose" | "copyOnSelect"
-        | "rightClickPaste" | "tmuxScroll" | "restoreWindow" | "highContrast" => v.is_boolean(),
+        | "rightClickPaste" | "tmuxScroll" | "restoreWindow" | "highContrast" | "checkUpdates"
+        | "previewUpdates" => v.is_boolean(),
+        // When a check last had an outcome, in seconds since 1970, and what it found.
+        "updateCheck" => v["at"].is_u64() && v["tag"].as_str().is_some_and(|tag| tag.len() <= 64),
         #[cfg(windows)]
         "window" => crate::windows::window_bounds(v),
         "schemeDark" => v.as_str().is_some_and(|id| {
@@ -106,6 +111,10 @@ pub fn read(s: &Settings) -> Value {
     data["highContrast"] = false.into();
     data["terminalTransparent"] = false.into();
     data["terminalOpacity"] = 30.into();
+    data["checkUpdates"] = true.into();
+    // Up to the window: those who run a preview want the next one.
+    data["previewUpdates"] = Value::Null;
+    data["updateCheck"] = json!({"at": 0, "tag": ""});
     for key in [
         "terminalTransparent",
         "terminalOpacity",
@@ -122,10 +131,15 @@ pub fn read(s: &Settings) -> Value {
         "restoreWindow",
         "sidebarWidth",
         "collapsed",
+        "checkUpdates",
+        "previewUpdates",
+        "updateCheck",
         #[cfg(windows)]
         "window",
     ] {
-        let fields = if matches!(
+        let fields = if matches!(key, "checkUpdates" | "previewUpdates" | "updateCheck") {
+            &s.updates
+        } else if matches!(
             key,
             "copyOnSelect" | "defaultHostName" | "rightClickPaste" | "tmuxScroll" | "restoreWindow"
         ) {
@@ -227,6 +241,9 @@ impl<'a> Patch<'a> {
                 "copyOnSelect" | "defaultHostName" | "rightClickPaste" | "tmuxScroll"
                 | "restoreWindow" => {
                     settings.terminal.extra.insert(k.clone(), v.clone());
+                }
+                "checkUpdates" | "previewUpdates" | "updateCheck" => {
+                    settings.updates.insert(k.clone(), v.clone());
                 }
                 #[cfg(windows)]
                 "window" if self.admin_window => {

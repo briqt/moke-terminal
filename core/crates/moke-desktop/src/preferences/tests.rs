@@ -222,6 +222,40 @@ fn a_dark_only_choice_preserves_the_light_scheme() {
 }
 
 #[test]
+fn update_checks_are_on_and_keep_what_they_found() {
+    let mut s = Settings::default();
+    let first = read(&s);
+    assert_eq!(first["checkUpdates"], true);
+    // Nothing was chosen, so the window goes by its own version.
+    assert_eq!(first["previewUpdates"], Value::Null);
+    assert_eq!(first["updateCheck"], json!({"at":0,"tag":""}));
+    assert!(serde_json::to_value(&s).unwrap().get("updates").is_none());
+    let found = json!({"at":1_798_600_000_u64,"tag":"v1.2.0"});
+    let patch = json!({"checkUpdates":false,"previewUpdates":false,"updateCheck":found});
+    Patch::new(&patch, |_| unreachable!())
+        .unwrap()
+        .apply(&mut s, &mut Default::default());
+    let saved: Settings =
+        serde_json::from_value(serde_json::to_value(&s).unwrap()).expect("settings");
+    let now = read(&saved);
+    for key in ["checkUpdates", "previewUpdates", "updateCheck"] {
+        assert_eq!(now[key], patch[key], "{key}");
+    }
+    for invalid in [
+        json!({"checkUpdates":1}),
+        json!({"previewUpdates":Value::Null}),
+        json!({"updateCheck":{"at":-1,"tag":""}}),
+        json!({"updateCheck":{"at":1}}),
+        json!({"updateCheck":{"at":1,"tag":"v".repeat(65)}}),
+    ] {
+        assert!(
+            Patch::new(&invalid, |_| unreachable!()).is_err(),
+            "{invalid}"
+        );
+    }
+}
+
+#[test]
 fn remote_default_roundtrip_and_reset_do_not_require_a_shell() {
     let mut settings = Settings::default();
     for value in [

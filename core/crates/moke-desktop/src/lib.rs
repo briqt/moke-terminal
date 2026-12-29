@@ -13,6 +13,7 @@ pub mod paste;
 pub mod protocol;
 pub mod remote;
 pub mod transfer;
+pub mod update;
 pub mod window;
 pub use moke_domain::{colors, local_shell};
 

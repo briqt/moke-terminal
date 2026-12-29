@@ -1,0 +1,283 @@
+// Copyright (C) 2026 briqt
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Update checks for windows that are not written in Rust, as questions and answers in JSON. The
+//! window makes the requests, and asks again with what has come of them until it gets no other.
+use moke_domain::update::*;
+use serde_json::{Value, json};
+
+/// Seconds from one automatic check to the next.
+const INTERVAL: u64 = 6 * 60 * 60;
+
+/// Answers `check`, `details` and `remembered`. None if the question makes no sense.
+pub fn answer(question: &Value, target: PackageTarget) -> Option<Value> {
+    let text = |key: &str| question[key].as_str();
+    match text("ask")? {
+        "check" => {
+            let previews = question["previews"].as_bool()?;
+            let step = check_step(text("current")?, previews, &replies(question)?);
+            Some(match step {
+                CheckStep::Ask { request } => json!({"request": wire(request)}),
+                CheckStep::Done { outcome } => checked(outcome),
+            })
+        }
+        "details" => details(text("tag")?, text("language")?, &replies(question)?, target),
+        // What an earlier run found, and whether it is time to look again.
+        "remembered" => {
+            let (at, now) = (question["at"].as_u64()?, question["now"].as_u64()?);
+            let page = format!("{REPOSITORY}/releases/tag/{}", text("tag")?);
+            let current = text("current")?;
+            let mut found = match check_releases(ReleaseSource::Redirect, &page, current, true) {
+                UpdateCheck::Newer { release } => checked(CheckOutcome::Newer { release }),
+                _ => json!({"state": "current"}),
+            };
+            // A clock that was set back does not put it off.
+            found["due"] = (now < at || now - at >= INTERVAL).into();
+            Some(found)
+        }
+        _ => None,
+    }
+}
+
+fn checked(outcome: CheckOutcome) -> Value {
+    let failed = |reason: &str| json!({"state": "failed", "reason": reason});
+    match outcome {
+        CheckOutcome::Current => json!({"state": "current"}),
+        CheckOutcome::Newer { release } => {
+            json!({"state": "newer", "tag": release.tag, "page": release.page})
+        }
+        CheckOutcome::Failed { reason } => match reason {
+            CheckFailure::NoReleases => failed("none"),
+            CheckFailure::Server { status: 403 | 429 } => failed("limited"),
+            CheckFailure::Server { .. } => failed("server"),
+            CheckFailure::Unreadable => failed("unreadable"),
+            CheckFailure::Timeout => failed("timeout"),
+            CheckFailure::Certificate => failed("certificate"),
+            CheckFailure::Network => failed("network"),
+        },
+    }
+}
+
+/// What the panel can say about a release. Each part is left out when it could not be read. The size
+/// comes with the request for the notes.
+fn details(
+    tag: &str,
+    language: &str,
+    replies: &[UpdateReply],
+    target: PackageTarget,
+) -> Option<Value> {
+    let request = contents_request(tag)?;
+    let Some(first) = replies.first() else {
+        return Some(json!({"request": wire(request)}));
+    };
+    let contents = body(first).and_then(|text| release_contents(text, tag, target));
+    let mut known = json!({});
+    if let Some(contents) = contents {
+        known["package"] = contents.package_bytes.is_some().into();
+        known["bytes"] = contents.package_bytes.unwrap_or(0).into();
+    }
+    match (notes_request(tag, contents), replies.get(1)) {
+        (Some(request), None) => known["request"] = wire(request),
+        (Some(_), Some(second)) => {
+            if let Some(notes) =
+                body(second).and_then(|text| release_notes(text, tag, target.platform, language))
+            {
+                let group = |c: &ReleaseChanges| json!({"title": c.title, "items": c.items});
+                known["notes"] = json!({"summary": notes.summary,
+                    "changes": notes.changes.iter().map(group).collect::<Vec<_>>()});
+            }
+        }
+        (None, _) => (),
+    }
+    Some(known)
+}
+
+fn body(reply: &UpdateReply) -> Option<&str> {
+    match reply {
+        UpdateReply::Answer {
+            status: 200..=299,
+            text,
+        } => Some(text),
+        _ => None,
+    }
+}
+
+fn wire(request: UpdateRequest) -> Value {
+    json!({"url": request.url, "userAgent": request.user_agent, "accept": request.accept,
+        "limit": request.limit, "follow": request.follow})
+}
+
+fn replies(question: &Value) -> Option<Vec<UpdateReply>> {
+    let read = |reply: &Value| {
+        if let Some(reason) = reply["missing"].as_str() {
+            let reason = match reason {
+                "timeout" => NoAnswer::Timeout,
+                "certificate" => NoAnswer::Certificate,
+                "network" => NoAnswer::Network,
+                _ => NoAnswer::Other,
+            };
+            return Some(UpdateReply::Missing { reason });
+        }
+        Some(UpdateReply::Answer {
+            status: reply["status"].as_u64()?.try_into().ok()?,
+            text: reply["text"].as_str()?.into(),
+        })
+    };
+    question["replies"].as_array()?.iter().map(read).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const X64: PackageTarget = PackageTarget {
+        platform: Platform::Windows,
+        arch: Arch::X64,
+        kind: PackageKind::Exe,
+    };
+    const PAGE: &str = "https://github.com/briqt/moke-terminal/releases/tag/v1.2.0-rc.2";
+    const NOTES: &str = include_str!("../../moke-domain/tests/fixtures/update/release-notes.json");
+
+    fn ask(question: Value) -> Value {
+        answer(&question, X64).unwrap()
+    }
+
+    #[test]
+    fn a_check_goes_on_until_it_has_an_outcome() {
+        let check = |replies: Value| {
+            ask(json!({"ask":"check","current":"1.2.0-rc.1","previews":true,"replies":replies}))
+        };
+        let first = check(json!([]));
+        assert_eq!(
+            first["request"],
+            json!({"url":"https://api.github.com/repos/briqt/moke-terminal/releases?per_page=20",
+                "userAgent":"moke-terminal","accept":"application/vnd.github+json",
+                "limit":4 * 1024 * 1024,"follow":true})
+        );
+        let refused = json!({"status":403,"text":""});
+        let second = check(json!([refused]));
+        assert_eq!(
+            second["request"]["url"],
+            "https://github.com/briqt/moke-terminal/releases.atom"
+        );
+        assert_eq!(second["request"]["accept"], Value::Null);
+        assert_eq!(
+            check(json!([refused, {"missing":"timeout"}])),
+            json!({"state":"failed","reason":"limited"})
+        );
+        let list = json!([{"tag_name":"v1.2.0-rc.2","html_url":PAGE}]).to_string();
+        assert_eq!(
+            check(json!([{"status":200,"text":list}])),
+            json!({"state":"newer","tag":"v1.2.0-rc.2","page":PAGE})
+        );
+        // Each failure has its own sentence.
+        for (reply, reason) in [
+            (json!({"missing":"timeout"}), "timeout"),
+            (json!({"missing":"certificate"}), "certificate"),
+            (json!({"missing":"network"}), "network"),
+            (json!({"missing":"later"}), "unreadable"),
+            (json!({"status":404,"text":""}), "none"),
+            (json!({"status":500,"text":""}), "server"),
+        ] {
+            let failed = json!({"state":"failed","reason":reason});
+            assert_eq!(check(json!([reply])), failed);
+        }
+        for reason in [
+            "limited",
+            "timeout",
+            "certificate",
+            "network",
+            "unreadable",
+            "none",
+            "server",
+        ] {
+            let own = crate::message::text(&format!("update.{reason}"), false);
+            assert_ne!(own, crate::message::text(reason, false), "{reason}");
+            assert!(own.is_some(), "{reason}");
+        }
+    }
+
+    #[test]
+    fn details_hold_what_could_be_read() {
+        let details = |language: &str, replies: Value| {
+            ask(json!({"ask":"details","tag":"v1.2.0-rc.2","language":language,"replies":replies}))
+        };
+        assert!(details("zh", json!([]))["request"].is_object());
+        let name = "moke-terminal-v1.2.0-rc.2-windows-x64-setup.exe";
+        let release = |names: &[&str]| {
+            let assets: Vec<_> = names
+                .iter()
+                .map(|name| json!({"name":name,"size":30_000_000}))
+                .collect();
+            json!({"status":200,"text":json!({"assets":assets}).to_string()})
+        };
+        let whole = release(&[name, "release-notes.json"]);
+        let known = details("zh", json!([whole]));
+        assert_eq!(
+            (&known["package"], &known["bytes"]),
+            (&json!(true), &json!(30_000_000))
+        );
+        assert!(known["request"].is_object());
+        let notes = json!({"status":200,"text":NOTES});
+        for (language, title) in [("zh", "新增"), ("en", "Added")] {
+            let all = details(language, json!([whole, notes]));
+            assert_eq!(all["request"], Value::Null);
+            assert_eq!(all["bytes"], 30_000_000);
+            assert_eq!(all["notes"]["changes"][0]["title"], title);
+            assert!(all["notes"]["summary"][0].is_string());
+        }
+        // Without notes there is nothing more to ask for, and without a list they may still be there.
+        assert_eq!(
+            details("en", json!([release(&[name])])),
+            json!({"package":true,"bytes":30_000_000})
+        );
+        assert_eq!(
+            details("en", json!([release(&["other.exe"])])),
+            json!({"package":false,"bytes":0})
+        );
+        let refused = json!({"status":403,"text":""});
+        assert!(details("en", json!([refused]))["request"].is_object());
+        let late = details("en", json!([refused, notes]));
+        assert!(late["notes"].is_object() && late["package"].is_null());
+        assert_eq!(
+            details("en", json!([refused, {"missing":"network"}])),
+            json!({})
+        );
+    }
+
+    #[test]
+    fn what_was_found_counts_until_it_is_installed() {
+        let remembered = |tag: &str, current: &str, at: u64, now: u64| {
+            ask(json!({"ask":"remembered","tag":tag,"current":current,"at":at,"now":now}))
+        };
+        let found = remembered("v1.2.0-rc.2", "1.2.0-rc.1", 100_000, 100_000 + INTERVAL - 1);
+        assert_eq!(
+            found,
+            json!({"state":"newer","tag":"v1.2.0-rc.2","page":PAGE,"due":false})
+        );
+        for (tag, current) in [
+            ("v1.2.0-rc.2", "1.2.0-rc.2"),
+            ("v1.2.0-rc.2", "1.2.0"),
+            ("", "1.0.0"),
+            ("v9.0.0/../../../other", "1.0.0"),
+        ] {
+            assert_eq!(remembered(tag, current, 0, 0)["state"], "current", "{tag}");
+        }
+        assert_eq!(remembered("", "1.0.0", 0, INTERVAL)["due"], true);
+        assert_eq!(remembered("", "1.0.0", 100_000, 99_000)["due"], true);
+    }
+
+    #[test]
+    fn a_question_without_sense_has_no_answer() {
+        for question in [
+            json!({}),
+            json!({"ask":"other"}),
+            json!({"ask":"check","current":"1.0.0","previews":true}),
+            json!({"ask":"check","current":"1.0.0","previews":true,"replies":[{}]}),
+            json!({"ask":"check","current":"1.0.0","previews":true,"replies":[{"status":99_999,"text":""}]}),
+            json!({"ask":"details","tag":"nightly","language":"en","replies":[]}),
+        ] {
+            assert_eq!(answer(&question, X64), None, "{question}");
+        }
+    }
+}

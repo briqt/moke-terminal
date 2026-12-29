@@ -614,6 +614,38 @@ const TEXTS: &[Entry] = &[
         "无法刷新 Shell 列表。",
         "Couldn't refresh the shell list.",
     ),
+    // Checking for updates.
+    Entry(&["update.none"], "暂无公开版本。", "No public releases."),
+    Entry(
+        &["update.limited"],
+        "请求过于频繁，请稍后重试。",
+        "Too many requests. Try again later.",
+    ),
+    Entry(
+        &["update.server"],
+        "服务器暂时不可用，请稍后重试。",
+        "The server is unavailable. Try again later.",
+    ),
+    Entry(
+        &["update.unreadable"],
+        "无法读取版本信息。",
+        "Couldn't read the version info.",
+    ),
+    Entry(
+        &["update.timeout"],
+        "连接超时。",
+        "The connection timed out.",
+    ),
+    Entry(
+        &["update.certificate"],
+        "服务器证书不受信任。",
+        "The server certificate isn't trusted.",
+    ),
+    Entry(
+        &["update.network"],
+        "无法连接服务器，请检查网络。",
+        "Couldn't reach the server. Check your network.",
+    ),
     // Crash reports.
     Entry(
         &["report.clipboard"],
