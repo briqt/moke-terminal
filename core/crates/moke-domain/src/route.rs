@@ -167,20 +167,22 @@ pub fn count_network_users(
 }
 
 pub fn count_key_users(id: &str, hosts: &[RouteHost]) -> i32 {
-    if blank(id) {
-        return 0;
-    }
+    key_user_indices(id, hosts).count() as i32
+}
+
+/// Direct and indirect users in catalog order. A shared key on both
+/// hops still counts the destination only once.
+pub fn key_user_indices<'a>(id: &'a str, hosts: &'a [RouteHost]) -> impl Iterator<Item = usize> + 'a {
     let by_id: HashMap<_, _> = hosts.iter().map(|h| (&h.id, h)).collect();
-    hosts
-        .iter()
-        .filter(|h| {
-            let jump = by_id
-                .get(&h.jump_id)
-                .filter(|j| !blank(&h.jump_id) && h.id != j.id && !j.telnet && blank(&j.jump_id));
-            stored_key_id(&h.auth, h.telnet) == Some(id)
-                || jump.is_some_and(|j| stored_key_id(&j.auth, j.telnet) == Some(id))
-        })
-        .count() as i32
+    let valid = !blank(id);
+    hosts.iter().enumerate().filter_map(move |(index, h)| {
+        let jump = by_id
+            .get(&h.jump_id)
+            .filter(|j| !blank(&h.jump_id) && h.id != j.id && !j.telnet && blank(&j.jump_id));
+        (valid && (stored_key_id(&h.auth, h.telnet) == Some(id)
+            || jump.is_some_and(|j| stored_key_id(&j.auth, j.telnet) == Some(id))))
+            .then_some(index)
+    })
 }
 
 pub fn dangling_jump_rows(hosts: &[RouteHost]) -> Vec<u32> {
