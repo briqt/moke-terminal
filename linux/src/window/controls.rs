@@ -543,7 +543,20 @@ impl Window {
         c.sources.set_visible(!cards.is_empty());
         for card in &cards {
             let mode = card["mode"].as_str().unwrap_or_default();
+            let unreadable = card["reason"] == "systemConfigUnreadable";
             let subtitle = match mode {
+                "local" if unreadable => {
+                    let mut summary = format!(
+                        "{} · {}",
+                        tr("Requires local SSH", "需使用本机 SSH"),
+                        message("systemConfigUnreadable")
+                    );
+                    if let Some(path) = card["reasonFile"].as_str().filter(|s| !s.is_empty()) {
+                        summary.push('\n');
+                        summary.push_str(path);
+                    }
+                    summary
+                }
                 "native" => format!(
                     "{}@{} · {}",
                     card["user"].as_str().unwrap_or_default(),
@@ -563,7 +576,7 @@ impl Window {
             let row = adw::ActionRow::builder()
                 .use_markup(false)
                 .title_lines(1)
-                .subtitle_lines(1)
+                .subtitle_lines(if unreadable { 0 } else { 1 })
                 .title(card["name"].as_str().unwrap_or_default())
                 .subtitle(subtitle)
                 .activatable(mode == "native")
