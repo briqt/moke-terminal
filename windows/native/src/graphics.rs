@@ -5,9 +5,11 @@
 #[cfg(debug_assertions)]
 mod fault;
 pub(super) mod material;
+mod text;
 use super::*;
 use moke_vt::{Frame, Point, Width};
 use std::{collections::HashMap, time::Duration};
+use text::{Layouts, Room};
 use windows::Win32::Graphics::Gdi;
 use windows::Win32::{
     Foundation::{HMODULE, RECT},
@@ -312,6 +314,44 @@ impl Scene {
         self.selection
             .is_some_and(|(a, b)| (a.row, a.col) <= (row, col) && (row, col) <= (b.row, b.col))
     }
+    fn highlight(&self, line: i32, col: u16) -> Option<moke_vt::engine::Highlight> {
+        *self.highlights.get(line as usize)?.get(col as usize)?
+    }
+    /// The room of a symbol of one cell. Text and wide characters have none.
+    fn room(&self, cells: &[moke_vt::Cell], line: i32, cursor: bool) -> Option<Room> {
+        use moke_vt::engine::{Borrow, symbol};
+        let cell = cells.first()?;
+        let mut chars = cell.text.chars();
+        if cell.width != Width::Single
+            || !chars.next().is_some_and(|c| symbol(c as u32))
+            || chars.next().is_some()
+        {
+            return None;
+        }
+        let side = |c: &moke_vt::Cell| {
+            let reversed = self.frame.modes.reverse ^ (c.style.flags & 16 != 0);
+            Borrow {
+                style: c.style,
+                background: packed(if reversed {
+                    self.palette(c.style.fg, self.ink())
+                } else {
+                    self.palette(c.style.bg, self.paper())
+                }),
+                covered: self.selected(line + self.frame.first, c.col)
+                    || self.highlight(line, c.col).is_some(),
+                cursor: cursor && c.col == self.frame.cursor.col,
+            }
+        };
+        let blank = cells.get(1).filter(|next| match next.width {
+            Width::Padding => true,
+            Width::Single => matches!(next.text.as_str(), "" | " "),
+            _ => false,
+        });
+        Some(match blank {
+            Some(next) if side(cell).mask(side(next)) == 3 => Room::Next,
+            _ => Room::Cell,
+        })
+    }
     fn changed(&self, old: &Self, line: usize) -> bool {
         let n = line as i32;
         self.frame.rows.get(line) != old.frame.rows.get(line)
@@ -333,55 +373,6 @@ impl Scene {
                     s.selection
                         .is_some_and(|(a, b)| (a.row..=b.row).contains(&(n + s.frame.first)))
                 })
-    }
-}
-
-#[derive(Default)]
-struct Layouts {
-    // A bounded cache of short runs. Larger text is transient.
-    cells: HashMap<(char, usize), IDWriteTextLayout>,
-    formats: Vec<IDWriteTextFormat>,
-}
-impl Layouts {
-    fn for_size(text: &IDWriteFactory, s: Size) -> Result<Self> {
-        unsafe {
-            let mut layouts = Layouts::default();
-            let mut fonts = None;
-            text.GetSystemFontCollection(&mut fonts, false)?;
-            let mut found = windows_core::BOOL::default();
-            if let Some(fonts) = fonts {
-                let mut index = 0;
-                fonts.FindFamilyName(w!("Cascadia Mono"), &mut index, &mut found)?;
-            }
-            let family = if found.as_bool() {
-                w!("Cascadia Mono")
-            } else {
-                w!("Consolas")
-            };
-            for style in 0..4 {
-                let fmt = text.CreateTextFormat(
-                    family,
-                    None,
-                    if style & 1 != 0 {
-                        DWRITE_FONT_WEIGHT_BOLD
-                    } else {
-                        DWRITE_FONT_WEIGHT_NORMAL
-                    },
-                    if style & 2 != 0 {
-                        DWRITE_FONT_STYLE_ITALIC
-                    } else {
-                        DWRITE_FONT_STYLE_NORMAL
-                    },
-                    DWRITE_FONT_STRETCH_NORMAL,
-                    s.half_points() as f32 * s.dpi as f32 / 144.,
-                    w!(""),
-                )?;
-                fmt.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
-                fmt.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
-                layouts.formats.push(fmt);
-            }
-            Ok(layouts)
-        }
     }
 }
 
@@ -608,8 +599,8 @@ impl Painter<'_> {
         text: &str,
         style: usize,
         origin: Vector2,
-        w: f32,
-        h: f32,
+        (w, h): (f32, f32),
+        room: Option<Room>,
         ink: Rgb,
     ) -> Result<()> {
         let (x, y) = (origin.X, origin.Y);
@@ -673,32 +664,11 @@ impl Painter<'_> {
                 }
                 return Ok(());
             }
-            let key = (first, style);
-            let cached = if single {
-                self.layouts.cells.get(&key)
-            } else {
-                None
-            };
-            let layout = match cached {
-                Some(layout) => layout.clone(),
-                None => {
-                    let units = text.encode_utf16().collect::<Vec<_>>();
-                    let layout =
-                        self.text
-                            .CreateTextLayout(&units, &self.layouts.formats[style], w, h)?;
-                    if single {
-                        if self.layouts.cells.len() >= 4096 {
-                            self.layouts.cells.clear()
-                        }
-                        self.layouts.cells.insert(key, layout.clone());
-                    }
-                    layout
-                }
-            };
+            let glyph = self.layouts.glyph(self.text, text, style, (w, h), room)?;
             self.brush.SetColor(&color(ink, 1.));
             self.target.DrawTextLayout(
-                point(x, y),
-                &layout,
+                point(x + glyph.x, y),
+                &glyph.layout,
                 &self.brush,
                 D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
             );
@@ -729,7 +699,7 @@ impl Painter<'_> {
         // Fill the whole row before drawing ink, so overhangs survive.
         for background in [true, false] {
             let mut run: Option<(f32, f32, Rgb)> = None;
-            for c in &row.cells {
+            for (index, c) in row.cells.iter().enumerate() {
                 if matches!(c.width, Width::Tail | Width::Padding) {
                     continue;
                 }
@@ -759,12 +729,7 @@ impl Painter<'_> {
                         [177, 211, 254]
                     };
                 }
-                if !selected
-                    && let Some(Some(mark)) = s
-                        .highlights
-                        .get(line as usize)
-                        .and_then(|row| row.get(c.col as usize))
-                {
+                if !selected && let Some(mark) = s.highlight(line, c.col) {
                     use moke_vt::engine::Highlight;
                     (fg, bg) = match (mark, s.size.light) {
                         (Highlight::Focus, 2) => (
@@ -828,7 +793,9 @@ impl Painter<'_> {
                             packed(bg),
                         ));
                     }
-                    self.glyph(&c.text, (flags & 3) as usize, point(x, y), width, h, fg)?;
+                    let room = s.room(&row.cells[index..], line, cursor);
+                    let origin = point(x, y);
+                    self.glyph(&c.text, (flags & 3) as usize, origin, (width, h), room, fg)?;
                     if flags & 64 != 0 {
                         self.fill(rect(x, y + (h / 2.).round(), width, 1.), fg, 1.)
                     }
@@ -896,7 +863,7 @@ impl Painter<'_> {
                 .map(|c| if c.is_ascii() { w } else { 2. * w })
                 .sum::<f32>();
             self.fill(rect(x, y, width, h), s.paper(), 1.);
-            self.glyph(&s.preedit, 0, point(x, y), width, h, s.ink())?;
+            self.glyph(&s.preedit, 0, point(x, y), (width, h), None, s.ink())?;
             self.fill(rect(x, y + h - 1., width, 1.), s.ink(), 1.);
         }
         Ok(())

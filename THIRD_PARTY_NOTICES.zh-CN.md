@@ -88,7 +88,7 @@ Moke Terminal 包含以下组件，各自保留版权与许可。本页只列主
 
 ### Windows 应用
 
-Windows 应用使用上文的终端引擎与 Rust 内核，不含内置网络、终端视图和文件查看器。许可文本随程序安装，可在「设置 → 关于」中查看：`licenses/rust.txt` 对应 Rust 代码，`licenses/terminal.txt` 对应终端引擎，`licenses/` 中其余文件对应 .NET、Windows App SDK 与 WebView2，`conpty/LICENSE.txt` 对应控制台宿主。版本锁定在 `windows/app/packages.lock.json`、`windows/native/Cargo.lock` 与 `scripts/windows/stage-conpty.py`。
+Windows 应用使用上文的终端引擎与 Rust 内核，不含内置网络、终端视图和文件查看器。许可文本随程序安装，可在「设置 → 关于」中查看：`licenses/rust.txt` 对应 Rust 代码，`licenses/terminal.txt` 对应终端引擎，`licenses/fonts.txt` 对应符号字体，`licenses/` 中其余文件对应 .NET、Windows App SDK 与 WebView2，`conpty/LICENSE.txt` 对应控制台宿主。版本锁定在 `windows/app/packages.lock.json`、`windows/native/Cargo.lock` 与 `scripts/windows/stage-conpty.py`。
 
 | 组件 | 许可 |
 |---|---|
@@ -106,6 +106,8 @@ Windows 应用使用上文的终端引擎与 Rust 内核，不含内置网络、
 | [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) | SIL OFL 1.1；官方 v2.304 可变字体，去掉了 ExtraLight 与 ExtraBold 两个命名实例 |
 | [Noto Sans Symbols 2](https://github.com/notofonts/symbols) | SIL OFL 1.1；未修改 |
 | [Symbols Nerd Font Mono](https://github.com/ryanoasis/nerd-fonts) | MIT；官方 v3.4.0 Regular，未修改。所含图标集另有各自许可，列于 `app.txt` |
+
+Windows 应用包含后两种字体，未修改。
 
 ### 按需下载
 
