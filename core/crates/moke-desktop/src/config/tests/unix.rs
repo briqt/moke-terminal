@@ -13,6 +13,28 @@ pub(super) fn mode(path: &Path, bits: u32) {
 }
 
 #[test]
+fn a_pipe_in_place_of_a_file_holds_up_nothing() {
+    let p = Profile::new();
+    let pipe = p.ssh.join("pipe");
+    let made = Command::new("mkfifo").arg(&pipe).status().unwrap();
+    assert!(made.success());
+    let pipe = pipe.to_str().unwrap();
+    let desktop = p.writable();
+    let run = Default::default();
+    desktop.handle().block_on(async {
+        let catalog = &desktop.catalog;
+        let ask = json!({"files":[pipe]});
+        let picked = tokio::time::timeout(Duration::from_secs(2), catalog.preview_import(&ask));
+        assert_eq!(picked.await.unwrap(), Err("file"));
+        let mut ask = json!({"method":"file","name":"id","path":pipe});
+        let input = crate::remote::KeyInput::take(&mut ask).unwrap();
+        let saved = tokio::time::timeout(Duration::from_secs(2), catalog.save_key(input, &run));
+        assert_eq!(saved.await.unwrap(), Err("keyFile"));
+        catalog.finish().await;
+    });
+}
+
+#[test]
 fn ordinary_config_modes_and_system_entry_point_are_distinct() {
     let p = Profile::new();
     let user = p.ssh.join("config");
