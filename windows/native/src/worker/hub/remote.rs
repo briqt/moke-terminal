@@ -38,14 +38,7 @@ impl Hub {
                     .ok_or("stale")?;
                 let shared = self.shared.clone();
                 tokio::spawn(async move {
-                    let result = login
-                        .clear_fingerprint(
-                            job.args["attempt"].as_u64().unwrap(),
-                            job.args["jump"] == true,
-                            job.args["saved"].as_str().unwrap(),
-                            &job.cancel,
-                        )
-                        .await;
+                    let result = login.clear_rejected(&job.args, &job.cancel).await;
                     shared.events.finish(job.id, result);
                 });
             }
@@ -58,10 +51,8 @@ impl Hub {
                 let shared = self.shared.clone();
                 tokio::spawn(async move {
                     let result = match job.op {
-                        Op::Keys => catalog.list_keys().await,
                         Op::CopyPublicKey => copy_public_key(&catalog, &job.args, job.cancel).await,
-                        Op::DeleteKey => catalog.delete_key(&job.args, &job.cancel).await,
-                        Op::Hosts | Op::SaveHost | Op::DeleteHost => {
+                        Op::Hosts | Op::SaveHost | Op::DeleteHost | Op::Keys | Op::DeleteKey => {
                             catalog.command(job.op, &job.args, &job.cancel).await
                         }
                         _ => unreachable!(),

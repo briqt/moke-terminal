@@ -8,7 +8,7 @@ use super::{Foreground, Launch};
 use crate::{
     control::Desktop,
     protocol::*,
-    remote::{Catalog, InputText, Prompt, split_secrets},
+    remote::{Catalog, InputText, KeyInput, Prompt},
 };
 use moke_kernel::{
     rules::{InputResult, Stage},
@@ -65,6 +65,7 @@ struct Command {
     view: u64,
     args: Value,
     prompt: Option<Prompt>,
+    key: Option<Box<KeyInput>>,
     cancel: Flag,
 }
 enum Work {
@@ -161,20 +162,16 @@ impl<W: Wake + Send + Sync + 'static> Host<W> {
         if json.len() > 1024 * 1024 {
             return INVALID;
         }
-        let Some((head, secret)) = split_secrets(json) else {
+        let Some(Request {
+            op,
+            view,
+            args,
+            prompt,
+            key,
+            network_password: None,
+        }) = Request::parse(json)
+        else {
             return INVALID;
-        };
-        let Some((op, view, args)) = Op::parse(&head) else {
-            return INVALID;
-        };
-        if secret.passphrase.is_some() || secret.pem.is_some() {
-            return INVALID;
-        }
-        let prompt = match (op, secret.password, args.get("accept")) {
-            (Op::Answer, Some(s), None) => Some(Prompt::Password(s)),
-            (Op::Answer, None, Some(Value::Bool(b))) => Some(Prompt::Trust(*b)),
-            (Op::Answer, ..) | (_, Some(_), _) => return INVALID,
-            _ => None,
         };
         let permit = match self.tx.try_reserve() {
             Ok(permit) => permit,
@@ -191,6 +188,7 @@ impl<W: Wake + Send + Sync + 'static> Host<W> {
             view,
             args,
             prompt,
+            key,
             cancel,
         }));
         OK
@@ -433,11 +431,8 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                 }
                 Ok(None)
             }
-            Op::Hosts | Op::SaveHost | Op::DeleteHost => {
-                if c.op == Op::SaveHost
-                    && (c.args["tmux"] == true
-                        || c.args.get("auth").is_some_and(|v| v != "password"))
-                {
+            Op::Hosts | Op::SaveHost | Op::DeleteHost | Op::Keys | Op::DeleteKey => {
+                if c.op == Op::SaveHost && c.args["tmux"] == true {
                     return Err("unsupported");
                 }
                 self.desktop
@@ -445,6 +440,22 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                     .command(c.op, &c.args, &c.cancel)
                     .await
                     .map(Some)
+            }
+            Op::SaveKey => self
+                .desktop
+                .catalog
+                .save_key(*c.key.ok_or("invalid")?, &c.cancel)
+                .await
+                .map(Some),
+            Op::ClearFingerprint => {
+                let pane = self
+                    .panes
+                    .get(&view)
+                    .filter(|p| p.stage.terminal() && p.opening.is_none())
+                    .ok_or("stale")?;
+                let (login, _) = pane.remote.as_ref().ok_or("stale")?;
+                login.clear_rejected(&c.args, &c.cancel).await?;
+                Ok(None)
             }
             Op::Answer => {
                 let login = self

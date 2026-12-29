@@ -4,11 +4,24 @@
 use super::*;
 use crate::protocol::Op;
 
+impl Login {
+    pub async fn clear_rejected(&self, args: &Value, cancel: &AtomicBool) -> Result<()> {
+        self.clear_fingerprint(
+            args["attempt"].as_u64().ok_or("invalid")?,
+            args["jump"].as_bool().ok_or("invalid")?,
+            args["saved"].as_str().ok_or("invalid")?,
+            cancel,
+        )
+        .await
+    }
+}
 impl Catalog {
     /// Each edit carries the original card, including its revision.
     pub async fn command(&self, op: Op, args: &Value, cancel: &AtomicBool) -> Result<Value> {
         match op {
             Op::Hosts => self.list().await,
+            Op::Keys => self.list_keys().await,
+            Op::DeleteKey => self.delete_key(args, cancel).await,
             Op::SaveHost => self.save(args, cancel).await,
             Op::DeleteHost => self.delete(args, cancel).await.map(|_| json!({})),
             _ => Err("unsupported"),

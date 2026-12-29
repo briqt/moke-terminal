@@ -363,22 +363,16 @@ impl Host {
         if id == 0 {
             return INVALID;
         }
-        let Some((header, secrets)) = moke_desktop::remote::split_secrets(data) else {
+        let Some(moke_desktop::protocol::Request {
+            op,
+            view,
+            mut args,
+            network_password,
+            key,
+            prompt,
+        }) = moke_desktop::protocol::Request::parse(data)
+        else {
             return INVALID;
-        };
-        let Some((op, view, mut args)) = Op::parse(&header) else {
-            return INVALID;
-        };
-        let key = if op == Op::SaveKey {
-            Some(Box::new(moke_desktop::remote::KeyInput::from_command(
-                args.take(),
-                secrets.passphrase,
-                secrets.pem,
-            )))
-        } else if secrets.passphrase.is_some() || secrets.pem.is_some() {
-            return INVALID;
-        } else {
-            None
         };
         if op == Op::Paste {
             args["sequence"] = clipboard_sequence().into();
@@ -393,7 +387,7 @@ impl Host {
                 .send(Message::NetworkSave(
                     id,
                     args,
-                    secrets.password.unwrap_or_default(),
+                    network_password.unwrap_or_default(),
                     flag,
                 ))
                 .is_err()
@@ -402,16 +396,6 @@ impl Host {
             }
             return OK;
         }
-        let prompt = match (op, secrets.password, args.get("accept")) {
-            (Op::Answer, Some(password), None) => {
-                Some(moke_desktop::remote::Prompt::Password(password))
-            }
-            (Op::Answer, None, Some(serde_json::Value::Bool(accept))) => {
-                Some(moke_desktop::remote::Prompt::Trust(*accept))
-            }
-            (Op::Answer, ..) | (_, Some(_), _) => return INVALID,
-            _ => None,
-        };
         let flag = match self.shared.events.accept(id) {
             Ok(f) => f,
             Err(e) => return e,

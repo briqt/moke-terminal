@@ -60,7 +60,7 @@ impl Pane {
                 .catalog
                 .opening(reference, previous.map(|l| &l.host))
                 .await?;
-            if host.card["tmux"] == true || host.card["auth"] != "password" {
+            if host.card["tmux"] == true {
                 return Err("unsupported");
             }
             let name = host.card["address"].as_str().ok_or("invalid")?.to_owned();
@@ -197,12 +197,13 @@ impl Pane {
         let mut body = json!({"source":self.remote.as_ref().map_or("local",|(l,_)|l.host.card["source"].as_str().unwrap_or("saved")),
             "name":self.name,"title":self.name,"phase":phase,"stage":stage,"attempt":self.attempt,
             "question":self.question,"paneSample":0});
-        if let Some((login, _)) = &self.remote
-            && let Some((saved, presented)) = login.change()
-        {
-            body["oldFingerprint"] = saved.into();
-            body["newFingerprint"] = presented.into();
+        if let Some((login, _)) = &self.remote {
             body["jump"] = login.on_jump().into();
+            body["host"] = login.host.card.clone();
+            if let Some((saved, presented)) = login.change() {
+                body["oldFingerprint"] = saved.into();
+                body["newFingerprint"] = presented.into();
+            }
         }
         if body != self.last {
             events.notify(self.view, "session", body.clone());
