@@ -1,7 +1,7 @@
 #requires -Version 7.4
 # Copyright (C) 2026 briqt
 # SPDX-License-Identifier: GPL-3.0-or-later
-param([string]$Tag, [switch]$Test)
+param([string]$Tag, [switch]$Test, [ValidateSet('x64','arm64')][string]$Arch = 'x64')
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
@@ -13,12 +13,30 @@ if ($Tag -and "v$version" -cne $Tag) { throw 'Windows project version does not m
 
 $out = "$root\build\windows"
 $payload = "$out\app"
-$target = 'x86_64-pc-windows-msvc'
+$Arch = $Arch.ToLowerInvariant()
+$hostInfo = [System.Runtime.InteropServices.RuntimeInformation]
+if ($hostInfo::OSArchitecture.ToString() -ne $Arch -or $hostInfo::ProcessArchitecture.ToString() -ne $Arch) {
+    throw "Use a native $Arch Windows host and PowerShell"
+}
+$rid = "win-$Arch"
+if ($Arch -eq 'arm64') {
+    $target = 'aarch64-pc-windows-msvc'
+    $platform = 'ARM64'
+    $goArch = 'arm64'
+    $vcComponent = 'Microsoft.VisualStudio.Component.VC.Tools.ARM64'
+    $sdkHash = 'a96be4113967276934d3824b673339ed64eb1ec5420b101540453b7d47a235597885541de1cd0aba92d6b7ddb287d98681dbc9fa017cf431a66ec7dd20e6b8be'
+} else {
+    $target = 'x86_64-pc-windows-msvc'
+    $platform = 'x64'
+    $goArch = 'amd64'
+    $vcComponent = 'Microsoft.VisualStudio.Component.VC.Tools.x86.x64'
+    $sdkHash = '0f6f74b00a3a610520f722ae54ef00fdd5039df797eae23f42ed705a0d7d156759ca4aedbf888f5039d60d75e9a547e330e03e3f73a567a06c519fb09237c282'
+    $env:AWS_LC_SYS_PREBUILT_NASM = '1'
+}
 $env:PYTHONUTF8 = '1'
 $env:CARGO_INCREMENTAL = '0'
 $env:CARGO_TARGET_DIR = "$out\target"
 $env:CARGO_PROFILE_DEV_DEBUG = '0'
-$env:AWS_LC_SYS_PREBUILT_NASM = '1'
 $env:MOKE_VT_NATIVE = "$out\vt"
 $env:NUGET_PACKAGES = "$out\packages"
 $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
@@ -42,6 +60,8 @@ function New-TestProfile {
 $failures = [Collections.Generic.List[string]]::new()
 function Invoke-TestSuite($Program, [string[]]$Arguments = @()) {
     New-TestProfile
+    $env:POWERSHELL_TELEMETRY_OPTOUT = '1'
+    $env:POWERSHELL_UPDATECHECK = 'Off'
     $PSNativeCommandUseErrorActionPreference = $false
     & $Program @Arguments
     if ($LASTEXITCODE -ne 0) {
@@ -80,24 +100,34 @@ function Test-RustLibraries {
 
 # Use the Windows image's C++ desktop workload and SDK.
 $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-$vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 `
+$vs = & $vswhere -latest -products '*' -requires $vcComponent `
     Microsoft.VisualStudio.Component.Windows11SDK.26100 -format json | ConvertFrom-Json
 if (!$vs -or !$vs.installationVersion) { throw 'Expected Visual Studio with C++ tools and SDK 26100' }
 $tools = "$($vs.installationPath)\VC\Tools\MSVC"
 $toolset = (Get-Content "$($vs.installationPath)\VC\Auxiliary\Build\Microsoft.VCToolsVersion.default.txt" -Raw).Trim()
-Write-Host "Runner image: $env:ImageOS $env:ImageVersion"
+Write-Host "Runner image: $env:ImageOS $env:ImageVersion ($Arch)"
 Write-Host "Visual Studio $($vs.installationVersion), MSVC $toolset"
-foreach ($name in 'cl.exe','link.exe') {
-    $file = "$tools\$toolset\bin\Hostx64\x64\$name"
+function Test-CompilerSignature($file, $publisher) {
+    $name = Split-Path -Leaf $file
     $hash = Get-FileHash -LiteralPath $file -Algorithm SHA256
     Write-Host "$name SHA256 $($hash.Hash)"
     $signature = Get-AuthenticodeSignature -LiteralPath $file
     $cert = $signature.SignerCertificate
     if ($signature.Status -ne 'Valid' -or !$cert -or
-        $cert.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false) -cne 'Microsoft Corporation' -or
+        $cert.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false) -cne $publisher -or
         ($cert.SubjectName.Decode([System.Security.Cryptography.X509Certificates.X500DistinguishedNameFlags]::UseNewLines) -split '\r?\n') -cnotcontains 'O=Microsoft Corporation') {
         throw "Invalid signature or unexpected publisher for $name"
     }
+}
+foreach ($name in 'cl.exe','link.exe') {
+    Test-CompilerSignature "$tools\$toolset\bin\Host$platform\$platform\$name" 'Microsoft Corporation'
+}
+if ($Arch -eq 'arm64') {
+    # The native assembly sources in aws-lc-sys require clang-cl on Windows on Arm.
+    $clang = "$($vs.installationPath)\VC\Tools\Llvm\ARM64\bin\clang-cl.exe"
+    Test-CompilerSignature $clang 'Microsoft 3rd Party Application Component'
+    $env:CC_aarch64_pc_windows_msvc = $clang
+    & $clang --version
 }
 
 Write-Host '::group::Build the network helper and its notices'
@@ -110,21 +140,22 @@ try {
     git diff --exit-code HEAD -- go.mod go.sum
 } finally { Pop-Location }
 $python = python -I -c "import sys; from pathlib import Path; print(Path(sys.executable).as_posix())"
-& "$env:ProgramFiles\Git\bin\bash.exe" scripts/build-netbridge-host.sh windows amd64 $python
+& "$env:ProgramFiles\Git\bin\bash.exe" scripts/build-netbridge-host.sh windows $goArch $python
 $licenses = New-Item -ItemType Directory "$payload\licenses"
-Copy-Item "$root\build\netbridge\windows-amd64\moke-netbridge.exe" $payload
-Copy-Item "$root\build\netbridge\windows-amd64\moke-netbridge.exe.licenses.txt" "$licenses\network.txt"
+Copy-Item "$root\build\netbridge\windows-$goArch\moke-netbridge.exe" $payload
+Copy-Item "$root\build\netbridge\windows-$goArch\moke-netbridge.exe.licenses.txt" "$licenses\network.txt"
 Write-Host '::endgroup::'
 
 Write-Host '::group::Build the terminal engine'
 python -X utf8 scripts/vt/native.py fetch
 python -X utf8 scripts/vt/native.py build-host $env:MOKE_VT_NATIVE
-python -I scripts/windows/stage-conpty.py $payload
+python -I scripts/windows/stage-conpty.py $payload --arch $Arch
 Write-Host '::endgroup::'
 
 Write-Host '::group::Build the native host and collect notices'
-$env:RUSTUP_TOOLCHAIN = python -I -c "import tomllib; print(tomllib.load(open('core/rust-toolchain.toml', 'rb'))['toolchain']['channel'])"
-Get-VerifiedFile "https://static.rust-lang.org/dist/channel-rust-$env:RUSTUP_TOOLCHAIN.toml" `
+$channel = python -I -c "import tomllib; print(tomllib.load(open('core/rust-toolchain.toml', 'rb'))['toolchain']['channel'])"
+$env:RUSTUP_TOOLCHAIN = "$channel-$target"
+Get-VerifiedFile "https://static.rust-lang.org/dist/channel-rust-$channel.toml" `
     "$out\rust.toml" '5b7037aed7436905b9c8ebc5af92554df9e045408a294a8f08f216ff7687d273'
 rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal --component rust-docs --no-self-update
 # rustup authenticates its downloads against its manifest. Compare the
@@ -159,16 +190,16 @@ try {
 } finally { Pop-Location }
 Write-Host '::endgroup::'
 
-Write-Host '::group::Publish the x64 application'
-Get-VerifiedFile 'https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.405/dotnet-sdk-10.0.405-win-x64.zip' `
-    "$out\sdk.zip" '0f6f74b00a3a610520f722ae54ef00fdd5039df797eae23f42ed705a0d7d156759ca4aedbf888f5039d60d75e9a547e330e03e3f73a567a06c519fb09237c282' SHA512
+Write-Host "::group::Publish the $Arch application"
+Get-VerifiedFile "https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.405/dotnet-sdk-10.0.405-$rid.zip" `
+    "$out\sdk.zip" $sdkHash SHA512
 $env:DOTNET_ROOT = (New-Item -ItemType Directory "$out\dotnet").FullName
 tar.exe -xf "$out\sdk.zip" -C $env:DOTNET_ROOT
 $env:PATH = "$env:DOTNET_ROOT;$env:PATH"
 if ((dotnet --version) -ne '10.0.405') { throw 'Unexpected .NET SDK' }
-dotnet publish windows/app/MokeTerminal.csproj -c Release -r win-x64 -p:Platform=x64 `
+dotnet publish windows/app/MokeTerminal.csproj -c Release -r $rid "-p:Platform=$platform" `
     -p:RestoreLockedMode=true -p:NativeDebugSymbols=false -o $payload
-python -I scripts/windows/stage-conpty.py $payload --check
+python -I scripts/windows/stage-conpty.py $payload --arch $Arch --check
 if ((Get-Item "$payload\MokeTerminal.exe").VersionInfo.ProductVersion -cne $version) { throw 'Wrong app version' }
 foreach ($file in 'moke-netbridge.exe','licenses\network.txt','MainWindow.xbf','MokeTerminal.pri','Microsoft.UI.Xaml.dll','Microsoft.WindowsAppRuntime.dll') {
     if (!(Test-Path "$payload\$file" -PathType Leaf)) { throw "Missing $file" }
@@ -189,18 +220,18 @@ foreach ($entry in $packages['net10.0-windows10.0.19041'].GetEnumerator()) {
         }
     }
 }
-$runtime = "$env:NUGET_PACKAGES\microsoft.netcore.app.runtime.win-x64\$($packages['net10.0-windows10.0.19041']['Microsoft.DotNet.ILCompiler'].resolved)"
+$runtime = "$env:NUGET_PACKAGES\microsoft.netcore.app.runtime.$rid\$($packages['net10.0-windows10.0.19041']['Microsoft.DotNet.ILCompiler'].resolved)"
 foreach ($file in 'LICENSE.TXT','THIRD-PARTY-NOTICES.TXT') {
     Copy-Item "$runtime\$file" "$licenses\dotnet-$file"
 }
 if ($Test) {
     Write-Host '::endgroup::'
     Write-Host '::group::Run C# host tests'
-    dotnet build windows/app/tests/HostTests.csproj -o "$out\tests" --artifacts-path "$out\artifacts"
+    dotnet build windows/app/tests/HostTests.csproj "-p:Platform=$platform" -o "$out\tests" --artifacts-path "$out\artifacts"
     Copy-Item "$env:CARGO_TARGET_DIR\$target\debug\moke_win.dll" "$out\tests"
     Copy-Item "$payload\conpty" "$out\tests" -Recurse
     # SafeDirectories searches the executable's directory for moke_win.dll.
-    $env:DOTNET_ROOT_X64 = $env:DOTNET_ROOT
+    Set-Item "Env:DOTNET_ROOT_$platform" $env:DOTNET_ROOT
     Invoke-TestSuite "$out\tests\HostTests.exe"
 }
 Write-Host '::endgroup::'
@@ -221,10 +252,10 @@ if (!$setup.WaitForExit(90000) -or $setup.ExitCode) { throw 'Compiler extraction
 if ((Get-FileHash "$out\inno\ISCC.exe").Hash -ne 'f02fa0e5f237b47d7ed1edae9b991866ec94fe02af61eb6a73e94f92fe8e0604') {
     throw 'Unexpected installer compiler'
 }
-& "$out\inno\ISCC.exe" /Qp "/DAppVersion=$version" "/DPayloadDir=$payload" "/O$out" "$out\moke-terminal.iss"
-$installer = Get-Item "$out\moke-terminal-v$version-windows-x64-setup.exe"
+& "$out\inno\ISCC.exe" /Qp "/DAppVersion=$version" "/DAppArch=$Arch" "/DPayloadDir=$payload" "/O$out" "$out\moke-terminal.iss"
+$installer = Get-Item "$out\moke-terminal-v$version-windows-$Arch-setup.exe"
 if ($installer.VersionInfo.ProductVersion.TrimEnd() -cne $version) { throw 'Wrong installer version' }
-python -I scripts/windows/check-imports.py $payload $installer.FullName
+python -I scripts/windows/check-imports.py $payload $installer.FullName --arch $Arch
 Get-FileHash $installer.FullName
 Write-Host '::endgroup::'
 if ($failures.Count) { throw "Failed test suites: $($failures -join ', ')" }

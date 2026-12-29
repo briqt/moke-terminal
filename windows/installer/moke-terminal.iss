@@ -1,7 +1,7 @@
 ; Copyright (C) 2026 briqt
 ; SPDX-License-Identifier: GPL-3.0-or-later
 ;
-; ISCC /DAppVersion=<version> /DPayloadDir=<absolute path> moke-terminal.iss
+; ISCC /DAppVersion=<version> /DAppArch=<x64|arm64> /DPayloadDir=<absolute path> moke-terminal.iss
 ; Place Files/Languages/ChineseSimplified.isl from jrsoftware/issrc at
 ; 6ef32198ef1f7b7b375cd4b6b90896c2a58eb4c2 next to this script.
 
@@ -27,9 +27,16 @@ VersionInfoVersion={#GetVersionNumbersString(PayloadDir + "\" + Binary)}
 VersionInfoTextVersion={#AppVersion}
 VersionInfoProductTextVersion={#AppVersion}
 VersionInfoProductName={#Product}
-OutputBaseFilename=moke-terminal-v{#AppVersion}-windows-x64-setup
-ArchitecturesAllowed=x64compatible
-ArchitecturesInstallIn64BitMode=x64compatible
+OutputBaseFilename=moke-terminal-v{#AppVersion}-windows-{#AppArch}-setup
+#if AppArch == "arm64"
+ArchitecturesAllowed=arm64
+ArchitecturesInstallIn64BitMode=arm64
+#elif AppArch == "x64"
+ArchitecturesAllowed=x64os
+ArchitecturesInstallIn64BitMode=x64os
+#else
+  #error Unsupported Windows architecture
+#endif
 MinVersion=10.0.19041
 PrivilegesRequired=lowest
 DefaultDirName={localappdata}\Programs\{#Product}
@@ -53,6 +60,12 @@ Name: "zh"; MessagesFile: "ChineseSimplified.isl"
 [LangOptions]
 zh.DialogFontName=Microsoft YaHei UI
 zh.WelcomeFontName=Microsoft YaHei UI
+
+#if AppArch == "x64"
+[Messages]
+en.OnlyOnTheseArchitectures=This installer requires %1. On Windows on Arm, use the ARM64 installer.
+zh.OnlyOnTheseArchitectures=此安装包适用于 %1。请在 ARM64 设备上使用 ARM64 安装包。
+#endif
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
