@@ -118,3 +118,40 @@ fn session_row_directory_is_display_text() {
         assert_eq!(session_row_directory(uri).as_deref(), expected);
     }
 }
+
+#[test]
+fn row_fields_are_trimmed_and_untrusted_text_cannot_reorder_the_row() {
+    let remote = SessionRowInput {
+        label: " Work ",
+        user: " dev ",
+        address: " box ",
+        directory: " ~/ ",
+        ungrouped: true,
+        ..Default::default()
+    };
+    let row = session_row(remote);
+    assert_eq!(row.title, "~");
+    assert_eq!(row.idle, "dev@box");
+    assert_eq!(row.before, "Work · ");
+    for bad in [
+        "   ",
+        "abc\nxyz",
+        "left\u{202e}right",
+        "x\u{2066}y",
+        "x\u{061c}y",
+    ] {
+        let row = session_row(SessionRowInput {
+            label: " Work ",
+            custom: bad,
+            remote_session: bad,
+            directory: bad,
+            program_title: bad,
+            address: bad,
+            user: bad,
+            ..Default::default()
+        });
+        assert_eq!(row.title, "Work");
+        assert_eq!(row.idle, "Work");
+    }
+    assert!(session_row_directory("file:///a%E2%80%AEb").is_none());
+}
