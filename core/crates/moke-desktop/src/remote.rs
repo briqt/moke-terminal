@@ -291,16 +291,13 @@ impl Catalog {
     /// An existing connection remains bound to the actual route. A new
     /// open or an edit must still match the entire card revision.
     pub async fn reconnect(&self, previous: &Host) -> Result<Host> {
-        if previous.card["tmux"] != true || previous.config.is_some() {
+        if previous.config.is_some() {
             return self.resolve(&previous.card).await;
         }
         let guard = self.writes.lock().await;
         self.reconnect_locked(&guard, previous).await
     }
     async fn reconnect_locked(&self, guard: &MutexGuard<'_, u64>, previous: &Host) -> Result<Host> {
-        if previous.card["tmux"] != true || previous.config.is_some() {
-            return self.saved(guard, &previous.card, None).await;
-        }
         self.saved(guard, &previous.card, Some(previous)).await
     }
     pub async fn save(&self, args: &Value, cancel: &AtomicBool) -> Result<Value> {
@@ -513,3 +510,6 @@ mod tests {
         });
     }
 }
+
+#[cfg(test)]
+mod prompt_tests;

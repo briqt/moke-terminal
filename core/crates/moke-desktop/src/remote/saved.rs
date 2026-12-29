@@ -35,7 +35,7 @@ pub(super) fn auth(row: &Row) -> &'static str {
     match (row.record.auth_type, row.extra.get(USE_SSH_AGENT)) {
         (RestoreAuthType::Key, _) => "key",
         (_, Some(Value::Bool(true))) if row.record.password.is_empty() => "agent",
-        (_, None | Some(Value::Bool(false))) => "password",
+        (_, None | Some(Value::Bool(_))) => "password",
         _ => "unsupported",
     }
 }
@@ -262,7 +262,10 @@ impl Catalog {
             config: None,
         };
         if let Some(old) = previous
-            && (host.card["tmux"] != true || !old.same_route(&host))
+            && (!old.same_route(&host)
+                || host.card["tmux"] != old.card["tmux"]
+                || (host.card["tmux"] != true
+                    && host.card["startupCommand"] != old.card["startupCommand"]))
         {
             return Err("conflict");
         }
@@ -373,4 +376,19 @@ fn editing_a_password_host_retains_unexposed_fields_and_inactive_key() {
     expected.record.label = "other".into();
     assert!(edit == expected);
     assert!(card(&edit, &[]).get("password").is_none());
+}
+
+#[test]
+fn a_saved_password_takes_precedence_over_a_stale_agent_preference() {
+    let row = Row::decode(
+        json!({"id":"h","host":"node","username":"user","password":"stored",
+        "useSshAgent":true}),
+        storage_id,
+        invalid_id,
+    )
+    .unwrap();
+    let shown = card(&row, &[]);
+    assert_eq!(shown["auth"], "password");
+    assert!(selected(std::slice::from_ref(&row), &shown).is_ok());
+    assert!(shown.get("password").is_none());
 }
