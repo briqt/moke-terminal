@@ -473,7 +473,14 @@ The session event for a remote view also contains `source:"saved"`, `host`
 connection keeps its view. Offer reconnect and close. Failures include
 `changed` (different host key), `refused` (trust rejected), `auth`
 (login failed), `write`, `read`, `conflict`, `missing`, `unsupported` and
-`connect`. A changed key stops login. Show `oldFingerprint` and
+`connect`. A connection that could not be made reports `unknownHost`,
+`connectTimeout`, `hostRefused`, `hostUnreachable`, `networkUnreachable`,
+`reset` or `protocol`, and for a jump host `jumpRefused`, `jumpUnreachable` or
+`beyondJump` when it could not reach the destination. `connect` is left for a
+cause the system does not name. An optional `failureDetail` holds the original
+words of the system, the SSH library or the server on a single line. Offer it
+under a details button and never in place of the message. It is untrusted
+plain text without credentials. A changed key stops login. Show `oldFingerprint` and
 `newFingerprint` when present. Do not retry automatically. Local session
 events are unchanged.
 

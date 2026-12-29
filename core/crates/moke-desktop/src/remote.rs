@@ -576,4 +576,6 @@ mod tests {
 }
 
 #[cfg(test)]
+mod failure_tests;
+#[cfg(test)]
 mod prompt_tests;

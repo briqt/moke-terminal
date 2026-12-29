@@ -271,6 +271,11 @@ public sealed partial class MainWindow
     private void NotifySession(SessionRow row, string text, params (string Label, Action Run)[] actions) =>
         Notify(NoticeKind.Session, "session", text, row, actions: actions);
 
+    // The original error or a hint comes on request, in the same place.
+    private void NotifyDetails(SessionRow row, string text, string details, (string Label, Action Run) next, bool full = false) =>
+        NotifySession(row, full ? text + "\n" + details : text, next,
+            (full ? Strings.HideDetails : Strings.Details, () => NotifyDetails(row, text, details, next, !full)));
+
     private static TextBlock Announced(TextBlock text, AutomationLiveSetting live)
     {
         AutomationProperties.SetLiveSetting(text, live);
@@ -316,10 +321,8 @@ public sealed partial class MainWindow
                     return;
                 }
                 string code = row.State.Field("detailCode").ToString();
-                string brief = Strings.Failed(name, reason), details = code.Length > 0 ? Strings.ErrorNumber(code) : Strings.Help(reason);
-                void Tell(bool full) => NotifySession(row, full ? brief + "\n" + details : brief,
-                    (Strings.Retry, () => Restart(false)), (full ? Strings.HideDetails : Strings.Details, () => Tell(!full)));
-                Tell(false);
+                NotifyDetails(row, Strings.Failed(name, reason), code.Length > 0 ? Strings.ErrorNumber(code) : Strings.Help(reason),
+                    (Strings.Retry, () => Restart(false)));
             }
             else if (phase == "ended" && row.State.Flag("clean"))
                 NotifySession(row, Strings.Ended(name), (Strings.Restart, () => Restart(false)), (Strings.Clean, () => Restart(true)));

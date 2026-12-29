@@ -22,8 +22,8 @@ public sealed partial class MainWindow
     private Control? paneFocus;
     private PasswordBox? password;
     private (SessionRow? Row, ulong Attempt, ulong ServerQuestion, string Stage, LoginQuestion? Prompt,
-        bool Pending, bool Cancelling, string Error, string OldKey, string NewKey, bool Jump, string Wait, bool Control, bool Challenge,
-        string Issue, bool Dismissed) pane;
+        bool Pending, bool Cancelling, string Error, string Detail, string OldKey, string NewKey, bool Jump, string Wait, bool Control,
+        bool Challenge, string Issue, bool Dismissed) pane;
     // Closing the offer to log in again lasts until the session is next brought to the front.
     private (SessionRow? Row, long Epoch) dismissedControl;
 
@@ -153,7 +153,8 @@ public sealed partial class MainWindow
         var stage = login?.ControlPending == true ? "controlLogin" : login?.Management != null ? "managing" : login?.Stage;
         var nextPane = login == null ? default :
             (row, login.Attempt, login.ServerQuestion, stage!, login.ActiveQuestion, login.Command != 0,
-                login.Cancelling, login.Error, row!.State.Str("oldFingerprint"), row.State.Str("newFingerprint"), row.State.Flag("jump"),
+                login.Cancelling, login.Error, row!.State.Str("failureDetail"), row.State.Str("oldFingerprint"),
+                row.State.Str("newFingerprint"), row.State.Flag("jump"),
                 row.State.Str("moshWait"), login.ControlRequired, login.ControlChallenge, login.ControlIssue,
                 dismissedControl == (row, navigationEpoch));
         string wait = login == null ? "" : Strings.MoshWait(row!.State.Str("moshWait"), row.State.Int("moshSeconds"));
@@ -229,8 +230,9 @@ public sealed partial class MainWindow
             }
             else if (login.Command == 0)
             {
-                NotifySession(row, message, staleConfig ? (Strings.Hosts, ShowHosts) : (Strings.Reconnect, Restart),
-                    (Strings.ClosePane, () => RequestClose(row)));
+                (string, Action) next = staleConfig ? (Strings.Hosts, ShowHosts) : (Strings.Reconnect, Restart);
+                if (!cleared && pane.Detail.Length != 0) NotifyDetails(row, message, pane.Detail, next);
+                else NotifySession(row, message, next, (Strings.ClosePane, () => RequestClose(row)));
             }
             else NotifySession(row, message);
         }
