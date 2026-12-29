@@ -51,14 +51,18 @@ internal abstract class TmuxBackend(
     networks: NetworkStore,
     keys: KeyStore,
     settings: SettingsStore,
+    protected val routeRead: suspend (String, Boolean) -> StoredRoute,
 ) : TmuxCommands {
+    /** Everything started here ends with its session or request. */
     protected val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    /** What sessions share lasts as long as the application and is not work in progress. */
+    private val shared = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     protected val links = ConcurrentHashMap<CoreScope, RustTmuxSession>()
     private val publication = Mutex()
     private val sharing = SharingStarted.WhileSubscribed(replayExpirationMillis = 0)
     private val configs = combine(hosts.summaries, networks.summaries, keys.summaries, ::Triple)
-        .shareIn(scope, sharing, replay = 1)
-    private val scroll = settings.tmuxScrollSetup.shareIn(scope, sharing, replay = 1)
+        .shareIn(shared, sharing, replay = 1)
+    private val scroll = settings.tmuxScrollSetup.shareIn(shared, sharing, replay = 1)
 
     fun bind(session: TermSession, ticket: Long) = RustTmuxSession(session, ticket, this, context)
 
@@ -89,14 +93,14 @@ internal abstract class TmuxBackend(
 
     internal suspend fun updateRoute(
         link: RustTmuxSession,
-        read: suspend (String, Boolean) -> StoredRoute = sessions::storedRouteOf,
+        read: suspend (String, Boolean) -> StoredRoute = routeRead,
     ): Route.Ok? = withRoute(link, read) { route, _ -> route }
 
     /** Serialize route notifications with claims, never holding the publication
      * lock across a pending catalog read. Storage commits advance the lineage. */
     protected suspend fun <T> withRoute(
         link: RustTmuxSession,
-        read: suspend (String, Boolean) -> StoredRoute = sessions::storedRouteOf,
+        read: suspend (String, Boolean) -> StoredRoute = routeRead,
         afterStale: Boolean = false,
         action: suspend (Route.Ok, TmuxClaimRoute) -> T,
     ): T? {

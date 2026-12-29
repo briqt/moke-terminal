@@ -165,6 +165,42 @@ class TmuxRouteTrackTest {
         }
     }
 
+    @Test(timeout = 15_000) fun aClosedSessionIsBusyUntilItsRouteCheckEnds(): Unit = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<MokeApplication>()
+        val sessions = app.sessions
+        val reading = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val tmux = KernelTmuxBackend(sessions, app, app.hostStore, app.networkStore, app.keyStore,
+            app.settingsStore, app.storeMutex) { _, _ ->
+            // Past the point where closing the session can still stop it.
+            withContext(NonCancellable) {
+                reading.complete(Unit)
+                release.await()
+            }
+            StoredRoute(Route.Unreadable(UnreadableKind.HOSTS), 0, 0u)
+        }
+        val ts = sessions.open(Host().summary(), networkEpoch = 0, ephemeral = true,
+            suppressLogin = true, observeTmux = true, temporaryObserver = true)
+        suspend fun until(done: suspend () -> Boolean) = withTimeout(5_000) {
+            while (!done()) {
+                shadowOf(app.mainLooper).idle()
+                yield()
+            }
+        }
+        try {
+            tmux.beforePublish(ts)
+            tmux.registered(ts)
+            until { reading.isCompleted }
+            tmux.close(ts)
+            sessions.dispose(ts)
+            until { tmux.snapshot(ts.tmux.key) == null }
+            assertNull("idle with a route check under way", withTimeoutOrNull(300) { until { !tmux.busy } })
+        } finally {
+            release.complete(Unit)
+            until { !tmux.busy }
+        }
+    }
+
     @Test(timeout = 15_000) fun aFailedKeyReadOnlyBlocksRoutesThatNeedAKey(): Unit = runBlocking {
         val app = ApplicationProvider.getApplicationContext<MokeApplication>()
         val direct = Host(id = "direct")

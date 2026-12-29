@@ -25,13 +25,15 @@ internal class KernelTmuxBackend(
     keys: KeyStore,
     settings: SettingsStore,
     private val storeMutex: Mutex,
-    private val routeRead: suspend (String, Boolean) -> StoredRoute = sessions::storedRouteOf,
-) : TmuxBackend(sessions, context, hosts, networks, keys, settings), KernelHost.TmuxDeliveries {
+    routeRead: suspend (String, Boolean) -> StoredRoute = sessions::storedRouteOf,
+) : TmuxBackend(sessions, context, hosts, networks, keys, settings, routeRead), KernelHost.TmuxDeliveries {
     private val host get() = (context.applicationContext as MokeApplication).kernelHost
     private val ingress = Mutex()
     private val workers = ConcurrentHashMap<OperationId, Job>()
     internal val hasWorkers get() = workers.isNotEmpty()
-    override val busy get() = ingress.isLocked || links.isNotEmpty() || host.deliveringTmux || hasWorkers
+    // A cancelled tracker may still be telling the kernel about its route, so removed links alone do not mean idle.
+    override val busy get() = ingress.isLocked || links.isNotEmpty() || host.deliveringTmux ||
+        scope.coroutineContext.job.children.any()
 
     private suspend fun start(): Kernel {
         val kernel = host.start()
