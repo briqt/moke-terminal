@@ -6,8 +6,8 @@
 #[path = "../blocks.rs"]
 mod blocks;
 pub mod crashes;
-pub mod images;
 mod dpapi;
+pub mod images;
 mod private;
 mod window;
 pub use private::elevated;

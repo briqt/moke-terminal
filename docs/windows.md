@@ -124,6 +124,17 @@ adjusts the server's default tmux wheel bindings. These changes also affect
 other connections. Turning it off leaves existing changes in place. In new
 sessions, the wheel sends arrow keys instead.
 
+Hold Ctrl to underline the link under the pointer. Ctrl+click opens it in
+the default browser. Double-click a link or path to select it.
+
+In a local shell, paste copied files or drag them into the terminal to
+insert their paths. Pasting an image inserts the path of a private temporary
+file. The app removes images older than seven days at startup. Text takes
+priority when the clipboard offers both text and images.
+
+Programs in the visible foreground terminal can write to the clipboard
+using OSC 52. Clipboard queries receive no reply.
+
 At a server login prompt, pasting supplies only the first line without a
 preview. Programs that request bracketed paste receive text directly.
 Otherwise, pasted text with any line break, even a final return, opens a
