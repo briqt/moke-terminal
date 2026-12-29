@@ -68,7 +68,7 @@ impl Session {
                 if d.stage != Stage::Ready
                     || !expected.visible
                     || d.context != expected
-                    || expected.sample != *d.pane.lock().unwrap()
+                    || expected.sample != d.place.lock().unwrap().pane
                 {
                     return None;
                 }

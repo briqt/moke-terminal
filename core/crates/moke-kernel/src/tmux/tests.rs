@@ -562,7 +562,7 @@ async fn an_unfinished_read_counts_against_the_next_ones() {
 #[cfg(feature = "vt")]
 #[tokio::test(start_paused = true)]
 async fn attachment_key_edges_advance_the_pane_sample() {
-    use crate::session::fake::{connector, open, port, seed};
+    use crate::session::fake::{open, port, seed};
     use moke_domain::{
         TmuxSessionRef, TmuxWireClientId, TmuxWireOwner, TmuxWirePane, TmuxWireServer,
     };
@@ -635,7 +635,14 @@ async fn attachment_key_edges_advance_the_pane_sample() {
         view.target_changed = false;
         assert_eq!(publish(&mut driver, &view), 3);
         let port = port();
-        let session = open(&port, op(1), connector(std::future::pending())).await;
+        let link = crate::session::Local::preview(b"$ ".to_vec())
+            .unwrap()
+            .link();
+        let session = open(&port, op(1), link.1).await;
+        let mut seen = 0;
+        while session.place().await.is_none() {
+            seen = session.next(seen).await.unwrap().through;
+        }
         driver.attach(
             op(1),
             &seed,
@@ -666,9 +673,26 @@ async fn attachment_key_edges_advance_the_pane_sample() {
         view.pane = Some(sample.clone());
         assert_eq!(publish(&mut driver, &view), 4);
         sample.pane.id = "%2".into();
-        view.pane = Some(sample);
+        view.pane = Some(sample.clone());
         assert_eq!(publish(&mut driver, &view), 5);
         assert_eq!(session.pane_sample(), 5);
+        // A full screen program in the same pane. Text on its way does not
+        // go there, but nothing else is told of another pane.
+        for (full_screen, moved) in [
+            (Some(false), false),
+            (Some(true), true),
+            (Some(true), false),
+            (None, false),
+            (Some(true), false),
+            (Some(false), true),
+        ] {
+            let place = session.place().await.unwrap();
+            sample.pane.full_screen = full_screen;
+            view.pane = Some(sample.clone());
+            assert_eq!(publish(&mut driver, &view), 5);
+            let now = session.place().await.unwrap();
+            assert_eq!(now != place, moved, "{full_screen:?}");
+        }
         session.stop();
     })
     .await

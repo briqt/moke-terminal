@@ -61,6 +61,18 @@ pub struct ConsoleKey {
     pub repeat: u16,
 }
 impl ConsoleKey {
+    /// Whether it can change where text goes next. A release does not, and
+    /// neither does a modifier or a lock alone.
+    pub fn acts(&self) -> bool {
+        const MODIFIERS: [std::ops::RangeInclusive<u16>; 5] = [
+            0x10..=0x12, // Shift, Ctrl, Alt
+            0x14..=0x14, // Caps Lock
+            0x5b..=0x5c, // the system keys
+            0x90..=0x91, // Num Lock, Scroll Lock
+            0xa0..=0xa5, // left and right of the first three
+        ];
+        self.down && !MODIFIERS.iter().any(|m| m.contains(&self.virtual_key))
+    }
     fn encode(&self) -> Vec<u8> {
         let Self {
             virtual_key,

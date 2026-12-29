@@ -210,12 +210,15 @@ pub struct Display {
     pub(crate) size: Size,
     pub(crate) queue: Writes,
     pub(crate) context: Context,
-    pub(super) pane: Arc<Mutex<u64>>,
+    pub(super) place: Arc<Mutex<InputPlace>>,
     pub(crate) token: u64,
     pub(crate) nonce: Option<String>,
     pub(crate) capability: Option<TmuxCapability>,
     pub(crate) failure: Option<SshError>,
     pub(crate) failure_key: String,
+    /// The programs run on Windows, where uploads have no place to go: there
+    /// is no `/tmp`, and access rights are not those of a private folder.
+    pub(super) console: bool,
     /// It was on show at least once.
     pub(super) seen: Arc<std::sync::atomic::AtomicBool>,
     pub(super) asking: Option<ask::Asking>,
@@ -283,7 +286,8 @@ impl Display {
             update,
             changed,
             context: Context::default(),
-            pane: Arc::default(),
+            console: false,
+            place: Arc::default(),
             token: 0,
             queue: Writes::default(),
             nonce: None,
@@ -398,6 +402,7 @@ impl Display {
         for signal in update.programs.drain(..) {
             self.status.hear(signal, now);
         }
+        self.touch(update.alternate != self.update.alternate);
         self.update = update;
         self.dirty();
         Ok(())
@@ -566,7 +571,7 @@ impl Display {
 
     /// Another pane may hold another program.
     fn follow_pane(&mut self) {
-        let pane = *self.pane.lock().unwrap();
+        let pane = self.place.lock().unwrap().pane;
         if std::mem::replace(&mut self.followed, pane) != pane {
             self.forget_predictions();
         }
@@ -695,6 +700,7 @@ impl Display {
     ) {
         let result = self.enqueue(input, Source::Attachment(expected));
         if result == InputResult::Accepted {
+            self.touch(paste.is_some());
             self.insert = Some(Insert { receipt, paste });
         } else {
             let _ = receipt.send(result);
@@ -750,7 +756,7 @@ impl Display {
         if let Source::Attachment(context) = source
             && (!context.visible
                 || self.context != context
-                || context.sample != *self.pane.lock().unwrap())
+                || context.sample != self.place.lock().unwrap().pane)
         {
             return InputResult::Stale;
         }
@@ -759,6 +765,19 @@ impl Display {
         {
             return InputResult::Stale;
         }
+        // The wheel, mere movement and a released key change no place where
+        // text goes.
+        let acts = match &input {
+            // Shift, Alt and Ctrl add 4, 8 and 16 to the button.
+            Input::Encode(
+                VtInput::Mouse {
+                    button, pressed, ..
+                },
+                _,
+            ) => *pressed && *button & !28 <= 2,
+            Input::Keys(keys, _) => keys.iter().any(ConsoleKey::acts),
+            _ => matches!(source, Source::Key | Source::User | Source::Submit),
+        };
         let bytes = match input {
             Input::Bytes(data) => data,
             Input::Keys(keys, otherwise) => match self.terminal.encode_console_keys(&keys) {
@@ -798,12 +817,16 @@ impl Display {
             _ if asking => self.answer(bytes),
             _ => self.queue.admit(self.stage, bytes, source),
         };
-        if result == InputResult::Accepted
-            && matches!(source, Source::Key | Source::User | Source::Submit)
-        {
-            self.note_typing();
+        if result == InputResult::Accepted {
+            if matches!(source, Source::Key | Source::User | Source::Submit) {
+                self.note_typing();
+            }
+            self.touch(acts);
         }
         result
+    }
+    fn touch(&self, acts: bool) {
+        self.place.lock().unwrap().touched += u64::from(acts);
     }
     pub(super) fn note_typing(&mut self) {
         if self.status.typed(self.now()) {
@@ -1004,7 +1027,7 @@ mod tests {
     #[tokio::test]
     async fn a_pane_change_with_no_new_frame_removes_the_old_shadow() {
         let mut d = prompt();
-        *d.pane.lock().unwrap() = 9;
+        d.place.lock().unwrap().pane = 9;
         d.follow_pane();
         assert!(!d.terminal.shadowed());
         assert!(d.prediction_due().is_none());

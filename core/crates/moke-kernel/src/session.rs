@@ -134,7 +134,7 @@ impl Drop for Sound {
 type Server = Arc<std::sync::OnceLock<HostKeys>>;
 #[derive(Clone)]
 pub struct Session {
-    pane: Arc<Mutex<u64>>,
+    place: Arc<Mutex<InputPlace>>,
     server: Server,
     tx: mpsc::Sender<Job>,
     end: End,
@@ -213,7 +213,7 @@ impl Session {
         }
     }
     pub(crate) fn publish_pane(&self, sample: u64) {
-        *self.pane.lock().unwrap() = sample;
+        self.place.lock().unwrap().pane = sample;
     }
     /// The server this terminal is on, by the key that each hop of its own
     /// connection showed, whatever the host trusts by now. Every further
@@ -240,7 +240,7 @@ impl Session {
     }
     #[cfg(test)]
     pub(crate) fn pane_sample(&self) -> u64 {
-        *self.pane.lock().unwrap()
+        self.place.lock().unwrap().pane
     }
     pub fn stop(&self) {
         let _ = self.end.set(Gone::Stopped);
@@ -271,6 +271,48 @@ impl Session {
         let input = moke_vt::engine::VtInput::Paste { text };
         if self
             .turn(move |d| d.insert_claimed(input, expected, receipt, claim))
+            .await
+            .is_err()
+        {
+            return InputResult::Closed;
+        }
+        result.await.unwrap_or(InputResult::Closed)
+    }
+    /// Where text goes now. `None` while the terminal takes no input.
+    pub async fn place(&self) -> Option<InputPlace> {
+        self.turn(|d| d.place()).await.ok().flatten()
+    }
+    /// Whether files can be sent to the programs in this terminal.
+    pub async fn takes_files(&self) -> bool {
+        // One that just ended says so by itself.
+        self.turn(|d| !d.console).await.unwrap_or(true)
+    }
+    /// The user went to another session or page of the app, or composes text,
+    /// or another program took the screen. Text that is still on its way does
+    /// not follow, also if everything is as before by then.
+    pub fn moved_on(&self) {
+        self.place.lock().unwrap().touched += 1;
+    }
+    /// [`Self::attach_insert`] for a host that does not count the input: the
+    /// terminal has to be on show, and with a `place` nothing was typed or
+    /// pressed and no other pane was entered since.
+    pub async fn attach_at(
+        &self,
+        text: String,
+        place: Option<InputPlace>,
+        claim: Arc<AttachClaim>,
+    ) -> InputResult {
+        let (receipt, result) = oneshot::channel();
+        let input = moke_vt::engine::VtInput::Paste { text };
+        if self
+            .turn(move |d| {
+                let expected = d.context;
+                if place.is_some_and(|place| d.place() != Some(place)) {
+                    let _ = receipt.send(InputResult::Stale);
+                } else {
+                    d.insert_claimed(input, expected, receipt, claim);
+                }
+            })
             .await
             .is_err()
         {
@@ -315,6 +357,19 @@ impl Session {
         // A stop is recorded before anything it ends. Without one this is a
         // fault, though the unwinding screen may not have recorded it yet.
         snapshot.map_err(|Closed| *self.end.get_or_init(|| Gone::Closed))
+    }
+}
+
+/// A point in what happens in a terminal: the pane, and how often the user
+/// typed, pasted or pressed a button there, or [`Session::moved_on`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct InputPlace {
+    pane: u64,
+    touched: u64,
+}
+impl Display {
+    fn place(&self) -> Option<InputPlace> {
+        (self.stage == Stage::Ready).then(|| *self.place.lock().unwrap())
     }
 }
 
@@ -421,7 +476,7 @@ impl Port {
             let (changed, updates) = watch::channel(0);
             let (resume, review) = watch::channel((0, Some(true)));
             let (settings, configured) = watch::channel(None);
-            let pane = Arc::new(Mutex::new(0));
+            let place = Arc::<Mutex<InputPlace>>::default();
             let server = Server::default();
             let end = End::default();
             // Ready may follow at once, so the automatic forwards are in place first.
@@ -430,7 +485,7 @@ impl Port {
             l.sessions.insert(
                 op,
                 Session {
-                    pane: pane.clone(),
+                    place: place.clone(),
                     server: server.clone(),
                     tx,
                     end: end.clone(),
@@ -462,7 +517,7 @@ impl Port {
                     end,
                     cancel,
                     review,
-                    pane,
+                    place,
                     server,
                     settings: configured,
                     forwards,
@@ -500,7 +555,7 @@ async fn run_screen(
     let sound = Sound(inbox.end.clone());
     let mut display = Display::new(&seed, port.clone(), changed).ok()?;
     display.sound = Some(sound);
-    display.pane = inbox.pane.clone();
+    display.place = inbox.place.clone();
     let result = operate(&mut display, &mut inbox, op, &port, &seed, connector).await;
     // After an error the display only shows what it still has.
     let _sound = display.sound.take().filter(|_| result.is_ok());
@@ -543,7 +598,7 @@ async fn run_screen(
 }
 
 struct Inbox {
-    pane: Arc<Mutex<u64>>,
+    place: Arc<Mutex<InputPlace>>,
     server: Server,
     rx: mpsc::Receiver<Job>,
     end: End,
@@ -774,7 +829,10 @@ async fn serve(
     let ready = live.tmux.take();
     match live.origin {
         Origin::Remote => {}
-        Origin::Console => d.apply(Mutation::Console)?,
+        Origin::Console => {
+            d.console = true;
+            d.apply(Mutation::Console)?
+        }
         // A drawn screen settles into local history instead of an alternate screen.
         Origin::Rendered => d.apply(Mutation::PrimaryOnly(true))?,
     }
@@ -865,7 +923,7 @@ async fn serve(
             if let Write::Data(bytes, Source::PasteEnd { sample, request }) = item {
                 if d.stage != Stage::Ready
                     || d.terminal.paste_request() != Some(request)
-                    || sample != *d.pane.lock().unwrap()
+                    || sample != d.place.lock().unwrap().pane
                     || *inbox.cancel.borrow()
                 {
                     continue;
@@ -898,10 +956,10 @@ async fn serve(
                 // nor stop's send_replace can change the sample or stop flag
                 // until the writer has competed with withdrawal.
                 let accepted = {
-                    let pane = d.pane.lock().unwrap();
+                    let place = d.place.lock().unwrap();
                     let stopped = inbox.cancel.borrow();
                     !*stopped
-                        && expected.sample == *pane
+                        && expected.sample == place.pane
                         && paste.as_ref().is_none_or(|p| p.current(d))
                         && claim.as_ref().is_none_or(|c| c.claim())
                 };

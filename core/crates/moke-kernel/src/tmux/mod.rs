@@ -147,6 +147,8 @@ struct Link {
     intended: bool,
     attachment: AttachmentKey,
     sample: u64,
+    /// Whether a full screen program was in the pane when that was last known.
+    full_screen: Option<bool>,
     start: Option<OperationId>,
     mosh: bool,
     scroll: Option<bool>,
@@ -176,6 +178,7 @@ impl Link {
                 ..Default::default()
             },
             sample: 0,
+            full_screen: None,
             start,
             scroll: None,
             unbound: false,
@@ -184,11 +187,21 @@ impl Link {
     }
 
     fn observe_attachment(&mut self, state: &TmuxView) {
-        let pane = state
+        let seen = state
             .pane
             .as_ref()
-            .filter(|p| p.binding.scope == state.scope)
-            .map(|p| (p.binding.clone(), p.pane.id.clone()));
+            .filter(|p| p.binding.scope == state.scope);
+        // Tmux itself always fills the screen of the terminal.
+        if let Some(now) = seen.and_then(|p| p.pane.full_screen)
+            && let Some(before) = self.full_screen.replace(now)
+            && before != now
+        {
+            #[cfg(feature = "vt")]
+            if let Some(n) = &self.native {
+                n.session.moved_on();
+            }
+        }
+        let pane = seen.map(|p| (p.binding.clone(), p.pane.id.clone()));
         let managed = self.intended || state.last_binding.is_some() || state.current().is_some();
         let key = AttachmentKey {
             target_changed: state.target_changed,
