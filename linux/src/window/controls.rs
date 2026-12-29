@@ -487,6 +487,15 @@ impl Window {
                 }
             ),
         );
+        prompt.connect_closed(glib::clone!(
+            #[weak(rename_to=ui)]
+            self,
+            move |_| {
+                if ui.screen.focus() == Some(focus) && !ui.closing.get() {
+                    ui.screen.grab_focus();
+                }
+            }
+        ));
         prompt.present(Some(&self.window));
     }
 }
