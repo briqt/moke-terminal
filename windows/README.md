@@ -65,9 +65,14 @@ running program. Escape cancels a title edit before leaving Settings.
 | Next session needing attention | Ctrl+Shift+J |
 | Close session | Ctrl+Shift+W |
 | Toggle sidebar | Ctrl+Shift+B |
+| Find in the terminal | Ctrl+Shift+F |
 | Move focus between terminal and window controls | F6 |
 | Settings | Ctrl+, if the keystroke reaches the window |
 | Adjust or reset font size | Ctrl+Plus, Ctrl+Minus or Ctrl+0 |
+
+Find starts at the newest match. Press Enter to go to an earlier match,
+Shift+Enter to go to a later one and Escape to return to the terminal.
+Find includes local scrollback unless the bar says **Current screen only**.
 
 In **Settings → Terminal and input**, **Open menu** is the default right-click
 action with or without **Copy on selection**. **Copy or paste** copies selected

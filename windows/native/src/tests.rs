@@ -208,7 +208,7 @@ fn a_terminal_without_a_panel_can_start_and_stop() {
                     snapshot.exit,
                     snapshot.failure
                 );
-                let frame = shell.frame().await.unwrap();
+                let (frame, _) = shell.frame(None).await.unwrap();
                 assert_eq!(frame.rows.len(), 200);
                 let text = shell
                     .session

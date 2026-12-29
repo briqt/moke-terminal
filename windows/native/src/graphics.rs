@@ -27,6 +27,7 @@ pub struct Scene {
     pub frame: Arc<Frame>,
     pub crop: i32,
     pub selection: Option<(Point, Point)>,
+    pub highlights: moke_desktop::find::Highlights,
     pub size: Size,
     pub generation: u64,
     #[cfg(debug_assertions)]
@@ -259,6 +260,7 @@ impl Scene {
     fn changed(&self, old: &Self, line: usize) -> bool {
         let n = line as i32;
         self.frame.rows.get(line) != old.frame.rows.get(line)
+            || self.highlights.get(line) != old.highlights.get(line)
             || ((n == self.cursor_line() || n == old.cursor_line())
                 && (self.frame.cursor != old.frame.cursor
                     || self.frame.first != old.frame.first
@@ -452,6 +454,7 @@ impl Device {
                 && self.last.as_ref().is_some_and(|old| {
                     Arc::ptr_eq(&old.frame, &scene.frame)
                         && old.selection == scene.selection
+                        && old.highlights == scene.highlights
                         && old.preedit == scene.preedit
                         && old.focus == scene.focus
                 })
@@ -677,6 +680,30 @@ impl Painter<'_> {
                         [49, 78, 121]
                     } else {
                         [177, 211, 254]
+                    };
+                }
+                if !selected
+                    && let Some(Some(mark)) = s
+                        .highlights
+                        .get(line as usize)
+                        .and_then(|row| row.get(c.col as usize))
+                {
+                    use moke_vt::engine::Highlight;
+                    (fg, bg) = match (mark, s.size.light) {
+                        (Highlight::Focus, 2) => (
+                            system(Gdi::COLOR_HIGHLIGHTTEXT),
+                            system(Gdi::COLOR_HIGHLIGHT),
+                        ),
+                        (Highlight::Match, 2) => {
+                            (system(Gdi::COLOR_WINDOW), system(Gdi::COLOR_WINDOWTEXT))
+                        }
+                        (Highlight::Focus, _) => ([35, 26, 11], [255, 188, 62]),
+                        (Highlight::Match, _) => (
+                            fg,
+                            std::array::from_fn(|i| {
+                                ((u16::from(bg[i]) * 2 + [255, 188, 62][i]) / 3) as u8
+                            }),
+                        ),
                     };
                 }
                 let here = cursor

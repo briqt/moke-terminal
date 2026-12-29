@@ -13,6 +13,7 @@ use moke_vt::{Frame, Point, engine::VtInput};
 use serde_json::json;
 use tokio::sync::watch;
 
+mod find;
 mod hub;
 mod probe;
 mod status;
@@ -115,6 +116,7 @@ struct View {
     interactive: tokio::time::Instant,
     period: std::time::Duration,
     dirty: bool,
+    find: find::Finder,
     shell: Option<Shell>,
     login: Option<Arc<moke_desktop::remote::Login>>,
     link: Option<Arc<moke_desktop::remote::sessions::Link>>,
@@ -194,6 +196,7 @@ impl View {
             interactive: tokio::time::Instant::now(),
             period: graphics::refresh_period(),
             dirty: false,
+            find: Default::default(),
             shell: None,
             login: None,
             link: None,
@@ -360,6 +363,7 @@ impl View {
         }
     }
     async fn close(&mut self, kernel: &Kernel) {
+        self.close_find().await;
         self.close_proof = None;
         self.answered = None;
         self.attachment = None;
@@ -797,7 +801,8 @@ impl View {
             return Ok(());
         };
         timing::mark("frame.begin");
-        let frame = Arc::new(shell.frame().await?);
+        let (frame, update) = shell.frame(self.find.request(self.size)).await?;
+        let frame = Arc::new(frame);
         timing::mark("frame.end");
         let changed = self
             .frame
@@ -813,6 +818,12 @@ impl View {
             && shell.geometry(held).await.is_err()
         {
             self.select(false);
+        }
+        if let Some(update) = update {
+            if changed {
+                self.cropped = 0;
+            }
+            self.find_update(update);
         }
         self.paint();
         Ok(())
@@ -834,6 +845,7 @@ impl View {
             crop: self.cropped * i32::from(frame.size.cell_height) / 120,
             frame,
             selection: self.range(),
+            highlights: self.find.marks.clone(),
             size: self.size,
             generation: self.generation,
             #[cfg(debug_assertions)]

@@ -36,6 +36,9 @@
                 </Grid>
             </Grid>
 
+            <Button x:Name="FindButton" HorizontalAlignment="Right" Style="{StaticResource Tool}" Visibility="Collapsed">
+                <FontIcon Glyph="&#xE721;" FontSize="15"/>
+            </Button>
             <Grid x:Name="Tools" HorizontalAlignment="Left" Width="248" Padding="8,0">
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                     <Button x:Name="Add" TabIndex="1" Style="{StaticResource Tool}">
@@ -167,6 +170,38 @@
                             </Grid>
                         </Border>
                     </ContentControl>
+                    <Grid x:Name="FindBar" Visibility="Collapsed" HorizontalAlignment="Right" VerticalAlignment="Top"
+                          Margin="0,10,16,0" MaxWidth="380" Padding="11,3,5,3" ColumnSpacing="4" CornerRadius="8"
+                          Background="{ThemeResource MenuSurface}" BorderBrush="{ThemeResource Edge}" BorderThickness="1"
+                          TabFocusNavigation="Cycle">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+                        <FontIcon Glyph="&#xE721;" FontSize="15" Foreground="{ThemeResource Muted}"/>
+                        <TextBox x:Name="FindBox" Grid.Column="1" MinWidth="0" Padding="6,4" MaxLength="32768"
+                                 IsSpellCheckEnabled="False" IsTextPredictionEnabled="False"/>
+                        <TextBlock x:Name="FindCount" Grid.Column="2" Style="{StaticResource Subtle}" Margin="4,0"/>
+                        <Button x:Name="FindPrevious" Grid.Column="3" Style="{StaticResource Tool}">
+                            <FontIcon Glyph="&#xE74A;" FontSize="15"/>
+                        </Button>
+                        <Button x:Name="FindNext" Grid.Column="4" Style="{StaticResource Tool}">
+                            <FontIcon Glyph="&#xE74B;" FontSize="15"/>
+                        </Button>
+                        <Button x:Name="FindDismiss" Grid.Column="5" Style="{StaticResource Tool}">
+                            <FontIcon Glyph="&#xE711;" FontSize="14"/>
+                        </Button>
+                        <TextBlock x:Name="FindScope" Grid.Row="1" Grid.ColumnSpan="6" Margin="0,2,0,4"
+                                   Style="{StaticResource Subtle}" Visibility="Collapsed"/>
+                    </Grid>
                     <Grid x:Name="PastePane" Visibility="Collapsed" Background="Transparent"
                           AllowFocusOnInteraction="False">
                         <Border x:Name="PasteCard" HorizontalAlignment="Left" VerticalAlignment="Top"

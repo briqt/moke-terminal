@@ -10,7 +10,7 @@ use moke_vt::{
     engine::{Outcome, VtFrameRequest},
 };
 
-const BINDING: i64 = 1;
+pub(crate) const BINDING: i64 = 1;
 pub struct Range {
     pub held: VtHeld,
     pub start: Point,

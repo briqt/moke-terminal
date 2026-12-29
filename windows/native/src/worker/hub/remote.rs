@@ -338,6 +338,7 @@ impl Hub {
                     }
                 }
                 v.remote_name.clone_from(&p.name);
+                v.find.tmux = matches!(p.destination, Choice::Remote { .. });
                 v.destination = match &p.destination {
                     Choice::Undecided => "pending",
                     Choice::Shell => "shell",

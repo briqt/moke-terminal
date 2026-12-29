@@ -3,7 +3,7 @@
 
 //! Terminal session ownership. No window, graphics or apartment types here.
 use crate::control::Desktop as Kernel;
-use moke_desktop::windows::Launch;
+use moke_desktop::{find, windows::Launch};
 use moke_domain::{EffectiveTarget, RouteAuth, RouteEndpoint, RouteHost};
 use moke_kernel::{
     control::{Admission, Notice, OperationId},
@@ -335,14 +335,28 @@ impl Shell {
             .map_err(|_| "closed")?
             .map_err(|_| "scroll")
     }
-    pub async fn frame(&mut self) -> Result<Frame> {
+    pub async fn frame(
+        &mut self,
+        query: Option<(find::Search, i32)>,
+    ) -> Result<(Frame, Option<find::Update>)> {
+        let has_base = self.published != 0;
         let session_id = self.id.clone();
         let count = self.size.rows as usize;
         let batch = (65536 / self.size.cols as usize).min(256);
-        let (frame, published) = self
+        let (frame, published, found) = self
             .session
             .turn(move |d| {
                 let t = d.terminal();
+                let mut found = query.map(|(q, covered)| {
+                    find::capture(
+                        t,
+                        q,
+                        crate::selection::BINDING,
+                        has_base,
+                        count as i32,
+                        covered,
+                    )
+                });
                 let first = t.reading().map_or(0, |r| r.row.min(0));
                 // Keep the lower edge available for a partially visible row.
                 let count = count + usize::from(first < 0);
@@ -374,16 +388,26 @@ impl Shell {
                         let stamp = snapshot.stamp().clone();
                         let id = stamp.frame_id;
                         d.confirm(stamp)?;
+                        if let Some(update) = &mut found
+                            && matches!(update.report.status, find::Status::Found(..))
+                        {
+                            update.marks = snapshot.find_highlights().into();
+                        }
                         Ok(id)
                     })
-                    .unwrap_or(0);
-                Ok::<_, moke_vt::Error>((f, published))
+                    .unwrap_or_else(|error| {
+                        if let Some(update) = &mut found {
+                            update.unconfirmed(error);
+                        }
+                        0
+                    });
+                Ok::<_, moke_vt::Error>((f, published, found))
             })
             .await
             .map_err(|_| "closed")?
             .map_err(|_| "frame")?;
         self.published = published;
-        Ok(frame)
+        Ok((frame, found))
     }
 }
 

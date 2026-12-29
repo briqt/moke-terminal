@@ -512,3 +512,5 @@ fn inactive_direct_pastes_and_cancelled_cleanup_do_not_raise_errors() {
         .unwrap();
     });
 }
+
+mod find;
