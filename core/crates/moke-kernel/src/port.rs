@@ -100,6 +100,7 @@ pub type FaultReport = dyn Fn(OperationId, moke_ssh::Hop, moke_ssh::hooks::Fault
 #[derive(Clone)]
 pub struct Port {
     pub(crate) faults: Option<Arc<FaultReport>>,
+    pub(crate) password_retries: bool,
     pub(crate) local_ssh: Option<Arc<LocalSshResolver>>,
     pub(crate) configured_ssh: Option<Arc<ConfiguredSsh>>,
     pub(crate) handle: Handle,
@@ -166,6 +167,7 @@ impl Port {
             interactive_credential_timeout: None,
             credential_prompt: false,
             faults: None,
+            password_retries: false,
             local_ssh: None,
             configured_ssh: None,
             #[cfg(feature = "vt")]
@@ -195,6 +197,13 @@ impl Port {
     /// this port. Other callers keep the normal authentication deadline.
     pub fn with_interactive_credential_timeout(mut self, timeout: Duration) -> Self {
         self.interactive_credential_timeout = Some(timeout);
+        self
+    }
+
+    /// Ask for another password on the same connection while a server that
+    /// refused one still takes them. Other callers see the login fail.
+    pub fn with_password_retries(mut self) -> Self {
+        self.password_retries = true;
         self
     }
 
@@ -1021,6 +1030,7 @@ mod bridge_tests {
                     dial: NetworkDial::session(&port, root, root),
                     seen: Arc::new(AtomicBool::new(visible)),
                 };
+                let retries = platform.retries();
                 let task = tokio::spawn(async move {
                     platform.credentials(Hop::Target, Box::new(|| false)).await
                 });
@@ -1040,17 +1050,19 @@ mod bridge_tests {
                     Decision::Accepted
                 );
                 assert!(task.await.unwrap().is_ok());
-                deadline_ms
+                (deadline_ms, retries)
             }
         };
         tokio::time::timeout(Duration::from_secs(5), async {
-            assert_eq!(measure(port.clone(), 1, true).await, 30_000);
+            assert_eq!(measure(port.clone(), 1, true).await, (30_000, false));
             let port = port.with_interactive_credential_timeout(Duration::from_secs(150));
-            assert_eq!(measure(port.clone(), 2, false).await, 30_000);
-            assert_eq!(measure(port.clone(), 3, true).await, 150_000);
-            let mut login = port.with_interactive_credential_timeout(Duration::from_secs(100));
+            assert_eq!(measure(port.clone(), 2, false).await, (30_000, false));
+            assert_eq!(measure(port.clone(), 3, true).await, (150_000, false));
+            let mut login = port
+                .with_interactive_credential_timeout(Duration::from_secs(100))
+                .with_password_retries();
             login.credential_prompt = true;
-            assert_eq!(measure(login, 4, false).await, 100_000);
+            assert_eq!(measure(login, 4, false).await, (100_000, true));
         })
         .await
         .unwrap();

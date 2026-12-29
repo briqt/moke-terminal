@@ -60,6 +60,8 @@ pub enum HostRequest {
         fingerprint: String,
         legacy: Option<String>,
     },
+    /// Comes again for the same hop, without a `Route` between, only on a port
+    /// with password retries: the server refused the last password.
     Authenticate {
         jump: bool,
     },
@@ -912,6 +914,9 @@ impl AsyncHooks for Platform {
                 _ => Err(SshError::Callback),
             }
         })
+    }
+    fn retries(&self) -> bool {
+        self.port.password_retries
     }
     fn auth_banner(&self, hop: Hop, text: String) -> Hook<()> {
         let this = self.clone();
