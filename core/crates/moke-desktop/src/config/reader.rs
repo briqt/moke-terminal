@@ -106,6 +106,8 @@ impl Reader {
         if self.seen.len() >= 512 {
             return Err("too_large");
         }
+        #[cfg(unix)]
+        let root = roots.config_scope(root, system);
         let Some(file) = self.scan.open_config(&path, root, system && depth == 0)? else {
             return Ok(None);
         };
@@ -151,6 +153,8 @@ impl Reader {
             if !windows_pattern_supported(&path, root)? {
                 continue;
             }
+            #[cfg(unix)]
+            let root = roots.config_scope(root, system);
             let mut selected = Vec::new();
             for candidate in self.scan.expand(&path, root)? {
                 self.entries += 1;
@@ -191,6 +195,12 @@ impl Snapshot {
                 &mut matches.user,
             )
             .and_then(|_| {
+                // A missing user configuration is an empty Unix listing.
+                // Keep the watches registered on its existing parents.
+                #[cfg(unix)]
+                if files.is_empty() {
+                    return Ok(None);
+                }
                 reader.file(
                     &roots,
                     roots.system.join("ssh_config"),

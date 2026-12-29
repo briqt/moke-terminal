@@ -1,7 +1,7 @@
 // Copyright (C) 2026 briqt
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use super::{Result, Scan, io_error};
+use super::{Result, Scan, Scope, io_error};
 use crate::unix::directory::Entries;
 use std::{
     collections::VecDeque,
@@ -110,10 +110,11 @@ fn component_pattern(text: &str) -> Result<CString> {
 impl Scan {
     pub(super) fn walk(
         &mut self,
-        root: &Path,
+        scope: Scope<'_>,
         path: &Path,
         purpose: Purpose,
     ) -> Result<Option<File>> {
+        let root = scope.base;
         let mut left: VecDeque<_> =
             parts(path.strip_prefix(root).map_err(|_| "unsupported")?).collect();
         // /etc itself can be a system link. All later steps use the pinned directory.
@@ -127,6 +128,10 @@ impl Scan {
             .custom_flags(flags)
             .open(root)
             .map_err(io_error)?;
+        if scope.system_owner.is_some() {
+            self.changes.watch(&base).map_err(io_error)?;
+            scope.check(&base, &base.metadata().map_err(io_error)?)?;
+        }
         let mut dirs = vec![base];
         let mut links = 0;
         while let Some(part) = left.pop_front() {
@@ -166,7 +171,13 @@ impl Scan {
             let ty = status.st_mode & libc::S_IFMT;
             if ty == libc::S_IFLNK {
                 links += 1;
-                if links > 32 {
+                // Symlink mode bits do not protect the link. Check its owner
+                // and the pinned parent that controls replacement instead.
+                if links > 32
+                    || scope
+                        .system_owner
+                        .is_some_and(|owner| status.st_uid != owner)
+                {
                     return Err("permission");
                 }
                 let link = target(parent, &leaf)?;
@@ -219,6 +230,9 @@ impl Scan {
             if m.dev() as libc::dev_t != status.st_dev || m.ino() as libc::ino_t != status.st_ino {
                 return Err("busy");
             }
+            if want_dir || links > 0 {
+                scope.check(&file, &m)?;
+            }
             if !want_dir {
                 return Ok(Some(file));
             }
@@ -234,7 +248,8 @@ impl Scan {
         Ok(Some(file))
     }
 
-    pub(crate) fn expand(&mut self, pattern: &Path, root: &Path) -> Result<Vec<PathBuf>> {
+    pub(crate) fn expand(&mut self, pattern: &Path, scope: Scope<'_>) -> Result<Vec<PathBuf>> {
+        let root = scope.base;
         let rest = pattern.strip_prefix(root).map_err(|_| "unsupported")?;
         let mut paths = vec![root.to_path_buf()];
         for part in rest.iter() {
@@ -249,7 +264,7 @@ impl Scan {
             let _locale = Collation::enter()?;
             let mut next = vec![];
             for parent in paths {
-                let Some(dir) = self.walk(root, &parent, Purpose::Directory)? else {
+                let Some(dir) = self.walk(scope, &parent, Purpose::Directory)? else {
                     continue;
                 };
                 let mut entries = Entries::open(dir).map_err(io_error)?;
