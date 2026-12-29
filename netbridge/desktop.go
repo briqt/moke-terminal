@@ -5,12 +5,15 @@ package netbridge
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"io"
 	"os"
 	"sync"
+
+	"github.com/briqt/moke-terminal/netbridge/internal/codes"
 )
 
 const maxFrame = 4 << 20 // Including LF.
@@ -19,7 +22,7 @@ var errPipe = errors.New("network bridge pipe closed")
 
 // RunDesktop owns one process. The caller must exit on return, including on
 // EOF while a network operation, a state callback or stdout is blocked.
-func RunDesktop(in io.Reader, out io.Writer) bool {
+func RunDesktop(ctx context.Context, in io.Reader, out io.Writer) bool {
 	dir, err := os.MkdirTemp("", "moke-netbridge-")
 	if err != nil {
 		return false
@@ -41,6 +44,8 @@ func RunDesktop(in io.Reader, out io.Writer) bool {
 	select {
 	case ok := <-result:
 		return ok
+	case <-ctx.Done():
+		return true
 	case <-p.done:
 		return false
 	}
@@ -61,14 +66,25 @@ func (p *desktopPipe) close() { p.once.Do(func() { close(p.done) }) }
 
 // Never take the output lock in the reader. A full output pipe must not
 // prevent us from seeing EOF or delivering a state reply.
-func (p *desktopPipe) send(frame any) {
+func (p *desktopPipe) send(frame any, active <-chan struct{}) {
 	data, err := json.Marshal(frame)
+	if reply, ok := frame.(desktopReply); ok && (err != nil || len(data) >= maxFrame) {
+		// A large result (for example a peer list) only fails its own call.
+		small := failure(codes.Internal)
+		small.ID = reply.ID
+		data, err = json.Marshal(small)
+	}
+	p.output.Lock()
+	defer p.output.Unlock()
+	if active != nil {
+		// Only the current writer can release its slot. The host may
+		// replenish the window as soon as it sees the bytes, before Write returns.
+		<-active
+	}
 	if err != nil || len(data) >= maxFrame {
 		p.close()
 		return
 	}
-	p.output.Lock()
-	defer p.output.Unlock()
 	if n, err := p.out.Write(append(data, '\n')); err != nil || n != len(data)+1 {
 		p.close()
 	}
@@ -127,8 +143,7 @@ func (p *desktopPipe) read(in io.Reader, dir string) bool {
 		go func() {
 			reply := executeDesktop(dir, call, args)
 			reply.ID = id
-			p.send(reply)
-			<-active
+			p.send(reply, active)
 		}()
 	}
 	return scanner.Err() == nil
@@ -168,7 +183,7 @@ func (p *desktopPipe) exchange(network, key string, read bool, value []byte) ([]
 			request["value"] = value
 		}
 	}
-	p.send(request)
+	p.send(request, nil)
 	select {
 	case result := <-wait.result:
 		return result.value, result.err
