@@ -346,3 +346,27 @@ fn host_edits_patch_only_an_explicit_agent_choice() {
         assert_eq!(saved["useSshAgent"], expected);
     }
 }
+
+#[test]
+fn the_route_of_a_password_only_changes_with_an_editor_that_notes_it() {
+    let mut rows = vec![sample::<RestoreHost>(json!({"id":"h"}))];
+    for (noted, expected) in [
+        (json!(null), json!(null)),
+        (json!("first"), json!("first")),
+        (json!(null), json!("first")),
+        (json!("second"), json!("second")),
+    ] {
+        let mut edit = sample(json!({"id":"h","password":"p"}));
+        if noted.is_string() {
+            edit.extra.insert(PASSWORD_ROUTE.into(), noted);
+        }
+        let saved = put_host(&mut rows, edit, true, None).unwrap();
+        assert_eq!(saved["passwordRoute"], expected);
+    }
+    let mut edit = sample::<RestoreHost>(json!({"id":"h"}));
+    edit.extra.insert(PASSWORD_ROUTE.into(), 1.into());
+    assert!(matches!(
+        put_host(&mut rows, edit, true, None),
+        Err(Error::Invalid)
+    ));
+}

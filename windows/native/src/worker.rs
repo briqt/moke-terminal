@@ -802,6 +802,7 @@ impl View {
             Message::NetworkSave(..)
             | Message::SaveKey(..)
             | Message::Link { .. }
+            | Message::SaveHost(..)
             | Message::Answer { .. }
             | Message::Bound(..)
             | Message::Shutdown

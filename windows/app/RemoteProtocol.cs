@@ -25,6 +25,7 @@ internal sealed record RemoteHost(string Id, string Revision, string Name, strin
     internal bool Hidden { get; init; }
     internal bool Tmux { get; init; }
     internal string Auth { get; init; } = "password";
+    internal bool PasswordSaved { get; init; }
     internal string KeyId { get; init; } = "";
     internal string Startup { get; init; } = "";
     internal string Protocol { get; init; } = "ssh";
@@ -81,8 +82,8 @@ internal sealed record RemoteHost(string Id, string Revision, string Name, strin
             Source = source, Mode = mode, Reason = item.Str("reason"), ReasonFile = item.Str("reasonFile"), Route = item.Str("route"),
             Protocol = protocol, Charset = item.Str("telnetCharset"), Backspace = item.Str("telnetBackspace"),
             Login = item.Str("loginCommand"), Forwards = item.Str("forwardPorts"),
-            Auth = item.Str("auth"), KeyId = item.Str("keyId"), Startup = item.Str("startupCommand"),
-            NetworkId = item.Str("networkId"), JumpId = jumpId,
+            Auth = item.Str("auth"), PasswordSaved = !config && item.Flag("passwordSaved"), KeyId = item.Str("keyId"),
+            Startup = item.Str("startupCommand"), NetworkId = item.Str("networkId"), JumpId = jumpId,
             Jump = !config && jumpId != "" && jump.Str("id") == jumpId ?
                 new JumpHost(jump.Str("user"), jump.Str("address"), jump.Int("port"), jump.Str("networkId")) : null,
             Tmux = !config && !telnet && item.Flag("tmux"),
@@ -184,6 +185,8 @@ internal sealed record LoginQuestion(ulong Attempt, ulong Ask, bool Trust, strin
 {
     internal bool Passphrase { get; init; }
     internal bool Jump { get; init; }
+    // The server refused the last password and still takes another one.
+    internal bool Again { get; init; }
 
     internal static LoginQuestion? Read(JsonElement value, RemoteHost host)
     {
@@ -198,7 +201,7 @@ internal sealed record LoginQuestion(ulong Attempt, ulong Ask, bool Trust, strin
             (kind == "trust" && (value.Str("algorithm").Length == 0 || value.Str("fingerprint").Length == 0))) return null;
         return new(value.Number("attempt"), value.Number("ask"), kind == "trust",
             host.Destination(via), value.Str("algorithm"), value.Str("fingerprint"))
-            { Jump = via, Passphrase = kind == "passphrase" };
+            { Jump = via, Passphrase = kind == "passphrase", Again = kind == "password" && value.Flag("again") };
     }
 
     internal static void Wipe(ArrayBufferWriter<byte> bytes)
@@ -209,7 +212,7 @@ internal sealed record LoginQuestion(ulong Attempt, ulong Ask, bool Trust, strin
     }
 
     // Write directly into a single caller-owned buffer. No password node, log or callback.
-    internal void WritePassword(ArrayBufferWriter<byte> bytes, ulong view, ReadOnlySpan<char> value)
+    internal void WritePassword(ArrayBufferWriter<byte> bytes, ulong view, ReadOnlySpan<char> value, bool save)
     {
         if (Trust) throw new InvalidOperationException();
         using var writer = new Utf8JsonWriter(bytes);
@@ -218,6 +221,7 @@ internal sealed record LoginQuestion(ulong Attempt, ulong Ask, bool Trust, strin
         writer.WriteNumber("view", view);
         writer.WriteNumber("attempt", Attempt);
         writer.WriteNumber("ask", Ask);
+        if (save && !Passphrase) writer.WriteBoolean("save", true);
         writer.WriteString("value", value);
         writer.WriteEndObject();
         writer.Flush();
@@ -317,6 +321,8 @@ internal sealed class Connection(RemoteHost target)
     internal ulong Attempt { get; private set; }
     internal LoginQuestion? Question { get; private set; }
     internal bool Cancelling { get; private set; }
+    /// <summary>The choice made with the last password, for the case that it is refused.</summary>
+    internal bool SavePassword { get; set; }
     internal string Stage { get; private set; } = "connecting";
     internal string Error { get; private set; } = "";
     internal bool Pending { get; private set; } = target.Tmux;

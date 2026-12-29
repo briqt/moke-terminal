@@ -107,7 +107,10 @@ internal static partial class Strings
     internal static string Algorithm => Zh ? "算法" : "Algorithm";
     internal static string Passphrase => Zh ? "私钥口令" : "Key passphrase";
     internal static string RememberPassphrase => Zh ? "保存口令" : "Save passphrase";
-    internal static string PasswordOnConnect => Zh ? "连接时如需密码，会提示输入。" : "You'll be prompted for a password if needed.";
+    internal static string RememberPassword => Zh ? "保存密码" : "Save password";
+    internal static string PasswordSaved => Zh ? "已保存" : "Saved";
+    internal static string PasswordOnConnect => Zh ? "连接时输入" : "Enter when connecting";
+    internal static string ClearPassword => Zh ? "清除已保存的密码" : "Clear saved password";
     internal static string Multiplexer => Zh ? "终端复用" : "Terminal multiplexer";
     internal static string NoMux => Zh ? "不使用" : "None";
     internal static string ChooseRemote => Zh ? "选择远端会话" : "Select remote session";

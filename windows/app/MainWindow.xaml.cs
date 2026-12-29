@@ -274,6 +274,9 @@ public sealed partial class MainWindow : Window
                     Report("trust", jump ? "jumpNotSaved" : "notSaved", row, Strings.TrustNotSaved(login.Target.Destination(jump)));
                 }
                 break;
+            case "passwordNotSaved":
+                Report("password", "notSaved", row, Strings.HostError(kind));
+                break;
             case "manageAsk":
             case "manageDismiss":
                 if (row.Remote?.ManageEvent(value, kind == "manageDismiss") == true)
@@ -523,6 +526,7 @@ public sealed partial class MainWindow : Window
         undoDeadline.Stop();
         CancelDrop();
         ResetNetworkPage();
+        ClearHostPassword();
         ClearLogin();
         ClearPaste();
         StopMaterial(flush);

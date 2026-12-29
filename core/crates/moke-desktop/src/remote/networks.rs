@@ -196,6 +196,13 @@ impl Catalog {
         };
         Ok((entries, view.epochs))
     }
+    /// The networks as they lead somewhere. Without them, a password saved for
+    /// a host in a network fits nowhere.
+    pub(super) async fn routes(&self) -> Vec<RouteNetwork> {
+        let entries = self.networks().await.map(|(entries, _)| entries);
+        let entries = entries.unwrap_or_default();
+        entries.iter().map(|n| route_network(&n.record)).collect()
+    }
     pub(super) async fn route_for(&self, id: &str) -> Result<(Vec<RouteNetwork>, u64)> {
         if id.trim().is_empty() {
             return Ok((vec![], 0));

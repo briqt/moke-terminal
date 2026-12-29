@@ -141,36 +141,45 @@ internal sealed class Host
         finally { LoginQuestion.Wipe(bytes); }
     }
 
-    internal bool SaveNetwork(JsonObject args, ReadOnlySpan<char> credential, Action<JsonElement> complete)
+    internal bool SaveNetwork(JsonObject args, ReadOnlySpan<char> credential, Action<JsonElement> complete) =>
+        SendSecret("networkSave", args, "value", credential, complete);
+
+    // Without a password the saved one stays. An empty one clears it.
+    internal bool SaveHost(JsonObject args, string? password, Action<JsonElement> complete) => password == null
+        ? Send("saveHost", args: args, complete: complete)
+        : SendSecret("saveHost", args, "password", password, complete);
+
+    private bool SendSecret(string op, JsonObject args, string name, ReadOnlySpan<char> secret, Action<JsonElement> complete)
     {
         if (Closing) return false;
-        var buffer = new ArrayBufferWriter<byte>(checked(512 + 6 * (args.ToJsonString().Length + credential.Length)));
+        // Large enough to never grow, which would leave a copy behind.
+        var bytes = new ArrayBufferWriter<byte>(checked(1024 + 6 * (args.ToJsonString().Length + secret.Length)));
         try
         {
-            using var writer = new Utf8JsonWriter(buffer);
+            using var writer = new Utf8JsonWriter(bytes);
             writer.WriteStartObject();
-            writer.WriteString("op", "networkSave");
+            writer.WriteString("op", op);
             foreach (var field in args)
             {
                 writer.WritePropertyName(field.Key);
                 if (field.Value == null) writer.WriteNullValue();
                 else field.Value.WriteTo(writer);
             }
-            writer.WriteString("value", credential);
+            writer.WriteString(name, secret);
             writer.WriteEndObject();
             writer.Flush();
-            return Submit(buffer.WrittenSpan, true, complete, out _);
+            return Submit(bytes.WrittenSpan, true, complete, out _);
         }
-        finally { LoginQuestion.Wipe(buffer); }
+        finally { LoginQuestion.Wipe(bytes); }
     }
 
-    internal bool SendPassword(ulong view, LoginQuestion question, ReadOnlySpan<char> password, Action<JsonElement> complete)
+    internal bool SendPassword(ulong view, LoginQuestion question, ReadOnlySpan<char> password, bool save, Action<JsonElement> complete)
     {
         if (Closing) return false;
         var bytes = new ArrayBufferWriter<byte>(checked(512 + password.Length * 6));
         try
         {
-            question.WritePassword(bytes, view, password);
+            question.WritePassword(bytes, view, password, save);
             return Submit(bytes.WrittenSpan, false, complete, out _);
         }
         finally { LoginQuestion.Wipe(bytes); }

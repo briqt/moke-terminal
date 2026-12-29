@@ -151,6 +151,13 @@ enum Message {
     Cancel,
     Shutdown,
     SaveKey(u64, Box<moke_desktop::remote::KeyInput>, Arc<AtomicBool>),
+    /// A host whose edit replaces or clears the saved password.
+    SaveHost(
+        u64,
+        serde_json::Value,
+        moke_desktop::remote::InputText,
+        Arc<AtomicBool>,
+    ),
     Activation,
     NetworkSave(
         u64,
@@ -429,9 +436,15 @@ impl Host {
             }
             return OK;
         }
+        let mut password = None;
         let prompt = match (op, secrets.password, args.get("accept")) {
-            (Op::Answer, Some(password), None) => {
-                Some(moke_desktop::remote::Prompt::Password(password))
+            (Op::Answer, Some(text), None) => {
+                Some(moke_desktop::remote::Prompt::entered(text, &args))
+            }
+            (Op::SaveHost, Some(text), _) => {
+                password = Some(text);
+                args.as_object_mut().unwrap().remove("password");
+                None
             }
             (Op::Answer, None, Some(serde_json::Value::Bool(accept))) => {
                 Some(moke_desktop::remote::Prompt::Trust(*accept))
@@ -475,9 +488,10 @@ impl Host {
                 ),
                 drawn: self.shared.presented(),
             },
-            None => match key {
-                Some(input) => Message::SaveKey(id, input, flag),
-                None => Message::Command(view, id, op, flag, args),
+            None => match (key, password) {
+                (Some(input), _) => Message::SaveKey(id, input, flag),
+                (_, Some(password)) => Message::SaveHost(id, args, password, flag),
+                _ => Message::Command(view, id, op, flag, args),
             },
         };
         if self.tx.send(message).is_err() {

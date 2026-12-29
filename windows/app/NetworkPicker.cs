@@ -9,8 +9,8 @@ namespace MokeTerminal;
 
 public sealed partial class MainWindow
 {
-    private Func<string> NetworkSelector(StackPanel page, string selected,
-        TextBox address, ComboBox jump, Func<RemoteHost?> gateway)
+    private void NetworkSelector(StackPanel page, string selected,
+        TextBox address, ComboBox jump, Func<RemoteHost?> gateway, Action<string> choose)
     {
         var picker = Choices(Strings.Net("menu_network"));
         var note = NetworkNote();
@@ -83,6 +83,7 @@ public sealed partial class MainWindow
                 return;
             }
             selected = picker.SelectedIndex == 0 ? "" : entries[picker.SelectedIndex - 1].Str("id");
+            choose(selected);
             Explain();
         };
         jump.SelectionChanged += (_, _) => Explain();
@@ -93,7 +94,6 @@ public sealed partial class MainWindow
             readable = ok;
             Fill();
         });
-        return () => selected;
     }
 
     private void NetworkDevices(JsonElement entry, Action<string> use)

@@ -72,7 +72,8 @@ impl Desktop {
         kernel.port = kernel
             .port
             .clone()
-            .with_interactive_credential_timeout(Duration::from_secs(100));
+            .with_interactive_credential_timeout(Duration::from_secs(100))
+            .with_password_retries();
         kernel
             .port
             .set_default_control(crate::remote::DEFAULT_CONTROL.into());

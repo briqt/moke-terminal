@@ -3,7 +3,8 @@
 
 use super::*;
 use moke_domain::{
-    CatalogState::Ready, MissingReference, RouteDecision, RouteKey, resolve_host_route,
+    CatalogState::Ready, MissingReference, RouteDecision, RouteKey, RouteNetwork,
+    resolve_host_route,
 };
 use std::collections::HashSet;
 
@@ -56,7 +57,60 @@ pub(super) fn auth(row: &Row) -> &'static str {
     }
 }
 
-fn find<'a>(rows: &'a [Row], id: &str) -> Result<&'a Row> {
+/// What the password of `row` is good for: the address, port and user, and
+/// the jump host on the way there with its own.
+fn password_route(row: &Row, rows: &[Row], networks: &[RouteNetwork]) -> String {
+    let host = route_host(&row.record);
+    let via = find(rows, &row.record.jump_host_id).ok();
+    let via = via.map(|via| route_host(&via.record));
+    let first = via.as_ref().unwrap_or(&host);
+    let network = networks.iter().find(|n| n.id == first.network_id);
+    moke_domain::tmux_target_stamp(&host, via.as_ref(), network)
+}
+
+/// Whether the saved password belongs to the route as it is now. One without
+/// a note of its route came with the record itself.
+fn password_fits(row: &Row, rows: &[Row], networks: &[RouteNetwork]) -> bool {
+    row.extra
+        .get(PASSWORD_ROUTE)
+        .is_none_or(|route| *route == password_route(row, rows, networks))
+}
+
+/// The password saved for `hop`, or an empty one if it belongs to another
+/// route, and whether its route is noted.
+pub(super) fn saved_password(
+    mut rows: Vec<Row>,
+    networks: &[RouteNetwork],
+    hop: &moke_domain::RouteHost,
+) -> Result<(InputText, bool)> {
+    let row = find(&rows, &hop.id)?;
+    if route_host(&row.record) != *hop || auth(row) != "password" {
+        return Err("conflict");
+    }
+    let (fits, noted) = (
+        password_fits(row, &rows, networks),
+        row.extra.contains_key(PASSWORD_ROUTE),
+    );
+    let row = rows.iter_mut().find(|r| r.record.id == hop.id);
+    let password = InputText::new(std::mem::take(&mut row.ok_or("missing")?.record.password));
+    Ok((if fits { password } else { Default::default() }, noted))
+}
+
+/// Keeps `password`, or the saved one without any, for the current route.
+pub(super) fn bind_password(
+    row: &mut Row,
+    rows: &[Row],
+    networks: &[RouteNetwork],
+    password: Option<&str>,
+) {
+    if let Some(password) = password {
+        row.record.password = password.into();
+    }
+    let route = password_route(row, rows, networks);
+    row.extra.insert(PASSWORD_ROUTE.into(), route.into());
+}
+
+pub(super) fn find<'a>(rows: &'a [Row], id: &str) -> Result<&'a Row> {
     let mut matches = rows.iter().filter(|r| r.record.id == id);
     let row = matches.next().ok_or("missing")?;
     if matches.next().is_some() {
@@ -94,6 +148,16 @@ pub(super) fn card(row: &Row, rows: &[Row]) -> Value {
     fields["tmux"] = (h.persistence == RestoreSessionPersistence::Tmux).into();
     fields["revision"] = format!("{:x}", Sha256::digest(fields.to_string())).into();
     fields["last"] = h.last_connected_at.into();
+    fields
+}
+
+/// The card as the shell shows it, with what does not make it outdated.
+pub(super) fn listed(row: &Row, rows: &[Row], networks: &[RouteNetwork]) -> Value {
+    let mut fields = card(row, rows);
+    fields["passwordSaved"] = (auth(row) == "password"
+        && !row.record.password.is_empty()
+        && password_fits(row, rows, networks))
+    .into();
     fields
 }
 
