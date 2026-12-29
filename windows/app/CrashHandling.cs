@@ -16,10 +16,10 @@ internal static unsafe partial class CrashHandling
 
     [LibraryImport("kernel32", EntryPoint = "GetModuleHandleW")]
     private static partial nint GetModuleHandle(nint name);
-    [DefaultDllImportSearchPaths(DllImportSearchPath.ApplicationDirectory)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.ApplicationDirectory | DllImportSearchPath.System32)]
     [LibraryImport("moke_win.dll")]
     private static partial int moke_diagnostics_start(uint abi, ulong version, ulong os, uint debug);
-    [DefaultDllImportSearchPaths(DllImportSearchPath.ApplicationDirectory)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.ApplicationDirectory | DllImportSearchPath.System32)]
     [LibraryImport("moke_win.dll")]
     private static partial int moke_managed_failure(uint kind, uint code, uint* frames, nuint count);
 
