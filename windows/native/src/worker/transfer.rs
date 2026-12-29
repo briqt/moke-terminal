@@ -14,6 +14,7 @@ pub(super) enum Action {
     Copy,
     Paste(u32),
     Text(moke_desktop::remote::InputText),
+    Files(Vec<String>),
 }
 
 pub(super) struct Transfer {
@@ -121,6 +122,7 @@ impl View {
         let bracket = Arc::new(AtomicBool::new(false));
         let open = bracket.clone();
         let work = shell.paste_target();
+        let local = shell.local.clone();
         let opening = self.opening.as_ref().map(|(_, flag)| flag.clone());
         let flag = cancel.clone();
         let revoked = self.revoked.clone();
@@ -137,6 +139,9 @@ impl View {
         let task = Box::pin(async move {
             let value = match action {
                 Action::Text(value) => value,
+                Action::Files(paths) => {
+                    crate::attachment::Attachment::Files(paths).arguments(local.as_ref())?.into()
+                }
                 _ => {
                     let sequence = match action {
                         Action::Paste(n) => n,
@@ -144,7 +149,7 @@ impl View {
                     };
                     tokio::time::timeout(
                         Duration::from_secs(2),
-                        exchange(window, text, flag.clone(), sequence),
+                        exchange(window, text, flag.clone(), sequence, local),
                     )
                     .await
                     .map_err(|_| "clipboard")??

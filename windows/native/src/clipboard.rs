@@ -1,7 +1,12 @@
 // Copyright (C) 2026 briqt
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use crate::session::Result;
+mod files;
+use crate::{attachment::Attachment, session::Result};
+use moke_desktop::{
+    local_shell::ShellId,
+    paste::{Format, preferred},
+};
 use moke_desktop::remote::InputText;
 use windows::Win32::{
     Foundation::*,
@@ -34,15 +39,16 @@ pub async fn exchange(
     text: Option<String>,
     cancel: Arc<AtomicBool>,
     sequence: u32,
+    local: Option<ShellId>,
 ) -> Result<InputText> {
-    start(window, text, cancel, sequence, None)?
+    start(window, text, cancel, sequence, None, local)?
         .await
         .map_err(|_| "clipboard")?
 }
 
 // Program writes are best effort. Do not queue behind a blocked owner.
 pub fn offer(window: usize, text: String, cancel: Arc<AtomicBool>, owner: Weak<()>) {
-    drop(start(window, Some(text), cancel, 0, Some(owner)));
+    drop(start(window, Some(text), cancel, 0, Some(owner), None));
 }
 
 fn start(
@@ -51,6 +57,7 @@ fn start(
     cancel: Arc<AtomicBool>,
     sequence: u32,
     owner: Option<Weak<()>>,
+    local: Option<ShellId>,
 ) -> Result<tokio::sync::oneshot::Receiver<Result<InputText>>> {
     if window == 0 {
         return Err("clipboard");
@@ -71,7 +78,7 @@ fn start(
                             && unsafe { GetForegroundWindow() == hwnd && !IsIconic(hwnd).as_bool() }
                     })
             };
-            let result = access(window, text, &current, sequence);
+            let result = access(window, text, &current, sequence, local.as_ref());
             ACTIVE.store(false, Ordering::Release);
             let _ = tx.send(result);
         });
@@ -87,6 +94,7 @@ pub(super) fn access(
     text: Option<String>,
     current: &dyn Fn() -> bool,
     sequence: u32,
+    local: Option<&ShellId>,
 ) -> Result<InputText> {
     unsafe {
         let hwnd = HWND(window as _);
@@ -96,7 +104,7 @@ pub(super) fn access(
                 return Err("cancelled");
             }
             if OpenClipboard(Some(hwnd)).is_ok() {
-                return exchange_open(text, current, sequence);
+                return exchange_open(text, current, sequence, local);
             }
         }
         Err("busy")
@@ -106,6 +114,7 @@ fn exchange_open(
     text: Option<String>,
     current: &dyn Fn() -> bool,
     sequence: u32,
+    local: Option<&ShellId>,
 ) -> Result<InputText> {
     unsafe {
         let _open = Open;
@@ -130,8 +139,18 @@ fn exchange_open(
             if sequence == 0 || sequence != crate::clipboard_sequence() {
                 return Err("cancelled");
             }
-            if IsClipboardFormatAvailable(UNICODE).is_err() {
-                return Err("no_text");
+            let data = match preferred(local.is_some(), files::available) {
+                Some(Format::Text) => None,
+                Some(Format::Files) => Some(Attachment::Files(files::paths()?)),
+                Some(Format::Image) => Some(Attachment::Image(files::image()?)),
+                None => return Err("no_text"),
+            };
+            if let Some(data) = data {
+                drop(_open);
+                if !current() {
+                    return Err("cancelled");
+                }
+                return data.arguments(local).map(Into::into);
             }
             let mem = HGLOBAL(GetClipboardData(UNICODE).map_err(|_| "clipboard")?.0);
             let count = GlobalSize(mem) / 2;

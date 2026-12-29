@@ -50,6 +50,6 @@ impl View {
             Arc::downgrade(&shell.visibility_owner),
         );
         #[cfg(test)]
-        let _ = exchange(self.window, Some(text.clone()), cancel, 0).await;
+        let _ = exchange(self.window, Some(text.clone()), cancel, 0, None).await;
     }
 }

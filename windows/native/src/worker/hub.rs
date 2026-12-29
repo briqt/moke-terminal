@@ -1015,6 +1015,7 @@ impl Hub {
             _ => unreachable!(),
         };
         let preferences::Prepared {
+            local,
             launch,
             item,
             home,
@@ -1051,6 +1052,7 @@ impl Hub {
         };
         match Shell::launch(kernel, self.serial, size, launch).await {
             Ok(mut shell) => {
+                shell.local = Some(local);
                 let _ = shell.visibility(v.on_show).await;
                 v.updates = Some(Box::pin(session::next(Some(&shell))));
                 v.shell = Some(shell);

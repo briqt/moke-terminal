@@ -159,6 +159,7 @@
                         HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
                         HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
                         GotFocus="GotTerminal" LostFocus="LostTerminal" CharacterReceived="Character"
+                        AllowDrop="True" DragOver="FilesOver" Drop="FilesDropped"
                         PointerPressed="Pressed" PointerReleased="Released" PointerMoved="Moved"
                         PointerWheelChanged="Wheel" PointerCaptureLost="LostPointer">
                         <Border Background="Transparent" CornerRadius="8,0,0,0"

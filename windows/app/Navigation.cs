@@ -340,6 +340,7 @@ public sealed partial class MainWindow
     {
         if (host.Closing) return false;
         bool down = key.Message is 256 or 260;
+        if (down) ++dropRevision;
         if (key.Vk is 17 or 162 or 163) LinkModifier(down);
         if (pasteKeys.Contains(key.Vk))
         {

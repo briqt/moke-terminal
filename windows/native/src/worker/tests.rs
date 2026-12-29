@@ -5,13 +5,22 @@ use super::*;
 use std::{cell::RefCell, time::Duration};
 
 // Do not read or replace the interactive user's clipboard.
-thread_local! {static TEXT: RefCell<String> = const {RefCell::new(String::new())};}
+thread_local! {
+    static TEXT: RefCell<String> = const {RefCell::new(String::new())};
+    static FILES: RefCell<Option<crate::attachment::Attachment>> = const {RefCell::new(None)};
+}
 pub(super) async fn exchange(
     _: usize,
     text: Option<String>,
     _: Arc<AtomicBool>,
     _: u32,
+    local: Option<moke_desktop::local_shell::ShellId>,
 ) -> Result<moke_desktop::remote::InputText> {
+    if text.is_none()
+        && let Some(data) = FILES.take()
+    {
+        return data.arguments(local.as_ref()).map(Into::into);
+    }
     TEXT.with(|slot| {
         if let Some(text) = text {
             slot.replace(text);
@@ -95,6 +104,7 @@ async fn shown(open: impl AsyncFnOnce(moke_vt::Size) -> Result<Shell>) -> View {
             break;
         }
     }
+    shell.local = Some(moke_desktop::local_shell::ShellId::Cmd);
     shell.visibility(true).await.unwrap();
     view.shell = Some(shell);
     view
@@ -172,10 +182,9 @@ fn drag_copy_clears_selection_and_paste_reaches_shell() {
             view.finish_transfer(copied).await;
             assert_eq!(text(&view).await, "echo MOKE-OK");
             assert_eq!(
-                exchange(0, None, Default::default(), 1)
+                exchange(0, None, Default::default(), 1, None)
                     .await
-                    .unwrap()
-                    .as_str(),
+                    .unwrap().as_str(),
                 "echo MOKE-OK"
             );
             view.shared.auto_copy.store(false, Ordering::Release);
@@ -213,10 +222,9 @@ fn drag_copy_clears_selection_and_paste_reaches_shell() {
                 view.finish_transfer(result).await;
                 assert!(!view.shared.selected.load(Ordering::Acquire));
                 assert_eq!(
-                    exchange(0, None, Default::default(), 1)
+                    exchange(0, None, Default::default(), 1, None)
                         .await
-                        .unwrap()
-                        .as_str(),
+                        .unwrap().as_str(),
                     "echo MOKE-OK"
                 );
             }
@@ -667,5 +675,42 @@ fn osc52_writes_once_only_in_the_receiving_visibility_epoch() {
         })
         .await
         .unwrap()
+    });
+}
+
+#[test]
+fn dropped_files_and_clipboard_files_share_the_local_paste_path() {
+    use crate::attachment::Attachment;
+    use moke_desktop::windows::storage::images::Image;
+    let kernel = Kernel::new();
+    kernel.handle().block_on(async {
+        tokio::time::timeout(Duration::from_secs(15), async {
+            let mut v = command_view(&kernel).await;
+            let paths = vec![r"C:\a b&1".to_owned()];
+            v.write(Input::Bytes(b"echo ^FILES ".to_vec()))
+                .await
+                .unwrap();
+            for action in [Action::Files(paths.clone()), Action::Paste(1)] {
+                if matches!(action, Action::Paste(_)) {
+                    FILES.set(Some(Attachment::Files(paths.clone())));
+                }
+                v.start_transfer(action, 0, Default::default())
+                    .await
+                    .unwrap();
+                let result = transfer::next(&mut v.transfer).await;
+                assert_eq!(result, Ok(()));
+                v.finish_transfer(result).await;
+            }
+            // Only this explicit return should submit the whole line.
+            v.write(Input::Bytes(b"done\r".to_vec())).await.unwrap();
+            wait_for_line(&mut v, r#"FILES "C:\a b&1" "C:\a b&1" done"#).await;
+            assert_eq!(
+                Attachment::Image(Image::Png(vec![1])).arguments(None),
+                Err("stale")
+            );
+            v.close(&kernel).await;
+        })
+        .await
+        .unwrap();
     });
 }

@@ -21,6 +21,7 @@ pub type Result<T> = std::result::Result<T, &'static str>;
 
 pub struct Shell {
     pub session: Session,
+    pub local: Option<moke_desktop::local_shell::ShellId>,
     id: String,
     pub question: u64,
     answered: Arc<AtomicU64>,
@@ -208,6 +209,7 @@ impl Shell {
             .map_err(|_| "closed")?
             .ok_or("start")?;
         Ok(Self {
+            local: None,
             session,
             id,
             question: 0,

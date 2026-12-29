@@ -55,6 +55,7 @@ pub enum Op {
     DeleteCrash,
     CopyPublicKey,
     DeleteKey,
+    DropFiles,
 }
 impl Op {
     pub fn is_preference_write(self) -> bool {
@@ -143,6 +144,13 @@ impl Op {
             "findClose" if v["query"].is_u64() => Self::FindClose,
             "copy" => Self::Copy,
             "paste" => Self::Paste,
+            "dropFiles"
+                if v["paths"]
+                    .as_array()
+                    .is_some_and(|p| !p.is_empty() && p.iter().all(Value::is_string)) =>
+            {
+                Self::DropFiles
+            }
             "pasteDecision"
                 if v["token"].as_u64().is_some_and(|n| n > 0) && v["accept"].is_boolean() =>
             {
