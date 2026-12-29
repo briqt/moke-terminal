@@ -76,7 +76,9 @@ public sealed partial class MainWindow : Window
             UpdateBackdrop();
             Layout(Root.ActualWidth);
             Resize(true);
-        }), EndingSession, () => !host.Closing);
+        }), EndingSession,
+            // A window that is checking whether it may close can be gone a moment later.
+            () => !host.Closing && !(host.Phase == ClosePhase.Checking && closeTarget == null));
         host.Failed += ShowError;
         host.Received += Receive;
         host.PrepareShutdown = PrepareShutdown;

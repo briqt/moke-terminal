@@ -43,7 +43,8 @@ internal static class Program
                 if (owner == null) Thread.Sleep(50);
                 else if (Show(Process.GetProcessById((int)owner.ProcessId), waited) is { } shown) return shown;
             }
-            catch (ArgumentException) { } // The process has exited since.
+            // The process has exited since. Its key is released a moment later.
+            catch (ArgumentException) { Thread.Sleep(50); }
         }
         return false;
     }
