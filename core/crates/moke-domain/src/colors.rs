@@ -32,6 +32,36 @@ pub struct Palette {
     pub bg: u32,
 }
 
+impl Palette {
+    /// ANSI, the standard six-level RGB cube and gray ramp, then the
+    /// foreground, background and a neutral cursor on the opposite ground.
+    pub fn table(&self) -> [[u8; 3]; 259] {
+        let rgb = |value: u32| {
+            let [_, r, g, b] = value.to_be_bytes();
+            [r, g, b]
+        };
+        let mut table = [[0; 3]; 259];
+        table[..16].copy_from_slice(&self.ansi.map(rgb));
+        let levels = [0, 95, 135, 175, 215, 255];
+        for (i, color) in table[16..232].iter_mut().enumerate() {
+            *color = [levels[i / 36], levels[i / 6 % 6], levels[i % 6]];
+        }
+        for (i, color) in table[232..256].iter_mut().enumerate() {
+            *color = [8 + 10 * i as u8; 3];
+        }
+        table[256] = rgb(self.fg);
+        table[257] = rgb(self.bg);
+        let [r, g, b] = table[257].map(u32::from);
+        let brightness = 241 * r * r + 691 * g * g + 68 * b * b;
+        table[258] = if brightness < 130 * 130 * 1000 {
+            [255; 3]
+        } else {
+            [0; 3]
+        };
+        table
+    }
+}
+
 struct Catalog {
     list: TerminalSchemes,
     palettes: BTreeMap<String, Palette>,
@@ -167,6 +197,21 @@ mod tests {
         assert_eq!(palette("default", "paper").bg, 0x0e0d0b);
         assert_eq!(palette("default_light", "paper").bg, 0xfefdfb);
         assert_eq!(palette("xterm", "paper").bg, 0);
+    }
+
+    #[test]
+    fn neutral_cursor_follows_background_brightness() {
+        let mut p = palette("default", "");
+        for (dark, light) in [
+            (0x818181, 0x828282),
+            (0x009c00, 0x009d00),
+            (0xff2a00, 0xff2b00),
+        ] {
+            p.bg = dark;
+            assert_eq!(p.table()[258], [255; 3]);
+            p.bg = light;
+            assert_eq!(p.table()[258], [0; 3]);
+        }
     }
 
     #[test]
