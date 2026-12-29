@@ -210,7 +210,10 @@ paths in order after checking the original view and input binding. The
 worker uses the shell identity selected at launch, quotes each argument,
 and adds a separating space without sending Return. Image files live in
 a private subdirectory of the system temporary directory for seven days
-or until a later startup removes them.
+or until a later startup removes them. Only paths accepted by the paste
+queue retain their image. A failed or cancelled transfer removes the staged
+file. An unreadable PNG falls back to a bitmap. An image exceeding the
+buffer budget or a failed allocation returns `too_large`.
 
 For manual profiles the executable determines quoting. An unknown shell
 accepts simple paths only. A batch requiring quotes fails with `path_quoting`.

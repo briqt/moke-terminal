@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 mod files;
-use crate::{attachment::Attachment, session::Result};
+use crate::{
+    attachment::{Attachment, Prepared},
+    session::Result,
+};
 use moke_desktop::{
     local_shell::PasteShell,
     paste::{Clipboard, Format, preferred},
@@ -40,7 +43,7 @@ pub async fn exchange(
     cancel: Arc<AtomicBool>,
     sequence: u32,
     local: Option<PasteShell>,
-) -> Result<InputText> {
+) -> Result<Prepared> {
     start(window, text, cancel, sequence, None, local)?
         .await
         .map_err(|_| "clipboard")?
@@ -65,7 +68,7 @@ fn start(
     sequence: u32,
     owner: Option<Weak<()>>,
     local: Option<PasteShell>,
-) -> Result<tokio::sync::oneshot::Receiver<Result<InputText>>> {
+) -> Result<tokio::sync::oneshot::Receiver<Result<Prepared>>> {
     if window == 0 {
         return Err("clipboard");
     }
@@ -86,8 +89,13 @@ fn start(
                             && claim.current(crate::clipboard_sequence())
                     })
             };
-            let result = access(window, text, &current, sequence, local.as_ref());
+            let data = access(window, text, &current, sequence, local.is_some());
             drop(claim);
+            let result = data.and_then(|data| {
+                data.prepare(local.as_ref(), || {
+                    !tx.is_closed() && !cancel.load(Ordering::Acquire)
+                })
+            });
             let _ = tx.send(result);
         });
     if start.is_err() {
@@ -98,7 +106,7 @@ fn start(
 
 pub(super) fn copy_report(window: usize, text: &str) -> Result<()> {
     let _claim = ACCESS.claim(None).ok_or("busy")?;
-    access(window, Some(text.into()), &|| true, 0, None).map(drop)
+    access(window, Some(text.into()), &|| true, 0, false).map(drop)
 }
 
 fn access(
@@ -106,8 +114,8 @@ fn access(
     text: Option<String>,
     current: &dyn Fn() -> bool,
     sequence: u32,
-    local: Option<&PasteShell>,
-) -> Result<InputText> {
+    local: bool,
+) -> Result<Attachment> {
     unsafe {
         let hwnd = HWND(window as _);
         for wait in [0, 10, 20, 40, 80, 120] {
@@ -126,8 +134,8 @@ fn exchange_open(
     text: Option<String>,
     current: &dyn Fn() -> bool,
     sequence: u32,
-    local: Option<&PasteShell>,
-) -> Result<InputText> {
+    local: bool,
+) -> Result<Attachment> {
     unsafe {
         let _open = Open;
         if let Some(text) = text {
@@ -141,7 +149,7 @@ fn exchange_open(
                     && EmptyClipboard().is_ok()
                     && SetClipboardData(UNICODE, Some(HANDLE(mem.0))).is_ok()
                 {
-                    return Ok(InputText::default());
+                    return Ok(Attachment::Text(InputText::default()));
                 }
             }
             let _ = GlobalFree(Some(mem));
@@ -151,18 +159,11 @@ fn exchange_open(
             if sequence == 0 || sequence != crate::clipboard_sequence() {
                 return Err("cancelled");
             }
-            let data = match preferred(local.is_some(), files::available) {
-                Some(Format::Text) => None,
-                Some(Format::Files) => Some(Attachment::Files(files::paths()?)),
-                Some(Format::Image) => Some(Attachment::Image(files::image()?)),
+            match preferred(local, files::available) {
+                Some(Format::Text) => {}
+                Some(Format::Files) => return files::paths().map(Attachment::Files),
+                Some(Format::Image) => return files::image().map(Attachment::Image),
                 None => return Err("no_text"),
-            };
-            if let Some(data) = data {
-                drop(_open);
-                if !current() {
-                    return Err("cancelled");
-                }
-                return data.arguments(local).map(Into::into);
             }
             let mem = HGLOBAL(GetClipboardData(UNICODE).map_err(|_| "clipboard")?.0);
             let count = GlobalSize(mem) / 2;
@@ -176,7 +177,7 @@ fn exchange_open(
             let result = if length > LIMIT {
                 Err("too_large")
             } else {
-                Ok(crate::input_text_lossy(&raw[..length]))
+                Ok(Attachment::Text(crate::input_text_lossy(&raw[..length])))
             };
             let _ = GlobalUnlock(mem);
             result

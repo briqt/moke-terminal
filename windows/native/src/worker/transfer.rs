@@ -137,10 +137,11 @@ impl View {
         let reply = Rc::new(RefCell::new(None));
         let prompt = reply.clone();
         let task = Box::pin(async move {
-            let value = match action {
-                Action::Text(value) => value,
+            use crate::attachment::{Attachment, Prepared};
+            let Prepared { text: value, image } = match action {
+                Action::Text(text) => Prepared { text, image: None },
                 Action::Files(paths) => {
-                    crate::attachment::Attachment::Files(paths).arguments(local.as_ref())?.into()
+                    Attachment::Files(paths).prepare(local.as_ref(), || true)?
                 }
                 _ => {
                     let sequence = match action {
@@ -152,7 +153,10 @@ impl View {
                         exchange(window, text, flag.clone(), sequence, local),
                     )
                     .await
-                    .map_err(|_| "clipboard")??
+                    .map_err(|_| {
+                        flag.store(true, Ordering::Release);
+                        "clipboard"
+                    })??
                 }
             };
             if selection.is_some() {
@@ -187,7 +191,12 @@ impl View {
                 rx.await.map_err(|_| "cancelled")?;
             }
             match paste.send(flag, revoked, open).await {
-                InputResult::Accepted => Ok(()),
+                InputResult::Accepted => {
+                    if let Some(file) = image {
+                        file.retain();
+                    }
+                    Ok(())
+                }
                 InputResult::Busy => Err("busy"),
                 InputResult::TooLarge => Err("too_large"),
                 InputResult::Closed => Err("closed"),

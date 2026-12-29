@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use super::*;
+use crate::attachment::{buffer, choose_image};
 use moke_desktop::windows::storage::images::Image;
 use windows::Win32::Graphics::Gdi::*;
 use windows_core::w;
@@ -56,23 +57,33 @@ pub(super) fn paths() -> Result<Vec<String>> {
 }
 
 pub(super) fn image() -> Result<Image> {
+    choose_image(read_png, read_bitmap)
+}
+
+fn read_png() -> Result<Image> {
+    let png = png_format().ok_or("clipboard")?;
     unsafe {
-        if let Some(png) = png_format() {
-            let mem = HGLOBAL(GetClipboardData(png).map_err(|_| "clipboard")?.0);
-            let len = GlobalSize(mem);
-            if len > MAX_BYTES {
-                return Err("too_large");
-            }
-            let p = GlobalLock(mem).cast::<u8>();
-            if p.is_null() {
-                return Err("clipboard");
-            }
-            let bytes = std::slice::from_raw_parts(p, len).to_vec();
-            let _ = GlobalUnlock(mem);
-            if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-                return Ok(Image::Png(bytes));
-            }
+        let mem = HGLOBAL(GetClipboardData(png).map_err(|_| "clipboard")?.0);
+        let len = GlobalSize(mem);
+        if len > MAX_BYTES {
+            return Err("too_large");
         }
+        let mut bytes = buffer(len)?;
+        let p = GlobalLock(mem).cast::<u8>();
+        if p.is_null() {
+            return Err("clipboard");
+        }
+        bytes.copy_from_slice(std::slice::from_raw_parts(p, len));
+        let _ = GlobalUnlock(mem);
+        if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+            return Err("clipboard");
+        }
+        Ok(Image::Png(bytes))
+    }
+}
+
+fn read_bitmap() -> Result<Image> {
+    unsafe {
         // The system also synthesizes CF_BITMAP from DIB and DIBV5.
         // Ask GDI for one known pixel layout instead of trusting offsets
         // or palette lengths inside a clipboard owner's bitmap header.
@@ -103,7 +114,7 @@ pub(super) fn image() -> Result<Image> {
             },
             ..Default::default()
         };
-        let mut bmp = vec![0u8; 54 + bytes];
+        let mut bmp = buffer(54 + bytes)?;
         bmp[..2].copy_from_slice(b"BM");
         bmp[2..6].copy_from_slice(&(54 + bytes as u32).to_le_bytes());
         bmp[10..14].copy_from_slice(&54u32.to_le_bytes());
