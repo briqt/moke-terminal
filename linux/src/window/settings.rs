@@ -116,6 +116,18 @@ impl Settings {
         }
     }
 
+    pub fn font_key(&self, key: gdk::Key) -> bool {
+        use gdk::Key;
+        let next = match key {
+            Key::plus | Key::equal | Key::KP_Add => self.font.value() + 1.,
+            Key::minus | Key::KP_Subtract => self.font.value() - 1.,
+            Key::_0 | Key::KP_0 => 10.5,
+            _ => return false,
+        };
+        self.font.set_value(next);
+        true
+    }
+
     pub fn enabled(&self, key: &str) -> bool {
         self.values.borrow()[key]
             .as_bool()

@@ -371,7 +371,23 @@ impl Window {
                     return Propagation::Proceed;
                 }
                 let mods = state & (M::CONTROL_MASK | M::SHIFT_MASK | M::ALT_MASK);
-                if mods == M::CONTROL_MASK | M::SHIFT_MASK && key.to_lower() == Key::f {
+                let command = mods == M::CONTROL_MASK | M::SHIFT_MASK;
+                if command && key.to_lower() == Key::h {
+                    ui.show_form();
+                } else if command && key.to_lower() == Key::b {
+                    let show = !ui.split.shows_sidebar();
+                    ui.split.set_show_sidebar(show);
+                    if !show {
+                        ui.focus_input();
+                    }
+                } else if mods == M::CONTROL_MASK && key == Key::comma {
+                    ui.show_settings();
+                } else if ui.screen.has_focus()
+                    && (mods == M::CONTROL_MASK || command && key == Key::plus)
+                    && ui.settings.font_key(key)
+                {
+                    return Propagation::Stop;
+                } else if command && key.to_lower() == Key::f {
                     ui.open_find();
                 } else if key == Key::Escape && ui.find.bar.is_visible() {
                     ui.close_find(true);
@@ -381,9 +397,9 @@ impl Window {
                         .is_some_and(|w| w == ui.find.entry || w.is_ancestor(&ui.find.entry))
                 {
                     ui.find_step(mods.contains(M::SHIFT_MASK));
-                } else if mods == M::CONTROL_MASK | M::SHIFT_MASK && key.to_lower() == Key::t {
+                } else if command && key.to_lower() == Key::t {
                     ui.open_pane(None);
-                } else if mods == M::CONTROL_MASK | M::SHIFT_MASK && key.to_lower() == Key::w {
+                } else if command && key.to_lower() == Key::w {
                     ui.check_close(ui.focus.get().view);
                 } else if mods.contains(M::CONTROL_MASK)
                     && matches!(key, Key::Tab | Key::ISO_Left_Tab)
