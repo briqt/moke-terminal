@@ -1,0 +1,1486 @@
+// Copyright (C) 2026 briqt
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use super::*;
+mod choices;
+mod remote;
+use crate::preferences::{self, Answer, Job, Reply};
+use std::{task::Poll, time::Duration};
+use tokio::time::Instant;
+
+// A remote attach can finish after the first observation. Retry early,
+// then leave room for one full kernel observation (ten seconds).
+pub(super) struct Attachment {
+    start: Instant,
+    retry: usize,
+}
+impl Attachment {
+    const READS: [u64; 4] = [150, 450, 1050, 2250];
+    const LIMIT: u64 = 11_000;
+    pub(super) fn new(start: Instant) -> Self {
+        Self { start, retry: 0 }
+    }
+    fn wake(&self) -> Instant {
+        self.start
+            + Duration::from_millis(Self::READS.get(self.retry).copied().unwrap_or(Self::LIMIT))
+    }
+    fn due(&mut self, now: Instant) -> Result<bool> {
+        if now >= self.start + Duration::from_millis(Self::LIMIT) {
+            return Err("connect");
+        }
+        if now < self.wake() {
+            return Ok(false);
+        }
+        while self.retry < Self::READS.len() && self.wake() <= now {
+            self.retry += 1;
+        }
+        Ok(true)
+    }
+}
+
+pub(super) struct Hub {
+    pub shared: Arc<Shared>,
+    draw: watch::Sender<Option<Scene>>,
+    views: Vec<View>,
+    active: u64,
+    serial: u64,
+    high: u64,
+    jobs: preferences::Jobs,
+    remote_management: bool,
+    /// Whether sessions attached from now on let the wheel reach their history.
+    tmux_scroll: bool,
+    warned_access: bool,
+    warned_read: bool,
+    answers: mpsc::UnboundedReceiver<Reply>,
+    items: std::collections::HashMap<String, Value>,
+    starts: mpsc::UnboundedSender<remote::Start>,
+    started: mpsc::UnboundedReceiver<remote::Start>,
+    choices: std::collections::HashMap<u64, choices::Pending>,
+    finishes: mpsc::UnboundedSender<choices::Finished>,
+    finished: mpsc::UnboundedReceiver<choices::Finished>,
+    sections: Vec<Value>,
+    group_order: Vec<String>,
+    directory: moke_desktop::remote::Directory,
+    cursor: usize,
+    writes: usize,
+    queries: Vec<probe::Batch>,
+}
+// Only one value lives across the select. Keep the frequent snapshot
+// inline instead of allocating and freeing a box for every output burst.
+#[allow(clippy::large_enum_variant)]
+enum Ready {
+    Snapshot(usize, Result<Snapshot>),
+    Transfer(usize, Result<()>),
+    Sample(usize, (u64, crate::shell::Foreground)),
+}
+
+async fn next(views: &mut [View], cursor: usize) -> Ready {
+    std::future::poll_fn(|cx| {
+        for n in 0..views.len() {
+            let i = (cursor + n) % views.len();
+            let v = &mut views[i];
+            if let Some(t) = v.transfer.as_mut() {
+                if t.cancel.load(Ordering::Acquire) {
+                    return Poll::Ready(Ready::Transfer(i, Err("cancelled")));
+                }
+                if let Poll::Ready(result) = t.task.as_mut().poll(cx) {
+                    return Poll::Ready(Ready::Transfer(i, result));
+                }
+            }
+            if let Some(task) = v.status.probe.as_mut()
+                && let Poll::Ready(sample) = task.as_mut().poll(cx)
+            {
+                return Poll::Ready(Ready::Sample(i, sample));
+            }
+            if let Some(s) = v.updates.as_mut()
+                && let Poll::Ready(result) = s.as_mut().poll(cx)
+            {
+                return Poll::Ready(Ready::Snapshot(i, result));
+            }
+        }
+        Poll::Pending
+    })
+    .await
+}
+
+impl Hub {
+    pub fn new(shared: Arc<Shared>, draw: watch::Sender<Option<Scene>>) -> Self {
+        let (jobs, answers) = preferences::start();
+        let (starts, started) = mpsc::unbounded_channel();
+        let (finishes, finished) = mpsc::unbounded_channel();
+        Self {
+            shared,
+            draw,
+            jobs,
+            remote_management: false,
+            tmux_scroll: true,
+            warned_access: false,
+            warned_read: false,
+            answers,
+            views: vec![],
+            active: 0,
+            serial: 0,
+            high: 0,
+            items: Default::default(),
+            starts,
+            started,
+            choices: Default::default(),
+            finishes,
+            finished,
+            sections: vec![],
+            group_order: vec![],
+            directory: Default::default(),
+            cursor: 0,
+            writes: 0,
+            queries: vec![],
+        }
+    }
+    pub async fn close(&mut self, kernel: &Kernel) {
+        self.cancel_choices(kernel, true).await;
+        for v in &self.views {
+            if let Some(s) = &v.shell {
+                s.session.stop();
+            }
+        }
+        for v in &mut self.views {
+            v.close(kernel).await;
+        }
+        self.views.clear();
+        if !kernel.sessions.finish().await {
+            self.shared.events.notify(0, "error", json!("closed"));
+        }
+        let _ = tokio::time::timeout(Duration::from_secs(2), kernel.catalog.finish()).await;
+    }
+    fn index(&self, id: u64) -> Option<usize> {
+        self.views.iter().position(|v| v.id == id)
+    }
+    fn ensure(&mut self, id: u64) -> usize {
+        if let Some(i) = self.index(id) {
+            return i;
+        }
+        let mut v = View::new(self.shared.clone(), self.draw.clone());
+        v.id = id;
+        self.views.push(v);
+        self.views.len() - 1
+    }
+    pub async fn run(&mut self, kernel: &Kernel, mut rx: mpsc::UnboundedReceiver<Message>) {
+        if kernel.port.tmux_start().await.is_err() {
+            return;
+        }
+        let mut remote = kernel.sessions.changes();
+        let mut changes = kernel.catalog.config_changes();
+        let mut directory = kernel.catalog.directory();
+        self.directory = directory.borrow_and_update().clone();
+        while !self.shared.events.closing.load(Ordering::Acquire) {
+            let wake = self
+                .views
+                .iter()
+                .flat_map(|v| {
+                    [
+                        v.expires,
+                        v.dirty.then_some(v.frame_due),
+                        v.status.due,
+                        v.attachment.as_ref().map(Attachment::wake),
+                    ]
+                })
+                .flatten()
+                .min();
+            let mut changed = true;
+            let page = self.index(self.active).filter(|&i| {
+                self.views[i].find.paging && self.views[i].size.visible() && rx.is_empty()
+            });
+            tokio::select! {
+                _=std::future::ready(()), if page.is_some()=>{
+                    changed=false;
+                    self.views[page.unwrap()].find_page().await;
+                }
+                (batch,results)=probe::next(&mut self.queries)=>self.probed(batch,results),
+                Ok(())=changes.changed()=>{
+                    let generation=*changes.borrow_and_update();
+                    self.shared.events.notify(0,"configChanged",json!(generation));
+                }
+                Ok(())=remote.changed()=>{},
+                Ok(())=directory.changed()=>{
+                    self.directory=directory.borrow_and_update().clone();
+                    kernel.sessions.directory_changed(&self.directory).await;
+                },
+                Some(result)=self.finished.recv()=>self.chosen(kernel,result).await,
+                Some(start)=self.started.recv()=>self.start_ssh(kernel,start).await,
+                Some(answer)=self.answers.recv()=>self.answer(kernel,answer).await,
+                message=rx.recv()=>{
+                    let Some(message)=message else{break};
+                    if matches!(message,Message::Shutdown){break}
+                    changed=matches!(message,Message::Command(..)|Message::Surface{..}|Message::Focus(_));
+                    self.message(kernel,message).await;
+                }
+                ready=next(&mut self.views,self.cursor)=>{
+                    changed=false;
+                    match ready{
+                        Ready::Sample(i,(epoch,result))=>self.views[i].sampled(kernel,epoch,result).await,
+                        Ready::Snapshot(i,result)=>{
+                            self.cursor=i+1;
+                            let v=&mut self.views[i];
+                            v.updates=None;
+                            match result{
+                                Ok(s)=>v.update(kernel,s).await,
+                                Err(code)=>{changed=true;v.phase="failed";v.reason="start";v.error(code);v.close(kernel).await;}
+                            }
+                        }
+                        Ready::Transfer(i,result)=>{
+                            let v=&mut self.views[i];
+                            v.finish_transfer(result).await;
+                            let deferred=std::mem::take(&mut v.early);
+                            if !matches!(result,Err("closed"|"cancelled")){
+                                for msg in deferred{if let Err(e)=v.action(kernel,msg).await{v.error(e)}}
+                            }
+                        }
+                    }
+                }
+                _=tokio::time::sleep_until(wake.unwrap_or_else(Instant::now)),if wake.is_some()=>{changed=false;}
+            }
+            self.settle(kernel, changed).await;
+        }
+        // A settings change or deletion can precede shutdown in the same UI
+        // turn. Forward those already accepted and give the ordered writer
+        // a bounded chance to commit before retiring its reply channel.
+        while let Ok(message) = rx.try_recv() {
+            if matches!(message, Message::Command(_, _, op, _, _) if op.is_preference_write()) {
+                self.message(kernel, message).await;
+            }
+        }
+        self.jobs.prioritize_writes();
+        let _ = tokio::time::timeout(Duration::from_millis(750), async {
+            while self.writes != 0 {
+                let Some(reply) = self.answers.recv().await else {
+                    break;
+                };
+                if reply.op.is_preference_write() {
+                    self.answer(kernel, reply).await;
+                }
+            }
+        })
+        .await;
+        self.close(kernel).await;
+    }
+    async fn settle(&mut self, kernel: &Kernel, mut changed: bool) {
+        let now = Instant::now();
+        let mut answered = vec![];
+        for v in &mut self.views {
+            if v.cancelled() && v.created_opening {
+                // Creation has already succeeded. Cancelling the separate
+                // terminal login keeps that exact object for a later restart.
+                v.phase = "failed";
+                v.stage = "disconnected";
+                v.reason = "cancelled";
+                v.status.changed = true;
+                v.finish_open(Err("cancelled"));
+                v.close(kernel).await;
+            } else if v.cancelled() {
+                let (id, _) = v.opening.take().unwrap();
+                v.close(kernel).await;
+                if !v.restore_previous() {
+                    v.removed = true;
+                    self.shared.retired().push(v.id);
+                    self.shared.events.notify(v.id, "exit", Value::Null);
+                }
+                self.shared.events.finish(id, Err("cancelled"));
+            } else if v.phase == "starting"
+                && v.opening.is_some()
+                && (v.login.as_ref().is_some_and(|l| l.invalidated())
+                    || v.link.as_ref().is_some_and(|l| l.enabled && l.changed()))
+            {
+                if let Some(old) = &v.previous {
+                    v.frame = old.frame.clone();
+                    v.paint()
+                }
+                v.phase = "failed";
+                v.reason = "conflict";
+                v.stage = "disconnected";
+                v.status.changed = true;
+                v.finish_open(Err("conflict"));
+                v.close(kernel).await;
+            } else if v.expires.is_some_and(|end| now >= end) {
+                v.close(kernel).await;
+                v.removed = true;
+            }
+            v.sync_pane().await;
+            v.sync_find().await;
+            if let Some(link) = v.link.as_ref().filter(|l| l.enabled) {
+                link.visibility(
+                    &kernel.port,
+                    (v.on_show || v.phase == "attaching") && v.expires.is_none() && !v.removed,
+                    v.stage == "selecting",
+                )
+                .await;
+                if v.phase == "ready"
+                    && v.expires.is_none()
+                    && !v.removed
+                    && !link.changed()
+                    && link.take_refresh()
+                {
+                    self.serial += 1;
+                    kernel
+                        .sessions
+                        .refresh_open(self.serial, link.clone())
+                        .await;
+                }
+                if v.phase == "attaching" && !v.removed && v.expires.is_none() {
+                    let mut result = link.attachment();
+                    if result == Ok(false)
+                        && let Some(wait) = &mut v.attachment
+                    {
+                        match wait.due(now) {
+                            Ok(true) => {
+                                self.serial += 1;
+                                kernel
+                                    .sessions
+                                    .refresh_open(self.serial, link.clone())
+                                    .await;
+                            }
+                            Ok(false) => (),
+                            Err(e) => result = Err(e),
+                        }
+                    }
+                    match result {
+                        Ok(true) => {
+                            v.attachment = None;
+                            v.phase = "ready";
+                            v.stage = link.ready_stage();
+                            kernel.sessions.track(link, self.tmux_scroll).await;
+                            v.status.changed = true;
+                            v.finish_open(Ok(()));
+                            if let Some(picker) = v.answered.take()
+                                && v.stage == "ready"
+                            {
+                                answered.push(picker)
+                            }
+                        }
+                        Err(e) => {
+                            if let Some(old) = &v.previous {
+                                v.frame = old.frame.clone();
+                                v.paint();
+                            }
+                            v.phase = "failed";
+                            v.reason = e;
+                            v.stage = "disconnected";
+                            v.status.changed = true;
+                            v.finish_open(Err(e));
+                            v.close(kernel).await;
+                        }
+                        Ok(false) => (),
+                    }
+                }
+            }
+            if v.removed {
+                self.shared.events.forget(v.id);
+            }
+            if v.removed && self.active == v.id {
+                self.active = 0;
+                self.draw.send_replace(None);
+            }
+            if v.status.due.is_some_and(|at| now >= at) {
+                v.start_probe();
+            }
+            changed |= v.status.changed || v.removed;
+            v.status.changed = false;
+            if v.dirty && now >= v.frame_due {
+                v.dirty = false;
+                v.frame_due = now + v.period;
+                if v.window != 0
+                    && v.size.visible()
+                    && let Err(code) = v.refresh().await
+                {
+                    v.error(code);
+                }
+            }
+        }
+        for (source, link) in answered {
+            self.retire_picker(kernel, source, &link).await;
+            if let Some(i) = self.index(source)
+                && self.views[i].removed
+            {
+                self.shared.events.forget(source);
+                if self.active == source {
+                    self.active = 0;
+                    self.draw.send_replace(None);
+                }
+            }
+        }
+        self.cancel_choices(kernel, false).await;
+        self.views.retain(|v| !v.removed);
+        if changed {
+            let ids = self
+                .views
+                .iter()
+                .flat_map(|v| {
+                    v.link
+                        .iter()
+                        .chain(v.previous.iter().filter_map(|p| p.link.as_ref()))
+                })
+                .map(|l| l.scope.connection_id.clone())
+                .collect();
+            kernel.sessions.order(ids).await;
+            self.publish();
+        }
+    }
+    async fn message(&mut self, kernel: &Kernel, msg: Message) {
+        match msg {
+            Message::Surface {
+                view,
+                window,
+                generation,
+            } => {
+                if let Some(i) = self.index(self.active) {
+                    let v = &mut self.views[i];
+                    v.window = 0;
+                    v.close_find().await;
+                    v.focus = false;
+                    let _ = v.sync_visibility().await;
+                    if v.pasting() {
+                        v.early.clear();
+                    }
+                    v.finish_transfer(Err("cancelled")).await;
+                    v.drag = false;
+                    v.click.cancel();
+                    v.mouse_button = 0;
+                }
+                self.active = if window == 0 { 0 } else { view };
+                if window == 0 {
+                    self.draw.send_replace(None);
+                    return;
+                }
+                if view <= self.high && self.index(view).is_none() && !self.provisional(view) {
+                    self.active = 0;
+                    self.draw.send_replace(None);
+                    self.shared.retired().push(view);
+                    return;
+                }
+                let i = self.ensure(view);
+                let v = &mut self.views[i];
+                if let Err(e) = v
+                    .action(
+                        kernel,
+                        Message::Surface {
+                            view,
+                            window,
+                            generation,
+                        },
+                    )
+                    .await
+                {
+                    v.error(e)
+                }
+            }
+            Message::SaveKey(id, input, cancel) => {
+                let shared = self.shared.clone();
+                let catalog = kernel.catalog.clone();
+                tokio::spawn(async move {
+                    let result = catalog.save_key(*input, &cancel).await;
+                    shared.events.complete(id, result.map(Some));
+                });
+            }
+            Message::Answer {
+                view,
+                id,
+                attempt,
+                ask,
+                prompt,
+                cancel,
+            } => {
+                let result = if cancel.load(Ordering::Acquire) {
+                    Err("cancelled")
+                } else {
+                    self.index(view)
+                        .map(|i| &self.views[i])
+                        .filter(|v| v.expires.is_none() && v.phase == "starting")
+                        .and_then(|v| v.login.as_ref())
+                        .or_else(|| self.management_login(view, attempt))
+                        .ok_or("stale")
+                        .and_then(|login| login.answer(attempt, ask, prompt))
+                };
+                self.shared.events.finish(id, result);
+            }
+            Message::Command(view, id, op, cancel, args) => {
+                let provisional =
+                    view > self.high && matches!(op, Op::RemoteSelect | Op::RemoteCreate);
+                let result = if cancel.load(Ordering::Acquire) {
+                    if op == Op::Open && view > self.high {
+                        self.high = view;
+                        if let Some(i) = self.index(view) {
+                            self.views[i].removed = true;
+                        }
+                        self.shared.retired().push(view);
+                        self.shared.events.notify(view, "exit", Value::Null);
+                    }
+                    Err("cancelled")
+                } else {
+                    self.command(
+                        kernel,
+                        Job {
+                            view,
+                            id,
+                            op,
+                            cancel,
+                            args,
+                        },
+                    )
+                    .await
+                };
+                if provisional && result.is_err() {
+                    self.high = self.high.max(view);
+                    self.drop_provisional(view);
+                }
+                match result {
+                    Ok(None) => (),
+                    // An admitted write finishes asynchronously, even if
+                    // it fails with the very same error code.
+                    Err(code) if matches!(op, Op::RemoteCreate | Op::RemoteRename) => {
+                        self.shared.events.reject_management(id, code);
+                    }
+                    other => self.shared.events.complete(id, other),
+                }
+            }
+            other => {
+                if let Some(i) = self.index(self.active) {
+                    let v = &mut self.views[i];
+                    let other = match other {
+                        Message::Bound(d, m) if d.allowed && Some(d) == v.input() => *m,
+                        Message::Bound(..) => return,
+                        Message::Text(_)
+                        | Message::Compose(_)
+                        | Message::Key(_)
+                        | Message::Pointer(..)
+                            if v.login.is_some() || v.item.get("source").is_some() =>
+                        {
+                            return;
+                        }
+                        x => x,
+                    };
+                    if let Err(e) = v.action(kernel, other).await {
+                        v.error(e)
+                    }
+                }
+            }
+        }
+    }
+    async fn command(&mut self, kernel: &Kernel, mut job: Job) -> Result<Option<Value>> {
+        let Job { id, view, op, .. } = job;
+        let mut data = json!({});
+        match op {
+            Op::Find | Op::FindStep | Op::FindClose => {
+                let i = self
+                    .index(view)
+                    .filter(|_| self.active == view)
+                    .ok_or("stale")?;
+                self.views[i].find_command(id, op, &job.args).await?;
+            }
+            Op::Info => {
+                if job.args["tmuxClose"] == 1 {
+                    self.remote_management = true;
+                    data = json!({"abi":ABI,"remote":1,"config":1,"tmux":1,
+                        "tmuxCreate":1,"tmuxManage":1,"tmuxClose":1,"find":1,"savedLogin":1});
+                } else {
+                    data = json!({"abi":ABI,"remote":0});
+                }
+            }
+            Op::RemoteCreate | Op::RemoteRename | Op::RemoteCloseCheck
+                if !self.remote_management =>
+            {
+                return Err("unsupported");
+            }
+            Op::RemoteCreate
+            | Op::RemoteRename
+            | Op::RemoteRefresh
+            | Op::RemoteShell
+            | Op::RemoteSelect => {
+                return self.choose(kernel, job).await;
+            }
+            Op::Hosts | Op::DeleteHost | Op::SaveHost | Op::Keys | Op::ClearFingerprint
+            | Op::CopyPublicKey | Op::DeleteKey => {
+                return self.request(kernel, job);
+            }
+            Op::Open if job.args.get("host").is_some() => return self.request(kernel, job),
+            Op::Restart
+                if self
+                    .index(view)
+                    .is_some_and(|i| self.views[i].login.is_some()) =>
+            {
+                return self.request(kernel, job);
+            }
+            Op::Copy | Op::SelectAll
+                if self
+                    .index(view)
+                    .is_some_and(|i| self.views[i].stage == "selecting") =>
+            {
+                return Err("stale");
+            }
+            Op::Paste
+                if self
+                    .index(view)
+                    .is_some_and(|i| self.views[i].login.is_some()) =>
+            {
+                let i = self.index(view).unwrap();
+                let v = &mut self.views[i];
+                let stamp = v.input().ok_or("stale")?;
+                if self.active != view || !stamp.permits_paste(&job.args) {
+                    return Err("stale");
+                }
+                v.action(kernel, Message::Command(view, id, op, job.cancel, job.args))
+                    .await?;
+                return Ok(None);
+            }
+            Op::Shells
+            | Op::Set
+            | Op::Settings
+            | Op::Crashes
+            | Op::CrashNotice
+            | Op::DeleteCrash => {
+                self.jobs.send(job).map_err(|_| "closed")?;
+                if op.is_preference_write() {
+                    self.writes += 1;
+                }
+                return Ok(None);
+            }
+            Op::Open | Op::Restart => {
+                if op == Op::Open && view <= self.high {
+                    return Err("already_open");
+                }
+                let after = job.args["after"].as_u64();
+                let mut target = None;
+                if op == Op::Open {
+                    let duplicate = job.args["duplicate"].as_u64();
+                    if let Some(source) = duplicate
+                        .or(after)
+                        .and_then(|v| self.index(v))
+                        .map(|i| &self.views[i])
+                    {
+                        if source.login.is_some() {
+                            if duplicate.is_some() {
+                                return Err("unsupported");
+                            }
+                        } else if duplicate.is_some() {
+                            if source.item["id"].as_str().is_none() {
+                                return Err("busy");
+                            }
+                            job.args["shell"] = source.item["id"].clone();
+                        }
+                        if source.login.is_none() && job.args["directory"].is_null() {
+                            let field = if duplicate.is_some() {
+                                "directory"
+                            } else {
+                                "current"
+                            };
+                            job.args[field] = json!(source.visible_directory());
+                            if source.shell.is_some() {
+                                target = Some(probe::Target::new(source));
+                            }
+                        }
+                    } else if duplicate.is_some() {
+                        return Err("missing");
+                    }
+                }
+                let i = if op == Op::Restart {
+                    let i = self.index(view).ok_or("missing")?;
+                    let v = &self.views[i];
+                    if v.expires.is_some() || !matches!(v.phase, "ended" | "failed") {
+                        return Err("busy");
+                    }
+                    job.args["shell"] = v.item["id"].clone();
+                    job.args["directory"] = json!(v.directory);
+                    i
+                } else {
+                    self.high = view;
+                    let i = self.ensure(view);
+                    let v = self.views.remove(i);
+                    let at = after
+                        .and_then(|a| self.index(a))
+                        .map_or(self.views.len(), |p| p + 1);
+                    self.views.insert(at, v);
+                    at
+                };
+                let v = &mut self.views[i];
+                if op == Op::Restart {
+                    v.save_previous();
+                }
+                if let Some(key) = job.args["shell"].as_str() {
+                    v.item = self
+                        .items
+                        .get(key)
+                        .cloned()
+                        .unwrap_or_else(|| preferences::missing_item(key));
+                }
+                if op == Op::Restart {
+                    v.select(false);
+                    v.title.clear();
+                    v.early.clear();
+                    v.cropped = 0;
+                    v.mouse = 0;
+                }
+                v.status = Default::default();
+                v.detail_code = None;
+                v.opening = Some((id, job.cancel.clone()));
+                v.phase = "starting";
+                v.reason = "";
+                v.typed = false;
+                if let Some(target) = target {
+                    self.queries.push(probe::Batch::new(job, vec![target]));
+                    return Ok(None);
+                }
+                if self.jobs.send(job).is_err() {
+                    v.opening = None;
+                    v.phase = "failed";
+                    return Err("closed");
+                }
+                return Ok(None);
+            }
+            Op::Foreground => {
+                let targets = self
+                    .views
+                    .iter()
+                    .filter(|v| v.id != PREVIEW && v.phase != "new" && (view == 0 || view == v.id))
+                    .map(probe::Target::new)
+                    .collect::<Vec<_>>();
+                if view != 0 && targets.is_empty() {
+                    return Err("missing");
+                }
+                self.queries.push(probe::Batch::new(job, targets));
+                return Ok(None);
+            }
+            Op::RemoteCloseCheck => {
+                let i = self.index(view).ok_or("stale")?;
+                let v = &mut self.views[i];
+                if v.expires.is_some()
+                    || v.opening.is_some()
+                    || v.login
+                        .as_ref()
+                        .is_none_or(|login| job.args["attempt"] != login.attempt)
+                {
+                    return Err("stale");
+                }
+                let proof = v
+                    .link
+                    .as_ref()
+                    .ok_or("unsupported")?
+                    .close_proof(v.phase == "ready", job.args["confirmClose"] != false)?;
+                data = proof.report();
+                v.close_proof = Some(proof);
+            }
+            Op::Close => {
+                let i = self.index(view).ok_or("missing")?;
+                if self.provisional(view) {
+                    self.drop_provisional(view);
+                    return Ok(Some(json!({"undo":false})));
+                }
+                let old = &self.views[i];
+                let checked = self.remote_management
+                    && old.opening.is_none()
+                    && old.link.as_ref().is_some_and(|l| l.enabled && !l.pending());
+                if (checked || old.close_proof.is_some()) && job.args.get("closeToken").is_none() {
+                    return Err("stale");
+                }
+                if let Some(value) = job.args.get("closeToken") {
+                    let token = value.as_str().ok_or("stale")?;
+                    let proof = old.close_proof.as_ref().ok_or("stale")?;
+                    let link = old.link.as_ref().ok_or("stale")?;
+                    if old
+                        .login
+                        .as_ref()
+                        .is_none_or(|l| job.args["attempt"] != l.attempt)
+                        || !proof.accepts(token, link)
+                    {
+                        return Err("stale");
+                    }
+                }
+                self.views[i].close_proof = None;
+                let undo = self
+                    .views
+                    .iter()
+                    .filter(|v| v.id != PREVIEW && v.phase != "new" && v.expires.is_none())
+                    .count()
+                    > 1;
+                let v = &mut self.views[i];
+                if v.expires.is_some() {
+                    return Err("closed");
+                }
+                if !undo && job.args["requireUndo"] == true {
+                    return Err("last");
+                }
+                v.window = 0;
+                if self.active == view {
+                    self.active = 0;
+                    self.draw.send_replace(None);
+                }
+                // An exit racing the close can already have stopped the
+                // kernel. The tab still needs a definitive close result.
+                let _ = v.action(kernel, Message::Focus(None)).await;
+                if v.opening.is_some() && (v.login.is_some() || v.phase == "new") {
+                    if let Some((_, cancel)) = &v.opening {
+                        cancel.store(true, Ordering::Release);
+                    }
+                    v.close(kernel).await;
+                    if v.login.is_none() {
+                        v.removed = true;
+                        self.shared.retired().push(v.id);
+                        return Ok(Some(json!({"undo":false})));
+                    }
+                    v.phase = "failed";
+                    v.reason = "connect";
+                    v.stage = "disconnected";
+                }
+                if undo {
+                    v.expires = Some(Instant::now() + Duration::from_secs(5))
+                } else {
+                    v.close(kernel).await;
+                    v.removed = true;
+                }
+                data = json!({"undo":undo})
+            }
+            Op::Undo => {
+                let i = self.index(view).ok_or("expired")?;
+                let v = &mut self.views[i];
+                if v.expires.is_none_or(|at| at <= Instant::now()) {
+                    return Err("expired");
+                }
+                v.expires = None;
+                v.last = Value::Null;
+            }
+            Op::Rename => {
+                let i = self.index(view).ok_or("missing")?;
+                self.views[i].custom =
+                    moke_kernel::session::display_label(job.args["title"].as_str().unwrap().trim());
+            }
+            #[cfg(debug_assertions)]
+            Op::Panic => panic!("test panic"),
+            _ => {
+                let Some(i) = self.index(view) else {
+                    if op == Op::Copy {
+                        return Ok(Some(data));
+                    }
+                    return Err(if matches!(op, Op::Paste | Op::PasteDecision) {
+                        "stale"
+                    } else {
+                        "missing"
+                    });
+                };
+                self.views[i]
+                    .action(kernel, Message::Command(view, id, op, job.cancel, job.args))
+                    .await?;
+                return Ok(None);
+            }
+        }
+        Ok(Some(data))
+    }
+    fn probed(&mut self, batch: probe::Batch, results: Vec<crate::shell::Foreground>) {
+        let mut job = batch.job;
+        if job.cancel.load(Ordering::Acquire) {
+            if job.op == Op::Foreground {
+                self.shared.events.finish(job.id, Err("cancelled"))
+            }
+            return;
+        }
+        if job.op == Op::Open {
+            let Some(i) = self.index(job.view) else {
+                return;
+            };
+            if !matches!(&self.views[i].opening,Some((id,_)) if *id==job.id) {
+                return;
+            }
+            let source = &batch.targets[0];
+            if let Some(v) = self.index(source.view).map(|i| &self.views[i]) {
+                let field = if job.args["duplicate"].is_u64() {
+                    "directory"
+                } else {
+                    "current"
+                };
+                let directory = results
+                    .first()
+                    .filter(|_| source.current(v))
+                    .and_then(|s| s.directory.as_deref())
+                    .unwrap_or_else(|| v.visible_directory());
+                job.args[field] = json!(directory);
+            }
+            if self.jobs.send(job).is_err() {
+                self.views[i].phase = "failed";
+                self.views[i].finish_open(Err("panic"));
+            }
+            return;
+        }
+        let (mut running, mut unknown) = (0, 0);
+        let mut one = None;
+        for (n, t) in batch.targets.iter().enumerate() {
+            let result = results.get(n).filter(|_| {
+                self.index(t.view)
+                    .is_some_and(|i| t.current(&self.views[i]))
+            });
+            let (state, program) = match result {
+                Some(r) if !r.unknown && r.program.is_empty() => ("idle", ""),
+                Some(r) if !r.unknown => {
+                    running += 1;
+                    ("running", r.program.as_str())
+                }
+                _ => {
+                    unknown += 1;
+                    ("unknown", "")
+                }
+            };
+            if job.view != 0 {
+                one = Some(json!({"state":state,"program":program}));
+            }
+        }
+        if job.view == 0 {
+            unknown += self
+                .views
+                .iter()
+                .filter(|v| {
+                    v.phase != "new"
+                        && v.id != PREVIEW
+                        && !batch.targets.iter().any(|t| t.view == v.id)
+                })
+                .count();
+        }
+        self.shared.events.complete(
+            job.id,
+            Ok(Some(one.unwrap_or_else(
+                || json!({"running":running,"unknown":unknown}),
+            ))),
+        );
+    }
+    async fn answer(&mut self, kernel: &Kernel, reply: Reply) {
+        let Reply {
+            view,
+            id,
+            op,
+            answer,
+            warnings,
+        } = reply;
+        if op.is_preference_write() {
+            self.writes -= 1;
+        }
+        for warning in warnings {
+            match warning {
+                "tooBroad" | "unverified" if std::mem::replace(&mut self.warned_access, true) => {
+                    continue;
+                }
+                "read" if std::mem::replace(&mut self.warned_read, true) => continue,
+                _ => (),
+            }
+            self.shared.events.notify(0, "storage", json!(warning));
+        }
+        if !matches!(op, Op::Open | Op::Restart) {
+            let mut scroll = self.tmux_scroll;
+            let data = answer.map(|a| {
+                let Answer::Data(value) = a else {
+                    unreachable!()
+                };
+                if let Some(items) = value["items"].as_array() {
+                    for entry in items {
+                        if let Some(key) = entry["id"].as_str() {
+                            self.items.insert(key.into(), entry.clone());
+                        }
+                    }
+                }
+                if matches!(op, Op::Settings | Op::Set) {
+                    self.shared
+                        .direct
+                        .store(value["rightClickPaste"] == true, Ordering::Release);
+                    self.shared
+                        .auto_copy
+                        .store(value["copyOnSelect"] == true, Ordering::Release);
+                    scroll = value["tmuxScroll"] != false;
+                }
+                Some(value)
+            });
+            if std::mem::replace(&mut self.tmux_scroll, scroll) != scroll {
+                for link in self.views.iter().filter_map(|v| v.link.as_ref()) {
+                    kernel.sessions.track(link, scroll).await;
+                }
+            }
+            self.shared.events.complete(id, data);
+            return;
+        }
+        let Some(i) = self.index(view) else { return };
+        let v = &mut self.views[i];
+        if !matches!(&v.opening,Some((pending,c)) if *pending==id && !c.load(Ordering::Acquire)) {
+            return;
+        }
+        let prepared = match answer {
+            Ok(Answer::Start(p)) => p,
+            Err(e) => {
+                v.phase = "failed";
+                v.reason = e;
+                v.finish_open(Err(e));
+                return;
+            }
+            _ => unreachable!(),
+        };
+        let preferences::Prepared {
+            launch,
+            item,
+            home,
+            missing,
+        } = *prepared;
+        self.items
+            .insert(item["id"].as_str().unwrap().into(), item.clone());
+        v.item = item;
+        v.home = home;
+        v.directory = launch
+            .options
+            .program
+            .directory
+            .as_ref()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        if let Some(missing) = missing {
+            self.shared.events.notify(
+                view,
+                "fallback",
+                json!({"missing":missing,"opened":v.item["name"]}),
+            );
+        }
+        self.serial += 1;
+        let size = if v.size.visible() {
+            v.size.grid()
+        } else {
+            moke_vt::Size {
+                cols: 80,
+                rows: 24,
+                cell_width: 8,
+                cell_height: 18,
+            }
+        };
+        match Shell::launch(kernel, self.serial, size, launch).await {
+            Ok(mut shell) => {
+                let _ = shell.visibility(v.on_show).await;
+                v.updates = Some(Box::pin(session::next(Some(&shell))));
+                v.shell = Some(shell);
+            }
+            Err(e) => {
+                v.phase = "failed";
+                v.reason = e;
+                v.finish_open(Err(e));
+            }
+        }
+    }
+    fn publish(&mut self) {
+        self.publish_groups();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn attachment_check_retries_early_and_stops_when_the_client_never_appears() {
+        let start = Instant::now();
+        let mut wait = Attachment::new(start);
+        assert_eq!(wait.due(start), Ok(false));
+        assert_eq!(wait.due(start + Duration::from_millis(160)), Ok(true));
+        assert_eq!(wait.due(start + Duration::from_millis(160)), Ok(false));
+        assert_eq!(wait.due(start + Duration::from_secs(4)), Ok(true));
+        assert_eq!(wait.due(start + Duration::from_secs(12)), Err("connect"));
+    }
+
+    #[test]
+    fn remote_management_requires_the_disconnect_handshake() {
+        let kernel = Kernel::new();
+        kernel.handle().block_on(async {
+            let (draw, _frames) = watch::channel(None);
+            let shared = Shared::new(Wake(0));
+            let mut hub = Hub::new(shared, draw);
+            let command = |op, args| Job {
+                id: 1,
+                view: if op == Op::Info { 0 } else { 3 },
+                op,
+                args,
+                cancel: Default::default(),
+            };
+            let info = hub
+                .command(&kernel, command(Op::Info, json!({})))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(info, json!({"abi":ABI,"remote":0}));
+            for op in [Op::RemoteCreate, Op::RemoteRename, Op::RemoteCloseCheck] {
+                assert_eq!(
+                    hub.command(&kernel, command(op, json!({}))).await,
+                    Err("unsupported")
+                );
+            }
+            let info = hub
+                .command(&kernel, command(Op::Info, json!({"tmuxClose":1})))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                info,
+                json!({"abi":ABI,"remote":1,"config":1,"tmux":1,
+                "tmuxCreate":1,"tmuxManage":1,"tmuxClose":1,"find":1,"savedLogin":1})
+            );
+            for op in [Op::RemoteCreate, Op::RemoteRename, Op::RemoteCloseCheck] {
+                assert_eq!(
+                    hub.command(&kernel, command(op, json!({"sourceView":3})))
+                        .await,
+                    Err("stale")
+                );
+            }
+            let cancel = hub.shared.events.accept(2).unwrap();
+            hub.message(
+                &kernel,
+                Message::Command(3, 2, Op::RemoteRename, cancel, json!({})),
+            )
+            .await;
+            hub.shared.events.accept(3).unwrap();
+            hub.shared.events.complete(3, Err("stale"));
+            let results = crate::tests::drain(&hub.shared.events);
+            assert_eq!(results[0]["notApplied"], true);
+            assert!(results[1].get("notApplied").is_none());
+            hub.close(&kernel).await;
+        })
+    }
+
+    #[test]
+    fn a_rejected_remote_open_cannot_recreate_a_blank_pane() {
+        let kernel = Kernel::new();
+        kernel.handle().block_on(async {
+            let shared = Shared::new(Wake(0));
+            let (draw, _frames) = watch::channel(None);
+            let mut hub = Hub::new(shared.clone(), draw);
+            for view in [2, 3] {
+                if view == 2 {
+                    hub.ensure(view);
+                }
+                let cancel = shared.events.accept(view).unwrap();
+                hub.message(
+                    &kernel,
+                    Message::Command(
+                        view,
+                        view,
+                        Op::RemoteSelect,
+                        cancel,
+                        json!({"sourceView":1,"attempt":4,"generation":2,"token":"stale"}),
+                    ),
+                )
+                .await;
+                hub.settle(&kernel, true).await;
+                hub.message(
+                    &kernel,
+                    Message::Surface {
+                        view,
+                        window: 1,
+                        generation: 1,
+                    },
+                )
+                .await;
+                assert!(hub.index(view).is_none());
+                assert_eq!(hub.active, 0);
+            }
+            hub.close(&kernel).await;
+        })
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    #[ignore = "requires an isolated MOKE_TEST_HOME"]
+    fn cancelled_restart_preserves_screen_and_cancelled_open_detaches() {
+        assert!(std::env::var_os("MOKE_TEST_HOME").is_some());
+        let kernel = Kernel::new();
+        kernel.handle().block_on(async {
+            let (draw, frames) = watch::channel(None);
+            let shared = Shared::new(Wake(0));
+            let mut hub = Hub::new(shared.clone(), draw);
+            let i = hub.ensure(1);
+            hub.active = 1;
+            let v = &mut hub.views[i];
+            v.window = 1;
+            v.phase = "ended";
+            v.reason = "crash";
+            v.detail_code = Some(88);
+            v.item = json!({"id":"cmd","name":"Command Prompt"});
+            v.size = Size {
+                width: 600,
+                height: 400,
+                dpi: 96,
+                ..Default::default()
+            };
+            let mut t = moke_vt::Terminal::new(v.size.grid(), 100).unwrap();
+            t.feed(b"KEEP").unwrap();
+            let old = Arc::new(t.read_rows(t.version(), 0, 1).unwrap());
+            v.frame = Some(old.clone());
+            v.paint();
+            for (id, op) in [(1, Op::Restart), (2, Op::Open)] {
+                hub.active = id;
+                let cancel = shared.events.accept(id).unwrap();
+                hub.command(
+                    &kernel,
+                    Job {
+                        id,
+                        view: id,
+                        op,
+                        args: json!({"shell":"cmd"}),
+                        cancel,
+                    },
+                )
+                .await
+                .unwrap();
+                assert_eq!(shared.events.cancel(id), OK);
+                hub.settle(&kernel, false).await;
+                if id == 1 {
+                    let v = &hub.views[0];
+                    assert_eq!(
+                        (v.phase, v.reason, v.detail_code),
+                        ("ended", "crash", Some(88))
+                    );
+                    assert!(Arc::ptr_eq(&old, &frames.borrow().as_ref().unwrap().frame));
+                    assert_eq!(hub.active, 1);
+                }
+            }
+            assert_eq!(hub.active, 0);
+            assert!(frames.borrow().is_none());
+            assert!(hub.index(1).is_some() && hub.index(2).is_none());
+            assert_eq!(shared.retired.lock().unwrap().as_slice(), &[2]);
+            let events = crate::tests::drain(&shared.events);
+            for id in 1..=2 {
+                assert_eq!(
+                    events
+                        .iter()
+                        .filter(|v| v["id"] == id && v["status"] == "cancelled")
+                        .count(),
+                    1
+                );
+            }
+            assert_eq!(
+                events
+                    .iter()
+                    .filter(|v| v["event"] == "exit" && v["view"] == 2)
+                    .count(),
+                1
+            );
+        })
+    }
+    #[test]
+    #[cfg(debug_assertions)]
+    #[ignore = "requires a fresh MOKE_TEST_HOME"]
+    fn shutdown_finishes_a_queued_crash_deletion() {
+        use moke_desktop::windows::crash::{Architecture, Build, Capture, Fault};
+        use moke_desktop::windows::storage::Storage;
+        let home = preferences::test_home().unwrap();
+        let store = Storage::open_profile(&home).unwrap();
+        store
+            .record_crash(&Capture {
+                build: Build {
+                    version: [0, 1, 0, 0],
+                    os: [10, 0, 1],
+                    arch: Architecture::X64,
+                    debug: true,
+                },
+                fault: Fault::Native { code: 1 },
+            })
+            .unwrap();
+        let id = store.crashes().unwrap().remove(0).id;
+        let kernel = Kernel::new();
+        let (draw, _frames) = watch::channel(None);
+        let shared = Shared::new(Wake(0));
+        let mut hub = Hub::new(shared.clone(), draw);
+        let (tx, rx) = mpsc::unbounded_channel();
+        let flag = shared.events.accept(1).unwrap();
+        tx.send(Message::Command(
+            0,
+            1,
+            Op::DeleteCrash,
+            flag,
+            json!({"reportId":id}),
+        ))
+        .unwrap();
+        shared.events.closing.store(true, Ordering::Release);
+        kernel.handle().block_on(async {
+            tokio::time::timeout(Duration::from_secs(5), hub.run(&kernel, rx))
+                .await
+                .unwrap();
+        });
+        let events = crate::tests::drain(&shared.events);
+        assert!(events.iter().any(|v| v["id"] == 1 && v["status"] == "ok"));
+        assert!(store.crashes().unwrap().is_empty());
+    }
+
+    #[test]
+    fn stalled_close_check_keeps_serving_commands_and_times_out_unknown() {
+        let kernel = Kernel::new();
+        let (draw, _) = watch::channel(None);
+        let shared = Shared::new(Wake(0));
+        let mut hub = Hub::new(shared.clone(), draw);
+        let i = hub.ensure(1);
+        hub.views[i].phase = "ready";
+        let (tx, rx) = mpsc::unbounded_channel();
+        let start = Instant::now();
+        kernel.handle().block_on(async {
+            let drive = async {
+                for (id, op) in [(1, Op::Foreground), (2, Op::Info), (3, Op::Foreground)] {
+                    let flag = shared.events.accept(id).unwrap();
+                    tx.send(Message::Command(
+                        if id == 2 { 0 } else { 1 },
+                        id,
+                        op,
+                        flag,
+                        json!({"fixture":"stalled"}),
+                    ))
+                    .unwrap();
+                }
+                let mut answers = vec![];
+                while answers.len() < 3 {
+                    for event in crate::tests::drain(&shared.events) {
+                        if event["id"].is_u64() {
+                            if event["id"] == 2 {
+                                assert_eq!(shared.events.cancel(3), OK);
+                                tx.send(Message::Cancel).unwrap();
+                            }
+                            answers.push(event)
+                        }
+                    }
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                assert_eq!(answers[0]["id"], 2);
+                assert_eq!(answers[1]["status"], "cancelled");
+                assert_eq!(answers[2]["data"]["state"], "unknown");
+                println!("foreground timeout {:?}", start.elapsed());
+                tx.send(Message::Shutdown).unwrap();
+            };
+            tokio::time::timeout(Duration::from_secs(2), async {
+                tokio::join!(hub.run(&kernel, rx), drive);
+            })
+            .await
+            .unwrap();
+        });
+        drop(kernel);
+        assert!(start.elapsed() < Duration::from_secs(2));
+    }
+    #[test]
+    fn storage_warnings_are_once_per_process() {
+        let kernel = Kernel::new();
+        let (draw, _) = watch::channel(None);
+        let shared = Shared::new(Wake(0));
+        let mut hub = Hub::new(shared.clone(), draw);
+        kernel.handle().block_on(async {
+            for id in 1..=3 {
+                hub.answer(
+                    &kernel,
+                    Reply {
+                        id,
+                        view: 0,
+                        op: Op::Settings,
+                        answer: Ok(Answer::Data(json!({}))),
+                        warnings: vec!["read", "tooBroad", "unverified"],
+                    },
+                )
+                .await;
+            }
+        });
+        let events = crate::tests::drain(&shared.events);
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0]["value"], "read");
+        assert_eq!(events[1]["value"], "tooBroad");
+    }
+    #[test]
+    fn undo_keeps_running_shell_and_deadline_releases_it() {
+        let kernel = Kernel::new();
+        kernel.handle().block_on(async {
+            let scenario = async {
+                let (draw, _) = watch::channel(None);
+                let mut hub = Hub::new(Shared::new(Wake(0)), draw);
+                let i = hub.ensure(1);
+                hub.views[i].phase = "ready";
+                let view = 2;
+                let i = hub.ensure(view);
+                let program = moke_pty::Program {
+                    program: std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap())
+                        .join("System32")
+                        .join("cmd.exe"),
+                    args: ["/d", "/q"].map(Into::into).into(),
+                    directory: Some(std::env::temp_dir()),
+                    ..Default::default()
+                };
+                let mut shell = Shell::open(
+                    &kernel,
+                    view,
+                    moke_vt::Size {
+                        cols: 80,
+                        rows: 25,
+                        cell_width: 8,
+                        cell_height: 18,
+                    },
+                    program,
+                    "cmd".into(),
+                )
+                .await
+                .unwrap();
+                loop {
+                    let snap = session::next(Some(&shell)).await.unwrap();
+                    assert!(!snap.stage.terminal());
+                    shell.through = snap.through;
+                    if session::ready(&snap) {
+                        break;
+                    }
+                }
+                let control = shell
+                    .session
+                    .extension()
+                    .await
+                    .unwrap()
+                    .downcast::<moke_pty::Control>()
+                    .unwrap();
+                let session = shell.session.clone();
+                let job = |op| Job {
+                    op,
+                    id: 1,
+                    view,
+                    cancel: Default::default(),
+                    args: json!({}),
+                };
+                hub.views[i].shell = Some(shell);
+                hub.views[i].phase = "ready";
+                hub.command(&kernel, job(Op::Close)).await.unwrap();
+                assert!(
+                    hub.views[i].expires.unwrap().duration_since(Instant::now())
+                        > Duration::from_secs(4)
+                );
+                let s = hub.views[i].shell.as_mut().unwrap();
+                s.write(Input::Bytes(b"echo UNDO-^OK\r".to_vec()), false)
+                    .await
+                    .unwrap();
+                loop {
+                    let snap = session::next(Some(s)).await.unwrap();
+                    s.through = snap.through;
+                    let text = session
+                        .turn(|d| d.terminal().transcript_text().unwrap())
+                        .await
+                        .unwrap();
+                    if text.lines().any(|l| l.trim() == "UNDO-OK") {
+                        break;
+                    }
+                }
+                hub.command(&kernel, job(Op::Undo)).await.unwrap();
+                let again = hub.views[i]
+                    .shell
+                    .as_ref()
+                    .unwrap()
+                    .session
+                    .extension()
+                    .await
+                    .unwrap()
+                    .downcast::<moke_pty::Control>()
+                    .unwrap();
+                assert!(Arc::ptr_eq(&control, &again));
+                hub.command(&kernel, job(Op::Close)).await.unwrap();
+                let (tx, rx) = mpsc::unbounded_channel();
+                let release = async {
+                    control.exited().await;
+                    let _ = tx.send(Message::Shutdown);
+                };
+                tokio::join!(hub.run(&kernel, rx), release);
+            };
+            tokio::time::timeout(Duration::from_secs(18), scenario)
+                .await
+                .unwrap()
+        })
+    }
+}

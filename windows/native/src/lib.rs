@@ -1,0 +1,908 @@
+// Copyright (C) 2026 briqt
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The UI thread owns Host and all apartment-affine objects. Callers of the
+//! exported C functions must follow the pointer and lifetime rules in moke.h.
+#![allow(clippy::missing_safety_doc)]
+
+#[cfg(not(test))]
+mod clipboard;
+// A sequence number can be sampled without opening or waiting on the clipboard.
+#[cfg(not(test))]
+fn clipboard_sequence() -> u32 {
+    unsafe { windows::Win32::System::DataExchange::GetClipboardSequenceNumber() }
+}
+#[cfg(test)]
+fn clipboard_sequence() -> u32 {
+    1
+}
+mod control;
+mod diagnostics;
+mod graphics;
+mod ime;
+mod input;
+mod preferences;
+mod protocol;
+mod selection;
+mod session;
+mod shell;
+mod timing;
+mod worker;
+
+use protocol::{Events, Op, Wake};
+use std::{
+    ffi::c_void,
+    panic::{AssertUnwindSafe, catch_unwind},
+    ptr, slice,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicU32, Ordering},
+    },
+};
+use tokio::sync::mpsc;
+use windows::Win32::Graphics::Dxgi::IDXGISwapChain1;
+use windows_core::{IUnknown, Interface};
+
+const ABI: u32 = 3;
+const PREVIEW: u64 = i64::MAX as u64;
+const OK: i32 = 0;
+const EMPTY: i32 = 1;
+const MORE: i32 = 2;
+const PASS: i32 = 3;
+const VERSION: i32 = -1;
+const INVALID: i32 = -2;
+const CLOSED: i32 = -3;
+const BUSY: i32 = -4;
+const PANIC: i32 = -5;
+const FAILED: i32 = -6;
+static ACTIVE: AtomicBool = AtomicBool::new(false);
+thread_local! {
+    static UI_HOST: std::cell::Cell<*mut Host> = const { std::cell::Cell::new(ptr::null_mut()) };
+}
+
+// Held from admission through the last field of Host, including unwind.
+struct Registration;
+impl Drop for Registration {
+    fn drop(&mut self) {
+        UI_HOST.set(ptr::null_mut());
+        ACTIVE.store(false, Ordering::Release);
+    }
+}
+
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+#[repr(C)]
+pub struct Size {
+    x: i32,
+    y: i32,
+    width: u32,
+    height: u32,
+    dpi: u32,
+    light: u32,
+    font: u32,
+}
+impl Size {
+    fn px(self, dip: u32) -> u32 {
+        (dip * self.dpi + 48) / 96
+    }
+    fn padding(self) -> i32 {
+        self.px(14) as i32
+    }
+    fn half_points(self) -> u32 {
+        if self.font == 0 { 21 } else { self.font }
+    }
+    fn grid(self) -> moke_vt::Size {
+        let scale = |dip: u32| ((dip * self.half_points() * self.dpi + 1008) / 2016).max(1);
+        let w = scale(8);
+        let h = scale(18);
+        let pad = self.px(14) * 2;
+        moke_vt::Size {
+            cols: (self.width.saturating_sub(pad) / w).clamp(2, 1024) as u16,
+            rows: (self.height.saturating_sub(self.px(20)) / h).clamp(2, 512) as u16,
+            cell_width: w as u16,
+            cell_height: h as u16,
+        }
+    }
+    fn visible(self) -> bool {
+        self.width > 0 && self.height > 0
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct Key {
+    message: u32,
+    vk: u32,
+    scan_flags: u32,
+    modifiers: u32,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct Pointer {
+    x: i32,
+    y: i32,
+    delta: i32,
+    action: u32,
+    button: u32,
+    modifiers: u32,
+    clicks: u32,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Destination {
+    view: u64,
+    attempt: u64,
+    sample: u64,
+    question: u64,
+    allowed: bool,
+}
+impl Destination {
+    fn permits_paste(self, args: &serde_json::Value) -> bool {
+        self.allowed
+            && args["attempt"] == self.attempt
+            && args["question"] == self.question
+            && args
+                .get("paneSample")
+                .map_or(self.sample == 0, |n| *n == self.sample)
+    }
+    fn bind(self, message: Message) -> Message {
+        Message::Bound(self, Box::new(message))
+    }
+}
+
+enum Message {
+    Bound(Destination, Box<Message>),
+    Answer {
+        view: u64,
+        id: u64,
+        attempt: u64,
+        ask: u64,
+        prompt: moke_desktop::remote::Prompt,
+        cancel: Arc<AtomicBool>,
+    },
+    Surface {
+        generation: u64,
+        window: usize,
+        view: u64,
+    },
+    Size(Size, u64),
+    Focus(Option<Arc<AtomicBool>>),
+    Key(input::Stroke),
+    Text(String),
+    Compose(String),
+    Pointer(Pointer, u32),
+    Command(u64, u64, Op, Arc<AtomicBool>, serde_json::Value),
+    Cancel,
+    Shutdown,
+    SaveKey(u64, Box<moke_desktop::remote::KeyInput>, Arc<AtomicBool>),
+}
+struct Shared {
+    events: Events,
+    chain: Mutex<Option<(u64, IDXGISwapChain1)>>,
+    drawing: Mutex<Option<(u64, Arc<graphics::material::Drawing>)>>,
+    cursor: AtomicU32,
+    mouse: AtomicU32,
+    selected: AtomicBool,
+    direct: AtomicBool,
+    auto_copy: AtomicBool,
+    retired: Mutex<Vec<u64>>,
+}
+impl Shared {
+    fn retired(&self) -> std::sync::MutexGuard<'_, Vec<u64>> {
+        self.retired.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    fn drawing(&self) -> Option<(u64, Arc<graphics::material::Drawing>)> {
+        self.drawing
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+    fn set_drawing(&self, target: Option<(u64, Arc<graphics::material::Drawing>)>) {
+        let old = std::mem::replace(
+            &mut *self.drawing.lock().unwrap_or_else(|e| e.into_inner()),
+            target,
+        );
+        // A final COM Release may pump messages.
+        drop(old);
+    }
+    fn new(wake: Wake) -> Arc<Self> {
+        Arc::new(Shared {
+            events: Events::new(wake),
+            chain: Mutex::new(None),
+            drawing: Mutex::new(None),
+            cursor: AtomicU32::new(0),
+            mouse: AtomicU32::new(0),
+            selected: AtomicBool::new(false),
+            direct: AtomicBool::new(false),
+            auto_copy: AtomicBool::new(false),
+            retired: Mutex::default(),
+        })
+    }
+}
+
+type Sender = mpsc::UnboundedSender<Message>;
+pub struct Host {
+    shared: Arc<Shared>,
+    worker: Option<std::thread::JoinHandle<()>>,
+    failed_binding: Option<u64>,
+    tx: Sender,
+    panel: Option<IUnknown>,
+    window: usize,
+    generation: u64,
+    view: u64,
+    size: Size,
+    input_window: Option<ptr::NonNull<c_void>>,
+    revoked: Arc<AtomicBool>,
+    keys: input::Keys,
+    ime: Option<ime::Context>,
+    registration: Option<Registration>,
+}
+impl Host {
+    fn start(wake: Wake) -> Result<Self, i32> {
+        let shared = Shared::new(wake);
+        let (tx, rx) = mpsc::unbounded_channel();
+        let state = shared.clone();
+        let worker = std::thread::Builder::new()
+            .name("terminal".into())
+            .spawn(move || {
+                let result = catch_unwind(AssertUnwindSafe(|| worker::run(state.clone(), rx)));
+                state.events.stop(result.is_err());
+            })
+            .map_err(|_| FAILED)?;
+        Ok(Self {
+            shared,
+            worker: Some(worker),
+            failed_binding: None,
+            tx,
+            panel: None,
+            window: 0,
+            generation: 0,
+            view: 0,
+            size: Default::default(),
+            input_window: None,
+            revoked: Default::default(),
+            keys: Default::default(),
+            ime: None,
+            registration: None,
+        })
+    }
+    fn bind(&mut self, view: u64) -> bool {
+        if view == 0 {
+            return false;
+        }
+        if self.view == 0 {
+            self.view = view
+        }
+        view == self.view
+    }
+    fn post(&self, m: Message) -> i32 {
+        let m = match (&m, self.shared.events.destination(self.view)) {
+            (Message::Key(_) | Message::Text(_) | Message::Pointer(..), Some(target)) => {
+                target.bind(m)
+            }
+            _ => m,
+        };
+        if self.shared.events.closing.load(Ordering::Acquire) || self.tx.send(m).is_err() {
+            CLOSED
+        } else {
+            OK
+        }
+    }
+    // Revoke queued chunks synchronously, even if the worker has not yet
+    // observed the surface, focus or connection change.
+    fn renew_focus(&mut self) -> i32 {
+        self.revoked.store(true, Ordering::Release);
+        self.revoked = Default::default();
+        self.post(Message::Focus(
+            self.input_window.map(|_| self.revoked.clone()),
+        ))
+    }
+    fn set_focus(&mut self, input: Option<ptr::NonNull<c_void>>) -> i32 {
+        self.blur();
+        self.input_window = input;
+        if let Some(window) = input {
+            let target = self.shared.events.destination(self.view);
+            self.ime = ime::Context::new(window.as_ptr(), self.tx.clone(), target).ok();
+            if self.ime.is_none() {
+                self.shared
+                    .events
+                    .notify(self.view, "error", serde_json::json!("ime"));
+            }
+            self.layout();
+        }
+        self.renew_focus()
+    }
+    fn blur(&mut self) {
+        self.revoked.store(true, Ordering::Release);
+        self.input_window = None;
+        self.keys = Default::default();
+        if let Some(mut ime) = self.ime.take() {
+            ime.blur()
+        }
+    }
+    fn layout(&self) {
+        if let Some(ime) = &self.ime {
+            ime.layout(
+                self.window,
+                self.size,
+                self.shared.cursor.load(Ordering::Acquire),
+            );
+        }
+    }
+    fn command(&mut self, id: u64, data: &[u8]) -> i32 {
+        let Some((op, view, mut args)) = Op::parse(data) else {
+            return INVALID;
+        };
+        let key = if op == Op::SaveKey {
+            let Ok(input) = moke_desktop::remote::KeyInput::take(&mut args) else {
+                return INVALID;
+            };
+            Some(Box::new(input))
+        } else {
+            None
+        };
+        if id == 0 {
+            return INVALID;
+        }
+        if op == Op::Paste {
+            args["sequence"] = clipboard_sequence().into();
+        }
+        // Move a password into a wiping buffer before it may be queued,
+        // cancelled or rejected for a stale view.
+        let prompt = if op == Op::Answer {
+            use moke_desktop::remote::Prompt;
+            Some(match (args["accept"].as_bool(), args["value"].take()) {
+                (Some(accept), serde_json::Value::Null) => Prompt::Trust(accept),
+                (None, serde_json::Value::String(value)) => Prompt::Password(value.into()),
+                _ => return INVALID,
+            })
+        } else {
+            None
+        };
+        let flag = match self.shared.events.accept(id) {
+            Ok(f) => f,
+            Err(e) => return e,
+        };
+        // The picker and the resulting shell may share an attempt. A paste
+        // issued before the ready snapshot was displayed must not cross it.
+        if op == Op::Paste
+            && (self.input_window.is_none()
+                || self.view != view
+                || self
+                    .shared
+                    .events
+                    .destination(view)
+                    .map_or(args.get("attempt").is_some(), |d| !d.permits_paste(&args)))
+        {
+            self.shared.events.finish(id, Err("stale"));
+            return OK;
+        }
+        let message = match prompt {
+            Some(prompt) => Message::Answer {
+                view,
+                id,
+                attempt: args["attempt"].as_u64().unwrap(),
+                ask: args["ask"].as_u64().unwrap(),
+                prompt,
+                cancel: flag,
+            },
+            None => match key {
+                Some(input) => Message::SaveKey(id, input, flag),
+                None => Message::Command(view, id, op, flag, args),
+            },
+        };
+        if self.tx.send(message).is_err() {
+            self.shared.events.finish(id, Err("closed"));
+        }
+        OK
+    }
+    fn shutdown(&mut self) -> i32 {
+        if self.shared.events.closing.swap(true, Ordering::AcqRel) {
+            return CLOSED;
+        }
+        self.blur();
+        self.shared.set_drawing(None);
+        if let Some(panel) = self.panel.take() {
+            let _ = graphics::bind(&panel, None);
+        }
+        let _ = self.tx.send(Message::Shutdown);
+        OK
+    }
+}
+
+fn guard(f: impl FnOnce() -> i32) -> i32 {
+    // COM may pump messages. Do not borrow a host again from a nested UI callback.
+    thread_local! {static ENTERED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };}
+    ENTERED.with(|active| {
+        if active.replace(true) {
+            return BUSY;
+        }
+        let status = catch_unwind(AssertUnwindSafe(f)).unwrap_or(PANIC);
+        active.set(false);
+        status
+    })
+}
+
+// Handles are only valid on the creating UI thread and until destroy.
+unsafe fn enter(ptr: *mut Host, f: impl FnOnce(&mut Host) -> i32) -> i32 {
+    guard(|| {
+        if ptr.is_null() || UI_HOST.get() != ptr {
+            return INVALID;
+        }
+        // Only the owning apartment may form a reference, once per call.
+        f(unsafe { &mut *ptr })
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn moke_create(abi: u32, wake: *mut c_void, out: *mut *mut Host) -> i32 {
+    guard(|| {
+        if out.is_null() {
+            return INVALID;
+        }
+        unsafe { *out = ptr::null_mut() }
+        if abi != ABI {
+            return VERSION;
+        }
+        if wake.is_null() {
+            return INVALID;
+        }
+        if ACTIVE.swap(true, Ordering::AcqRel) {
+            return BUSY;
+        }
+        let registration = Registration;
+        let mut host = match Host::start(Wake(wake as usize)) {
+            Ok(host) => host,
+            Err(code) => return code,
+        };
+        host.registration = Some(registration);
+        let host = Box::into_raw(Box::new(host));
+        UI_HOST.set(host);
+        unsafe { *out = host };
+        OK
+    })
+}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn moke_surface(
+    h: *mut Host,
+    view: u64,
+    window: *mut c_void,
+    panel: *mut c_void,
+) -> i32 {
+    unsafe {
+        enter(h, |h| {
+            if window.is_null() != panel.is_null()
+                || view == 0
+                || view > PREVIEW
+                || (window.is_null() && h.view != view)
+            {
+                return INVALID;
+            }
+            if h.shared.events.closing.load(Ordering::Acquire) {
+                return CLOSED;
+            }
+            if h.input_window.is_some() {
+                h.blur();
+                let _ = h.post(Message::Focus(None));
+            }
+            if let Some(old) = h.panel.take() {
+                let _ = graphics::bind(&old, None);
+            }
+            h.shared.set_drawing(None);
+            h.view = view;
+            h.size = Size::default();
+            h.shared.mouse.store(0, Ordering::Release);
+            h.shared.cursor.store(0, Ordering::Release);
+            h.panel = IUnknown::from_raw_borrowed(&panel).cloned();
+            h.window = window as usize;
+            h.generation += 1;
+            h.post(Message::Surface {
+                generation: h.generation,
+                window: h.window,
+                view,
+            })
+        })
+    }
+}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn moke_measure(
+    dpi: u32,
+    cols: u32,
+    rows: u32,
+    font: u32,
+    out: *mut Size,
+) -> i32 {
+    guard(|| {
+        if out.is_null()
+            || !(48..=768).contains(&dpi)
+            || !(1..=1024).contains(&cols)
+            || (font != 0 && !(12..=72).contains(&font))
+            || !(1..=512).contains(&rows)
+        {
+            return INVALID;
+        }
+        let mut size = Size {
+            dpi,
+            font,
+            ..Default::default()
+        };
+        let grid = size.grid();
+        size.width = u32::from(grid.cell_width) * cols + size.px(14) * 2;
+        size.height = u32::from(grid.cell_height) * rows + size.px(20);
+        unsafe { *out = size };
+        OK
+    })
+}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn moke_resize(h: *mut Host, view: u64, size: *const Size) -> i32 {
+    unsafe { resize(h, view, size, ptr::null_mut(), 100, 0) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn moke_material_device(out: *mut *mut c_void) -> i32 {
+    guard(|| unsafe {
+        let Some(out) = out.as_mut() else {
+            return INVALID;
+        };
+        *out = ptr::null_mut();
+        if !cfg!(debug_assertions) {
+            return PASS;
+        }
+        let Ok(device) = graphics::material::make_device() else {
+            return FAILED;
+        };
+        *out = device.into_raw();
+        OK
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn moke_material_resize(
+    h: *mut Host,
+    view: u64,
+    size: *const Size,
+    surface: *mut c_void,
+    opacity: u32,
+    token: u64,
+) -> i32 {
+    if surface.is_null() || token == 0 || !(10..=100).contains(&opacity) || !cfg!(debug_assertions)
+    {
+        return INVALID;
+    }
+    unsafe { resize(h, view, size, surface, opacity, token) }
+}
+
+unsafe fn resize(
+    h: *mut Host,
+    view: u64,
+    size: *const Size,
+    surface: *mut c_void,
+    opacity: u32,
+    token: u64,
+) -> i32 {
+    unsafe {
+        enter(h, |h| {
+            timing::mark("resize");
+            if h.shared.events.closing.load(Ordering::Acquire) {
+                return CLOSED;
+            }
+            let Some(&s) = size.as_ref() else {
+                return INVALID;
+            };
+            if (s.font != 0 && !(12..=72).contains(&s.font))
+                || s.light > 2
+                || !(48..=768).contains(&s.dpi)
+                || s.width > 16384
+                || s.height > 16384
+                || !h.bind(view)
+            {
+                return INVALID;
+            }
+            let previous = h.shared.drawing();
+            let drawing = if let Some(obj) = IUnknown::from_raw_borrowed(&surface) {
+                if !s.visible() || s.light == 2 {
+                    return INVALID;
+                }
+                let Ok(target) = graphics::material::Drawing::new(
+                    obj,
+                    opacity,
+                    token,
+                    previous.as_ref().map(|(_, d)| d.as_ref()),
+                    &h.shared,
+                ) else {
+                    return FAILED;
+                };
+                Some(Arc::new(target))
+            } else {
+                None
+            };
+            let changed = previous.as_ref().map(|(_, d)| d.as_ref()) != drawing.as_deref();
+            if !s.visible() && h.size.visible() {
+                h.revoked.store(true, Ordering::Release);
+            }
+            if changed {
+                if drawing.is_some()
+                    && previous.is_none()
+                    && let Some(panel) = &h.panel
+                    && graphics::bind(panel, None).is_err()
+                {
+                    return FAILED;
+                }
+                h.generation += 1;
+                h.shared.set_drawing(drawing.map(|d| (h.generation, d)));
+            } else if !s.visible()
+                && h.size.visible()
+                && let Some(panel) = &h.panel
+            {
+                // Even if a rapid restore coalesces away the empty frame,
+                // an old chain must not satisfy this new binding.
+                h.generation += 1;
+                let _ = graphics::bind(panel, None);
+            }
+            if !changed && s == h.size && s.light != 2 {
+                h.layout();
+                return OK;
+            }
+            if s.visible()
+                && !h.size.visible()
+                && h.shared
+                    .chain
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .as_ref()
+                    .is_some_and(|(generation, _)| *generation == h.generation)
+            {
+                h.shared.events.wake.signal();
+            }
+            if s.visible()
+                && !h.size.visible()
+                && h.input_window.is_some()
+                && h.revoked.load(Ordering::Acquire)
+            {
+                let _ = h.renew_focus();
+            }
+            h.size = s;
+            h.layout();
+            let status = h.post(Message::Size(s, h.generation));
+            if status != OK && changed {
+                // No scene can adopt a generation that was never posted.
+                h.shared.set_drawing(None);
+            }
+            status
+        })
+    }
+}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn moke_focus(h: *mut Host, view: u64, window: *mut c_void) -> i32 {
+    unsafe {
+        enter(h, |h| {
+            if view != h.view || h.panel.is_none() {
+                return INVALID;
+            }
+            h.set_focus(ptr::NonNull::new(window))
+        })
+    }
+}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn moke_shortcut(h: *mut Host, key: *const Key) -> i32 {
+    unsafe {
+        enter(h, |h| {
+            let Some(&key) = key.as_ref() else {
+                return INVALID;
+            };
+            if h.ime.as_ref().is_some_and(|ime| ime.composing()) || h.keys.alt_gr(key) {
+                PASS
+            } else {
+                OK
+            }
+        })
+    }
+}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn moke_key(h: *mut Host, view: u64, key: *const Key) -> i32 {
+    unsafe {
+        enter(h, |h| {
+            let Some(&key) = key.as_ref() else {
+                return INVALID;
+            };
+            if !key.up() {
+                timing::mark("key")
+            }
+            if h.input_window.is_none() || h.view != view {
+                return PASS;
+            }
+            let composing = h.ime.as_ref().is_some_and(|ime| ime.composing());
+            let Some(key) = h.keys.claim(key, composing) else {
+                return PASS;
+            };
+            h.post(Message::Key(key))
+        })
+    }
+}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn moke_text(h: *mut Host, view: u64, data: *const u16, units: usize) -> i32 {
+    unsafe {
+        enter(h, |h| {
+            timing::mark("text");
+            if h.input_window.is_none() || h.view != view || data.is_null() || units > 1 << 20 {
+                return INVALID;
+            }
+            if h.ime.as_ref().is_some_and(|ime| ime.composing()) {
+                return PASS;
+            }
+            let Ok(text) = String::from_utf16(slice::from_raw_parts(data, units)) else {
+                return INVALID;
+            };
+            h.post(Message::Text(text))
+        })
+    }
+}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn moke_pointer(h: *mut Host, view: u64, event: *const Pointer) -> i32 {
+    unsafe {
+        enter(h, |h| {
+            let Some(&p) = event.as_ref() else {
+                return INVALID;
+            };
+            if view != h.view || p.action > 4 || p.button > 3 {
+                return INVALID;
+            }
+            let mouse = h.shared.mouse.load(Ordering::Acquire);
+            if p.button == 3
+                && mouse == 0
+                && p.modifiers & 4 == 0
+                && h.shared.direct.load(Ordering::Acquire)
+            {
+                return h.post(Message::Pointer(
+                    p,
+                    if p.action == 1 {
+                        clipboard_sequence()
+                    } else {
+                        0
+                    },
+                ));
+            }
+            if (p.button == 3 || p.button == 2) && (mouse == 0 || p.modifiers & 4 != 0) {
+                return PASS;
+            }
+            if p.action == 0 && p.button == 0 && mouse != 1003 {
+                return PASS;
+            }
+            h.post(Message::Pointer(p, 0))
+        })
+    }
+}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn moke_command(h: *mut Host, id: u64, data: *const u8, bytes: usize) -> i32 {
+    unsafe {
+        enter(h, |h| {
+            if data.is_null() || bytes > 1 << 20 {
+                return INVALID;
+            }
+            h.command(id, slice::from_raw_parts(data, bytes))
+        })
+    }
+}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn moke_cancel(h: *mut Host, id: u64) -> i32 {
+    unsafe {
+        enter(h, |h| {
+            let code = h.shared.events.cancel(id);
+            if code == OK {
+                let _ = h.tx.send(Message::Cancel);
+            }
+            code
+        })
+    }
+}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn moke_poll(
+    h: *mut Host,
+    buffer: *mut u8,
+    capacity: usize,
+    bytes: *mut usize,
+) -> i32 {
+    unsafe {
+        enter(h, |h| {
+            if bytes.is_null()
+                || capacity > isize::MAX as usize
+                || (capacity > 0 && buffer.is_null())
+            {
+                return INVALID;
+            }
+            let retired = std::mem::take(&mut *h.shared.retired());
+            if retired.contains(&h.view) {
+                h.blur();
+                if let Some(panel) = h.panel.take() {
+                    let _ = graphics::bind(&panel, None);
+                }
+                h.shared.selected.store(false, Ordering::Release);
+                h.shared.mouse.store(0, Ordering::Release);
+                h.shared.cursor.store(0, Ordering::Release);
+                h.generation += 1;
+                h.shared.set_drawing(None);
+                h.size = Size::default();
+                h.window = 0;
+                h.view = 0;
+            }
+            // COM can pump messages. Never hold the mailbox lock over a
+            // panel call or consume another chain published during that call.
+            if h.size.visible()
+                && let Some(panel) = &h.panel
+            {
+                let current = h
+                    .shared
+                    .chain
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .as_ref()
+                    .filter(|(generation, _)| *generation == h.generation)
+                    .map(|(_, chain)| chain.clone());
+                if let Some(chain) = current {
+                    if graphics::bind(panel, Some(&chain)).is_ok() {
+                        if h.failed_binding.take() == Some(h.generation) {
+                            h.shared.events.notify(
+                                h.view,
+                                "recovered",
+                                serde_json::json!("surface"),
+                            );
+                        }
+                        let mut mailbox = h.shared.chain.lock().unwrap_or_else(|e| e.into_inner());
+                        if mailbox.as_ref().is_some_and(|(generation, pending)| {
+                            *generation == h.generation && *pending == chain
+                        }) {
+                            mailbox.take();
+                        }
+                    } else if h.failed_binding.replace(h.generation) != Some(h.generation) {
+                        // One notification per generation. Otherwise a failed
+                        // poll would enqueue its own next retry forever.
+                        h.shared
+                            .events
+                            .notify(h.view, "error", serde_json::json!("surface"));
+                    }
+                }
+            }
+            h.layout();
+            let dst = if capacity == 0 {
+                &mut []
+            } else {
+                slice::from_raw_parts_mut(buffer, capacity)
+            };
+            let before = h.shared.events.destination(h.view);
+            let result = h.shared.events.poll(dst, &mut *bytes);
+            let after = h.shared.events.destination(h.view);
+            if h.input_window.is_some() && before != after {
+                let _ = h.set_focus(h.input_window);
+            }
+            result
+        })
+    }
+}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn moke_shutdown(h: *mut Host) -> i32 {
+    unsafe { enter(h, |h| h.shutdown()) }
+}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn moke_destroy(h: *mut Host) -> i32 {
+    guard(|| {
+        if h.is_null() || UI_HOST.get() != h {
+            return INVALID;
+        }
+        if !unsafe { &*h }.shared.events.drained() {
+            return BUSY;
+        }
+        UI_HOST.set(ptr::null_mut());
+        let mut host = unsafe { Box::from_raw(h) };
+        host.blur();
+        if let Some(panel) = host.panel.take() {
+            let _ = graphics::bind(&panel, None);
+        }
+        if let Some(thread) = host.worker.take() {
+            let _ = thread.join();
+        }
+        drop(host);
+        timing::finish();
+        OK
+    })
+}
+
+#[cfg(test)]
+mod tests;

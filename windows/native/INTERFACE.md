@@ -1,0 +1,564 @@
+# Terminal host ABI 3
+
+Use the C calling convention and natural alignment from [moke.h](include/moke.h).
+Create one host per process. All windows share one UI thread. Pass the ABI constant
+and an auto-reset event owned by the caller. A version mismatch leaves the
+output null and starts nothing. Keep the event alive through destroy. No
+function retains a caller buffer. A host pointer is valid only until successful
+destroy. Do not call the host recursively.
+
+Workers signal the event when results are ready. They never call managed code.
+Dispatch to the UI thread and poll until EMPTY. Poll also applies pending surface
+bindings on that thread. MORE reports the required byte count and keeps the
+message for retry. OK returns one UTF-8 JSON object without a terminator.
+Use a periodic fallback drain in case UI dispatch was lost. The session worker
+owns terminal state. A separate render thread presents visible changes.
+
+## Views and input
+
+Assign a fresh increasing view ID in 1..2^63-2 for each new session.
+One process owns multiple sessions and one visible panel. For a new session
+bind with moke_surface(host, view, hwnd, panel), send moke_resize, submit
+open, then focus. For a switch, blur the old view, bind the new one, resize
+and focus. Never open again on switch. Binding automatically detaches the
+previous view. Explicit detach passes the current view and two nulls. The host
+retains a panel IUnknown until detach or replacement. Keep HWND alive until then.
+Detached shells keep running without rendering. Only process exit calls shutdown.
+
+The reserved view MOKE_PREVIEW shows sample content through the same renderer.
+Bind and resize it like a terminal without open, focus or input. Detach when done.
+Pass physical client coordinates to resize, also on moves. Light 0/1/2 means
+dark/light/system contrast. Append uint32 font to MokeSize. Use the same
+font in moke_measure(dpi, cols, rows, font, out) and resize, including after
+settings changes. A zero extent suspends drawing. Focus takes the actual input
+HWND or null. Route application shortcuts on the UI thread.
+Before consuming a shortcut call moke_shortcut(host, key). OK permits the
+application action. PASS leaves it to system text services. It does not post
+a key. Send ordinary terminal keys only through moke_key. Forward terminal
+keys before XAML translation, then UTF-16 text only for unclaimed characters.
+Only PASS leaves a key to the system. Pointer coordinates are in panel pixels.
+Append uint32 clicks to MokePointer. Supply system click count on left DOWN.
+The native layer handles Shift extension, copy-on-select and direct right clicks.
+PASS on right DOWN opens the menu. Shift+right always opens it locally.
+
+A program that asked for the mouse gets the left button, drags and the
+wheel. With Shift they stay in the terminal. In a remote session opened here,
+drags, double and triple clicks also select in the terminal while the single
+pane of its window runs a program that did not ask for the mouse. A click
+that selected nothing goes to the session when the button is released. Without
+a current report on the pane, the mode of the terminal alone decides. The
+`tmuxScroll` setting (default true) turns on the mouse of remote sessions
+opened from then on, so the wheel reaches their history. Turning it off leaves
+the sessions already changed as they are.
+
+## Optional drawing surface
+
+When settings reports `drawingSurface: true`, a UI thread may call
+`moke_material_device` for one owned ID2D1Device reference. Release it after
+creating the composition graphics device on the UI thread. For an attached
+view, `moke_material_resize` takes the same physical size as `moke_resize`,
+a borrowed agile composition drawing surface, a background opacity in
+percent (10–100) and a fresh nonzero token for that surface. Use that token
+throughout resizing and changes of opacity. The surface must be at least as
+large as the view. Do not resize or draw to the surface while it is bound.
+
+The screen thread owns BeginDraw and EndDraw and holds the surface until
+drawing has finished. The UI thread alone attaches the visual, after
+`surfaceReady`. For `surfaceFallback` revert the matching binding to
+`moke_resize`. Both events carry the token as value. A regular resize
+or a new view detaches the previous drawing surface. Wait for
+`surfaceReleased` with the old token, or complete shutdown, before closing
+that surface. Ignore stale ready and fallback events. User preferences
+`terminalTransparent` (false) and `terminalOpacity` (30) are independent of
+current availability. The original ABI 3 entry points and MokeSize layout
+are unchanged.
+
+## Commands
+
+Command IDs are independent increasing positive uint64 values. OK accepts one
+UTF-8 JSON object for exactly one result. Other return codes reject it without
+a result. All operation names and field names are case-sensitive. Missing
+optional fields use the defaults below. Global commands omit view.
+
+| Request | Result data and effect |
+| --- | --- |
+| `{"op":"info","tmuxClose":1}` | `{"abi":3,"remote":1,"config":1,"tmux":1,"tmuxCreate":1,"tmuxManage":1,"tmuxClose":1,"savedLogin":1}` |
+| `{"op":"settings","language":"zh"}` | Read preferences. Optional language zh or en sets built-in shell names in this process. Send first on startup. |
+| `{"op":"set","patch":{"font":16}}` | Merge changed fields only, persist, return full preferences. |
+| `{"op":"shells","refresh":true}` | Discover and merge shells, return menu. False or omitted reads cache, scanning if empty. Keep the last menu visible while refreshing. |
+| `{"op":"open","view":2,"after":1,"shell":"cmd","directory":"D:/","clean":false}` | Omit shell for default, after for first window, directory to inherit from after according to settings. Insert after that view. Completion means ready. |
+| `{"op":"open","view":3,"after":2,"duplicate":1}` | Same shell and current directory as view 1. |
+| `{"op":"restart","view":2,"clean":true}` | Retry a failed or ended session in place. Default clean false. |
+| `{"op":"rename","view":2,"title":"api"}` | Empty resets the title. |
+| `{"op":"foreground","view":2}` | `{"state":"running","program":"vim"}`, state idle/running/unknown. |
+| `{"op":"foreground"}` | Window summary `{"running":2,"unknown":0}` counting live sessions including pending closes. |
+| `{"op":"close","view":2}` | UI confirms first. Immediately hide the row, return `{"undo":true}`. The last visible session closes without undo and returns false. |
+| `{"op":"undo","view":2}` | Within 5000 ms restore in place. Rebind and focus on success. Error expired otherwise. |
+| `{"op":"copy","view":2}`, `paste`, `selectAll` | Clipboard or selection operation on this view. |
+| `{"op":"pasteDecision","view":2,"token":7,"accept":true}` | Answer the current paste prompt once. False cancels. |
+
+Pass optional `"requireUndo":true` on close when relying on the undo period.
+If this would now close the last session, the command returns status error
+and code last without changing any state. Repeat the last-session check.
+
+UI asks foreground before closing a running or unknown session when confirmClose
+is on, and always checks the last session. On window close query the global
+summary once, then call shutdown after confirmation. A close result with
+undo false on the last view or the last exit means close the window.
+The UI owns active view choice and the undo strip. A hidden view keeps its
+position until the deadline. No restart or open is needed on undo.
+
+## Data and events
+
+Settings data, also the allowed patch fields (window is a complete object in
+physical pixels for the restored bounds, or null). Theme is system/light/dark,
+font in half points (12..72, 0 selects 21), sidebarWidth an integer 200..360, defaultShell null for
+automatic or an opaque menu ID. UI applies transparency, theme, window and
+sidebar settings. Resize the visible surface with the resolved theme and font.
+
+```json
+{"theme":"system","transparent":true,"font":21,"rightClickPaste":false,"copyOnSelect":false,"tmuxScroll":true,"defaultShell":null,"newTabAtHome":false,"confirmClose":true,"sidebarWidth":248,"collapsed":false,"window":null}
+{"window":{"x":80,"y":80,"width":1237,"height":610,"maximized":false}}
+```
+
+Shell menu data in shortcut order. Use name as supplied. automatic and default
+are the currently resolved IDs or null. kind is powerShell, windowsPowerShell,
+preview, cmd, gitBash, wsl, nu, msys2, cygwin or manual. After changing the
+default request shells again. No executable paths or arguments come from UI.
+
+```json
+{"automatic":"powerShell","default":"powerShell","items":[{"id":"powerShell","kind":"powerShell","name":"PowerShell","icon":"window_console_20_regular","clean":true}]}
+```
+
+The session event replaces title and directory events. One full value per
+changed view. Keep an ordered UI list using after and the original undo slot.
+Title includes the duplicate suffix. userTitle is the editable override or
+empty. Render detail from its localization key and fields. program and message
+are plain text. Seconds is elapsed at delivery, increment locally while visible.
+Use mark and bold verbatim. The collapsed indicator counts attention marks.
+Phase starting/ready/ended/failed. On ended or failed retain the row and
+screen, offer restart and clean if supported. reason is empty or missing,
+denied, blocked, start, crash. detailCode is the optional system error number.
+An explicit close never sends exit. A natural exit after input sends exit
+instead of leaving the session visible. Discard late events for removed views.
+
+```json
+{"event":"session","view":2,"value":{"shell":"cmd","name":"Command Prompt","icon":"window_console_20_regular","clean":false,"title":"api · 2","userTitle":"","directory":"D:/api","phase":"ready","reason":"","detailCode":null,"mark":"none","bold":false,"detail":"directory","program":"","message":"","percent":null,"seconds":0,"exitCode":null}}
+{"event":"fallback","view":2,"value":{"missing":"PowerShell","opened":"Windows PowerShell"}}
+{"event":"storage","view":0,"value":"tooBroad"}
+```
+
+mark is none, progress, attention, unread, failed, disconnected or ended.
+detail is directory, running, fullScreen, working, blocked, permission, answer,
+login, bell, notification, done, finished, failed, output, disconnected or ended.
+Show message first if nonempty. Otherwise working uses percent if present,
+then program. running uses program and seconds, fullScreen just program,
+done uses seconds, failed uses exitCode when present, output uses directory.
+Storage warnings are tooBroad, unverified, recovered, read or write. Failed
+writes also return status error with code write. Surface these to the user.
+
+A result is `{"id":1,"status":"ok"}` or `{"id":1,"status":"error","code":"start"}`.
+Cancellation and shutdown use status `cancelled` and `closed`. Cancellation
+returns OK to acknowledge the request, even during execution. A cancelled
+command finishes as cancelled or with its actual result if already effective.
+Cancelling an unfinished open retires the new view and emits exit with
+a null code before its cancelled result. Cancelling a restart keeps the
+previous view and last frame. Foreground checks use a shared 300 ms
+deadline. Inconclusive observations return unknown.
+Unknown and completed IDs return INVALID. Results already queued survive shutdown. Notifications
+have no id: `{"event":"exit","view":1,"code":0}` (code may be null),
+`{"event":"error","view":1,"code":"render"}`, or `{"event":"stopped"}`.
+After a render error, a successful rebuild emits an event named recovered
+with value render. A clipboard operation can fail with busy, no_text,
+clipboard or too_large. Ctrl+C interrupts a pending paste.
+Session state and `{"event":"selection","view":1,"value":true}` replace any unread state
+of the same kind and view. Never merge or reorder results or exit notices.
+Call shutdown once, reject new work, drain through stopped, then destroy.
+Destroy returns BUSY until drained. Handle command and worker panics as
+errors. Never retry an accepted command with the same ID.
+
+Status codes are OK (0), EMPTY (1), MORE (2), PASS (3), VERSION (-1),
+INVALID argument (-2), CLOSED (-3), BUSY (-4), caught PANIC (-5) and
+platform failure FAILED (-6). Non-null pointers must be valid and aligned.
+
+## Text paste
+
+Keyboard shortcuts, menu paste, direct right clicks and text commits containing
+a line break use the same terminal paste path. Keep sending ordinary keys
+through the key API. A server question accepts only its own answer, without
+a preview. Require a focused, visible, ready terminal for all other pastes.
+
+The host checks the clipboard sequence when opening the clipboard, reads it
+once and prepares one batch. CRLF and LF become CR. Other control characters
+except tab are removed. When the terminal requests bracketed paste the host
+sends the batch directly with one pair of delimiters. Otherwise any CR,
+including a single final return, needs an explicit decision.
+
+~~~json
+{"event":"pasteConfirm","view":2,"value":{"token":7,"attempt":0,"paneSample":0,"lines":4,"first":["one","","three"],"top":64}}
+{"event":"pasteConfirm","view":2,"value":{"token":7,"closed":true}}
+~~~
+
+Show the first event only in the original view, attempt and pane sample
+(both numbers are zero for a local session). Keep focus there. The top
+offset in logical pixels suggests a position below the cursor. The preview
+contains up to three plain text lines, each
+limited to 160 scalars plus an ellipsis. Directional controls and Unicode
+line separators appear as replacement characters. Empty lines count. A
+trailing return terminates the last line without adding another. Never log,
+store or send the preview back.
+
+Send pasteDecision for the displayed token on Enter or Paste, with accept
+false on Escape or Cancel. Unrelated, late and duplicate replies cannot
+authorize a batch. A decision acknowledges only the answer. A menu paste
+keeps its own command ID until completion, cancellation or failure.
+The closed event retires the matching prompt and replaces any unread prompt
+for this view. Clear the preview immediately on blur or detach.
+
+Losing focus, hiding or rebinding the surface, changing connection, switching
+the observed remote pane, changing input modes or closing the view invalidates
+pending input. Ctrl+C interrupts a long paste. If the opener reached the
+writer, the matching pane still receives one closing delimiter while the
+same bracketed-paste request is active. Bytes already handed to the connection
+cannot be recalled.
+
+## Saved SSH hosts
+
+Check `info.data.remote == 1` and `savedLogin == 1` before showing SSH controls. Hosts are saved
+separately from window preferences. The host list returns public fields only.
+Each entry carries an opaque revision string. Preserve it when editing,
+deleting or connecting, including the connection after a save. Refer to
+hosts by source, id and revision, never by their display names.
+
+| Request | Result data and effect |
+| --- | --- |
+| `{"op":"hosts"}` | `{"hosts":[{"source":"saved","id":"…","revision":"…","name":"…","group":"","user":"…","address":"…","port":22,"auth":"password","last":0}]}` |
+| `{"op":"saveHost","name":"…","group":"","address":"…","port":22,"user":"…"}` | Create a saved SSH host. Returns the saved entry. For an edit include source, id and revision at the top level. |
+| `{"op":"deleteHost","source":"saved","id":"…","revision":"…"}` | Delete after confirmation. Does not retarget any open sessions. |
+| `{"op":"open","view":4,"after":2,"host":{"source":"saved","id":"…","revision":"…"}}` | Open a saved host. Do not include shell, directory, clean or duplicate. Completes when the session is ready. |
+| `{"op":"restart","view":4}` | Reconnect in place using the original host reference. Keep the old screen on failure or cancellation. |
+| `{"op":"answer","view":4,"attempt":5,"ask":8,"accept":true}` | Trust the displayed fingerprint. False rejects it. |
+| `{"op":"answer","view":4,"attempt":5,"ask":9,"value":"…"}` | Supply a password or passphrase for this question only. Never store this command or log its contents. |
+
+Pass `auth` (password, key or agent), `keyId`, `startupCommand` and
+`jumpHostId` in saveHost. An empty jump ID means direct. When choosing a
+jump host, send its `jumpRevision` too. A saved card includes these fields
+except jumpRevision. Its optional `jump` carries the frozen id, address,
+port, user, auth and key reference. Check the opaque `route` as part of
+endpoint identity when present. A missing jump never implies direct access.
+The startup command is retained but inactive with tmux.
+
+| Request | Result data and effect |
+| --- | --- |
+| `{"op":"keys"}` | A keys array of public summaries with id, name, algorithm, fingerprint and publicKey. |
+| `{"op":"saveKey","name":"…","method":"ed25519","remember":false}` | Generate and save a key. Returns one public summary. Also accepts rsa4096, file with path, or import with pem. |
+
+Pass the displayed id, name and fingerprint for key operations.
+`copyPublicKey` also takes the owner HWND as a positive integer named
+`window`. It copies only the public line through the native clipboard.
+`deleteKey` returns `{"deleted":false,"users":[]}` for a preview. Each
+user has name, user, address and port, including indirect users via a
+jump host. Submit `confirm:true` only after confirmation. The command
+checks the key and references again. Only deleted true means removal.
+A changed selection returns keyChanged, a missing one returns keyMissing.
+
+Key input is limited to 256 KiB. The optional passphrase unlocks an
+import or protects a generated key. Save it only for remember true.
+Never log saveKey or answer. No saved secret is returned to the caller.
+A key write is independent of editing the host. Reload keys after success.
+
+A session and each question carry a boolean `jump`. True selects the
+frozen jump endpoint for a failure or question. Match its address, user
+and port with that hop. Answer `kind:"passphrase"` like a password.
+Route errors include jumpMissing, jumpCycle, jumpChain, jumpUnsupported,
+keyMissing and jumpKeyMissing. Distinguish keyRead from a missing key.
+Key input errors include keyName, keyExists, keyFile, keySize, invalidKey,
+generate, selectKey, passphraseRequired and wrongPassphrase. The server
+can return keyRejected. Agent errors include agentLogin, agentUnavailable
+and agentRefused. Failure after authentication can return opening.
+
+When a failed session reports changed with both oldFingerprint and
+newFingerprint, offer to clear the displayed pin after confirmation.
+Send `{"op":"clearFingerprint","view":4,"attempt":5,"jump":true,"saved":"…"}`.
+The rejected handshake supplies the exact storage key. Only a matching
+attempt, hop and saved fingerprint can clear it. A conflicting record is
+left untouched. Clearing never opens a connection or trusts a new key.
+A system-only mismatch has no application pin to clear. Agent failures
+also include agentEmpty for a successful lookup with no identities.
+
+The last connection time (`last`) is in Unix milliseconds. Zero means
+there is no recorded connection time. On failure before the first session
+or ask event remove the provisional row and display the error. Once the
+session exists keep its row on failure. Closing during startup cancels
+login. A foreground query on a connecting view returns unknown.
+
+An error code of `conflict` means the record changed. Keep the draft and
+offer to refresh. `missing`, `unsupported` and `read` indicate a missing
+host, unsupported settings or unavailable records. Never try a different
+target. Invalid input returns `invalid`. A write failure returns `write`.
+On successful save or deletion reload the host list. Passwords never go
+in host entries.
+
+The session event for a remote view also contains `source:"saved"`, `host`
+(the host id), `attempt` (a new number for each connection), `address`,
+`port`, `user`, `stage` and `question`. Stages are `connecting`, `trust`, `login`,
+`asking`, `opening`, `ready` and `disconnected`. An ended or failed
+connection keeps its view. Offer reconnect and close. Failures include
+`changed` (different host key), `refused` (trust rejected), `auth`
+(login failed), `write`, `read`, `conflict`, `missing`, `unsupported` and
+`connect`. A changed key stops login. Show `oldFingerprint` and
+`newFingerprint` when present. Do not retry automatically. Local session
+events are unchanged.
+
+```json
+{"event":"sections","view":0,"value":[{"host":"","name":"","views":[2]},{"host":"…","name":"…","views":[4]}]}
+{"event":"ask","view":4,"value":{"attempt":5,"ask":8,"kind":"trust","address":"…","port":22,"user":"…","algorithm":"…","fingerprint":"…"}}
+{"event":"dismiss","view":4,"value":{"attempt":5,"ask":8}}
+{"event":"ask","view":4,"value":{"attempt":5,"ask":9,"kind":"password","address":"…","port":22,"user":"…"}}
+```
+
+Sections replace the sidebar grouping and order. The empty host denotes
+the local group. Keep groups with just one view. Questions belong to a
+single view, attempt and ask number. A session event for that attempt
+precedes each initial ask. Show them in that pane only, even
+when switching sessions. Clear a password field on submission or dismissal.
+A late answer returns `stale`. Cancel the pending open or restart to abort
+a login. Never forward pending keystrokes into a new connection. Before
+ready the terminal accepts only the current server question in stage
+`asking`. Those questions are answered directly in the terminal.
+The `question` field identifies the current server question or is zero
+when none is active. For a remote paste pass the attempt, question and
+`paneSample` captured when invoking the menu, e.g.
+`{"op":"paste","view":4,"attempt":5,"question":0,"paneSample":3}`.
+An absent sample means zero. The native host checks these values against the
+delivered session and the active input target. Only the current question may
+accept an answer. Pasted answers use the first line only, ignore control
+characters and submit on a line ending. Submission discards keys buffered
+during the read. A pending picker cannot authorize input for a later shell
+on the same connection.
+
+## Read-only SSH configuration
+
+When `info.data.config == 1`, the existing `hosts` result also carries a
+`config` array. A `configError` string reports `read`, `permission`,
+`unsupported`, `too_large` or `busy` for this source only. Saved hosts
+remain usable. Read the list again when entering the hosts page, returning
+to the foreground or receiving `{"event":"configChanged","view":0,"value":1}`.
+The value is a change number, never a snapshot or connection ticket.
+
+A configuration entry is a read-only card. Its id identifies the source
+and original case-sensitive name. Its revision also covers the selected
+route, authentication and trust options. The route field is an opaque
+identity for comparing a live session with the displayed destination.
+Keep aliases searchable, respect the supplied file order and group names,
+and keep hidden repository hosts out of the initial list. An empty group
+names the main file. The optional system flag identifies system entries.
+Saved cards may carry aliases from equivalent configuration entries.
+An optional represented count gives the number of equivalent entries.
+
+```json
+{"source":"config","id":"…","revision":"…","name":"…","group":"","address":"…","port":22,"user":"…","file":"…","line":3,"aliases":[],"mode":"native","reason":"","unused":[],"route":"…","system":false,"hidden":false}
+```
+
+Only `native` cards can open a session here. `local` requires the local
+client. `blocked` cannot be used. Show the reason without executing a
+command or substituting a direct connection. Do not pass command text,
+key material, credentials or configuration file contents to the UI.
+
+Open with the same numbered command and only the frozen reference:
+`{"op":"open","view":4,"host":{"source":"config","id":"…","revision":"…"}}`.
+A restart uses the original reference. Both re-read and check the source.
+A mismatch returns `conflict`. Offer to refresh the list, never retry under
+an updated identity. The session event carries `source:"config"` and
+`route`. No edit, delete or last-connection write applies to these cards.
+Terminal questions still belong to their original attempt and question.
+
+## Remote sessions
+
+When `info.data.tmux == 1`, saved SSH hosts support a boolean
+`tmux` in their cards and in `saveHost`. New hosts default to false. Return
+the setting on edit. Configuration sources remain read-only. An open
+that finds a pending pane returns its existing `data.view`.
+
+An enabled session adds `tmux:true`, `destination` (pending, shell or
+remote), `remoteName`, `paneSample` and `remoteList`. The sample identifies
+the observed pane binding within an attempt. It changes even on a switch
+away and back. Use the list generation separately for list actions.
+After login a pending pane reaches phase ready, stage selecting.
+Keep its terminal input disabled until
+stage ready. Server questions in stage asking retain their normal priority.
+Escape in the picker closes only the local pane.
+
+```json
+{"state":"known","generation":7,"busy":false,"shell":true,"ended":false,"items":[{"token":"…","name":"build","doing":"","windows":1,"elsewhere":0,"ownClientsExcluded":false,"here":false,"front":false,"selected":false,"landing":4}]}
+```
+
+The list state is known, checking, connecting, offline, notInstalled or
+unreadable. Only known has a count. A section's optional `remote` contains
+the source view, attempt, generation, state and count. Use the matching
+session list. A token tracks an object through a rename. Always submit it
+together with the current source, attempt and generation. Generation can
+be zero before a list arrives. Never infer identity from a row number or
+name. Keep the selection on a refresh only if its token still exists.
+
+Use the section name for the group heading and both remote session lists.
+A name change affects display only. `elsewhere` counts remaining clients.
+Show a positive count as other clients only when `ownClientsExcluded` is
+true, meaning at least one live attachment of this app was subtracted.
+If false or absent, show the count as connected clients. Omit zero and
+unknown counts. `here` and `front` can include disconnected views.
+
+```json
+{"op":"remoteRefresh","view":4,"attempt":5}
+{"op":"remoteShell","view":4,"attempt":5,"generation":7}
+{"op":"remoteSelect","view":4,"sourceView":4,"attempt":5,"generation":7,"token":"…","targetAttempt":5,"reuseOnly":false}
+```
+
+Allow shell only when shell is true and busy is false. For selection, use
+the suggested landing view or allocate a new increasing view if landing
+is zero. The attempt and generation refer to sourceView. An open may
+require a new login in the landing pane. Use the returned data.view to
+locate the confirmed session. Pass targetAttempt for the landing pane (zero for a new one). When
+reuseOnly is true a disconnect invalidates the choice and cannot start
+a new login. A reused session keeps its existing login. A cancelled
+replacement can restore its disconnected predecessor. Its session event
+then names the cancelled attempt in rollbackFrom.
+The result precedes exit of a redundant picker. Do not steal focus after
+a switch. A stale selection requires another explicit choice. Restart
+retains the original destination and never creates a replacement session.
+
+### Remote session management
+
+Send `tmuxClose:1` with the info request before exposing SSH connections.
+A client without that handshake receives `remote:0`. Require both `remote`
+and `tmuxClose` in the response. This only negotiates the interface.
+Only saved SSH connections with multiplexing enabled are
+eligible. Check `info.data.tmuxCreate`,
+`info.data.tmuxManage` and `info.data.tmuxClose` independently. The choices
+list supplies `canCreate`, `defaultName` and a suggested `landing`.
+A manageable item has `canManage:true`. For the pane's rename shortcut,
+match the list's nonempty `ownToken` to such an item. Only the current
+verified attachment supplies this token. Do not use the landing pane or
+the displayed name to infer a binding. For creation pass `targetAttempt`
+for the suggested pending pane, or zero for a new pane. A verified empty
+list can allow creation. Present the suggested name for explicit submission.
+Creation and renaming require a
+user action and a current generation. A confirmed creation supplies its
+own object identity. No later step looks it up by name.
+
+```json
+{"op":"remoteCreate","view":4,"sourceView":4,"attempt":5,"generation":7,"targetAttempt":5,"name":"work"}
+{"op":"remoteRename","view":4,"attempt":5,"generation":7,"token":"…","name":"work"}
+{"op":"remoteCloseCheck","view":4,"attempt":5,"confirmClose":true}
+{"op":"close","view":4,"attempt":5,"closeToken":"…"}
+```
+
+Management may ask for a password using an independent authentication
+attempt. The `manageAsk` and `manageDismiss` events add `ownerAttempt` and
+`command` to the regular question fields. Check both before showing the
+question. Use its own attempt and ask number with `answer`. For a new
+landing pane ownerAttempt is zero. A subsequent terminal login has a
+separate attempt. Keep the source pane when opening a new one. Discard
+a provisional pane if no terminal login was started. Never repeat a write
+after an unknown outcome.
+
+A new terminal attempt is delivered before its opening command completes,
+even if login fails before a password prompt. After a confirmed creation,
+cancelling the separate login retains the disconnected destination for
+restart. If a write invalidates the source list, request a fresh read without
+repeating the write. An error with `notApplied:true` indicates that the
+management request was rejected before admission. Only restore the draft
+after rechecking the same endpoint and object. Never submit it automatically.
+An error code alone does not establish whether a write was applied.
+
+A close check freezes the connection and any verified client. Pass the
+current `confirmClose` preference for a plain shell (default true). Keep
+it true on the last pane. A live attachment or uncertain destination
+still requires confirmation. Send the close token and attempt when
+closing any settled multiplexed pane. Unselected panes close directly.
+The check returns
+`closeToken`, `action` (ask or close), `name`, `otherClients`, `unknown`
+and `canEnd:false`. Only disconnect locally. A stale token requires
+another check.
+
+## Terminal find
+
+The extended info response includes `"find":1`. Enable find on a ready,
+attached terminal. Opening the editor changes keyboard focus only. Keep
+the same surface and grid. A find request has an ordinary positive command
+ID below 2^63. Reuse that number as the query handle for navigation and
+close. Send a fresh find request on every edit, including clearing the field.
+Use zero for both connection fields on a local shell.
+
+```json
+{"op":"find","view":2,"attempt":0,"paneSample":0,"text":"build"}
+{"op":"findStep","view":2,"query":42,"newer":false}
+{"op":"findClose","view":2,"query":42}
+```
+
+The command result acknowledges the change. Stale targets return `stale`.
+Find events replace unread find events for the view. Display only the current
+view and query. The first result selects the newest match. False moves toward
+older matches, true toward newer ones, wrapping at each end. Steps received
+while scanning apply on completion. Counts are one-based, with 0/0 for an
+empty result. Keep the previous count during a refresh of the same query.
+A pending or failed search has no new count. Errors are `limit` or `failed`.
+
+```json
+{"event":"find","view":2,"value":{"query":42,"screenOnly":false,"pending":true}}
+{"event":"find","view":2,"value":{"query":42,"screenOnly":false,"current":4,"total":5}}
+{"event":"find","view":2,"value":{"query":42,"screenOnly":true,"error":"limit"}}
+{"event":"find","view":2,"value":{"query":42,"closed":true}}
+```
+
+Detach, disconnect and a different pane or connection retire the query.
+A new grid or screen restarts it with the same text. Show the screen-only
+label when reported, including for empty text. Query text remains in
+memory. The renderer takes highlights from the confirmed frame.
+
+## Local diagnostics
+
+Start diagnostics once on a background thread during application startup.
+The library must stay loaded until process exit. These exports do not borrow
+a host. Wait for initialization before requesting the startup notice.
+
+- `moke_diagnostics_start(abi, version, os, debug)` checks ABI 3. Pack the four
+  unsigned 16-bit assembly version components most significant first. Pack
+  OS major, minor and build in the low three words. Set debug to 0 or 1.
+  Initialization opens a private, exclusive emergency file for this process.
+  A missing or failed installation must not prevent a normal launch.
+- `moke_managed_failure(kind, code, frames, count)` accepts a 32-bit HRESULT
+  and up to 32 relative instruction offsets in the app image. A null pointer
+  is valid only with zero count. Kinds 0–6 mean other, out of memory,
+  invalid operation, null reference, index out of range, argument and I/O.
+  The callback can run on any thread and does not handle the exception.
+- `moke_copy_report(window, bytes, len)` copies the displayed UTF-8 JSON to
+  the clipboard on explicit request. Run on a background thread, with a
+  valid owner HWND and at most 48 KiB. Check the returned status.
+
+Rust panic handling still unwinds to the existing isolation boundary. The
+last-chance exception filter preserves the previous filter. The writer runs
+independently of the terminal and UI. Fault callbacks wait at most three
+seconds for their own write. The worker releases waiters even on unwind.
+Native faults and out-of-memory exceptions only write and flush a fixed
+48-byte numeric record. A subsequent launch imports a complete record into
+the journal under the same ID. Reporting is best effort, including during
+initialization and process teardown.
+No exception messages, paths, absolute addresses or terminal data are inputs.
+
+All three JSON commands omit view and use the normal asynchronous result path.
+
+| op | arguments | success data |
+| --- | --- | --- |
+| crashNotice | none, once on startup | reportId or null, claimed before display |
+| crashes | none | reports, newest first, each with id and report |
+| deleteCrash | reportId | empty object, missing if already gone |
+
+Shutdown drains accepted deletions with settings writes under the same
+deadline. A null report indicates an unreadable body. A list failure returns read,
+never a successful empty list. Only display, copy or save the validated
+report object. The private numeric capture fields stay on disk. Reports use
+`moke-crash-report/v1` with platform windows and no Android device fields.
+Native failures use native_crash, Rust panics use uncaught, and managed
+failures use uncaught or oom. Retain five reports. Suppress the startup
+notice from the third consecutive failure with gaps of at most ten seconds.

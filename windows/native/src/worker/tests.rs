@@ -1,0 +1,516 @@
+// Copyright (C) 2026 briqt
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use super::*;
+use std::{cell::RefCell, time::Duration};
+
+// Do not read or replace the interactive user's clipboard.
+thread_local! {static TEXT: RefCell<String> = const {RefCell::new(String::new())};}
+pub(super) async fn exchange(
+    _: usize,
+    text: Option<String>,
+    _: Arc<AtomicBool>,
+    _: u32,
+) -> Result<String> {
+    TEXT.with(|slot| {
+        if let Some(text) = text {
+            slot.replace(text);
+        }
+        Ok(slot.borrow().clone())
+    })
+}
+
+// What a view gives to its session: the button, the cell, whether it is
+// pressed and how many times.
+type Sent = (u8, i32, i32, bool, usize);
+thread_local! {static SENT: RefCell<Vec<Sent>> = const {RefCell::new(vec![])};}
+pub(crate) fn record(inputs: &[Input]) {
+    for input in inputs {
+        if let Input::Encode(
+            VtInput::Mouse {
+                button,
+                x,
+                y,
+                pressed,
+            },
+            times,
+        ) = input
+        {
+            SENT.with_borrow_mut(|sent| sent.push((*button, *x, *y, *pressed, *times)));
+        }
+    }
+}
+
+async fn wait_for_line(view: &mut View, expected: &str) -> i32 {
+    loop {
+        let shell = view.shell.as_mut().unwrap();
+        let snapshot = session::next(Some(shell)).await.unwrap();
+        assert!(!snapshot.stage.terminal());
+        shell.through = snapshot.through;
+        shell.encoding_revision = snapshot.update.encoding_revision;
+        view.refresh().await.unwrap();
+        let frame = view.frame.as_ref().unwrap();
+        if let Some(index) = frame.rows.iter().position(|row| {
+            let text: String = row.cells.iter().map(|c| c.text.as_str()).collect();
+            text.trim_end() == expected
+        }) {
+            return index as i32;
+        }
+    }
+}
+
+async fn command_view(kernel: &Kernel) -> View {
+    let root = std::env::var_os("SystemRoot").unwrap();
+    let program = moke_pty::Program {
+        program: std::path::PathBuf::from(root)
+            .join("System32")
+            .join("cmd.exe"),
+        args: ["/d", "/q"].map(Into::into).into(),
+        ..Default::default()
+    };
+    shown(async |size| Shell::open(kernel, 1, size, program, "shell".into()).await).await
+}
+
+async fn shown(open: impl AsyncFnOnce(moke_vt::Size) -> Result<Shell>) -> View {
+    let size = Size {
+        width: 960,
+        height: 580,
+        dpi: 96,
+        ..Default::default()
+    };
+    let (draw, _) = watch::channel(None);
+    let mut view = View::new(Shared::new(Wake(0)), draw);
+    view.size = size;
+    view.window = 1;
+    view.id = 1;
+    view.focus = true;
+    view.phase = "ready";
+    let mut shell = open(size.grid()).await.unwrap();
+    loop {
+        let snapshot = session::next(Some(&shell)).await.unwrap();
+        shell.through = snapshot.through;
+        shell.encoding_revision = snapshot.update.encoding_revision;
+        assert!(!snapshot.stage.terminal());
+        if session::ready(&snapshot) {
+            break;
+        }
+    }
+    shell.visibility(true).await.unwrap();
+    view.shell = Some(shell);
+    view
+}
+
+#[test]
+fn drag_copy_clears_selection_and_paste_reaches_shell() {
+    let kernel = Kernel::new();
+    kernel.handle().block_on(async {
+        tokio::time::timeout(Duration::from_secs(15), async {
+            let mut view = command_view(&kernel).await;
+            let size = view.size;
+            view.write(Input::Bytes(b"echo echo MOKE-^O^K\r".to_vec()))
+                .await
+                .unwrap();
+            let row = wait_for_line(&mut view, "echo MOKE-OK").await;
+            let grid = size.grid();
+            let pointer = |action, col: i32| Pointer {
+                x: size.padding() + col * i32::from(grid.cell_width),
+                y: 11 + row * i32::from(grid.cell_height),
+                delta: 0,
+                action,
+                button: 1,
+                clicks: 1,
+                modifiers: 0,
+            };
+            // Shared word, shift-extension, logical line and select-all.
+            view.pointer(
+                Pointer {
+                    clicks: 2,
+                    ..pointer(1, 1)
+                },
+                0,
+            )
+            .await
+            .unwrap();
+            view.pointer(pointer(2, 1), 0).await.unwrap();
+            let text = |view: &View| {
+                let session = view.shell.as_ref().unwrap().session.clone();
+                let held = view.held.unwrap();
+                async move {
+                    match moke_kernel::selection::text(&session, 1, held.id, held.revision)
+                        .await
+                        .unwrap()
+                    {
+                        moke_kernel::selection::VtCopy::Text { text } => text,
+                        _ => panic!("stale selection"),
+                    }
+                }
+            };
+            assert_eq!(text(&view).await, "echo");
+            view.pointer(
+                Pointer {
+                    modifiers: input::SHIFT,
+                    ..pointer(1, 6)
+                },
+                0,
+            )
+            .await
+            .unwrap();
+            view.pointer(pointer(2, 6), 0).await.unwrap();
+            assert_eq!(text(&view).await, "echo MOKE");
+            view.shared.auto_copy.store(true, Ordering::Release);
+            view.pointer(
+                Pointer {
+                    clicks: 3,
+                    ..pointer(1, 7)
+                },
+                0,
+            )
+            .await
+            .unwrap();
+            view.pointer(pointer(2, 7), 0).await.unwrap();
+            let copied = transfer::next(&mut view.transfer).await;
+            view.finish_transfer(copied).await;
+            assert_eq!(text(&view).await, "echo MOKE-OK");
+            assert_eq!(
+                exchange(0, None, Default::default(), 1).await.unwrap(),
+                "echo MOKE-OK"
+            );
+            view.shared.auto_copy.store(false, Ordering::Release);
+            view.gesture(None).await.unwrap();
+            assert!(text(&view).await.contains("echo MOKE-OK"));
+            view.pointer(pointer(1, 0), 0).await.unwrap();
+            view.pointer(pointer(0, 11), 0).await.unwrap();
+            view.pointer(pointer(2, 11), 0).await.unwrap();
+            assert!(view.shared.selected.load(Ordering::Acquire));
+            let mut keys = input::Keys::default();
+            for (vk, scan) in [(67, 46), (86, 47)] {
+                let messages: &[u32] = if vk == 67 {
+                    &[256, 256, 257]
+                } else {
+                    &[256, 257]
+                };
+                for &message in messages {
+                    view.key(
+                        keys.claim(
+                            Key {
+                                message,
+                                vk,
+                                scan_flags: scan << 16 | 1,
+                                modifiers: 9,
+                            },
+                            false,
+                        )
+                        .unwrap(),
+                    )
+                    .await
+                    .unwrap();
+                }
+                let result = transfer::next(&mut view.transfer).await;
+                assert_eq!(result, Ok(()));
+                view.finish_transfer(result).await;
+                assert!(!view.shared.selected.load(Ordering::Acquire));
+                assert_eq!(
+                    exchange(0, None, Default::default(), 1).await.unwrap(),
+                    "echo MOKE-OK"
+                );
+            }
+            view.write(Input::Bytes(vec![13])).await.unwrap();
+            wait_for_line(&mut view, "MOKE-OK").await;
+            // Ctrl+C bypasses deferred keys and withdraws the transfer
+            // before the first clipboard result can reach the session.
+            view.start_transfer(Action::Paste(1), 0, Default::default())
+                .await
+                .unwrap();
+            view.action(&kernel, Message::Text("queued".into()))
+                .await
+                .unwrap();
+            assert_eq!(view.early.len(), 1);
+            let interrupt = keys
+                .claim(
+                    Key {
+                        message: 256,
+                        vk: 67,
+                        scan_flags: 46 << 16 | 1,
+                        modifiers: 9,
+                    },
+                    false,
+                )
+                .unwrap();
+            view.action(&kernel, Message::Key(interrupt)).await.unwrap();
+            assert!(view.transfer.is_none());
+            assert!(view.early.is_empty());
+            view.close(&kernel).await;
+        })
+        .await
+        .unwrap()
+    })
+}
+
+// A multiplexer that asked for the mouse, with one pane or more. What it gets
+// is what counts, next to whether something is selected here.
+#[test]
+fn the_multiplexer_gets_clicks_and_the_wheel_but_no_selection() {
+    let kernel = Kernel::new();
+    kernel.handle().block_on(async {
+        tokio::time::timeout(Duration::from_secs(15), async {
+            let screen = b"\x1b[?1002h\x1b[?1006h\x1b[H\x1b[2Jone two three".to_vec();
+            let open = async |size| Shell::sample(&kernel, 1, size, screen).await;
+            let mut view = shown(open).await;
+            wait_for_line(&mut view, "one two three").await;
+            assert!(view.frame.as_ref().unwrap().modes.mouse);
+            let size = view.size;
+            let grid = size.grid();
+            let event = |action, col: i32| Pointer {
+                x: size.padding() + col * i32::from(grid.cell_width),
+                y: size.px(10) as i32 + 1,
+                delta: 0,
+                action,
+                button: 1,
+                clicks: 1,
+                modifiers: 0,
+            };
+            let pane = |wants_mouse, panes| Some(MousePane { wants_mouse, panes });
+            let quiet = pane(false, 1);
+            let at = |col, pressed| (0, col + 1, 1, pressed, 1);
+            let dragged = |col| (32, col + 1, 1, true, 1);
+            let whole = vec![at(1, true), dragged(4), at(4, false)];
+            for (name, told, clicks, modifiers, cols, sent, selected) in [
+                (
+                    "click",
+                    quiet,
+                    1,
+                    0,
+                    [2, 2],
+                    vec![at(2, true), at(2, false)],
+                    false,
+                ),
+                ("drag", quiet, 1, 0, [1, 4], vec![], true),
+                ("word", quiet, 2, 0, [1, 1], vec![], true),
+                ("line", quiet, 3, 0, [1, 1], vec![], true),
+                ("program", pane(true, 1), 1, 0, [1, 4], whole.clone(), false),
+                ("panes", pane(false, 2), 1, 0, [1, 4], whole.clone(), false),
+                ("unknown", None, 1, 0, [1, 4], whole.clone(), false),
+                (
+                    "shift",
+                    pane(true, 1),
+                    1,
+                    input::SHIFT,
+                    [1, 4],
+                    vec![],
+                    true,
+                ),
+            ] {
+                view.select(false);
+                SENT.take();
+                let [from, to] = cols;
+                for mut p in [event(1, from), event(0, to), event(2, to)] {
+                    p.modifiers = modifiers;
+                    p.clicks = if p.action == 1 { clicks } else { 0 };
+                    view.point(p, 0, told).await.unwrap();
+                }
+                assert_eq!(SENT.take(), sent, "{name}");
+                assert_eq!(view.end.is_some(), selected, "{name}");
+            }
+            // One step of the wheel is one event, also while selecting. Never a key.
+            view.select(false);
+            view.point(event(1, 1), 0, quiet).await.unwrap();
+            view.point(event(0, 4), 0, quiet).await.unwrap();
+            for (delta, button) in [(120, 64), (-240, 65)] {
+                let turn = Pointer {
+                    delta,
+                    ..event(3, 4)
+                };
+                view.point(turn, 0, quiet).await.unwrap();
+                let times = delta.unsigned_abs() as usize / 120;
+                assert_eq!(SENT.take(), [(button, 5, 1, true, times)]);
+            }
+            view.point(event(4, 4), 0, quiet).await.unwrap();
+            // What is under the button may be drawn again meanwhile.
+            view.point(event(1, 2), 0, quiet).await.unwrap();
+            view.select(false);
+            view.point(event(0, 2), 0, quiet).await.unwrap();
+            view.point(event(2, 2), 0, quiet).await.unwrap();
+            assert_eq!(SENT.take(), [at(2, true), at(2, false)]);
+            // Another pane came to the front with the button down.
+            view.point(event(1, 2), 0, quiet).await.unwrap();
+            view.click.cancel();
+            view.point(event(2, 2), 0, None).await.unwrap();
+            assert_eq!(SENT.take(), []);
+            // The program has gone with its connection: nothing is left to tell.
+            view.close(&kernel).await;
+            for p in [event(1, 2), event(2, 2), event(3, 2)] {
+                view.point(p, 0, None).await.unwrap();
+            }
+            assert_eq!(SENT.take(), []);
+        })
+        .await
+        .unwrap()
+    })
+}
+
+// Drive the same task as the hub until it publishes its prompt. No timer
+// stands in for the clipboard, the session turn, or the user's decision.
+async fn prompt(view: &mut View) -> Value {
+    use std::task::Poll;
+    std::future::poll_fn(|cx| {
+        let t = view.transfer.as_mut().unwrap();
+        assert!(t.task.as_mut().poll(cx).is_pending());
+        if view.waiting_for_paste() {
+            Poll::Ready(())
+        } else {
+            Poll::Pending
+        }
+    })
+    .await;
+    crate::tests::drain(&view.shared.events)
+        .into_iter()
+        .find(|event| event["event"] == "pasteConfirm" && event["value"]["closed"] != true)
+        .unwrap()["value"]
+        .take()
+}
+
+#[test]
+fn paste_requires_the_original_decision_and_never_rereads_the_clipboard() {
+    let kernel = Kernel::new();
+    kernel.handle().block_on(async {
+        tokio::time::timeout(Duration::from_secs(15), async {
+            let mut view = command_view(&kernel).await;
+            view.write(Input::Bytes(b"echo ^READY\r".to_vec()))
+                .await
+                .unwrap();
+            wait_for_line(&mut view, "READY").await;
+            view.action(&kernel, Message::Text("echo ^SKIPPED\n".into()))
+                .await
+                .unwrap();
+            let previous = prompt(&mut view).await;
+            let old = previous["token"].as_u64().unwrap();
+            assert_eq!(previous["lines"], 1);
+            view.decide_paste(old, false).await.unwrap();
+            assert!(!view.pasting());
+
+            TEXT.with(|slot| slot.replace("echo ^FIRST\r\necho ^LAST\r\n".into()));
+            let flag = view.shared.events.accept(1).unwrap();
+            view.action(
+                &kernel,
+                Message::Command(1, 1, Op::Paste, flag, json!({"sequence":1})),
+            )
+            .await
+            .unwrap();
+            view.action(&kernel, Message::Text("queued".into()))
+                .await
+                .unwrap();
+            let value = prompt(&mut view).await;
+            assert_eq!(value["lines"], 2);
+            assert_eq!(value["first"], json!(["echo ^FIRST", "echo ^LAST"]));
+            let token = value["token"].as_u64().unwrap();
+            assert_ne!(old, token);
+            assert_eq!(view.decide_paste(old, true).await, Err("stale"));
+            TEXT.with(|slot| slot.replace("echo ^REPLACED\r".into()));
+            view.decide_paste(token, true).await.unwrap();
+            assert!(view.early.is_empty());
+            assert_eq!(view.decide_paste(token, true).await, Err("stale"));
+            let result = transfer::next(&mut view.transfer).await;
+            assert_eq!(result, Ok(()));
+            view.finish_transfer(result).await;
+            wait_for_line(&mut view, "LAST").await;
+            let rows: Vec<_> = view
+                .frame
+                .as_ref()
+                .unwrap()
+                .rows
+                .iter()
+                .map(|row| {
+                    let text: String = row.cells.iter().map(|c| c.text.as_str()).collect();
+                    text.trim_end().to_owned()
+                })
+                .collect();
+            assert!(rows.iter().any(|s| s == "FIRST"));
+            assert!(
+                !rows
+                    .iter()
+                    .any(|s| matches!(s.as_str(), "SKIPPED" | "REPLACED"))
+            );
+            let events = crate::tests::drain(&view.shared.events);
+            assert_eq!(
+                events
+                    .iter()
+                    .filter(|e| e["id"] == 1 && e["status"] == "ok")
+                    .count(),
+                1
+            );
+
+            view.pointer(
+                Pointer {
+                    action: 1,
+                    button: 3,
+                    x: 1,
+                    y: 1,
+                    delta: 0,
+                    modifiers: 0,
+                    clicks: 1,
+                },
+                1,
+            )
+            .await
+            .unwrap();
+            let token = prompt(&mut view).await["token"].as_u64().unwrap();
+            view.action(&kernel, Message::Focus(None)).await.unwrap();
+            assert_eq!(view.decide_paste(token, true).await, Err("stale"));
+            assert!(!view.pasting());
+            assert!(
+                crate::tests::drain(&view.shared.events)
+                    .iter()
+                    .any(|e| e["event"] == "pasteConfirm" && e["value"]["closed"] == true)
+            );
+            view.close(&kernel).await;
+        })
+        .await
+        .unwrap();
+    })
+}
+
+#[test]
+fn inactive_direct_pastes_and_cancelled_cleanup_do_not_raise_errors() {
+    let kernel = Kernel::new();
+    kernel.handle().block_on(async {
+        tokio::time::timeout(Duration::from_secs(15), async {
+            let mut view = command_view(&kernel).await;
+            view.write(Input::Bytes(b"echo ^READY\r".to_vec()))
+                .await
+                .unwrap();
+            wait_for_line(&mut view, "READY").await;
+            let click = Pointer {
+                action: 1,
+                button: 3,
+                x: 1,
+                y: 1,
+                delta: 0,
+                modifiers: 0,
+                clicks: 1,
+            };
+            for (phase, focus) in [("starting", true), ("ended", true), ("ready", false)] {
+                view.phase = phase;
+                view.focus = focus;
+                view.pointer(click, 1).await.unwrap();
+                assert!(!view.pasting());
+            }
+            view.focus = true;
+            view.action(&kernel, Message::Text("echo ^UNSENT\n".into()))
+                .await
+                .unwrap();
+            prompt(&mut view).await;
+            view.shell.as_ref().unwrap().session.stop();
+            view.finish_transfer(Err("cancelled")).await;
+            assert!(
+                !crate::tests::drain(&view.shared.events)
+                    .iter()
+                    .any(|e| e["event"] == "error")
+            );
+            view.close(&kernel).await;
+        })
+        .await
+        .unwrap();
+    });
+}
+
+mod find;
