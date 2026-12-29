@@ -17,6 +17,7 @@ zeroize.workspace = true
 
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
 libc.workspace = true
+aes-gcm.workspace = true
 
 [target.'cfg(any(windows, target_os = "linux", target_os = "macos"))'.dependencies]
 moke-pty = { path = "../moke-pty" }
