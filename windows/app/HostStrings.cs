@@ -59,7 +59,7 @@ internal static partial class Strings
     internal static string Backspace => Zh ? "退格键" : "Backspace key";
     internal static string Del => Zh ? "标准（DEL）" : "Standard (DEL)";
     internal static string CtrlH => Zh ? "Ctrl+H（^H）" : "Ctrl+H (^H)";
-    internal static string LoginCommand => Zh ? "登录后自动执行" : "Run on login";
+    internal static string LoginCommand => Zh ? "登录后命令" : "Post-login command";
     internal static string ForwardPorts => Zh ? "转发端口" : "Forward ports";
     internal static string TelnetWarning => Zh ? "Telnet 以明文传输全部内容，包括密码。" :
         "Telnet sends everything, including passwords, in plain text.";
@@ -71,8 +71,8 @@ internal static partial class Strings
         "first" => Zh ? "等待服务器首次响应…" : "Waiting for the server's first response…",
         "server" => Zh ? $"等待服务器响应 · {seconds} 秒" : $"Waiting for server response · {seconds} s",
         "ack" => Zh ? $"等待输入确认 · {seconds} 秒" : $"Waiting for input confirmation · {seconds} s",
-        "offline" => Zh ? "网络不可用" : "Network unavailable",
-        "unreachable" => Zh ? "主机不可达" : "Host unreachable",
+        "offline" => Zh ? "网络不可用，恢复后自动继续。" : "Network unavailable. Will resume automatically.",
+        "unreachable" => Zh ? "主机不可达，恢复后自动继续。" : "Host unreachable. Will resume automatically.",
         _ => ""
     };
     internal static string Authentication => Zh ? "认证方式" : "Authentication";
@@ -107,7 +107,7 @@ internal static partial class Strings
     internal static string Algorithm => Zh ? "算法" : "Algorithm";
     internal static string Passphrase => Zh ? "私钥口令" : "Key passphrase";
     internal static string RememberPassphrase => Zh ? "保存口令" : "Save passphrase";
-    internal static string PasswordOnConnect => Zh ? "SSH 连接时输入密码。" : "Enter your password when connecting over SSH.";
+    internal static string PasswordOnConnect => Zh ? "连接时如需密码，会提示输入。" : "You'll be prompted for a password if needed.";
     internal static string Multiplexer => Zh ? "终端复用" : "Terminal multiplexer";
     internal static string NoMux => Zh ? "不使用" : "None";
     internal static string ChooseRemote => Zh ? "选择远端会话" : "Select remote session";
@@ -230,8 +230,8 @@ internal static partial class Strings
         "moshNoReply" => Zh ? "未收到 mosh 服务器的 UDP 响应。请确认目标主机的 UDP 端口（默认 60000–61000）可以访问。" :
             "No UDP response from the mosh server. Check that its UDP ports (60000–61000 by default) are reachable.",
         "moshMissing" => Zh ? "远端未找到 mosh-server，请检查是否已安装，以及 PATH 是否包含它。" :
-            "The host could not find mosh-server. Check that it is installed and on PATH.",
-        "moshFailed" => Zh ? "无法启动 mosh。" : "Could not start mosh.",
+            "mosh-server wasn't found on the host. Check that it is installed and in PATH.",
+        "moshFailed" => Zh ? "无法启动 mosh。" : "Couldn't start mosh.",
         "forwardPorts" => Zh ? "转发端口无效。" : "Invalid forward ports.",
         "user" => Zh ? "请填写用户名。" : "Enter a username.",
         "address" => Zh ? "请填写有效的主机地址。" : "Enter a valid host address.",

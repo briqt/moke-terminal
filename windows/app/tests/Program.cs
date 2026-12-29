@@ -81,7 +81,8 @@ internal static unsafe class Program
             if (panic ? (value != "error" || e.GetProperty("code").GetString() != "panic")
                       : value is not ("closed" or "cancelled" or "ok")) throw new Exception(value);
             if (info && id == 1 && (value != "ok" || e.Field("data").Int("abi") != Native.Abi ||
-                e.Field("data").Int("remote") != 1 || e.Field("data").Int("tmuxClose") != 1))
+                e.Field("data").Int("remote") != 1 || e.Field("data").Int("tmuxClose") != 1 ||
+                e.Field("data").Int("transports") != 1))
                 throw new Exception("Host info mismatch");
             statuses[value] = statuses.GetValueOrDefault(value) + 1;
         }
@@ -150,9 +151,9 @@ internal static unsafe class Program
              "telnetCharset":"GB18030","telnetBackspace":"CTRL_H","loginCommand":"show"}
             """)) ?? throw new Exception("Missing Telnet card");
         if (!telnet.Telnet || telnet.Target != "[::1]" || telnet.Charset != "GB18030" || telnet.Login != "show" ||
-            RemoteHost.Draft(telnet,"","","old","::1","23",out var tn,false,true) != null || (string)tn["user"] != "" ||
-            saved.SameEndpoint(saved with {Protocol="mosh"}) ||
-            LoginQuestion.Read(Parse("""{"kind":"password","attempt":1,"ask":1,"user":"","address":"::1","port":23}"""),telnet)!=null)
+            RemoteHost.Draft(telnet, "", "", "old", "::1", "23", out var tn, false, true) != null || (string)tn["user"] != "" ||
+            saved.SameEndpoint(saved with { Protocol = "mosh" }) ||
+            LoginQuestion.Read(Parse("""{"kind":"password","attempt":1,"ask":1,"user":"","address":"::1","port":23}"""), telnet) != null)
             throw new Exception("Telnet inherited SSH settings");
         var gateway = RemoteHost.Read(Parse("""
             {"source":"saved","id":"a","revision":"r2","address":"example.invalid","user":"u","port":22,

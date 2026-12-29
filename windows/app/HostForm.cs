@@ -201,10 +201,11 @@ public sealed partial class MainWindow
                 issue.Children.Clear();
                 issue.Children.Add(new TextBlock { Text = Strings.Latest, FontWeight = FontWeights.SemiBold });
                 issue.Children.Add(new TextBlock { Text = $"{latest.Label}  {latest.Group}\n{latest.Target}", TextWrapping = TextWrapping.Wrap });
-                issue.Children.Add(new TextBlock { Text = Strings.AuthName(latest.Auth) +
+                issue.Children.Add(new TextBlock { Text = (latest.Telnet ? "Telnet" :
+                    (latest.Protocol == "mosh" ? "mosh" : "SSH") + "  ·  " + Strings.AuthName(latest.Auth)) +
                     (latest.Jump == null ? "" : " · " + Strings.Via(latest.Jump.Target)) +
                     (latest.Startup == "" ? "" : "\n" + latest.Startup), TextWrapping = TextWrapping.Wrap });
-                if (tmuxEnabled) issue.Children.Add(new TextBlock { Text = Strings.Multiplexer + "  " + (latest.Tmux ? "tmux" : Strings.NoMux) });
+                if (tmuxEnabled && !latest.Telnet) issue.Children.Add(new TextBlock { Text = Strings.Multiplexer + "  " + (latest.Tmux ? "tmux" : Strings.NoMux) });
                 var choices = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
                 var load = new Button { Content = Strings.LoadSaved };
                 var keep = new Button { Content = Strings.KeepDraft };
