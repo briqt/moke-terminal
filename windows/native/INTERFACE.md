@@ -27,7 +27,8 @@ Detached shells keep running without rendering. Only process exit calls shutdown
 
 The reserved view MOKE_PREVIEW shows sample content through the same renderer.
 Bind and resize it like a terminal without open, focus or input. Detach when done.
-Pass physical client coordinates to resize, also on moves. Light 0/1/2 means
+Pass physical client coordinates to resize, also on moves and after system
+setting changes, which can alter the smoothing of text. Light 0/1/2 means
 dark/light/system contrast. Append uint32 font to MokeSize. Use the same
 font in moke_measure(dpi, cols, rows, font, out) and resize, including after
 settings changes. A zero extent suspends drawing. Focus takes the actual input

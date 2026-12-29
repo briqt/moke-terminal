@@ -184,11 +184,9 @@ impl Renderer {
         let cell = i32::from(frame.size.cell_height);
         let margin = size.px(10) as i32;
         let bottom = (margin + cell * i32::from(frame.size.rows)).min(size.height as i32);
-        if self
-            .last
-            .as_ref()
-            .is_none_or(|old| old.size.font != size.font || old.size.dpi != size.dpi)
-        {
+        if self.last.as_ref().is_none_or(|old| {
+            old.size.font != size.font || old.size.dpi != size.dpi || old.text != scene.text
+        }) {
             let text = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)? };
             let layouts = Layouts::for_size(&text, size)?;
             self.fonts = Some((text, layouts));
@@ -197,6 +195,7 @@ impl Renderer {
             old.generation == scene.generation
                 && old.view == scene.view
                 && old.size == size
+                && old.text == scene.text
                 && old.crop == scene.crop
                 && old.palette == scene.palette
                 && old.high_contrast == scene.high_contrast

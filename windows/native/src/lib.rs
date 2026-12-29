@@ -181,6 +181,7 @@ struct Shared {
     presented: Mutex<graphics::Presented>,
     inactive: Mutex<Arc<AtomicBool>>,
     cursor: AtomicU32,
+    text: AtomicU32,
     mouse: AtomicU32,
     selected: AtomicBool,
     direct: AtomicBool,
@@ -254,6 +255,7 @@ impl Shared {
             presented: Default::default(),
             inactive: Default::default(),
             cursor: AtomicU32::new(0),
+            text: AtomicU32::new(0),
             mouse: AtomicU32::new(0),
             selected: AtomicBool::new(false),
             direct: AtomicBool::new(false),
@@ -274,6 +276,7 @@ pub struct Host {
     generation: u64,
     view: u64,
     size: Size,
+    text: Option<[f32; 3]>,
     input_window: Option<ptr::NonNull<c_void>>,
     revoked: Arc<AtomicBool>,
     keys: input::Keys,
@@ -302,6 +305,7 @@ impl Host {
             generation: 0,
             view: 0,
             size: Default::default(),
+            text: None,
             input_window: None,
             revoked: Default::default(),
             keys: Default::default(),
@@ -746,7 +750,18 @@ unsafe fn resize(
                 h.generation += 1;
                 let _ = graphics::bind(panel, None);
             }
-            if !changed && s == h.size && s.light != 2 {
+            // The app calls this after a system setting changes too. Reading the text
+            // settings takes most of a millisecond, too long for each step of a resize.
+            let mut restyled = false;
+            if s == h.size || s.light != h.size.light {
+                let text = graphics::text::settings();
+                restyled = text != h.text;
+                if restyled {
+                    h.text = text;
+                    h.shared.text.fetch_add(1, Ordering::AcqRel);
+                }
+            }
+            if !changed && !restyled && s == h.size && s.light != 2 {
                 h.layout();
                 return OK;
             }
