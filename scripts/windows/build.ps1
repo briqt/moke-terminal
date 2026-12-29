@@ -40,7 +40,7 @@ function New-TestProfile {
 
 # Run independent test suites even when a previous suite failed.
 $failures = [Collections.Generic.List[string]]::new()
-function Invoke-TestSuite($Program, [string[]]$Arguments) {
+function Invoke-TestSuite($Program, [string[]]$Arguments = @()) {
     New-TestProfile
     $PSNativeCommandUseErrorActionPreference = $false
     & $Program @Arguments
@@ -179,7 +179,9 @@ if ($Test) {
     dotnet build windows/app/tests/HostTests.csproj -o "$out\tests" --artifacts-path "$out\artifacts"
     Copy-Item "$env:CARGO_TARGET_DIR\$target\debug\moke_win.dll" "$out\tests"
     Copy-Item "$payload\conpty" "$out\tests" -Recurse
-    Invoke-TestSuite dotnet "$out\tests\HostTests.dll"
+    # SafeDirectories searches the executable's directory for moke_win.dll.
+    $env:DOTNET_ROOT_X64 = $env:DOTNET_ROOT
+    Invoke-TestSuite "$out\tests\HostTests.exe"
 }
 Write-Host '::endgroup::'
 
