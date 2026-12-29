@@ -61,10 +61,10 @@ internal static partial class Strings
         "Telnet sends everything, including passwords, in plain text.";
     internal static string MoshJump => Zh ? "跳板机仅用于启动 mosh，之后本机直接与此主机通信。本机无法直接访问此主机时，请改用 SSH。" :
         "The jump host only starts mosh. After that, this device talks to the host directly. If this device can't reach the host directly, use SSH.";
-    internal static string ControlChallenge => Zh ? "主机要求额外验证，须重新连接才能恢复远端会话列表和端口转发。mosh 终端可继续使用。" :
-        "This host requires additional verification. Reconnect to restore the remote session list and port forwarding. Your mosh terminal is still available.";
-    internal static string ControlLogin => Zh ? "重新登录 SSH 以恢复远端会话列表和端口转发。mosh 终端可继续使用。" :
-        "Log in to SSH again to restore the remote session list and port forwarding. Your mosh terminal is still available.";
+    internal static string ControlChallenge => Zh ? "主机要求额外验证，重新连接后才能恢复会话列表和端口转发。" :
+        "The host asks for more verification. Reconnect to restore the session list and port forwarding.";
+    internal static string ControlLogin => Zh ? "重新登录 SSH 可恢复会话列表和端口转发。" :
+        "Log in to SSH again to restore the session list and port forwarding.";
     internal static string UseSsh => Zh ? "本次改用 SSH" : "Use SSH this time";
     internal static string MoshWait(string code, int seconds) => code switch
     {
@@ -221,7 +221,7 @@ internal static partial class Strings
     internal static string TargetHost => Zh ? "目标主机" : "Destination";
     internal static string CompareKeys => Zh ? "核实指纹" : "Compare fingerprints";
     internal static string CheckKey => Zh ? "仅当确认服务器更换过密钥时，才清除已保存的主机指纹。" :
-        "Clear the saved fingerprint only if you know the server’s key was replaced.";
+        "Clear the saved fingerprint only if you know the server's key was replaced.";
     internal static string ClearSavedKey => Zh ? "清除已保存的主机指纹" : "Clear saved host fingerprint";
     internal static string ClearKey => Zh ? "清除" : "Clear";
     internal static string ClearKeyConfirm(string target) => Zh ?

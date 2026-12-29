@@ -334,7 +334,7 @@ public sealed partial class MainWindow : Window
         if (target != null) args["host"] = target.Reference();
         var row = InsertRow(target);
         if (!Switch(row, true) || !(target == null
-            ? host.Send("open", row.Id, args, result => LaunchResult(row, result, duplicate != null))
+            ? host.Send("open", row.Id, args, result => LaunchResult(row, result, duplicate != null, () => Open(shell)))
             : StartConnection(row, args)))
         {
             Remove(row, false);
