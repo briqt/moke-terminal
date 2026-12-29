@@ -105,10 +105,67 @@ pub enum Op {
     NetworkCancel,
     Link,
     CopyLink,
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    CopyDone,
     ImportPreview,
     Import,
     UseKey,
 }
+/// Secret fields never enter the general JSON tree or a UI completion.
+pub struct Request {
+    pub op: Op,
+    pub view: u64,
+    pub args: Value,
+    pub prompt: Option<crate::remote::Prompt>,
+    pub password: Option<crate::remote::InputText>,
+    pub network_password: Option<crate::remote::InputText>,
+    pub key: Option<Box<crate::remote::KeyInput>>,
+}
+impl Request {
+    pub fn parse(data: &[u8]) -> Option<Self> {
+        use crate::remote::{KeyInput, Prompt, split_secrets};
+        let (header, mut secrets) = split_secrets(data)?;
+        let (op, view, mut args) = Op::parse(&header)?;
+        let key = if op == Op::SaveKey {
+            Some(Box::new(KeyInput::from_command(
+                args.take(),
+                secrets.passphrase,
+                secrets.pem,
+            )))
+        } else if secrets.passphrase.is_some() || secrets.pem.is_some() {
+            return None;
+        } else {
+            None
+        };
+        let network_password = if op == Op::NetworkSave {
+            secrets.password.take()
+        } else {
+            None
+        };
+        let password = if op == Op::SaveHost && args.get("password").is_some() {
+            args.as_object_mut()?.remove("password");
+            secrets.password.take()
+        } else {
+            None
+        };
+        let prompt = match (op, secrets.password, args.get("accept")) {
+            (Op::Answer, Some(password), None) => Some(Prompt::entered(password, &args)),
+            (Op::Answer, None, Some(Value::Bool(accept))) => Some(Prompt::Trust(*accept)),
+            (Op::Answer, ..) | (_, Some(_), _) => return None,
+            _ => None,
+        };
+        Some(Self {
+            op,
+            view,
+            args,
+            prompt,
+            password,
+            network_password,
+            key,
+        })
+    }
+}
+
 impl Op {
     pub fn is_preference_write(self) -> bool {
         matches!(self, Self::Set | Self::DeleteCrash)
@@ -225,6 +282,8 @@ impl Op {
                 Self::Link
             }
             "copyLink" if v["url"].is_string() => Self::CopyLink,
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            "copyDone" if v["selection"].is_u64() && v["revision"].is_u64() => Self::CopyDone,
             "paste" => Self::Paste,
             "dropFiles"
                 if v["paths"]
@@ -561,4 +620,40 @@ mod tests {
         assert!(events.drained());
         assert_eq!(events.poll(&mut buf, &mut bytes), EMPTY);
     }
+}
+
+#[test]
+fn only_the_intended_command_can_claim_secret_fields() {
+    for invalid in [
+        r#"{"op":"hosts","pem":"text"}"#,
+        r#"{"op":"saveHost","value":"wrongField"}"#,
+        r#"{"op":"saveHost","password":"one","value":"two"}"#,
+        r#"{"op":"saveKey","value":"text"}"#,
+        r#"{"op":"answer","view":2,"attempt":1,"ask":4,"value":"text","accept":true}"#,
+    ] {
+        assert!(Request::parse(invalid.as_bytes()).is_none());
+    }
+    for value in ["", "replacement"] {
+        let wire = json!({"op":"saveHost","password":value});
+        let edit = Request::parse(&serde_json::to_vec(&wire).unwrap()).unwrap();
+        assert_eq!(edit.password.unwrap().as_str(), value);
+        assert_eq!(edit.args, json!({"op":"saveHost"}));
+    }
+    let keep = Request::parse(
+        br#"{"op":"answer","view":2,"attempt":1,"ask":4,"value":"text","save":true}"#,
+    )
+    .unwrap();
+    assert!(matches!(
+        keep.prompt,
+        Some(crate::remote::Prompt::SavePassword(_))
+    ));
+    let key = Request::parse(br#"{"op":"saveKey","pem":"text","passphrase":"text"}"#).unwrap();
+    assert!(key.args.is_null() && key.key.is_some());
+    let login =
+        Request::parse(br#"{"op":"answer","view":2,"attempt":1,"ask":4,"value":"text"}"#).unwrap();
+    assert_eq!(login.args["value"], "");
+    assert!(matches!(
+        login.prompt,
+        Some(crate::remote::Prompt::Password(_))
+    ));
 }

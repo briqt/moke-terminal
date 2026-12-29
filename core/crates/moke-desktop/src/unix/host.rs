@@ -2,36 +2,51 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Single-window host. Kernel turns and process inspection run off the UI thread.
-//! A binding is fresh even when switching back to the same connection.
+//! A binding is fresh even when switching back to the same connection. What a disk, a keyring or
+//! a server can hold up runs beside the loop of the window, never in it.
+mod choices;
+mod find;
+mod mouse;
+mod open;
 mod pane;
+mod paste;
+mod profile;
+mod rows;
+mod work;
 use super::{Foreground, Launch};
+pub use crate::pointer::{Pointer, PointerAction};
 use crate::{
     control::Desktop,
     protocol::*,
-    remote::{Catalog, InputText, Prompt, split_secrets},
+    remote::{Catalog, InputText, KeyInput, Login, Prompt, sessions::Link},
 };
 use moke_kernel::{
     rules::{InputResult, Stage},
     session::{Input, Paste, Snapshot},
-    store::{Block, StoreBytes, StoreCall, StoreReply},
 };
 use moke_vt::{
     Frame, Size,
     engine::{VtFrameStamp, VtInput},
 };
+use mouse::Drawn;
+pub use mouse::Highlight;
 use pane::Pane;
+pub use profile::Profile;
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     path::PathBuf,
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, Weak,
         atomic::{AtomicBool, Ordering},
     },
     thread,
     time::Duration,
 };
-use tokio::sync::{mpsc, oneshot};
+use tokio::{
+    sync::{mpsc, oneshot, watch},
+    time::Instant,
+};
 
 type Result<T> = std::result::Result<T, &'static str>;
 type Flag = Arc<AtomicBool>;
@@ -51,12 +66,84 @@ pub struct Image {
     pub attempt: u64,
     pub serial: u64,
     pub frame: Frame,
+    pub high_contrast: bool,
+    /// Height removed from the first row in backing pixels.
+    pub crop: u16,
+    pub selection: Option<(u64, u64)>,
+    pub highlights: Vec<Highlight>,
+    /// Match highlights must be ignored after an edit or close.
+    pub find_query: Option<u64>,
 }
+
+/// How long everything together may take to end.
+const LIMIT: Duration = Duration::from_secs(5);
 
 struct Shared<W> {
     events: Events<W>,
+    /// When whatever is left is given up, once the end has begun.
+    until: watch::Sender<Option<Instant>>,
     image: Mutex<Option<Image>>,
     presented: Mutex<Option<(u64, u64)>>,
+    sending: Mutex<Vec<(Focus, Weak<AtomicBool>)>>,
+}
+
+impl<W: Wake> Shared<W> {
+    fn new(wake: W) -> Self {
+        Self {
+            events: Events::new(wake),
+            image: Mutex::default(),
+            presented: Mutex::default(),
+            sending: Mutex::default(),
+            until: watch::channel(None).0,
+        }
+    }
+}
+impl<W> Shared<W> {
+    fn shut(&self) {
+        self.until.send_if_modified(|until| {
+            let first = until.is_none();
+            until.get_or_insert_with(|| Instant::now() + LIMIT);
+            first
+        });
+        self.events.closing.store(true, Ordering::Release);
+        self.interrupt(|_| true);
+    }
+    fn deadline(&self) -> Instant {
+        self.until
+            .borrow()
+            .unwrap_or_else(|| Instant::now() + LIMIT)
+    }
+    async fn expired(&self) {
+        let mut until = self.until.subscribe();
+        let _ = until.wait_for(Option::is_some).await;
+        tokio::time::sleep_until(self.deadline()).await;
+    }
+
+    // Register on admission, before the worker can block preparing or
+    // sending an older paste. Only queued and live work owns each flag.
+    fn paste(&self, focus: Focus) -> Flag {
+        let flag = Flag::default();
+        let mut sending = self.sending.lock().unwrap();
+        sending.retain(|(_, f)| f.strong_count() > 0);
+        sending.push((focus, Arc::downgrade(&flag)));
+        flag
+    }
+
+    fn interrupt(&self, matches: impl Fn(Focus) -> bool) {
+        self.sending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|(owner, weak)| {
+                let Some(flag) = weak.upgrade() else {
+                    return false;
+                };
+                if matches(*owner) {
+                    flag.store(true, Ordering::Release);
+                    return false;
+                }
+                true
+            });
+    }
 }
 
 struct Command {
@@ -65,15 +152,37 @@ struct Command {
     view: u64,
     args: Value,
     prompt: Option<Prompt>,
+    password: Option<InputText>,
+    key: Option<Box<KeyInput>>,
     cancel: Flag,
 }
 enum Work {
     Command(Command),
+    Appearance(bool, bool),
+    Directory(u64, u64, Option<String>),
     Surface(Focus, Size),
+    Pointer(Focus, u64, Pointer),
+    DragTick,
+    FindPage,
+    Presented(u64, u64),
     Key(Focus, VtInput),
-    Text(Focus, InputText, bool),
-    Update(u64, Option<Box<Snapshot>>, oneshot::Sender<()>),
+    Text(Focus, InputText, Option<Flag>),
+    Update(u64, u64, Option<Box<Snapshot>>, oneshot::Sender<()>),
+    Chosen(u64, Result<crate::remote::sessions::Answer>),
+    /// What a request for a session looked up, by its view and number.
+    Found(u64, u64, Result<open::Found>),
+    /// The settings after a request read or changed them.
+    Settings(u64, Value),
+    Prepared(Focus, Flag, Result<Paste>),
+    Pasted(Focus, Flag, Result<()>),
     Check,
+}
+
+/// What a command has come to.
+enum Reply {
+    Now(Option<Value>),
+    /// Whoever finishes the work answers it.
+    Later,
 }
 
 pub struct Host<W> {
@@ -84,50 +193,70 @@ pub struct Host<W> {
 
 impl<W: Wake + Send + Sync + 'static> Host<W> {
     pub fn new(wake: W, locale: String, isolated_home: Option<PathBuf>) -> std::io::Result<Self> {
-        let shared = Arc::new(Shared {
-            events: Events::new(wake),
-            image: Mutex::default(),
-            presented: Mutex::default(),
-        });
-        let (tx, mut rx) = mpsc::channel(256);
+        Self::with_store(wake, locale, isolated_home, || {
+            Some(super::storage::temporary())
+        })
+    }
+
+    pub fn with_store(
+        wake: W,
+        locale: String,
+        isolated_home: Option<PathBuf>,
+        open: impl Fn() -> Option<crate::control::Store> + Send + Sync + 'static,
+    ) -> std::io::Result<Self> {
+        Self::with_profile(wake, locale, isolated_home, None, open)
+    }
+
+    pub fn with_profile(
+        wake: W,
+        locale: String,
+        isolated_home: Option<PathBuf>,
+        profile: Option<Profile>,
+        open: impl Fn() -> Option<crate::control::Store> + Send + Sync + 'static,
+    ) -> std::io::Result<Self> {
+        let shared = Arc::new(Shared::new(wake));
+        let (tx, rx) = mpsc::channel(256);
         let worker = thread::Builder::new().name("moke-desktop".into()).spawn({
             let shared = shared.clone();
             let tx = tx.clone();
             move || {
-                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    let desktop = Desktop::new(Catalog::open, || Some(temporary_store()));
-                    let mut window = Window {
-                        desktop: &desktop,
-                        shared: &shared,
-                        tx,
-                        locale,
-                        isolated_home,
-                        high: 0,
-                        active: Focus::default(),
-                        size: Size {
-                            cols: 120,
-                            rows: 30,
-                            cell_width: 8,
-                            cell_height: 18,
-                        },
-                        panes: HashMap::new(),
-                        pending: None,
-                        paste: None,
-                        token: 0,
-                    };
-                    desktop.handle().block_on(async {
-                        if desktop.port.tmux_start().await.is_err() {
-                            return;
-                        }
-                        while !shared.events.closing.load(Ordering::Acquire) {
-                            let Some(work) = rx.recv().await else { break };
-                            window.handle(work).await;
-                            window.refresh().await;
-                        }
-                        window.close().await;
+                let guard = std::panic::AssertUnwindSafe(|| {
+                    let options = profile::Options::open(profile);
+                    let desktop = Desktop::new(
+                        |kernel| Catalog::open_with_profile(kernel, isolated_home.clone()),
+                        open,
+                    );
+                    let home = isolated_home
+                        .clone()
+                        .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
+                        .and_then(|p| p.canonicalize().ok())
+                        .and_then(|p| p.into_os_string().into_string().ok())
+                        .unwrap_or_default();
+                    (options, desktop, home)
+                });
+                let outcome =
+                    std::panic::catch_unwind(guard).and_then(|(options, desktop, home)| {
+                        let runtime = desktop.handle().clone();
+                        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            let mut window = Window::new(&desktop, &shared, tx, options);
+                            window.home = home;
+                            window.locale = locale;
+                            window.isolated_home = isolated_home;
+                            runtime.block_on(async {
+                                tokio::select! {
+                                    () = shared.expired() => {}
+                                    () = async {
+                                        window.run(rx).await;
+                                        window.close().await;
+                                    } => {}
+                                }
+                            });
+                        }));
+                        // Work that still waits for a disk or a keyring is left behind.
+                        desktop.shutdown(shared.deadline());
+                        result
                     });
-                }));
-                shared.events.stop(result.is_err());
+                shared.events.stop(outcome.is_err());
             }
         })?;
         Ok(Self {
@@ -150,20 +279,17 @@ impl<W: Wake + Send + Sync + 'static> Host<W> {
         if json.len() > 1024 * 1024 {
             return INVALID;
         }
-        let Some((head, secret)) = split_secrets(json) else {
+        let Some(Request {
+            op,
+            view,
+            args,
+            prompt,
+            key,
+            password,
+            network_password: None,
+        }) = Request::parse(json)
+        else {
             return INVALID;
-        };
-        let Some((op, view, args)) = Op::parse(&head) else {
-            return INVALID;
-        };
-        if secret.passphrase.is_some() || secret.pem.is_some() {
-            return INVALID;
-        }
-        let prompt = match (op, secret.password, args.get("accept")) {
-            (Op::Answer, Some(s), None) => Some(Prompt::entered(s, &args)),
-            (Op::Answer, None, Some(Value::Bool(b))) => Some(Prompt::Trust(*b)),
-            (Op::Answer, ..) | (_, Some(_), _) => return INVALID,
-            _ => None,
         };
         let permit = match self.tx.try_reserve() {
             Ok(permit) => permit,
@@ -180,6 +306,8 @@ impl<W: Wake + Send + Sync + 'static> Host<W> {
             view,
             args,
             prompt,
+            password,
+            key,
             cancel,
         }));
         OK
@@ -190,6 +318,11 @@ impl<W: Wake + Send + Sync + 'static> Host<W> {
             let _ = self.tx.try_send(Work::Check);
         }
         status
+    }
+    /// Report the effective window appearance and the accessibility signal
+    /// before the first open and whenever either changes.
+    pub fn appearance(&self, dark: bool, system_high: bool) -> i32 {
+        self.post(Work::Appearance(dark, system_high))
     }
     pub fn surface(&self, focus: Focus, size: Size) -> i32 {
         if focus.view != 0
@@ -204,6 +337,8 @@ impl<W: Wake + Send + Sync + 'static> Host<W> {
         {
             return INVALID;
         }
+        self.shared
+            .interrupt(|owner| (owner.view, owner.binding) != (focus.view, focus.binding));
         self.post(Work::Surface(focus, size))
     }
     pub fn text(&self, focus: Focus, text: &str, paste: bool) -> i32 {
@@ -213,11 +348,24 @@ impl<W: Wake + Send + Sync + 'static> Host<W> {
         self.post(Work::Text(
             focus,
             InputText::new(text.to_owned()),
-            paste || text.contains(['\r', '\n']),
+            (paste || text.contains(['\r', '\n'])).then(|| self.shared.paste(focus)),
         ))
     }
     pub fn key(&self, focus: Focus, key: VtInput) -> i32 {
+        if paste::interrupts(&key) {
+            self.shared.interrupt(|owner| owner == focus);
+        }
         self.post(Work::Key(focus, key))
+    }
+    /// The serial belongs to an image already reported as presented.
+    pub fn pointer(&self, focus: Focus, serial: u64, event: Pointer) -> i32 {
+        if serial == 0
+            || event.button > 3
+            || event.action == PointerAction::Down && event.button == 0
+        {
+            return INVALID;
+        }
+        self.post(Work::Pointer(focus, serial, event))
     }
     pub fn poll(&self, buf: &mut [u8], bytes: &mut usize) -> i32 {
         self.shared.events.poll(buf, bytes)
@@ -226,6 +374,15 @@ impl<W: Wake + Send + Sync + 'static> Host<W> {
         self.shared.image.lock().unwrap().take()
     }
     pub fn presented(&self, binding: u64, serial: u64) {
+        // A draw can complete after a button-up for the previous frame was
+        // queued. Confirm in order so that the older event still resolves.
+        if !matches!(
+            self.tx.try_send(Work::Presented(binding, serial)),
+            Err(mpsc::error::TrySendError::Full(_))
+        ) {
+            return;
+        }
+        // Even a full input queue must eventually release the only candidate.
         let mut ack = self.shared.presented.lock().unwrap();
         if ack.is_none_or(|a| a < (binding, serial)) {
             *ack = Some((binding, serial));
@@ -234,7 +391,7 @@ impl<W: Wake + Send + Sync + 'static> Host<W> {
         let _ = self.tx.try_send(Work::Check);
     }
     pub fn shutdown(&self) {
-        self.shared.events.closing.store(true, Ordering::Release);
+        self.shared.shut();
         let _ = self.tx.try_send(Work::Check);
     }
     pub fn drained(&self) -> bool {
@@ -244,7 +401,7 @@ impl<W: Wake + Send + Sync + 'static> Host<W> {
 
 impl<W> Drop for Host<W> {
     fn drop(&mut self) {
-        self.shared.events.closing.store(true, Ordering::Release);
+        self.shared.shut();
         let _ = self.tx.try_send(Work::Check);
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
@@ -252,73 +409,169 @@ impl<W> Drop for Host<W> {
     }
 }
 
-// Quick connections have no persistent profile. Keep trust checks, revision
-// comparisons and authorization at the same commit point as a disk adapter.
-fn temporary_store() -> crate::control::Store {
-    let mut data: HashMap<Block, (u64, Option<StoreBytes>)> = HashMap::new();
-    Box::new(move |call, claim| match call {
-        StoreCall::Read { name, .. } => match data.get(&name) {
-            Some((v, Some(bytes))) => StoreReply::Present {
-                version: *v,
-                bytes: bytes.clone(),
-            },
-            row => StoreReply::Missing {
-                version: row.map_or(0, |r| r.0),
-            },
-        },
-        StoreCall::Write {
-            name,
-            expected,
-            bytes,
-            waiter,
-            ..
-        } => {
-            if data.get(&name).map_or(0, |r| r.0) != expected {
-                return StoreReply::Conflict;
-            }
-            if waiter.is_some_and(|id| !claim(id)) {
-                return StoreReply::Refused;
-            }
-            let version = expected + 1;
-            data.insert(name, (version, bytes));
-            StoreReply::Durable { version }
-        }
-        StoreCall::Seal { .. } => StoreReply::Sealed,
-        _ => StoreReply::Refused,
-    })
-}
-
 struct Window<'a, W> {
     desktop: &'a Desktop,
+    options: profile::Options,
+    /// Hosts and keys, and settings and reports, each in the order of the requests.
+    directory: work::Line,
+    settings: work::Line,
+    /// Panes that are gone from the window and still end.
+    ending: tokio::task::JoinSet<()>,
+    starting: HashMap<u64, open::Starting>,
+    marks: moke_domain::SessionRowMarks,
+    home: String,
+    /// Whether the window is dark, and whether the system asks for high contrast. Unknown until
+    /// the window reports it. No session starts before that, as its program can ask for the
+    /// colors at once.
+    look: Option<(bool, bool)>,
+    /// What is ready to open and waits for the look.
+    prepared: Vec<(u64, u64, Result<open::Found>)>,
     shared: &'a Arc<Shared<W>>,
     tx: mpsc::Sender<Work>,
     locale: String,
     isolated_home: Option<PathBuf>,
     high: u64,
+    attempt: u64,
+    failed: HashMap<u64, Value>,
+    choices: HashMap<u64, choices::Choice>,
     active: Focus,
     size: Size,
     panes: HashMap<u64, Pane>,
-    pending: Option<VtFrameStamp>,
-    paste: Option<(Focus, Paste)>,
+    issued: u64,
+    /// The serial of the picture on its way, and what can be done with it once it is shown.
+    pending: Option<(u64, Option<Drawn>)>,
     token: u64,
 }
 
-impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
+impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
+    fn new(
+        desktop: &'a Desktop,
+        shared: &'a Arc<Shared<W>>,
+        tx: mpsc::Sender<Work>,
+        options: profile::Options,
+    ) -> Self {
+        Self {
+            directory: work::Line::new(desktop.handle()),
+            settings: work::Line::new(desktop.handle()),
+            ending: Default::default(),
+            starting: HashMap::new(),
+            desktop,
+            look: None,
+            prepared: vec![],
+            marks: Default::default(),
+            home: String::new(),
+            options,
+            shared,
+            tx,
+            locale: String::new(),
+            isolated_home: None,
+            high: 0,
+            attempt: 0,
+            failed: HashMap::new(),
+            choices: HashMap::new(),
+            active: Focus::default(),
+            size: Size {
+                cols: 120,
+                rows: 30,
+                cell_width: 8,
+                cell_height: 18,
+            },
+            panes: HashMap::new(),
+            issued: 0,
+            pending: None,
+            token: 0,
+        }
+    }
+
+    async fn run(&mut self, mut rx: mpsc::Receiver<Work>) {
+        let desktop = self.desktop;
+        if desktop.port.tmux_start().await.is_err() {
+            return;
+        }
+        let mut config = desktop.catalog.config_changes();
+        let mut remote = desktop.sessions.changes();
+        let mut directory = desktop.catalog.directory();
+        while !self.shared.events.closing.load(Ordering::Acquire) {
+            let waits = self.panes.values().filter_map(|p| p.wait.as_ref());
+            let wake = waits.map(|w| w.wake()).min();
+            let work = tokio::select! {
+                Ok(()) = remote.changed() => Work::Check,
+                Ok(()) = directory.changed() => {
+                    let new = directory.borrow_and_update().clone();
+                    desktop.sessions.directory_changed(&new).await;
+                    Work::Check
+                },
+                () = async {
+                    match wake {
+                        Some(at) => tokio::time::sleep_until(at).await,
+                        None => std::future::pending().await,
+                    }
+                } => Work::Check,
+                work = self.next_work(&mut rx) => match work {
+                    Some(work) => work,
+                    None => break,
+                },
+                changed = config.changed() => {
+                    if changed.is_err() {
+                        break;
+                    }
+                    let generation = *config.borrow_and_update();
+                    self.shared.events.notify(0, "configChanged", json!(generation));
+                    continue;
+                }
+            };
+            self.handle(work).await;
+            self.refresh().await;
+        }
+        // A change of the settings can come right before the end.
+        while let Ok(work) = rx.try_recv() {
+            if let Work::Command(c) = work
+                && c.op.is_preference_write()
+            {
+                self.settings(c);
+            }
+        }
+    }
+
     async fn handle(&mut self, work: Work) {
         let events = &self.shared.events;
         match work {
             Work::Check => {}
+            Work::Appearance(dark, system_high) => {
+                let old = self.colors();
+                self.look = Some((dark, system_high));
+                self.recolor(old).await;
+                for (view, id, found) in std::mem::take(&mut self.prepared) {
+                    self.found(view, id, found).await;
+                }
+            }
+            Work::Chosen(id, outcome) => self.chosen(id, outcome).await,
+            Work::Found(view, id, found) => self.found(view, id, found).await,
+            Work::Settings(id, data) => {
+                let old = self.colors();
+                self.options.data = data.clone();
+                self.recolor(old).await;
+                events.complete(id, Ok(Some(data)));
+            }
+            Work::Prepared(focus, cancel, paste) => self.prepared(focus, cancel, paste).await,
+            Work::Pasted(focus, cancel, sent) => self.pasted(focus, cancel, sent).await,
+            Work::Presented(binding, serial) => {
+                let mut ack = self.shared.presented.lock().unwrap();
+                if ack.is_none_or(|a| a < (binding, serial)) {
+                    *ack = Some((binding, serial));
+                }
+            }
             Work::Surface(focus, size) => {
                 if focus.view != self.active.view || focus.binding != self.active.binding {
                     if focus.view != 0 && focus.binding <= self.active.binding {
                         return;
                     }
                     if let Some(p) = self.panes.get_mut(&self.active.view) {
+                        p.stop_paste(events).await;
+                        p.close_find(self.active.binding, events).await;
                         p.show(false, self.active.binding, self.size).await;
                     }
-                    self.paste = None;
-                    self.pending = None;
-                    self.shared.image.lock().unwrap().take();
+                    self.clear_screen();
                 }
                 self.active = focus;
                 // Detaching hides the surface. The next shell still needs the
@@ -326,81 +579,155 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                 if focus.view == 0 {
                     return;
                 }
+                if self.size != size {
+                    self.clear_screen();
+                }
                 self.size = size;
                 if let Some(p) = self.panes.get_mut(&focus.view) {
                     p.show(true, focus.binding, size).await;
                 }
             }
+            Work::Pointer(f, serial, event) => {
+                if let Err(code) = self.point(f, serial, event).await
+                    && code != "stale"
+                    && code != "changed"
+                {
+                    events.notify(f.view, "error", json!(code));
+                }
+            }
+            Work::DragTick => self.drag_tick().await,
+            Work::FindPage => {
+                if let Some(p) = self.panes.get_mut(&self.active.view) {
+                    p.find_page(self.active.binding, events).await;
+                }
+            }
             Work::Command(c) => {
                 let (id, op, view) = (c.id, c.op, c.view);
+                let reference = c.args.get("host").cloned().unwrap_or_default();
                 let result = if c.cancel.load(Ordering::Acquire) {
                     Err("cancelled")
                 } else {
                     self.execute(c).await
                 };
-                if op == Op::Open {
-                    if let Err(code) = result {
-                        events.notify(view, "exit", Value::Null);
-                        events.complete_open(view, id, Err(code));
+                match result {
+                    Ok(Reply::Later) => (),
+                    Ok(Reply::Now(data)) => events.complete(id, Ok(data)),
+                    Err(code) if matches!(op, Op::Open | Op::Restart) => {
+                        self.refused(view, id, op, reference, code.into()).await;
                     }
-                } else {
-                    events.complete(id, result);
+                    Err(code) => events.complete(id, Err(code)),
                 }
             }
-            Work::Update(view, snap, ack) => {
-                if let Some(p) = self.panes.get_mut(&view) {
+            Work::Directory(view, attempt, path) => {
+                if let Some(p) = self.panes.get_mut(&view).filter(|p| p.attempt == attempt) {
+                    p.row.directory(path);
+                }
+            }
+            Work::Update(view, attempt, snap, ack) => {
+                if let Some(p) = self.panes.get_mut(&view).filter(|p| p.attempt == attempt) {
+                    let opened = p.stage != Stage::Ready;
                     p.update(events, snap.as_deref());
+                    if opened
+                        && p.stage == Stage::Ready
+                        && let Some((login, _)) = &p.remote
+                    {
+                        let card = login.host.card.clone();
+                        let catalog = self.desktop.catalog.clone();
+                        let files = self.options.files.clone();
+                        tokio::spawn(async move {
+                            if card["source"] != "config" {
+                                let _ = catalog.touch(&card).await;
+                            } else if let Some(id) = card["id"].as_str().map(str::to_owned) {
+                                tokio::task::spawn_blocking(move || files.touch_config(&id));
+                            }
+                        });
+                    }
+                    if let Some(s) = snap.as_ref() {
+                        p.inspect_directory(&self.tx, s);
+                    }
                 }
                 let _ = ack.send(());
             }
-            Work::Key(f, key) => {
-                if let Err(code) = self.input(f, Some(key), None, false).await {
-                    events.notify(f.view, "error", json!(code));
-                }
-            }
-            Work::Text(f, text, paste) => {
-                if let Err(code) = self.input(f, None, Some(text), paste).await {
-                    events.notify(f.view, "error", json!(code));
-                }
-            }
+            Work::Key(..) | Work::Text(..) => self.typed(work).await,
         }
     }
 
-    async fn execute(&mut self, c: Command) -> Result<Option<Value>> {
+    /// The picture on its way belongs to a pane, a size or a place that is no more.
+    fn clear_screen(&mut self) {
+        self.pending = None;
+        self.shared.image.lock().unwrap().take();
+    }
+
+    async fn execute(&mut self, c: Command) -> Result<Reply> {
         let view = c.view;
         match c.op {
-            Op::Open => {
-                if view <= self.high || view >= 1 << 62 {
-                    return Err("already_open");
+            Op::Open | Op::Restart => self.begin(c).map(|()| Reply::Later),
+            Op::Rename => {
+                let p = self.panes.get_mut(&view).ok_or("missing")?;
+                if c.args.get("attempt").is_some_and(|a| *a != p.attempt) {
+                    return Err("stale");
                 }
-                self.high = view;
-                if c.args.get("shell").is_some() || c.args.get("duplicate").is_some() {
-                    return Err("unsupported");
-                }
-                let mut pane = Pane::open(self, &c).await?;
-                if self.active.view == view {
-                    pane.show(true, self.active.binding, self.size).await;
-                }
-                pane.publish(&self.shared.events);
-                self.panes.insert(view, pane);
-                Ok(None)
+                p.row.rename(&c.args)?;
+                self.labels();
+                Ok(Reply::Now(None))
             }
-            Op::Hosts => self.desktop.catalog.list().await.map(Some),
-            Op::SaveHost => {
-                if c.args.get("id").is_some()
-                    || c.args["tmux"] == true
-                    || c.args.get("startupCommand").is_some()
-                    || c.args.get("auth").is_some_and(|v| v != "password")
-                {
-                    return Err("unsupported");
-                }
-                self.desktop
-                    .catalog
-                    .save(&c.args, &c.cancel)
-                    .await
-                    .map(Some)
+            Op::Settings
+            | Op::Set
+            | Op::Shells
+            | Op::Crashes
+            | Op::CrashNotice
+            | Op::DeleteCrash => {
+                self.settings(c);
+                Ok(Reply::Later)
+            }
+            Op::Hosts | Op::SaveHost | Op::DeleteHost | Op::Keys | Op::SaveKey | Op::DeleteKey => {
+                self.directory(c, None);
+                Ok(Reply::Later)
+            }
+            Op::ClearFingerprint => {
+                let pane = self
+                    .panes
+                    .get(&view)
+                    .filter(|p| p.stage.terminal() && p.opening.is_none())
+                    .filter(|_| !self.starting.contains_key(&view))
+                    .ok_or("stale")?;
+                let (login, _) = pane.remote.as_ref().ok_or("stale")?;
+                self.directory(c, Some(login.clone()));
+                Ok(Reply::Later)
+            }
+            Op::RemoteRefresh
+            | Op::RemoteSelect
+            | Op::RemoteCreate
+            | Op::RemoteRename
+            | Op::RemoteShell => {
+                let data = self.choose(c).await?;
+                Ok(data.map_or(Reply::Later, |data| Reply::Now(Some(data))))
+            }
+            Op::RemoteCloseCheck => {
+                let p = self
+                    .panes
+                    .get_mut(&view)
+                    .filter(|p| c.args["attempt"] == p.attempt)
+                    .ok_or("stale")?;
+                let proof = p.link().ok_or("stale")?.close_proof(
+                    !p.stage.terminal(),
+                    c.args["confirmClose"].as_bool().unwrap_or(true),
+                )?;
+                let data = proof.report();
+                p.proof = Some(proof);
+                Ok(Reply::Now(Some(data)))
             }
             Op::Answer => {
+                if let Some(login) =
+                    self.management(view, c.args["attempt"].as_u64().ok_or("invalid")?)
+                {
+                    login.answer(
+                        login.attempt,
+                        c.args["ask"].as_u64().ok_or("invalid")?,
+                        c.prompt.ok_or("invalid")?,
+                    )?;
+                    return Ok(Reply::Now(None));
+                }
                 let login = self
                     .panes
                     .get(&view)
@@ -411,45 +738,45 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                     c.args["ask"].as_u64().ok_or("invalid")?,
                     c.prompt.ok_or("invalid")?,
                 )?;
-                Ok(None)
+                Ok(Reply::Now(None))
             }
-            Op::Foreground => {
-                let mut running = 0;
-                let mut unknown = 0;
-                for p in self
-                    .panes
-                    .values_mut()
-                    .filter(|p| view == 0 || p.view == view)
-                {
-                    match p.foreground().await {
-                        Foreground::Running => running += 1,
-                        Foreground::Unknown => unknown += 1,
-                        Foreground::Idle => (),
-                    }
-                }
-                if view != 0 && !self.panes.contains_key(&view) {
-                    return Err("missing");
-                }
-                Ok(Some(
-                    json!({"running":running,"unknown":unknown,"state":if running>0 {"running"}else if unknown>0{"unknown"}else{"idle"}}),
-                ))
-            }
-            Op::Close => {
-                self.remove(view, "closed").await?;
-                Ok(Some(json!({"undo":false})))
-            }
-            Op::PasteDecision => {
-                if c.args["token"] != self.token
-                    || self.paste.as_ref().is_none_or(|(f, _)| f.view != view)
-                {
+            Op::Find | Op::FindStep | Op::FindClose => {
+                if view != self.active.view {
                     return Err("stale");
                 }
-                let (focus, paste) = self.paste.take().ok_or("stale")?;
-                if c.args["accept"] == true {
-                    self.send_paste(focus, paste).await?;
+                if c.op == Op::Find {
+                    self.target(Focus {
+                        view,
+                        binding: self.active.binding,
+                        attempt: c.args["attempt"].as_u64().ok_or("invalid")?,
+                        question: 0,
+                    })?;
                 }
-                Ok(None)
+                let p = self.panes.get_mut(&view).ok_or("stale")?;
+                p.find_command(self.active.binding, &self.shared.events, &c)
+                    .await?;
+                Ok(Reply::Now(None))
             }
+            Op::SelectAll | Op::Copy | Op::CopyDone => self.copy_command(&c).await.map(Reply::Now),
+            Op::Foreground => self.foreground(&c).map(|()| Reply::Later),
+            Op::Close => {
+                if let Some(p) = self.panes.get_mut(&view)
+                    && let Some(l) = p.link().filter(|l| l.enabled && !l.pending()).cloned()
+                {
+                    let token = c.args["closeToken"].as_str().ok_or("stale")?;
+                    if c.args["attempt"] != p.attempt
+                        || !p.proof.take().is_some_and(|proof| proof.accepts(token, &l))
+                    {
+                        return Err("stale");
+                    }
+                }
+                if self.remove(view, "closed", Some(c.id)).await {
+                    Ok(Reply::Later)
+                } else {
+                    Err("missing")
+                }
+            }
+            Op::PasteDecision => self.decide_paste(&c).await.map(|()| Reply::Now(None)),
             _ => Err("unsupported"),
         }
     }
@@ -457,142 +784,173 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
     fn target(&self, f: Focus) -> Result<&Pane> {
         let p = self.panes.get(&f.view).ok_or("stale")?;
         if (self.active.view, self.active.binding) != (f.view, f.binding)
-            || f.attempt != p.view
+            || f.attempt != p.attempt
             || f.question != p.question
+            || p.stage == Stage::Ready
+                && p.link().is_some_and(|l| {
+                    l.ready_stage() != "ready" || l.pane_sample() != p.context.sample
+                })
             || !p.context.visible
             || !matches!(p.stage, Stage::Ready | Stage::Asking)
         {
             return Err("stale");
         }
         if p.remote.is_some()
-            && self
-                .shared
-                .events
-                .destination(f.view)
-                .is_none_or(|d| !d.allowed || d.attempt != f.attempt || d.question != f.question)
+            && self.shared.events.destination(f.view).is_none_or(|d| {
+                !d.allowed
+                    || d.attempt != f.attempt
+                    || d.question != f.question
+                    || d.sample != p.context.sample
+            })
         {
             return Err("stale");
         }
         Ok(p)
     }
 
-    async fn input(
-        &mut self,
-        f: Focus,
-        key: Option<VtInput>,
-        text: Option<InputText>,
-        paste: bool,
-    ) -> Result<()> {
-        let p = self.target(f)?;
-        if self.paste.is_some() {
-            return Err("busy");
-        }
-        if paste && f.question == 0 {
-            let revision = p
-                .session
-                .turn(|d| d.encoding_revision())
-                .await
-                .map_err(|_| "closed")?;
-            let mut text = text.ok_or("invalid")?;
-            let data = p
-                .session
-                .prepare_paste(std::mem::take(&mut *text), revision, p.context)
-                .await
-                .map_err(|_| "stale")?;
-            if let Some(preview) = data.preview() {
-                self.token += 1;
-                self.paste = Some((f, data));
-                self.shared.events.notify(
-                    f.view,
-                    "pasteConfirm",
-                    json!({"token":self.token,"lines":preview.lines,"first":preview.first}),
-                );
-                return Ok(());
-            }
-            return self.send_paste(f, data).await;
-        }
-        p.write(f.question, key, text).await
-    }
-
-    async fn send_paste(&self, f: Focus, paste: Paste) -> Result<()> {
-        let session = &self.target(f)?.session;
-        let cancel = Flag::default();
-        let opened = Flag::default();
-        let result = paste
-            .send(cancel.clone(), Flag::default(), opened.clone())
-            .await;
-        if result == InputResult::Accepted {
-            Ok(())
-        } else {
-            session.end_paste(cancel, opened).await;
-            Err("cancelled")
-        }
-    }
-
     async fn refresh(&mut self) {
-        let cancelled = self.panes.values().find(|p| p.cancelled()).map(|p| p.view);
-        if let Some(view) = cancelled {
-            let _ = self.remove(view, "cancelled").await;
-        }
+        while self.ending.try_join_next().is_some() {}
+        self.give_up().await;
         let active = self.active;
+        let sample = self.panes.get(&active.view).map(|p| p.context.sample);
+        if !self.choices.is_empty()
+            || self
+                .panes
+                .values()
+                .any(|p| p.link().is_some_and(|l| l.enabled))
+        {
+            self.sync_remote().await;
+        }
+        self.settle().await;
+        self.labels();
         let Some(p) = self.panes.get_mut(&active.view) else {
             return;
         };
-        let ack = self.shared.presented.lock().unwrap().take();
-        if let Some(stamp) = self.pending.as_ref()
-            && ack == Some((active.binding, stamp.frame_id as u64))
-        {
-            let stamp = self.pending.take().unwrap();
-            let _ = p.session.turn(move |d| d.confirm(stamp)).await;
+        if p.asks() && p.stage != Stage::Ready {
+            p.stop_paste(&self.shared.events).await;
         }
-        if !p.dirty || self.pending.is_some() || !p.context.visible {
-            return;
-        }
-        p.dirty = false;
-        match p.capture(active.binding).await {
-            Ok((frame, stamp)) => {
-                let image = Image {
-                    view: p.view,
-                    binding: active.binding,
-                    attempt: p.view,
-                    serial: stamp.frame_id as u64,
-                    frame,
-                };
-                self.pending = Some(stamp);
-                *self.shared.image.lock().unwrap() = Some(image);
-                self.shared.events.wake.signal();
-            }
-            Err(code) => self.shared.events.notify(p.view, "error", json!(code)),
-        }
-    }
-    async fn remove(&mut self, view: u64, why: &str) -> Result<()> {
-        let pane = self.panes.remove(&view).ok_or("missing")?;
-        let events = &self.shared.events;
-        if self.active.view == view {
-            self.paste = None;
+        if sample != Some(p.context.sample) {
+            p.stop_paste(&self.shared.events).await;
+            p.mouse.reset();
+            p.dirty = true;
             self.pending = None;
             self.shared.image.lock().unwrap().take();
         }
+        p.sync_find(active.binding, &self.shared.events).await;
+        let ack = self.shared.presented.lock().unwrap().take();
+        if let Some((_, screen)) = self
+            .pending
+            .take_if(|(serial, _)| ack == Some((active.binding, *serial)))
+        {
+            if let Some(screen) = screen {
+                let stamp = screen.stamp.clone();
+                if matches!(p.session.turn(move |d| d.confirm(stamp)).await, Ok(Ok(()))) {
+                    p.present(screen, &self.shared.events).await;
+                } else {
+                    p.find.unconfirmed(moke_vt::Error::Stale);
+                    p.find.publish(&self.shared.events, p.view);
+                    p.mouse.reset();
+                    p.dirty = true;
+                }
+            } else {
+                p.mouse.reset();
+                if p.find.publish(&self.shared.events, p.view) {
+                    p.find_retry = Some(Instant::now() + Duration::from_millis(16));
+                }
+            }
+        }
+        if !p.dirty
+            || self.pending.is_some()
+            || p.stage == Stage::Ready
+                && p.link().is_some_and(|l| {
+                    l.ready_stage() != "ready" || l.pane_sample() != p.context.sample
+                })
+            || !p.context.visible
+        {
+            return;
+        }
+        p.dirty = false;
+        // Frame ids are local to each terminal. The UI must never acknowledge
+        // an image from a retired connection as the first one on a retry.
+        self.issued += 1;
+        match p.capture(active.binding, self.issued).await {
+            Ok((mut image, screen)) => {
+                image.high_contrast = self.colors().1;
+                self.pending = Some((self.issued, screen));
+                *self.shared.image.lock().unwrap() = Some(image);
+                self.shared.events.wake.signal();
+            }
+            Err(code) => {
+                if p.find.publish(&self.shared.events, p.view) {
+                    p.find_retry = Some(Instant::now() + Duration::from_millis(16));
+                } else {
+                    self.shared.events.notify(p.view, "error", json!(code));
+                }
+            }
+        }
+    }
+
+    /// Takes a view away. False if there is none. The command is answered when nothing is left.
+    async fn remove(&mut self, view: u64, why: &str, command: Option<u64>) -> bool {
+        let starting = self.starting.remove(&view);
+        let failed = self.failed.remove(&view).is_some();
+        let mut pane = self.panes.remove(&view);
+        if starting.is_none() && !failed && pane.is_none() {
+            return false;
+        }
+        let events = &self.shared.events;
+        if let Some(pane) = &mut pane {
+            pane.close_find(self.active.binding, events).await;
+            pane.stop_paste(events).await;
+        }
         events.forget(view);
         events.notify(view, "exit", Value::Null);
+        if let Some(s) = starting {
+            s.cancel.store(true, Ordering::Release);
+            events.finish(s.id, Err(why));
+        }
+        if self.active.view == view {
+            self.clear_screen();
+        }
+        let Some(pane) = pane else {
+            if let Some(id) = command {
+                events.complete(id, Ok(Some(json!({"undo":false}))));
+            }
+            return true;
+        };
         if let Some((id, _)) = pane.opening.as_ref() {
             events.finish(*id, Err(why));
         }
-        pane.close(self.desktop).await
+        self.retire(pane, command);
+        true
     }
 
+    /// Everything ends side by side, and whoever does not by the deadline is left behind.
     async fn close(&mut self) {
-        for pane in self.panes.values() {
-            pane.session.stop();
+        // Also when it ended by itself.
+        self.shared.shut();
+        self.cancel_choices(true).await;
+        for s in self.starting.values() {
+            s.cancel.store(true, Ordering::Release);
         }
-        for (_, p) in self.panes.drain() {
-            let view = p.view;
-            if p.close(self.desktop).await.is_err() {
-                self.shared.events.notify(view, "error", json!("close"));
-            }
+        let panes: Vec<_> = self.panes.drain().map(|(_, pane)| pane).collect();
+        for mut pane in panes {
+            pane.stop_paste(&self.shared.events).await;
+            self.retire(pane, None);
         }
-        self.desktop.sessions.finish().await;
-        self.desktop.catalog.finish().await;
+        let runtime = self.desktop.handle();
+        let settings = std::mem::replace(&mut self.settings, work::Line::new(runtime));
+        let directory = std::mem::replace(&mut self.directory, work::Line::new(runtime));
+        let sessions = async {
+            while self.ending.join_next().await.is_some() {}
+            self.desktop.finish_guards().await;
+            self.desktop.sessions.finish().await;
+        };
+        let hosts = async {
+            directory.finish().await;
+            self.desktop.catalog.finish().await;
+        };
+        tokio::join!(sessions, hosts, settings.finish());
     }
 }
 

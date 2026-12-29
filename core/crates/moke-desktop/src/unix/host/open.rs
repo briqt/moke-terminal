@@ -1,0 +1,356 @@
+// Copyright (C) 2026 briqt
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! From the request for a session to its pane. The host or the shell is looked up away from the
+//! window. Until a session that is opened again can be used, the one before it is kept whole.
+use super::{
+    work::{blocking, guarded},
+    *,
+};
+use crate::{local_shell::Start, preferences::default_id, remote};
+
+/// A request that still looks up what it opens.
+pub(super) struct Starting {
+    pub id: u64,
+    pub op: Op,
+    pub cancel: Flag,
+    /// The card of the host. Null for a shell of this computer.
+    pub reference: Value,
+    /// The attempt that this one is to follow in the same view.
+    pub after: Option<u64>,
+}
+
+pub(super) enum Found {
+    Shell(Launch),
+    Host(Box<remote::Host>),
+    /// A session of a host that was already connected for the choice.
+    Staged(Arc<Link>),
+}
+
+/// Why no pane came of it. A login that got as far as an attempt can be asked about later.
+pub(super) struct Refused {
+    pub code: &'static str,
+    pub login: Option<(Arc<Login>, Arc<Link>)>,
+}
+impl From<&'static str> for Refused {
+    fn from(code: &'static str) -> Self {
+        Self { code, login: None }
+    }
+}
+
+impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
+    pub(super) fn begin(&mut self, c: Command) -> Result<()> {
+        let view = c.view;
+        let mut old = None;
+        if c.op == Op::Open {
+            if view <= self.high || view >= 1 << 62 {
+                return Err("already_open");
+            }
+            self.high = view;
+            if c.args.get("duplicate").is_some() {
+                return Err("unsupported");
+            }
+        } else if self.starting.contains_key(&view) || self.chosen_for(view) {
+            return Err("busy");
+        } else if let Some(p) = self.panes.get(&view) {
+            if !p.stage.terminal() || p.opening.is_some() {
+                return Err("busy");
+            }
+            old = p.remote.as_ref().map(|(login, _)| &login.host);
+        } else if !self.failed.contains_key(&view) {
+            return Err("missing");
+        }
+        let fallback = c.args["useSsh"] == true;
+        if fallback
+            && !self.panes.get(&view).is_some_and(|p| {
+                matches!(p.reason, Some("moshMissing" | "moshNoReply"))
+                    && old.is_some_and(remote::Host::uses_mosh)
+                    && c.args["attempt"] == p.attempt
+            })
+        {
+            return Err("stale");
+        }
+        let reference = match c.op {
+            Op::Open => c.args.get("host").cloned(),
+            _ => old
+                .map(|host| host.card.clone())
+                .or_else(|| self.failed.get(&view).cloned()),
+        }
+        .unwrap_or_default();
+        let (id, tx) = (c.id, self.tx.clone());
+        if reference.is_null() {
+            // Behind a change of the settings that was asked for before.
+            let launch = self.launch(&c.args);
+            self.settings.push(async move {
+                let found = guarded(launch).await.map(Found::Shell);
+                let _ = tx.send(Work::Found(view, id, found)).await;
+            });
+        } else {
+            let catalog = self.desktop.catalog.clone();
+            let networks = self.desktop.networks.clone();
+            let (reference, old) = (reference.clone(), old.cloned());
+            tokio::spawn(async move {
+                let found = guarded(async move {
+                    let host = catalog.opening(&reference, old.as_ref(), fallback).await?;
+                    networks.check_host(&host.target).await?;
+                    Ok(Found::Host(Box::new(host)))
+                })
+                .await;
+                let _ = tx.send(Work::Found(view, id, found)).await;
+            });
+        }
+        let starting = Starting {
+            id,
+            op: c.op,
+            cancel: c.cancel,
+            reference,
+            after: self.panes.get(&view).map(|p| p.attempt),
+        };
+        self.starting.insert(view, starting);
+        Ok(())
+    }
+
+    pub(super) async fn found(&mut self, view: u64, id: u64, found: Result<Found>) {
+        if self.look.is_none() {
+            self.prepared.push((view, id, found));
+            return;
+        }
+        // Its tab can be closed by now. One that was given up is answered as such.
+        let waiting = |s: &Starting| s.id == id && !s.cancel.load(Ordering::Acquire);
+        if !self.starting.get(&view).is_some_and(waiting) {
+            return;
+        }
+        let s = self.starting.remove(&view).unwrap();
+        if self.panes.get(&view).map(|p| p.attempt) != s.after {
+            // Something else stands there now, which this says nothing about.
+            return self.shared.events.complete_open(view, id, Err("cancelled"));
+        }
+        let found = match found {
+            Ok(found) => found,
+            Err(code) => {
+                return self
+                    .refused(view, s.id, s.op, s.reference, code.into())
+                    .await;
+            }
+        };
+        if s.op == Op::Open
+            && let Found::Host(host) = &found
+            && host.card["tmux"] == true
+            && let Some(existing) = self.panes.values().find(|p| {
+                !p.cancelled()
+                    && p.link()
+                        .is_some_and(|l| l.pending() && !l.changed() && l.host.same_route(host))
+            })
+        {
+            // It still asks for the session of that server, once is enough.
+            let actual = json!({"view":existing.view});
+            self.shared.events.complete(id, Ok(Some(actual)));
+            self.shared.events.notify(view, "exit", Value::Null);
+            return;
+        }
+        let again = s.op == Op::Restart;
+        match Pane::open(self, view, (id, s.cancel), found, again).await {
+            Ok(pane) => self.install(pane).await,
+            Err(refused) => self.refused(view, id, s.op, s.reference, refused).await,
+        }
+    }
+
+    /// Nothing came of a request. What was there before stays.
+    pub(super) async fn refused(
+        &mut self,
+        view: u64,
+        id: u64,
+        op: Op,
+        reference: Value,
+        refused: Refused,
+    ) {
+        let code = refused.code;
+        let events = &self.shared.events;
+        if let Some(pane) = self.panes.get_mut(&view) {
+            if op == Op::Restart
+                && let Some(remote) = refused.login
+            {
+                // The attempt was already told, so what is said of it belongs to that one.
+                self.desktop.unregister(pane.attempt);
+                let attempt = remote.0.attempt;
+                if let Some((_, link)) = pane.fail(attempt, Some(remote), Some(code)) {
+                    self.desktop.sessions.close(&link).await;
+                }
+                pane.publish(events);
+            }
+        } else if op == Op::Open && code == "cancelled" {
+            events.notify(view, "exit", Value::Null);
+        } else if op == Op::Open && code != "already_open" {
+            self.failed.insert(view, reference);
+        }
+        events.complete_open(view, id, Err(code));
+    }
+
+    /// Puts a pane in its place. One that has ended is kept behind it until it can be used.
+    pub(super) async fn install(&mut self, mut pane: Pane) {
+        let view = pane.view;
+        self.failed.remove(&view);
+        let previous = self.panes.remove(&view);
+        if self.active.view == view {
+            self.clear_screen();
+            pane.show(true, self.active.binding, self.size).await;
+        }
+        pane.row.dirty = true;
+        if let Some(mut previous) = previous {
+            pane.row.custom.clone_from(&previous.row.custom);
+            if self.active.view == view {
+                let events = &self.shared.events;
+                previous.close_find(self.active.binding, events).await;
+                previous.show(false, self.active.binding, self.size).await;
+            }
+            if previous.stage.terminal() {
+                pane.previous = Some(Box::new(previous));
+            } else {
+                self.retire(previous, None);
+            }
+        }
+        self.panes.insert(view, pane);
+    }
+
+    /// Once an attempt has its result, one of the two sessions goes.
+    pub(super) async fn settle(&mut self) {
+        let settled = |p: &&mut Pane| p.previous.is_some() && p.opening.is_none();
+        while let Some(pane) = self.panes.values_mut().find(settled) {
+            let mut previous = *pane.previous.take().unwrap();
+            if !pane.stage.terminal() || pane.reason.is_none() && pane.stage != Stage::Failed {
+                self.retire(previous, None);
+                continue;
+            }
+            // It never got to be used. Its reason goes below what was on the screen before.
+            let mut pane = self.panes.remove(&previous.view).unwrap();
+            self.desktop.unregister(previous.attempt);
+            let link = previous.fail(pane.attempt, pane.remote.take(), pane.reason);
+            if let Some((_, link)) = link {
+                self.desktop.sessions.close(&link).await;
+            }
+            // Its login goes on with the pane.
+            pane.attempt = 0;
+            previous.last = pane.last.take();
+            self.back(previous, &pane).await;
+            self.retire(pane, None);
+        }
+    }
+
+    /// Requests that were given up before they had a result.
+    pub(super) async fn give_up(&mut self) {
+        let cancelled = |s: &Starting| s.cancel.load(Ordering::Acquire);
+        while let Some((&view, _)) = self.starting.iter().find(|(_, s)| cancelled(s)) {
+            let s = self.starting.remove(&view).unwrap();
+            let events = &self.shared.events;
+            if s.op == Op::Open {
+                events.notify(view, "exit", Value::Null);
+            }
+            events.complete_open(view, s.id, Err("cancelled"));
+            if let Some(pane) = self.panes.get_mut(&view) {
+                pane.last = Value::Null;
+                pane.publish(events);
+            }
+        }
+        while let Some(view) = self.panes.values().find(|p| p.cancelled()).map(|p| p.view) {
+            let pane = self.panes.get_mut(&view).unwrap();
+            if !pane.again && pane.previous.is_none() {
+                self.remove(view, "cancelled", None).await;
+                continue;
+            }
+            let (id, _) = pane.opening.take().unwrap();
+            self.shared.events.finish(id, Err("cancelled"));
+            if let Some(mut previous) = pane.previous.take() {
+                let pane = self.panes.remove(&view).unwrap();
+                previous.rolled_back = pane.attempt;
+                previous.last = Value::Null;
+                self.back(*previous, &pane).await;
+                self.retire(pane, None);
+            } else {
+                pane.abandon("cancelled");
+                pane.publish(&self.shared.events);
+            }
+        }
+    }
+
+    /// Shows a session again in the place of the one that was to follow it.
+    async fn back(&mut self, mut previous: Pane, pane: &Pane) {
+        let view = previous.view;
+        previous.row.custom.clone_from(&pane.row.custom);
+        previous.row.dirty = true;
+        if self.active.view == view {
+            self.clear_screen();
+            previous.show(true, self.active.binding, self.size).await;
+        }
+        previous.publish(&self.shared.events);
+        self.panes.insert(view, previous);
+    }
+
+    /// Finds the shell and the folder it starts in. The settings are read when its turn comes.
+    pub(super) fn launch(
+        &self,
+        args: &Value,
+    ) -> impl Future<Output = Result<Launch>> + Send + use<W> {
+        let version = env!("CARGO_PKG_VERSION");
+        let files = self.options.files.clone();
+        let known = self.options.data.clone();
+        let source = args["after"].as_u64().and_then(|id| self.panes.get(&id));
+        let source = source
+            .filter(|p| {
+                p.stage == Stage::Ready
+                    && p.remote.is_none()
+                    && args.get("sourceAttempt").is_none_or(|a| *a == p.attempt)
+            })
+            .and_then(|p| p.process.clone());
+        let explicit = args.get("shell").map(|s| s.as_str().map(str::to_owned));
+        let isolated = self.isolated_home.clone();
+        let locale = self.locale.clone();
+        async move {
+            let explicit = explicit.map(|s| s.ok_or("invalid")).transpose()?;
+            let directory = match &source {
+                Some(process) => process.directory().await,
+                None => None,
+            };
+            blocking(move || {
+                let data = files.settings().unwrap_or(known);
+                let at_home = data["newTabAtHome"] == true;
+                let directory = directory.filter(|_| !at_home);
+                if let Some(home) = &isolated {
+                    let shell = profile::TEST_SHELL;
+                    if explicit.is_some_and(|id| id != format!("unix:{shell}")) {
+                        return Err("missing");
+                    }
+                    #[cfg(target_os = "macos")]
+                    let switches = vec!["-f".into()];
+                    #[cfg(target_os = "linux")]
+                    let switches = vec!["--noprofile".into(), "--norc".into()];
+                    let root = home.canonicalize().ok();
+                    let cwd = directory
+                        .as_deref()
+                        .filter(|p| root.as_ref().is_some_and(|r| p.starts_with(r)))
+                        .unwrap_or(home);
+                    return Launch::isolated(home, cwd, shell.as_ref(), switches, version)
+                        .map_err(|_| "shell");
+                }
+                let catalog = files.shells(false)?;
+                let chosen = if let Some(id) = explicit {
+                    Some(default_id(Some(&catalog), &id)?)
+                } else {
+                    data["defaultShell"]
+                        .as_str()
+                        .and_then(|s| default_id(Some(&catalog), s).ok())
+                };
+                let id = chosen
+                    .as_ref()
+                    .or(catalog.automatic.as_ref())
+                    .ok_or("shell")?;
+                let shell = catalog.shells.iter().find(|s| &s.id == id).ok_or("shell")?;
+                let start = Start::Tab {
+                    at_home,
+                    current: directory.as_deref().and_then(|p| p.to_str()),
+                };
+                Launch::selected(shell, start, false, version, &locale).map_err(|_| "shell")
+            })
+            .await
+        }
+    }
+}

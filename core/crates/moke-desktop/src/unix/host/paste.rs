@@ -1,0 +1,273 @@
+// Copyright (C) 2026 briqt
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! A paste goes at the pace of the program that reads it. The window goes on meanwhile, and what
+//! is typed into the same pane waits for its end.
+use super::*;
+
+pub(super) struct Transfer {
+    focus: Focus,
+    cancel: Flag,
+    /// The writer has taken the opening bracket.
+    opened: Flag,
+    /// Prepared text that waits for the user, by the number of the question.
+    asked: Option<(u64, Paste)>,
+}
+
+/// Whoever presses this wants a paste to stop.
+pub(super) fn interrupts(key: &VtInput) -> bool {
+    matches!(key, VtInput::Character { scalar: 67 | 99, modifiers, .. } if modifiers & 4 != 0)
+}
+
+/// More than anyone types while a paste is on its way.
+const EARLY: usize = 256;
+
+impl Pane {
+    fn transfer(&mut self, cancel: &Flag) -> Option<&mut Transfer> {
+        let transfer = self.transfer.as_mut();
+        transfer.filter(|t| Arc::ptr_eq(&t.cancel, cancel))
+    }
+    /// Whether the user is asked about a paste.
+    pub(super) fn asks(&self) -> bool {
+        self.transfer.as_ref().is_some_and(|t| t.asked.is_some())
+    }
+    /// Gives up a paste, and what was typed behind it. The program still gets the end of one that
+    /// it saw begin, and whoever shows a question about it hears that it is over.
+    pub(super) async fn stop_paste<W: Wake>(&mut self, events: &Events<W>) {
+        self.early.clear();
+        if let Some(t) = self.transfer.take() {
+            if let Some((token, _)) = t.asked {
+                let over = json!({"token":token,"closed":true});
+                events.notify(t.focus.view, "pasteConfirm", over);
+            }
+            let given_up = Err("cancelled");
+            let _ = crate::transfer::finish(&self.session, t.cancel, t.opened, given_up).await;
+        }
+    }
+}
+
+impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
+    /// A key or text for the program or for the question that a server asks.
+    pub(super) async fn typed(&mut self, work: Work) {
+        let (focus, interrupt) = match &work {
+            Work::Key(focus, key) => (*focus, interrupts(key)),
+            Work::Text(focus, ..) => (*focus, false),
+            _ => return,
+        };
+        let events = &self.shared.events;
+        if let Some(p) = self.panes.get_mut(&focus.view)
+            && let Some(t) = &p.transfer
+        {
+            // Whoever shows the question has the keyboard. If something is typed here instead,
+            // nobody shows it, and it must not keep the terminal to itself. A key is never its
+            // answer and goes no further. Another paste takes its place.
+            if p.asks() {
+                p.stop_paste(events).await;
+                if !matches!(work, Work::Text(_, _, Some(_))) {
+                    return;
+                }
+            } else if interrupt || t.cancel.load(Ordering::Acquire) {
+                p.stop_paste(events).await;
+            }
+            if p.transfer.is_some() {
+                if p.early.len() < EARLY {
+                    p.early.push(work);
+                } else {
+                    events.notify(focus.view, "error", json!("busy"));
+                }
+                return;
+            }
+        }
+        let result = match work {
+            Work::Text(_, text, Some(cancel)) if focus.question == 0 => {
+                self.paste(focus, text, cancel)
+            }
+            Work::Text(_, text, cancel) => {
+                if cancel.is_some_and(|cancel| cancel.load(Ordering::Acquire)) {
+                    return;
+                }
+                self.write(focus, None, Some(text)).await
+            }
+            Work::Key(_, key) => self.write(focus, Some(key), None).await,
+            _ => return,
+        };
+        if let Err(code) = result
+            && code != "cancelled"
+        {
+            self.shared.events.notify(focus.view, "error", json!(code));
+        }
+    }
+
+    async fn write(
+        &mut self,
+        f: Focus,
+        key: Option<VtInput>,
+        text: Option<InputText>,
+    ) -> Result<()> {
+        self.target(f)?.write(f.question, key, text).await?;
+        self.deselect(f).await;
+        Ok(())
+    }
+
+    fn paste(&mut self, f: Focus, mut text: InputText, cancel: Flag) -> Result<()> {
+        if cancel.load(Ordering::Acquire) {
+            return Err("cancelled");
+        }
+        let p = self.target(f)?;
+        let (session, context) = (p.session.clone(), p.context);
+        let (tx, flag) = (self.tx.clone(), cancel.clone());
+        tokio::spawn(async move {
+            let prepared = async {
+                let revision = session.turn(|d| d.encoding_revision()).await;
+                let revision = revision.map_err(|_| "closed")?;
+                let text = std::mem::take(&mut *text);
+                let prepared = session.prepare_paste(text, revision, context).await;
+                prepared.map_err(|_| "stale")
+            }
+            .await;
+            let _ = tx.send(Work::Prepared(f, flag, prepared)).await;
+        });
+        self.panes.get_mut(&f.view).ok_or("stale")?.transfer = Some(Transfer {
+            focus: f,
+            cancel,
+            opened: Flag::default(),
+            asked: None,
+        });
+        Ok(())
+    }
+
+    pub(super) async fn prepared(&mut self, f: Focus, cancel: Flag, paste: Result<Paste>) {
+        let Some(t) = self
+            .panes
+            .get_mut(&f.view)
+            .and_then(|p| p.transfer(&cancel))
+        else {
+            return;
+        };
+        let result = match paste {
+            Err(code) => Err(code),
+            Ok(_) if cancel.load(Ordering::Acquire) => Err("cancelled"),
+            Ok(paste) => {
+                if let Some(preview) = paste.preview() {
+                    self.token += 1;
+                    t.asked = Some((self.token, paste));
+                    self.shared.events.notify(
+                        f.view,
+                        "pasteConfirm",
+                        json!({"token":self.token,"lines":preview.lines,"first":preview.first}),
+                    );
+                    return;
+                }
+                self.send_paste(f, paste)
+            }
+        };
+        if result.is_err() {
+            self.pasted(f, cancel, result).await;
+        }
+    }
+
+    pub(super) async fn decide_paste(&mut self, c: &Command) -> Result<()> {
+        let p = self.panes.get_mut(&c.view).ok_or("stale")?;
+        let token = |(token, _): &mut (u64, Paste)| c.args["token"] == *token;
+        let t = p.transfer.as_mut().ok_or("stale")?;
+        let (_, paste) = t.asked.take_if(token).ok_or("stale")?;
+        let f = t.focus;
+        let sent = if c.args["accept"] != true {
+            Ok(())
+        } else if t.cancel.load(Ordering::Acquire) {
+            Err("stale")
+        } else {
+            match self.send_paste(f, paste) {
+                Ok(()) => return Ok(()),
+                refused => refused,
+            }
+        };
+        if let Some(p) = self.panes.get_mut(&c.view) {
+            p.stop_paste(&self.shared.events).await;
+        }
+        sent
+    }
+
+    fn send_paste(&self, f: Focus, paste: Paste) -> Result<()> {
+        let t = self.target(f)?.transfer.as_ref().ok_or("stale")?;
+        let (cancel, opened) = (t.cancel.clone(), t.opened.clone());
+        let tx = self.tx.clone();
+        tokio::spawn(async move {
+            let revoked = Flag::default();
+            let sent = crate::transfer::send(paste, cancel.clone(), revoked, opened).await;
+            let _ = tx.send(Work::Pasted(f, cancel, sent)).await;
+        });
+        Ok(())
+    }
+
+    pub(super) async fn pasted(&mut self, f: Focus, cancel: Flag, sent: Result<()>) {
+        let Some(p) = self.panes.get_mut(&f.view) else {
+            return;
+        };
+        if p.transfer(&cancel).is_none() {
+            return;
+        }
+        let t = p.transfer.take().unwrap();
+        let early = std::mem::take(&mut p.early);
+        match crate::transfer::finish(&p.session, t.cancel, t.opened, sent).await {
+            Ok(()) => self.deselect(f).await,
+            // What was typed behind it was meant for a terminal that has the text. A return
+            // would run whatever stands there instead.
+            Err(code) => {
+                if !matches!(code, "closed" | "cancelled") {
+                    self.shared.events.notify(f.view, "error", json!(code));
+                }
+                return;
+            }
+        }
+        for work in early {
+            Box::pin(self.typed(work)).await;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{super::choices::tests, *};
+
+    #[test]
+    fn a_question_about_a_paste_ends_with_the_session() {
+        tests::alone(async |w| {
+            tests::open(w, 1).await;
+            let pane = w.panes.get_mut(&1).unwrap();
+            let focus = Focus {
+                view: 1,
+                binding: 1,
+                attempt: pane.attempt,
+                question: 0,
+            };
+            pane.show(true, 1, w.size).await;
+            let (session, context) = (pane.session.clone(), pane.context);
+            let revision = session.turn(|d| d.encoding_revision()).await.unwrap();
+            let paste = session.prepare_paste("text".into(), revision, context);
+            let Ok(paste) = paste.await else {
+                panic!("not prepared")
+            };
+            pane.transfer = Some(Transfer {
+                focus,
+                cancel: Flag::default(),
+                opened: Flag::default(),
+                asked: Some((7, paste)),
+            });
+            w.active = focus;
+            w.refresh().await;
+            assert!(w.panes[&1].asks());
+            w.panes.get_mut(&1).unwrap().stage = Stage::Ended;
+            w.refresh().await;
+            assert!(!w.panes[&1].asks());
+            let (mut bytes, mut n) = (vec![0; 1 << 16], 0);
+            let mut over = false;
+            while w.shared.events.poll(&mut bytes, &mut n) == OK {
+                let event: Value = serde_json::from_slice(&bytes[..n]).unwrap();
+                over |= event["event"] == "pasteConfirm"
+                    && event["value"] == json!({"token":7,"closed":true});
+            }
+            assert!(over);
+        });
+    }
+}

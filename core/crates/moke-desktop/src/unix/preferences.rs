@@ -32,6 +32,22 @@ impl Preferences {
         Ok((settings, opaque))
     }
 
+    pub(crate) fn shell_preferences(&self) -> Result<crate::local_shell::Preferences> {
+        Ok(self.load()?.0.shells)
+    }
+
+    pub(crate) fn host_menu(&self, list: &mut Value) -> Result<()> {
+        self.load()?.0.host_menu(list);
+        Ok(())
+    }
+
+    pub(crate) fn touch_config(&self, id: &str) -> Result<()> {
+        let _lock = self.0.lock().map_err(|_| "write")?;
+        let (mut latest, opaque) = self.load()?;
+        latest.touch_config(id, crate::remote::now());
+        self.write(&latest, &opaque)
+    }
+
     pub fn settings(&self) -> Result<Value> {
         self.load().map(|(settings, _)| read(&settings))
     }
@@ -41,11 +57,14 @@ impl Preferences {
         let _lock = self.0.lock().map_err(|_| "write")?;
         let (mut latest, mut opaque) = self.load()?;
         change.apply(&mut latest, &mut opaque);
-        let encoded = opaque.encode(&latest).map_err(|_| "write")?;
+        self.write(&latest, &opaque)?;
+        Ok(read(&latest))
+    }
+    fn write(&self, latest: &Settings, opaque: &Opaque) -> Result<()> {
+        let encoded = opaque.encode(latest).map_err(|_| "write")?;
         if encoded.len() > LIMIT {
             return Err("write");
         }
-        self.0.write(SETTINGS, &encoded).map_err(|_| "write")?;
-        Ok(read(&latest))
+        self.0.write(SETTINGS, &encoded).map_err(|_| "write")
     }
 }

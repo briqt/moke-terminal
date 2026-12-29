@@ -96,6 +96,16 @@ const TEXTS: &[Entry] = &[
         "无法验证主机密钥，已拒绝连接。",
         "Couldn't verify the host key. Connection rejected.",
     ),
+    Entry(
+        &["trustNotSaved"],
+        "主机指纹未保存，仅本次连接信任此密钥。",
+        "Host fingerprint not saved. This key is trusted for this connection only.",
+    ),
+    Entry(
+        &["clearFailed"],
+        "无法清除主机指纹。",
+        "Couldn't clear the host fingerprint.",
+    ),
     // Logging in.
     Entry(
         &["auth"],
@@ -198,6 +208,11 @@ const TEXTS: &[Entry] = &[
         "终端正忙，请重试。",
         "The terminal is busy. Try again.",
     ),
+    Entry(
+        &["operation"],
+        "无法完成操作。",
+        "Unable to complete the request.",
+    ),
     Entry(&["user"], "请填写用户名。", "Enter a username."),
     Entry(
         &["address"],
@@ -239,6 +254,16 @@ const TEXTS: &[Entry] = &[
         "未找到跳板机的私钥。",
         "The jump host's private key is missing.",
     ),
+    Entry(
+        &["selectJump"],
+        "请选择跳板机。",
+        "Select a jump host.",
+    ),
+    Entry(
+        &["selectAuth"],
+        "请选择认证方式。",
+        "Select an authentication method.",
+    ),
     // Keys.
     Entry(&["selectKey"], "请选择私钥。", "Select a private key."),
     Entry(
@@ -271,6 +296,11 @@ const TEXTS: &[Entry] = &[
         &["keyExists"],
         "密钥名称已使用。",
         "This key name is already in use.",
+    ),
+    Entry(
+        &["keyInUse"],
+        "此密钥正在使用。",
+        "This key is in use.",
     ),
     Entry(
         &["wrongPassphrase"],
@@ -315,6 +345,22 @@ const TEXTS: &[Entry] = &[
         "The SSH configuration is changing. Try again shortly.",
     ),
     Entry(
+        &["systemConfigUnreadable"],
+        "无法读取系统 SSH 配置。",
+        "Couldn't read the system SSH configuration.",
+    ),
+    // Why an entry of the configuration is left to ssh.
+    Entry(
+        &["config.JumpChain"],
+        "仅支持一台跳板机。",
+        "Only one jump host is supported.",
+    ),
+    Entry(
+        &["config.JumpLoop"],
+        "跳板机相互引用。",
+        "Its jump hosts lead back to each other.",
+    ),
+    Entry(
         &["import.file"],
         "无法读取所选文件。",
         "Couldn't read the selected files.",
@@ -339,6 +385,16 @@ const TEXTS: &[Entry] = &[
         &["manage.stale"],
         "远端会话已变更，请重新选择。",
         "Remote sessions changed. Select again.",
+    ),
+    Entry(
+        &["manage.notInstalled"],
+        "未安装 tmux。",
+        "tmux isn't installed.",
+    ),
+    Entry(
+        &["manage.read"],
+        "无法读取远端会话。",
+        "Couldn't read remote sessions.",
     ),
     // The window, its settings and its layout.
     Entry(
@@ -375,6 +431,27 @@ const TEXTS: &[Entry] = &[
         &["storage.layoutWrite"],
         "窗口布局未保存。",
         "The window layout wasn't saved.",
+    ),
+    // The key for saved data, in the keyring of a Linux desktop.
+    Entry(
+        &["keyring.denied"],
+        "未获准访问密钥环。",
+        "Keyring access was denied.",
+    ),
+    Entry(
+        &["keyring.locked"],
+        "请解锁密钥环后重试。",
+        "Unlock the keyring and try again.",
+    ),
+    Entry(
+        &["keyring.missing"],
+        "本机资料的密钥缺失或无效。",
+        "The key for saved data is missing or invalid.",
+    ),
+    Entry(
+        &["keyring.unavailable"],
+        "密钥环不可用。",
+        "The keyring is unavailable.",
     ),
     Entry(
         &["layout.read"],
@@ -554,6 +631,64 @@ const TEXTS: &[Entry] = &[
         "Couldn't delete the report.",
     ),
 ];
+
+/// Copy the shared text for an error code. Returns its length in UTF-16 units
+/// or zero for an unknown code. Takes no host and runs on any thread.
+///
+/// # Safety
+/// A non-null code must point to len readable bytes. A non-null out must
+/// be aligned and writable for units UTF-16 code units.
+#[cfg_attr(target_os = "macos", unsafe(no_mangle))]
+pub unsafe extern "C" fn moke_message(
+    code: *const u8,
+    len: usize,
+    chinese: i32,
+    out: *mut u16,
+    units: usize,
+) -> i32 {
+    use std::{
+        panic::{AssertUnwindSafe, catch_unwind},
+        ptr, slice,
+    };
+    catch_unwind(AssertUnwindSafe(|| {
+        if code.is_null() || len > 64 || (out.is_null() && units != 0) {
+            return 0;
+        }
+        let code = std::str::from_utf8(unsafe { slice::from_raw_parts(code, len) });
+        let Some(text) = code.ok().and_then(|code| text(code, chinese != 0)) else {
+            return 0;
+        };
+        let text = text.encode_utf16().collect::<Vec<_>>();
+        if text.len() <= units {
+            unsafe { ptr::copy_nonoverlapping(text.as_ptr(), out, text.len()) }
+        }
+        text.len() as i32
+    }))
+    .unwrap_or(0)
+}
+
+#[test]
+fn text_lookup_never_writes_a_partial_message() {
+    let code = b"trustNotSaved";
+    let mut out = [0u16; 128];
+    // SAFETY: live slice lengths match each call, including the short buffer.
+    unsafe {
+        let count = moke_message(code.as_ptr(), code.len(), 1, out.as_mut_ptr(), 1);
+        assert!(count > 1 && out.iter().all(|v| *v == 0));
+        assert_eq!(
+            moke_message(code.as_ptr(), code.len(), 1, out.as_mut_ptr(), 128),
+            count
+        );
+        assert_eq!(
+            String::from_utf16(&out[..count as usize]).unwrap(),
+            text("trustNotSaved", true).unwrap()
+        );
+        assert_eq!(
+            moke_message(std::ptr::null(), 1, 0, out.as_mut_ptr(), 128),
+            0
+        );
+    }
+}
 
 #[test]
 fn every_code_has_one_sentence_in_both_languages() {

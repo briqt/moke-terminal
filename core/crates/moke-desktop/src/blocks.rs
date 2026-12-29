@@ -4,7 +4,7 @@
 use super::Storage;
 use moke_kernel::store::{Block, StoreCall, StoreReply};
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Mutex};
 
 #[derive(Default)]
 pub(super) struct Round {
@@ -20,25 +20,47 @@ struct Slot {
     last: Option<(u64, StoreReply)>,
 }
 
+pub(super) const FILES: [(Block, &str); 5] = [
+    (Block::Hosts, "hosts.bin"),
+    (Block::Networks, "networks.bin"),
+    (Block::Keys, "keys.bin"),
+    (Block::Trust, "trust.bin"),
+    (Block::Layout, "layout.bin"),
+];
+
 fn file(name: Block) -> Option<&'static str> {
-    Some(match name {
-        Block::Hosts => "hosts.bin",
-        Block::Networks => "networks.bin",
-        Block::Keys => "keys.bin",
-        Block::Trust => "trust.bin",
-        Block::Layout => "layout.bin",
-        Block::Sync | Block::Transfers => return None,
-    })
+    FILES
+        .iter()
+        .find_map(|&(block, path)| (block == name).then_some(path))
 }
 
 fn version(bytes: &[u8]) -> u64 {
     u64::from_le_bytes(Sha256::digest(bytes)[..8].try_into().unwrap()).max(1)
 }
 
-impl Storage {
-    pub(super) fn dispatch(&self, call: StoreCall, claim: impl FnOnce(u64) -> bool) -> StoreReply {
+/// Where the blocks are kept.
+pub(super) trait Blocks {
+    fn snapshot(&self, name: &str) -> StoreReply;
+    /// Replaces the expected version. The other block, if there is one, must still be the one
+    /// that was seen.
+    fn commit(
+        &self,
+        name: &str,
+        expected: u64,
+        data: &[u8],
+        dependency: Option<(&str, u64)>,
+        claim: Option<impl FnOnce() -> bool>,
+    ) -> StoreReply;
+
+    /// The rules for all of them: one round at a time, and no write once its result was asked for.
+    fn serve(
+        &self,
+        round: &Mutex<Round>,
+        call: StoreCall,
+        claim: impl FnOnce(u64) -> bool,
+    ) -> StoreReply {
         use StoreReply::*;
-        let Ok(mut state) = self.round.lock() else {
+        let Ok(mut state) = round.lock() else {
             return Io;
         };
         let (block, round) = match &call {
@@ -135,7 +157,15 @@ impl Storage {
             StoreCall::Seal { .. } | StoreCall::Transfers { .. } => unreachable!(),
         }
     }
+}
 
+impl Storage {
+    pub(super) fn dispatch(&self, call: StoreCall, claim: impl FnOnce(u64) -> bool) -> StoreReply {
+        self.serve(&self.round, call, claim)
+    }
+}
+
+impl Blocks for Storage {
     fn snapshot(&self, name: &str) -> StoreReply {
         use StoreReply::*;
         match self.read(name) {
