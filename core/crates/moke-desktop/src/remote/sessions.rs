@@ -144,7 +144,7 @@ impl Link {
         Ok(SshOptions {
             startup,
             observer: if self.enabled {
-                Some(crate::windows::storage::new_id().map_err(|_| "start")?)
+                Some(crate::new_id().map_err(|_| "start")?)
             } else {
                 None
             },
@@ -240,7 +240,7 @@ impl Sessions {
         let enabled = host.config.is_none() && host.card["tmux"] == true;
         let scope = TmuxScope {
             target_stamp: stamp.clone(),
-            connection_id: crate::windows::storage::new_id().map_err(|_| "start")?,
+            connection_id: crate::new_id().map_err(|_| "start")?,
             network_epoch: 0,
         };
         let host_id = target.host.id.clone();

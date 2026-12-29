@@ -5,6 +5,7 @@
 //! work runs outside the window thread and the storage executor.
 mod access;
 use super::{folder, profile, token, wide};
+use crate::config::{Roots, Snapshot};
 use crate::remote::Result;
 use moke_domain::{SshConfigContext, SshConfigFile, ssh_config_component, ssh_config_includes};
 use std::{
@@ -66,13 +67,6 @@ fn matches_root(path: &Path, root: &Path) -> bool {
             .next()
             .is_some_and(|p| p.as_os_str().eq_ignore_ascii_case(part.as_os_str()))
     }) && parts.next().is_some()
-}
-
-#[derive(Clone)]
-pub(crate) struct Roots {
-    pub home: PathBuf,
-    pub system: PathBuf,
-    pub isolated: bool,
 }
 
 impl Roots {
@@ -569,12 +563,6 @@ impl Scan {
     }
 }
 
-pub(crate) struct Snapshot {
-    pub roots: Roots,
-    pub files: Vec<SshConfigFile>,
-    pub context: SshConfigContext,
-    pub changes: Arc<Changes>,
-}
 impl Snapshot {
     pub fn read(target: Option<PathBuf>, observe: impl FnOnce(Arc<Changes>)) -> Result<Self> {
         let (roots, username) = Roots::new(target)?;
@@ -649,7 +637,7 @@ mod tests {
     }
     impl Temp {
         fn new() -> Self {
-            let dir = std::env::temp_dir().join(super::super::storage::new_id().unwrap());
+            let dir = std::env::temp_dir().join(crate::new_id().unwrap());
             fs::create_dir(&dir).unwrap();
             Self(dir)
         }

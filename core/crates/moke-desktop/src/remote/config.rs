@@ -3,7 +3,7 @@
 
 //! A card is a reference into a read-only snapshot, not a saved record.
 use super::*;
-use crate::windows::config::{Approved, Changes, Roots, Snapshot};
+use crate::config::{Approved, Changes, Roots, Snapshot};
 use moke_domain::{
     ConfiguredHost, RouteAuth, RouteEndpoint, RouteHost, SshConfigPeer, SshConfigReason,
     SshConfigSource, SshConfigUse,
