@@ -43,7 +43,7 @@ public sealed partial class MainWindow
         foreach (var item in items)
         {
             if (string.IsNullOrEmpty(item.Path)) return;
-            paths.Add(JsonValue.Create(item.Path));
+            paths.Add((JsonNode?)JsonValue.Create(item.Path));
         }
         if (!active) Activate();
         FocusTerminal();
