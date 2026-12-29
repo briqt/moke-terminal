@@ -119,7 +119,7 @@ impl<'a> Dial<'a> {
     /// The whole login has succeeded, and the kernel knows that the host does.
     pub(super) async fn accepted(&self) {
         self.succeeds().await;
-        self.login.settled(self.latest());
+        self.login.settled(self.latest(), true);
     }
     async fn succeeds(&self) {
         let done = HostRequest::Authenticated { approval: None };
@@ -160,6 +160,12 @@ pub(super) async fn stored(d: &Desktop, host: usize) -> (String, bool) {
         rows[host].record.password.clone(),
         card["passwordSaved"] == true,
     )
+}
+/// Whether the record says what its password was saved for.
+async fn noted(d: &Desktop, host: usize) -> bool {
+    let guard = d.catalog.writes.lock().await;
+    let rows = d.catalog.hosts(&guard).await.unwrap().0;
+    rows[host].extra.contains_key(PASSWORD_ROUTE)
 }
 /// Saving goes on after the login was let through.
 pub(super) async fn until_stored(d: &Desktop, host: usize, password: &str) {
@@ -235,7 +241,7 @@ fn a_password_is_saved_only_after_the_server_accepted_it() {
         dial.takes(false);
         dial.succeeds().await;
         assert_eq!(stored(d, 0).await, (String::new(), false));
-        dial.login.settled(dial.latest());
+        dial.login.settled(dial.latest(), true);
         until_stored(d, 0, "right").await;
         assert_eq!((dial.unsaved().await, dial.login.holds()), (vec![], 0));
         // The card on screen still opens the host.
@@ -399,7 +405,7 @@ fn a_late_password_does_not_replace_a_newer_decision() {
                 if !late {
                     dial.succeeds().await;
                 }
-                dial.login.settled(dial.latest());
+                dial.login.settled(dial.latest(), true);
                 assert_eq!(dial.unsaved().await, [false], "{change} {late}");
                 let hosts = d.catalog.list().await.unwrap()["hosts"].clone();
                 assert_eq!(
@@ -420,7 +426,7 @@ fn a_late_password_does_not_replace_a_newer_decision() {
 /// The login ends while its password waits for its turn to be written.
 #[test]
 fn a_login_that_ends_before_the_commit_saves_nothing() {
-    for end in ["stop", "cancel", "closed", "interrupt", "unanswered"] {
+    for end in ["stop", "cancel", "closed", "interrupt", "refused"] {
         run(one(), async |d| {
             let mut dial = Dial::new(d, 0, 1).await;
             dial.route(false).await;
@@ -428,25 +434,24 @@ fn a_login_that_ends_before_the_commit_saves_nothing() {
             dial.takes(false);
             dial.succeeds().await;
             let turn = d.catalog.writes.lock().await;
-            if end != "unanswered" {
-                dial.login.settled(dial.latest());
-                // It is waiting behind the lock by now.
-                tokio::time::sleep(Duration::from_millis(50)).await;
-            }
+            // Unless the kernel did not take the answer.
+            dial.login.settled(dial.latest(), end != "refused");
+            // It is waiting behind the lock by now.
+            tokio::time::sleep(Duration::from_millis(50)).await;
             match end {
                 "stop" => dial.login.stop(),
                 "cancel" => dial.cancel.store(true, Ordering::Release),
                 "closed" => dial.login.closed(None),
                 "interrupt" => dial.login.interrupt(dial.latest()),
-                // The kernel did not take the answer.
                 _ => (),
+            }
+            if end == "refused" {
+                assert_eq!(dial.login.holds(), 0);
             }
             drop(turn);
             assert_eq!(dial.unsaved().await, NONE, "{end}");
             assert_eq!(stored(d, 0).await, (String::new(), false), "{end}");
-            if end != "unanswered" {
-                assert_eq!(dial.login.holds(), 0, "{end}");
-            }
+            assert_eq!(dial.login.holds(), 0, "{end}");
         });
     }
     // An operation that is done lets go of its login, which still saves.
@@ -457,7 +462,7 @@ fn a_login_that_ends_before_the_commit_saves_nothing() {
         dial.takes(false);
         dial.succeeds().await;
         let turn = d.catalog.writes.lock().await;
-        dial.login.settled(dial.latest());
+        dial.login.settled(dial.latest(), true);
         dial.login.finish();
         drop(turn);
         until_stored(d, 0, "right").await;
@@ -475,7 +480,7 @@ fn each_hop_is_saved_on_its_own_condition() {
         }
         dial.succeeds().await;
         edit(d, 0, json!({}), Some("new")).await.unwrap();
-        dial.login.settled(dial.latest());
+        dial.login.settled(dial.latest(), true);
         assert_eq!(dial.unsaved().await, [true]);
         assert_eq!(stored(d, 0).await, ("new".into(), true));
         assert_eq!(stored(d, 1).await, ("late".into(), true));
@@ -525,6 +530,41 @@ fn a_password_goes_with_the_control_login_that_asked_for_it() {
         dial.login.end_control(Ok(())).unwrap();
         until_stored(d, 0, "right").await;
     });
+}
+
+#[test]
+fn a_control_login_that_is_cancelled_before_the_commit_saves_nothing() {
+    let hosts = json!([{"id":"h","host":"node","username":"u","useMosh":true}]);
+    // The flag is set before the login hears of it.
+    for heard in [true, false] {
+        run(hosts.clone(), async |d| {
+            let mut dial = Dial::new(d, 0, 1).await;
+            dial.route(false).await;
+            dial.asked(false, typed("once")).await;
+            dial.accepted().await;
+            dial.login.control_login_needed(&SshError::AuthFailed);
+            assert_eq!(dial.events.recv().await.unwrap().0, "controlRequired");
+            let cancelled = Arc::<AtomicBool>::default();
+            let _abort = dial.login.begin_control(7, cancelled.clone()).unwrap();
+            dial.route(false).await;
+            dial.asked(false, kept("late")).await;
+            dial.takes(false);
+            dial.succeeds().await;
+            let turn = d.catalog.writes.lock().await;
+            dial.login.settled(dial.latest(), true);
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            assert_eq!(dial.login.holds(), 1);
+            cancelled.store(true, Ordering::Release);
+            if heard {
+                dial.login.cancel_control();
+                assert_eq!(dial.login.holds(), 0);
+            }
+            drop(turn);
+            assert_eq!(dial.unsaved().await, NONE);
+            assert_eq!(stored(d, 0).await, (String::new(), false), "{heard}");
+            assert_eq!(dial.login.holds(), 0);
+        });
+    }
 }
 
 #[test]
@@ -662,8 +702,22 @@ fn the_form_replaces_and_clears_a_saved_password() {
             .await
             .unwrap();
         assert_eq!(stored(d, 0).await, ("two".into(), true));
-        edit(d, 0, json!({}), Some("")).await.unwrap();
-        assert_eq!(stored(d, 0).await, (String::new(), false));
+        // Nothing is noted about a password that is gone, however it went.
+        for (change, password) in [
+            (json!({}), Some("")),
+            (json!({"address":"elsewhere"}), None),
+            (json!({"auth":"agent"}), None),
+            (json!({"protocol":"telnet","user":"","auth":"none"}), None),
+        ] {
+            let back = json!({"address":"moved","protocol":"ssh","user":"u","auth":"password"});
+            edit(d, 0, back, Some("two")).await.unwrap();
+            assert!(noted(d, 0).await);
+            edit(d, 0, change.clone(), password).await.unwrap();
+            assert_eq!(stored(d, 0).await, (String::new(), false), "{change}");
+            assert!(!noted(d, 0).await, "{change}");
+        }
+        let back = json!({"protocol":"ssh","user":"u","auth":"password"});
+        edit(d, 0, back, None).await.unwrap();
         let agent = edit(d, 0, json!({"auth":"agent"}), Some("three")).await;
         assert_eq!(agent, Err("invalid"));
     });

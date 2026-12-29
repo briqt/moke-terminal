@@ -309,8 +309,8 @@ async fn respond(
         _ => HostAnswer::Failed,
     };
     let taken = port.host_answer(id, answer).await;
-    if let (Ok(Decision::Accepted), Some(login)) = (taken, login) {
-        login.settled(id);
+    if let Some(login) = login {
+        login.settled(id, matches!(taken, Ok(Decision::Accepted)));
     }
     // Cancellation can deliver Terminal before this reply. Whichever
     // finishes second can dispose the reclaimed child.

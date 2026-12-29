@@ -404,6 +404,9 @@ impl Catalog {
         } else if base.is_some_and(|base| base.record.password != entry.record.password) {
             self.password_edited(&id);
         }
+        if entry.record.password.is_empty() {
+            entry.extra.remove(PASSWORD_ROUTE);
+        }
         let edit = StoreEdit::HostPut {
             entry: encoded(&entry),
             editing: base.is_some(),
@@ -681,6 +684,6 @@ mod failure_tests;
 #[cfg(test)]
 mod password_tests;
 #[cfg(test)]
-mod wipe_tests;
-#[cfg(test)]
 mod prompt_tests;
+#[cfg(test)]
+mod wipe_tests;

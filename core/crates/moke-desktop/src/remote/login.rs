@@ -490,10 +490,11 @@ impl Login {
 
     pub fn cancel_control(&self) {
         let mut state = self.state.lock().unwrap();
-        if let Some(c) = &mut state.control
-            && c.cancelled.load(Ordering::Acquire)
-            && let Some(abort) = c.abort.take()
-        {
+        if !state.control_cancelled() {
+            return;
+        }
+        state.saving = None;
+        if let Some(abort) = state.control.as_mut().and_then(|c| c.abort.take()) {
             let _ = abort.send(());
         }
     }
@@ -721,10 +722,7 @@ impl Login {
                 s.needs_credential = true;
                 return Err("authInput");
             }
-            if s.control
-                .as_ref()
-                .is_some_and(|c| c.cancelled.load(Ordering::Acquire))
-            {
+            if s.control_cancelled() {
                 return Err("cancelled");
             }
             if s.pending.is_some() {
@@ -1147,14 +1145,21 @@ impl Login {
             _ => Err("unsupported"),
         }
     }
-    /// The kernel has accepted the answer to `id`. If that told it that the login
-    /// succeeded, save the passwords. The terminal does not wait for the disk.
-    pub fn settled(self: &Arc<Self>, id: RequestId) {
-        let hops: Vec<_> = match &self.state.lock().unwrap().saving {
-            Some((request, keep)) if *request == id => {
-                keep.iter().map(|k| (k.jump, k.replaces)).collect()
+    /// Whether the kernel has accepted the answer to `id`. If that told it that
+    /// the login succeeded, save the passwords, or else let go of them. The
+    /// terminal does not wait for the disk.
+    pub fn settled(self: &Arc<Self>, id: RequestId, accepted: bool) {
+        let hops: Vec<_> = {
+            let mut state = self.state.lock().unwrap();
+            if !accepted {
+                state.saving.take_if(|(request, _)| *request == id);
             }
-            _ => return,
+            match &state.saving {
+                Some((request, keep)) if *request == id => {
+                    keep.iter().map(|k| (k.jump, k.replaces)).collect()
+                }
+                _ => return,
+            }
         };
         let login = self.clone();
         tokio::spawn(async move {
@@ -1170,7 +1175,7 @@ impl Login {
     /// Whatever ends the login takes them away under the same lock before.
     fn commit(&self, id: RequestId) -> Option<Vec<Keep>> {
         let mut state = self.state.lock().unwrap();
-        if self.cancel.load(Ordering::Acquire) {
+        if self.cancel.load(Ordering::Acquire) || state.control_cancelled() {
             state.saving = None;
         }
         let (_, keep) = state.saving.take_if(|(request, _)| *request == id)?;
@@ -1208,6 +1213,10 @@ impl Login {
 }
 
 impl State {
+    fn control_cancelled(&self) -> bool {
+        let control = self.control.as_ref();
+        control.is_some_and(|c| c.cancelled.load(Ordering::Acquire))
+    }
     fn next_round(&mut self) {
         self.round += 1;
         self.keep.clear();
