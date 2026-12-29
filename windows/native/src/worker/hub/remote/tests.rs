@@ -1,0 +1,161 @@
+// Copyright (C) 2026 briqt
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Numbers of rows with the same title. No connection is made.
+use super::*;
+use moke_desktop::{
+    control::Desktop,
+    remote::Catalog,
+    window::{Open, Pane, Remote},
+    windows::storage::Storage,
+};
+
+fn hub() -> Hub {
+    let (draw, _) = watch::channel(None);
+    Hub::new(Shared::new(Wake(0)), draw)
+}
+
+fn titles(hub: &mut Hub) -> Vec<String> {
+    hub.publish_groups();
+    let shown = hub.views.iter().filter(|v| v.expires.is_none());
+    shown
+        .map(|v| v.last["title"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+fn local(hub: &mut Hub, id: u64, shell: &str, directory: &str) {
+    let i = hub.ensure(id);
+    let v = &mut hub.views[i];
+    v.item = json!({"id":shell,"name":shell});
+    v.directory = directory.into();
+    v.phase = "ready";
+}
+
+/// Saves one host in a profile of its own and resolves it.
+fn with_host(card: Value, run: impl AsyncFnOnce(&Desktop, moke_desktop::remote::Host)) {
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let own = NEXT.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("moke-rows-{}-{own}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let profile = dir.clone();
+    let desktop = Desktop::new(Catalog::open, move || {
+        let store = Storage::open_profile(&profile).ok()?;
+        Some(Box::new(move |call, claim| store.answer(call, claim).reply))
+    });
+    desktop.handle().block_on(async {
+        desktop.port.tmux_start().await.unwrap();
+        let catalog = &desktop.catalog;
+        catalog.save(&card, &AtomicBool::new(false)).await.unwrap();
+        let list = catalog.list().await.unwrap();
+        let host = catalog.resolve(&list["hosts"][0]).await.unwrap();
+        run(&desktop, host).await;
+        catalog.finish().await;
+    });
+    drop(desktop);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+async fn connected(hub: &mut Hub, id: u64, desktop: &Desktop, host: &moke_desktop::remote::Host) {
+    let link = desktop.sessions.first(host.clone()).await.unwrap();
+    let login = Login::new(
+        desktop.port.clone(),
+        host.clone(),
+        id,
+        desktop.catalog.clone(),
+        Default::default(),
+        |_, _| (),
+    );
+    let i = hub.ensure(id);
+    let v = &mut hub.views[i];
+    v.item = host.card.clone();
+    if v.item["name"] == "" {
+        v.item["name"] = v.item["address"].clone();
+    }
+    v.phase = "starting";
+    v.stage = "connecting";
+    v.login = Some(login);
+    v.link = Some(link);
+}
+
+#[test]
+fn a_restored_tab_is_numbered_the_same_before_and_after_it_connects() {
+    for (name, own, title) in [
+        ("Cedar", "", "Cedar"),
+        ("Cedar", "Review", "Review"),
+        ("", "", "192.0.2.1"),
+    ] {
+        let card = json!({"name":name,"address":"192.0.2.1","port":22,"user":"dev"});
+        with_host(card, async |desktop, host| {
+            let mut hub = hub();
+            let link = desktop.sessions.first(host.clone()).await.unwrap();
+            for id in 1..=3 {
+                let i = hub.ensure(id);
+                let v = &mut hub.views[i];
+                v.item = host.card.clone();
+                v.custom = own.into();
+                v.phase = "failed";
+                v.stage = "disconnected";
+                v.restore = Some(Pane {
+                    open: Open::Host(Remote::capture(&link)),
+                    title: own.into(),
+                    dir: String::new(),
+                });
+            }
+            let want = [
+                title.to_owned(),
+                format!("{title} (2)"),
+                format!("{title} (3)"),
+            ];
+            assert_eq!(titles(&mut hub), want, "restored");
+            for id in [2, 1, 3] {
+                connected(&mut hub, id, desktop, &host).await;
+                assert_eq!(titles(&mut hub), want, "{id} connected");
+            }
+        });
+    }
+}
+
+#[test]
+fn choosing_a_remote_session_takes_no_number_from_the_other_rows() {
+    let card = json!({"name":"Cedar","address":"192.0.2.1","port":22,"user":"dev","tmux":true});
+    with_host(card, async |desktop, host| {
+        let mut hub = hub();
+        connected(&mut hub, 1, desktop, &host).await;
+        let mut plain = host.clone();
+        plain.card["tmux"] = false.into();
+        connected(&mut hub, 2, desktop, &plain).await;
+        connected(&mut hub, 3, desktop, &plain).await;
+        assert_eq!(titles(&mut hub)[1..], ["Cedar", "Cedar (2)"]);
+        assert_eq!(hub.views[0].destination, "pending");
+    });
+}
+
+#[test]
+fn undoing_a_close_brings_the_number_back() {
+    let mut hub = hub();
+    for id in 1..=3 {
+        local(&mut hub, id, "pwsh", r"C:\work\api");
+    }
+    assert_eq!(titles(&mut hub), ["api", "api (2)", "api (3)"]);
+    hub.views[1].expires = Some(Instant::now() + Duration::from_secs(5));
+    assert_eq!(titles(&mut hub), ["api", "api (3)"]);
+    local(&mut hub, 4, "pwsh", r"C:\work\api");
+    assert_eq!(titles(&mut hub), ["api", "api (3)", "api (4)"]);
+    hub.views[1].expires = None;
+    hub.views[1].last = Value::Null;
+    assert_eq!(titles(&mut hub), ["api", "api (2)", "api (3)", "api (4)"]);
+    // Only a session that is gone frees its number.
+    hub.views[1].removed = true;
+    hub.publish_groups();
+    local(&mut hub, 5, "pwsh", r"C:\work\api");
+    hub.publish_groups();
+    assert_eq!(hub.views[4].last["title"], "api (2)");
+}
+
+#[test]
+fn local_shells_in_the_same_directory_are_numbered_together() {
+    let mut hub = hub();
+    local(&mut hub, 1, "pwsh", r"C:\work\api");
+    local(&mut hub, 2, "gitBash", r"D:\api");
+    assert_eq!(titles(&mut hub), ["api", "api (2)"]);
+}
