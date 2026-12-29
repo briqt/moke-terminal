@@ -7,7 +7,7 @@ use super::*;
 use crate::platform::Asked;
 use zeroize::Zeroizing;
 
-/// More than any password. Further characters are ignored.
+/// Maximum UTF-8 bytes in an answer, excluding the line ending.
 const LINE: usize = 1024;
 
 /// The question on show and the line typed so far.
@@ -54,20 +54,29 @@ impl Display {
     /// have meaning only when typed. Return whether this question ended.
     pub fn paste_answer(&mut self, question: u64, text: String) -> Result<bool, InputResult> {
         let text = Zeroizing::new(text);
-        if question == 0 || self.question() != question {
+        let Some(asking) = &self.asking else {
+            return Err(InputResult::Stale);
+        };
+        if self.stage != Stage::Asking || asking.number != question {
             return Err(InputResult::Stale);
         }
         let end = text.find(['\r', '\n']);
-        let mut answer: String = text[..end.unwrap_or(text.len())]
+        // Stream straight into the preallocated line. A return submits even
+        // when the last character of the clipboard would exceed the limit.
+        let mut used = asking.line.len();
+        let answer = text[..end.unwrap_or(text.len())]
             .chars()
             .filter(|c| !c.is_control())
-            .take(LINE)
-            .collect();
-        if end.is_some() {
-            answer.push('\r');
-        }
-        match self.typed(question, Input::Bytes(answer.into_bytes()), Source::User) {
-            InputResult::Accepted => Ok(self.question() != question),
+            .take_while(|c| {
+                used += c.len_utf8();
+                used <= LINE
+            })
+            .chain(end.map(|_| '\r'));
+        match self.edit_answer(answer) {
+            InputResult::Accepted => {
+                self.note_typing();
+                Ok(self.question() != question)
+            }
             other => Err(other),
         }
     }
@@ -101,8 +110,12 @@ impl Display {
         let Ok(typed) = std::str::from_utf8(&bytes) else {
             return InputResult::Accepted;
         };
+        self.edit_answer(typed.chars())
+    }
+
+    fn edit_answer(&mut self, typed: impl Iterator<Item = char>) -> InputResult {
         let mut shown = String::new();
-        for c in typed.chars() {
+        for c in typed {
             let Some(asking) = &mut self.asking else {
                 break;
             };
@@ -239,6 +252,29 @@ mod tests {
             .unwrap()
             .trim()
             .into()
+    }
+
+    #[tokio::test]
+    async fn pasted_answer_fits_the_remaining_bytes_without_skipping_a_scalar() {
+        let port = port();
+        let questions = (0..2)
+            .map(|_| (Hop::Target, question("", "Code: ", false)))
+            .collect();
+        let (session, mut answers) = asked_by(&port, true, questions, None).await;
+        for (tail, expected) in [("字z", ""), ("éz", "é")] {
+            let id = until(&session, Stage::Asking).await;
+            assert_eq!(types_for(&session, id, "a").await, InputResult::Accepted);
+            let prefix = "x".repeat(LINE - 3);
+            let text = format!("{prefix}\x03{tail}\nignored");
+            let submitted = session
+                .turn(move |d| d.paste_answer(id, text))
+                .await
+                .unwrap();
+            assert_eq!(submitted, Ok(true));
+            let answer = hears(&mut answers).await.unwrap();
+            assert_eq!(answer.as_str(), format!("a{prefix}{expected}"));
+        }
+        session.stop();
     }
 
     #[tokio::test]

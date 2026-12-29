@@ -807,11 +807,15 @@ impl Display {
         };
         if result == InputResult::Accepted
             && matches!(source, Source::Key | Source::User | Source::Submit)
-            && self.status.typed(self.now())
         {
-            self.dirty();
+            self.note_typing();
         }
         result
+    }
+    pub(super) fn note_typing(&mut self) {
+        if self.status.typed(self.now()) {
+            self.dirty();
+        }
     }
     pub fn detach(&mut self, binding: i64) {
         let _ = self.terminal.detach_view(binding);
