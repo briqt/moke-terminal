@@ -5,7 +5,10 @@ import re
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from notices import collect, license_files, write
+from notices import REQUIRED, collect, license_files, write
+
+# This desktop module keeps its copyright line in the source file.
+REQUIRED["golang.zx2c4.com/wintun"] = [("wintun.go", "WireGuard LLC")]
 
 allowed = re.compile(
     r"Apache License,? (?:Version )?2\.0|Permission is hereby granted,? free of charge|"
