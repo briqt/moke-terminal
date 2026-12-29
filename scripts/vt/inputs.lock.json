@@ -8,6 +8,11 @@
       "sha256": "ee31659a00637be255009ebfe056a3cd99d7fce08bc4e48dfdabf7e89c95aea6",
       "binary_sha256": "f0bf67c934607dbd08b3933cfeebcd65998a2b67f745fe3fb74b58da002da4d8"
     },
+    "aarch64-linux-gnu": {
+      "url": "https://github.com/jedisct1/minisign/releases/download/2.0.1/minisign-2.0.1-linux.tar.gz",
+      "sha256": "a6e6f0eb5affcd13b730fcd04acc0537c9260ef03eee0b510af2c35255c4273d",
+      "binary_sha256": "1de7708fafa3777ee01626e7a4fbf4f2b28a4f639a07a36a35eb7d06e36643d6"
+    },
     "x86_64-linux-gnu": {
       "url": "https://github.com/jedisct1/minisign/releases/download/2.0.1/minisign-2.0.1-linux.tar.gz",
       "sha256": "a6e6f0eb5affcd13b730fcd04acc0537c9260ef03eee0b510af2c35255c4273d",
@@ -27,6 +32,11 @@
       "url": "https://ziglang.org/download/0.17.1/zig-aarch64-macos-0.17.1.tar.xz",
       "sha256": "75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d",
       "binary_sha256": "bb6397b497438ce9e9d0d668fbfb42e777082f2b0af87ab06dec5ec928e19df5"
+    },
+    "aarch64-linux-gnu": {
+      "url": "https://ziglang.org/download/0.17.1/zig-aarch64-linux-0.17.1.tar.xz",
+      "sha256": "a1546d5646eb184437918d6635ca6b762a0e889eac09cef720ee7a1ed3fe7795",
+      "binary_sha256": "e7eef14c4b674845fa65bbd6ad0dbf82037f6cb4364db7973ed23579a5fc26c0"
     },
     "x86_64-linux-gnu": {
       "url": "https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz",
