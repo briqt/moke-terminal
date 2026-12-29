@@ -146,6 +146,11 @@ fn admission_and_late_selection_do_not_change_the_target() {
         let token = projection::token(&projection::key(&t));
         observe(&link, &t, 1);
         assert_eq!(link.selection(1, &token).unwrap().session, t);
+        assert_eq!(
+            link.project(true, true).default_name("sa\u{345}me"),
+            "sa-me"
+        );
+        assert_eq!(link.project(true, true).default_name("same"), "same-2");
         t.name = "renamed".into();
         observe(&link, &t, 2);
         assert_eq!(link.selection(1, &token), Err("stale"));

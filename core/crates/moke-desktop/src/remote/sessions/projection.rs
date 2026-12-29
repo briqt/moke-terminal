@@ -67,7 +67,7 @@ pub struct Projection {
 
 impl Projection {
     pub fn default_name(&self, label: &str) -> String {
-        super::manage::suggest(label, &self.rows)
+        moke_domain::default_session_name(label, self.rows.iter().map(|row| row.name.as_str()))
     }
 }
 
