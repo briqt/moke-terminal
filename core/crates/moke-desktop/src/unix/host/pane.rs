@@ -14,18 +14,6 @@ use moke_kernel::{
 };
 use moke_vt::engine::Mutation;
 
-/// The macOS and Linux windows have one sentence for a host that cannot be
-/// reached. They get the code of it until they show `message::text`.
-fn known(code: &'static str) -> &'static str {
-    match code {
-        "unknownHost" | "hostRefused" | "hostUnreachable" | "jumpRefused" | "jumpUnreachable"
-        | "beyondJump" | "networkUnreachable" | "connectTimeout" | "reset" | "disconnected"
-        | "protocol" | "timeout" => "connect",
-        "authInput" => "auth",
-        code => code,
-    }
-}
-
 pub(super) struct Pane {
     pub view: u64,
     pub attempt: u64,
@@ -231,6 +219,11 @@ impl Pane {
                 body["moshWait"] = state.into();
                 body["moshSeconds"] = age.into();
             }
+            if self.stage.terminal()
+                && let Some(detail) = login.detail()
+            {
+                body["failureDetail"] = detail.into();
+            }
             body["tmux"] = link.enabled.into();
             body["paneSample"] = self.context.sample.into();
             if link.enabled {
@@ -258,7 +251,7 @@ impl Pane {
         if let Some(s) = snap {
             self.row.observe(s);
         }
-        self.waiting = crate::remote::mosh_wait(snap.and_then(|s|s.mosh));
+        self.waiting = crate::remote::mosh_wait(snap.and_then(|s| s.mosh));
         self.stage = snap.map_or(Stage::Failed, |s| s.stage);
         self.question = snap.map_or(0, |s| s.question);
         self.dirty |= snap.is_some();
@@ -267,6 +260,9 @@ impl Pane {
         }
         if self.stage.terminal() {
             self.wait = None;
+            if let Some((login, _)) = &self.remote {
+                login.closed(snap.and_then(|s| s.failure.as_ref()));
+            }
         }
         self.publish(events);
         if (self.stage == Stage::Ready || self.stage.terminal())
@@ -276,7 +272,10 @@ impl Pane {
                 Ok(Some(json!({"view":self.view})))
             } else {
                 Err(self.remote.as_ref().map_or("shell", |(login, _)| {
-                    known(login.failure(snap.and_then(|s| s.failure.as_ref())))
+                    login.open_failure(
+                        snap.map_or("", |s| s.failure_key.as_str()),
+                        snap.and_then(|s| s.failure.as_ref()),
+                    )
                 }))
             };
             events.complete_open(self.view, id, result);

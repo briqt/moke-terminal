@@ -602,11 +602,27 @@ mod tests {
 fn only_the_intended_command_can_claim_secret_fields() {
     for invalid in [
         r#"{"op":"hosts","pem":"text"}"#,
+        r#"{"op":"saveHost","value":"wrongField"}"#,
+        r#"{"op":"saveHost","password":"one","value":"two"}"#,
         r#"{"op":"saveKey","value":"text"}"#,
         r#"{"op":"answer","view":2,"attempt":1,"ask":4,"value":"text","accept":true}"#,
     ] {
         assert!(Request::parse(invalid.as_bytes()).is_none());
     }
+    for value in ["", "replacement"] {
+        let wire = json!({"op":"saveHost","password":value});
+        let edit = Request::parse(&serde_json::to_vec(&wire).unwrap()).unwrap();
+        assert_eq!(edit.password.unwrap().as_str(), value);
+        assert_eq!(edit.args, json!({"op":"saveHost"}));
+    }
+    let keep = Request::parse(
+        br#"{"op":"answer","view":2,"attempt":1,"ask":4,"value":"text","save":true}"#,
+    )
+    .unwrap();
+    assert!(matches!(
+        keep.prompt,
+        Some(crate::remote::Prompt::SavePassword(_))
+    ));
     let key = Request::parse(br#"{"op":"saveKey","pem":"text","passphrase":"text"}"#).unwrap();
     assert!(key.args.is_null() && key.key.is_some());
     let login =
