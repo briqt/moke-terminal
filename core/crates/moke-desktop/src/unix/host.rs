@@ -261,9 +261,9 @@ impl<W> Drop for Host<W> {
     }
 }
 
-// Quick connections have no persistent profile. Keep trust checks, revision
-// comparisons and authorization at the same commit point as a disk adapter.
-fn temporary_store() -> crate::control::Store {
+/// Quick connections have no persistent profile. Keep trust checks, revision
+/// comparisons and authorization at the same commit point as a disk adapter.
+pub fn temporary_store() -> crate::control::Store {
     let mut data: HashMap<Block, (u64, Option<StoreBytes>)> = HashMap::new();
     Box::new(move |call, claim| match call {
         StoreCall::Read { name, .. } => match data.get(&name) {
