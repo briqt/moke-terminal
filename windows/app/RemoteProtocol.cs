@@ -16,6 +16,7 @@ internal sealed record RemoteHost(string Id, string Revision, string Name, strin
     internal string Route { get; init; } = "";
     internal string Mode { get; init; } = "native";
     internal string Reason { get; init; } = "";
+    internal string ReasonFile { get; init; } = "";
     internal string Aliases { get; init; } = "";
     internal string Unused { get; init; } = "";
     internal string File { get; init; } = "";
@@ -77,7 +78,7 @@ internal sealed record RemoteHost(string Id, string Revision, string Name, strin
         return new(item.Str("id"), item.Str("revision"), item.Str("name"), item.Str("group"),
             item.Str("address"), item.Int("port"), item.Str("user"), last)
         {
-            Source = source, Mode = mode, Reason = item.Str("reason"), Route = item.Str("route"),
+            Source = source, Mode = mode, Reason = item.Str("reason"), ReasonFile = item.Str("reasonFile"), Route = item.Str("route"),
             Protocol = protocol, Charset = item.Str("telnetCharset"), Backspace = item.Str("telnetBackspace"),
             Login = item.Str("loginCommand"), Forwards = item.Str("forwardPorts"),
             Auth = item.Str("auth"), KeyId = item.Str("keyId"), Startup = item.Str("startupCommand"),

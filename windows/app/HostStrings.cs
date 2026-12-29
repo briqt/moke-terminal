@@ -28,8 +28,11 @@ internal static partial class Strings
     };
     internal static string ShowConfig(int count, bool expanded) => expanded
         ? (Zh ? "收起" : "Collapse") : Zh ? $"显示 {count} 台主机" : $"Show {count} hosts";
-    internal static string ConfigReason(string mode, string reason)
+    internal static string ConfigReason(string mode, string reason, string file)
     {
+        if (reason == "systemConfigUnreadable")
+            return Zh ? $"无法读取系统 SSH 配置。请使用本机 ssh。\n{file}"
+                : $"Couldn't read the system SSH configuration. Use local ssh.\n{file}";
         string message = mode == "local" ? (Zh ? "此配置需要在本机终端使用 ssh 连接。" : "Use ssh in a local terminal for this configuration.")
             : (Zh ? "无法使用此配置连接。" : "Can't connect using this configuration.");
         return reason == "" ? message : $"{reason}  ·  {message}";

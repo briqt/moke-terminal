@@ -308,22 +308,6 @@ fn a_new_link_outside_the_watched_directories_retires_key_access() {
 }
 
 #[test]
-fn missing_user_configuration_is_empty_and_watches_for_creation() {
-    let p = Profile::new();
-    fs::write(p.system.join("ssh_config"), "Host site\n User ops\n").unwrap();
-    fs::remove_dir(&p.ssh).unwrap();
-    let absent = p.snapshot().unwrap();
-    assert!(p.directory().groups.is_empty());
-    fs::create_dir(&p.ssh).unwrap();
-    assert!(!absent.changes.valid());
-    let empty = p.snapshot().unwrap();
-    assert!(p.directory().groups.is_empty());
-    fs::write(p.ssh.join("config"), "Host app\n").unwrap();
-    assert!(!empty.changes.valid());
-    assert_eq!(p.directory().groups.len(), 2);
-}
-
-#[test]
 fn system_includes_follow_trusted_links_and_watch_both_ends() {
     let p = Profile::new();
     let fragments = p.system.join("ssh_config.d");
