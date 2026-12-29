@@ -516,9 +516,11 @@ internal sealed class Connection(RemoteHost target)
         {
             var card = value.Field("card");
             if (Attempt != 0 || value.Number("attempt") == 0 || lookup != OpenChoice.Read(card.Field("default")) ||
-                RemoteHost.Read(card) is not { } found || found.Source != lookup.Source ||
+                RemoteHost.Read(card) is not { } found ||
                 found.Id != value.Str("host") || found.Source != value.Str("source") ||
-                (found.Config ? found.Route != value.Str("route") : found.Id != lookup.Key)) return false;
+                // An alias can also be answered by the saved host that leads to the same place.
+                (found.Config ? lookup.Source != "config" || found.Route != value.Str("route") :
+                    lookup.Source == "saved" && found.Id != lookup.Key)) return false;
             Target = found;
             Pending = found.Tmux;
         }
