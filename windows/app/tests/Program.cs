@@ -422,9 +422,14 @@ internal static unsafe class Program
         Expect(add.Y + add.Height, 34);
         CheckDetail();
         CheckRemote();
+        Expect(sizeof(Native.Size), 28);
+        Expect(sizeof(Native.Pointer), 28);
+        Expect(sizeof(Native.Key), 16);
+        Expect(sizeof(KeyMessage), 48);
+        Expect(sizeof(MinMaxInfo), 40);
         if (args is ["--protocol"])
         {
-            Console.WriteLine("Session details, saved hosts and SSH input checks passed");
+            Console.WriteLine("ABI layout, session details, saved hosts and SSH input checks passed");
             return;
         }
         Expect(Native.moke_measure(96, 120, 30, 21, out var normal));
@@ -432,8 +437,6 @@ internal static unsafe class Program
         Expect((int)large.Width, (int)normal.Width * 2);
         Expect((int)large.Height, (int)normal.Height * 2);
         Expect(Native.moke_measure(0, 120, 30, 21, out _), -2);
-        Expect(sizeof(Native.Size), 28);
-        Expect(sizeof(Native.Pointer), 28);
         Expect(Native.moke_measure(96, 120, 30, 0, out var automatic));
         Expect((int)automatic.Width, (int)normal.Width);
         Expect((int)automatic.Height, (int)normal.Height);
