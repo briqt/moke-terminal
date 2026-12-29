@@ -320,6 +320,7 @@ public sealed partial class MainWindow : Window
     private void Open(string? shell = null, SessionRow? duplicate = null, RemoteHost? target = null)
     {
         if (host.Phase != ClosePhase.Ready || keys == null || target?.CanConnect == false) return;
+        if (shell == null && duplicate == null && target == null) target = DefaultHost();
         if (duplicate != null && (duplicate.Remote != null || duplicate.Hidden || !sessions.Contains(duplicate) ||
             duplicate.State.Str("shell").Length == 0)) return;
         if (target != null && target.RouteNetwork != "" && !networkReady)

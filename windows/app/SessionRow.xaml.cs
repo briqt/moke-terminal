@@ -75,7 +75,7 @@ public sealed partial class SessionRow : UserControl
         }
         Item(Strings.Rename, Edit);
         if (Remote == null) Item(Strings.Duplicate, () => Duplicate?.Invoke());
-        if (target?.Tmux == true)
+        if (target?.Tmux == true || target?.Lookup is { Source: "saved" })
         {
             remoteItem = new MenuFlyoutItem { Text = Strings.HostSessions, IsEnabled = false };
             remoteItem.Click += (_, _) => DispatcherQueue.TryEnqueue(() =>
@@ -163,6 +163,7 @@ public sealed partial class SessionRow : UserControl
     internal void Update(JsonElement value)
     {
         State = value.ValueKind == JsonValueKind.Undefined ? default : value.Clone();
+        if (remoteItem != null) remoteItem.Visibility = Remote?.Target.Tmux == true ? Visibility.Visible : Visibility.Collapsed;
         updated = Environment.TickCount64;
         RefreshState();
     }

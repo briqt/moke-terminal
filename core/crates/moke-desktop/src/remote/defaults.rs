@@ -1,0 +1,94 @@
+// Copyright (C) 2026 briqt
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use super::*;
+use crate::local_shell::Target;
+
+pub fn remote_default(value: &Value) -> Option<Target> {
+    let target = serde_json::from_value(value.clone()).ok()?;
+    match &target {
+        Target::Host(id) | Target::SshConfig(id)
+            if !id.trim().is_empty() && !id.chars().any(char::is_control) =>
+        {
+            Some(target)
+        }
+        _ => None,
+    }
+}
+
+fn default_card<'a>(list: &'a Value, target: &Target) -> Result<&'a Value> {
+    let key = match target {
+        Target::Host(_) => "hosts",
+        Target::SshConfig(_) if list["configError"].is_string() => return Err("read"),
+        Target::SshConfig(_) => "config",
+        _ => return Err("invalid"),
+    };
+    let mut found = list[key]
+        .as_array()
+        .ok_or("read")?
+        .iter()
+        .filter(|item| match target {
+            Target::Host(id) => item["id"] == *id,
+            Target::SshConfig(alias) => {
+                item["name"] == *alias
+                    || item["aliases"]
+                        .as_array()
+                        .is_some_and(|names| names.iter().any(|name| name == alias))
+            }
+            _ => false,
+        });
+    let card = found.next().ok_or("missing")?;
+    if found.next().is_some() {
+        return Err("conflict");
+    }
+    if key == "config" && card["mode"] != "native" {
+        return Err("unsupported");
+    }
+    Ok(card)
+}
+
+impl Catalog {
+    /// Only a new default pane follows an alias. A reconnect to an
+    /// established session continues to require its original route.
+    pub async fn resolve_default(&self, value: &Value) -> Result<Host> {
+        let target = remote_default(value).ok_or("invalid")?;
+        let list = self
+            .list_sources(matches!(target, Target::SshConfig(_)))
+            .await?;
+        self.resolve(default_card(&list, &target)?).await
+    }
+}
+
+#[test]
+fn remote_default_uses_only_its_own_source_and_fails_closed() {
+    let mut list = json!({"hosts":[{"id":"saved","name":"build"}],
+        "config":[{"id":"new","name":"renamed","aliases":["build"],"mode":"native"}]});
+    let target = Target::SshConfig("build".into());
+    assert_eq!(default_card(&list, &target).unwrap()["id"], "new");
+    assert_eq!(
+        default_card(&list, &Target::Host("saved".into())).unwrap()["name"],
+        "build"
+    );
+    assert_eq!(
+        default_card(&list, &Target::Host("build".into())),
+        Err("missing")
+    );
+    list["config"][0]["aliases"] = json!([]);
+    assert_eq!(default_card(&list, &target), Err("missing"));
+    list["config"][0]["name"] = "build".into();
+    list["config"][0]["mode"] = "local".into();
+    assert_eq!(default_card(&list, &target), Err("unsupported"));
+    list["configError"] = "read".into();
+    assert_eq!(default_card(&list, &target), Err("read"));
+    for invalid in [
+        json!({}),
+        json!({"host":""}),
+        json!({"sshConfig":"bad\nalias"}),
+        json!({"host":"x","sshConfig":"x"}),
+    ] {
+        assert!(remote_default(&invalid).is_none());
+    }
+    for v in [json!({"host":"id"}), json!({"sshConfig":"build"})] {
+        assert_eq!(json!(remote_default(&v).unwrap()), v);
+    }
+}
