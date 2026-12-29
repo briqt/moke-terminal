@@ -526,6 +526,21 @@ impl Hub {
                     shared.events.complete(id, result.map(Some));
                 });
             }
+            Message::Link {
+                view,
+                id,
+                point,
+                drawn,
+            } => {
+                let link = match self.index(view).filter(|_| self.active == view) {
+                    Some(i) => self.views[i].drawn_link(point, drawn).await,
+                    None => None,
+                };
+                let link = link.map(|l| json!({"url":l.url,"opens":l.opens}));
+                self.shared
+                    .events
+                    .complete(id, Ok(Some(json!({"link":link}))));
+            }
             Message::Cancel => {
                 for login in self.views.iter().filter_map(|v| v.login.as_ref()) {
                     login.cancel_control();
@@ -924,6 +939,17 @@ impl Hub {
                 self.views[i].custom =
                     moke_kernel::session::display_label(job.args["title"].as_str().unwrap().trim());
             }
+            Op::CopyLink => {
+                let i = self.index(view).ok_or("stale")?;
+                let window = self.views[i].window;
+                let url = job.args["url"].as_str().ok_or("invalid")?.to_owned();
+                let shared = self.shared.clone();
+                tokio::spawn(async move {
+                    let result = links::copy(window, url, job.cancel).await;
+                    shared.events.finish(job.id, result);
+                });
+                return Ok(None);
+            }
             #[cfg(debug_assertions)]
             Op::Panic => panic!("test panic"),
             _ => {
@@ -1149,6 +1175,80 @@ impl Hub {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_menu_gets_the_link_of_the_picture_it_was_opened_on() {
+        let kernel = Kernel::new();
+        kernel.handle().block_on(async {
+            tokio::time::timeout(Duration::from_secs(15), async {
+                let mut v = super::super::tests::command_view(&kernel).await;
+                let row = |v: &View, text: &str| {
+                    v.frame.as_ref()?.rows.iter().position(|row| {
+                        let line: String = row.cells.iter().map(|c| c.text.as_str()).collect();
+                        line.trim_end() == text
+                    })
+                };
+                v.write(moke_kernel::session::Input::Bytes(
+                    b"echo see https://example.org/a http://localhost:8080/b\r".to_vec(),
+                ))
+                .await
+                .unwrap();
+                let line = "see https://example.org/a http://localhost:8080/b";
+                while row(&v, line).is_none() {
+                    let snapshot = session::next(v.shell.as_ref()).await.unwrap();
+                    v.shell.as_mut().unwrap().through = snapshot.through;
+                    v.refresh().await.unwrap();
+                }
+                let y = 11 + row(&v, line).unwrap() as i32 * i32::from(v.size.grid().cell_height);
+                let x = |col: i32| v.size.padding() + col * i32::from(v.size.grid().cell_width);
+                let (site, local, text) = (x(6), x(30), x(1));
+                let drawn = crate::graphics::Presented::from(v.draw.borrow().as_ref().unwrap());
+                let shared = v.shared.clone();
+                let (draw, _frames) = watch::channel(None);
+                let mut hub = Hub::new(shared.clone(), draw);
+                hub.views.push(v);
+                hub.active = 1;
+                let open = json!({"url":"https://example.org/a","opens":true});
+                let copy = json!({"url":"http://localhost:8080/b","opens":false});
+                for (id, view, x, drawn, link) in [
+                    (1, 1, site, drawn.clone(), open),
+                    (2, 1, local, drawn.clone(), copy),
+                    (3, 1, text, drawn.clone(), Value::Null),
+                    (4, 1, site, Default::default(), Value::Null),
+                    (5, 2, site, drawn, Value::Null),
+                ] {
+                    let _cancel = shared.events.accept(id).unwrap();
+                    let point = (x, y);
+                    hub.message(
+                        &kernel,
+                        Message::Link {
+                            view,
+                            id,
+                            point,
+                            drawn,
+                        },
+                    )
+                    .await;
+                    let events = crate::tests::drain(&shared.events);
+                    let reply = events.iter().find(|e| e["id"] == id).unwrap();
+                    assert_eq!(
+                        (&reply["status"], &reply["data"]["link"]),
+                        (&json!("ok"), &link)
+                    );
+                }
+                links::copy(1, "https://example.org/a".into(), Default::default())
+                    .await
+                    .unwrap();
+                let copied = exchange(1, None, Default::default(), 0, None)
+                    .await
+                    .unwrap();
+                assert_eq!(copied.text.as_str(), "https://example.org/a");
+                hub.close(&kernel).await;
+            })
+            .await
+            .unwrap()
+        });
+    }
 
     #[test]
     fn attachment_check_retries_early_and_stops_when_the_client_never_appears() {

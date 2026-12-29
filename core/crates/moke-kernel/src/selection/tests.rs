@@ -799,6 +799,7 @@ fn direct_link_uses_proven_spans_without_replacing_the_selection() {
     for cell in [at(f, 0, 4), at(f, 1, 4)] {
         let link = run(link_at(&l, cell)).unwrap().unwrap();
         assert_eq!(link.url, url);
+        assert!(link.opens);
         assert_eq!(
             link.spans,
             [
@@ -840,7 +841,11 @@ fn direct_link_respects_explicit_target_and_open_policy() {
         let label = format!("\x1b]8;;{target}\x07two words\x1b]8;;\x07");
         let l = Local::new(40, 4, label.as_bytes());
         let link = run(link_at(&l, at(l.shot(), 0, 2))).unwrap();
-        assert_eq!(link.map(|h| h.url), opens.then(|| target.to_owned()));
+        assert_eq!(link.as_ref().is_some_and(|l| l.opens), opens);
+        // An address that cannot be reached from here can still be copied.
+        if opens || target.contains("localhost") {
+            assert_eq!(link.unwrap().url, target);
+        }
     }
 }
 

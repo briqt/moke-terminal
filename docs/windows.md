@@ -150,7 +150,10 @@ other connections. Turning it off leaves existing changes in place. In new
 sessions, the wheel sends arrow keys instead.
 
 Hold Ctrl to underline the link under the pointer. Ctrl+click opens it in
-the default browser. Double-click a link or path to select it.
+the default browser. Double-click a link or path to select it. The terminal
+menu of a link starts with **Open link** and **Copy link**. An address that
+the app can't open directly, such as `localhost` on a server, offers only
+**Copy link**.
 
 In a local shell, paste copied files or drag them into the terminal to
 insert their paths. Pasting an image inserts the path of a private temporary

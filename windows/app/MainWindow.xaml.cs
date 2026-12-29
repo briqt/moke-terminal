@@ -123,6 +123,7 @@ public sealed partial class MainWindow : Window
         select.Click += (_, _) => menuAction = "selectAll";
         copy.Click += (_, _) => menuAction = "copy";
         paste.Click += (_, _) => menuAction = "paste";
+        SetupLinkMenu();
         menu.Items.Add(copy);
         menu.Items.Add(paste);
         menu.Items.Add(select);
@@ -135,6 +136,10 @@ public sealed partial class MainWindow : Window
             FocusTerminal();
             if (action.Length == 0 || bound != menuView || current?.Id != menuView) return;
             if (action == "find") OpenFind();
+            else if (action == "openLink") OpenLink(menuView, menuLink);
+            else if (action == "copyLink")
+                host.Send("copyLink", menuView, new() { ["url"] = menuLink },
+                    result => { if (result.Str("status") == "error") ShowError(result.Str("code")); });
             else if (action != "paste") host.Send(action, menuView);
             else
             {
@@ -446,9 +451,10 @@ public sealed partial class MainWindow : Window
         return true;
     }
 
-    private void ShowMenu(Point point)
+    private void ShowMenu(Point point, string link = "", bool opens = false)
     {
         if (!CanType) return;
+        ShowLink(link, opens);
         menuView = bound;
         menuEpoch = inputEpoch;
         pasteTarget = current?.Remote?.PasteTarget();
@@ -632,7 +638,7 @@ public sealed partial class MainWindow : Window
         {
             if (button == 3)
             {
-                ShowMenu(p.Position);
+                ShowLinkMenu(p.Position, packet);
             }
             button = 0;
         }

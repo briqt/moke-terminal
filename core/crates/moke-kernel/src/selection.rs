@@ -286,15 +286,17 @@ fn plan(
     }
 }
 
-/// Directly openable link and its spans in the supplied frame's coordinates.
-pub struct OpenLink {
+/// A link and its spans in the supplied frame's coordinates.
+pub struct Link {
     pub url: String,
+    /// Whether it may be opened without asking. Otherwise it can only be copied.
+    pub opens: bool,
     pub spans: Vec<Span>,
 }
 
 /// A hover or direct click has no selection or confirmation UI. Classify
 /// only proven rows and check the sample again before returning a target.
-pub async fn link_at<A: Access>(access: &A, at: VtFrameCell) -> Result<Option<OpenLink>, VtError> {
+pub async fn link_at<A: Access>(access: &A, at: VtFrameCell) -> Result<Option<Link>, VtError> {
     let (binding, cell) = cell(at)?;
     let Outcome::Done(probe) = access
         .with(move |t| t.inspect_cell(binding, cell))
@@ -320,16 +322,14 @@ pub async fn link_at<A: Access>(access: &A, at: VtFrameCell) -> Result<Option<Op
     else {
         return Ok(None);
     };
-    if !hit.actions.contains(&TextAction::Open) || hit.needs_confirm || hit.may_be_cut {
-        return Ok(None);
-    }
+    let opens = hit.actions.contains(&TextAction::Open) && !hit.needs_confirm && !hit.may_be_cut;
     for span in &mut spans {
         span.row += at.row - probe.point.row;
     }
     if !access.with(move |t| t.inspection_current(&probe)).await? {
         return Ok(None);
     }
-    Ok(hit.url.map(|url| OpenLink { url, spans }))
+    Ok(hit.url.map(|url| Link { url, opens, spans }))
 }
 
 /// Probe, classify outside the session, commit; on changed content resample

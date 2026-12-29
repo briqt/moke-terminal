@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::graphics::Presented;
-use moke_kernel::selection::{OpenLink, VtFrameCell, link_at};
+use moke_kernel::selection::{Link, VtFrameCell, link_at};
 
 #[derive(Default)]
 pub(super) struct Hover {
@@ -28,6 +28,18 @@ fn route(p: Pointer, pressed: bool) -> Route {
         (1, 1) if p.modifiers & 28 == 8 => Route::CheckLink,
         (0 | 2 | 4, 1) if pressed => Route::FinishClick,
         _ => Route::Pass,
+    }
+}
+
+/// Copy a link without touching the selection or a paste in progress.
+pub(super) async fn copy(window: usize, url: String, cancel: Arc<AtomicBool>) -> Result<()> {
+    let write = exchange(window, Some(url), cancel.clone(), 0, None);
+    match tokio::time::timeout(std::time::Duration::from_secs(2), write).await {
+        Ok(result) => result.map(|_| ()),
+        Err(_) => {
+            cancel.store(true, Ordering::Release);
+            Err("clipboard")
+        }
     }
 }
 
@@ -63,9 +75,18 @@ impl View {
         })
     }
 
-    async fn link(&self, point: (i32, i32)) -> Option<OpenLink> {
+    async fn link(&self, point: (i32, i32)) -> Option<Link> {
         let cell = self.link_cell(point)?;
         link_at(&self.shell.as_ref()?.session, cell).await.ok()?
+    }
+
+    /// The link in the picture that was on screen, or none if the view has changed since.
+    pub(super) async fn drawn_link(&self, point: (i32, i32), drawn: Presented) -> Option<Link> {
+        let frame = self.frame.as_ref()?;
+        if !drawn.matches(frame, self.crop_pixels(frame), self.size, self.generation) {
+            return None;
+        }
+        self.link(point).await
     }
 
     pub(super) async fn refresh_hover(&mut self) {
@@ -73,6 +94,7 @@ impl View {
             self.hover.spans = self
                 .link(point)
                 .await
+                .filter(|l| l.opens)
                 .map(|l| l.spans.into())
                 .unwrap_or_default();
         }
@@ -105,9 +127,8 @@ impl View {
                 return Ok(());
             }
             Route::CheckLink => {
-                if self.frame.as_ref().is_some_and(|f| {
-                    drawn.matches(f, self.crop_pixels(f), self.size, self.generation)
-                }) && let Some(link) = self.link((p.x, p.y)).await
+                if let Some(link) = self.drawn_link((p.x, p.y), drawn).await
+                    && link.opens
                     && !self.revoked.load(Ordering::Acquire)
                 {
                     self.hover.pressed = true;

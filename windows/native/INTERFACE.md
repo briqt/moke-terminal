@@ -107,6 +107,8 @@ optional fields use the defaults below. Global commands omit view.
 | `{"op":"close","view":2}` | UI confirms first. Immediately hide the row, return `{"undo":true}`. The last visible session closes without undo and returns false. |
 | `{"op":"undo","view":2}` | Within 5000 ms restore in place. Rebind and focus on success. Error expired otherwise. |
 | `{"op":"copy","view":2}`, `paste`, `selectAll` | Clipboard or selection operation on this view. |
+| `{"op":"link","view":2,"x":120,"y":64}` | Look up the link at a panel position, in the picture shown when the command is sent. Data is `{"link":null}` or `{"link":{"url":"https://…","opens":true}}`. Without `opens`, offer only to copy it. |
+| `{"op":"copyLink","view":2,"url":"https://…"}` | Copy a link from that reply. The selection stays. |
 | `{"op":"dropFiles","view":2,"paths":["C:\\one.txt"]}` | Insert a nonempty list of absolute paths into the focused local shell. |
 | `{"op":"pasteDecision","view":2,"token":7,"accept":true}` | Answer the current paste prompt once. False cancels. |
 
