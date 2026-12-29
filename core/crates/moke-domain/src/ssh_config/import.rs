@@ -5,9 +5,9 @@
 
 use super::list::{Entry, Listing, group_names, read};
 use super::{
-    SshConfigAction as Action, SshConfigChange, SshConfigContext, SshConfigError, SshConfigField,
-    SshConfigGroup, SshConfigImport, SshConfigImported, SshConfigKey, SshConfigKeyUse,
-    SshConfigPreview, SshConfigRow, SshConfigStatus as Status,
+    SshConfigAction as Action, SshConfigChange, SshConfigContext, SshConfigError, SshConfigExtras,
+    SshConfigField, SshConfigGroup, SshConfigImport, SshConfigImported, SshConfigKey,
+    SshConfigKeyUse, SshConfigPreview, SshConfigRow, SshConfigStatus as Status,
 };
 use crate::store::{
     ConfigOrigin, ConfigPlace, Error, NewId, Object, Record, RestoreAuthType, RestoreHost,
@@ -505,9 +505,12 @@ fn preview(
                 add(&mut out.without_username, title);
             }
         }
+        let mut added = Vec::new();
         if !actions.is_empty() {
             target.unused.iter().for_each(|s| add(&mut out.unused, s));
             let jump = jump.filter(|j| !matcher.is_saved_jump(j));
+            let own = actions.contains(&Action::Add).then(|| extras(entry, ""));
+            added.extend(own.into_iter().chain(jump.map(|j| extras(j, &j.title))));
             let own = matcher.asks_key(index).then_some(&target.key_path);
             for path in own.into_iter().chain(jump.map(|j| &j.target.key_path)) {
                 ask_key(&mut out.keys, path, index as u32);
@@ -542,6 +545,7 @@ fn preview(
                 digest_of(entry)
             },
             actions,
+            extras: added.into_iter().flatten().collect(),
             problem: target.problem.clone(),
         };
         if entry.is_code_host() {
@@ -585,6 +589,16 @@ fn preview(
     digest.update(format!("{out:?}"));
     out.revision = hex(digest);
     out
+}
+
+fn extras(entry: &Entry, jump: &str) -> Option<SshConfigExtras> {
+    let target = &entry.target;
+    let any = !target.startup_command.is_empty() || !target.forward_ports.is_empty();
+    any.then(|| SshConfigExtras {
+        jump: jump.to_owned(),
+        startup_command: target.startup_command.clone(),
+        forward_ports: target.forward_ports.clone(),
+    })
 }
 
 fn hex(digest: Sha256) -> String {

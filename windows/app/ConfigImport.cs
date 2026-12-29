@@ -226,7 +226,8 @@ public sealed partial class MainWindow
         name.FontSize = 14;
         var target = Words(row.Target, "Subtle");
         var status = Words("", "Subtle");
-        var state = new StackPanel { Spacing = 4, VerticalAlignment = VerticalAlignment.Center, Children = { status } };
+        var extras = new StackPanel { Spacing = 2 };
+        var state = new StackPanel { Spacing = 4, VerticalAlignment = VerticalAlignment.Center, Children = { status, extras } };
         Cell(line, name, 1);
         Cell(line, target, 2);
         Cell(line, state, 3);
@@ -255,7 +256,7 @@ public sealed partial class MainWindow
             var box = new CheckBox { MinWidth = 0, MinHeight = 0, Padding = new Thickness(0), VerticalAlignment = VerticalAlignment.Center };
             AutomationProperties.SetName(box, row.Name);
             box.Click += (_, _) => { choices.Set(row, box.IsChecked == true); changed(); };
-            foreach (var words in new[] { name, target, status })
+            foreach (var words in new FrameworkElement[] { name, target, status, extras })
                 words.Tapped += (_, _) =>
                 {
                     if (!box.IsEnabled) return;
@@ -272,8 +273,18 @@ public sealed partial class MainWindow
         refresh.Add(() =>
         {
             status.Text = Strings.ImportStatus(row, choices);
-            // An empty cell would leave a gap where the cells are stacked.
-            state.Visibility = status.Text == "" && row.Actions.Length < 2 ? Visibility.Collapsed : Visibility.Visible;
+            // A command can be long. One line of it is shown, and the pointer shows the rest.
+            extras.Children.Clear();
+            foreach (string text in Strings.ImportExtras(row, choices))
+            {
+                var words = new TextBlock { Text = text, Style = StyleFor("Subtle"), TextTrimming = TextTrimming.CharacterEllipsis };
+                ToolTipService.SetToolTip(words, new ToolTip { Content = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap } });
+                extras.Children.Add(words);
+            }
+            // An empty part would leave a gap where the parts are stacked.
+            status.Visibility = status.Text == "" ? Visibility.Collapsed : Visibility.Visible;
+            extras.Visibility = extras.Children.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+            state.Visibility = status.Text == "" && extras.Children.Count == 0 && row.Actions.Length < 2 ? Visibility.Collapsed : Visibility.Visible;
         });
         bool? stacked = null;
         line.SizeChanged += (_, e) =>
@@ -399,6 +410,7 @@ public sealed partial class MainWindow
                     if (chosen == "") --open;
                     chosen = id;
                     name.Visibility = pass.Visibility = Visibility.Collapsed;
+                    pass.Password = "";
                 }
                 Show();
                 ReadHosts();

@@ -891,6 +891,65 @@ fn a_list_holds_only_as_long_as_the_files_say_the_same() {
 }
 
 #[test]
+fn a_list_shows_the_commands_and_ports_that_new_hosts_would_get() {
+    let mut device = Device::new(json!([]));
+    device.accept("Host moved\n  HostName 10.0.0.9\nHost both\n  HostName 10.0.0.7\n");
+    device.edit("both", |h| h.host = "10.0.0.8".into());
+    let text = "
+Host web
+  HostName 10.0.0.1
+  RemoteCommand tmux new -A -s %n
+  LocalForward 8080 localhost:8080
+  LocalForward 5432 localhost:5432
+Host plain
+  HostName 10.0.0.2
+Host moved
+  HostName 10.0.0.3
+  RemoteCommand uptime
+Host both
+  HostName 10.0.0.3
+  RemoteCommand uptime
+Host in
+  HostName 10.0.0.4
+  ProxyJump gate1
+Host gate*
+  RemoteCommand reboot
+";
+    let preview = device.preview(text);
+    let extras = |name: &str| {
+        let shown = row(&preview, name).extras.iter();
+        let shown = shown.map(|e| {
+            (
+                e.jump.clone(),
+                e.startup_command.clone(),
+                e.forward_ports.clone(),
+            )
+        });
+        shown.collect::<Vec<_>>()
+    };
+    let own = |command: &str, ports: &[i32]| (String::new(), command.to_owned(), ports.to_vec());
+    assert_eq!(extras("web"), [own("tmux new -A -s web", &[8080, 5432])]);
+    assert_eq!(extras("plain"), []);
+    // An update leaves both alone. This one can also be saved as a new host.
+    assert_eq!(row(&preview, "moved").actions, [Action::Update]);
+    assert_eq!(extras("moved"), []);
+    assert_eq!(row(&preview, "both").actions, [Action::Update, Action::Add]);
+    assert_eq!(extras("both"), [own("uptime", &[])]);
+    // Its jump host has no row to show it.
+    assert_eq!(extras("in"), [("gate1".into(), "reboot".into(), vec![])]);
+
+    // What is shown is what is saved.
+    device.accept(text);
+    assert_eq!(device.record("web")["startupCommand"], "tmux new -A -s web");
+    assert_eq!(device.record("web")["forwardPorts"], "8080, 5432");
+    assert_eq!(device.record("gate1")["startupCommand"], "reboot");
+    assert_eq!(device.record("moved")["startupCommand"], "");
+    // The jump host is there now, and nothing more comes along with it.
+    let again = device.preview(&text.replace("10.0.0.4", "10.0.0.5"));
+    assert_eq!(row(&again, "in").extras, []);
+}
+
+#[test]
 fn a_key_is_named_by_its_file_with_either_separator() {
     let device = Device::new(json!([]));
     let named = |path: &str| {

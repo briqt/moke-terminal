@@ -82,6 +82,23 @@ internal static partial class Strings
         }
     }
 
+    /// <summary>What would run or listen by itself once the host is saved. An update leaves the settings alone.</summary>
+    internal static IEnumerable<string> ImportExtras(ImportRow row, ImportChoices choices)
+    {
+        foreach (var extras in row.Extras.Where(e => e.Jump != "" || choices.Action(row) == "add"))
+        {
+            string Line(string name, string value) => extras.Jump == "" ? Zh ? $"{name}：{value}" : $"{name}: {value}" :
+                Zh ? $"跳板机 {extras.Jump} 的{name}：{value}" : $"{name} of jump host {extras.Jump}: {value}";
+            if (extras.Command != "") yield return Line(Startup, Plain(extras.Command));
+            if (extras.Ports != "") yield return Line(ForwardPorts, extras.Ports);
+        }
+    }
+
+    // A file from elsewhere could turn the text around or hide a part of it.
+    private static string Plain(string text) => string.Concat(text.Select(c =>
+        c != '\t' && char.GetUnicodeCategory(c) is System.Globalization.UnicodeCategory.Control or System.Globalization.UnicodeCategory.Format
+            ? $"\\u{(int)c:X4}" : c.ToString()));
+
     private static string ImportProblem(JsonElement problem)
     {
         string name = problem.Str("name");

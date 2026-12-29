@@ -475,7 +475,9 @@ id, the name, address, port, user and `via`, and a `status`: new, imported,
 sameAsSaved, changed, changedBoth, sameName, needsUsername or unsupported. Only
 offer what `actions` lists, `add` or `update`, the usual one first. `checked` is
 the first choice. `digest` changes with anything the import would save for the
-row or its jump host, also what the row does not show. `brings` names the row of
+row or its jump host, also what the row does not show. `extras` holds the
+`startupCommand` and `forwardPorts` that only a new host gets. Show them, those
+with a `jump` for either action and the others for `add`. `brings` names the row of
 a jump host that comes along, and `waitsFor` one the user has to choose first.
 `changes` and `problem` explain the status. `codeHosts` are left out of the
 groups but can be chosen by id. `keys` lists the private key files with the rows

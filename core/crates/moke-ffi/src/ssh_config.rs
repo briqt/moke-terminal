@@ -48,6 +48,15 @@ pub struct SshConfigRow {
     pub problem: Option<SshConfigProblem>,
     #[uniffi(default = "")]
     pub digest: String,
+    #[uniffi(default = [])]
+    pub extras: Vec<SshConfigExtras>,
+}
+
+#[uniffi::remote(Record)]
+pub struct SshConfigExtras {
+    pub jump: String,
+    pub startup_command: String,
+    pub forward_ports: Vec<i32>,
 }
 
 #[uniffi::remote(Enum)]

@@ -759,6 +759,24 @@ internal static unsafe class Program
         choices = choices.On(List(one.Replace("C:", "D:")));
         Check("k", "");
 
+        // A command and forwarded ports are only saved with a new host, or with a jump host that comes along.
+        choices = new ImportChoices(JsonDocument.Parse("""
+            {"revision":"a","codeHosts":[],"groups":[{"name":"config","rows":[
+              {"id":0,"name":"web","status":"changedBoth","actions":["update","add"],"extras":[
+                {"jump":"","startupCommand":"tmux \u202Enew","forwardPorts":[8080,5432]},
+                {"jump":"gate1","startupCommand":"reboot","forwardPorts":[]}]},
+              {"id":1,"name":"plain","status":"new","checked":true,"actions":["add"],"extras":[]}]}]}
+            """).RootElement);
+        string Shown(uint id) => string.Join(" | ", Strings.ImportExtras(choices.Row(id), choices));
+        bool chinese = Strings.Language == "zh";
+        string gate = chinese ? "跳板机 gate1 的启动命令：reboot" : "Startup command of jump host gate1: reboot";
+        Says(0, gate, "Commands of an update");
+        choices.Pick(choices.Row(0), "add");
+        // What would change how the rest reads is written out.
+        Says(0, (chinese ? "启动命令：tmux \\u202Enew | 转发端口：8080, 5432 | " : "Startup command: tmux \\u202Enew | Forward ports: 8080, 5432 | ") + gate, "Commands of a new host");
+        Says(1, "", "Commands of a plain host");
+        void Says(uint id, string expected, string what) { if (Shown(id) != expected) throw new Exception($"{what}: {Shown(id)}"); }
+
         // The reasons of the kernel that are no settings are put into words.
         foreach (string reason in new[] { "Unknown", "Encoding" })
         {

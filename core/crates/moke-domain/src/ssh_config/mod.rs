@@ -118,6 +118,18 @@ pub struct SshConfigRow {
     /// Stands for all that would be saved for it and its jump host, also what is not in the list
     /// by itself. Empty if it cannot be chosen.
     pub digest: String,
+    /// What runs or listens by itself once a host is saved, for the user to see beforehand.
+    pub extras: Vec<SshConfigExtras>,
+}
+
+/// Settings that only a new host gets. An update leaves them as they are.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SshConfigExtras {
+    /// The jump host they are for, if that is saved along with the row and has none of its own.
+    /// Empty for the host of the row, which only gets them when it is added.
+    pub jump: String,
+    pub startup_command: String,
+    pub forward_ports: Vec<i32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

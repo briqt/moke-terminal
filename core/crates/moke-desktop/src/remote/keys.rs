@@ -217,6 +217,10 @@ impl Catalog {
             let path = input.options["path"].as_str().ok_or("keyFile")?.to_owned();
             let text = reading(&FILES, move || read_file(&path)).await;
             input.pem = text.map_err(|_| "keyFile")?;
+            // Reading can take seconds. Do not take the slot for nothing.
+            if cancel.load(Ordering::Acquire) {
+                return Err("cancelled");
+            }
         }
         let reuse = input.options["reuse"] == true;
         // Bound generation separately so it cannot block logins or disk operations.

@@ -10,9 +10,12 @@ namespace MokeTerminal;
 
 internal sealed record ImportChange(string Field, string From, string To);
 
+/// <summary>What only a new host gets. With a jump host it is for that one, which comes along without a row.</summary>
+internal sealed record ImportExtras(string Jump, string Command, string Ports);
+
 internal sealed record ImportRow(uint Id, string Name, string Address, int Port, string User, string Via,
     string Status, bool Checked, string[] Actions, uint? Brings, uint? WaitsFor, string SavedName,
-    string Digest, ImportChange[] Changes, JsonElement Problem)
+    string Digest, ImportExtras[] Extras, ImportChange[] Changes, JsonElement Problem)
 {
     internal string Target => (User.Length == 0 ? "" : User + "@") +
         (Port == 22 ? Address : Address.Contains(':') ? $"[{Address}]:{Port}" : $"{Address}:{Port}");
@@ -29,7 +32,8 @@ internal sealed record ImportRow(uint Id, string Name, string Address, int Port,
         return new((uint)row.Number("id"), row.Str("name"), row.Str("address"), row.Int("port"), row.Str("user"),
             string.Join(" · ", List(row.Field("via"), v => v.GetString())), row.Str("status"), row.Flag("checked"),
             List(row.Field("actions"), v => v.GetString()!), Row(row.Field("brings")), Row(row.Field("waitsFor")),
-            row.Str("savedName"), row.Str("digest"), List(row.Field("changes"), c => new ImportChange(c.Str("field"), c.Str("from"), c.Str("to"))),
+            row.Str("savedName"), row.Str("digest"), List(row.Field("extras"), e => new ImportExtras(e.Str("jump"), e.Str("startupCommand"),
+                string.Join(", ", List(e.Field("forwardPorts"), p => p.GetInt32())))), List(row.Field("changes"), c => new ImportChange(c.Str("field"), c.Str("from"), c.Str("to"))),
             row.Field("problem").ValueKind == JsonValueKind.Object ? row.Field("problem").Clone() : default);
     }
 }

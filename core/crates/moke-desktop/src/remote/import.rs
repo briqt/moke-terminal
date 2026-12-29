@@ -254,7 +254,9 @@ fn describe(preview: &SshConfigPreview, roots: &Roots, picked: bool) -> Value {
             "port":row.port,"user":row.username,"via":row.via,"status":status(row.status),
             "checked":row.checked,"actions":row.actions.iter().map(action).collect::<Vec<_>>(),
             "brings":row.brings,"waitsFor":row.waits_for,"savedName":row.saved_name,
-            "digest":row.digest,"changes":row.changes.iter().map(change).collect::<Vec<_>>(),
+            "digest":row.digest,"extras":row.extras.iter().map(|e| json!({"jump":e.jump,
+                "startupCommand":e.startup_command,"forwardPorts":e.forward_ports})).collect::<Vec<_>>(),
+            "changes":row.changes.iter().map(change).collect::<Vec<_>>(),
             "problem":row.problem.as_ref().map(|p| problem(p, roots))})
     };
     let rows = |rows: &[SshConfigRow]| rows.iter().map(row).collect::<Vec<_>>();
