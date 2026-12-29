@@ -34,6 +34,19 @@ use windows_sys::Win32::{
 const LIMIT: usize = 1 << 20;
 const DEPTH: usize = 16;
 
+/// An isolated run can opt into a process-specific test pipe. Never
+/// discover a personal agent or fall back to another provider here.
+pub(crate) fn isolated_agent() -> moke_ssh::Agent {
+    #[cfg(debug_assertions)]
+    {
+        let pipe = PathBuf::from(format!(r"\\.\pipe\moke-test-ssh-{}", std::process::id()));
+        if std::env::var_os("SSH_AUTH_SOCK").as_deref() == Some(pipe.as_os_str()) {
+            return moke_ssh::Agent::Path(pipe);
+        }
+    }
+    moke_ssh::Agent::Disabled
+}
+
 fn account() -> Result<String> {
     let mut name = [0u16; 512];
     let mut host = [0u16; 256];

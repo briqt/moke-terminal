@@ -761,7 +761,8 @@ impl View {
                 self.sync_visibility().await?;
                 self.paint();
             }
-            Message::Answer { .. }
+            Message::SaveKey(..)
+            | Message::Answer { .. }
             | Message::Bound(..)
             | Message::Shutdown
             | Message::Cancel

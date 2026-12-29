@@ -23,6 +23,12 @@ internal sealed record RemoteHost(string Id, string Revision, string Name, strin
     internal bool SystemGroup { get; init; }
     internal bool Hidden { get; init; }
     internal bool Tmux { get; init; }
+    internal string Auth { get; init; } = "password";
+    internal string KeyId { get; init; } = "";
+    internal string Startup { get; init; } = "";
+    internal string JumpId { get; init; } = "";
+    internal JumpHost? Jump { get; init; }
+    internal string Destination(bool via) => via && Jump != null ? Jump.Target : Endpoint(User, Address, Port, true);
     internal bool Config => Source == "config";
     internal bool CanConnect => Mode == "native";
     internal string Label => Name.Length == 0 ? Address : Name;
@@ -42,7 +48,7 @@ internal sealed record RemoteHost(string Id, string Revision, string Name, strin
         string source = item.Str("source");
         bool config = source == "config";
         string mode = config ? item.Str("mode") : "native";
-        if ((!config && (source != "saved" || item.Str("auth") != "password")) ||
+        if ((!config && (source != "saved" || item.Str("auth") is not ("password" or "key" or "agent"))) ||
             mode is not ("native" or "local" or "blocked") ||
             item.Str("id").Length == 0 || item.Str("revision").Length == 0) return null;
         if (config && (item.Str("name").Length == 0 || item.Str("file").Length == 0 ||
@@ -54,10 +60,16 @@ internal sealed record RemoteHost(string Id, string Revision, string Name, strin
             : "";
         long last = item.Field("last") is { ValueKind: JsonValueKind.Number } time &&
             time.TryGetInt64(out long value) ? value : 0;
+        var jump = item.Field("jump");
+        string jumpId = item.Str("jumpHostId");
         return new(item.Str("id"), item.Str("revision"), item.Str("name"), item.Str("group"),
             item.Str("address"), item.Int("port"), item.Str("user"), last)
         {
             Source = source, Mode = mode, Reason = item.Str("reason"), Route = item.Str("route"),
+            Auth = item.Str("auth"), KeyId = item.Str("keyId"), Startup = item.Str("startupCommand"),
+            JumpId = jumpId,
+            Jump = !config && jumpId != "" && jump.Str("id") == jumpId ?
+                new JumpHost(jump.Str("user"), jump.Str("address"), jump.Int("port")) : null,
             Tmux = !config && item.Flag("tmux"),
             File = item.Str("file"), Line = item.Int("line"), Aliases = Names(item.Field("aliases")),
             Unused = Names(item.Field("unused")), SystemGroup = item.Flag("system"), Hidden = item.Flag("hidden")
@@ -146,17 +158,30 @@ internal sealed record RemoteCatalog(string State, ulong Generation, bool Busy, 
     }
 }
 
+internal sealed record JumpHost(string User, string Address, int Port)
+{
+    internal string Target => RemoteHost.Endpoint(User, Address, Port, true);
+}
+
 internal sealed record LoginQuestion(ulong Attempt, ulong Ask, bool Trust, string Target,
     string Algorithm, string Fingerprint)
 {
+    internal bool Passphrase { get; init; }
+    internal bool Jump { get; init; }
+
     internal static LoginQuestion? Read(JsonElement value, RemoteHost host)
     {
         string kind = value.Str("kind");
-        if (value.Number("attempt") == 0 || value.Number("ask") == 0 || kind is not ("trust" or "password") ||
-            value.Str("address") != host.Address || value.Int("port") != host.Port || value.Str("user") != host.User ||
+        bool via = value.Flag("jump");
+        var jump = via ? host.Jump : null;
+        if (via && jump == null) return null;
+        if (value.Number("attempt") == 0 || value.Number("ask") == 0 || kind is not ("trust" or "password" or "passphrase") ||
+            value.Str("address") != (jump?.Address ?? host.Address) || value.Int("port") != (jump?.Port ?? host.Port) ||
+            value.Str("user") != (jump?.User ?? host.User) ||
             (kind == "trust" && (value.Str("algorithm").Length == 0 || value.Str("fingerprint").Length == 0))) return null;
         return new(value.Number("attempt"), value.Number("ask"), kind == "trust",
-            RemoteHost.Endpoint(host.User, host.Address, host.Port, true), value.Str("algorithm"), value.Str("fingerprint"));
+            host.Destination(via), value.Str("algorithm"), value.Str("fingerprint"))
+            { Jump = via, Passphrase = kind == "passphrase" };
     }
 
     internal static void Wipe(ArrayBufferWriter<byte> bytes)
@@ -255,6 +280,7 @@ internal sealed class Connection(RemoteHost target)
 {
     internal RemoteHost Target { get; } = target;
     internal ulong Command { get; private set; }
+    internal ulong ClearedFingerprint { get; set; }
     internal ulong Attempt { get; private set; }
     internal LoginQuestion? Question { get; private set; }
     internal bool Cancelling { get; private set; }

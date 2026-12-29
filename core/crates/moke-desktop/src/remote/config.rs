@@ -134,6 +134,9 @@ async fn scan(
 }
 
 impl Source {
+    pub(super) fn isolated(&self) -> bool {
+        self.profile.is_some()
+    }
     pub(super) fn new(profile: Option<PathBuf>) -> Self {
         Self {
             profile,

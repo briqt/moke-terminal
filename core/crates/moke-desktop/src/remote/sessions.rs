@@ -378,7 +378,8 @@ impl Sessions {
             .values()
             .filter(|l| {
                 let host = &l.host.target.host;
-                l.enabled && (!directory.persistent.contains(&host.id) || directory.group(host).1)
+                l.enabled
+                    && (!directory.persistent.contains(&host.id) || directory.changed(&l.host))
             })
             .cloned()
             .collect::<Vec<_>>();
@@ -525,7 +526,10 @@ impl Sessions {
         let Some(link) = self.get(&scope) else { return };
         let stamp = match self.catalog.reconnect(&link.host).await {
             Ok(_) => Some(scope.target_stamp.clone()),
-            Err("missing" | "conflict" | "unsupported") => None,
+            Err(
+                "missing" | "conflict" | "unsupported" | "jumpMissing" | "jumpChain" | "jumpCycle"
+                | "jumpUnsupported" | "jumpKeyMissing" | "keyMissing",
+            ) => None,
             Err(_) => return,
         };
         let _ = self

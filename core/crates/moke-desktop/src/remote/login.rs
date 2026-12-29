@@ -9,9 +9,9 @@ use moke_kernel::{
     port::{ConfiguredSsh, Port, configured_fingerprint_key},
 };
 use moke_ssh::{
-    Hop, SshError,
+    Agent, Hop, SshError,
     known_hosts::{HostStatus, Lookup},
-    local::{ConfiguredAuth, LocalEvent, LocalSsh},
+    local::{ConfiguredAuth, Identities, LocalEvent, LocalSsh},
 };
 use std::sync::Mutex as Lock;
 use tokio::sync::oneshot;
@@ -28,6 +28,13 @@ struct Question {
     tx: oneshot::Sender<Prompt>,
 }
 
+struct ChangedKey {
+    key: String,
+    saved: String,
+    presented: String,
+    jump: bool,
+}
+
 #[derive(Default)]
 struct State {
     pending: Option<Question>,
@@ -35,8 +42,10 @@ struct State {
     write: Option<(RequestId, u64)>,
     system: Option<Lookup>,
     authenticated: bool,
+    jump: bool,
+    agent_problem: Option<&'static str>,
     failure: Option<&'static str>,
-    change: Option<(String, String)>,
+    change: Option<ChangedKey>,
 }
 
 pub struct Login {
@@ -72,7 +81,62 @@ impl Login {
     }
     pub fn port(self: &Arc<Self>) -> Result<Port> {
         let Some(config) = &self.host.config else {
-            return Ok(self.base.clone());
+            let target = self.host.target.clone();
+            let use_agent = self.host.card["auth"] == "agent";
+            let jump_agent = self.host.card["jump"]["auth"] == "agent";
+            if !use_agent && !jump_agent {
+                return Ok(self.base.clone());
+            }
+            let owner = Arc::downgrade(self);
+            let isolated = self
+                .catalog
+                .config
+                .as_ref()
+                .is_some_and(config::Source::isolated);
+            // The terminal's port also serves its independent management logins.
+            // Each one checks the captured route again before signing.
+            return Ok(self
+                .base
+                .clone()
+                .with_local_ssh(Arc::new(move |op, expected, hop| {
+                    if expected != &target {
+                        return Err(SshError::Cancelled);
+                    }
+                    let jump = hop == Hop::Jump;
+                    if !(if jump { jump_agent } else { use_agent }) {
+                        return Ok(None);
+                    }
+                    let owner = owner.clone();
+                    Ok(Some(LocalSsh {
+                        known_hosts: Default::default(),
+                        identities: Some(Identities {
+                            agent: if isolated {
+                                crate::config::isolated_agent()
+                            } else {
+                                Agent::System
+                            },
+                            files: Some(vec![]),
+                            ..Default::default()
+                        }),
+                        report: Arc::new(move |event| {
+                            let Some(login) = owner.upgrade().filter(|l| l.attempt == op.serial)
+                            else {
+                                return;
+                            };
+                            let code = match event {
+                                LocalEvent::AgentRefused => "agentRefused",
+                                LocalEvent::AgentUnavailable => "agentUnavailable",
+                                LocalEvent::AgentEmpty => "agentEmpty",
+                                LocalEvent::Rejected { .. } => "keyRejected",
+                                _ => return,
+                            };
+                            let mut state = login.state.lock().unwrap();
+                            if state.jump == jump {
+                                state.agent_problem = Some(code);
+                            }
+                        }),
+                    }))
+                })));
         };
         if !config.valid() {
             return Err("conflict");
@@ -141,7 +205,7 @@ impl Login {
     async fn recheck(&self) -> Result<()> {
         if let Some(config) = &self.host.config {
             config.recheck().await?;
-        } else if self.host.card["tmux"] == true {
+        } else {
             self.catalog.reconnect(&self.host).await?;
         }
         if self.live() { Ok(()) } else { Err("conflict") }
@@ -161,14 +225,80 @@ impl Login {
             return "conflict";
         }
         state.failure.unwrap_or(match error {
+            Some(AuthFailed) if self.host.config.is_none() => {
+                let hop = if state.jump {
+                    &self.host.card["jump"]
+                } else {
+                    &self.host.card
+                };
+                match hop["auth"].as_str() {
+                    Some("key") => "keyRejected",
+                    Some("agent") => state.agent_problem.unwrap_or("agentLogin"),
+                    _ => "auth",
+                }
+            }
             Some(AuthFailed | AuthInput) => "auth",
             Some(HostKeyChanged | OtherHostKey) => "changed",
             Some(HostKeyRejected) => "refused",
+            _ if state.authenticated => "opening",
             _ => "connect",
         })
     }
+    pub fn on_jump(&self) -> bool {
+        self.state.lock().unwrap().jump
+    }
+    fn hop(&self, jump: bool) -> Result<&moke_domain::RouteHost> {
+        if jump {
+            self.host.target.jump.as_ref().ok_or("conflict")
+        } else {
+            Ok(&self.host.target.host)
+        }
+    }
     pub fn change(&self) -> Option<(String, String)> {
-        self.state.lock().unwrap().change.clone()
+        self.state
+            .lock()
+            .unwrap()
+            .change
+            .as_ref()
+            .map(|c| (c.saved.clone(), c.presented.clone()))
+    }
+
+    /// Only the rejected handshake identifies the record. The UI echoes
+    /// the displayed value, never a storage key or a replacement fingerprint.
+    pub async fn clear_fingerprint(
+        &self,
+        attempt: u64,
+        jump: bool,
+        saved: &str,
+        cancel: &AtomicBool,
+    ) -> Result<()> {
+        let mut guard = self.catalog.writes.lock().await;
+        let key = {
+            let s = self.state.lock().unwrap();
+            let change = s.change.as_ref().ok_or("stale")?;
+            if self.attempt != attempt
+                || change.jump != jump
+                || change.saved != saved
+                || s.failure != Some("changed")
+            {
+                return Err("stale");
+            }
+            change.key.clone()
+        };
+        self.catalog.read(Block::Trust).await?;
+        self.catalog
+            .submit(
+                &mut guard,
+                StoreEdit::TrustSet {
+                    key,
+                    expected: Some(saved.to_owned()),
+                    waiter: None,
+                },
+                cancel,
+            )
+            .await?;
+        self.state.lock().unwrap().change = None;
+        Ok(())
     }
     fn dismiss(&self, id: RequestId) {
         (self.notify)(
@@ -225,7 +355,13 @@ impl Login {
         }
         Ok(())
     }
-    async fn question(&self, id: RequestId, key: Option<(&str, &str)>) -> Result<Prompt> {
+    async fn question(
+        &self,
+        id: RequestId,
+        jump: bool,
+        kind: &str,
+        key: Option<(&str, &str)>,
+    ) -> Result<Prompt> {
         let (tx, rx) = oneshot::channel();
         {
             let mut s = self.state.lock().unwrap();
@@ -233,9 +369,9 @@ impl Login {
             if s.pending.is_some() {
                 return Err("busy");
             }
-            let e = &self.host.target.host.endpoint;
+            let e = &self.hop(jump)?.endpoint;
             let mut fields = json!({"attempt":self.attempt,"ask":id.generation,
-                "kind":if key.is_some(){"trust"}else{"password"},
+                "kind":kind,"jump":jump,
                 "address":e.address,"port":e.port,"user":e.username});
             if let Some((algorithm, fp)) = key {
                 fields["algorithm"] = algorithm.into();
@@ -254,6 +390,7 @@ impl Login {
     async fn verify(
         &self,
         id: RequestId,
+        jump: bool,
         algorithm: &str,
         fingerprint: &str,
         legacy: Option<&str>,
@@ -262,7 +399,12 @@ impl Login {
         self.recheck().await?;
         let config = self.host.config.as_ref();
         let alias = config.and_then(|c| c.known_hosts.alias.as_deref());
-        let key = configured_fingerprint_key(&self.host.target, alias);
+        let key = if jump {
+            let e = &self.hop(true)?.endpoint;
+            moke_domain::fingerprint_key(&e.address, e.port, None)
+        } else {
+            configured_fingerprint_key(&self.host.target, alias)
+        };
         let (raw, _) = self.catalog.read(Block::Trust).await?;
         let trust = parse(raw.as_ref()).map_err(|_| "read")?;
         let stored = trust[&key].as_str();
@@ -280,7 +422,12 @@ impl Login {
         };
         let decision = host_key_decision(stored, fingerprint, legacy);
         if let HostKeyDecision::Changed { saved } = &decision {
-            self.state.lock().unwrap().change = Some((saved.clone(), fingerprint.to_owned()));
+            self.state.lock().unwrap().change = Some(ChangedKey {
+                key: key.clone(),
+                saved: saved.clone(),
+                presented: fingerprint.to_owned(),
+                jump,
+            });
         }
         let (ask, write) = verification(
             &decision,
@@ -290,7 +437,8 @@ impl Login {
         )?;
         if ask
             && !matches!(
-                self.question(id, Some((algorithm, fingerprint))).await?,
+                self.question(id, jump, "trust", Some((algorithm, fingerprint)))
+                    .await?,
                 Prompt::Trust(true)
             )
         {
@@ -334,6 +482,76 @@ impl Login {
             notice: None,
         })
     }
+    async fn authenticate(&self, id: RequestId, jump: bool) -> Result<HostAnswer> {
+        self.recheck().await?;
+        let hop = self.hop(jump)?;
+        let mut answer = match &hop.auth {
+            moke_domain::RouteAuth::Password => {
+                let card = if jump {
+                    &self.host.card["jump"]
+                } else {
+                    &self.host.card
+                };
+                if card["auth"] != "password" {
+                    return Err("agentLogin");
+                }
+                let Prompt::Password(pass) = self.question(id, jump, "password", None).await?
+                else {
+                    return Err("invalid");
+                };
+                (None, pass)
+            }
+            moke_domain::RouteAuth::Key { id: key_id, .. } => {
+                let mut key = {
+                    let guard = self.catalog.writes.lock().await;
+                    self.catalog
+                        .stored_keys(&guard)
+                        .await?
+                        .into_iter()
+                        .find(|k| &k.record.id == key_id)
+                        .ok_or("keyMissing")?
+                        .record
+                };
+                let pem = Zeroizing::new(std::mem::take(&mut key.private_key_pem));
+                let mut pass = Zeroizing::new(std::mem::take(&mut key.passphrase));
+                if moke_ssh::keys::is_encrypted(&pem) {
+                    if pass.is_empty() {
+                        let Prompt::Password(input) =
+                            self.question(id, jump, "passphrase", None).await?
+                        else {
+                            return Err("invalid");
+                        };
+                        pass = input;
+                    }
+                    // Keep local decryption errors distinct from server rejection.
+                    static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+                    let permit = SLOTS.acquire().await.map_err(|_| "cancelled")?;
+                    self.check(id, &self.state.lock().unwrap())?;
+                    tokio::task::spawn_blocking(move || {
+                        let _permit = permit;
+                        moke_ssh::keys::load_private_key(&pem, Some(&pass))
+                            .map_err(keys::problem)?;
+                        Ok::<_, &'static str>((Some(pem), pass))
+                    })
+                    .await
+                    .map_err(|_| "invalidKey")??
+                } else {
+                    (Some(pem), pass)
+                }
+            }
+            _ => return Err("unsupported"),
+        };
+        self.recheck().await?;
+        self.check(id, &self.state.lock().unwrap())?;
+        let pass = std::mem::take(&mut *answer.1);
+        Ok(match answer.0 {
+            Some(mut pem) => HostAnswer::Key {
+                pem: std::mem::take(&mut *pem),
+                passphrase: Some(pass),
+            },
+            None => HostAnswer::Password { value: pass },
+        })
+    }
     async fn respond(
         &self,
         id: RequestId,
@@ -343,17 +561,30 @@ impl Login {
         self.check(id, &self.state.lock().unwrap())?;
         match request {
             HostRequest::Prepare => Ok(HostAnswer::Commands {
-                startup: None,
+                startup: self.host.card["startupCommand"]
+                    .as_str()
+                    .filter(|s| !s.is_empty() && self.host.card["tmux"] != true)
+                    .map(str::to_owned),
                 login: String::new(),
                 trust_wait: true,
             }),
-            HostRequest::Route { jump: false, .. } => {
+            HostRequest::Route { jump, .. } => {
+                self.hop(jump)?;
+                {
+                    let mut state = self.state.lock().unwrap();
+                    self.check(id, &state)?;
+                    if state.jump != jump {
+                        state.agent_problem = None;
+                    }
+                    state.jump = jump;
+                }
                 let host = if self.host.config.is_some() {
                     self.recheck().await?;
                     self.host.clone()
                 } else {
                     self.catalog.reconnect(&self.host).await?
                 };
+                self.check(id, &self.state.lock().unwrap())?;
                 Ok(HostAnswer::Route {
                     target: host.target,
                     epoch: 0,
@@ -361,24 +592,23 @@ impl Login {
                 })
             }
             HostRequest::Verify {
-                jump: false,
+                jump,
                 algorithm,
                 fingerprint,
                 legacy,
             } => {
-                self.verify(id, &algorithm, &fingerprint, legacy.as_deref(), deadline)
-                    .await
+                self.verify(
+                    id,
+                    jump,
+                    &algorithm,
+                    &fingerprint,
+                    legacy.as_deref(),
+                    deadline,
+                )
+                .await
             }
-            HostRequest::Authenticate { jump: false } if self.host.config.is_none() => {
-                self.catalog.reconnect(&self.host).await?;
-                let Prompt::Password(mut password) = self.question(id, None).await? else {
-                    return Err("invalid");
-                };
-                self.catalog.reconnect(&self.host).await?;
-                self.check(id, &self.state.lock().unwrap())?;
-                Ok(HostAnswer::Password {
-                    value: std::mem::take(&mut *password),
-                })
+            HostRequest::Authenticate { jump } if self.host.config.is_none() => {
+                self.authenticate(id, jump).await
             }
             HostRequest::Authenticated { .. } => {
                 self.recheck().await?;
@@ -387,7 +617,7 @@ impl Login {
                 state.authenticated = true;
                 Ok(HostAnswer::Done)
             }
-            HostRequest::Banner { jump: false, .. } => Ok(HostAnswer::Done),
+            HostRequest::Banner { .. } => Ok(HostAnswer::Done),
             _ => Err("unsupported"),
         }
     }
@@ -495,12 +725,23 @@ fn finishing_an_independent_login_does_not_cancel_its_command() {
     let saved = draft(
         &json!({"address":"node","user":"user","tmux":true}),
         "host".into(),
+        None,
     )
     .unwrap();
     let command = Arc::new(AtomicBool::new(false));
     let auth = Login::new(
         kernel.port.clone(),
-        Catalog::saved(saved.record, 0).unwrap(),
+        Host {
+            card: card(&saved, &[]),
+            config: None,
+            remembered: None,
+            lineage: 0,
+            target: EffectiveTarget {
+                host: route_host(&saved.record),
+                jump: None,
+                network: None,
+            },
+        },
         1,
         catalog,
         command.clone(),

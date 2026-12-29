@@ -201,7 +201,7 @@ fn answer_store(disk: Arc<Disk>, routes: Arc<Mutex<Routes>>, call: StoreCall) ->
     let hosts = matches!(
         call,
         StoreCall::Write {
-            name: Block::Hosts,
+            name: Block::Hosts | Block::Keys,
             ..
         }
     );

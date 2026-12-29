@@ -182,8 +182,18 @@ impl Authentication {
         let certs = self.certificates(&ids, &report, open_file.as_ref()).await?;
         let (mut client, agents) = match ids.agent.identities(handle.agent_session_binding()).await
         {
-            Some((client, agents)) => (Some(client), agents),
-            None => (None, Vec::new()),
+            Some((client, agents)) => {
+                if agents.is_empty() {
+                    report(LocalEvent::AgentEmpty);
+                }
+                (Some(client), agents)
+            }
+            None => {
+                if !matches!(ids.agent, crate::Agent::Disabled) {
+                    report(LocalEvent::AgentUnavailable);
+                }
+                (None, Vec::new())
+            }
         };
         let paths = ids.files.as_ref().unwrap_or(&ids.defaults);
         let mut tried = HashSet::new();

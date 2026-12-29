@@ -120,6 +120,8 @@ impl AsyncHooks for Hooks {
             report: Arc::new(move |event| {
                 let mut seen = events.lock().unwrap();
                 match event {
+                    LocalEvent::AgentUnavailable => seen.steps.push("unavailable"),
+                    LocalEvent::AgentEmpty => seen.steps.push("empty"),
                     LocalEvent::Host(status) => seen.lookups.push((hop, status.status)),
                     LocalEvent::File { problem, .. } => seen.problems.push(problem),
                     _ => (),
@@ -597,6 +599,40 @@ fn disconnect_ends_a_pending_passphrase() {
             hooks.events.lock().unwrap().steps,
             ["verify", "check", "ask"]
         );
+    })
+}
+
+#[test]
+fn agent_listing_distinguishes_a_broken_connection_from_an_empty_list() {
+    run(async {
+        for empty in [false, true] {
+            let (agent, mut fake) = tokio::io::duplex(4096);
+            let mut hooks = Hooks::new();
+            hooks.agent = Agent::Memory(Arc::new(Mutex::new(Some(agent))));
+            let hooks = Arc::new(hooks);
+            let serve = async move {
+                if empty {
+                    for kind in [27, 11] {
+                        let n = fake.read_u32().await.unwrap();
+                        assert!((1..4096).contains(&n));
+                        let mut frame = vec![0; n as usize];
+                        fake.read_exact(&mut frame).await.unwrap();
+                        assert_eq!(frame[0], kind);
+                        if kind == 27 {
+                            fake.write_all(&[0, 0, 0, 1, 5]).await.unwrap();
+                        } else {
+                            fake.write_all(&[0, 0, 0, 5, 12, 0, 0, 0, 0]).await.unwrap();
+                        }
+                    }
+                }
+            };
+            let connect = hooks.connect();
+            let (result, ()) =
+                tokio::join!(login(&connect, Hop::Target, Server::default(), None), serve);
+            assert_eq!(result.err(), Some(SshError::AuthFailed));
+            let expected = if empty { "empty" } else { "unavailable" };
+            assert_eq!(hooks.events.lock().unwrap().steps.last(), Some(&expected));
+        }
     })
 }
 

@@ -127,6 +127,10 @@ fn clear_memory(h: &mut RestoreHost) {
     h.tmux_target_stamp.clear();
     h.tmux_session_name.clear()
 }
+/// Device-local authentication preference outside the portable host record.
+/// Editors that do not offer an agent omit this field.
+pub const USE_SSH_AGENT: &str = "useSshAgent";
+
 pub fn put_host(
     rows: &mut Vec<Stored<RestoreHost>>,
     mut next: Stored<RestoreHost>,
@@ -153,6 +157,10 @@ pub fn put_host(
             draft.tmux_session_name.clone_from(&live.tmux_session_name);
         } else {
             clear_memory(draft)
+        }
+        if let Some(choice) = next.extra.get(USE_SSH_AGENT) {
+            let enabled = choice.as_bool().ok_or(Error::Invalid)?;
+            rows[i].extra.insert(USE_SSH_AGENT.into(), enabled.into());
         }
     } else if draft.persistence != RestoreSessionPersistence::Tmux {
         clear_memory(draft)

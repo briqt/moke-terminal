@@ -22,7 +22,16 @@ public sealed partial class MainWindow
     private Control? paneFocus;
     private PasswordBox? password;
     private (SessionRow? Row, ulong Attempt, ulong ServerQuestion, string Stage, LoginQuestion? Prompt,
-        bool Pending, bool Cancelling, string Error, string OldKey, string NewKey) pane;
+        bool Pending, bool Cancelling, string Error, string OldKey, string NewKey, bool Jump) pane;
+
+    private static string LoginError(Connection login, bool jump)
+    {
+        string message = Strings.HostError(login.Error);
+        if (login.Target.Config || login.Error is "" or "cancelled") return message;
+        bool via = jump || login.Error is "jumpKeyMissing" or "jumpUnsupported" or "jumpChain" or "jumpCycle";
+        string endpoint = login.Target.Destination(via);
+        return (via && login.Target.Jump != null ? Strings.JumpHost + "  " : "") + endpoint + "\n" + message;
+    }
 
     private bool StartConnection(SessionRow row, JsonObject? open = null)
     {
@@ -48,7 +57,7 @@ public sealed partial class MainWindow
             {
                 // A rejected open may retire its provisional view before the error arrives.
                 if (open != null && login.Attempt == 0 && result.Str("status") == "error")
-                    ShowError("ssh", Strings.HostError(login.Error));
+                    ShowError("ssh", LoginError(login, false));
                 return;
             }
             if (open != null && !result.Ok() && login.Attempt == 0)
@@ -59,7 +68,7 @@ public sealed partial class MainWindow
                 {
                     if (host.Closing || login.Attempt != 0 || login.Command != 0) return;
                     if (sessions.Contains(row)) Remove(row, false);
-                    if (!cancelled) ShowError("ssh", Strings.HostError(login.Error));
+                    if (!cancelled) ShowError("ssh", LoginError(login, false));
                 });
                 return;
             }
@@ -122,7 +131,7 @@ public sealed partial class MainWindow
         var stage = login?.Management != null ? "managing" : login?.Stage;
         var nextPane = login == null ? default :
             (row, login.Attempt, login.ServerQuestion, stage!, login.ActiveQuestion, login.Command != 0,
-                login.Cancelling, login.Error, row!.State.Str("oldFingerprint"), row.State.Str("newFingerprint"));
+                login.Cancelling, login.Error, row!.State.Str("oldFingerprint"), row.State.Str("newFingerprint"), row.State.Flag("jump"));
         if (login is { Choosing: true } && pane.Row == row && pane.Attempt == login.Attempt && chooser != null)
         {
             pane = nextPane;
@@ -161,19 +170,24 @@ public sealed partial class MainWindow
         else if (login.Stage == "disconnected")
         {
             bool staleConfig = login.Target.Config && login.Error is "conflict" or "missing";
-            string message = staleConfig ? Strings.ConfigChanged : Strings.HostError(login.Error);
-            if (login.Error == "changed")
+            string message = staleConfig ? Strings.ConfigChanged : LoginError(login, pane.Jump);
+            bool cleared = login.Attempt != 0 && login.ClearedFingerprint == login.Attempt;
+            if (cleared) message = Strings.KeyCleared;
+            else if (login.Error == "changed")
             {
                 if (pane.OldKey.Length != 0) message += $"\n{Strings.PreviousKey}  {pane.OldKey}";
                 if (pane.NewKey.Length != 0) message += $"\n{Strings.NewKey}  {pane.NewKey}";
             }
-            if (login.Command == 0)
+            void Restart()
             {
-                void Restart()
-                {
-                    if (current == row && !row.Hidden && host.Phase == ClosePhase.Ready &&
-                        login.Command == 0 && login.Stage == "disconnected") StartConnection(row);
-                }
+                if (current == row && !row.Hidden && host.Phase == ClosePhase.Ready &&
+                    login.Command == 0 && login.Stage == "disconnected") StartConnection(row);
+            }
+            if (!cleared && login.Command == 0 && login.Error == "changed" &&
+                pane.OldKey.Length != 0 && pane.NewKey.Length != 0)
+                OfferFingerprintClear(row, login, Restart);
+            else if (login.Command == 0)
+            {
                 ConnectionBar.Children.Add(Bar(message, false,
                     staleConfig ? (Strings.Hosts, ShowHosts) : (Strings.Reconnect, Restart),
                     (Strings.ClosePane, () => RequestClose(row))));
@@ -226,7 +240,7 @@ public sealed partial class MainWindow
             Text = question.Trust ? Strings.TrustHost : Strings.SignIn,
             FontSize = 16, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 6, 0, 0)
         });
-        LoginFields.Children.Add(new TextBlock { Text = question.Target, TextWrapping = TextWrapping.Wrap });
+        LoginFields.Children.Add(new TextBlock { Text = (question.Jump ? Strings.JumpHost + "  " : "") + question.Target, TextWrapping = TextWrapping.Wrap });
         if (question.Trust)
         {
             LoginFields.Children.Add(new Border
@@ -241,8 +255,9 @@ public sealed partial class MainWindow
         }
         else
         {
-            password = new PasswordBox { Header = Strings.Password, PasswordRevealMode = PasswordRevealMode.Hidden };
-            AutomationProperties.SetName(password, Strings.Password);
+            string label = question.Passphrase ? Strings.Passphrase : Strings.Password;
+            password = new PasswordBox { Header = label, PasswordRevealMode = PasswordRevealMode.Hidden };
+            AutomationProperties.SetName(password, label);
             password.KeyDown += (_, e) =>
             {
                 if (e.Key != VirtualKey.Enter) return;

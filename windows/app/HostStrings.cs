@@ -54,6 +54,30 @@ internal static partial class Strings
     internal static string UserName => Zh ? "用户名" : "Username";
     internal static string Address => Zh ? "主机地址" : "Host address";
     internal static string Port => Zh ? "端口" : "Port";
+    internal static string Authentication => Zh ? "认证方式" : "Authentication";
+    internal static string PrivateKey => Zh ? "私钥" : "Private key";
+    internal static string AuthName(string auth) => auth switch
+    {
+        "key" => PrivateKey,
+        "agent" => Zh ? "密钥代理" : "SSH agent",
+        _ => Password
+    };
+    internal static string AddKey => Zh ? "添加密钥" : "Add key";
+    internal static string SelectKey => Zh ? "选择密钥" : "Select a key";
+    internal static string KeyMissing => Zh ? "密钥已删除" : "Key deleted";
+    internal static string JumpHost => Zh ? "跳板机" : "Jump host";
+    internal static string Via(string name) => Zh ? $"经 {name}" : $"Via {name}";
+    internal static string JumpMissing => Zh ? "跳板机已删除" : "Jump host deleted";
+    internal static string Startup => Zh ? "启动命令" : "Startup command";
+    internal static string CopyPublicKey => Zh ? "复制公钥" : "Copy public key";
+    internal static string KeySource => Zh ? "密钥来源" : "Key source";
+    internal static string FromFile => Zh ? "从文件导入" : "Import from file";
+    internal static string ChooseKey => Zh ? "选择私钥文件" : "Choose private key file";
+    internal static string PasteKey => Zh ? "粘贴私钥" : "Paste private key";
+    internal static string GenerateKey => Zh ? "在本机生成" : "Generate on this device";
+    internal static string Algorithm => Zh ? "算法" : "Algorithm";
+    internal static string Passphrase => Zh ? "私钥口令" : "Key passphrase";
+    internal static string RememberPassphrase => Zh ? "保存口令" : "Save passphrase";
     internal static string PasswordOnConnect => Zh ? "SSH 连接时输入密码。" : "Enter your password when connecting over SSH.";
     internal static string Multiplexer => Zh ? "终端复用" : "Terminal multiplexer";
     internal static string NoMux => Zh ? "不使用" : "None";
@@ -145,8 +169,22 @@ internal static partial class Strings
     internal static string Password => Zh ? "密码" : "Password";
     internal static string Connect => Zh ? "连接" : "Connect";
     internal static string Fingerprint => Zh ? "主机指纹" : "Host key";
-    internal static string PreviousKey => Zh ? "原指纹" : "Previous fingerprint";
-    internal static string NewKey => Zh ? "新指纹" : "New fingerprint";
+    internal static string PreviousKey => Zh ? "已保存" : "Saved";
+    internal static string TargetHost => Zh ? "目标主机" : "Destination";
+    internal static string ChangedKey(string target) => Zh ?
+        $"{target} 的主机密钥与已保存的不同，可能不是同一台服务器，已拒绝连接。" :
+        $"The key of {target} differs from the saved one. This may be a different server. Connection rejected.";
+    internal static string CheckKey => Zh ? "仅当确认服务器更换过密钥时，才清除已保存的主机指纹。" :
+        "Clear the saved fingerprint only if you know the server’s key was replaced.";
+    internal static string ClearSavedKey => Zh ? "清除已保存的主机指纹" : "Clear saved host fingerprint";
+    internal static string ClearKey => Zh ? "清除" : "Clear";
+    internal static string ClearKeyConfirm(string target) => Zh ?
+        $"清除为 {target} 保存的主机指纹？下次连接时会按新主机处理。" :
+        $"Clear the fingerprint saved for {target}? The next connection treats it as a new host.";
+    internal static string ClearKeyFailed => Zh ? "无法清除主机指纹，请重试。" : "Could not clear the host fingerprint. Try again.";
+    internal static string KeyRecordChanged => Zh ? "已保存的指纹有变更，未清除。" : "The saved fingerprint changed. It was not cleared.";
+    internal static string KeyCleared => Zh ? "已清除主机指纹。" : "Host fingerprint cleared.";
+    internal static string NewKey => Zh ? "本次连接" : "This connection";
     internal static string Cancelling => Zh ? "正在取消…" : "Cancelling…";
     internal static string LoginStage(string stage) => stage switch
     {
@@ -169,6 +207,28 @@ internal static partial class Strings
         "changed" => Zh ? "主机指纹已变更，连接已中止。请核实服务器身份。" :
             "The host key changed. Connection stopped. Verify the server’s identity.",
         "refused" => Zh ? "未信任此主机，连接已中止。" : "Host key rejected. Connection stopped.",
+        "jumpCycle" => Zh ? "跳板机形成循环。" : "The jump hosts form a loop.",
+        "jumpChain" => Zh ? "仅支持一台跳板机。" : "Only one jump host is supported.",
+        "jumpMissing" => Zh ? "跳板机已删除。请重新选择。" : "The jump host was deleted. Select another host.",
+        "jumpUnsupported" => Zh ? "不支持此跳板机的连接设置。" : "This jump host’s connection settings are unsupported.",
+        "jumpKeyMissing" => Zh ? "未找到跳板机的私钥。" : "The jump host’s private key is missing.",
+        "selectKey" => Zh ? "请选择私钥。" : "Select a private key.",
+        "keyMissing" => Zh ? "未找到私钥。请重新选择。" : "Private key not found. Select another key.",
+        "keyFile" => Zh ? "无法读取私钥文件。" : "Could not read the private key file.",
+        "keyRead" => Zh ? "无法读取已保存的密钥。" : "Could not read saved keys.",
+        "keyName" => Zh ? "请填写密钥名称。" : "Enter a key name.",
+        "keySize" => Zh ? "私钥超过 256 KiB。" : "The private key exceeds 256 KiB.",
+        "keyExists" => Zh ? "密钥名称已使用。" : "This key name is already in use.",
+        "wrongPassphrase" => Zh ? "私钥口令错误。" : "Incorrect key passphrase.",
+        "passphraseRequired" => Zh ? "请输入私钥口令。" : "Enter the key passphrase.",
+        "invalidKey" => Zh ? "私钥无效或格式不受支持。" : "Invalid or unsupported private key.",
+        "generate" => Zh ? "无法生成密钥。" : "Could not generate a key.",
+        "keyRejected" => Zh ? "服务器未接受此密钥。" : "The server did not accept the key.",
+        "agentLogin" => Zh ? "无法使用密钥代理登录。" : "Could not sign in using the SSH agent.",
+        "agentUnavailable" => Zh ? "无法连接密钥代理。" : "Could not reach the SSH agent.",
+        "agentEmpty" => Zh ? "密钥代理中暂无密钥。" : "The SSH agent has no keys.",
+        "agentRefused" => Zh ? "密钥代理拒绝签名。" : "The SSH agent declined to sign.",
+        "opening" => Zh ? "登录成功，无法打开终端。" : "Signed in but could not open a terminal.",
         "auth" => Zh ? "登录失败。请检查用户名和凭据。" : "Sign-in failed. Check your username and credentials.",
         "write" => Zh ? "无法保存更改。" : "Could not save changes.",
         "read" => Zh ? "无法读取主机数据。" : "Could not read host data.",
