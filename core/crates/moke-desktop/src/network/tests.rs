@@ -339,6 +339,14 @@ fn desktop_tailnet() {
             }
             let destination = d.catalog.resolve(&card).await.unwrap();
             d.networks.check_host(&destination.target).await.unwrap();
+            let view = d.networks.status().await.unwrap();
+            assert_eq!(view["state"], "running");
+            assert!(
+                view["networks"][0]["node"]["ips"]
+                    .as_array()
+                    .is_some_and(|ips| !ips.is_empty())
+            );
+            assert!(!view.to_string().contains("test-only"));
             let peers = d.network.devices(id).await.unwrap();
             assert_eq!(peers.len(), 1);
             assert_eq!(peers[0].hostname, "peer");
