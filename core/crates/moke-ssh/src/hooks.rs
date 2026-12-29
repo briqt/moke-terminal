@@ -64,7 +64,20 @@ pub struct Question {
     pub echo: bool,
 }
 
+/// What was said about a failed connection, besides the error that classifies
+/// it. A server chooses its own text. None of this contains a credential.
+pub enum Fault<'a> {
+    /// The system's error for the address or the name.
+    System(&'a std::io::Error),
+    /// The jump host opened no connection to the target.
+    BeyondJump(&'a str),
+    /// The server's reason for closing the connection.
+    Server(&'a str),
+}
+
 pub trait AsyncHooks: Send + Sync + 'static {
+    /// Called before the failure itself is returned, without waiting.
+    fn fault(&self, _: Hop, _: Fault<'_>) {}
     /// A configured hop checks both sources of trust before using its allowed methods.
     fn configured_auth(&self, _: Hop) -> Option<ConfiguredAuth> {
         None
@@ -143,6 +156,9 @@ impl AsyncHooks for Expecting {
             return Box::pin(async { Err(SshError::OtherHostKey) });
         }
         self.hooks.verify_host_key(hop, key)
+    }
+    fn fault(&self, hop: Hop, fault: Fault<'_>) {
+        self.hooks.fault(hop, fault)
     }
     fn before_dial(&self, hop: Hop) -> Hook<()> {
         self.hooks.before_dial(hop)

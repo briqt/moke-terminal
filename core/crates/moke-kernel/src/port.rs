@@ -81,8 +81,13 @@ impl ConfiguredSsh {
     }
 }
 
+/// Hears what the system or a server said about a failed connection, on the
+/// connection's own task. The kernel neither keeps nor logs it.
+pub type FaultReport = dyn Fn(OperationId, moke_ssh::Hop, moke_ssh::hooks::Fault<'_>) + Send + Sync;
+
 #[derive(Clone)]
 pub struct Port {
+    pub(crate) faults: Option<Arc<FaultReport>>,
     pub(crate) local_ssh: Option<Arc<LocalSshResolver>>,
     pub(crate) configured_ssh: Option<Arc<ConfiguredSsh>>,
     pub(crate) handle: Handle,
@@ -148,6 +153,7 @@ impl Port {
             handle: handle.clone(),
             interactive_credential_timeout: None,
             credential_prompt: false,
+            faults: None,
             local_ssh: None,
             configured_ssh: None,
             #[cfg(feature = "vt")]
@@ -177,6 +183,13 @@ impl Port {
     /// this port. Other callers keep the normal authentication deadline.
     pub fn with_interactive_credential_timeout(mut self, timeout: Duration) -> Self {
         self.interactive_credential_timeout = Some(timeout);
+        self
+    }
+
+    /// Report the details of failed connections made through this port.
+    /// Without it only their classified error is known.
+    pub fn with_fault_report(mut self, report: Arc<FaultReport>) -> Self {
+        self.faults = Some(report);
         self
     }
 

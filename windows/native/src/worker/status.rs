@@ -341,6 +341,9 @@ impl View {
             }
             value["jump"] = login.on_jump().into();
             value["question"] = self.shell.as_ref().map_or(0, |s| s.question).into();
+            if ended && let Some(detail) = login.detail() {
+                value["failureDetail"] = detail.into();
+            }
             if let Some((old, new)) = login.change() {
                 value["oldFingerprint"] = old.into();
                 value["newFingerprint"] = new.into();
