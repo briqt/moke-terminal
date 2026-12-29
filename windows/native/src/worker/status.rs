@@ -4,7 +4,7 @@
 use super::*;
 use crate::shell::Foreground;
 use moke_domain::desktop_session::{self, Activity, Signal, Title, Titles};
-use moke_kernel::session::ProgramStatus;
+use moke_kernel::session::{ProgramStatus, display_label};
 use moke_vt::{
     engine::EngineEffect,
     status::{ProgramNeed, ProgramState},
@@ -203,11 +203,11 @@ impl View {
                 match &e.effect {
                     EngineEffect::Bell => s.alert = Some(String::new()),
                     EngineEffect::Notification(title, body) => {
-                        s.alert = Some(if body.is_empty() {
-                            title.clone().unwrap_or_default()
+                        s.alert = Some(display_label(if body.is_empty() {
+                            title.as_deref().unwrap_or_default()
                         } else {
-                            body.clone()
-                        })
+                            body
+                        }))
                     }
                     _ => continue,
                 }
@@ -215,13 +215,11 @@ impl View {
             }
         }
         if snapshot.title != self.title {
-            self.title = snapshot
-                .title
-                .chars()
-                .filter(|c| !c.is_control())
-                .take(256)
-                .collect();
-            s.changed = true;
+            let title = display_label(&snapshot.title);
+            if self.title != title {
+                self.title = title;
+                s.changed = true;
+            }
         }
     }
     pub(super) fn publish(&mut self, titles: &mut Titles) {

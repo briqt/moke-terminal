@@ -38,7 +38,7 @@ pub use mosh::{MoshOptions, MoshText};
 pub use paste::{Paste, PastePreview};
 pub use ssh::{SshOptions, Start};
 pub(crate) use ssh::{address, command};
-pub use status::ProgramStatus;
+pub use status::{ProgramStatus, display_label};
 use std::sync::{Mutex, atomic::Ordering};
 use std::{pin::Pin, sync::Arc, time::Duration};
 pub use telnet::{TelnetCoding, TelnetOptions};

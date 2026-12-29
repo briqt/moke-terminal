@@ -816,14 +816,8 @@ impl Hub {
             }
             Op::Rename => {
                 let i = self.index(view).ok_or("missing")?;
-                self.views[i].custom = job.args["title"]
-                    .as_str()
-                    .unwrap()
-                    .trim()
-                    .chars()
-                    .filter(|c| !c.is_control())
-                    .take(256)
-                    .collect();
+                self.views[i].custom =
+                    moke_kernel::session::display_label(job.args["title"].as_str().unwrap().trim());
             }
             #[cfg(debug_assertions)]
             Op::Panic => panic!("test panic"),
