@@ -140,11 +140,16 @@ async fn scan(
     let slot = CAP.try_acquire().map_err(|_| "busy")?;
     let job = tokio::task::spawn_blocking(move || {
         let _slot = slot;
-        let snapshot = Snapshot::read(profile, |changes| {
-            if let Some(tx) = observe {
+        let snapshot = match observe {
+            Some(tx) => Snapshot::for_listing(profile, |changes| {
                 let _ = tx.send(changes);
-            }
-        })?;
+            })?,
+            None => Snapshot::read(profile, |_| {})?,
+        };
+        // The incomplete route cannot identify an equivalent saved host.
+        if snapshot.system_failure.is_some() {
+            saved.clear();
+        }
         // A record this client cannot use cannot stand in for a configuration card.
         // Imported names can match an old destination. Keep live configuration
         // entries available independently of those saved copies.
@@ -261,6 +266,12 @@ impl Source {
                 .any(|v| v["id"].as_str().is_some_and(|id| groups.contains_key(id)))
         }) {
             return Err("conflict");
+        }
+        if snapshot.system_failure.is_some() {
+            groups.clear();
+            if items.is_empty() {
+                out["configError"] = "read".into();
+            }
         }
         out["config"] = Value::Array(items);
         out["missingIncludes"] = directory.missing_includes.into();
@@ -430,7 +441,12 @@ fn describe(
         ])
     };
     let hops = row.via.iter().map(|(_, p)| peer(p)).collect::<Vec<_>>();
-    let route = hash(json!([peer(&row.target), hops]));
+    // A display-only route must stay distinct even if the system file
+    // disappears before a client tries to resolve an old reference.
+    let route = match &snapshot.system_failure {
+        Some(path) => hash(json!(["systemConfigUnreadable", id, path])),
+        None => hash(json!([peer(&row.target), hops])),
+    };
     let revision = hash(json!([revision, id, route]));
     let reason = |p: &moke_domain::SshConfigProblem| match &p.reason {
         SshConfigReason::Setting { name } | SshConfigReason::Line { name, .. } => name.clone(),
@@ -439,6 +455,7 @@ fn describe(
         SshConfigReason::Refused { .. } => "RefuseConnection".into(),
     };
     let (mode, why) = match &row.usage {
+        _ if snapshot.system_failure.is_some() => ("local", "systemConfigUnreadable".into()),
         SshConfigUse::Blocked(p) => ("blocked", reason(p)),
         SshConfigUse::Local(p) => ("local", reason(p)),
         SshConfigUse::Evaluated => match Settings::new(&snapshot.roots, &row.target) {
@@ -452,13 +469,15 @@ fn describe(
     } else {
         ""
     };
-    Ok(
-        json!({"source":"config","id":id,"revision":revision,"name":name,"group":label,
+    let mut card = json!({"source":"config","id":id,"revision":revision,"name":name,"group":label,
         "address":p.address,"port":p.port,"user":p.username,
         "file":snapshot.roots.display(&row.file),"line":row.line,"aliases":row.names[1..],
         "mode":mode,"reason":why,"unused":row.unused,"route":route,
-        "system":matches!(group,SshConfigSource::System),"hidden":hidden}),
-    )
+        "system":matches!(group,SshConfigSource::System),"hidden":hidden});
+    if let Some(path) = &snapshot.system_failure {
+        card["reasonFile"] = path.as_str().into();
+    }
+    Ok(card)
 }
 
 struct Settings {
@@ -614,6 +633,7 @@ mod tests {
             b"Host build alias\n HostName box\n IdentityFile ~/.ssh/private-one\n IdentityFile ~/.ssh/private-two\n StrictHostKeyChecking yes\nHost other\n ProxyCommand arbitrary\n".to_vec()}];
         let snapshot = Snapshot {
             roots,
+            system_failure: None,
             files,
             context: SshConfigContext {
                 home: home.to_str().unwrap().into(),

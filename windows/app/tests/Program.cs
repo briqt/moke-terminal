@@ -402,6 +402,14 @@ internal static unsafe class Program
             (string)file.Reference()["source"] != "config" || file.Reference().Count != 3 ||
             RemoteHost.Draft(file, "", "", "u", "example.invalid", "22", out _) != "unsupported")
             throw new Exception("Configuration changed identity or permitted a write");
+        var incomplete = RemoteHost.Read(Parse("""
+            {"source":"config","id":"a","revision":"r2","name":"entry","file":"config","line":2,"route":"partial",
+             "mode":"local","reason":"systemConfigUnreadable","reasonFile":"site/route.conf"}
+            """)) ?? throw new Exception("Missing local-only host");
+        var explanation = Strings.ConfigReason(incomplete.Mode, incomplete.Reason, incomplete.ReasonFile);
+        if (incomplete.CanConnect || incomplete.File != "config" || !explanation.Contains("site/route.conf") ||
+            explanation.Contains("systemConfigUnreadable"))
+            throw new Exception("Unreadable system configuration lost the source or allowed a connection");
         var remote = new Connection(file);
         remote.Begin(1);
         if (remote.Snapshot(Parse("""{"source":"saved","host":"a","attempt":2,"stage":"ready"}""")) ||

@@ -343,7 +343,7 @@ public sealed partial class MainWindow
         Add(target.Target);
         Add($"{target.File}  ·  {target.Line}");
         if (target.Aliases != "") Add(target.Aliases);
-        if (!target.CanConnect) Add(Strings.ConfigReason(target.Mode, target.Reason));
+        if (!target.CanConnect) Add(Strings.ConfigReason(target.Mode, target.Reason, target.ReasonFile));
         if (target.Unused != "") Add($"{Strings.Omitted}  {target.Unused}");
         new Flyout { Content = details }.ShowAt(sender);
     }

@@ -530,6 +530,13 @@ An optional represented count gives the number of equivalent entries.
 {"source":"config","id":"…","revision":"…","name":"…","group":"","address":"…","port":22,"user":"…","file":"…","line":3,"aliases":[],"mode":"native","reason":"","unused":[],"route":"…","system":false,"hidden":false}
 ```
 
+When the system configuration cannot be read, user entries remain visible
+with `mode:"local"`, `reason:"systemConfigUnreadable"` and `reasonFile`
+naming the system file or include pattern that failed. Show that path
+with the localized reason. The original `file` and `line` still describe
+the user entry. These cards cannot authorize a connection. A missing user
+configuration still allows system entries to be listed.
+
 Only `native` cards can open a session here. `local` requires the local
 client. `blocked` cannot be used. Show the reason without executing a
 command or substituting a direct connection. Do not pass command text,
