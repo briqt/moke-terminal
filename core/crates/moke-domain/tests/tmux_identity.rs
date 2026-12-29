@@ -52,6 +52,8 @@ fn frame() -> TmuxWireObservation {
                 command: Some("bash".into()),
                 in_mode: false,
                 window_panes: 1,
+                wants_mouse: None,
+                full_screen: None,
             }),
         }],
         term: None,

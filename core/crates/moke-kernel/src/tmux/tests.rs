@@ -606,6 +606,8 @@ async fn attachment_key_edges_advance_the_pane_sample() {
                 command: None,
                 in_mode: false,
                 window_panes: 2,
+                wants_mouse: None,
+                full_screen: None,
             },
         };
         sample.binding.scope.connection_id = "other".into();

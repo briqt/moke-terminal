@@ -55,6 +55,10 @@ pub struct TmuxWirePane {
     pub in_mode: bool,
     /// Panes in the client's current window.
     pub window_panes: u32,
+    /// Its program asked for the mouse, when known.
+    pub wants_mouse: Option<bool>,
+    /// Its program has the full screen, when known.
+    pub full_screen: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -368,6 +372,18 @@ fn code(value: &str) -> Option<TmuxWireCode> {
     })
 }
 
+/// What a format tells of the current pane. One that this version does not
+/// know, or that does not apply, is empty: nothing is known then, and it is
+/// not a no.
+fn told(value: &str) -> Option<Option<bool>> {
+    match value {
+        "" => Some(None),
+        "0" => Some(Some(false)),
+        "1" => Some(Some(true)),
+        _ => None,
+    }
+}
+
 fn distinct<T: Eq + Hash>(values: &[T]) -> bool {
     let mut seen = HashSet::with_capacity(values.len());
     values.iter().all(|v| seen.insert(v))
@@ -462,7 +478,13 @@ pub fn tmux_parse_observation(output: &str, request_id: &str) -> Option<TmuxWire
             }
             "CLIENT_PANE" => {
                 let p: Vec<&str> = value.split('|').collect();
-                if p.len() != 11 || !session_id(p[2]) || !tty(p[4]) || !pane_id(p[5]) {
+                // A row of before the last two fields says nothing about them.
+                let (wants_mouse, full_screen) = match p[..] {
+                    [.., mouse, alternate] if p.len() == 13 => (told(mouse)?, told(alternate)?),
+                    _ if p.len() == 11 => (None, None),
+                    _ => return None,
+                };
+                if !session_id(p[2]) || !tty(p[4]) || !pane_id(p[5]) {
                     return None;
                 }
                 let in_mode = match p[8] {
@@ -493,6 +515,8 @@ pub fn tmux_parse_observation(output: &str, request_id: &str) -> Option<TmuxWire
                     command: (!command.is_empty()).then_some(command),
                     in_mode,
                     window_panes,
+                    wants_mouse,
+                    full_screen,
                 });
                 clients.push(TmuxWireClient {
                     identity,

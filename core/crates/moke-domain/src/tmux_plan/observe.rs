@@ -164,6 +164,8 @@ fn client_formats() -> [String; 2] {
         "#{?pane_in_mode,1,0}",
         "#{pane_current_command}",
         "#{window_panes}",
+        "#{mouse_any_flag}",
+        "#{alternate_on}",
     ]);
     [format!("#{{?{},{pane},{client}}}", safe_pane()), client]
 }

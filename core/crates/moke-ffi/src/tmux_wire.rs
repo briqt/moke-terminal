@@ -39,6 +39,10 @@ pub struct TmuxWirePane {
     pub command: Option<String>,
     pub in_mode: bool,
     pub window_panes: u32,
+    #[uniffi(default = None)]
+    pub wants_mouse: Option<bool>,
+    #[uniffi(default = None)]
+    pub full_screen: Option<bool>,
 }
 
 #[uniffi::remote(Record)]
