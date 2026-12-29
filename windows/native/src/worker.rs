@@ -17,6 +17,7 @@ mod find;
 mod hub;
 mod public_key;
 use public_key::copy_public_key;
+mod links;
 mod probe;
 mod status;
 #[cfg(test)]
@@ -160,6 +161,7 @@ struct View {
     end: Option<Mark>,
     held: Option<moke_kernel::selection::VtHeld>,
     serial: u64,
+    hover: links::Hover,
     drag: bool,
     click: mouse::PendingClick,
     mouse_button: u32,
@@ -240,6 +242,7 @@ impl View {
             end: None,
             held: None,
             serial: 0,
+            hover: Default::default(),
             drag: false,
             click: Default::default(),
             mouse_button: 0,
@@ -707,6 +710,7 @@ impl View {
                 self.consumed.clear();
                 // Wait for this binding's first size. Replaying the previous
                 // window's extent would publish an unattachable swap chain.
+                self.hover = Default::default();
                 self.size = Size::default();
                 self.dirty = false;
                 self.window = window;
@@ -722,13 +726,15 @@ impl View {
                         .notify(self.id, "selection", json!(self.end.is_some()));
                 }
             }
-            Message::Pointer(p, sequence) => match self.pointer(p, sequence).await {
-                Err("changed") => {
-                    self.select(false);
-                    self.paint();
+            Message::Pointer(p, sequence, drawn) => {
+                match self.panel_pointer(p, sequence, drawn).await {
+                    Err("changed") => {
+                        self.select(false);
+                        self.paint();
+                    }
+                    other => other?,
                 }
-                other => other?,
-            },
+            }
             Message::Key(k) => self.key(k).await?,
             Message::Text(text) if !text.is_empty() => {
                 if paste {
@@ -756,6 +762,9 @@ impl View {
                 }
                 self.discard_deferred_paste();
                 self.focus = binding.is_some();
+                if !self.focus {
+                    self.hover = Default::default();
+                }
                 if let Some(revoked) = binding {
                     self.revoked = revoked;
                 } else {
@@ -829,6 +838,7 @@ impl View {
             }
             self.find_update(update);
         }
+        self.refresh_hover().await;
         self.paint();
         Ok(())
     }
@@ -850,6 +860,7 @@ impl View {
             frame,
             selection: self.range(),
             highlights: self.find.marks.clone(),
+            underline: self.hover.spans.clone(),
             size: self.size,
             generation: self.generation,
             #[cfg(debug_assertions)]
@@ -1023,6 +1034,7 @@ impl View {
                     self.refresh().await?;
                 } else if self.cropped != cropped {
                     self.cropped = cropped;
+                    self.refresh_hover().await;
                     self.paint();
                 }
                 return Ok(());

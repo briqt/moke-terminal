@@ -103,6 +103,8 @@ public sealed partial class MainWindow : Window
                 Resize(true);
             }
         };
+        Terminal.PointerEntered += (_, e) => TrackLink(Pointer(e, 5));
+        Terminal.PointerExited += (_, _) => TrackLink(null);
         Terminal.LosingFocus += (_, _) => SetFocus(false);
         Panel.SizeChanged += (_, _) => { Resize(); PositionPaste(); };
         Root.ActualThemeChanged += (_, _) => { CaptionColors(); UpdateBackdrop(); Resize(); };
@@ -239,6 +241,7 @@ public sealed partial class MainWindow : Window
         var row = sessions.Find(r => r.Id == id);
         if (row == null) return;
         if (kind == "find") { FindEvent(id, value); return; }
+        if (kind == "openLink") { OpenLink(id, value.GetString()); return; }
         if (kind == "pasteConfirm") { PasteEvent(id, value); return; }
         switch (kind)
         {
@@ -595,6 +598,7 @@ public sealed partial class MainWindow : Window
             return;
         }
         drag = Pointer(e, 0);
+        if (button == 0) TrackLink(drag);
         e.Handled = Native.moke_pointer(host.Handle, bound, drag) == 0;
         if (button == 1 && (drag.Y < 0 || drag.Y >= last.Height)) edge.Start(); else edge.Stop();
     }

@@ -558,3 +558,59 @@ fn releasing_enter_after_a_question_ends_is_not_another_answer() {
 }
 
 mod answer;
+
+#[test]
+fn ctrl_click_owns_only_the_link_and_its_release() {
+    use std::sync::Weak;
+    let kernel = Kernel::new();
+    kernel.handle().block_on(async {
+        tokio::time::timeout(Duration::from_secs(15), async {
+            let mut v = command_view(&kernel).await;
+            let url = "https://example.org/?a=1&b=2#frag";
+            v.write(Input::Bytes(
+                format!("echo go {}\r", url.replace('&', "^&")).into_bytes(),
+            ))
+            .await
+            .unwrap();
+            let row = wait_for_line(&mut v, &format!("go {url}")).await;
+            let drawn = Arc::downgrade(v.frame.as_ref().unwrap());
+            let grid = v.size.grid();
+            let event = |action, col| Pointer {
+                x: v.size.padding() + col * i32::from(grid.cell_width),
+                y: 11 + row * i32::from(grid.cell_height),
+                action,
+                modifiers: 8,
+                button: u32::from(action != 5),
+                clicks: 1,
+                delta: 0,
+            };
+            let hover = event(5, 8);
+            let press = event(1, 8);
+            let up = event(2, 8);
+            let miss = event(1, 0);
+            v.panel_pointer(hover, 0, Weak::new()).await.unwrap();
+            assert_eq!(v.hover.spans[0].start, 3);
+            v.panel_pointer(press, 0, drawn.clone()).await.unwrap();
+            v.panel_pointer(up, 0, Weak::new()).await.unwrap();
+            let event = crate::tests::drain(&v.shared.events).into_iter().find(|e| e["event"] == "openLink").unwrap();
+            assert_eq!(event, json!({"view":1,"event":"openLink","value":url}));
+            assert!(!v.drag && v.held.is_none());
+            v.panel_pointer(
+                Pointer {
+                    modifiers: 0,
+                    ..hover
+                },
+                0,
+                Weak::new(),
+            )
+            .await
+            .unwrap();
+            assert!(v.hover.spans.is_empty());
+            v.panel_pointer(miss, 0, drawn).await.unwrap();
+            assert!(v.drag);
+            v.close(&kernel).await;
+        })
+        .await
+        .unwrap();
+    });
+}

@@ -28,7 +28,7 @@ typedef struct {
 typedef struct {
     uint32_t message, vk, scan_flags, modifiers; // MSG, VK, low 32 bits of LPARAM, FVIRTKEY flags
 } MokeKey;
-enum MokeAction { MOKE_MOVE, MOKE_DOWN, MOKE_UP, MOKE_WHEEL, MOKE_LOST };
+enum MokeAction { MOKE_MOVE, MOKE_DOWN, MOKE_UP, MOKE_WHEEL, MOKE_LOST, MOKE_HOVER };
 typedef struct {
     int32_t x, y, delta;          // panel pixels and signed wheel delta (120 per detent)
     uint32_t action, button, modifiers; // 0 none, 1 left, 2 middle, 3 right. Shift=4 Ctrl=8 Alt=16

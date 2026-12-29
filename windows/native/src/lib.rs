@@ -168,7 +168,7 @@ enum Message {
     Key(input::Stroke),
     Text(moke_desktop::remote::InputText),
     Compose(String),
-    Pointer(Pointer, u32),
+    Pointer(Pointer, u32, std::sync::Weak<moke_vt::Frame>),
     Command(u64, u64, Op, Arc<AtomicBool>, serde_json::Value),
     Cancel,
     Shutdown,
@@ -178,6 +178,7 @@ struct Shared {
     events: Events,
     chain: Mutex<Option<(u64, IDXGISwapChain1)>>,
     drawing: Mutex<Option<(u64, Arc<graphics::material::Drawing>)>>,
+    presented: Mutex<std::sync::Weak<moke_vt::Frame>>,
     cursor: AtomicU32,
     mouse: AtomicU32,
     selected: AtomicBool,
@@ -208,6 +209,7 @@ impl Shared {
             events: Events::new(wake),
             chain: Mutex::new(None),
             drawing: Mutex::new(None),
+            presented: Default::default(),
             cursor: AtomicU32::new(0),
             mouse: AtomicU32::new(0),
             selected: AtomicBool::new(false),
@@ -758,7 +760,7 @@ pub unsafe extern "C" fn moke_pointer(h: *mut Host, view: u64, event: *const Poi
             let Some(&p) = event.as_ref() else {
                 return INVALID;
             };
-            if view != h.view || p.action > 4 || p.button > 3 {
+            if view != h.view || p.action > 5 || p.button > 3 {
                 return INVALID;
             }
             let mouse = h.shared.mouse.load(Ordering::Acquire);
@@ -774,6 +776,7 @@ pub unsafe extern "C" fn moke_pointer(h: *mut Host, view: u64, event: *const Poi
                     } else {
                         0
                     },
+                    Default::default(),
                 ));
             }
             if (p.button == 3 || p.button == 2) && (mouse == 0 || p.modifiers & 4 != 0) {
@@ -782,7 +785,12 @@ pub unsafe extern "C" fn moke_pointer(h: *mut Host, view: u64, event: *const Poi
             if p.action == 0 && p.button == 0 && mouse != 1003 {
                 return PASS;
             }
-            h.post(Message::Pointer(p, 0))
+            let drawn = if p.action == 1 && p.button == 1 {
+                h.shared.presented.lock().unwrap().clone()
+            } else {
+                Default::default()
+            };
+            h.post(Message::Pointer(p, 0, drawn))
         })
     }
 }
