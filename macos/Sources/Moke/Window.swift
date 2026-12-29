@@ -178,6 +178,9 @@ import CMoke
                 enableInput()
                 if row.stage == "disconnected" && !checking { showState(row) }
             }
+        case "trustNotSaved":
+            guard value.number("attempt") == row.id else { return }
+            row.trustNotSaved = true
         case "ask":
             guard value.number("attempt") == row.id else { return }
             row.prompt = value
@@ -260,7 +263,8 @@ import CMoke
             let trust = prompt.string("kind") == "trust"
             let password = NSSecureTextField()
             password.placeholderString = label("password")
-            let detail = prompt.string("user") + "@" + prompt.string("address") + " · " + String(prompt.number("port"))
+            var detail = prompt.string("user") + "@" + prompt.string("address") + " · " + String(prompt.number("port"))
+            if row.trustNotSaved { detail += "\n" + label("trustNotSaved") }
             panel(trust ? label("verify") : label("login"),
                   detail: trust ? detail + "\n" + prompt.string("algorithm") + "\n" + prompt.string("fingerprint") + "\n" + label("temporary") : detail,
                   fields: trust ? [] : [password], confirm: label(trust ? "trust" : "connect"),

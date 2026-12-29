@@ -218,12 +218,18 @@ internal sealed class ManagementLogin(ulong command, ulong ownerAttempt, bool cr
     private ulong attempt;
     private readonly HashSet<ulong> seen = [];
 
+    internal bool Matches(JsonElement value)
+    {
+        ulong number = value.Number("attempt");
+        return value.Number("command") == Command && number != 0 && number != OwnerAttempt &&
+            value.Field("ownerAttempt") is { ValueKind: JsonValueKind.Number } owner &&
+            owner.TryGetUInt64(out ulong id) && id == OwnerAttempt && (attempt == 0 || number == attempt);
+    }
+
     internal bool Receive(JsonElement value, RemoteHost host, bool dismiss)
     {
         ulong number = value.Number("attempt"), ask = value.Number("ask");
-        if (value.Number("command") != Command || number == 0 || number == OwnerAttempt || ask == 0 ||
-            value.Field("ownerAttempt") is not { ValueKind: JsonValueKind.Number } owner ||
-            !owner.TryGetUInt64(out ulong id) || id != OwnerAttempt || (attempt != 0 && number != attempt)) return false;
+        if (ask == 0 || !Matches(value)) return false;
         if (dismiss)
         {
             // A delayed delivery of a withdrawn question cannot reopen it.
@@ -294,6 +300,11 @@ internal sealed class Connection(RemoteHost target)
     internal bool ManageEvent(JsonElement value, bool dismiss) =>
         !Cancelling && Management is { } auth && auth.Command == Command && auth.OwnerAttempt == Attempt &&
         auth.Receive(value, Target, dismiss);
+
+    internal bool TrustNotice(JsonElement value) =>
+        !Cancelling && (Management is { } auth
+            ? auth.Command == Command && auth.OwnerAttempt == Attempt && auth.Matches(value)
+            : Attempt != 0 && value.Number("attempt") == Attempt && value.Number("command") == 0);
 
     internal bool Choosing => Management == null && Stage == "selecting" && Pending && !Cancelling && Question == null;
     // Only a native reuse result can confirm a changed card still has the same route.

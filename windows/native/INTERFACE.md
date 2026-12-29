@@ -317,6 +317,10 @@ events are unchanged.
 {"event":"ask","view":4,"value":{"attempt":5,"ask":9,"kind":"password","address":"…","port":22,"user":"…"}}
 ```
 
+A `trustNotSaved` event carries `attempt` and `jump`. Show a warning for
+that host. Its fingerprint was trusted for this connection only. It needs
+no answer. A management login also supplies `command` and `ownerAttempt`.
+
 Sections replace the sidebar grouping and order. The empty host denotes
 the local group. Keep groups with just one view. Questions belong to a
 single view, attempt and ask number. A session event for that attempt

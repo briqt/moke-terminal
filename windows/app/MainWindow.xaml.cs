@@ -242,6 +242,13 @@ public sealed partial class MainWindow : Window
         if (kind == "pasteConfirm") { PasteEvent(id, value); return; }
         switch (kind)
         {
+            case "trustNotSaved":
+                if (row.Remote is { } login && login.TrustNotice(value))
+                {
+                    bool jump = value.Flag("jump");
+                    ShowError($"trustNotSaved-{id}-{jump}", Strings.TrustNotSaved(login.Target.Destination(jump)));
+                }
+                break;
             case "manageAsk":
             case "manageDismiss":
                 if (row.Remote?.ManageEvent(value, kind == "manageDismiss") == true)

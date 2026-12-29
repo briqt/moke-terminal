@@ -12,6 +12,7 @@ func label(_ key: String) -> String { NSLocalizedString(key, comment: "") }
     var phase = "starting"
     var stage = "connecting"
     var question: UInt64 = 0
+    var trustNotSaved = false
     var prompt: Payload?
     var openID: UInt64?
     var reason = ""

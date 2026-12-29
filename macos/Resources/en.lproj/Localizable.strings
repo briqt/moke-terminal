@@ -19,6 +19,7 @@
 "temporary" = "Verify the fingerprint before connecting. Trust lasts until you quit.";
 "ephemeral" = "This host will be available until you quit.";
 "connecting" = "Connecting…";
+"trustNotSaved" = "Host fingerprint not saved. This key is trusted for this connection only.";
 "changed" = "The host fingerprint has changed.";
 "ended" = "Session ended";
 "failed" = "Connection failed";

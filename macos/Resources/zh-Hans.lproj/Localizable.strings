@@ -19,6 +19,7 @@
 "temporary" = "连接前请核实指纹。信任仅在本次运行期间有效。";
 "ephemeral" = "退出应用后不保留此主机。";
 "connecting" = "连接中…";
+"trustNotSaved" = "主机指纹未保存，仅本次连接信任此密钥。";
 "changed" = "主机指纹已变更。";
 "ended" = "会话已结束";
 "failed" = "连接失败";

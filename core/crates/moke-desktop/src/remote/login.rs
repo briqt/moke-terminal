@@ -405,9 +405,6 @@ impl Login {
         } else {
             configured_fingerprint_key(&self.host.target, alias)
         };
-        let (raw, _) = self.catalog.read(Block::Trust).await?;
-        let trust = parse(raw.as_ref()).map_err(|_| "read")?;
-        let stored = trust[&key].as_str();
         let system = if config.is_some() {
             Some(
                 self.state
@@ -420,52 +417,72 @@ impl Login {
         } else {
             None
         };
-        let decision = host_key_decision(stored, fingerprint, legacy);
-        if let HostKeyDecision::Changed { saved } = &decision {
-            self.state.lock().unwrap().change = Some(ChangedKey {
-                key: key.clone(),
-                saved: saved.clone(),
-                presented: fingerprint.to_owned(),
-                jump,
-            });
-        }
-        let (ask, write) = verification(
-            &decision,
-            system,
-            config.map_or("ask", |c| c.strict),
-            config.is_none_or(|c| c.remember),
-        )?;
-        if ask
-            && !matches!(
-                self.question(id, jump, "trust", Some((algorithm, fingerprint)))
-                    .await?,
-                Prompt::Trust(true)
-            )
-        {
-            return Err("refused");
-        }
-        // The user may leave a question open while the source changes.
-        // File I/O and waiting for a person always happen outside the lock.
-        self.recheck().await?;
-        if write {
+        let mut writes_left = 2;
+        let mut asked = false;
+        // A record mismatch leaves the proof open for one new decision.
+        // A physical version conflict consumes it. In either case a final
+        // read may confirm the key, but never authorize another replacement.
+        let unsaved = loop {
+            let (raw, _) = self.catalog.read(Block::Trust).await?;
+            let trust = parse(raw.as_ref()).map_err(|_| "read")?;
+            let stored = trust[&key].as_str();
+            let decision = host_key_decision(stored, fingerprint, legacy);
+            {
+                let mut state = self.state.lock().unwrap();
+                self.check_verify(id, &state, deadline)?;
+                if let HostKeyDecision::Changed { saved } = &decision {
+                    state.change = Some(ChangedKey {
+                        key: key.clone(),
+                        saved: saved.clone(),
+                        presented: fingerprint.to_owned(),
+                        jump,
+                    });
+                }
+            }
+            let (ask, write) = verification(
+                &decision,
+                system,
+                config.map_or("ask", |c| c.strict),
+                config.is_none_or(|c| c.remember),
+            )?;
+            if write && writes_left == 0 {
+                return Err("conflict");
+            }
+            if ask {
+                // An earlier approval cannot be replayed after the pin changed.
+                if asked {
+                    return Err("conflict");
+                }
+                if !matches!(
+                    self.question(id, jump, "trust", Some((algorithm, fingerprint)))
+                        .await?,
+                    Prompt::Trust(true)
+                ) {
+                    return Err("refused");
+                }
+                asked = true;
+            }
+            // The user may leave a question open while the source changes.
+            self.recheck().await?;
+            if !write {
+                break false;
+            }
+            writes_left -= 1;
             let mut next = self.catalog.writes.lock().await;
             if config.is_none() {
                 self.catalog.reconnect_locked(&next, &self.host).await?;
             }
             {
                 let mut s = self.state.lock().unwrap();
-                self.check(id, &s)?;
-                if !self.base.before_deadline(deadline) {
-                    return Err("timeout");
-                }
+                self.check_verify(id, &s, deadline)?;
                 s.write = Some((id, deadline));
             }
             let result = self
                 .catalog
-                .submit(
+                .submit_status(
                     &mut next,
                     StoreEdit::TrustSet {
-                        key,
+                        key: key.clone(),
                         expected: stored.map(str::to_owned),
                         waiter: Some(id.owner.serial),
                     },
@@ -473,14 +490,44 @@ impl Login {
                 )
                 .await;
             self.state.lock().unwrap().write = None;
-            result?;
+            drop(next);
+            use StoreStatus::*;
+            match result {
+                Ok(Saved | AlreadyDone) => break false,
+                Ok(NotSaved) => break decision == HostKeyDecision::FirstUse,
+                Ok(Conflict) => (),
+                Err("conflict") => writes_left = 0,
+                Err(code) => return Err(code),
+                Ok(Cancelled) => return Err("cancelled"),
+                Ok(Unreadable) => return Err("read"),
+                Ok(Busy) => return Err("busy"),
+                Ok(
+                    Invalid | Unchanged | Missing | Encryption | Io | Unknown | DuplicateName
+                    | TailnetLimit | Unavailable,
+                ) => return Err("write"),
+            }
+            self.recheck().await?;
+        };
+        let state = self.state.lock().unwrap();
+        self.check_verify(id, &state, deadline)?;
+        if unsaved {
+            (self.notify)(
+                "trustNotSaved",
+                json!({"attempt": self.attempt, "jump": jump}),
+            );
         }
-        self.check(id, &self.state.lock().unwrap())?;
         Ok(HostAnswer::Verified {
             trusted: true,
             changed: false,
             notice: None,
         })
+    }
+    fn check_verify(&self, id: RequestId, state: &State, deadline: u64) -> Result<()> {
+        self.check(id, state)?;
+        if !self.base.before_deadline(deadline) {
+            return Err("timeout");
+        }
+        Ok(())
     }
     async fn authenticate(&self, id: RequestId, jump: bool) -> Result<HostAnswer> {
         self.recheck().await?;

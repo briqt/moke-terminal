@@ -170,7 +170,12 @@ internal static unsafe class Program
             managed.ManageEvent(Parse("""{"command":11,"ownerAttempt":1,"attempt":55,"ask":7}"""), true) ||
             !managed.ManageEvent(question, true) || managed.ManageEvent(question, false))
             throw new Exception("Management login was not isolated");
+        var unsaved = Parse("""{"command":11,"ownerAttempt":0,"attempt":55,"jump":false}""");
+        if (!managed.TrustNotice(unsaved) ||
+            managed.TrustNotice(Parse("""{"command":11,"ownerAttempt":0,"attempt":56}""")))
+            throw new Exception("A trust notice crossed management logins");
         managed.Cancel();
+        if (managed.TrustNotice(unsaved)) throw new Exception("Cancelled login showed a warning");
         if (managed.ManageEvent(question, false) || managed.ActiveQuestion != null)
             throw new Exception("Cancelled management prompt returned");
         if (RemoteClose.Read(Parse("""{"action":"ask","unknown":true}"""), 1) != null ||
@@ -265,6 +270,9 @@ internal static unsafe class Program
         if (!regular.Snapshot(Parse("""{"host":"a","source":"saved","tmux":true,"attempt":7,"stage":"login","destination":"remote"}""")) ||
             !regular.Prompt(Parse("""{"attempt":7,"ask":11,"kind":"password","address":"example.invalid","user":"u","port":22}""")))
             throw new Exception("A login racing a disconnect could not present its question");
+        if (!regular.TrustNotice(Parse("""{"attempt":7,"jump":false}""")) ||
+            regular.TrustNotice(Parse("""{"attempt":4,"jump":false}""")) || regular.TrustNotice(unsaved))
+            throw new Exception("A trust notice crossed attempts");
         regular.Cancel();
         regular.FinishSelection(Parse("""{"status":"cancelled"}"""));
         if (regular.Snapshot(choice) ||
