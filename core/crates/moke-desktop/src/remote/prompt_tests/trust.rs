@@ -32,20 +32,25 @@ pub(super) fn seed(login: &Login) -> Seed {
 }
 
 fn routed_desktop(trust: Value) -> Desktop {
-    let networks = ["first", "second"].map(|id| {
+    let proxy = |id| {
         json!({"id":id, "name":id, "kind":"PROXY", "proxyType":"SOCKS5",
                "proxyHost":"relay.invalid", "proxyPort":1080})
-    });
+    };
+    let networks = json!([
+        proxy("first"),
+        proxy("second"),
+        {"id":"tailnet", "name":"tailnet", "kind":"TAILSCALE"}
+    ]);
     store_desktop(
         trust,
         json!([
             {"id":"one","host":"node","port":2200,"username":"user","password":"sample","networkId":"first"},
             {"id":"two","host":"node","port":2200,"username":"user","password":"sample","networkId":"second"},
-            {"id":"via","host":"inside","port":2200,"username":"user","password":"sample","jumpHostId":"one","networkId":"second"}
+            {"id":"via","host":"inside","port":2200,"username":"user","password":"sample","jumpHostId":"one","networkId":"second"},
+            {"id":"peer","host":"node","port":2200,"username":"user","password":"sample","networkId":"tailnet"},
+            {"id":"past","host":"inside","port":2200,"username":"user","password":"sample","jumpHostId":"peer"}
         ]),
-        Write::Persist {
-            networks: json!(networks),
-        },
+        Write::Persist { networks },
     )
 }
 
@@ -61,6 +66,17 @@ async fn connect(
     serial: u64,
     id: &str,
     hops: &'static [(bool, &'static str)],
+) -> (Arc<Login>, Vec<bool>, usize) {
+    connect_while(d, serial, id, hops, async || {}).await
+}
+
+/// `meanwhile` happens while the question about a key is open.
+async fn connect_while(
+    d: &Desktop,
+    serial: u64,
+    id: &str,
+    hops: &'static [(bool, &'static str)],
+    meanwhile: impl AsyncFn(),
 ) -> (Arc<Login>, Vec<bool>, usize) {
     let list = d.catalog.list().await.unwrap();
     let card = list["hosts"]
@@ -141,6 +157,7 @@ async fn connect(
             Some(event) = events.recv() => {
                 assert_eq!(event["kind"], "trust");
                 prompts.push(event["jump"].as_bool().unwrap());
+                meanwhile().await;
                 login.answer(serial, event["ask"].as_u64().unwrap(), Prompt::Trust(true)).unwrap();
             }
             result = &mut done => break result.unwrap(),
@@ -155,7 +172,7 @@ fn pins_are_separate_for_the_same_endpoint_on_two_networks() {
     let d = routed_desktop(json!({}));
     d.handle().block_on(async {
         tokio::time::timeout(Duration::from_secs(10), async {
-            save_passwords(&d, &["sample"; 3]).await;
+            save_passwords(&d, &["sample"; 5]).await;
             for (serial, card, fp) in [
                 (1, "one", &[(false, "one")]),
                 (2, "two", &[(false, "two")]),
@@ -181,7 +198,7 @@ fn only_the_first_hop_uses_the_network_pin() {
     let d = routed_desktop(json!({}));
     d.handle().block_on(async {
         tokio::time::timeout(Duration::from_secs(10), async {
-            save_passwords(&d, &["sample"; 3]).await;
+            save_passwords(&d, &["sample"; 5]).await;
             let (_, asked, count) =
                 connect(&d, 1, "via", &[(true, "outer"), (false, "inner")]).await;
             assert_eq!(asked, [true, false]);
@@ -205,7 +222,7 @@ fn matching_global_pin_cannot_authorize_a_conflicting_network() {
     let d = routed_desktop(trust);
     d.handle().block_on(async {
         tokio::time::timeout(Duration::from_secs(10), async {
-            save_passwords(&d, &["sample"; 3]).await;
+            save_passwords(&d, &["sample"; 5]).await;
             let (direct, asked, count) = connect(&d, 1, "one", &[(false, "global")]).await;
             assert_eq!(count, 0);
             assert!(asked.is_empty());
@@ -221,6 +238,59 @@ fn matching_global_pin_cannot_authorize_a_conflicting_network() {
             // The saved password was there to be sent, once the key is trusted.
             let (_, asked, count) = connect(&d, 3, "one", &[(false, "global")]).await;
             assert_eq!((asked, count), (vec![false], 1));
+            d.catalog.finish().await;
+        })
+        .await
+        .unwrap();
+    });
+}
+
+#[test]
+fn a_network_that_changes_during_the_question_gets_no_pin_and_no_password() {
+    let d = routed_desktop(json!({}));
+    d.handle().block_on(async {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            let flag = AtomicBool::new(false);
+            let network = async |id: &str| {
+                let list = d.catalog.network_list().await.unwrap();
+                let mut rows = list["items"].as_array().unwrap().iter();
+                rows.find(|n| n["id"] == id).unwrap().clone()
+            };
+            let port = std::cell::Cell::new(1080);
+            let moved = async || {
+                port.set(port.get() + 1);
+                let old = network("first").await;
+                let args = json!({
+                    "id":"first", "stamp":old["stamp"], "name":"first", "kind":"PROXY",
+                    "proxyType":"SOCKS5", "proxyHost":"relay.invalid",
+                    "proxyPort":port.get(), "username":""
+                });
+                let secret = Default::default();
+                let saved = d.catalog.save_network(&d.network, &args, secret, &flag);
+                saved.await.unwrap();
+                assert_ne!(network("first").await["stamp"], old["stamp"]);
+            };
+            let signed_out = async || {
+                let old = network("tailnet").await;
+                // The identity changes first. No helper runs here to confirm the
+                // rest.
+                let result = d.catalog.retire_network(&old, true, &flag).await;
+                assert_eq!(result, Err("unconfirmed"));
+                assert_ne!(network("tailnet").await["stamp"], old["stamp"]);
+            };
+            let direct = &[(false, "key")];
+            let jump = &[(true, "key"), (false, "inner")];
+            save_passwords(&d, &["sample"; 5]).await;
+            let outcomes = [
+                connect_while(&d, 1, "one", direct, moved).await,
+                connect_while(&d, 2, "via", jump, moved).await,
+                connect_while(&d, 3, "peer", direct, signed_out).await,
+                connect_while(&d, 4, "past", jump, signed_out).await,
+            ];
+            for ((_, asked, count), jump) in outcomes.iter().zip([false, true, false, true]) {
+                assert_eq!((asked.as_slice(), *count), (&[jump][..], 0));
+            }
+            assert_eq!(pins(&d).await, json!({}));
             d.catalog.finish().await;
         })
         .await
