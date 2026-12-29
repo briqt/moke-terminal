@@ -159,9 +159,25 @@ impl Window {
             );
         };
         if group == 0 {
-            for shell in data["items"].as_array().into_iter().flatten() {
-                if let (Some(id), Some(name)) = (shell["id"].as_str(), shell["name"].as_str()) {
-                    add(name, Target::Shell(id.to_owned()));
+            for id in data["menu"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+            {
+                if let Some(shell) = data["items"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .find(|s| s["id"] == id)
+                    && let Some(name) = shell["name"].as_str()
+                {
+                    let label = if data["default"] == id {
+                        format!("{} · {}", name, tr("Default", "默认"))
+                    } else {
+                        name.to_owned()
+                    };
+                    add(&label, Target::Shell(id.to_owned()));
                 }
             }
         } else {
