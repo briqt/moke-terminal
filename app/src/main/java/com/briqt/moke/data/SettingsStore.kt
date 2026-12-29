@@ -131,6 +131,7 @@ class SettingsStore internal constructor(
         const val DEFAULT_SPACING = 1.0f
         const val MIN_SPACING = 0.7f
         const val MAX_SPACING = 1.3f
+        val SPACING_RANGE = MIN_SPACING..MAX_SPACING
         // 空回退沿用系统字体；主字体默认值由 FontCatalog.DEFAULT_ID 定义。
         const val DEFAULT_FALLBACK_FONT_ID = ""
         const val DEFAULT_BACKGROUND_WAKE_LOCK = true
@@ -139,10 +140,6 @@ class SettingsStore internal constructor(
         /** 把任意字号规整到 0.5 网格并夹到范围内（避免浮点漂移）。 */
         fun snapFontSize(v: Float): Float =
             (Math.round(v / FONT_SIZE_STEP) * FONT_SIZE_STEP).coerceIn(MIN_FONT_SIZE_SP, MAX_FONT_SIZE_SP)
-
-        /** 保留当前支持的间距；旧越界值、缺失及非有限值读取为默认，不改写存储。 */
-        fun sanitizeSpacing(v: Float?): Float =
-            if (v != null && v in MIN_SPACING..MAX_SPACING) v else DEFAULT_SPACING
     }
 
     private val safeData: Flow<Preferences> = preferencesStore.data.catch { e ->
@@ -356,13 +353,23 @@ class SettingsStore internal constructor(
     }
 
     /** 行距倍数（1.0=字体自然行距）。 */
-    val lineSpacing: Flow<Float> = safeData.map { prefs ->
-        sanitizeSpacing(prefs[lineSpacingKey])
-    }
+    val lineSpacing: Flow<Float> = spacing(lineSpacingKey)
 
     /** 字间距倍数（1.0=正常）。 */
-    val letterSpacing: Flow<Float> = safeData.map { prefs ->
-        sanitizeSpacing(prefs[letterSpacingKey])
+    val letterSpacing: Flow<Float> = spacing(letterSpacingKey)
+
+    suspend fun setLineSpacing(v: Float) = setSpacing(lineSpacingKey, v)
+
+    suspend fun setLetterSpacing(v: Float) = setSpacing(letterSpacingKey, v)
+
+    /** 未设置或超出 [SPACING_RANGE] 时取默认值。 */
+    private fun spacing(key: Preferences.Key<Float>): Flow<Float> = safeData.map { prefs ->
+        prefs[key]?.takeIf { it in SPACING_RANGE } ?: DEFAULT_SPACING
+    }
+
+    /** 写入值限制在 [SPACING_RANGE] 内。 */
+    private suspend fun setSpacing(key: Preferences.Key<Float>, v: Float) {
+        preferencesStore.edit { it[key] = v.coerceIn(SPACING_RANGE) }
     }
 
     suspend fun setColorScheme(id: String) {
@@ -402,14 +409,6 @@ class SettingsStore internal constructor(
     }
     suspend fun setSessionSortBy(s: SortBy) {
         preferencesStore.edit { it[sessionSortByKey] = s.name }
-    }
-
-    suspend fun setLineSpacing(v: Float) {
-        preferencesStore.edit { it[lineSpacingKey] = v.coerceIn(MIN_SPACING, MAX_SPACING) }
-    }
-
-    suspend fun setLetterSpacing(v: Float) {
-        preferencesStore.edit { it[letterSpacingKey] = v.coerceIn(MIN_SPACING, MAX_SPACING) }
     }
 
     suspend fun setExtraKeysVisible(visible: Boolean) {

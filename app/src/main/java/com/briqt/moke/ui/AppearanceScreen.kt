@@ -43,6 +43,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.briqt.moke.data.SettingsStore
 import com.briqt.moke.R
 import com.briqt.moke.terminal.FontInstallState
 import com.briqt.moke.terminal.HostTerminalSession
@@ -273,11 +274,11 @@ fun AppearanceScreen(
                     title = stringResource(R.string.line_spacing),
                     valueText = String.format("%.1f", lineSpacing),
                     value = lineSpacing,
-                    valueRange = 0.7f..1.3f,
+                    valueRange = SettingsStore.SPACING_RANGE,
                     steps = 5,
                     onValue = onLineSpacing,
-                    onMinus = { onLineSpacing((lineSpacing - 0.1f).coerceIn(0.7f, 1.3f)) },
-                    onPlus = { onLineSpacing((lineSpacing + 0.1f).coerceIn(0.7f, 1.3f)) },
+                    onMinus = { onLineSpacing(lineSpacing - 0.1f) },
+                    onPlus = { onLineSpacing(lineSpacing + 0.1f) },
                     titles = sliders,
                 )
                 SliderSettingRow(
@@ -285,11 +286,11 @@ fun AppearanceScreen(
                     title = stringResource(R.string.letter_spacing),
                     valueText = String.format("%.1f", letterSpacing),
                     value = letterSpacing,
-                    valueRange = 0.7f..1.3f,
+                    valueRange = SettingsStore.SPACING_RANGE,
                     steps = 5,
                     onValue = onLetterSpacing,
-                    onMinus = { onLetterSpacing((letterSpacing - 0.1f).coerceIn(0.7f, 1.3f)) },
-                    onPlus = { onLetterSpacing((letterSpacing + 0.1f).coerceIn(0.7f, 1.3f)) },
+                    onMinus = { onLetterSpacing(letterSpacing - 0.1f) },
+                    onPlus = { onLetterSpacing(letterSpacing + 0.1f) },
                     titles = sliders,
                 )
                 }
