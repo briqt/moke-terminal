@@ -23,9 +23,9 @@ public sealed partial class MainWindow
         FillMenu();
     }
 
-    private void AddChoice(string name, Action launch, OpenChoice? choice = null, int index = 0)
+    private void AddChoice(string name, Action launch, OpenChoice? choice = null, int index = 0, bool isDefault = false)
     {
-        bool selected = index > 0 ? choice?.Key == catalog.Str("default") : choice == defaultId;
+        bool selected = index > 0 ? choice?.Key == catalog.Str("default") : isDefault;
         var content = new Grid { Padding = new Thickness(11, 4, 11, 4), ColumnSpacing = 10 };
         var label = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
         label.Children.Add(new ContentControl { Style = StyleFor(index > 0 ? "ConsoleIcon" : "HostIcon"), Width = 16, Height = 16 });
@@ -44,7 +44,7 @@ public sealed partial class MainWindow
             AutomationProperties.SetAcceleratorKey(entry, shortcut);
         }
         entry.Click += (_, _) => { launchChoice = launch; shellMenu.Hide(); };
-        if (choice != null && choice != defaultId)
+        if (choice != null && choice != defaultId && !isDefault)
         {
             var menu = new MenuFlyout();
             var item = new MenuFlyoutItem { Text = Strings.SetDefault };
@@ -64,9 +64,10 @@ public sealed partial class MainWindow
         foreach (var choice in hostChoices)
         {
             var target = (choice.Source == "config" ? configuration : savedHosts)?.Find(h => OpenChoice.For(h) == choice);
-            if (target is { CanConnect: true }) AddChoice(target.Label, () => Open(target: target), choice);
+            if (target is { CanConnect: true })
+                AddChoice(target.Label, () => Open(target: target), choice, isDefault: defaultId.Names(target));
             else if (choice == defaultId && !DefaultGone && DefaultHost() is { } missing)
-                AddChoice(missing.Label, () => Open(target: missing), choice);
+                AddChoice(missing.Label, () => Open(target: missing), choice, isDefault: true);
         }
         AddChoice(Strings.Hosts, ShowHosts);
     }

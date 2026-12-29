@@ -23,6 +23,7 @@ use tokio::sync::{Mutex, MutexGuard, watch};
 mod answer;
 mod config;
 mod defaults;
+pub(crate) use defaults::listed_default;
 pub use defaults::remote_default;
 mod keys;
 mod login;
@@ -208,7 +209,8 @@ impl Catalog {
     // edit has already checked. Even read-only projections take the guard.
     async fn hosts(&self, _guard: &MutexGuard<'_, u64>) -> Result<(Vec<Stored<RestoreHost>>, u64)> {
         let (bytes, lineage) = self.read(Block::Hosts).await?;
-        let records = rows::<RestoreHost>(bytes.as_ref(), storage_id, invalid_id).map_err(|_| "read")?;
+        let records =
+            rows::<RestoreHost>(bytes.as_ref(), storage_id, invalid_id).map_err(|_| "read")?;
         {
             let mut rejected = self.rejected_passwords.lock().unwrap();
             if !rejected.is_empty() {

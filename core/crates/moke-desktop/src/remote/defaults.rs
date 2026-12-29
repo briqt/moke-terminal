@@ -53,6 +53,17 @@ fn default_card<'a>(list: &'a Value, target: &Target) -> Result<&'a Value> {
     Ok(card)
 }
 
+/// The card a default host is listed as, if it can be opened. An alias may be another name of its
+/// entry, or stand for a saved host.
+pub(crate) fn listed_default(list: &Value, target: &Target) -> Option<Target> {
+    let card = default_card(list, target).ok()?;
+    let saved = list["hosts"].as_array()?;
+    if let Some(host) = saved.iter().find(|h| h["id"] == card["id"]) {
+        return Some(Target::Host(host["id"].as_str()?.into()));
+    }
+    Some(Target::SshConfig(card["name"].as_str()?.into()))
+}
+
 impl Catalog {
     /// Only a new default pane follows an alias. A reconnect to an
     /// established session continues to require its original route.
