@@ -14,16 +14,20 @@ public sealed partial class MainWindow
     // Unknown until the first list arrives. The worker then reports a missing host.
     private bool DefaultDeleted => defaultId.Source == "saved" && savedHosts?.Exists(h => h.Id == defaultId.Key) == false;
 
+    // A saved host that leads to the same place is listed instead of the alias.
+    private bool IsDefault(RemoteHost host) => OpenChoice.For(host) == defaultId ||
+        !host.Config && defaultId.Source == "config" && host.Aliases.Split(", ").Contains(defaultId.Key);
+
     private RemoteHost? DefaultHost()
     {
         if (defaultId.Source == "shell") return null;
-        var known = (defaultId.Source == "config" ? configuration : savedHosts)?.Find(h => OpenChoice.For(h) == defaultId);
+        var known = configuration.Find(IsDefault) ?? savedHosts?.Find(IsDefault);
         // This label is provisional. The native worker resolves the current
         // card before a new connection can present any login questions.
         var label = known?.Label ?? (defaultId.Source == "config" ? defaultId.Key : Strings.UnavailableHost);
         return new RemoteHost(known?.Id ?? defaultId.Key, "", label, "", "", 0, "", 0)
         {
-            Source = defaultId.Source, Lookup = defaultId, Tmux = known?.Tmux ?? false
+            Source = known?.Source ?? defaultId.Source, Lookup = defaultId, Tmux = known?.Tmux ?? false
         };
     }
 
@@ -78,7 +82,7 @@ public sealed partial class MainWindow
         if (hosts.Count != 0) Entry(Strings.Hosts);
         foreach (var h in hosts)
             Entry(h.Config ? $"{h.Label} · {Strings.Configuration}" : h.Label, OpenChoice.For(h), h.CanConnect);
-        int selected = defaultChoices.IndexOf(defaultId);
+        int selected = defaultChoices.IndexOf(hosts.Find(IsDefault) is { } listed ? OpenChoice.For(listed) : defaultId);
         if (selected < 0)
         {
             selected = defaultChoices.Count;
