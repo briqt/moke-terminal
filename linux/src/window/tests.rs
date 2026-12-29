@@ -141,6 +141,25 @@ fn desktop_session() {
     until("same shell", || screen.output().contains("same shell"));
     assert!(!screen.output().contains("stale"));
     capture(&ui, &dir, "return.png");
+    // Crossing the sidebar threshold must not unmap the input client.
+    let input = screen.context().unwrap();
+    let unmapped = Rc::new(Cell::new(false));
+    let flag = unmapped.clone();
+    let handler = screen.connect_unmap(move |_| flag.set(true));
+    let (width, height) = (ui.window.width(), ui.window.height());
+    ui.window.set_default_size(700, 500);
+    until("narrow window", || {
+        ui.split.is_collapsed() && screen.width() == ui.split.width() && screen.fitted()
+    });
+    capture(&ui, &dir, "narrow-session.png");
+    assert_eq!(screen.context().as_ref(), Some(&input));
+    ui.window.set_default_size(width, height);
+    until("wide window", || {
+        !ui.split.is_collapsed() && screen.width() < ui.split.width() && screen.fitted()
+    });
+    assert_eq!(screen.context().as_ref(), Some(&input));
+    screen.disconnect(handler);
+    assert!(!unmapped.get());
     if env::var_os("MOKE_TEST_PAINT").is_some() {
         measure(&ui);
     }
@@ -154,11 +173,22 @@ fn desktop_session() {
         .unwrap()
         .downcast::<adw::AlertDialog>()
         .unwrap();
-    dialog.set_close_response("close");
-    dialog.close();
+    // Being listed as visible precedes the dialog's opening transition.
+    // Exercise the same button as a user, without changing the dismiss action.
+    until("dialog focus", || {
+        dialog.focus().is_some_and(|w| w.has_focus())
+    });
+    assert_eq!(dialog.close_response(), "cancel");
+    dialog.set_default_response(Some("close"));
+    let close = dialog
+        .default_widget()
+        .unwrap()
+        .downcast::<gtk::Button>()
+        .unwrap();
+    close.emit_clicked();
+    assert!(ui.closing.get());
     until("stopped", || ui.host.drained());
     assert!(!Path::new(&format!("/proc/{pid}")).exists());
-    assert!(ui.closing.get());
 }
 
 fn measure(ui: &Window) {

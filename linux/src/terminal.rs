@@ -35,10 +35,6 @@ mod imp {
         }
     }
     impl WidgetImpl for Terminal {
-        fn size_allocate(&self, width: i32, height: i32, baseline: i32) {
-            self.parent_size_allocate(width, height, baseline);
-            self.obj().resize();
-        }
         fn snapshot(&self, out: &gtk::Snapshot) {
             let widget = self.obj();
             let (w, h) = (widget.width(), widget.height());
@@ -108,8 +104,18 @@ impl Terminal {
                 self.grid()
                     .size(self.width(), self.height(), self.scale_factor()),
             );
-            self.cursor();
         }
+    }
+    #[cfg(test)]
+    pub fn fitted(&self) -> bool {
+        let size = self
+            .grid()
+            .size(self.width(), self.height(), self.scale_factor());
+        self.imp()
+            .image
+            .borrow()
+            .as_ref()
+            .is_some_and(|i| i.frame.size.cols == size.cols && i.frame.size.rows == size.rows)
     }
     pub fn clear(&self) {
         self.accept(None);
