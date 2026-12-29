@@ -336,7 +336,7 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: netbridge/go.mod
-          cache-dependency-path: netbridge/go.sum
+          cache: false
       - name: Build unsigned Windows x64 installer
         run: ./scripts/windows/build.ps1 -Tag $env:GITHUB_REF_NAME
       - name: Install, launch, reinstall and uninstall

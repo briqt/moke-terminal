@@ -4,9 +4,10 @@ set -euo pipefail
 
 case "${1:-}/${2:-}" in
   darwin/amd64|darwin/arm64|linux/amd64|linux/arm64|windows/amd64|windows/arm64) ;;
-  *) echo "Usage: $0 {darwin|linux|windows} {amd64|arm64}" >&2; exit 1 ;;
+  *) echo "Usage: $0 {darwin|linux|windows} {amd64|arm64} [python]" >&2; exit 1 ;;
 esac
-[[ $# == 2 ]] || exit 1
+[[ $# == 2 || $# == 3 ]] || exit 1
+python="${3:-python3}"
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root/netbridge"
 export GOTOOLCHAIN=local GOWORK=off GOFLAGS="-trimpath -buildvcs=false -mod=readonly -tags=ts_omit_logtail"
@@ -27,7 +28,7 @@ trap 'exit 143' TERM
 format='{{with .Module}}{{if not .Main}}{{.Path}}{{"\t"}}{{.Version}}{{"\t"}}{{.Dir}}{{"\t"}}{{$.Dir}}{{end}}{{end}}'
 go list -deps -f "$format" ./cmd/moke-netbridge > "$stage/linked.tsv"
 : > "$stage/tools.tsv"
-python3 -B "$root/scripts/netbridge-licenses.py" "$stage" "$(go env GOMODCACHE)" "$(go env GOROOT)" "$want"
+"$python" -B "$root/scripts/netbridge-licenses.py" "$stage" "$(go env GOMODCACHE)" "$(go env GOROOT)" "$want"
 go build -ldflags="-s -w -buildid=" -o "$stage/$name" ./cmd/moke-netbridge
 mv "$stage/go.txt" "$stage/$name.licenses.txt"
 mv "$stage/$name" "$stage/$name.licenses.txt" "$out/"
