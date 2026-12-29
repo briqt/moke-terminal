@@ -21,9 +21,31 @@ private nonisolated func signalDesktop(_ context: UInt) {
     Unmanaged<Doorbell>.fromOpaque(pointer).takeUnretainedValue().source.add(data: 1)
 }
 
+// A normal close drains first. If the consumer goes away instead, transfer
+// the handle and its wake target together to the queue that joins the worker.
+private final class Endpoint {
+    let bell = Doorbell()
+    var handle: OpaquePointer?
+
+    func abandon(_ finished: (@MainActor @Sendable () -> Void)? = nil) {
+        guard let handle else { return }
+        self.handle = nil
+        let address = UInt(bitPattern: handle)
+        let target = bell
+        target.source.cancel()
+        DispatchQueue.global(qos: .utility).async {
+            withExtendedLifetime(target) {
+                _ = moke_abandon(OpaquePointer(bitPattern: address))
+            }
+            if let finished { DispatchQueue.main.async { finished() } }
+        }
+    }
+    deinit { abandon() }
+}
+
 @MainActor final class Host {
-    private let bell = Doorbell()
-    private var handle: OpaquePointer?
+    private let endpoint = Endpoint()
+    private var handle: OpaquePointer? { endpoint.handle }
     private var nextID: UInt64 = 0
     private var completions = [UInt64: (Payload) -> Void]()
     private var buffer = [UInt8](repeating: 0, count: 4096)
@@ -33,11 +55,12 @@ private nonisolated func signalDesktop(_ context: UInt) {
     var failed: (() -> Void)?
 
     init?(isolatedHome: String? = nil) {
-        let context = UInt(bitPattern: Unmanaged.passUnretained(bell).toOpaque())
-        handle = moke_create(MOKE_ABI, signalDesktop, context, Locale.current.identifier, isolatedHome)
-        guard handle != nil else { return nil }
+        let bell = endpoint.bell
         bell.source.setEventHandler { [weak self] in self?.drain() }
         bell.source.activate()
+        let context = UInt(bitPattern: Unmanaged.passUnretained(bell).toOpaque())
+        endpoint.handle = moke_create(MOKE_ABI, signalDesktop, context, Locale.current.identifier, isolatedHome)
+        guard handle != nil else { bell.source.cancel(); return nil }
     }
 
     @discardableResult
@@ -74,6 +97,12 @@ private nonisolated func signalDesktop(_ context: UInt) {
     }
     func shutdown() { if let handle { moke_shutdown(handle) } }
 
+    private func failClosed() {
+        completions.removeAll()
+        endpoint.abandon { [weak self] in self?.stopped?() }
+        failed?()
+    }
+
     private func drain() {
         guard let handle else { return }
         while true {
@@ -82,11 +111,11 @@ private nonisolated func signalDesktop(_ context: UInt) {
             if result == MOKE_EMPTY { break }
             if result == MOKE_MORE { buffer = [UInt8](repeating: 0, count: length); continue }
             guard result == MOKE_OK, let value = try? JSONSerialization.jsonObject(
-                with: Data(buffer.prefix(length))) as? Payload else { failed?(); return }
+                with: Data(buffer.prefix(length))) as? Payload else { failClosed(); return }
             if value.string("event") == "stopped" {
-                guard moke_destroy(handle) == MOKE_OK else { failed?(); return }
-                self.handle = nil
-                bell.source.cancel()
+                guard moke_destroy(handle) == MOKE_OK else { failClosed(); return }
+                endpoint.handle = nil
+                endpoint.bell.source.cancel()
                 completions.removeAll()
                 stopped?()
                 return
@@ -97,3 +126,29 @@ private nonisolated func signalDesktop(_ context: UInt) {
         if let screen = Screen(handle) { receive?(screen) }
     }
 }
+
+#if DEBUG
+extension Host {
+    static func checkOwnership(home: String) throws {
+        try Check.require(Host(isolatedHome: "relative") == nil, "invalid home rejected")
+        weak var target: Doorbell?
+        do {
+            guard let early = Host(isolatedHome: home) else { throw Check.Failure.failed("early host") }
+            target = early.endpoint.bell
+            try Check.require(Host(isolatedHome: home) == nil, "reject second host")
+            early.send(["op": "hosts"])
+        }
+        try Check.wait("abandoned signal target") { target == nil }
+        guard let broken = Host(isolatedHome: home), let handle = broken.handle else {
+            throw Check.Failure.failed("reclaim host")
+        }
+        try Check.require(moke_destroy(handle) != MOKE_OK, "reject early destroy")
+        var stopped = false
+        broken.stopped = { stopped = true }
+        broken.failClosed()
+        try withExtendedLifetime(broken) {
+            try Check.wait("failed drain") { stopped }
+        }
+    }
+}
+#endif

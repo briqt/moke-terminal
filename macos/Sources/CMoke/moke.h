@@ -41,6 +41,9 @@ void moke_presented(Moke *, uint64_t binding, uint64_t serial);
 void moke_release(MokeImage *);
 void moke_shutdown(Moke *);
 int32_t moke_destroy(Moke *);
+// Last resort for a disconnected consumer. Transfer sole ownership to a
+// background queue, never call the handle again, keep context until return.
+int32_t moke_abandon(Moke *);
 
 // Physical pixel coordinates for cell-local paths and rectangles.
 typedef struct { uint32_t kind; float x, y, a, b, c, d; } MokePath;

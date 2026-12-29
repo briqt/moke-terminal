@@ -43,13 +43,19 @@ struct Screen {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn moke_frame(app: &App, out: &mut Screen) -> *mut Storage {
+unsafe extern "C" fn moke_frame(app: *const App, out: *mut Screen) -> *mut Storage {
     catch_unwind(AssertUnwindSafe(|| {
-        let Some(image) = app.take_frame() else {
+        if out.is_null() || app.is_null() {
+            return ptr::null_mut();
+        }
+        let Some(image) = (unsafe { &*app }).take_frame() else {
             return ptr::null_mut();
         };
         let frame = image.frame;
         let (cols, rows) = (frame.size.cols, frame.size.rows);
+        if rows < 2 || cols < 2 {
+            return ptr::null_mut();
+        }
         let colors = frame.colors;
         let background = u32::from_be_bytes([255, colors[257][0], colors[257][1], colors[257][2]]);
         let count = usize::from(cols) * usize::from(rows);
@@ -90,7 +96,7 @@ extern "C" fn moke_frame(app: &App, out: &mut Screen) -> *mut Storage {
             }
         }
         let y = frame.cursor.row - frame.first;
-        *out = Screen {
+        let screen = Screen {
             view: image.view,
             binding: image.binding,
             attempt: image.attempt,
@@ -106,6 +112,7 @@ extern "C" fn moke_frame(app: &App, out: &mut Screen) -> *mut Storage {
             text: text.as_ptr(),
             bytes: text.len(),
         };
+        unsafe { out.write(screen) };
         Box::into_raw(Box::new(Storage { cells, text }))
     }))
     .unwrap_or(ptr::null_mut())
@@ -207,4 +214,14 @@ unsafe extern "C" fn moke_geometry(cp: u32, w: u16, h: u16, out: *mut Path, cap:
         n
     })
     .unwrap_or(0)
+}
+
+#[cfg(test)]
+pub(super) fn test_null(app: *mut App) {
+    let mut out = std::mem::MaybeUninit::<Screen>::uninit();
+    unsafe {
+        assert!(moke_frame(app, ptr::null_mut()).is_null());
+        assert!(moke_frame(ptr::null_mut(), out.as_mut_ptr()).is_null());
+        moke_release(ptr::null_mut());
+    }
 }
