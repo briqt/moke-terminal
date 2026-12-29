@@ -1,0 +1,180 @@
+// Copyright (C) 2026 briqt
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Terminal schemes use stable identifiers on disk and 0xRRGGBB in memory.
+use serde::{Deserialize, Serialize};
+use std::{collections::BTreeMap, sync::LazyLock};
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct SchemePair {
+    pub name: String,
+    pub dark: String,
+    pub light: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ExtraScheme {
+    pub name: String,
+    pub id: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct TerminalSchemes {
+    pub pairs: Vec<SchemePair>,
+    /// These choices only replace the dark side of a pair.
+    pub more: Vec<ExtraScheme>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Palette {
+    pub ansi: [u32; 16],
+    pub fg: u32,
+    pub bg: u32,
+}
+
+struct Catalog {
+    list: TerminalSchemes,
+    palettes: BTreeMap<String, Palette>,
+}
+
+static CATALOG: LazyLock<Catalog> = LazyLock::new(|| {
+    #[derive(Deserialize)]
+    struct Data {
+        pairs: Vec<SchemePair>,
+        more: Vec<String>,
+        schemes: BTreeMap<String, Colors>,
+    }
+    #[derive(Deserialize)]
+    struct Colors {
+        ansi: [String; 16],
+        fg: String,
+        bg: String,
+    }
+    fn rgb(hex: String) -> u32 {
+        u32::from_str_radix(hex.strip_prefix('#').unwrap(), 16).unwrap()
+    }
+
+    let data: Data = serde_json::from_str(include_str!("colors/schemes.json")).unwrap();
+    let more = data
+        .more
+        .into_iter()
+        .map(|id| {
+            let name = match id.as_str() {
+                "nord" => "Nord",
+                "ayu_dark" => "Ayu",
+                "monokai" => "Monokai",
+                "april_dark" => "April",
+                "rose_pine" => "Rosé Pine",
+                "owl" => "Owl",
+                "seafoam" => "Seafoam",
+                "night" => "Night",
+                _ => &id,
+            }
+            .to_owned();
+            ExtraScheme { name, id }
+        })
+        .collect();
+    let palettes = data
+        .schemes
+        .into_iter()
+        .map(|(id, c)| {
+            (
+                id,
+                Palette {
+                    ansi: c.ansi.map(rgb),
+                    fg: rgb(c.fg),
+                    bg: rgb(c.bg),
+                },
+            )
+        })
+        .collect();
+    Catalog {
+        list: TerminalSchemes {
+            pairs: data.pairs,
+            more,
+        },
+        palettes,
+    }
+});
+
+pub fn schemes() -> &'static TerminalSchemes {
+    &CATALOG.list
+}
+
+/// Only the built-in pair follows the interface tone. Empty tone selects ink.
+pub fn palette(id: &str, tone: &str) -> Palette {
+    let (id, mut colors) = match CATALOG.palettes.get(id) {
+        Some(&colors) => (id, colors),
+        None => ("default", CATALOG.palettes["default"]),
+    };
+    colors.bg = match (id, tone) {
+        ("default", "paper") => 0x0e0d0b,
+        ("default", "bamboo") => 0x0a0e0d,
+        ("default", "hills") => 0x0a0d11,
+        ("default", "dusk") => 0x0e0c11,
+        ("default_light", "paper") => 0xfefdfb,
+        ("default_light", "bamboo") => 0xfbfefd,
+        ("default_light", "hills") => 0xfcfdfe,
+        ("default_light", "dusk") => 0xfdfcff,
+        _ => colors.bg,
+    };
+    colors
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Contrast {
+    #[default]
+    System,
+    Standard,
+    High,
+}
+
+pub fn resolve(setting: Contrast, system_high: bool) -> bool {
+    match setting {
+        Contrast::System => system_high,
+        Contrast::Standard => false,
+        Contrast::High => true,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_palette_is_listed_once() {
+        let list = schemes();
+        assert_eq!((list.pairs.len(), list.more.len()), (8, 9));
+        let mut ids = list
+            .pairs
+            .iter()
+            .flat_map(|p| [&p.dark, &p.light])
+            .chain(list.more.iter().map(|e| &e.id))
+            .collect::<Vec<_>>();
+        ids.sort();
+        assert!(ids.into_iter().eq(CATALOG.palettes.keys()));
+        for (id, colors) in &CATALOG.palettes {
+            assert_eq!(palette(id, "ink"), *colors);
+            assert!(
+                colors
+                    .ansi
+                    .iter()
+                    .chain([&colors.fg, &colors.bg])
+                    .all(|&c| c <= 0xffffff)
+            );
+        }
+        assert_eq!(palette("missing", "paper"), palette("default", "paper"));
+        assert_eq!(palette("default", "paper").bg, 0x0e0d0b);
+        assert_eq!(palette("default_light", "paper").bg, 0xfefdfb);
+        assert_eq!(palette("xterm", "paper").bg, 0);
+    }
+
+    #[test]
+    fn only_system_follows_the_platform() {
+        for high in [false, true] {
+            assert_eq!(resolve(Contrast::System, high), high);
+            assert!(!resolve(Contrast::Standard, high));
+            assert!(resolve(Contrast::High, high));
+        }
+    }
+}
