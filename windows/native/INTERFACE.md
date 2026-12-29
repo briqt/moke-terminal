@@ -511,8 +511,10 @@ optional `failureDetail` holds the original words of the system, the SSH
 library or the server on a single line, for the hop that `jump` names. Nothing
 that a server says is quoted once any server of the connection was sent a
 password or another answer. Offer it under a details button and never in place
-of the message. It is untrusted plain text. A changed key stops login. Show `oldFingerprint` and
-`newFingerprint` when present. Do not retry automatically. Local session
+of the message. It is untrusted plain text. The code of a network has none.
+
+A changed key stops login. Show `oldFingerprint` and `newFingerprint` when
+present. Do not retry automatically. Local session
 events are unchanged.
 
 ```json

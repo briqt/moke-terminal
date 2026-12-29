@@ -4,7 +4,11 @@
 //! What a session says about a connection that fails.
 use super::{prompt_tests::desktop_with_hosts, *};
 use crate::control::Desktop;
-use moke_kernel::session::{HISTORY, Seed, Text};
+use moke_kernel::{
+    control::{ReplyKind, RequestId},
+    platform::{HostAnswer, HostRequest},
+    session::{HISTORY, Seed, Text},
+};
 use moke_ssh::{IoKind, SshError, hooks::Report};
 use std::{io, time::Duration};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -213,5 +217,42 @@ fn each_failure_of_a_hop_has_a_sentence_of_its_own() {
             d.catalog.finish().await;
         };
         tokio::time::timeout(LIMIT, run).await.unwrap()
+    })
+}
+
+#[test]
+fn a_network_that_does_not_reach_the_host_says_why() {
+    let d = desktop_with_hosts(json!({}), json!([{"id":"h","host":"node","username":"u"}]));
+    d.handle().block_on(async {
+        let list = d.catalog.list().await.unwrap();
+        let host = d.catalog.resolve(&list["hosts"][0]).await.unwrap();
+        let login = login(&d, host, 1);
+        login.dialing(false, false);
+        let id = RequestId {
+            owner: OperationId {
+                instance: d.port.instance(),
+                serial: 1,
+            },
+            generation: 1,
+            expected: ReplyKind::Permission,
+        };
+        let code = "TARGET_UNREACHABLE";
+        let diagnosis = HostRequest::Diagnostic {
+            code: code.into(),
+            detail: String::new(),
+        };
+        // The kernel ends the dial with the code that comes back.
+        let reply = login.reply(id, diagnosis, u64::MAX).await;
+        let HostAnswer::Failure {
+            message,
+            code: back,
+        } = reply
+        else {
+            panic!("not taken")
+        };
+        assert_eq!((message.as_str(), back.as_deref()), ("", Some(code)));
+        let error = SshError::Dial { code: code.into() };
+        assert_eq!(login.failure(Some(&error)), code);
+        d.catalog.finish().await;
     })
 }

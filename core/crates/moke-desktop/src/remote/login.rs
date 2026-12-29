@@ -1085,6 +1085,12 @@ impl Login {
                     lineage: host.lineage,
                 })
             }
+            // Why the network in front of the first hop did not get there. The
+            // kernel ends the dial with the code that comes back.
+            HostRequest::Diagnostic { code, .. } => Ok(HostAnswer::Failure {
+                message: String::new(),
+                code: Some(code),
+            }),
             HostRequest::Verify {
                 jump,
                 algorithm,
