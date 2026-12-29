@@ -34,8 +34,8 @@
 | `moke-vt` | 终端状态、输入编码、滚屏历史与查找，基于 libghostty-vt |
 | `moke-glyph`、`moke-text` | 框线等图形字符的形状；链接与路径识别 |
 | `moke-ssh`、`moke-mosh`、`moke-telnet` | 各协议实现，SFTP 在 `moke-ssh` 中 |
-| `moke-sync` | 备份加密、恢复规划与版本比较 |
-| `moke-domain` | 主机、路由、tmux、文件传输、网络与存储记录的规则 |
+| `moke-sync` | 备份加密与恢复规划 |
+| `moke-domain` | 主机、路由、tmux、文件传输、网络、存储记录与检查更新的规则 |
 | `moke-kernel` | 会话、端口转发、文件传输、存储与网络的运行时 |
 | `moke-pty` | 桌面平台的本机伪终端，目前支持 Windows |
 | `moke-desktop` | 桌面共用层：本机 Shell、主机、SSH 配置、设置与崩溃记录，目前支持 Windows |

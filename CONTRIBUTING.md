@@ -34,8 +34,8 @@ Crates in `core/crates/`:
 | `moke-vt` | Terminal state, input encoding, scrollback and search, on libghostty-vt |
 | `moke-glyph`, `moke-text` | Shapes of box-drawing and similar characters; link and path recognition |
 | `moke-ssh`, `moke-mosh`, `moke-telnet` | Protocols; SFTP is in `moke-ssh` |
-| `moke-sync` | Backup encryption, restore planning and version comparison |
-| `moke-domain` | Rules for hosts, routes, tmux, file transfers, networks and stored records |
+| `moke-sync` | Backup encryption and restore planning |
+| `moke-domain` | Rules for hosts, routes, tmux, file transfers, networks, stored records and update checks |
 | `moke-kernel` | Runtime for sessions, port forwarding, file transfers, storage and networks |
 | `moke-pty` | Local pseudoterminals for desktop platforms; Windows so far |
 | `moke-desktop` | Desktop layer: local shells, saved hosts, SSH config, settings and crash records; Windows so far |
