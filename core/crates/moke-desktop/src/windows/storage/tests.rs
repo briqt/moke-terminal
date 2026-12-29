@@ -536,3 +536,65 @@ fn a_concurrent_host_binding_and_key_removal_cannot_both_commit() {
         assert!(matches!(b.answer(write(second), |_| false).reply, Conflict));
     }
 }
+
+#[test]
+#[ignore = "requires permission to create Windows symbolic links"]
+fn storage_rejects_file_and_directory_symlinks() {
+    use std::os::windows::fs::{symlink_dir, symlink_file};
+    let root = Root::new("symlinks");
+    let target = root.0.join("target");
+    fs::create_dir(&target).unwrap();
+    let original = target.join(SETTINGS);
+    fs::write(&original, b"{}").unwrap();
+
+    let file = root.0.join(SETTINGS);
+    symlink_file(&original, &file).unwrap();
+    assert_eq!(fs::read(&file).unwrap(), b"{}");
+    assert_eq!(
+        private::read(&file).unwrap_err().kind(),
+        io::ErrorKind::PermissionDenied
+    );
+
+    let directory = root.0.join("directory");
+    symlink_dir(&target, &directory).unwrap();
+    assert_eq!(fs::read(directory.join(SETTINGS)).unwrap(), b"{}");
+    assert_eq!(
+        private::directory(&directory).unwrap_err().kind(),
+        io::ErrorKind::PermissionDenied
+    );
+    assert_eq!(fs::read(original).unwrap(), b"{}");
+}
+
+#[test]
+fn storage_rejects_a_directory_junction() {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::{Foundation::WAIT_OBJECT_0, System::Threading::WaitForSingleObject};
+
+    let root = Root::new("junction");
+    let target = root.0.join("target");
+    fs::create_dir(&target).unwrap();
+    fs::write(target.join(SETTINGS), b"{}").unwrap();
+    // A junction carries IO_REPARSE_TAG_MOUNT_POINT and needs no volume mount.
+    // Use fixed relative names so the command never parses the temporary path.
+    let system = super::super::discover::system_directory().unwrap();
+    let mut cmd = Command::new(system.join("cmd.exe"))
+        .args(["/d", "/c", "mklink", "/j", "entry", "target"])
+        .current_dir(&root.0)
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    // SAFETY: the child owns the process handle throughout this bounded wait.
+    if unsafe { WaitForSingleObject(cmd.as_raw_handle(), 5000) } != WAIT_OBJECT_0 {
+        let _ = cmd.kill();
+        panic!("junction creation did not finish");
+    }
+    assert!(cmd.try_wait().unwrap().unwrap().success());
+    let entry = root.0.join("entry");
+    assert_eq!(fs::read(entry.join(SETTINGS)).unwrap(), b"{}");
+    assert_eq!(
+        private::directory(&entry).unwrap_err().kind(),
+        io::ErrorKind::PermissionDenied
+    );
+    fs::remove_dir(entry).unwrap();
+    assert_eq!(fs::read(target.join(SETTINGS)).unwrap(), b"{}");
+}
