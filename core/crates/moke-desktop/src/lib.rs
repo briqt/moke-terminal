@@ -28,3 +28,6 @@ fn new_id() -> Result<String, getrandom::Error> {
     bytes[8] = (bytes[8] & 0x3f) | 0x80;
     Ok(format!("{:032x}", u128::from_be_bytes(bytes)))
 }
+
+#[cfg(target_os = "macos")]
+mod macos;
