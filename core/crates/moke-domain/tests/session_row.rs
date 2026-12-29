@@ -19,8 +19,8 @@ fn session_row_titles_and_idle_detail() {
         ("", "tools", "", "/srv", "tools", "/srv"),
         ("", "tools", "Editor", "/srv", "tools · Editor", "/srv"),
         ("", "tools", "dev@node: ~/src", "", "tools", "~/src"),
-        (" Mine ", "tools", "Editor", "/srv", "Mine", "/srv"),
-        ("/srv", "tools", "Editor", "/srv", "/srv", "dev@box"),
+        (" Mine ", "tools", "Editor", "/srv", "tools · Mine", "/srv"),
+        ("/srv", "", "Editor", "/srv", "/srv", "dev@box"),
     ] {
         let row = session_row(SessionRowInput {
             custom,
@@ -154,4 +154,29 @@ fn row_fields_are_trimmed_and_untrusted_text_cannot_reorder_the_row() {
         assert_eq!(row.idle, "Work");
     }
     assert!(session_row_directory("file:///a%E2%80%AEb").is_none());
+}
+
+#[test]
+fn a_title_override_does_not_lock_the_prefix_or_hide_its_automatic_value() {
+    for (prefix, title, program, expected) in [
+        ("", " tests ", "build", "api · tests"),
+        (" jobs ", " ", "build", "jobs · build"),
+        ("jobs", "", "", "jobs"),
+        ("jobs", "tests", "", "jobs · tests"),
+        ("", "", "", "api"),
+    ] {
+        let row = session_row_with_prefix(
+            SessionRowInput {
+                remote_session: "api",
+                program_title: program,
+                custom: title,
+                directory: "/work",
+                ..Default::default()
+            },
+            prefix,
+        );
+        assert_eq!(row.title, expected);
+        assert_eq!(row.automatic_title, program);
+        assert_eq!(row.automatic_prefix, "api");
+    }
 }

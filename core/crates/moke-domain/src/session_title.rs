@@ -84,17 +84,6 @@ pub struct SessionTitleOverrides {
     pub title: Option<String>,
 }
 
-/// One live session as the title list sees it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SessionTitleEntry {
-    pub target_stamp: String,
-    pub custom_prefix: Option<String>,
-    pub custom_title: Option<String>,
-    pub automatic_prefix: String,
-    pub automatic_title: String,
-    pub copy_mark: Option<String>,
-}
-
 /// The decision part of a frozen close confirmation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SessionCloseDecision {
@@ -240,86 +229,6 @@ pub fn session_automatic_prefix(
         .unwrap_or_default()
 }
 
-/// The title shown when no pane or terminal title is available.
-pub fn session_title_fallback(host_label: &str, directory: Option<(&str, &str)>) -> String {
-    match directory {
-        Some((label, path)) => format!("{label} {path}"),
-        None => host_label.to_owned(),
-    }
-}
-
-/// A verified pane title wins over the terminal title; `None` means the fallback is shown.
-pub fn session_automatic_title(
-    use_mosh: bool,
-    pane_title: Option<&str>,
-    osc: &str,
-) -> Option<String> {
-    match pane_title {
-        Some(pane) => {
-            (!blank(pane) && session_safe_text(pane, SESSION_TITLE_LIMIT)).then(|| pane.to_owned())
-        }
-        None => Some(session_osc_title(use_mosh, osc)).filter(|t| !t.is_empty()),
-    }
-}
-
-/// A user title is never decorated; a colliding automatic title carries the copy mark.
-pub fn session_main_title(
-    automatic: &str,
-    custom: Option<&str>,
-    mark: Option<&str>,
-    has_collision: bool,
-) -> String {
-    if let Some(custom) = session_user_value(custom) {
-        return custom;
-    }
-    match mark {
-        Some(mark) if has_collision && !blank(mark) => format!("{automatic} {mark}"),
-        _ => automatic.to_owned(),
-    }
-}
-
-pub fn session_display_title(
-    prefix: Option<&str>,
-    title: Option<&str>,
-    automatic_prefix: &str,
-    automatic_title: &str,
-    mark: Option<&str>,
-    has_collision: bool,
-) -> String {
-    let actual = session_user_value(prefix).unwrap_or_else(|| automatic_prefix.to_owned());
-    let main = session_main_title(automatic_title, title, mark, has_collision);
-    if actual.is_empty() {
-        main
-    } else {
-        format!("{actual}{SEPARATOR}{main}")
-    }
-}
-
-/// Display titles for every live session. Sessions of one target whose main titles are equal
-/// collide; only their automatic titles take the copy mark.
-pub fn session_display_titles(entries: &[SessionTitleEntry]) -> Vec<String> {
-    let mut counts: HashMap<(&str, String), usize> = HashMap::new();
-    for e in entries {
-        let main = session_user_value(e.custom_title.as_deref())
-            .unwrap_or_else(|| e.automatic_title.clone());
-        *counts.entry((e.target_stamp.as_str(), main)).or_default() += 1;
-    }
-    entries
-        .iter()
-        .map(|e| {
-            let key = (e.target_stamp.as_str(), e.automatic_title.clone());
-            session_display_title(
-                e.custom_prefix.as_deref(),
-                e.custom_title.as_deref(),
-                &e.automatic_prefix,
-                &e.automatic_title,
-                e.copy_mark.as_deref(),
-                counts.get(&key).copied().unwrap_or(0) > 1,
-            )
-        })
-        .collect()
-}
-
 /// The smallest unused `(n)` mark, n ≥ 2, among the given marks of one host.
 pub fn session_next_copy_mark<'a>(marks: impl IntoIterator<Item = Option<&'a str>>) -> String {
     let used: HashSet<i32> = marks
@@ -339,28 +248,6 @@ pub fn session_next_copy_mark<'a>(marks: impl IntoIterator<Item = Option<&'a str
         number += 1;
     }
     format!("({number})")
-}
-
-/// The editor preview: trimmed values, automatic ones where a field is blank, no empty part.
-pub fn session_title_preview(
-    prefix: &str,
-    title: &str,
-    automatic_prefix: &str,
-    automatic_title: &str,
-) -> String {
-    fn pick<'a>(user: &'a str, automatic: &'a str) -> &'a str {
-        let user = trim(user);
-        if user.is_empty() {
-            trim(automatic)
-        } else {
-            user
-        }
-    }
-    [pick(prefix, automatic_prefix), pick(title, automatic_title)]
-        .into_iter()
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>()
-        .join(SEPARATOR)
 }
 
 /// A row is current only for the witnessed binding in the same scope and server.
@@ -548,6 +435,11 @@ pub struct SessionRowInput<'a> {
 #[derive(Default)]
 pub struct SessionRowText {
     pub title: String,
+    /// Each field's own value when the user leaves it blank.
+    pub automatic_prefix: String,
+    pub automatic_title: String,
+    /// The idle login target may already name the host.
+    pub idle_includes_label: bool,
     /// Wrap the localized status (or idle text when absent) with these parts.
     pub before: String,
     pub idle: String,
@@ -599,6 +491,11 @@ fn row_field(text: &str) -> &str {
 }
 
 pub fn session_row(input: SessionRowInput<'_>) -> SessionRowText {
+    session_row_with_prefix(input, "")
+}
+
+/// Overrides are independent. A tmux name by itself is already a complete row title.
+pub fn session_row_with_prefix(input: SessionRowInput<'_>, custom_prefix: &str) -> SessionRowText {
     let address = row_field(input.address);
     let user = row_field(input.user);
     let label = match row_field(input.label) {
@@ -624,15 +521,26 @@ pub fn session_row(input: SessionRowInput<'_>) -> SessionRowText {
     };
     let session = row_field(input.remote_session);
     let program = if prompt.is_some() { "" } else { &program };
-    let title = session_user_value(Some(row_field(input.custom))).unwrap_or_else(|| {
-        match (session, program) {
-            ("", "") if !leaf.is_empty() => leaf.to_owned(),
-            ("", "") => label.to_owned(),
-            (name, "") | ("", name) => name.to_owned(),
-            (name, title) => format!("{name}{SEPARATOR}{title}"),
-        }
-    });
-    let idle = if !directory.is_empty() && title != directory && !(title == "~" && path == "~") {
+    let prefix = match row_field(custom_prefix) {
+        "" => session,
+        manual => manual,
+    };
+    let automatic = match program {
+        "" if !session.is_empty() => "",
+        "" if !leaf.is_empty() => leaf,
+        "" => label,
+        title => title,
+    };
+    let main = match row_field(input.custom) {
+        "" => automatic,
+        manual => manual,
+    };
+    let title = match (prefix, main) {
+        ("", text) | (text, "") => text.to_owned(),
+        _ => format!("{prefix}{SEPARATOR}{main}"),
+    };
+    let show_path = !directory.is_empty() && title != directory && !(title == "~" && path == "~");
+    let idle = if show_path {
         directory.to_owned()
     } else if address.is_empty() {
         label.to_owned()
@@ -655,6 +563,9 @@ pub fn session_row(input: SessionRowInput<'_>) -> SessionRowText {
     };
     SessionRowText {
         title,
+        automatic_prefix: session.to_owned(),
+        automatic_title: automatic.to_owned(),
+        idle_includes_label: idle == label || (!show_path && address == label),
         before,
         idle,
         after,
