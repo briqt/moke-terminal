@@ -15,11 +15,11 @@ case "$1" in
             export DEBIAN_FRONTEND=noninteractive
             apt-get update --error-on=any
             apt-get install -y --no-install-recommends /tmp/moke-terminal.deb \
-                sway wtype dbus-daemon procps fonts-dejavu-core librsvg2-common adwaita-icon-theme
+                sway wtype jq dbus-daemon procps fonts-dejavu-core librsvg2-common adwaita-icon-theme
             apt-get clean
         else
             dnf install -y --setopt=install_weak_deps=False /tmp/moke-terminal.rpm \
-                sway wtype dbus-daemon procps-ng shadow-utils /usr/bin/su dejavu-sans-mono-fonts librsvg2 adwaita-icon-theme
+                sway wtype jq dbus-daemon procps-ng shadow-utils /usr/bin/su dejavu-sans-mono-fonts librsvg2 adwaita-icon-theme
             dnf clean all
             # The packaged compositor may request scheduling capabilities
             # unavailable in a container. A headless display needs none.
@@ -83,6 +83,14 @@ case "$1" in
             exit 1
         }
         echo "Local shell reached its prompt"
+        # The shell can run before the compositor maps and focuses its window.
+        deadline=$((SECONDS + 15))
+        until swaymsg -t get_tree -r | jq -e --argjson pid "$pid" \
+            '.. | objects | select(.pid == $pid and .focused == true and .visible == true)' >/dev/null; do
+            if (( SECONDS >= deadline )); then swaymsg -t get_tree; exit 1; fi
+            sleep 0.1
+        done
+        echo "Window has keyboard focus"
         wtype -d 20 "echo ok > $XDG_RUNTIME_DIR/ready" -k Return
         timeout 10 bash -c 'until test -s "$XDG_RUNTIME_DIR/ready"; do sleep 0.1; done'
         wtype -M ctrl -M shift -k w -m shift -m ctrl
