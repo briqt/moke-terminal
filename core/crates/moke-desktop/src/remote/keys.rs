@@ -2,8 +2,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Public key summaries and the private, per-authentication read.
-use super::*;
+use super::{
+    config::{READS, reading},
+    *,
+};
 use moke_ssh::keys::{self as ssh, KeyAlgorithm, KeyError};
+use std::{fs::File, path::Path};
 use zeroize::{Zeroize, Zeroizing};
 
 const LIMIT: usize = 256 * 1024;
@@ -21,14 +25,19 @@ fn summary(key: &RestoreKey) -> Value {
         "fingerprint":key.fingerprint, "publicKey":key.public_key})
 }
 
+/// Opens an ordinary file and nothing else. To open a pipe or a device can take forever.
+pub(super) fn open_file(path: &Path) -> Option<File> {
+    std::fs::metadata(path).ok()?.is_file().then_some(())?;
+    let file = File::open(path).ok()?;
+    file.metadata().ok()?.is_file().then_some(file)
+}
+
 fn read_file(path: &str) -> Result<Zeroizing<String>> {
     use std::io::Read;
-    let file = std::fs::File::open(path).map_err(|_| "keyFile")?;
-    if !file.metadata().is_ok_and(|m| m.is_file()) {
-        return Err("keyFile");
-    }
     let mut text = Zeroizing::new(String::new());
-    file.take((LIMIT + 1) as u64)
+    open_file(Path::new(path))
+        .ok_or("keyFile")?
+        .take((LIMIT + 1) as u64)
         .read_to_string(&mut text)
         .map_err(|_| "keyFile")?;
     Ok(text)
@@ -79,11 +88,6 @@ fn create(input: KeyInput) -> Result<RestoreKey> {
     }
     let info = match input["method"].as_str() {
         Some("import" | "file") => {
-            let private = if input["method"] == "file" {
-                read_file(input["path"].as_str().ok_or("keyFile")?)?
-            } else {
-                private
-            };
             if private.len() > LIMIT {
                 return Err("keySize");
             }
@@ -203,12 +207,20 @@ impl Catalog {
         }
     }
 
-    pub async fn save_key(&self, input: KeyInput, cancel: &AtomicBool) -> Result<Value> {
+    /// With `reuse` a key that is there already, by whatever name, is returned instead.
+    pub async fn save_key(&self, mut input: KeyInput, cancel: &AtomicBool) -> Result<Value> {
         if cancel.load(Ordering::Acquire) {
             return Err("cancelled");
         }
+        if input.options["method"] == "file" {
+            static FILES: Semaphore = Semaphore::const_new(READS);
+            let path = input.options["path"].as_str().ok_or("keyFile")?.to_owned();
+            let text = reading(&FILES, move || read_file(&path)).await;
+            input.pem = text.map_err(|_| "keyFile")?;
+        }
+        let reuse = input.options["reuse"] == true;
         // Bound generation separately so it cannot block logins or disk operations.
-        static SLOT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+        static SLOT: Semaphore = Semaphore::const_new(1);
         let permit = SLOT.try_acquire().map_err(|_| "busy")?;
         let record = tokio::task::spawn_blocking(move || {
             let _permit = permit;
@@ -225,7 +237,11 @@ impl Catalog {
         entry.record.private_key_pem.zeroize();
         entry.record.passphrase.zeroize();
         let mut guard = self.writes.lock().await;
-        self.read(Block::Keys).await.map_err(|_| "keyRead")?;
+        let saved = self.stored_keys(&guard).await?;
+        let same = |row: &&Stored<RestoreKey>| row.record.fingerprint == entry.record.fingerprint;
+        if let Some(row) = saved.iter().find(same).filter(|_| reuse) {
+            return Ok(summary(&row.record));
+        }
         self.submit(
             &mut guard,
             StoreEdit::KeyPut {

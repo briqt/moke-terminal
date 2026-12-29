@@ -119,24 +119,25 @@ async fn verify_paths(
     identities: Identities,
     known_hosts: KnownHosts,
 ) -> Result<Arc<Approved>> {
-    static CAP: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
-    let slot = CAP.try_acquire().map_err(|_| "busy")?;
-    let job = tokio::task::spawn_blocking(move || {
-        let _slot = slot;
+    static SLOTS: Semaphore = Semaphore::const_new(READS);
+    reading(&SLOTS, move || {
         roots.check_credentials(&identities, &known_hosts)
-    });
-    tokio::time::timeout(Duration::from_secs(5), job)
-        .await
-        .map_err(|_| "busy")?
-        .map_err(|_| "read")?
+    })
+    .await
 }
 
-/// Reads a configuration away from the control thread, for as long as a disk may take.
+/// How many reads of a kind run at a time. Tests run side by side in one process.
+pub(super) const READS: usize = if cfg!(test) { 64 } else { 4 };
+/// The slots for the user's own configuration.
+pub(super) static CONFIGURATION: Semaphore = Semaphore::const_new(READS);
+
+/// Reads files away from the control thread, for as long as a disk may take. A read that does not
+/// come back keeps its slot, so files that can be anywhere have slots of their own.
 pub(super) async fn reading<T: Send + 'static>(
+    slots: &'static Semaphore,
     work: impl FnOnce() -> Result<T> + Send + 'static,
 ) -> Result<T> {
-    static CAP: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
-    let slot = CAP.try_acquire().map_err(|_| "busy")?;
+    let slot = slots.try_acquire().map_err(|_| "busy")?;
     let job = tokio::task::spawn_blocking(move || {
         let _slot = slot;
         work()
@@ -152,7 +153,7 @@ async fn scan(
     mut saved: Vec<Stored<RestoreHost>>,
     observe: Option<tokio::sync::oneshot::Sender<Arc<Changes>>>,
 ) -> Result<(Snapshot, SshConfigDirectory)> {
-    reading(move || {
+    reading(&CONFIGURATION, move || {
         let snapshot = match observe {
             Some(tx) => Snapshot::for_listing(profile, |changes| {
                 let _ = tx.send(changes);

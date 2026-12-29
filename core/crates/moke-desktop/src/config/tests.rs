@@ -6,7 +6,16 @@ use crate::{control::Desktop, remote::Catalog};
 use moke_domain::{SshConfigDirectory, ssh_config_snapshot};
 use moke_kernel::store::{Block, StoreCall, StoreReply};
 use serde_json::json;
-use std::{collections::HashMap, fs, path::PathBuf, sync::atomic::AtomicBool, time::Duration};
+use std::{
+    collections::HashMap,
+    fs,
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 
 struct Profile {
     base: PathBuf,
@@ -68,11 +77,21 @@ impl Profile {
     }
     /// The same with a store that keeps what is written, in memory.
     fn writable(&self) -> Desktop {
+        self.failing(Default::default())
+    }
+    /// Hosts cannot be read any more once they were written, as long as `fails` is set.
+    fn failing(&self, fails: Arc<AtomicBool>) -> Desktop {
         Desktop::new(
             |kernel| Catalog::open_with_profile(kernel, Some(self.home.clone())),
-            || {
+            move || {
                 let mut kept = HashMap::<Block, (u64, Vec<u8>)>::new();
+                let fails = fails.clone();
                 Some(Box::new(move |call, _| match call {
+                    StoreCall::Read {
+                        name: Block::Hosts, ..
+                    } if kept.contains_key(&Block::Hosts) && fails.load(Ordering::Acquire) => {
+                        StoreReply::Io
+                    }
                     StoreCall::Read { name, .. } => match kept.get(&name) {
                         Some((version, bytes)) => StoreReply::Present {
                             version: *version,
@@ -307,6 +326,97 @@ fn authenticated_connection_releases_both_watches_and_refuses_late_files() {
 }
 
 #[test]
+fn an_import_that_was_written_says_so_when_the_hosts_cannot_be_read_again() {
+    let p = Profile::new();
+    fs::write(p.ssh.join("config"), "Host web\n HostName 10.0.0.1\n").unwrap();
+    let fails = Arc::new(AtomicBool::new(false));
+    let desktop = p.failing(fails.clone());
+    let run = Default::default();
+    desktop.handle().block_on(async {
+        let catalog = &desktop.catalog;
+        let preview = catalog.preview_import(&json!({})).await.unwrap();
+        let ask = json!({"revision":preview["revision"],"choices":[{"row":0,"action":"add"}]});
+        fails.store(true, Ordering::Release);
+        assert_eq!(catalog.import(&ask, &run).await.unwrap()["added"], 1);
+        fails.store(false, Ordering::Release);
+        let list = catalog.list().await.unwrap();
+        assert_eq!(list["hosts"][0]["name"], "web");
+        catalog.finish().await;
+    });
+}
+
+#[test]
+fn picked_files_have_to_be_text_and_say_where_their_keys_are() {
+    let p = Profile::new();
+    let picked = p.base.join("other");
+    let desktop = p.writable();
+    desktop.handle().block_on(async {
+        let catalog = &desktop.catalog;
+        let ask = json!({"files":[picked.to_str().unwrap()]});
+        fs::write(
+            &picked,
+            b"Host web\n HostName 10.0.0.1\n RemoteCommand echo \xff\n",
+        )
+        .unwrap();
+        assert_eq!(catalog.preview_import(&ask).await, Err("file"));
+        let folder = json!({"files":[p.ssh.to_str().unwrap()]});
+        assert_eq!(catalog.preview_import(&folder).await, Err("file"));
+        fs::write(
+            &picked,
+            "Host web\n HostName 10.0.0.1\n IdentityFile ~/.ssh/k\n",
+        )
+        .unwrap();
+        let preview = catalog.preview_import(&ask).await.unwrap();
+        let key = p.home.join(".ssh").join("k");
+        assert_eq!(preview["keys"][0]["path"], key.to_str().unwrap());
+        assert_eq!(
+            preview["groups"][0]["rows"][0]["digest"]
+                .as_str()
+                .unwrap()
+                .len(),
+            64
+        );
+        catalog.finish().await;
+    });
+}
+
+#[test]
+fn a_key_that_is_saved_already_can_be_selected_instead() {
+    let p = Profile::new();
+    let desktop = p.writable();
+    let run = Default::default();
+    let key = |name: &str| {
+        use moke_ssh::keys::{KeyAlgorithm::Ed25519, generate};
+        let path = p.ssh.join(name);
+        fs::write(
+            &path,
+            &*generate(Ed25519, "", name).unwrap().private_key_pem,
+        )
+        .unwrap();
+        path
+    };
+    let (one, two) = (key("one"), key("two"));
+    desktop.handle().block_on(async {
+        let catalog = &desktop.catalog;
+        let save = |name: &str, path: &std::path::Path, reuse: bool| {
+            let mut ask = json!({"method":"file","name":name,"path":path,"reuse":reuse});
+            let input = crate::remote::KeyInput::take(&mut ask).unwrap();
+            catalog.save_key(input, &run)
+        };
+        let saved = save("id", &one, true).await.unwrap();
+        // The same file under another name is that key, whatever it is called here.
+        assert_eq!(save("other", &one, true).await.unwrap(), saved);
+        assert_eq!(save("id", &two, true).await, Err("keyExists"));
+        save("second", &two, true).await.unwrap();
+        // The page for keys adds what it is told to add.
+        save("again", &one, false).await.unwrap();
+        let keys = catalog.list_keys().await.unwrap();
+        assert_eq!(keys["keys"].as_array().unwrap().len(), 3);
+        catalog.finish().await;
+    });
+}
+
+#[test]
 fn a_missing_user_config_still_lists_system_hosts() {
     let p = Profile::new();
     fs::write(p.system.join("ssh_config"), "Host site\n User ops\n").unwrap();
@@ -441,7 +551,7 @@ fn an_imported_host_leads_where_its_card_did_and_takes_its_place() {
             let done = catalog.import(&ask(&preview["revision"]), run).await.unwrap();
             assert_eq!((&done["added"], &done["updated"]), (&json!(2), &json!(0)));
             assert_eq!(done["keys"][0]["names"], json!(["web"]));
-            let key = p.home.join(".ssh/k");
+            let key = p.home.join(".ssh").join("k");
             assert_eq!(done["keys"][0]["path"], key.to_str().unwrap());
 
             let list = catalog.list().await.unwrap();

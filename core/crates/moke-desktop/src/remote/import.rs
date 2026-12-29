@@ -3,7 +3,11 @@
 
 //! Hosts of an SSH configuration that become saved hosts. The kernel decides what can be done with
 //! each. Files are only read, once for the list and once more when it is carried out.
-use super::{config::reading, *};
+use super::{
+    config::{CONFIGURATION, READS, reading},
+    keys::open_file,
+    *,
+};
 use crate::config::{Roots, Snapshot};
 use moke_domain::{
     SshConfigAction, SshConfigChange, SshConfigChoice, SshConfigExpansion, SshConfigField,
@@ -29,18 +33,17 @@ struct Input {
 
 fn read_picked(path: &str) -> Result<SshConfigFile> {
     let path = Path::new(path);
-    let file = std::fs::File::open(path).map_err(|_| "file")?;
-    if !file.metadata().is_ok_and(|m| m.is_file()) {
-        return Err("file");
-    }
     let mut content = Vec::new();
-    file.take(LIMIT + 1)
+    open_file(path)
+        .ok_or("file")?
+        .take(LIMIT + 1)
         .read_to_end(&mut content)
         .map_err(|_| "file")?;
     if content.len() as u64 > LIMIT {
         return Err("too_large");
     }
-    if content.contains(&0) {
+    // Read as something else it could name another host than the one in the file.
+    if content.contains(&0) || std::str::from_utf8(&content).is_err() {
         return Err("file");
     }
     let name = path.file_name().and_then(|n| n.to_str()).ok_or("file")?;
@@ -96,7 +99,13 @@ impl Catalog {
                 .map(|f| f.as_str().map(str::to_owned).ok_or("invalid"))
                 .collect::<Result<_>>()?,
         };
-        reading(move || input(profile, picked)).await
+        static PICKED: Semaphore = Semaphore::const_new(READS);
+        let slots = if picked.is_empty() {
+            &CONFIGURATION
+        } else {
+            &PICKED
+        };
+        reading(slots, move || input(profile, picked)).await
     }
 
     /// The hosts that can be imported and what would become of each. Nothing is written.
@@ -159,8 +168,9 @@ impl Catalog {
             })
             .await?;
         written(result.status)?;
-        self.hosts(&guard).await?;
         let done = result.imported.ok_or("write")?;
+        // The hosts are saved. That they cannot be read again now does not change that.
+        let _ = self.hosts(&guard).await;
         Ok(outcome(&done, &roots))
     }
 
@@ -178,7 +188,7 @@ impl Catalog {
         self.hosts(&guard).await?;
         self.submit(&mut guard, StoreEdit::HostKeyUse { ids, key_id }, cancel)
             .await?;
-        self.hosts(&guard).await?;
+        let _ = self.hosts(&guard).await;
         Ok(())
     }
 }
@@ -244,7 +254,7 @@ fn describe(preview: &SshConfigPreview, roots: &Roots, picked: bool) -> Value {
             "port":row.port,"user":row.username,"via":row.via,"status":status(row.status),
             "checked":row.checked,"actions":row.actions.iter().map(action).collect::<Vec<_>>(),
             "brings":row.brings,"waitsFor":row.waits_for,"savedName":row.saved_name,
-            "changes":row.changes.iter().map(change).collect::<Vec<_>>(),
+            "digest":row.digest,"changes":row.changes.iter().map(change).collect::<Vec<_>>(),
             "problem":row.problem.as_ref().map(|p| problem(p, roots))})
     };
     let rows = |rows: &[SshConfigRow]| rows.iter().map(row).collect::<Vec<_>>();
@@ -255,7 +265,8 @@ fn describe(preview: &SshConfigPreview, roots: &Roots, picked: bool) -> Value {
             "name":if system(&g.name) { "" } else { g.name.as_str() },
             "system":system(&g.name),"rows":rows(&g.rows)})).collect::<Vec<_>>(),
         "codeHosts":rows(&preview.code_hosts),
-        "keys":preview.keys.iter().map(|k| json!({"name":k.name,"rows":k.rows})).collect::<Vec<_>>(),
+        "keys":preview.keys.iter().map(|k| json!({"name":k.name,
+            "path":local_key(roots, &k.path),"rows":k.rows})).collect::<Vec<_>>(),
         "unused":preview.unused,"missingIncludes":preview.missing_includes,
         "skipped":preview.skipped.iter().map(|s| json!({"file":roots.display(&s.file),
             "lines":s.lines})).collect::<Vec<_>>()})
@@ -278,6 +289,8 @@ fn local_key(roots: &Roots, path: &str) -> Option<String> {
         Some(rest) => roots.home.join(rest),
         None => PathBuf::from(path),
     };
+    // It is shown to the user, so with the separators of this system.
+    let path: PathBuf = path.components().collect();
     path.to_str()
         .filter(|_| path.is_absolute())
         .map(str::to_owned)
