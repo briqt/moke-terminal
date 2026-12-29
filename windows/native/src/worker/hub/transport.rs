@@ -5,7 +5,7 @@ use super::*;
 use std::sync::atomic::AtomicU64;
 
 impl Hub {
-    pub(super) async fn transport(&mut self, kernel: &Kernel, job: &Job) -> Result<Option<Value>> {
+    pub(super) async fn transport(&mut self, kernel: &Kernel, job: &Job) -> Result<()> {
         if job.cancel.load(Ordering::Acquire) {
             return Err("cancelled");
         }
@@ -45,6 +45,26 @@ impl Hub {
                 }
             }
         }
-        Ok(None)
+        Ok(())
     }
+}
+
+#[test]
+fn network_notifications_finish_their_commands() {
+    let kernel = Kernel::new();
+    kernel.handle().block_on(async {
+        let (draw, _frames) = watch::channel(None);
+        let mut hub = Hub::new(Shared::new(Wake(0)), draw);
+        for (id, kind) in [(1, "path"), (2, "resume")] {
+            let cancel = hub.shared.events.accept(id).unwrap();
+            hub.message(
+                &kernel,
+                Message::Command(0, id, Op::TransportEvent, cancel, json!({"kind":kind})),
+            )
+            .await;
+            let events = crate::tests::drain(&hub.shared.events);
+            assert!(events.iter().any(|e| e["id"] == id && e["status"] == "ok"));
+        }
+        hub.close(&kernel).await;
+    })
 }

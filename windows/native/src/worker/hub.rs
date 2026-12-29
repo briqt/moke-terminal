@@ -583,7 +583,7 @@ impl Hub {
         let Job { id, view, op, .. } = job;
         let mut data = json!({});
         match op {
-            Op::TransportEvent | Op::TelnetCoding => return self.transport(kernel, &job).await,
+            Op::TransportEvent | Op::TelnetCoding => self.transport(kernel, &job).await?,
             Op::Find | Op::FindStep | Op::FindClose => {
                 let i = self
                     .index(view)
@@ -613,13 +613,8 @@ impl Hub {
             | Op::RemoteSelect => {
                 return self.choose(kernel, job).await;
             }
-            Op::Hosts
-            | Op::DeleteHost
-            | Op::SaveHost
-            | Op::Keys
-            | Op::ClearFingerprint
-            | Op::CopyPublicKey
-            | Op::DeleteKey => {
+            Op::Hosts | Op::DeleteHost | Op::SaveHost | Op::Keys | Op::ClearFingerprint
+            | Op::CopyPublicKey | Op::DeleteKey => {
                 return self.request(kernel, job);
             }
             Op::Open if job.args.get("host").is_some() => return self.request(kernel, job),

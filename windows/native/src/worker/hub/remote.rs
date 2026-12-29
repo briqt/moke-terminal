@@ -49,12 +49,7 @@ impl Hub {
                     shared.events.finish(job.id, result);
                 });
             }
-            Op::Hosts
-            | Op::SaveHost
-            | Op::DeleteHost
-            | Op::Keys
-            | Op::CopyPublicKey
-            | Op::DeleteKey => {
+            Op::Hosts | Op::SaveHost | Op::DeleteHost | Op::Keys | Op::CopyPublicKey | Op::DeleteKey => {
                 let shared = self.shared.clone();
                 tokio::spawn(async move {
                     let result = match job.op {
@@ -160,10 +155,9 @@ impl Hub {
                 other.id != start.view
                     && !other.removed
                     && other.expires.is_none()
-                    && other
-                        .link
-                        .as_ref()
-                        .is_some_and(|l| l.pending() && !l.changed() && l.host.same_route(host))
+                    && other.link.as_ref().is_some_and(|l| {
+                        l.pending() && !l.changed() && l.host.same_route(host)
+                    })
             })
         {
             let actual = existing.id;
