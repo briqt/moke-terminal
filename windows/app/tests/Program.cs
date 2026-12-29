@@ -61,15 +61,18 @@ internal static unsafe class Program
         var seen = new HashSet<ulong>();
         var statuses = new Dictionary<string, int>();
         var timer = Stopwatch.StartNew();
+        var data = Array.Empty<byte>();
         while (true)
         {
             if (timer.Elapsed > TimeSpan.FromSeconds(15)) throw new TimeoutException();
-            int status = Native.moke_poll(host, null, 0, out var len);
+            int status;
+            nuint len;
+            fixed (byte* p = data) status = Native.moke_poll(host, p, (nuint)data.Length, out len);
             if (status == Native.Empty) { wake.WaitOne(100); continue; }
-            Expect(status, Native.More);
-            var data = new byte[checked((int)len)];
-            fixed (byte* p = data) Expect(Native.moke_poll(host, p, len, out len));
-            using var doc = JsonDocument.Parse(data);
+            // Another event can be the next one by the time it is asked again.
+            if (status == Native.More) { data = new byte[checked((int)len)]; continue; }
+            Expect(status);
+            using var doc = JsonDocument.Parse(data.AsMemory(0, (int)len));
             var e = doc.RootElement;
             if (e.TryGetProperty("event", out var ev))
             {

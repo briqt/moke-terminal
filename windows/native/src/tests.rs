@@ -5,17 +5,17 @@ use super::*;
 use serde_json::{Value, json};
 
 pub(crate) fn drain(events: &Events) -> Vec<Value> {
-    let mut all = Vec::new();
+    let (mut all, mut buffer) = (Vec::new(), Vec::new());
     loop {
         let mut len = 0;
-        match events.poll(&mut [], &mut len) {
+        match events.poll(&mut buffer, &mut len) {
             EMPTY => return all,
+            // Another event can be the next one by the time it is asked again.
             MORE => {
-                assert!(len > 0);
-                let mut bytes = vec![0; len];
-                assert_eq!(events.poll(&mut bytes, &mut len), OK);
-                all.push(serde_json::from_slice(&bytes).unwrap());
+                assert!(len > buffer.len());
+                buffer.resize(len, 0);
             }
+            OK => all.push(serde_json::from_slice(&buffer[..len]).unwrap()),
             s => panic!("Unexpected status {s}"),
         }
     }
