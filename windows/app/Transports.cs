@@ -18,7 +18,7 @@ public sealed partial class MainWindow
         private readonly ComboBox charset = Choices(Strings.Charset, "UTF-8", "GB18030 / GBK");
         private readonly ComboBox erase = Choices(Strings.Backspace, Strings.Del, Strings.CtrlH);
         private readonly TextBox login;
-        private readonly TextBox forwards;
+        internal readonly TextBox Forwards;
         internal bool Telnet => protocol.SelectedIndex == 2;
         internal bool Mosh => protocol.SelectedIndex == 1;
 
@@ -34,8 +34,8 @@ public sealed partial class MainWindow
             login.AcceptsReturn = true;
             login.TextWrapping = TextWrapping.Wrap;
             login.MaxHeight = 144;
-            forwards = HostField(Strings.ForwardPorts, original?.Forwards ?? "");
-            forwards.PlaceholderText = "5173, 8080";
+            Forwards = HostField(Strings.ForwardPorts, original?.Forwards ?? "");
+            Forwards.PlaceholderText = "5173, 8080";
         }
 
         internal void Bind(StackPanel fields, TextBox user, TextBox port, StackPanel credentials,
@@ -47,7 +47,7 @@ public sealed partial class MainWindow
             fields.Children.Add(charset);
             fields.Children.Add(erase);
             fields.Children.Add(login);
-            fields.Children.Add(forwards);
+            fields.Children.Add(Forwards);
             bool wasTelnet = Telnet;
             void Hint() => hint.Visibility = Mosh && jump.SelectedIndex > 0 ? Visibility.Visible : Visibility.Collapsed;
             void Update()
@@ -58,7 +58,7 @@ public sealed partial class MainWindow
                 if (next > 0) port.Text = next.ToString();
                 wasTelnet = Telnet;
                 var ssh = Telnet ? Visibility.Collapsed : Visibility.Visible;
-                user.Visibility = credentials.Visibility = startup.Visibility = forwards.Visibility = ssh;
+                user.Visibility = credentials.Visibility = startup.Visibility = Forwards.Visibility = ssh;
                 if (multiplexer != null) multiplexer.Visibility = ssh;
                 warning.Visibility = charset.Visibility = erase.Visibility = Telnet ? Visibility.Visible : Visibility.Collapsed;
                 layout();
@@ -76,7 +76,7 @@ public sealed partial class MainWindow
             args["telnetCharset"] = charset.SelectedIndex == 1 ? "GB18030" : "UTF_8";
             args["telnetBackspace"] = erase.SelectedIndex == 1 ? "CTRL_H" : "DEL";
             args["loginCommand"] = login.Text;
-            if (snapshot || !Telnet) args["forwardPorts"] = forwards.Text;
+            if (snapshot || !Telnet) args["forwardPorts"] = Forwards.Text;
         }
     }
 

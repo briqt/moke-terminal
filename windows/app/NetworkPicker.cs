@@ -9,7 +9,7 @@ namespace MokeTerminal;
 
 public sealed partial class MainWindow
 {
-    private void NetworkSelector(StackPanel page, string selected,
+    private ComboBox NetworkSelector(StackPanel page, string selected,
         TextBox address, ComboBox jump, Func<RemoteHost?> gateway, Action<string> choose)
     {
         var picker = Choices(Strings.Net("menu_network"));
@@ -94,6 +94,7 @@ public sealed partial class MainWindow
             readable = ok;
             Fill();
         });
+        return picker;
     }
 
     private void NetworkDevices(JsonElement entry, Action<string> use)

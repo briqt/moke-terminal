@@ -31,7 +31,7 @@ public sealed partial class MainWindow
 
     private (Action<JsonObject> Apply, Func<string?> Password, Action<bool> Route,
         Func<JsonObject, string?, string?> Snapshot, TextBox Startup,
-        ComboBox Jump) EditLogin(StackPanel page, StackPanel credentials,
+        ComboBox Jump, Func<string, Control?> InvalidField) EditLogin(StackPanel page, StackPanel credentials,
         RemoteHost? original, RemoteHost? initial, ComboBox? multiplexer, TransportFields transport, TextBox address,
         string? editedPassword)
     {
@@ -227,7 +227,7 @@ public sealed partial class MainWindow
         jump.SelectedIndex = selectedId == "" ? 0 : jumpIndex < 0 ? -1 : jumpIndex + 1;
         jump.PlaceholderText = Strings.JumpMissing;
         page.Children.Add(jump);
-        NetworkSelector(page, networkId, address, jump,
+        var network = NetworkSelector(page, networkId, address, jump,
             () => jump.SelectedIndex > 0 && jump.SelectedIndex <= choices.Count ? choices[jump.SelectedIndex - 1] : null,
             id =>
             {
@@ -291,7 +291,14 @@ public sealed partial class MainWindow
             sameEndpoint = same;
             UpdatePassword();
         }
-        return (Apply, Password, Route, Snapshot, startup, jump);
+        Control? InvalidField(string code) => code switch
+        {
+            "selectKey" or "keyMissing" => list,
+            "jumpMissing" or "jumpCycle" or "jumpChain" or "jumpUnsupported" or "jumpKeyMissing" => jump,
+            "networkMissing" or "CONTROL_CHANGED" => network.IsEnabled ? network : jump,
+            _ => null
+        };
+        return (Apply, Password, Route, Snapshot, startup, jump, InvalidField);
     }
 
     private static Border KeyRemovalPrompt(string name, JsonElement users, bool changed, Action cancel, Action confirm)

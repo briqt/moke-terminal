@@ -88,6 +88,11 @@ public sealed partial class MainWindow
         TransportFields? transport = null;
         Action<System.Text.Json.Nodes.JsonObject>? login = null;
         Func<string?>? password = null;
+        Func<string, Control?>? loginField = null;
+        Control? warningFocus = null;
+        var issue = new StackPanel { Spacing = 8, Visibility = Visibility.Collapsed };
+        var userIssue = new StackPanel();
+        Action? layoutEndpoint = null;
         if (delete)
         {
             fields.Children.Add(new TextBlock { Text = original!.Label, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
@@ -124,6 +129,8 @@ public sealed partial class MainWindow
             Cell(endpoint, address, 2);
             Cell(endpoint, colon, 3);
             Cell(endpoint, port, 4);
+            // A narrow form puts the address below the username and its error.
+            Cell(endpoint, userIssue, 0, 1, 5);
             fields.Children.Add(endpoint);
             var credentials = new StackPanel { Spacing = 10 };
             fields.Children.Add(credentials);
@@ -137,20 +144,28 @@ public sealed partial class MainWindow
             {
                 bool small = surface.ActualWidth < NarrowFormWidth;
                 bool single = !transport.Telnet && small;
-                if (single && endpoint.RowDefinitions.Count == 1)
+                if (transport.Telnet && (warningFocus == user || warningFocus == transport.Forwards))
+                    issue.Visibility = Visibility.Collapsed;
+                bool warning = issue.Parent == userIssue && issue.Visibility == Visibility.Visible;
+                int rows = 1 + (warning ? 1 : 0) + (single ? 1 : 0);
+                while (endpoint.RowDefinitions.Count < rows)
                     endpoint.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                while (endpoint.RowDefinitions.Count > rows)
+                    endpoint.RowDefinitions.RemoveAt(rows);
                 Grid.SetColumnSpan(user, small ? 5 : 1);
                 at.Visibility = small || transport.Telnet ? Visibility.Collapsed : Visibility.Visible;
                 Grid.SetColumn(address, small || transport.Telnet ? 0 : 2);
                 Grid.SetColumnSpan(address, small || transport.Telnet ? 3 : 1);
-                int row = single ? 1 : 0;
+                int row = single ? rows - 1 : 0;
                 Grid.SetRow(address, row);
                 Grid.SetRow(colon, row);
                 Grid.SetRow(port, row);
             }
+            layoutEndpoint = LayoutFields;
             surface.SizeChanged += (_, _) => LayoutFields();
             var editor = EditLogin(fields, credentials, original, initial, multiplexer, transport, address, editedPassword);
             login = editor.Apply;
+            loginField = editor.InvalidField;
             password = editor.Password;
             // The saved password does not follow the host to another address.
             void CheckRoute() => editor.Route(original != null && user.Text.Trim() == original.User &&
@@ -171,12 +186,12 @@ public sealed partial class MainWindow
             };
             transport.Bind(fields, user, port, credentials, multiplexer, editor.Startup, editor.Jump, LayoutFields);
         }
-        var issue = new StackPanel { Spacing = 8, Visibility = Visibility.Collapsed };
         fields.Children.Add(issue);
         var connect = new Button { Content = Strings.SaveConnect, Style = StyleFor("AccentButtonStyle") };
         var save = new Button { Content = delete ? Strings.Delete : Strings.Save };
         var cancel = new Button { Content = Strings.Cancel };
-        fields.Children.Add(delete ? FormActions(save, cancel) : FormActions(null, connect, save, cancel));
+        var actions = delete ? FormActions(save, cancel) : FormActions(null, connect, save, cancel);
+        fields.Children.Add(actions);
         editorFocus = delete ? cancel : name;
         connect.Click += (_, _) => Submit(true);
         if (!delete) SubmitOnEnter(fields, () => { if (connect.IsEnabled) Submit(true); });
@@ -188,17 +203,57 @@ public sealed partial class MainWindow
             issue.Children.Add(Bar(Strings.RoutePassword, false));
         }
 
+        // A text box can request a caret scroll even after focus has moved to
+        // the error. Keep the focused field and its message together in either case.
+        fields.BringIntoViewRequested += (_, args) =>
+        {
+            if (warningFocus == null || warningFocus.FocusState == FocusState.Unfocused ||
+                issue.Visibility != Visibility.Visible || issue.ActualHeight == 0) return;
+            if (args.TargetElement != warningFocus && args.TargetElement is not TextBox { FocusState: FocusState.Unfocused }) return;
+            double y = issue.TransformToVisual(fields).TransformPoint(default).Y;
+            double top = Math.Min(y, warningFocus.TransformToVisual(fields).TransformPoint(default).Y);
+            args.TargetElement = fields;
+            args.TargetRect = new Windows.Foundation.Rect(0, top, fields.ActualWidth, y + issue.ActualHeight - top);
+            args.AnimationDesired = false;
+        };
+
         void Warning(string code)
         {
+            if (editPage != fields) return;
+            Control? field = code switch
+            {
+                "user" => user,
+                "address" => address,
+                "port" => port,
+                "forwardPorts" => transport?.Forwards,
+                _ => loginField?.Invoke(code)
+            };
+            // A field can share a grid row with other controls.
+            ((StackPanel)issue.Parent).Children.Remove(issue);
+            FrameworkElement? row = field?.Parent is Grid grid ? grid : field;
+            if (field == user) userIssue.Children.Add(issue);
+            else if (row?.Parent is StackPanel stack)
+                stack.Children.Insert(stack.Children.IndexOf(row) + 1, issue);
+            else fields.Children.Insert(fields.Children.IndexOf(actions), issue);
             issue.Children.Clear();
             issue.Visibility = Visibility.Visible;
+            Grid message;
             if (code is "missing" or "conflict" or "read" or "write")
             {
                 if (code is "missing" or "conflict") connect.IsEnabled = save.IsEnabled = false;
-                issue.Children.Add(Bar(Strings.HostError(code), false, (Strings.Refresh, Refresh)));
+                message = Bar(Strings.HostError(code), false, (Strings.Refresh, Refresh));
             }
-            else issue.Children.Add(Bar(code is "networkMissing" or "networkRead" or "CONTROL_CHANGED" ? Strings.NetworkError(code) : Strings.HostError(code), false));
-            issue.StartBringIntoView();
+            else message = Bar(code is "networkMissing" or "networkRead" or "CONTROL_CHANGED"
+                ? Strings.NetworkError(code) : Strings.HostError(code), false);
+            issue.Children.Add(message);
+            warningFocus = field ?? message.Children.OfType<Button>().FirstOrDefault();
+            layoutEndpoint?.Invoke();
+            Root.UpdateLayout();
+            warningFocus?.Focus(FocusState.Programmatic);
+            ((FrameworkElement?)field ?? issue).StartBringIntoView(new BringIntoViewOptions
+            {
+                AnimationDesired = false, VerticalAlignmentRatio = 0.5
+            });
         }
 
         void Keep(RemoteHost? latest)
@@ -223,6 +278,7 @@ public sealed partial class MainWindow
                 if (latest == null && (error != "" || delete)) { Warning(error != "" ? error : "missing"); return; }
                 if (delete) { EditHost(latest, true); return; }
                 connect.IsEnabled = save.IsEnabled = false;
+                warningFocus = null;
                 issue.Children.Clear();
                 var choices = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
                 if (latest != null)
@@ -260,7 +316,6 @@ public sealed partial class MainWindow
                 transport!.Telnet ? false : multiplexer?.SelectedIndex switch { 0 => false, 1 => true, _ => null }, transport.Telnet) is { } invalid)
             {
                 Warning(invalid);
-                (invalid == "user" ? user : invalid == "address" ? address : port).Focus(FocusState.Programmatic);
                 return;
             }
 
