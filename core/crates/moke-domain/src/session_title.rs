@@ -563,7 +563,7 @@ pub fn session_row_with_prefix(input: SessionRowInput<'_>, custom_prefix: &str) 
     };
     // Suppress the idle label before numbering copies. Keep the prefix for status messages.
     let idle_includes_label = idle == label || (!show_path && address == label);
-    if input.address.is_empty() && input.directory.is_empty() && idle == title {
+    if address.is_empty() && directory.is_empty() && idle == title {
         idle.clear();
     }
     let before = if input.ungrouped && !label.is_empty() {

@@ -390,7 +390,7 @@ pub fn detail(row: &Value, elapsed: u64, chinese: bool) -> String {
         _ => String::new(),
     };
     match &*text {
-        "" if field("idle").is_empty() => field("directory").into(),
+        "" if field("idle").is_empty() => display_label(field("directory").trim()),
         "" => field("idle").into(),
         _ => text,
     }
@@ -545,6 +545,11 @@ mod tests {
                 json!({"detail":"working","program":"build","percent":null}),
                 "build",
                 "build",
+            ),
+            (
+                json!({"detail":"directory","idle":"","directory":"   "}),
+                "",
+                "",
             ),
             (
                 json!({"detail":"output","idle":"","directory":"D:/src"}),

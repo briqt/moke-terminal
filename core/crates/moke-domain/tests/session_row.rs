@@ -45,6 +45,7 @@ fn session_row_titles_and_idle_detail() {
         ("", "", r"C:\Users\Dev\api", "api", r"C:\Users\Dev\api"),
         ("", "", "", "pwsh", ""),
         ("", "pwsh", "", "pwsh", ""),
+        ("", "", "  ", "pwsh", ""),
         ("", "Editor", "", "Editor", "pwsh"),
         ("dev", "dev@pc: ~", "", "pwsh", "~"),
         ("dev", "dev@pc: ~/api", "", "api", "~/api"),
@@ -171,7 +172,7 @@ fn row_fields_are_trimmed_and_untrusted_text_cannot_reorder_the_row() {
             ..Default::default()
         });
         assert_eq!(row.title, "Work");
-        assert_eq!(row.idle, "Work");
+        assert!(row.idle.is_empty());
     }
     assert!(session_row_directory("file:///a%E2%80%AEb").is_none());
 }
