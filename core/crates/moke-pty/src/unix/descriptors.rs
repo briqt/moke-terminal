@@ -1,10 +1,51 @@
 // Copyright (C) 2026 briqt
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Between fork and exec: no allocation, directory streams or shared locks.
+//! Set up the file limit in the parent. Between fork and exec use no
+//! allocation, directory streams or shared locks.
 //! The process may have unbounded limits, or open files above a lowered limit.
 use super::check;
 use std::{io, os::fd::RawFd};
+
+static ORIGINAL: std::sync::OnceLock<Option<libc::rlim_t>> = std::sync::OnceLock::new();
+
+fn file_limit() -> io::Result<libc::rlimit> {
+    let mut limit = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: the kernel writes a single limit pair to a live buffer.
+    check(unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) })?;
+    Ok(limit)
+}
+
+/// Call before starting desktop workers. Sessions, forwarding sockets and
+/// the UI share a process. Leave higher limits and the hard limit alone.
+pub fn raise_file_limit() {
+    ORIGINAL.get_or_init(|| {
+        let mut limit = file_limit().ok()?;
+        let original = limit.rlim_cur;
+        // A finite target below Darwin's OPEN_MAX. The PTY uses poll.
+        limit.rlim_cur = 4096.min(limit.rlim_max);
+        if limit.rlim_cur <= original {
+            return None;
+        }
+        // SAFETY: only this process's soft limit changes. If the system
+        // refuses it, the application can still run with the original limit.
+        (unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &limit) } == 0).then_some(original)
+    });
+}
+
+/// Snapshot in the parent, retaining the current hard limit. Never change
+/// the parent's limit even temporarily while launching a shell.
+pub(super) fn shell_limit() -> io::Result<Option<libc::rlimit>> {
+    let Some(&Some(original)) = ORIGINAL.get() else {
+        return Ok(None);
+    };
+    let mut limit = file_limit()?;
+    limit.rlim_cur = original.min(limit.rlim_max);
+    Ok(Some(limit))
+}
 
 pub(super) fn protect() -> io::Result<()> {
     #[cfg(target_os = "linux")]

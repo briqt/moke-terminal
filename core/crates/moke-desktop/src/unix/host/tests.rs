@@ -1977,3 +1977,75 @@ fn import_preview_pins_the_file_and_binds_a_single_key_to_every_selected_host() 
     assert_eq!(again["choices"], json!([]));
     p.quit();
 }
+
+#[test]
+fn the_desktop_raises_its_file_limit_but_the_shell_keeps_the_original() {
+    use std::{fs::File, os::fd::AsRawFd, process::Command};
+    // Run in a fresh process: all the other tests share their file limit.
+    const CHILD: &str = "MOKE_TEST_FILE_LIMIT";
+    if std::env::var_os(CHILD).is_none() {
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                std::thread::current().name().unwrap(),
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .spawn()
+            .unwrap();
+        let (tx, rx) = channel::channel();
+        thread::spawn(move || {
+            let _ = tx.send(child.wait());
+        });
+        assert!(
+            rx.recv_timeout(Duration::from_secs(45))
+                .unwrap()
+                .unwrap()
+                .success()
+        );
+        return;
+    }
+
+    fn limit() -> libc::rlimit {
+        let mut value = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
+        // SAFETY: the kernel writes one rlimit into this process's buffer.
+        assert_eq!(
+            unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut value) },
+            0
+        );
+        value
+    }
+    let mut original = limit();
+    original.rlim_cur = 256.min(original.rlim_max);
+    // SAFETY: only this isolated test process is affected.
+    assert_eq!(
+        unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &original) },
+        0
+    );
+    let mut p = Probe::new("file-limit");
+    let raised = limit();
+    assert_eq!(raised.rlim_max, original.rlim_max);
+    assert_eq!(raised.rlim_cur, 4096.min(original.rlim_max));
+    // A restricted process may not be allowed more than 256 descriptors.
+    // Keep some free for the host and the pseudoterminal.
+    let count = 1100.min(raised.rlim_cur.saturating_sub(64));
+    let files: Vec<_> = (0..count)
+        .map(|_| File::open("/dev/null").unwrap())
+        .collect();
+    if raised.rlim_cur > 320 {
+        assert!(files.last().unwrap().as_raw_fd() > 256);
+    }
+    let focus = p.shell(1);
+    p.enter(
+        focus,
+        r#"printf 'soft=%s! checked-%s\n' "$(ulimit -Sn)" limit"#,
+    );
+    p.until("shell file limit", |p| p.shown.1.contains("checked-limit"));
+    let expected = format!("soft={}!", original.rlim_cur);
+    assert!(p.shown.1.contains(&expected), "{}", p.shown.1);
+    assert_eq!(limit().rlim_cur, raised.rlim_cur);
+    p.quit();
+}

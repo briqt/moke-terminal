@@ -16,7 +16,8 @@ mod unix;
 use unix::Inner;
 #[cfg(unix)]
 pub use unix::{
-    Account, Foreground, Input, Output, Process, account, account_record, spawn, spawn_login,
+    Account, Foreground, Input, Output, Process, account, account_record, raise_file_limit, spawn,
+    spawn_login,
 };
 
 #[cfg(windows)]

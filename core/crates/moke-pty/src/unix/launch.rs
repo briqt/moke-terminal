@@ -163,6 +163,7 @@ pub(super) fn prepare(program: &Program, size: Size, login: bool) -> io::Result<
     if let Some(path) = &program.directory {
         command.current_dir(path);
     }
+    let shell_limit = super::descriptors::shell_limit()?;
     // Query the signal range in the parent. After fork only use signal-safe calls.
     #[cfg(target_os = "linux")]
     let last_signal = libc::SIGRTMAX();
@@ -186,7 +187,12 @@ pub(super) fn prepare(program: &Program, size: Size, login: bool) -> io::Result<
                 &action.sa_mask,
                 std::ptr::null_mut(),
             ))?;
-            super::descriptors::protect()
+            // Enumerating descriptors can itself require a free descriptor.
+            super::descriptors::protect()?;
+            if let Some(limit) = &shell_limit {
+                check(libc::setrlimit(libc::RLIMIT_NOFILE, limit))?;
+            }
+            Ok(())
         });
     }
     Ok((master, command))

@@ -7,6 +7,7 @@ mod descriptors;
 mod launch;
 mod process;
 use super::{Control, Program, Size};
+pub use descriptors::raise_file_limit;
 pub use launch::{Account, account, account_record};
 use std::{
     fs::File,

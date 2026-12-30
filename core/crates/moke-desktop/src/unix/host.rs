@@ -254,6 +254,7 @@ impl<W: Wake + Send + Sync + 'static> Host<W> {
         profile: Option<Profile>,
         open: impl Fn() -> Option<ProfileData> + Send + Sync + 'static,
     ) -> std::io::Result<Self> {
+        moke_pty::raise_file_limit();
         let data = Access::new(open);
         let shared = Arc::new(Shared::new(wake));
         let (tx, rx) = mpsc::channel(256);
