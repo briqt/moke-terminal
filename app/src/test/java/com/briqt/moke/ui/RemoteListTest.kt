@@ -9,6 +9,8 @@ import com.briqt.moke.core.uniffi.StoreCall
 import com.briqt.moke.core.uniffi.StoreReply
 import com.briqt.moke.core.uniffi.Destination
 import com.briqt.moke.core.uniffi.Kernel
+import com.briqt.moke.core.uniffi.SessionRowText
+import com.briqt.moke.core.uniffi.SessionTmuxPresence
 import com.briqt.moke.core.uniffi.TmuxAction
 import com.briqt.moke.core.uniffi.TmuxAnswer
 import com.briqt.moke.core.uniffi.TmuxClaim
@@ -18,6 +20,7 @@ import com.briqt.moke.core.uniffi.TmuxOutcome
 import com.briqt.moke.core.uniffi.TmuxReady
 import com.briqt.moke.core.uniffi.TmuxScope
 import com.briqt.moke.core.uniffi.TmuxTask
+import com.briqt.moke.core.uniffi.TmuxView
 import com.briqt.moke.data.GroupBy
 import com.briqt.moke.data.Host
 import com.briqt.moke.data.RemoteCloseAction
@@ -43,6 +46,7 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.Continuation
 import kotlin.coroutines.intrinsics.startCoroutineUninterceptedOrReturn
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -850,6 +854,31 @@ class RemoteListTest {
         assertEquals(title, api.displayTitle.value)
         lose(agent)
         until { shows(heading) && shows(text(R.string.remote_offline)) }
+    }
+
+    @Test(timeout = 90_000)
+    fun aListThatWentOutOfDateLeavesTheRowAsItWas() = onPage {
+        val api = open(host, "api")
+        until { api.row.value.title == "api · title" }
+        val known = api.unnumbered
+        // Nothing else reports on this connection from here on.
+        meanwhile { api.tmux.tracker?.cancelAndJoin() }
+        val view = checkNotNull(meanwhile { app.sessions.tmux.snapshot(api.scopeKey.core()) })
+        fun after(state: TmuxView): SessionRowText {
+            api.tmux.publish(state)
+            api.refreshAutomaticTitle()
+            return api.unnumbered
+        }
+        // This is what is left once a session was created over this connection, until it is read again.
+        val old = view.copy(snapshot = checkNotNull(view.snapshot).copy(verified = false), pane = null)
+        assertEquals(known, after(old))
+        // Another connection may rename it in the meantime.
+        val binding = (view.presence as SessionTmuxPresence.Attached).binding
+        val renamed = binding.copy(session = binding.session.copy(name = "backend"))
+        assertEquals("backend · title", after(old.copy(presence = SessionTmuxPresence.Attached(renamed), lastBinding = renamed)).title)
+        assertEquals(known, after(view))
+        // A target that is another one by now has no name from here.
+        assertEquals("", after(old.copy(targetChanged = true)).automaticPrefix)
     }
 
     @Test(timeout = 90_000)

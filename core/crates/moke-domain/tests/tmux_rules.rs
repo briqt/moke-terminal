@@ -317,6 +317,39 @@ fn creation_requires_an_exact_receipt_and_never_retries_a_write() {
 }
 
 #[test]
+fn a_created_session_has_the_list_read_again() {
+    let created = format!(
+        "{PREFIX}OP_BEGIN\n{PREFIX}SERVER|90|100|200|7|800|{BOOT}|/tmp/s\n{PREFIX}CREATED|$2|1100|1|0|new\n{PREFIX}RESULT|OK\n{PREFIX}OP_END|0\n"
+    );
+    let mut h = TmuxHub::new();
+    let s = register(&mut h, "a", TmuxIntent::None, true);
+    let rows = observation("READY", CLIENT);
+    let attached = refresh(&mut h, &s, &rows);
+    let mut b = request(&mut h, &s, A::Create { name: "new".into() });
+    for _ in 0..2 {
+        b = read(&mut h, b, &s, &rows);
+    }
+    let b = write(&mut h, b, Some(&created));
+    assert!(
+        b.effects
+            .iter()
+            .any(|e| matches!(e, E::OpenSession { .. }))
+    );
+    // The old list is not proof of anything now, and the connection may have nobody who looks at it.
+    let v = view(&h, &s);
+    assert!(v.verified().is_none() && v.current() == attached.current());
+    let more = rows.replace(
+        &format!("{PREFIX}{CLIENT}"),
+        &format!("{PREFIX}SESSION|$2|1100|1|0|new\n{PREFIX}{CLIENT}"),
+    );
+    let b = read(&mut h, b, &s, &more);
+    assert!(!b.effects.iter().any(|e| matches!(e, E::Observe { .. })));
+    let v = view(&h, &s);
+    assert_eq!(v.current(), attached.current());
+    assert_eq!(v.verified().unwrap().observation.sessions.len(), 3);
+}
+
+#[test]
 fn a_list_refresh_does_not_change_a_completed_action_failure() {
     for (code, expected) in [
         ("EXISTS", P::NameExists),

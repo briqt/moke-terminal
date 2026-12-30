@@ -271,24 +271,29 @@ class TermSession internal constructor(
             // Keep the last automatic values, but the user can still rename this row.
             return resolve(automatic.value)
         }
-        // A failed observation does not prove a return to the shell.
-        if (destination.value is Destination.Remote && tmux.currentBinding == null) {
-            if (tmux.presence !is TmuxPresence.Shell || tmux.snapshot?.verified != true || tmux.targetChanged) {
-                return resolve(automatic.value)
+        // Only a verified read of the same target tells something new.
+        val bound = tmux.currentBinding
+        val verified = tmux.snapshot?.verified == true
+        if (destination.value is Destination.Remote) {
+            if (bound == null) {
+                // A failed one does not prove a return to the shell.
+                if (tmux.presence !is TmuxPresence.Shell || !verified || tmux.targetChanged) return resolve(automatic.value)
+                destination.value = Destination.Shell
+                lastDirectory = null
+                retainingTitle = false
+            } else if (!verified && !tmux.targetChanged && destination.value == Destination.Remote(bound.session.listKey())) {
+                // The list is out of date once a session was created over this connection, which is still in the same one.
+                return resolve(automatic.value.copy(remoteSession = bound.session.name.coreText()))
             }
-            destination.value = Destination.Shell
-            lastDirectory = null
-            retainingTitle = false
         }
         val remote = when {
-            tmux.currentBinding == null -> ""
+            bound == null -> ""
             prefixSource === tmux -> automatic.value.remoteSession
             else -> SessionTitlePolicy.automaticPrefix(scopeKey, tmux, true)
         }
-        prefixSource = tmux.takeIf { it.currentBinding != null }
-        if (!undecided) tmux.currentBinding?.session?.let { destination.value = Destination.Remote(it.listKey()) }
+        prefixSource = tmux.takeIf { bound != null }
+        if (!undecided) bound?.session?.let { destination.value = Destination.Remote(it.listKey()) }
         directory.value?.let { lastDirectory = it }
-        val bound = tmux.currentBinding
         val program = if (bound != null) {
             tmux.currentPane?.takeIf { remote.isNotEmpty() && it.binding == bound }?.pane?.title
         } else {

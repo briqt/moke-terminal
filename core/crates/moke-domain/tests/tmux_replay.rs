@@ -946,15 +946,20 @@ fn selecting_the_creator_from_a_new_attachment_revalidates_its_client() {
         };
         assert!(hub.claim(step.clone(), route()).accepted);
         let batch = complete(&mut hub, step, Some(frame(CREATE, 30)));
+        let opening = |e: &&E| matches!(e, E::OpenSession { .. });
         let Some(E::OpenSession {
             step,
             ticket,
             target: new,
             ..
-        }) = batch.effects.last().cloned()
+        }) = batch.effects.iter().find(opening).cloned()
         else {
             panic!()
         };
+        // The creator's list is out of date for as long as this takes.
+        let reread = read_step(batch);
+        assert_eq!(reread.scope, creator);
+        assert!(hub.claim(reread.clone(), None).accepted);
         assert!(hub.claim(step.clone(), route()).accepted);
         let source = TmuxScope {
             connection_id: "b".into(),
@@ -1049,14 +1054,16 @@ fn selecting_the_creator_from_a_new_attachment_revalidates_its_client() {
                 .any(|e| matches!(e, E::OpenSession { .. })),
             "opened a duplicate without validating the existing client"
         );
-        let step = read_step(batch);
         if verified_first {
-            assert_eq!(step.scope.connection_id, "verified");
+            assert_eq!(read_step(batch).scope.connection_id, "verified");
             continue;
         }
+        // An answer that was asked for before the choice does not settle it.
+        let batch = complete(&mut hub, reread, Some(both.replace("r_1_a", "r_4_a")));
+        let step = read_step(batch);
         assert_eq!(step.scope, creator);
         assert!(hub.claim(step.clone(), None).accepted);
-        let mut proof = both.replace("r_1_a", "r_4_a");
+        let mut proof = both.replace("r_1_a", "r_5_a");
         if replaced {
             proof = proof.replace("|80|900|", "|82|902|");
         }

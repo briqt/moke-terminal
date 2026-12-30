@@ -458,7 +458,14 @@ impl TmuxHub {
                 c.view.problem = None;
                 self.publish(&key);
                 self.release(&mut j);
-                return self.open(j, target, false);
+                let lasting = j.temp.is_none();
+                self.open(j, target, false);
+                // With the new connection in front nobody may look at this one
+                // any more, so that no poll would bring its list up to date.
+                if lasting {
+                    self.start(key, Action::Refresh, false);
+                }
+                return;
             }
             Mutation::Rename { mut target, name } => {
                 c.renamed(&target, &name, false);
