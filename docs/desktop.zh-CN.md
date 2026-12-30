@@ -6,7 +6,7 @@
 
 ## 本机会话与窗口恢复
 
-单击「+」打开默认会话，旁边的菜单列出本机 Shell 和最近使用的主机。要更改默认项，在「主机」中右键单击 Shell 或主机，选择「设为默认」。
+单击「+」打开默认会话，旁边的菜单列出本机 Shell 和最近使用的主机。在 macOS 和 Linux 上，菜单中的 Shell 只有登录 Shell 和设为默认的 Shell，其他 Shell 从「主机」打开。要更改默认项，在「主机」中右键单击 Shell 或主机，选择「设为默认」。
 
 右键单击本机会话，选择「复制会话」，即可用同一 Shell 新建会话。误关的会话可在 5 秒内撤销，最后一个会话除外。
 
@@ -82,7 +82,7 @@
 |---|---|---|---|
 | 新建会话 | Ctrl+Shift+T | ⇧⌘T | Ctrl+Shift+T |
 | 打开主机列表 | Ctrl+Shift+H | ⇧⌘H | Ctrl+Shift+H |
-| 按菜单顺序打开 Shell | Ctrl+Shift+1 至 9 | ⌥⌘1 至 9 | Ctrl+Shift+1 至 9 |
+| 打开「+」旁菜单中的第 1 至 9 个 Shell | Ctrl+Shift+1 至 9 | ⌥⌘1 至 9 | Ctrl+Shift+1 至 9 |
 | 按位置切换会话 | Ctrl+Alt+1 至 9 | ⌘1 至 9 | Ctrl+Alt+1 至 9 |
 | 下一个会话 | Ctrl+Tab | Control-Tab | Ctrl+Tab |
 | 上一个会话 | Ctrl+Shift+Tab | Control-Shift-Tab | Ctrl+Shift+Tab |

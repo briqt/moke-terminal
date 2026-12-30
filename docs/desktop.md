@@ -6,7 +6,7 @@ For installation, updates and data locations, see the [Windows](windows.md), [ma
 
 ## Local sessions and window restoration
 
-Click **+** to open the default session. The menu beside it lists local shells and recent hosts. To change the default, right-click a shell or host under **Hosts** and choose **Set as default**.
+Click **+** to open the default session. The menu beside it lists local shells and recent hosts. On macOS and Linux, its only shells are your login shell and the default one. Open others from **Hosts**. To change the default, right-click a shell or host under **Hosts** and choose **Set as default**.
 
 Right-click a local session and choose **Duplicate session** to start another with the same shell. You have five seconds to undo closing a session, unless it was the last one.
 
@@ -82,7 +82,7 @@ When you paste a response to an SSH login prompt in the terminal, the first line
 |---|---|---|---|
 | New session | Ctrl+Shift+T | ⇧⌘T | Ctrl+Shift+T |
 | Open Hosts | Ctrl+Shift+H | ⇧⌘H | Ctrl+Shift+H |
-| Open a shell in menu order | Ctrl+Shift+1–9 | ⌥⌘1–9 | Ctrl+Shift+1–9 |
+| Open shell 1–9 in the menu beside **+** | Ctrl+Shift+1–9 | ⌥⌘1–9 | Ctrl+Shift+1–9 |
 | Switch by session position | Ctrl+Alt+1–9 | ⌘1–9 | Ctrl+Alt+1–9 |
 | Next session | Ctrl+Tab | Control-Tab | Ctrl+Tab |
 | Previous session | Ctrl+Shift+Tab | Control-Shift-Tab | Ctrl+Shift+Tab |

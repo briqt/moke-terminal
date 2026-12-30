@@ -12,7 +12,7 @@ You need a Mac with Apple silicon running macOS 15 or later. Download `moke-term
 
 ## First launch
 
-The preview hasn’t been notarized. If macOS can’t verify the app when you open it from **Applications**, proceed only if you trust the source. Within an hour of the attempt, open **System Settings → Privacy & Security** and click **Open Anyway** next to Moke Terminal.
+The preview hasn’t been notarized. If macOS can’t verify the app when you open it from **Applications**, proceed only if you trust the source. Within an hour of the attempt, open **System Settings → Privacy & Security** and click **Open Anyway** next to Moke Terminal. Click **Open Anyway** again in the dialog, then enter an administrator’s username and password.
 
 If macOS reports damage or malware, discard the download. See [Apple’s instructions](https://support.apple.com/102445).
 
@@ -21,6 +21,8 @@ macOS may ask for permission the first time you connect to a host or proxy on yo
 ## Updates
 
 Check for updates in **Settings → About**. Download the new disk image, quit Moke Terminal and replace the app in **Applications**. Quitting ends programs running in local shells.
+
+When you open the new version, macOS again reports that it can’t verify the app. Repeat the steps under [First launch](#first-launch).
 
 ## Data and removal
 
