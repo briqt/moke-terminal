@@ -2,9 +2,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use super::*;
-use moke_desktop::paste::{Format, preferred};
+use moke_desktop::{
+    paste::{Format, MAX_PIXELS, preferred},
+    unix::host::ClipboardData,
+};
 
 pub(crate) enum Offer {
+    InvalidFile,
     Text(glib::GString),
     Files(gdk::FileList),
     Picture(gdk::Texture),
@@ -57,7 +61,7 @@ pub(crate) fn read(
                 Some(cancel),
                 move |v| {
                     let Some(list) = v.ok().and_then(|v| v.get::<gdk::FileList>().ok()) else {
-                        done(None);
+                        done(Some(Offer::InvalidFile));
                         return;
                     };
                     let files = list.files();
@@ -105,16 +109,29 @@ impl Window {
         self.screen.add_controller(target);
     }
 
+    pub(crate) fn start_read(&self, f: Focus) -> Option<u64> {
+        let id = self.next();
+        self.submitted(self.host.begin_read(f, id)).then_some(id)
+    }
+
     pub(crate) fn receive_offer(&self, f: Focus, offer: Offer) -> bool {
-        if self.screen.focus() != Some(f) {
+        if self.screen.focus() != Some(f) || f.question != 0 {
             return false;
         }
-        match offer {
-            Offer::Text(text) => {
-                self.text(f, &text, true);
-                true
-            }
-            _ if f.question != 0 => false,
+        match offer.data() {
+            Ok(ClipboardData::Files(paths))=>self.request(json!({"op":"dropFiles","view":f.view,"attempt":f.attempt,"binding":f.binding,"paths":paths})).is_some(),
+            Ok(ClipboardData::Picture(encode))=>self.submitted(self.host.picture(f,encode)),
+            Ok(ClipboardData::Text(_))=>false,
+            Err(code)=>{self.error(message(code));false}
+        }
+    }
+}
+
+impl Offer {
+    pub(crate) fn data(self) -> Result<ClipboardData, &'static str> {
+        match self {
+            Offer::InvalidFile => Err("drop.clipboard"),
+            Offer::Text(text) => Ok(ClipboardData::Text(text.to_string().into())),
             Offer::Files(list) => {
                 let paths: Option<Vec<_>> = list
                     .files()
@@ -126,20 +143,18 @@ impl Window {
                         file.path()?.into_os_string().into_string().ok()
                     })
                     .collect();
-                let Some(paths) = paths.filter(|p| !p.is_empty()) else {
-                    return false;
-                };
-                self.request(json!({"op":"dropFiles","view":f.view,"attempt":f.attempt,"binding":f.binding,"paths":paths})).is_some()
+                paths
+                    .filter(|p| !p.is_empty())
+                    .map(ClipboardData::Files)
+                    .ok_or("drop.clipboard")
             }
-            Offer::Picture(texture) => {
+            Offer::Picture(texture) => Ok(ClipboardData::Picture(Box::new(move || {
                 let pixels = i64::from(texture.width()) * i64::from(texture.height());
-                self.submitted(self.host.picture(f, move || {
-                    if pixels > 75_000_000 {
-                        return Err("paste.megapixels");
-                    }
-                    Ok(texture.save_to_png_bytes().as_ref().to_vec())
-                }))
-            }
+                if pixels > MAX_PIXELS as i64 {
+                    return Err("paste.megapixels");
+                }
+                Ok(texture.save_to_png_bytes().as_ref().to_vec())
+            }))),
         }
     }
 }

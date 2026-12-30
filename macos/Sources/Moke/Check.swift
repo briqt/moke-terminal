@@ -281,6 +281,18 @@ import Network
         guard case .files(let paths) = TerminalOffer.read(board),
               paths == [home.appendingPathComponent("notes.txt").path] else { throw Failure.failed("file list") }
         try require(TerminalView.holdsFile(board), "a file is not a key")
+        let dragFile = home.appendingPathComponent("notes.txt")
+        try Data("drop".utf8).write(to: dragFile)
+        input.sendText?("test -s ",false)
+        workspace.windowDidResignKey(Notification(name:NSWindow.didResignKeyNotification))
+        try require(!input.acceptsInput && input.drop(board,operations:.copy), "drop into an inactive window")
+        workspace.windowDidBecomeKey(Notification(name:NSWindow.didBecomeKeyNotification))
+        try require(workspace.terminal === input, "activation keeps the paste binding")
+        // This window is deliberately never ordered on screen.
+        host.activity(2,0)
+        command("&& echo drag''ok")
+        try wait("dropped path still delivered") { text.contains("dragok") }
+        try capture(workspace, directory.appendingPathComponent("drop.png"))
         let link = NSPasteboardItem()
         link.setString("https://example.com/", forType: .URL)
         link.setString("https://example.com/", forType: .string)

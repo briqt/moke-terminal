@@ -69,12 +69,14 @@ extension TerminalView {
     @objc private func linkAction(_ item: NSMenuItem) {
         guard let (point, url) = item.representedObject as? (NSPoint, String) else { return }
         let copy = item.tag == 1
+        if copy { clipboardAction?() }
         let before = NSPasteboard.general.changeCount
         query(point, copying:copy ? url : nil) { [weak self] data in
             if copy {
                 guard data.string("text") == url, NSPasteboard.general.changeCount == before else { return }
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(url, forType:.string)
+                self?.clipboardAction?()
             } else if let link = data["link"] as? Payload, link["opens"] as? Bool == true,
                       link.string("url") == url, let target = URL(string:url), self != nil {
                 NSWorkspace.shared.open(target)

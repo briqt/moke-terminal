@@ -204,9 +204,9 @@ fn describe(data: &mut Value, destination: &str, zh: bool) {
             "insert",
             tr(
                 if count == 1 {
-                    "Insert path"
+                    "Insert Path"
                 } else {
-                    "Insert paths"
+                    "Insert Paths"
                 },
                 "插入路径",
             ),

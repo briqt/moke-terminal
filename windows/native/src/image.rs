@@ -16,10 +16,7 @@ use windows::{
     core::{HRESULT, Interface},
 };
 
-/// Encoding holds the pixels and a buffer for the largest possible result,
-/// seven bytes a pixel together. That is half a gigabyte for this many, which
-/// is more than a screen of 8K or the photo of a camera has.
-const MAX_PIXELS: usize = 75_000_000;
+use moke_desktop::paste::MAX_PIXELS;
 /// Encoded between two looks at whether anybody still waits.
 const BAND: usize = 1 << 20;
 

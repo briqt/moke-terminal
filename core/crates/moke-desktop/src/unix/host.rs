@@ -15,9 +15,11 @@ mod operations;
 mod pane;
 mod paste;
 mod profile;
+mod reads;
 mod rows;
 mod sections;
 mod transport;
+pub use reads::ClipboardData;
 mod uploads;
 mod work;
 use super::{Foreground, Launch};
@@ -92,6 +94,8 @@ struct Shared<W> {
     image: Mutex<Option<Image>>,
     presented: Mutex<Option<(u64, u64)>>,
     activity: Mutex<clipboard::Activity>,
+    board_version: std::sync::OnceLock<extern "C" fn() -> u64>,
+    reads: Mutex<HashMap<u64, oneshot::Sender<Result<ClipboardData>>>>,
     sending: Mutex<Vec<(Focus, Weak<AtomicBool>)>>,
 }
 
@@ -102,7 +106,9 @@ impl<W: Wake> Shared<W> {
             image: Mutex::default(),
             presented: Mutex::default(),
             sending: Mutex::default(),
+            reads: Mutex::default(),
             activity: Mutex::default(),
+            board_version: Default::default(),
             until: watch::channel(None).0,
         }
     }
@@ -178,7 +184,14 @@ enum Work {
     Presented(u64, u64),
     Key(Focus, VtInput),
     Text(Focus, InputText, Option<Flag>),
-    Picture(Focus, content::Picture),
+    Drop(Focus, content::Attachment),
+    Read(
+        Focus,
+        Flag,
+        oneshot::Receiver<Result<ClipboardData>>,
+        Instant,
+    ),
+    Loaded(Focus, Flag, Result<ClipboardData>),
     Composing(Focus, bool),
     Update(u64, u64, Option<Box<Snapshot>>, oneshot::Sender<()>),
     Chosen(u64, Result<crate::remote::sessions::Answer>),
@@ -716,16 +729,10 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
                     }
                 }
             }
-            Work::Picture(f, encode) => {
-                if let Err(code) = self
-                    .attachment(f, content::Attachment::Picture(encode))
-                    .await
-                    && !matches!(code, "stale" | "busy" | "cancelled")
-                {
-                    events.notify(f.view, "error", json!(code));
-                }
+            Work::Loaded(f, cancel, result) => self.loaded(f, cancel, result).await,
+            Work::Read(..) | Work::Drop(..) | Work::Key(..) | Work::Text(..) => {
+                self.typed(work).await
             }
-            Work::Key(..) | Work::Text(..) => self.typed(work).await,
         }
     }
 

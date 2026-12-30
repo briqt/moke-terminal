@@ -28,7 +28,7 @@ impl Wake for Signal {
     }
 }
 type App = Host<Signal>;
-const MAC_ABI: u32 = 8;
+const MAC_ABI: u32 = 10;
 #[repr(C)]
 #[derive(Default)]
 struct BuildInfo {
@@ -160,8 +160,14 @@ extern "C" fn moke_composing(app: *const App, f: Focus, active: u8) -> i32 {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn moke_activity(app: *const App, window: u64, sequence: u64) -> i32 {
+extern "C" fn moke_activity(
+    app: *const App,
+    window: u64,
+    sequence: u64,
+    read: extern "C" fn() -> u64,
+) -> i32 {
     enter(app, |h| {
+        h.sample_changes(read);
         h.activity(window, sequence);
         OK
     })

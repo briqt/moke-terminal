@@ -117,16 +117,34 @@ private final class Endpoint {
             }
         } else { check(result) }
     }
-    func picture(_ focus: MokeFocus, _ data: Data) {
+    func beginRead(_ focus:MokeFocus) -> UInt64? {
+        guard let handle else { return nil }
+        nextID += 1
+        return moke_begin_read(handle,focus,nextID) == MOKE_OK ? nextID : nil
+    }
+    func finishRead(_ focus:MokeFocus, _ id:UInt64, _ offer: TerminalOffer?) {
+        guard let handle else { return }
+        var bytes: Data
+        let kind: UInt8
+        switch offer {
+        case .picture(let data): picture(focus,data,read:id); return
+        case .text(let text): kind = 1; bytes = Data(text.utf8)
+        case .files(let paths): kind = 2; bytes = (try? JSONSerialization.data(withJSONObject:paths)) ?? Data()
+        case nil: kind = 0; bytes = Data()
+        }
+        defer { bytes.resetBytes(in:bytes.startIndex..<bytes.endIndex) }
+        bytes.withUnsafeBytes { check(moke_finish_read(handle,id,kind,$0.bindMemory(to:UInt8.self).baseAddress,$0.count)) }
+    }
+    func picture(_ focus: MokeFocus, _ data: Data, read:UInt64 = 0) {
         guard let handle else { return }
         let token = UInt(bitPattern:Unmanaged.passRetained(Picture(data)).toOpaque())
-        check(moke_picture(handle,focus,token,encodePicture,releasePicture))
+        check(moke_picture(handle,focus,read,token,encodePicture,releasePicture))
     }
     func composing(_ focus: MokeFocus, _ on: Bool) {
         if let handle { check(moke_composing(handle,focus,on ? 1 : 0)) }
     }
     func activity(_ window: UInt64, _ sequence: UInt64) {
-        if let handle { check(moke_activity(handle, window, sequence)) }
+        if let handle { check(moke_activity(handle, window, sequence, pasteboardVersion)) }
     }
     func surface(_ focus: MokeFocus, _ size: MokeSize) {
         if let handle { check(moke_surface(handle, focus, size)) }

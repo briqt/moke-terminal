@@ -358,7 +358,7 @@ impl Pane {
             ctx.visible = visible;
         }
         let resize = visible && self.size != size;
-        if self.context == ctx && !resize && visible {
+        if self.context == ctx && !resize {
             return;
         }
         self.window_epoch = None;

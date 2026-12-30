@@ -41,7 +41,7 @@ struct GridMetrics {
     var autoCopy = false
     var composing: ((Bool) -> Void)?
     var sendAttachment: ((TerminalOffer) -> Void)?
-    var reading: UUID?
+    var readTarget: MokeFocus?
     var sendText: ((String, Bool) -> Void)?
     weak var linkHost: Host?
     var hovering = false
@@ -67,6 +67,8 @@ struct GridMetrics {
             inputContext?.allowedInputSourceLocales = hiddenInput ? [NSAllRomanInputSourcesLocaleIdentifier] : nil
         }
     }
+    var acceptsFiles = false
+    var retired: Bool { !active }
     var acceptsInput = false {
         didSet { if !acceptsInput { losePointer(); discardComposition() } }
     }
@@ -101,7 +103,7 @@ struct GridMetrics {
     func retire() {
         acceptsInput = false
         active = false
-        reading = nil
+        acceptsFiles = false
         sendAttachment = nil
         shown = nil
         sendPointer = nil
@@ -145,7 +147,6 @@ struct GridMetrics {
     private var writable: Bool { active && acceptsInput && !discarding }
 
     override func keyDown(with event: NSEvent) {
-        reading = nil
         guard writable else { return }
         let flags = event.modifierFlags
         if flags.contains(.command) { super.keyDown(with: event); return }

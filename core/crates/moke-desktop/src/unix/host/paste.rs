@@ -16,6 +16,18 @@ pub(super) struct Transfer {
     image: Option<images::Pending>,
 }
 
+impl Transfer {
+    pub(super) fn new(focus: Focus, cancel: Flag) -> Self {
+        Self {
+            focus,
+            cancel,
+            opened: Flag::default(),
+            asked: None,
+            image: None,
+        }
+    }
+}
+
 /// Whoever presses this wants a paste to stop.
 pub(super) fn interrupts(key: &VtInput) -> bool {
     matches!(key, VtInput::Character { scalar: 67 | 99, modifiers, .. } if modifiers & 4 != 0)
@@ -25,7 +37,7 @@ pub(super) fn interrupts(key: &VtInput) -> bool {
 const EARLY: usize = 256;
 
 impl Pane {
-    fn transfer(&mut self, cancel: &Flag) -> Option<&mut Transfer> {
+    pub(super) fn transfer(&mut self, cancel: &Flag) -> Option<&mut Transfer> {
         let transfer = self.transfer.as_mut();
         transfer.filter(|t| Arc::ptr_eq(&t.cancel, cancel))
     }
@@ -38,6 +50,7 @@ impl Pane {
     pub(super) async fn stop_paste<W: Wake>(&mut self, events: &Events<W>) {
         self.early.clear();
         if let Some(t) = self.transfer.take() {
+            t.cancel.store(true, Ordering::Release);
             if let Some((token, _)) = t.asked {
                 let over = json!({"token":token,"closed":true});
                 events.notify(t.focus.view, "pasteConfirm", over);
@@ -53,7 +66,9 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
     pub(super) async fn typed(&mut self, work: Work) {
         let (focus, interrupt) = match &work {
             Work::Key(focus, key) => (*focus, interrupts(key)),
-            Work::Text(focus, ..) => (*focus, false),
+            Work::Text(focus, ..) | Work::Read(focus, ..) | Work::Drop(focus, ..) => {
+                (*focus, false)
+            }
             _ => return,
         };
         let events = &self.shared.events;
@@ -65,7 +80,10 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             // answer and goes no further. Another paste takes its place.
             if p.asks() {
                 p.stop_paste(events).await;
-                if !matches!(work, Work::Text(_, _, Some(_))) {
+                if !matches!(
+                    work,
+                    Work::Text(_, _, Some(_)) | Work::Drop(..) | Work::Read(..)
+                ) {
                     return;
                 }
             } else if interrupt || t.cancel.load(Ordering::Acquire) {
@@ -91,16 +109,20 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                 self.write(focus, None, Some(text)).await
             }
             Work::Key(_, key) => self.write(focus, Some(key), None).await,
+            Work::Read(_, cancel, receiver, until) => {
+                self.await_clipboard(focus, cancel, receiver, until)
+            }
+            Work::Drop(_, attachment) => self.attachment(focus, attachment).await,
             _ => return,
         };
         if let Err(code) = result
-            && code != "cancelled"
+            && !matches!(code, "cancelled" | "no_text")
         {
             self.shared.events.notify(focus.view, "error", json!(code));
         }
     }
 
-    async fn write(
+    pub(super) async fn write(
         &mut self,
         f: Focus,
         key: Option<VtInput>,
@@ -130,13 +152,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             .await;
             let _ = tx.send(Work::Prepared(f, flag, prepared)).await;
         });
-        self.panes.get_mut(&f.view).ok_or("stale")?.transfer = Some(Transfer {
-            focus: f,
-            cancel,
-            opened: Flag::default(),
-            asked: None,
-            image: None,
-        });
+        self.panes.get_mut(&f.view).ok_or("stale")?.transfer = Some(Transfer::new(f, cancel));
         Ok(())
     }
 

@@ -306,6 +306,7 @@ import CMoke
         next.composing = { [weak host] in host?.composing(target,$0) }
         next.sendText = { [weak host] in host?.text(target, $0, paste: $1) }
         next.linkHost = host
+        next.readTarget = target
         next.clipboardAction = { [weak self] in
             if let self { self.programCopy.changed(self.host) }
         }
@@ -333,7 +334,9 @@ import CMoke
 
     private func enableInput() {
         let stage = current?.stage
-        terminal.acceptsInput = current?.control?.command == nil && hostsPage == nil && !inactive && !closing && !checking && card == nil && (stage == "ready" || stage == "asking")
+        let available = current?.control?.command == nil && hostsPage == nil && !closing && !checking && card == nil
+        terminal.acceptsFiles = available && stage == "ready"
+        terminal.acceptsInput = available && !inactive && (stage == "ready" || stage == "asking")
         updateUpload(focus)
     }
     /// Behind the one it was opened from, until the host says where it stands.
@@ -623,7 +626,9 @@ import CMoke
         inactive = false
         programCopy.visibility(window,host,active:true)
         if !checking && !closing { hostsPage?.refreshSource() }
-        if current != nil && hostsPage == nil && card == nil && !closing { bind() }
+        if current != nil && hostsPage == nil && card == nil && !closing {
+            if terminal.retired { bind() } else { enableInput() }
+        }
     }
     func windowDidChangeOcclusionState(_ note: Notification) {
         programCopy.visibility(window,host,active:window.isKeyWindow)
@@ -634,7 +639,7 @@ import CMoke
         showNews()
         guard hostsPage == nil, current != nil else { return }
         if shown {
-            bind()
+            if terminal.retired { bind() }
         } else {
             terminal.retire()
             host.surface(MokeFocus(view: 0, binding: binding, attempt: 0, question: 0), MokeSize())

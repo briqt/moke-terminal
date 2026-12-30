@@ -3,6 +3,9 @@
 
 pub mod osc52;
 
+/// Bound peak memory for decoding and converting one picture.
+pub const MAX_PIXELS: usize = 75_000_000;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Format {
     Text,

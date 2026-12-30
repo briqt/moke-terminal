@@ -20,7 +20,7 @@ mod imp {
         pub(super) accepted: Cell<Option<Focus>>,
         pub(super) im: RefCell<Option<gtk::IMMulticontext>>,
         pub(super) preedit: RefCell<String>,
-        pub(super) paste: RefCell<Option<gio::Cancellable>>,
+        pub(super) paste: RefCell<Vec<gio::Cancellable>>,
         pub(super) presented: Cell<Option<(Focus, u64)>>,
         pub(super) selection: Cell<Option<(u64, u64)>>,
         pub(super) crop: Cell<f64>,
@@ -132,7 +132,7 @@ impl Terminal {
             .is_some_and(|i| i.high_contrast == high && i.frame.colors == table)
     }
     pub fn reading_clipboard(&self) -> bool {
-        self.imp().paste.borrow().is_some()
+        !self.imp().paste.borrow().is_empty()
     }
     #[cfg(test)]
     pub fn fitted(&self) -> bool {
@@ -261,13 +261,25 @@ impl Terminal {
             }
             _ => return,
         };
-        self.discard();
-        self.sync_im();
+        if self.composing() {
+            self.discard();
+            self.sync_im();
+        }
         let Some(context) = self.context() else {
             return;
         };
+        let Some(owner) = self.owner() else { return };
+        let Some(ticket) = owner.start_read(focus) else {
+            return;
+        };
         let cancel = gio::Cancellable::new();
-        self.imp().paste.replace(Some(cancel.clone()));
+        self.imp().paste.borrow_mut().push(cancel.clone());
+        let timeout = cancel.downgrade();
+        glib::timeout_add_local_once(std::time::Duration::from_secs(9), move || {
+            if let Some(request) = timeout.upgrade() {
+                request.cancel();
+            }
+        });
         let changed = clipboard.connect_changed(glib::clone!(
             #[weak]
             cancel,
@@ -281,25 +293,24 @@ impl Terminal {
             let Some(view) = view.upgrade() else {
                 return;
             };
-            if view.imp().paste.borrow().as_ref() != Some(&request) {
-                return;
-            }
-            view.imp().paste.take();
-            if !request.is_cancelled()
+            view.imp().paste.borrow_mut().retain(|c| *c != request);
+            let Some(window) = view.owner() else { return };
+            let value = if !request.is_cancelled()
                 && view.focus() == Some(focus)
                 && view.context().as_ref() == Some(&context)
                 && (primary.is_none() || primary == view.presented())
-                && let Some(offer) = offer
-                && let Some(window) = view.owner()
             {
-                window.receive_offer(focus, offer);
-            }
+                offer.ok_or("no_text").and_then(|o| o.data())
+            } else {
+                Err("cancelled")
+            };
+            window.host.finish_read(ticket, value);
         };
         crate::window::content::read(&clipboard, &cancel, finish);
     }
 
     fn discard(&self) {
-        if let Some(cancel) = self.imp().paste.take() {
+        for cancel in self.imp().paste.take() {
             cancel.cancel();
         }
         // A reset can synchronously commit. Retire the context before calling it.

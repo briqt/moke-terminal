@@ -962,7 +962,7 @@ async fn serve(
                     !*stopped
                         && expected.sample == place.pane
                         && paste.as_ref().is_none_or(|p| p.current(d))
-                        && claim.as_ref().is_none_or(|c| c.claim())
+                        && claim.as_ref().is_none_or(|c| d.foreground && c.claim())
                 };
                 if !accepted {
                     let _ = receipt.send(InputResult::Stale);

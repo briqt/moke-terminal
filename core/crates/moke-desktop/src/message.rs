@@ -469,6 +469,7 @@ const TEXTS: &[Entry] = &[
         "Couldn't restore the previous window.",
     ),
     // The clipboard and dropped files.
+    Entry(&["paste.timeout"], "读取剪贴板超时，未粘贴。", "Reading the clipboard timed out. Nothing was pasted."),
     Entry(
         &["paste.clipboard"],
         "无法粘贴剪贴板内容。",

@@ -1798,11 +1798,15 @@ fn file_paste_is_one_literal_argument_with_no_submit_and_no_retargeting() {
     let mut p = Probe::new("paths");
     let f = p.shell(1);
     p.answers(f, "started");
+    p.host.activity(0, 1);
+    p.call(json!({"op":"foreground"}));
+    p.answers(f, "inactive");
     let name = "中文 $x 'quoted' &.txt";
     let path = p.home.join(name);
     let submit = json!({"op":"dropFiles","view":f.view,"attempt":f.attempt,"binding":f.binding,"paths":[&path]});
     assert_eq!(p.host.text(f, "printf '%s' ", false), OK);
     assert_eq!(p.call(submit.clone())["status"], "ok");
+    p.host.activity(2, 2);
     p.enter(f, "> receipt; echo all''done");
     p.until("suffix followed the pasted argument", |p| {
         p.shown.1.contains("alldone")
@@ -1811,7 +1815,78 @@ fn file_paste_is_one_literal_argument_with_no_submit_and_no_retargeting() {
         std::fs::read_to_string(p.home.join("receipt")).unwrap(),
         path.to_str().unwrap()
     );
+    let mut bad = submit.clone();
+    bad["paths"] = json!(["/directory\nline"]);
+    assert_eq!(p.call(bad)["status"], "ok");
+    p.until("bad path", |p| {
+        p.failed.iter().any(|v| v == "drop.clipboard")
+    });
     p.show(1);
     assert_eq!(p.call(submit)["code"], "stale");
+    p.quit();
+}
+
+#[test]
+fn delayed_clipboard_reads_keep_mixed_input_in_order_and_discard_an_orphaned_return() {
+    let mut p = Probe::new("deferred");
+    let f = p.shell(1);
+    p.answers(f, "prepared");
+    // A held provider cannot be overtaken by Return, even if completion
+    // callbacks of later reads arrive in reverse order.
+    assert_eq!(p.host.text(f, "printf '%s\\n' ", false), OK);
+    for i in 1..=10 {
+        assert_eq!(p.host.begin_read(f, i), OK);
+    }
+    p.enter(f, "> input; echo read''back");
+    for i in (1..=10).rev() {
+        let data = match i {
+            2 | 5 | 8 => ClipboardData::Picture(Box::new(|| {
+                Ok(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01".to_vec())
+            })),
+            3 | 6 | 9 => ClipboardData::Files(vec![format!("/directory {i}")]),
+            _ => ClipboardData::Text(format!("item{i} ").into()),
+        };
+        p.host.finish_read(i, Ok(data));
+    }
+    p.until("all ten pastes", |p| p.shown.1.contains("readback"));
+    let receipt = std::fs::read_to_string(p.home.join("input")).unwrap();
+    let args: Vec<_> = receipt.lines().collect();
+    assert_eq!(args.len(), 10);
+    for (n, arg) in args.iter().enumerate() {
+        match n + 1 {
+            2 | 5 | 8 => assert!(arg.ends_with(".png") && std::path::Path::new(arg).is_file()),
+            3 | 6 | 9 => assert_eq!(*arg, format!("/directory {}", n + 1)),
+            i => assert_eq!(*arg, format!("item{i}")),
+        }
+    }
+    for i in 11..=12 {
+        assert_eq!(p.host.text(f, "touch orphan", false), OK);
+        assert_eq!(p.host.begin_read(f, i), OK);
+        p.enter(f, "");
+        if i == 11 {
+            p.host.finish_read(i, Err("paste.clipboard"));
+        }
+        let error = if i == 11 {
+            "paste.clipboard"
+        } else {
+            "paste.timeout"
+        };
+        p.until("clipboard failure", |p| p.failed.iter().any(|e| e == error));
+        p.host
+            .finish_read(i, Ok(ClipboardData::Text("late".to_owned().into())));
+        assert_eq!(
+            p.host.key(
+                f,
+                VtInput::Character {
+                    scalar: 117,
+                    physical: true,
+                    modifiers: 4
+                }
+            ),
+            OK
+        );
+        p.answers(f, &format!("after{i}"));
+        assert!(!p.home.join("orphan").exists());
+    }
     p.quit();
 }

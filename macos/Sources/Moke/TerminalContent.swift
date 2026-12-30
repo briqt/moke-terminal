@@ -18,7 +18,7 @@ final class Picture {
               let width = info[kCGImagePropertyPixelWidth] as? Int,
               let height = info[kCGImagePropertyPixelHeight] as? Int,
               width > 0, height > 0 else { return 0 }
-        guard width <= 75_000_000 / height else { return -1 }
+        guard width <= moke_image_pixels() / height else { return -1 }
         let data = NSMutableData()
         guard let image = CGImageSourceCreateImageAtIndex(reader, 0, nil),
               let writer = CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil) else { return 0 }
@@ -58,11 +58,10 @@ enum TerminalOffer: Sendable {
 
 extension TerminalView {
     func receive(_ offer: TerminalOffer) {
-        guard acceptsInput else { return }
         switch offer {
-        case .text(let text): sendText?(text, true)
+        case .text(let text): if acceptsInput { sendText?(text, true) }
         case .files, .picture:
-            guard !hiddenInput else { return }
+            guard acceptsFiles, !hiddenInput else { return }
             sendAttachment?(offer)
         }
     }
@@ -71,27 +70,28 @@ extension TerminalView {
         guard acceptsInput, window?.isKeyWindow == true, window?.firstResponder === self else { return }
         discardComposition()
         clipboardAction?()
+        guard let host = linkHost, let target = readTarget, let ticket = host.beginRead(target) else { return }
         let count = NSPasteboard.general.changeCount
-        let ticket = UUID()
-        reading = ticket
-        Task { [weak self] in
+        Task { [weak self, weak host] in
             let offer = await Task.detached(priority:.userInitiated) { TerminalOffer.read(.general) }.value
-            guard let self, reading == ticket else { return }
-            reading = nil
-            guard window?.isKeyWindow == true, window?.firstResponder === self,
-                  NSPasteboard.general.changeCount == count, let offer else { return }
-            receive(offer)
+            let current = self?.acceptsInput == true && self?.window?.isKeyWindow == true &&
+                self?.window?.firstResponder === self && NSPasteboard.general.changeCount == count
+            host?.finishRead(target, ticket, current ? offer : nil)
         }
     }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        guard acceptsInput, !hiddenInput, sender.draggingSourceOperationMask.contains(.copy) else { return [] }
+        guard acceptsFiles, !hiddenInput, sender.draggingSourceOperationMask.contains(.copy) else { return [] }
         return .copy
     }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        guard acceptsInput, !hiddenInput,
-              let offer = TerminalOffer.read(sender.draggingPasteboard, filesOnly:true) else { return false }
+        drop(sender.draggingPasteboard, operations:sender.draggingSourceOperationMask)
+    }
+
+    func drop(_ board: NSPasteboard, operations: NSDragOperation) -> Bool {
+        guard acceptsFiles, !hiddenInput, operations.contains(.copy),
+              let offer = TerminalOffer.read(board, filesOnly:true) else { return false }
         discardComposition()
         receive(offer)
         return true

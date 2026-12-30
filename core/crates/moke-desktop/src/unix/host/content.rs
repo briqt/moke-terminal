@@ -42,8 +42,8 @@ impl Content {
                     }
                 };
                 let text = shell.unix_paths(&paths).map_err(|e| match e {
-                    PathError::UnknownShell => "paste.path_quoting",
-                    PathError::Invalid => "paste.clipboard",
+                    PathError::UnknownShell => "drop.path_quoting",
+                    PathError::Invalid => "drop.clipboard",
                 })?;
                 Ok((text.into(), image))
             })
@@ -63,7 +63,7 @@ impl<W: Wake + Send + Sync + 'static> Host<W> {
         if focus.question != 0 || focus.view == 0 {
             return INVALID;
         }
-        self.post(Work::Picture(focus, Box::new(encode)))
+        self.post(Work::Drop(focus, Attachment::Picture(Box::new(encode))))
     }
 }
 
@@ -86,7 +86,9 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                     .ok_or("invalid")
             })
             .collect::<Result<Vec<_>>>()?;
-        self.attachment(focus, Attachment::Files(paths)).await?;
+        self.target(focus)?;
+        self.typed(Work::Drop(focus, Attachment::Files(paths)))
+            .await;
         Ok(Reply::Now(None))
     }
 
@@ -96,7 +98,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             return Err("busy");
         }
         if pane.remote.is_some() {
-            return self.offer_upload(f,item).await;
+            return self.offer_upload(f, item).await;
         }
         let local = pane.paste_shell.clone().ok_or("stale")?;
         let cancel = self.shared.paste(f);

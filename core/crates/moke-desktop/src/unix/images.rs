@@ -74,7 +74,10 @@ pub(super) fn save(
     }
     let width = u32::from_be_bytes(png[16..20].try_into().unwrap());
     let height = u32::from_be_bytes(png[20..24].try_into().unwrap());
-    if width == 0 || height == 0 || u64::from(width) * u64::from(height) > 75_000_000 {
+    if width == 0
+        || height == 0
+        || u64::from(width) * u64::from(height) > crate::paste::MAX_PIXELS as u64
+    {
         return Err("megapixels");
     }
     let root = location(home).map_err(|_| "clipboard")?;

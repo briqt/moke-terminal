@@ -211,6 +211,10 @@ pub struct Display {
     pub(crate) queue: Writes,
     pub(crate) context: Context,
     pub(super) attended: bool,
+    // A background window can still be visible and receive output. Its
+    // clipboard permission has a separate lifetime from the input context.
+    pub(super) foreground: bool,
+    clipboard_epoch: Option<i64>,
     pub(super) place: Arc<Mutex<InputPlace>>,
     pub(crate) token: u64,
     pub(crate) nonce: Option<String>,
@@ -288,6 +292,8 @@ impl Display {
             changed,
             context: Context::default(),
             attended: true,
+            foreground: true,
+            clipboard_epoch: None,
             console: false,
             place: Arc::default(),
             token: 0,
@@ -412,8 +418,8 @@ impl Display {
     pub(super) fn feed(&mut self, bytes: Vec<u8>) -> moke_vt::Result<()> {
         self.apply(Mutation::Feed {
             bytes,
-            visible: self.context.visible,
-            visibility_epoch: self.context.epoch,
+            visible: self.context.visible && self.foreground,
+            visibility_epoch: self.clipboard_epoch.unwrap_or(self.context.epoch),
         })
     }
     pub(super) fn report_focus(&mut self) -> Option<Write> {
@@ -437,7 +443,8 @@ impl Display {
     }
 
     fn visible(&self) -> Option<u64> {
-        self.context.visible.then_some(self.context.epoch as u64)
+        (self.context.visible && self.foreground)
+            .then_some(self.clipboard_epoch.unwrap_or(self.context.epoch) as u64)
     }
 
     fn change_layout(&mut self) {
@@ -458,7 +465,7 @@ impl Display {
             Mutation::Feed {
                 bytes,
                 visible: visible.is_some(),
-                visibility_epoch: self.context.epoch,
+                visibility_epoch: self.clipboard_epoch.unwrap_or(self.context.epoch),
             },
             false,
         )
@@ -622,6 +629,18 @@ impl Display {
         }
         Ok(())
     }
+    /// Retire both complete and partial clipboard escapes, even on a rapid
+    /// round trip through the background. Keep the viewport and paste intact.
+    pub fn window_activation(&mut self, foreground: bool) -> moke_vt::Result<()> {
+        self.foreground = foreground;
+        *self.clipboard_epoch.get_or_insert(self.context.epoch) += 1;
+        self.publish_view();
+        if !self.stage.terminal() {
+            self.feed(Vec::new())?;
+        }
+        Ok(())
+    }
+
     pub fn context(&mut self, context: Context, token: u64) -> moke_vt::Result<()> {
         if context.epoch < self.context.epoch || context.inputs < self.context.inputs {
             return Err(moke_vt::Error::Stale);
@@ -643,6 +662,9 @@ impl Display {
         self.context = context;
         self.focus.seen(self.looked_at(), self.now());
         if visibility {
+            if let Some(epoch) = &mut self.clipboard_epoch {
+                *epoch += 1;
+            }
             self.publish_view();
         }
         self.token = token;
@@ -728,7 +750,7 @@ impl Display {
         receipt: oneshot::Sender<InputResult>,
         claim: Arc<AttachClaim>,
     ) {
-        if !claim.pending() {
+        if !self.foreground || !claim.pending() {
             let _ = receipt.send(InputResult::Stale);
             return;
         }

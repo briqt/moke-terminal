@@ -14,6 +14,11 @@ pub(super) struct Activity {
 }
 
 impl<W: Wake + Send + Sync + 'static> Host<W> {
+    #[cfg(target_os = "macos")]
+    pub(crate) fn sample_changes(&self, read: extern "C" fn() -> u64) {
+        let _ = self.shared.board_version.set(read);
+    }
+
     /// Publish synchronously, even when a delivery or a visibility change
     /// from an earlier activation is still queued on the worker.
     pub fn activity(&self, window: u64, sequence: u64) {
@@ -39,18 +44,13 @@ impl Pane {
         if !activity.enabled || self.window_epoch == Some(activity.window) {
             return;
         }
-        let mut ctx = self.context;
-        ctx.epoch += 1;
-        ctx.visible = activity.window != 0;
         if self
             .session
-            .turn(move |d| d.context(ctx, ctx.epoch as u64))
+            .turn(move |d| d.window_activation(activity.window != 0))
             .await
             .is_ok_and(|r| r.is_ok())
         {
-            self.context = ctx;
             self.window_epoch = Some(activity.window);
-            self.dirty = true;
         }
     }
 
@@ -61,6 +61,7 @@ impl Pane {
         snapshot: &Snapshot,
     ) {
         if active.view != self.view
+            || self.transfer.is_some()
             || !self.context.visible
             || self.stage != Stage::Ready
             || self.question != 0
@@ -70,11 +71,14 @@ impl Pane {
         }
         let Some(write) = Write::sample(&snapshot.update.events, || {
             let state = *shared.activity.lock().unwrap();
-            (state.window != 0 && self.window_epoch == Some(state.window)).then_some(state)
+            (state.window != 0 && self.window_epoch == Some(state.window)).then(|| {
+                let change = shared.board_version.get().map_or(0, |version| version());
+                (state, change)
+            })
         }) else {
             return;
         };
-        let Some((text, sample)) = write.current(&self.session).await else {
+        let Some((text, (sample, change))) = write.current(&self.session).await else {
             return;
         };
         if *shared.activity.lock().unwrap() != sample
@@ -83,7 +87,7 @@ impl Pane {
             return;
         }
         shared.events.notify(self.view,"programCopy",json!({
-            "window":sample.window,"sequence":sample.sequence,"binding":active.binding,"attempt":self.attempt,"text":text
+            "window":sample.window,"sequence":sample.sequence,"change":change,"binding":active.binding,"attempt":self.attempt,"text":text
         }));
     }
 }
