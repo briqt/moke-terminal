@@ -480,26 +480,46 @@ public sealed partial class MainWindow
     {
         uint dpi = Native.GetDpiForWindow(hwnd);
         int Px(int dip) => (int)((dip * dpi + 48) / 96);
-        if (bounds.Int("width") > 0 && bounds.Int("height") > 0)
+        var rect = new RectInt32(bounds.Int("x"), bounds.Int("y"), bounds.Int("width"), bounds.Int("height"));
+        bool restoring = rect.Width > 0 && rect.Height > 0;
+        var display = restoring
+            ? DisplayArea.GetFromRect(rect, DisplayAreaFallback.Nearest)
+            : DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary);
+        var area = display.WorkArea;
+        var origin = display.OuterBounds;
+        if (!restoring)
         {
-            var rect = new RectInt32(bounds.Int("x"), bounds.Int("y"), bounds.Int("width"), bounds.Int("height"));
-            var area = DisplayArea.GetFromRect(rect, DisplayAreaFallback.Nearest).WorkArea;
-            rect.Width = Math.Min(area.Width, Math.Max(Px(440), rect.Width));
-            rect.Height = Math.Min(area.Height, Math.Max(Px(360), rect.Height));
-            rect.X = Math.Clamp(rect.X, area.X, area.X + area.Width - rect.Width);
-            rect.Y = Math.Clamp(rect.Y, area.Y, area.Y + area.Height - rect.Height);
-            normal = rect;
-            AppWindow.MoveAndResize(rect);
-            maximized = bounds.Flag("maximized");
-        }
-        else
-        {
-            var area = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary).WorkArea;
             host.Check(Native.moke_measure(dpi, 120, 30, (uint)font, out var initial));
             int width = Px(sidebarWidth + 1) + (int)initial.Width;
             int height = WindowLayout.CaptionPixels(AppWindow.TitleBar.Height, dpi / 96.0) + Px(1) + (int)initial.Height;
-            AppWindow.ResizeClient(new SizeInt32(Math.Min(width, area.Width - Px(32)), Math.Min(height, area.Height - Px(40))));
+            AppWindow.ResizeClient(new SizeInt32(Math.Max(1, Math.Min(width, area.Width - Px(32))),
+                Math.Max(1, Math.Min(height, area.Height - Px(40)))));
+            // Include the frame added by ResizeClient when centering.
+            rect.Width = AppWindow.Size.Width;
+            rect.Height = AppWindow.Size.Height;
         }
+
+        void Fit()
+        {
+            var placed = WindowLayout.Placement((origin.X, origin.Y), (area.X, area.Y, area.Width, area.Height),
+                Math.Max(Px(440), rect.Width), Math.Max(Px(360), rect.Height), restoring ? (rect.X, rect.Y) : null);
+            rect = new RectInt32(placed.X, placed.Y, placed.Width, placed.Height);
+            AppWindow.MoveAndResize(rect);
+        }
+
+        Fit();
+        // Moving a restored window to another monitor can change the DPI
+        // and let the system adjust the size during the move.
+        uint movedDpi = Native.GetDpiForWindow(hwnd);
+        if (restoring && movedDpi != dpi)
+        {
+            dpi = movedDpi;
+            rect.Width = AppWindow.Size.Width;
+            rect.Height = AppWindow.Size.Height;
+            Fit();
+        }
+        normal = rect;
+        maximized = restoring && bounds.Flag("maximized");
     }
 
     private void RememberBounds()

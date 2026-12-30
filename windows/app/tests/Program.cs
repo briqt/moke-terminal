@@ -118,6 +118,25 @@ internal static unsafe class Program
             (string?)strip.Parent!.Attribute(x + "Name") != "Root") throw new Exception("Notices are no overlay");
     }
 
+    private static void CheckWindowPlacement()
+    {
+        foreach (var (screen, workHeight, width, height) in new[]
+        {
+            (1366, 720, 1342, 709), (1600, 852, 1568, 831), (1366, 720, 1253, 632), (1920, 1032, 1872, 913)
+        })
+        {
+            var first = WindowLayout.Placement((0, 0), (0, 0, screen, workHeight), width, height, null);
+            if (first != ((screen - width) / 2, (workHeight - height) / 2, width, height))
+                throw new Exception("Initial window is not centered in the work area");
+        }
+        // A left-hand monitor with a docked toolbar and a taskbar above.
+        var work = (48, 32, 1552, 868);
+        if (WindowLayout.Placement((-1600, 0), work, 900, 600, (-1450, 80)) != (-1450, 80, 900, 600) ||
+            WindowLayout.Placement((-1600, 0), work, 1900, 1080, (2200, -200)) != (-1552, 32, 1552, 868) ||
+            WindowLayout.Placement((0, 0), work, 1000, 700, (-1800, 680)) != (48, 200, 1000, 700))
+            throw new Exception("Restored window lost its work area");
+    }
+
     private static void CheckAddHost()
     {
         XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
@@ -944,6 +963,7 @@ internal static unsafe class Program
         Expect(add.Y + add.Height, 34);
         CheckTerminalRoom();
         CheckAddHost();
+        CheckWindowPlacement();
         CheckDetail();
         CheckRemote();
         CheckDefaultHosts();
