@@ -270,6 +270,12 @@ fn current_session_in_view() {
     ui.refresh();
     frames(3);
     assert_eq!(place.value(), 0.);
+    // Who opens the list again looks for the session on show.
+    ui.split.set_show_sidebar(false);
+    frames(3);
+    assert_eq!(place.value(), 0.);
+    ui.split.set_show_sidebar(true);
+    until("in view again", || shows(last));
     ui.cycle(false);
     until("around to the first", || shows(first));
     ui.cycle(true);

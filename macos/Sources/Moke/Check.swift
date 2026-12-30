@@ -992,8 +992,19 @@ import Network
         try wait("first in view") { shows(rows[0]) && !shows(rows[5]) }
         workspace.select(rows[5])
         try wait("last in view") { shows(rows[5]) && !shows(rows[0]) }
-        list.scrollRowToVisible(0)
-        NotificationCenter.default.post(name: NSScrollView.didLiveScrollNotification, object: scroll)
+        // Another list, not the user, moves it.
+        let height = list.frame.height
+        workspace.sidebar.update(workspace.rows.filter { $0 !== rows[1] }, workspace.sections, current: rows[5], showingHosts: false)
+        try wait("a shorter list") { workspace.window.layoutIfNeeded(); return list.frame.height < height }
+        workspace.sidebar.update(workspace.rows, workspace.sections, current: rows[5], showingHosts: false)
+        try wait("the whole list") { workspace.window.layoutIfNeeded(); return list.frame.height == height }
+        try require(shows(rows[5]), "still in view in a longer list")
+        // The wheel of a mouse.
+        for _ in 0..<60 where !shows(rows[0]) {
+            guard let turn = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: 3, wheel2: 0, wheel3: 0).flatMap(NSEvent.init(cgEvent:)) else { break }
+            scroll.scrollWheel(with: turn)
+            _ = RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.02))
+        }
         // News of a session is no reason to take the list away from the user.
         workspace.rename(rows[1], title: "News")
         try wait("told") { rows[1].sessionTitle == "News" }
@@ -1002,6 +1013,16 @@ import Network
         try wait("automatic again") { rows[1].userTitle.isEmpty }
         workspace.select(rows[4])
         try wait("next in view") { shows(rows[4]) }
+        // A click beside the knob of the scroll bar only moves the view.
+        scroll.contentView.scroll(to: .zero)
+        workspace.rename(rows[1], title: "News")
+        try wait("told again") { rows[1].sessionTitle == "News" }
+        try require(!shows(rows[4]), "stays after a jump")
+        workspace.rename(rows[1], title: "")
+        try wait("automatic at last") { rows[1].userTitle.isEmpty }
+        workspace.toggleSidebar()
+        workspace.toggleSidebar()
+        try wait("in view when the list is shown again") { shows(rows[4]) }
         log("The list follows the session on show, not the news")
     }
 

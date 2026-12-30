@@ -80,6 +80,19 @@ impl Mouse {
     fn button(&mut self, button: u32, down: bool) {
         self.frame(2, &[Self::time(), button, down.into()]);
     }
+
+    /// Two fingers push the page up and leave the pad, so it glides on. The times are those of a
+    /// quick movement, however long this takes. GTK joins what comes within a frame, so `pause`.
+    fn fling(&mut self, pause: impl Fn()) {
+        let start = Self::time();
+        for n in 0..6 {
+            self.send(Self::DEVICE, 5, &[1]);
+            self.frame(3, &[start + 8 * n, 0, (-10_i32 * 256) as u32]);
+            pause();
+        }
+        self.send(Self::DEVICE, 5, &[1]);
+        self.frame(6, &[start + 48, 0]);
+    }
 }
 
 fn walk(root: &gtk::Widget, see: &mut impl FnMut(&gtk::Widget)) {
@@ -284,6 +297,63 @@ fn a_mouse_that_is_pulled_out_opens_no_menu() {
     arrive(&ui, &mut mouse, &row(2));
     assert!(menus(&ui).is_empty());
     capture(&ui, &dir, "pulled-out.png");
+    ui.shutdown();
+    until("stopped", || ui.host.drained());
+}
+
+#[test]
+#[ignore = "requires an isolated Wayland session"]
+fn a_gliding_list_stops_for_the_session_on_show() {
+    let dir = PathBuf::from(env::var_os("MOKE_TEST_HOME").unwrap());
+    let ui = sidebar::window(&dir);
+    sidebar::shell(&ui, true, "");
+    for _ in 0..40 {
+        ui.open_pane(None);
+    }
+    full(&ui);
+    let place = ui.list.adjustment().unwrap();
+    let end = || place.upper() - place.page_size();
+    let clock = ui.window.frame_clock().unwrap();
+    let wait = |time: i64| {
+        let start = clock.frame_time();
+        until("some time", || {
+            ui.window.queue_draw();
+            clock.frame_time() > start + time
+        });
+    };
+    // The rows grow a second line while the shells start.
+    let size = Cell::new(0.);
+    while size.replace(place.upper()) != place.upper() || end() < 400. {
+        wait(1_000_000);
+    }
+    assert!(place.value() > end() - 1.);
+    let mut mouse = Mouse::new();
+    let last = ui.panes.borrow().last().unwrap().row.clone();
+    arrive(&ui, &mut mouse, &last);
+    // GTK moves the page by 150 pixels for the fingers, and the rest is gliding. A shell that starts late changes the list,
+    // which takes that back to its session.
+    let glides = (0..10).any(|_| {
+        place.set_value(end());
+        wait(100_000);
+        mouse.fling(|| wait(30_000));
+        let start = clock.frame_time();
+        until("the fling", || {
+            ui.window.queue_draw();
+            place.value() < end() - 200. || clock.frame_time() > start + 1_000_000
+        });
+        place.value() < end() - 200. && place.value() > 100.
+    });
+    assert!(glides);
+    let current = ui.list.selected_row().unwrap();
+    ui.cycle(true);
+    wait(1_000_000);
+    let row = ui.list.selected_row().unwrap();
+    assert!(row != current);
+    let bounds = row.compute_bounds(&ui.list.parent().unwrap()).unwrap();
+    assert!(
+        bounds.y() >= -0.5 && f64::from(bounds.y() + bounds.height()) <= place.page_size() + 0.5
+    );
+    capture(&ui, &dir, "after-gliding.png");
     ui.shutdown();
     until("stopped", || ui.host.drained());
 }

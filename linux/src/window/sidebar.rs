@@ -133,6 +133,27 @@ impl Window {
             self,
             move |_, _| ui.select_current()
         ));
+        self.split.connect_show_sidebar_notify(glib::clone!(
+            #[weak(rename_to=ui)]
+            self,
+            move |split| {
+                if split.shows_sidebar() {
+                    ui.seek();
+                }
+            }
+        ));
+    }
+
+    /// Brings the session on show into view with the next frame. A list that still glides from the
+    /// touchpad stops, or that would pass for the user scrolling on.
+    fn seek(&self) {
+        self.sidebar.follows.set(true);
+        let scroll = self.list.ancestor(gtk::ScrolledWindow::static_type());
+        if let Some(scroll) = scroll.and_downcast::<gtk::ScrolledWindow>() {
+            scroll.set_kinetic_scrolling(false);
+            scroll.set_kinetic_scrolling(true);
+        }
+        self.list.queue_draw();
     }
 
     /// After each frame, when the rows are in their places.
@@ -223,7 +244,7 @@ impl Window {
 
     /// Shows a session that is to be looked at, whatever was hidden.
     pub(super) fn unfold(self: &Rc<Self>, group: Option<&str>) {
-        self.sidebar.follows.set(true);
+        self.seek();
         if self
             .sidebar
             .folded

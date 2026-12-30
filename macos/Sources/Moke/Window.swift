@@ -137,6 +137,7 @@ import CMoke
                 self?.syncHostButton()
                 self?.closed.layout()
                 self?.showNews()
+                if self?.side.isCollapsed == false { self?.sidebar.seek() }
             }
         }
         sidebar.otherSessions = { [weak self] row, anchor in self?.showOthers(row, anchor) }

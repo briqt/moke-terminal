@@ -218,6 +218,8 @@ func label(_ key: String) -> String { NSLocalizedString(key, bundle: .moke, comm
     private weak var shown: SessionRow?
     /// The list keeps the session on show in view until the user scrolls it.
     private var follows = true
+    /// The part of the list that was in view last.
+    private var place = NSRect.zero
     private var read = true
     private var clock: Timer?
     func focusSessions() { view.window?.makeFirstResponder(outline) }
@@ -234,7 +236,24 @@ func label(_ key: String) -> String { NSLocalizedString(key, bundle: .moke, comm
     var showHosts: (() -> Void)?
     var otherSessions: ((SessionRow, NSView) -> Void)?
     @objc private func openHosts() { showHosts?() }
-    @objc private func scrolled() { follows = false }
+    /// The user scrolls it in many ways, and AppKit doesn't tell of all of them.
+    @objc private func moved() {
+        let now = outline.enclosingScrollView?.contentView.bounds ?? .zero
+        if now.size == place.size && now.origin != place.origin { follows = false }
+        place = now
+    }
+    /// Brings the session on show into view.
+    func seek() {
+        view.layoutSubtreeIfNeeded()
+        follows = true
+        follow()
+    }
+    private func follow() {
+        guard follows, let index = shown.map({ outline.row(forItem: $0) }), index >= 0 else { return }
+        outline.scrollRowToVisible(index)
+        // That was not the user.
+        follows = true
+    }
 
     override func loadView() {
         let scroll = NSScrollView()
@@ -260,7 +279,8 @@ func label(_ key: String) -> String { NSLocalizedString(key, bundle: .moke, comm
         outline.allowsEmptySelection = true
         outline.setAccessibilityLabel(label("sessions"))
         scroll.documentView = outline
-        NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSScrollView.didLiveScrollNotification, object: scroll)
+        scroll.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(moved), name: NSView.boundsDidChangeNotification, object: scroll.contentView)
         hosts.title = label("hosts")
         hosts.image = NSImage(systemSymbolName: "server.rack", accessibilityDescription: nil)
         hosts.imagePosition = .imageLeading
@@ -310,11 +330,9 @@ func label(_ key: String) -> String { NSLocalizedString(key, bundle: .moke, comm
         if showingHosts { outline.deselectAll(nil) }
         else if let current {
             let index = outline.row(forItem: current)
-            if index >= 0 {
-                outline.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
-                if follows { outline.scrollRowToVisible(index) }
-            }
+            if index >= 0 { outline.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false) }
         }
+        follow()
     }
 
     /// The words and marks of what is there already. Nothing that moves starts anew.
