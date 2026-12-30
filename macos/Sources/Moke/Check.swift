@@ -1187,14 +1187,28 @@ import Network
         let row = SessionRow(900, host: ["source":"saved", "id":"box", "name":"this-mac", "address":"127.0.0.1", "tmux":true])
         row.phase = "ready"
         row.stage = "ready"
-        for count in [3, 30] {
-            let items: [Payload] = (1...count).map {
-                ["token":"t\($0)", "name":"session \($0)", "doing":"zsh", "canManage":true, "landing":0]
-            }
-            row.remote = RemoteList(["state":"known", "generation":1, "canCreate":true, "landing":0, "items":items])
+        func shown(_ list: Payload, _ name: String) throws -> RemotePicker {
+            row.remote = RemoteList(list)
             let picker = workspace.remotePicker(row, inline: false)
             picker.setFrameSize(picker.fittingSize)
             picker.layoutSubtreeIfNeeded()
+            guard let picture = picker.bitmapImageRepForCachingDisplay(in: picker.bounds) else { throw Failure.failed("popover") }
+            picker.cacheDisplay(in: picker.bounds, to: picture)
+            try picture.representation(using: .png, properties: [:])?.write(to: directory.appendingPathComponent("others\(name).png"))
+            return picker
+        }
+        // Without a session there is one line to read and no empty place for a list.
+        for (state, name) in [("known", "-none"), ("unreadable", "-unreadable")] {
+            let picker = try shown(["state":state, "generation":1, "canCreate":true, "landing":0, "items":[Payload]()], name)
+            guard let line = find(NSTextField.self, in: picker, { $0.stringValue == row.remote.subtitle }) else { throw Failure.failed("why there are none") }
+            try require(!line.isHiddenOrHasHiddenAncestor && picker.bounds.height < 130 && picker.bounds.width == 430,
+                        "\(state) without sessions takes \(picker.bounds.size)")
+        }
+        for count in [1, 3, 30] {
+            let items: [Payload] = (1...count).map {
+                ["token":"t\($0)", "name":"session \($0)", "doing":"zsh", "canManage":true, "landing":0]
+            }
+            let picker = try shown(["state":"known", "generation":1, "canCreate":true, "landing":0, "items":items], count == 3 ? "" : "-\(count)")
             guard let table = find(NSTableView.self, in: picker), let scroll = table.enclosingScrollView,
                   let title = find(NSTextField.self, in: picker) else { throw Failure.failed("other sessions") }
             let seen = scroll.convert(scroll.documentVisibleRect, from: table).intersection(scroll.bounds)
@@ -1209,9 +1223,10 @@ import Network
                             cell.bounds.contains(rename.convert(rename.bounds, to: cell)), "name and button of a session")
             }
             try require(title.stringValue.contains("this-mac") && title.frame.width >= title.intrinsicContentSize.width, "whole title")
-            guard count == 3, let picture = picker.bitmapImageRepForCachingDisplay(in: picker.bounds) else { continue }
-            picker.cacheDisplay(in: picker.bounds, to: picture)
-            try picture.representation(using: .png, properties: [:])?.write(to: directory.appendingPathComponent("others.png"))
+            // It is as high as its lines, up to where they scroll.
+            let last = scroll.convert(table.rect(ofRow: count - 1), from: table), left = scroll.contentView.frame.maxY - last.maxY
+            try require(count == 30 ? picker.bounds.height == 380 && left < 0 : (0...12).contains(left),
+                        "\(count) sessions leave \(left) in \(picker.bounds.height)")
         }
         log("The other sessions of a host are in sight in a popover")
         // The line below the sessions of a host may cut its own name but not what is known.

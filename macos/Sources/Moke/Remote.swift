@@ -63,6 +63,12 @@ enum RemoteAction {
     private let header = NSTextField(labelWithString: "")
     private let message = NSTextField(wrappingLabelWithString: "")
     private let scroll = NSScrollView()
+    /// The height of all lines, as far as there is room.
+    private lazy var lines: NSLayoutConstraint = {
+        let height = scroll.heightAnchor.constraint(equalToConstant: 0)
+        height.priority = .defaultHigh
+        return height
+    }()
     private let editor = NSTextField()
     private let refresh = HostButton(label("retry"))
     private let add = HostButton(label("newRemote"))
@@ -153,7 +159,8 @@ enum RemoteAction {
         if !inline {
             // A popover takes the size that these views ask for, and a list that scrolls asks for none.
             widthAnchor.constraint(equalToConstant: 430).isActive = true
-            heightAnchor.constraint(equalToConstant: 380).isActive = true
+            heightAnchor.constraint(lessThanOrEqualToConstant: 380).isActive = true
+            lines.isActive = true
         }
         update()
     }
@@ -214,6 +221,11 @@ enum RemoteAction {
             table.deselectAll(nil)
         }
         updating = false
+        if !inline {
+            // A search keeps the size.
+            scroll.isHidden = list.items.isEmpty
+            lines.constant = CGFloat(list.items.count) * (table.rowHeight + table.intercellSpacing.height) + 20
+        }
         search.isHidden = editing || (list.items.count <= 8 && needle.isEmpty)
         editor.isHidden = !editing
         table.isEnabled = !editing && !pending
