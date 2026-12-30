@@ -315,7 +315,8 @@ struct GridMetrics {
         }
         if rendered != serial {
             rendered = serial
-            drawable.addPresentedHandler { [weak self] _ in
+            // Metal calls this on a thread of its own. Not every SDK says so.
+            drawable.addPresentedHandler { @Sendable [weak self] _ in
                 DispatchQueue.main.async {
                     guard let self, let frame = self.image, frame.frame.serial == serial else { return }
                     self.didPresent(frame)
