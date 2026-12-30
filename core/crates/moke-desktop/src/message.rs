@@ -958,6 +958,11 @@ const TEXTS: &[Entry] = &[
         "Couldn't refresh the shell list.",
     ),
     // Checking for updates.
+    Entry(
+        &["update.tlsUnavailable"],
+        "系统缺少 TLS 组件，无法检查更新。可前往 GitHub 下载。",
+        "System TLS support is missing. Download updates from GitHub.",
+    ),
     Entry(&["update.none"], "暂无公开版本。", "No public releases."),
     Entry(
         &["update.limited"],

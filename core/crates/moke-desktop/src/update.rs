@@ -21,6 +21,13 @@ pub fn answer(question: &Value, target: PackageTarget) -> Option<Value> {
         "package" => download::package(question, target),
         "action" => panel::action(question, target),
         "check" => {
+            if question["replies"]
+                .as_array()?
+                .iter()
+                .any(|r| r["missing"] == "tlsUnavailable")
+            {
+                return Some(json!({"state":"failed","reason":"tlsUnavailable"}));
+            }
             let current = text("current")?;
             let previews = includes_previews(current, chosen(question)?);
             let step = check_step(current, previews, &replies(question)?);
@@ -129,7 +136,7 @@ fn body(reply: &UpdateReply) -> Option<&str> {
 
 fn wire(request: UpdateRequest) -> Value {
     json!({"url": request.url, "userAgent": request.user_agent, "accept": request.accept,
-        "limit": request.limit, "follow": request.follow})
+        "limit": request.limit, "follow": request.follow, "redirects": if request.follow { 6 } else { 0 }})
 }
 
 fn replies(question: &Value) -> Option<Vec<UpdateReply>> {
@@ -229,7 +236,7 @@ mod tests {
             first["request"],
             json!({"url":"https://api.github.com/repos/briqt/moke-terminal/releases?per_page=20",
                 "userAgent":"moke-terminal","accept":"application/vnd.github+json",
-                "limit":4 * 1024 * 1024,"follow":true})
+                "limit":4 * 1024 * 1024,"follow":true,"redirects":6})
         );
         let refused = json!({"status":403,"text":""});
         let second = check(json!([refused]));
@@ -249,6 +256,7 @@ mod tests {
         );
         // Each failure has its own sentence.
         for (reply, reason) in [
+            (json!({"missing":"tlsUnavailable"}), "tlsUnavailable"),
             (json!({"missing":"timeout"}), "timeout"),
             (json!({"missing":"certificate"}), "certificate"),
             (json!({"missing":"network"}), "network"),

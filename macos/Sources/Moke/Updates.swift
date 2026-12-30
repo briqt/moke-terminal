@@ -3,6 +3,7 @@
 
 import AppKit
 import CMoke
+import Synchronization
 
 private func updateAnswer(_ question: Payload) -> Payload {
     guard let bytes = try? JSONSerialization.data(withJSONObject: question) else { return [:] }
@@ -25,13 +26,18 @@ private func updateAnswer(_ question: Payload) -> Payload {
 }
 
 private final class Redirects: NSObject, URLSessionTaskDelegate {
-    let follow: Bool
-    init(_ follow: Bool) { self.follow = follow }
+    private let remaining: Mutex<UInt64>
+    init(_ limit: UInt64) { remaining = Mutex(limit) }
     func urlSession(_ session: URLSession, task: URLSessionTask,
                     willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
                     completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
         let url = request.url
-        completionHandler(follow && url?.scheme == "https" && url?.user == nil && url?.password == nil ? request : nil)
+        let allowed = remaining.withLock { left in
+            guard left > 0, url?.scheme == "https", url?.user == nil, url?.password == nil else { return false }
+            left -= 1
+            return true
+        }
+        completionHandler(allowed ? request : nil)
     }
 }
 
@@ -62,7 +68,7 @@ private enum UpdateHTTP {
         config.urlCache = nil
         config.timeoutIntervalForResource = timeout
         let follow = spec["follow"] as? Bool == true
-        let session = URLSession(configuration: config, delegate: Redirects(follow), delegateQueue: nil)
+        let session = URLSession(configuration: config, delegate: Redirects(spec.number("redirects")), delegateQueue: nil)
         defer { session.invalidateAndCancel() }
         var request = URLRequest(url: url)
         request.setValue(spec.string("userAgent"), forHTTPHeaderField: "User-Agent")

@@ -37,15 +37,35 @@ internal static class UpdateClient
         }
     }
 
-    internal static HttpBaseProtocolFilter Filter(bool follow)
+    internal static HttpBaseProtocolFilter Filter()
     {
         var filter = new HttpBaseProtocolFilter
         {
-            AllowUI = false, AllowAutoRedirect = follow, CookieUsageBehavior = HttpCookieUsageBehavior.NoCookies
+            AllowUI = false, AllowAutoRedirect = false, CookieUsageBehavior = HttpCookieUsageBehavior.NoCookies
         };
         filter.CacheControl.ReadBehavior = HttpCacheReadBehavior.NoCache;
         filter.CacheControl.WriteBehavior = HttpCacheWriteBehavior.NoCache;
         return filter;
+    }
+
+    internal static async Task<HttpResponseMessage> Send(HttpClient client, JsonElement request, CancellationToken stop)
+    {
+        var address = new Uri(request.Str("url"));
+        int left = request.Int("redirects");
+        while (true)
+        {
+            if (address.Scheme != Uri.UriSchemeHttps || address.UserInfo.Length != 0) throw new InvalidDataException();
+            using var message = new HttpRequestMessage(HttpMethod.Get, address);
+            message.Headers.UserAgent.TryParseAdd(request.Str("userAgent"));
+            if (request.Str("accept") is { Length: > 0 } accept) message.Headers.Accept.TryParseAdd(accept);
+            var response = await client.SendRequestAsync(message, HttpCompletionOption.ResponseHeadersRead).AsTask(stop);
+            if (!request.Flag("follow") || (int)response.StatusCode is < 300 or >= 400) return response;
+            using (response)
+            {
+                if (left-- <= 0 || response.Headers.Location is not { } to) throw new InvalidDataException();
+                address = new Uri(address, to);
+            }
+        }
     }
 
     private static async Task<JsonObject> Fetch(JsonElement request, CancellationToken time, CancellationToken stop)
@@ -55,13 +75,10 @@ internal static class UpdateClient
         try
         {
             // Nothing of it stays on the computer, and nothing is sent that the request does not name.
-            using var filter = Filter(follow);
+            using var filter = Filter();
             using var client = new HttpClient(filter);
             var address = new Uri(request.Str("url"));
-            using var message = new HttpRequestMessage(HttpMethod.Get, address);
-            message.Headers.UserAgent.TryParseAdd(request.Str("userAgent"));
-            if (request.Str("accept") is { Length: > 0 } accept) message.Headers.Accept.TryParseAdd(accept);
-            using var response = await client.SendRequestAsync(message, HttpCompletionOption.ResponseHeadersRead).AsTask(time);
+            using var response = await Send(client, request, time);
             string text = "";
             if (!follow) text = response.Headers.Location is { } to ? new Uri(address, to).AbsoluteUri : "";
             else if (response.IsSuccessStatusCode) text = await Read(response.Content, (long)request.Number("limit"), time);

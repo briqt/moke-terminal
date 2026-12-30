@@ -40,6 +40,8 @@ pub(super) async fn ask(mut question: Value, target: PackageTarget) -> Value {
 fn reason(error: glib::Error) -> &'static str {
     if error.matches(gio::IOErrorEnum::TimedOut) {
         "timeout"
+    } else if error.matches(gio::TlsError::Unavailable) {
+        "tlsUnavailable"
     } else if error.matches(gio::TlsError::BadCertificate) {
         "certificate"
     } else {
@@ -55,16 +57,28 @@ async fn fetch(spec: &Value) -> Result<Value, &'static str> {
     let client = gio::SocketClient::new();
     client.set_tls(true);
     client.set_timeout(12);
-    for _ in 0..6 {
-        let host = uri.host().ok_or("invalid")?;
+    if !gio::TlsBackend::default().supports_tls() {
+        return Err("tlsUnavailable");
+    }
+    let redirects = spec["redirects"].as_u64().ok_or("invalid")?;
+    for _ in 0..=redirects {
+        let name = uri.host().ok_or("invalid")?;
         if uri.scheme() != "https"
             || uri.userinfo().is_some()
-            || !matches!(uri.port(), -1 | 443)
-            || !(host == "github.com"
-                || host == "api.github.com"
-                || host.ends_with(".githubusercontent.com"))
+            || name.is_empty()
+            || !name
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b".-_:".contains(&c))
         {
             return Err("network");
+        }
+        let mut host = if name.contains(':') {
+            format!("[{name}]")
+        } else {
+            name.to_string()
+        };
+        if !matches!(uri.port(), -1 | 443) {
+            host.push_str(&format!(":{}", uri.port()));
         }
         let connection = client
             .connect_to_uri_future(&uri.to_str(), 443)
@@ -114,12 +128,14 @@ async fn fetch(spec: &Value) -> Result<Value, &'static str> {
             .and_then(|s| s.split_whitespace().nth(1))
             .and_then(|s| s.parse().ok())
             .ok_or("invalid")?;
+        let redirect = (300..400).contains(&status);
         let mut length = None;
         let mut location = None;
         for line in lines.filter(|line| !line.is_empty()) {
             let (key, value) = line.split_once(':').ok_or("invalid")?;
             match key.to_ascii_lowercase().as_str() {
                 "location" => location = Some(value.trim()),
+                _ if redirect => (),
                 "content-length" if length.is_none() => {
                     length = Some(value.trim().parse::<usize>().map_err(|_| "invalid")?)
                 }
@@ -127,9 +143,7 @@ async fn fetch(spec: &Value) -> Result<Value, &'static str> {
                 _ => (),
             }
         }
-        if (300..400).contains(&status)
-            && let Some(next) = location
-        {
+        if redirect && let Some(next) = location {
             uri = uri.parse_relative(next, flags).map_err(reason)?;
             if spec["follow"] == false {
                 return Ok(json!({"status":status,"text":uri.to_str().as_str()}));

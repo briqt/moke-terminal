@@ -120,11 +120,9 @@ internal sealed class UpdateDownload(string path, JsonElement request, byte[] ev
         {
             using var time = CancellationTokenSource.CreateLinkedTokenSource(stop);
             time.CancelAfter(TimeSpan.FromMinutes(5));
-            using var filter = UpdateClient.Filter(true);
+            using var filter = UpdateClient.Filter();
             using var client = new Windows.Web.Http.HttpClient(filter);
-            using var message = new Windows.Web.Http.HttpRequestMessage(Windows.Web.Http.HttpMethod.Get, new Uri(request.Str("url")));
-            message.Headers.UserAgent.TryParseAdd(request.Str("userAgent"));
-            using var response = await client.SendRequestAsync(message, Windows.Web.Http.HttpCompletionOption.ResponseHeadersRead).AsTask(time.Token);
+            using var response = await UpdateClient.Send(client, request, time.Token);
             if ((int)response.StatusCode != 200 ||
                 response.Content.Headers.ContentLength is ulong length && length != request.Number("limit"))
                 throw new InvalidDataException();

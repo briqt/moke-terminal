@@ -22,6 +22,7 @@ fn installed_kind() -> Option<PackageKind> {
 pub(super) struct Updates {
     pub group: adw::PreferencesGroup,
     row: adw::ActionRow,
+    fallback: gtk::LinkButton,
     pub button: gtk::Button,
     automatic: adw::SwitchRow,
     previews: adw::SwitchRow,
@@ -45,6 +46,11 @@ impl Updates {
         let button = gtk::Button::builder().valign(gtk::Align::Center).build();
         row.add_suffix(&button);
         group.add(&row);
+        let fallback = gtk::LinkButton::builder()
+            .visible(false)
+            .halign(gtk::Align::Start)
+            .build();
+        group.set_header_suffix(Some(&fallback));
         let automatic = adw::SwitchRow::new();
         let previews = adw::SwitchRow::new();
         group.add(&automatic);
@@ -58,6 +64,7 @@ impl Updates {
         let ui = Self {
             group,
             row,
+            fallback,
             button,
             automatic,
             previews,
@@ -193,6 +200,11 @@ impl Window {
         u.previews.set_active(page["previews"] == true);
         u.button.set_sensitive(page["busy"] != true);
         u.button.set_label(field(&page, "button"));
+        u.fallback.set_visible(page["fallback"].is_string());
+        if let Some(url) = page["fallback"].as_str() {
+            u.fallback.set_uri(url);
+            u.fallback.set_label(field(&page, "download"));
+        }
         let mut status = field(&page, "status").to_owned();
         if let Some(at) = page["date"].as_i64().filter(|at| *at > 0)
             && let Ok(date) = glib::DateTime::from_unix_local(at)

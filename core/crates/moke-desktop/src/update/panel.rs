@@ -125,6 +125,7 @@ pub(super) fn action(q: &Value, target: PackageTarget) -> Option<Value> {
     let package = format!("{arch} · {kind}");
     Some(json!({
         "model":model,"patch":patch,"cancel":cancel,"run":run,"show":show && newer,
+        "fallback":if model["error"]=="tlsUnavailable" {Some(format!("{REPOSITORY}/releases"))} else {None},
         "auto":auto,"previews":known["previews"],"mark":auto && newer,"busy":busy,
         "tag":tag,"page":known["page"],"status":status,"button":button,"package":package,
         "date":if !busy && !newer && model["error"].is_null() {at} else {0},
