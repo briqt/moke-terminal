@@ -241,6 +241,7 @@ import CMoke
         hostsPage?.retire()
         hostsPage = nil
         dismiss()
+        row.control?.dismissed = false
         current = row
         bind()
         updateSidebar()
@@ -289,7 +290,7 @@ import CMoke
 
     private func enableInput() {
         let stage = current?.stage
-        terminal.acceptsInput = hostsPage == nil && !inactive && !closing && !checking && card == nil && (stage == "ready" || stage == "asking")
+        terminal.acceptsInput = current?.control?.command == nil && hostsPage == nil && !inactive && !closing && !checking && card == nil && (stage == "ready" || stage == "asking")
     }
     private func updateSidebar() {
         window.title = hostsPage != nil ? label("hosts") : current?.sessionTitle ?? label("app")
@@ -344,6 +345,7 @@ import CMoke
             let selecting = row.selecting
             if changed {
                 if rollback { row.retiredAttempt = row.attempt }
+                row.resetControl()
                 row.previousAttempt = row.attempt
                 row.attempt = attempt
                 row.managing = false
@@ -381,6 +383,7 @@ import CMoke
             row.newFingerprint = value.string("newFingerprint")
             if !value.string("reason").isEmpty { row.reason = value.string("reason") }
             if row.stage == "disconnected" {
+                row.resetControl()
                 row.prompt = nil
                 if row.hostID != nil && current === row && terminal.image?.frame.view == row.id {
                     row.retained = terminal.image
@@ -402,6 +405,9 @@ import CMoke
                     showState(row)
                 }
             }
+        case "controlRequired":
+            guard value.number("attempt") == row.attempt, row.stage != "disconnected" else { return }
+            row.requireControl(challenge: value["challenge"] as? Bool == true)
         case "trustNotSaved", "passwordNotSaved":
             guard let source = row.warningSource(value) else { return }
             let note = source + " · " + hostError(message.string("event"))
@@ -415,8 +421,10 @@ import CMoke
                 guard value["command"] != nil, row.acceptsPrompt(value),
                       row.managementAttempt == 0 || row.managementAttempt == attempt else { return }
                 row.managementAttempt = attempt
+            } else if value["command"] != nil {
+                guard row.acceptsPrompt(value), row.control?.command == value.number("command") else { return }
             } else {
-                guard value["command"] == nil, attempt >= row.attempt, attempt != row.retiredAttempt,
+                guard attempt >= row.attempt, attempt != row.retiredAttempt,
                       !row.restarting || attempt > row.attempt else { return }
             }
             guard row.matches(value) else {
@@ -599,8 +607,14 @@ import CMoke
     }
 
     private func showStatus() {
-        guard !closing, !checking, hostsPage == nil, let row = current, card == nil else { return }
+        guard !closing, !checking, hostsPage == nil, let row = current,
+              card == nil || card is RemotePicker else { return }
         if row.stage == "disconnected" { return }
+        if controlNotice(row, refresh: { [weak self, weak row] in
+            guard let self, let row, self.current === row else { return }
+            self.enableInput()
+            self.showStatus()
+        }) { return }
         let status = !row.waiting.isEmpty ? row.waiting :
             (row.hostID != nil && row.phase == "starting" && row.prompt == nil ? label("connecting") : nil)
         feedback.connection(status)

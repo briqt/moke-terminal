@@ -238,6 +238,13 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
 
     /// Requests that were given up before they had a result.
     pub(super) async fn give_up(&mut self) {
+        for pane in self.panes.values() {
+            if let Some((login, _)) = &pane.remote
+                && login.host.uses_mosh()
+            {
+                login.cancel_control();
+            }
+        }
         let cancelled = |s: &Starting| s.cancel.load(Ordering::Acquire);
         while let Some((&view, _)) = self.starting.iter().find(|(_, s)| cancelled(s)) {
             let s = self.starting.remove(&view).unwrap();

@@ -4,6 +4,29 @@
 use super::*;
 
 impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
+    pub(super) fn login_control(&self, command: Command) -> Result<Reply> {
+        let pane = self
+            .panes
+            .get(&command.view)
+            .filter(|p| p.stage == Stage::Ready && command.args["attempt"] == p.attempt)
+            .ok_or("stale")?;
+        let (login, _) = pane
+            .remote
+            .as_ref()
+            .filter(|(l, _)| l.host.uses_mosh())
+            .ok_or("stale")?;
+        let login = login.clone();
+        let session = pane.session.clone();
+        let shared = self.shared.clone();
+        tokio::spawn(async move {
+            let result = login
+                .login_control(&session, command.id, command.cancel)
+                .await;
+            shared.events.finish(command.id, result);
+        });
+        Ok(Reply::Later)
+    }
+
     pub(super) async fn transport_event(&self, command: &Command) -> Result<Reply> {
         let sessions = self.panes.values().filter_map(|pane| {
             let (login, _) = pane.remote.as_ref()?;

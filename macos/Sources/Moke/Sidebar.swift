@@ -45,6 +45,7 @@ func label(_ key: String) -> String { NSLocalizedString(key, comment: "") }
         return target?.endpoint
     }
     var prompt: Payload?
+    var control: ControlOffer?
     var openID: UInt64?
     var reason = ""
     var failureDetail = ""
@@ -63,13 +64,18 @@ func label(_ key: String) -> String { NSLocalizedString(key, comment: "") }
     var remoteError = ""
     func acceptsPrompt(_ question: Payload) -> Bool {
         if question["command"] != nil {
+            if question["ownerAttempt"] == nil {
+                return control?.command == question.number("command") && attempt == question.number("attempt")
+            }
             return managing && openID == question.number("command") && attempt == question.number("ownerAttempt")
         }
         return attempt == question.number("attempt")
     }
     func samePrompt(_ question: Payload) -> Bool {
         acceptsPrompt(question) && prompt?.number("ask") == question.number("ask") &&
-            prompt?.number("attempt") == question.number("attempt") && prompt?.number("command") == question.number("command")
+            prompt?.number("attempt") == question.number("attempt") &&
+            (prompt?.number("command") == question.number("command") ||
+             (question["command"] == nil && control?.command != nil && prompt?.number("command") == control?.command))
     }
     var selecting: Bool { tmux && stage == "selecting" }
     var otherSource: Bool { tmux && (stage == "ready" || selecting) && phase == "ready" }

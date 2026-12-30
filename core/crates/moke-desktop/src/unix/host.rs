@@ -665,6 +665,7 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
     async fn execute(&mut self, c: Command) -> Result<Reply> {
         let view = c.view;
         match c.op {
+            Op::ControlLogin => self.login_control(c),
             Op::TransportEvent => self.transport_event(&c).await,
             Op::Open | Op::Restart => self.begin(c).map(|()| Reply::Later),
             Op::Rename => {
@@ -789,6 +790,9 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
     fn target(&self, f: Focus) -> Result<&Pane> {
         let p = self.panes.get(&f.view).ok_or("stale")?;
         if (self.active.view, self.active.binding) != (f.view, f.binding)
+            || p.remote
+                .as_ref()
+                .is_some_and(|(login, _)| login.controlling())
             || f.attempt != p.attempt
             || f.question != p.question
             || p.stage == Stage::Ready

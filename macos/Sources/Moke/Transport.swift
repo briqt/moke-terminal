@@ -31,3 +31,69 @@ import Network
         NSWorkspace.shared.notificationCenter.removeObserver(self)
     }
 }
+
+@MainActor final class ControlOffer {
+    var challenge = false
+    var command: UInt64?
+    var issue = ""
+    var dismissed = false
+}
+
+extension SessionRow {
+    func resetControl() {
+        if control?.command != nil && openID == control?.command { openID = nil }
+        control = nil
+    }
+
+    func requireControl(challenge: Bool) {
+        let offer = control ?? ControlOffer()
+        offer.challenge = challenge
+        offer.dismissed = false
+        control = offer
+    }
+}
+
+extension Workspace {
+    func controlNotice(_ row: SessionRow, refresh: @escaping () -> Void) -> Bool {
+        guard let offer = row.control, !offer.dismissed, row.phase == "ready",
+              row.openID == offer.command, row.prompt == nil else { return false }
+        let attempt = row.attempt
+        if let command = offer.command {
+            feedback.ended(label("connecting"), actions: [
+                HostButton(label("cancel")) { [weak host] in host?.cancel(command) }
+            ])
+            return true
+        }
+        var buttons = [NSButton]()
+        if !offer.challenge {
+            buttons.append(HostButton(label("login")) { [weak self, weak row, weak offer] in
+                guard let self, let row, let offer, self.current === row,
+                      row.control === offer, row.attempt == attempt, row.openID == nil,
+                      row.phase == "ready", !offer.challenge, self.hostsPage == nil else { return }
+                let args: Payload = ["op":"controlLogin","view":row.id,"attempt":attempt]
+                guard let id = self.host.send(args, completion: { [weak row, weak offer] result in
+                    guard let row, let offer, row.control === offer, row.attempt == attempt,
+                          result.number("id") == offer.command else { return }
+                    row.openID = nil
+                    offer.command = nil
+                    if result.ok { row.control = nil }
+                    else if result.string("status") == "error" && !offer.challenge {
+                        offer.issue = hostError(result.string("code"))
+                    }
+                    refresh()
+                }) else { return }
+                offer.issue = ""
+                offer.command = id
+                row.openID = id
+                refresh()
+            })
+        }
+        buttons.append(HostButton(label("close")) { [weak offer] in
+            offer?.dismissed = true
+            refresh()
+        })
+        let text = label(offer.challenge ? "controlChallenge" : "controlLogin")
+        feedback.ended(offer.issue.isEmpty ? text : offer.issue + " " + text, actions: buttons)
+        return true
+    }
+}

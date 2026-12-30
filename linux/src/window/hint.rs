@@ -8,6 +8,8 @@ const MARGIN: i32 = 10;
 pub(super) struct Hint {
     pub bar: gtk::Box,
     pub text: gtk::Label,
+    pub login: gtk::Button,
+    pub dismiss: gtk::Button,
     pub action: gtk::Button,
     /// For a host whose mosh server does not answer.
     pub ssh: gtk::Button,
@@ -45,18 +47,34 @@ impl Hint {
             .css_classes(["flat"])
             .visible(false)
             .build();
+        let login = gtk::Button::builder()
+            .css_classes(["flat"])
+            .visible(false)
+            .build();
+        let dismiss = gtk::Button::builder()
+            .icon_name("window-close-symbolic")
+            .tooltip_text(tr("Dismiss", "关闭"))
+            .css_classes(["flat"])
+            .visible(false)
+            .build();
         bar.append(&text);
         bar.append(&ssh);
+        bar.append(&login);
+        bar.append(&dismiss);
         bar.append(&action);
         Self {
             bar,
             text,
+            login,
+            dismiss,
             action,
             ssh,
         }
     }
 
     pub fn update(&self, session: &Value, failure: Option<&str>, remote: bool) {
+        self.login.set_visible(false);
+        self.dismiss.set_visible(false);
         let ended = session["stage"] == "disconnected";
         let changed = session["oldFingerprint"].is_string();
         let waiting = match session["moshWait"].as_str() {
@@ -136,6 +154,8 @@ impl Hint {
 
     pub fn hide(&self) {
         self.bar.set_visible(false);
+        self.login.set_visible(false);
+        self.dismiss.set_visible(false);
         self.action.set_visible(false);
         self.ssh.set_visible(false);
     }

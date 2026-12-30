@@ -220,3 +220,5 @@
 "replacePassword" = "Enter a new password to replace the saved one";
 "optionalPassword" = "Password (optional)";
 "failureDetails" = "Details";
+"controlLogin" = "Log in to SSH again to restore the session list and port forwarding.";
+"controlChallenge" = "The host asks for more verification. Reconnect to restore the session list and port forwarding.";

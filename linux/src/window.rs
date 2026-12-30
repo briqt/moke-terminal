@@ -56,6 +56,7 @@ struct Pane {
     editor: gtk::Entry,
     edit_attempt: Cell<Option<u64>>,
     session: Value,
+    control: Option<transport::Offer>,
     prompt: Option<Value>,
     trust: Option<Trust>,
     opening: u64,
@@ -80,7 +81,9 @@ impl Trust {
         }
         Some(Self {
             attempt: q["attempt"].as_u64()?,
-            command: q["command"].as_u64(),
+            // Only remote management has a separate login owner. Control
+            // reauthentication still verifies the pane's own host.
+            command: q["ownerAttempt"].as_u64().and(q["command"].as_u64()),
             owner: q["ownerAttempt"].as_u64(),
             jump: q["jump"].as_bool()?,
             address: q["address"].as_str()?.to_owned(),
@@ -285,6 +288,7 @@ impl Window {
             transport: RefCell::default(),
             pasting: RefCell::default(),
         });
+        owner.install_control();
         owner.watch_transport();
         owner.install_colors();
         owner.setup();
@@ -507,6 +511,7 @@ impl Window {
                     session: Value::Null,
                     prompt: None,
                     trust: None,
+                    control: None,
                     opening: 0,
                     failure: None,
                 },
@@ -531,6 +536,15 @@ impl Window {
             return false;
         };
         if view != self.focus.get().view {
+            if let Some(offer) = self
+                .panes
+                .borrow_mut()
+                .iter_mut()
+                .find(|p| p.view == view)
+                .and_then(|p| p.control.as_mut())
+            {
+                offer.dismissed = false;
+            }
             let focus = Focus {
                 view,
                 binding: self.next(),
@@ -637,20 +651,29 @@ impl Window {
                     .is_some_and(|s| !s.is_empty()),
         );
         let prompt = pane.prompt.clone();
+        let control = pane.control.clone();
         let state = pane.session.clone();
         drop(panes);
         if self.controls.form.is_visible() {
             return;
         }
-        let picker = self.remote_panel(&state, prompt.is_some());
-        let typing = ready && !picker && prompt.is_none() && !self.closing.get();
+        let pending = control.as_ref().is_some_and(|o| o.command.is_some());
+        let picker = self.remote_panel(&state, prompt.is_some() || pending);
+        let typing = ready && !pending && !picker && prompt.is_none() && !self.closing.get();
         self.screen.accept(typing.then_some(f));
         if self.find.bar.is_visible() && (!typing || f.question != 0) {
             // What is typed next must not end up there.
             self.close_find(true);
         }
         self.show_prompt(prompt.as_ref());
-        if prompt.is_some() || picker {
+        let offer = control
+            .as_ref()
+            .filter(|o| !o.dismissed && state["phase"] == "ready");
+        if prompt.is_none()
+            && let Some(offer) = offer
+        {
+            self.show_control(offer);
+        } else if prompt.is_some() || picker {
             self.controls.hint.hide();
         } else {
             self.controls
@@ -761,6 +784,7 @@ impl Window {
         match kind {
             "session" => {
                 if p.session["attempt"] != data["attempt"] {
+                    p.control = None;
                     p.failure = None;
                     p.trust = None;
                     p.prompt = None;
@@ -771,8 +795,17 @@ impl Window {
                 p.session = data.clone();
                 p.display();
                 if data["stage"] == "disconnected" {
+                    p.control = None;
                     p.prompt = None;
                 }
+            }
+            "controlRequired"
+                if data["attempt"] == p.session["attempt"]
+                    && p.session["stage"] != "disconnected" =>
+            {
+                let offer = p.control.get_or_insert_with(Default::default);
+                offer.challenge = data["challenge"] == true;
+                offer.dismissed = false;
             }
             "passwordNotSaved"
                 if data["attempt"].is_u64()
@@ -806,7 +839,11 @@ impl Window {
                 self.error(&trust.notice());
                 return;
             }
-            "ask" if data["attempt"].is_u64() && data["attempt"] == p.session["attempt"] => {
+            "ask"
+                if data["attempt"].is_u64()
+                    && data["attempt"] == p.session["attempt"]
+                    && data["command"].as_u64() == p.control.as_ref().and_then(|o| o.command) =>
+            {
                 p.prompt = Some(data.clone())
             }
             "manageAsk"
@@ -819,7 +856,11 @@ impl Window {
                 if p.prompt.as_ref().is_some_and(|q| {
                     q["attempt"] == data["attempt"]
                         && q["ask"] == data["ask"]
-                        && q["command"] == data["command"]
+                        && (q["command"] == data["command"]
+                            || (kind == "dismiss"
+                                && q["command"].is_u64()
+                                && q["command"].as_u64()
+                                    == p.control.as_ref().and_then(|o| o.command)))
                         && q["ownerAttempt"] == data["ownerAttempt"]
                 }) =>
             {
@@ -847,7 +888,8 @@ impl Window {
         if self.retired.borrow_mut().remove(&id) {
             return;
         }
-        if self.launcher_result(id, &event)
+        if self.control_result(id, &event)
+            || self.launcher_result(id, &event)
             || self.setting_result(id, &event)
             || self.remote_result(id, &event)
             || self.copied(id, &event)

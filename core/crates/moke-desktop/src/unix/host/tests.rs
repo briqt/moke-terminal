@@ -1471,3 +1471,15 @@ fn network_changes_and_resume_are_window_events_without_a_focused_pane() {
     }
     p.quit();
 }
+
+#[test]
+fn control_login_cannot_prompt_for_an_unrelated_or_replaced_session() {
+    let mut p = Probe::new("control");
+    let focus = p.shell(1);
+    for attempt in [focus.attempt, focus.attempt + 1] {
+        let outcome = p.call(json!({"op":"controlLogin","view":1,"attempt":attempt}));
+        assert_eq!(outcome["code"], "stale", "{outcome}");
+    }
+    p.answers(focus, "continues");
+    p.quit();
+}
