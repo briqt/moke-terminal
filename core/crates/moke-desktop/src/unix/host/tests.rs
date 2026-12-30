@@ -1343,6 +1343,10 @@ fn a_shell_that_cannot_start_again_leaves_the_last_one_on_the_screen() {
     std::fs::remove_dir_all(&p.home).unwrap();
     let reply = p.call(json!({"op":"restart","view":1}));
     assert_eq!(reply["status"], "error", "{reply}");
+    // It speaks of a session of this computer, not of a host.
+    assert_eq!(reply["code"], "launch.start");
+    let missing = json!({"op":"open","view":2,"shell":"unix:/none/such"});
+    assert_eq!(p.call(missing)["code"], "launch.missing");
     p.shown = Default::default();
     p.show(1);
     p.until("still there", |p| p.shown.1.contains("worked"));

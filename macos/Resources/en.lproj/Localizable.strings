@@ -41,6 +41,7 @@
 "hosts" = "Hosts";
 "verifyNote" = "Check the fingerprint before trusting this host.";
 "reconnect" = "Reconnect";
+"restart" = "Restart";
 "useSSH" = "Use SSH This Time";
 "disconnected" = "Disconnected";
 "defaultShell" = "Default";

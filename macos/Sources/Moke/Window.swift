@@ -173,8 +173,10 @@ import CMoke
     @objc func reconnect() { restart(ssh: false) }
     @objc func reconnectOverSSH() { restart(ssh: true) }
     private func restart(ssh: Bool) {
-        guard let row = current, row.hostID != nil, row.stage == "disconnected",
+        guard let row = current, row.stage == "disconnected",
               row.openID == nil, !row.clearing, hostsPage == nil, !closing, !checking else { return }
+        // What it said last stays until the next one can be used.
+        if row.retained == nil && terminal.image?.frame.view == row.id { row.retained = terminal.image }
         row.restarting = true
         row.phase = "starting"
         row.stage = "connecting"
@@ -203,11 +205,7 @@ import CMoke
         }
         if row.openID == nil {
             if row.restarting {
-                row.restarting = false
-                row.phase = "failed"
-                row.stage = "disconnected"
-                updateSidebar()
-                showState(row)
+                connectionFailed(row, "busy")
             } else {
                 rows.removeAll { $0 === row }
                 current = previous
@@ -223,6 +221,10 @@ import CMoke
         row.stage = "disconnected"
         row.prompt = nil
         updateSidebar()
+        if row.hostID == nil && row.retained != nil {
+            row.retained = nil
+            if current === row && hostsPage == nil { bind() }
+        }
         if current === row && hostsPage == nil && !checking {
             enableInput()
             showState(row)
@@ -382,7 +384,9 @@ import CMoke
                     row.retained = terminal.image
                 }
             }
-            if row.retained != nil && (row.stage == "ready" || row.stage == "asking") {
+            // A shell of this computer can still be looked at when it has ended.
+            if row.retained != nil && (row.stage == "ready" || row.stage == "asking" ||
+                                       row.hostID == nil && row.stage == "disconnected") {
                 row.retained = nil
                 rebind = true
             }
@@ -622,9 +626,10 @@ import CMoke
             let clear = NSButton(title: label("clearPin"), target: self, action: #selector(confirmClear))
             clear.isEnabled = !row.clearing
             actions.append(clear)
-        } else if row.hostID != nil {
+        } else {
             let stale = row.fromConfig && row.reason == "conflict"
-            let retry = NSButton(title: label(stale ? "hosts" : "reconnect"), target: self,
+            let again = row.hostID == nil ? "restart" : "reconnect"
+            let retry = NSButton(title: label(stale ? "hosts" : again), target: self,
                                  action: stale ? #selector(connect) : #selector(reconnect))
             if ["moshMissing", "moshNoReply"].contains(row.reason) {
                 let ssh = NSButton(title: label("useSSH"), target: self, action: #selector(reconnectOverSSH))

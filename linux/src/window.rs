@@ -919,7 +919,7 @@ impl Window {
                 p.session["stage"] = "disconnected".into();
                 p.prompt = None;
                 p.failure = Some(description);
-                p.row.set_subtitle(tr("Disconnected", "已断开"));
+                p.display();
                 drop(panes);
                 self.refresh();
             } else {

@@ -501,6 +501,7 @@ import Network
         try checkExitDuringClose(workspace) { text.contains("closing running") }
         workspace.select(original)
         try checkPasteQuestion(workspace, directory) { text }
+        try checkRestart(workspace, directory, home) { text }
         workspace.closeCurrent()
         try wait("idle closes") { workspace.rows.count == 1 }
         if args.count == 6 {
@@ -625,6 +626,90 @@ import Network
         workspace.terminal.sendKey?(36, 13, 0)
         try wait("shell again") { text().contains("left cat") }
         log("Paste question replaced, refused, taken back and answered")
+    }
+
+    /// A shell of this computer that ended can be started again in its place.
+    private static func checkRestart(_ workspace: Workspace, _ directory: URL, _ home: URL, text: () -> String) throws {
+        guard let row = workspace.current, row.hostID == nil else { throw Failure.failed("restart target") }
+        let attempt = row.attempt
+        workspace.terminal.sendText?("printf 'last %s\\n' words; exit", false)
+        workspace.terminal.sendKey?(36, 13, 0)
+        try wait("shell ended") { row.stage == "disconnected" && text().contains("last words") }
+        func buttons(_ view: NSView) -> [NSButton] {
+            (view as? NSButton).map { [$0] } ?? view.subviews.flatMap(buttons)
+        }
+        func restart() -> NSButton? {
+            buttons(workspace.feedback).first { $0.title == label("restart") && $0.isEnabled }
+        }
+        try require(!workspace.terminal.acceptsInput && restart() != nil, "restart offered")
+        try capture(workspace, directory.appendingPathComponent("restart.png"))
+        restart()?.performClick(nil)
+        try require(workspace.terminal.image != nil, "last picture while it starts")
+        try wait("started again") { row.stage == "ready" && row.attempt > attempt && workspace.terminal.acceptsInput }
+        try require(workspace.current === row && workspace.feedback.superview == nil, "same session")
+        workspace.terminal.sendText?("printf 'next %s\\n' shell", false)
+        workspace.terminal.sendKey?(36, 13, 0)
+        try wait("next shell") { text().contains("next shell") }
+        try checkFailedRestart(workspace, home, text: text)
+        log("Local shell ended and started again in its place")
+    }
+
+    /// Whatever became of it, the picture is that of the shell that is there.
+    private static func checkFailedRestart(_ workspace: Workspace, _ folder: URL, text: () -> String) throws {
+        guard let row = workspace.current else { throw Failure.failed("restart target") }
+        func end() throws {
+            workspace.terminal.sendText?("exit", false)
+            workspace.terminal.sendKey?(36, 13, 0)
+            try wait("ended again") { row.stage == "disconnected" }
+        }
+        func live(_ step: String) throws {
+            try require(row.retained == nil && workspace.terminal.presented != nil && !workspace.terminal.acceptsInput, step)
+        }
+        try end()
+
+        // One is on its way already, so the next is refused, and nothing but the answer tells.
+        let host = workspace.host, deliver = host.event
+        var held = [Payload]()
+        host.event = { if $0.string("event") == "session" { held.append($0) } else { deliver?($0) } }
+        host.send(["op":"restart", "view":row.id])
+        workspace.reconnect()
+        try require(row.retained != nil, "picture kept while it starts")
+        try wait("refused") { row.openID == nil }
+        try live("ended shell after a refused start")
+        try require(row.detail == hostError("busy"), "why it was refused")
+        host.event = deliver
+        held.forEach { deliver?($0) }
+        try wait("the one on its way") { row.stage == "ready" && workspace.terminal.acceptsInput && workspace.terminal.image != nil }
+        workspace.terminal.sendText?("printf 'other %s\\n' shell", false)
+        workspace.terminal.sendKey?(36, 13, 0)
+        try wait("other shell") { text().contains("other shell") }
+        try end()
+
+        let home = folder.path, moved = home + ".moved"
+        for switching in [false, true] {
+            // It has no folder to start in.
+            try FileManager.default.moveItem(atPath: home, toPath: moved)
+            workspace.reconnect()
+            let kept = row.retained != nil
+            if switching { workspace.nextSession(); workspace.select(row) }
+            let failed = Result { try wait("restart fails") { row.stage == "disconnected" && row.openID == nil } }
+            try FileManager.default.moveItem(atPath: moved, toPath: home)
+            try failed.get()
+            try require(kept, "picture kept while it starts")
+            try live("ended shell after a failed start")
+            try require(row.detail == hostError("launch.start") && row.detail != hostError("connect"), "words of a local shell")
+            try wait("last picture") { workspace.terminal.image != nil && text().contains("other shell") }
+        }
+
+        // The next one ends before it could be used.
+        let attempt = row.attempt
+        workspace.reconnect()
+        try require(row.retained != nil, "picture kept")
+        workspace.host.event?(["event":"session", "view":row.id,
+                               "value":["attempt":attempt + 1, "stage":"disconnected", "phase":"ended"] as Payload])
+        try require(row.attempt == attempt + 1, "next attempt")
+        try live("shell that ended at once")
+        try wait("usable after all") { row.stage == "ready" && workspace.terminal.acceptsInput }
     }
 
     private static func draw(_ workspace: Workspace) throws -> NSBitmapImageRep {

@@ -20,6 +20,7 @@ impl Pane {
                         tr("Connected", "已连接")
                     }
                 }),
+            Some("disconnected") if self.group.is_none() => tr("Ended", "已结束"),
             Some("disconnected") => tr("Disconnected", "已断开"),
             Some("asking") => tr("Sign in", "登录"),
             _ => tr("Connecting…", "连接中…"),

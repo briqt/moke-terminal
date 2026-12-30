@@ -41,6 +41,7 @@
 "hosts" = "主机";
 "verifyNote" = "信任此主机前，请核实主机指纹。";
 "reconnect" = "重新连接";
+"restart" = "重新启动";
 "useSSH" = "本次改用 SSH";
 "disconnected" = "已断开";
 "defaultShell" = "默认";

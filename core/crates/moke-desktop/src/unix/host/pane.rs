@@ -101,7 +101,7 @@ impl Pane {
                 if admitted {
                     let _ = d.port.dispose(owner).await;
                 }
-                return Err("start".into());
+                return Err("launch.start".into());
             };
             (id, name, session)
         } else {
@@ -295,6 +295,8 @@ impl Pane {
                 if self.opening.is_some() || key == "Unanswered" {
                     self.reason = Some(login.open_failure(key, error));
                 }
+            } else if self.opening.is_some() && self.stage == Stage::Failed {
+                self.reason = Some("launch.start");
             }
         }
         self.publish(events);
@@ -304,7 +306,7 @@ impl Pane {
             let result = if self.stage == Stage::Ready {
                 Ok(Some(json!({"view":self.view})))
             } else {
-                Err(self.reason.unwrap_or("shell"))
+                Err(self.reason.unwrap_or("launch.start"))
             };
             events.complete_open(self.view, id, result);
         }

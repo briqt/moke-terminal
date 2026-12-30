@@ -317,7 +317,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                 if let Some(home) = &isolated {
                     let shell = profile::TEST_SHELL;
                     if explicit.is_some_and(|id| id != format!("unix:{shell}")) {
-                        return Err("missing");
+                        return Err("launch.missing");
                     }
                     #[cfg(target_os = "macos")]
                     let switches = vec!["-f".into()];
@@ -329,11 +329,11 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                         .filter(|p| root.as_ref().is_some_and(|r| p.starts_with(r)))
                         .unwrap_or(home);
                     return Launch::isolated(home, cwd, shell.as_ref(), switches, version)
-                        .map_err(|_| "shell");
+                        .map_err(|_| "launch.start");
                 }
                 let catalog = files.shells(false)?;
                 let chosen = if let Some(id) = explicit {
-                    Some(default_id(Some(&catalog), &id)?)
+                    Some(default_id(Some(&catalog), &id).map_err(|_| "launch.missing")?)
                 } else {
                     data["defaultShell"]
                         .as_str()
@@ -342,13 +342,14 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                 let id = chosen
                     .as_ref()
                     .or(catalog.automatic.as_ref())
-                    .ok_or("shell")?;
-                let shell = catalog.shells.iter().find(|s| &s.id == id).ok_or("shell")?;
+                    .ok_or("launch.start")?;
+                let shell = catalog.shells.iter().find(|s| &s.id == id);
+                let shell = shell.ok_or("launch.start")?;
                 let start = Start::Tab {
                     at_home,
                     current: directory.as_deref().and_then(|p| p.to_str()),
                 };
-                Launch::selected(shell, start, false, version, &locale).map_err(|_| "shell")
+                Launch::selected(shell, start, false, version, &locale).map_err(|_| "launch.start")
             })
             .await
         }
