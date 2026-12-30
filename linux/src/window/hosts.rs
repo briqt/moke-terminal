@@ -1180,7 +1180,9 @@ impl Window {
                 tip.push(names.join(", "));
             }
         }
-        button.set_tooltip_text(Some(&tip.join("\n")));
+        let description = tip.join("\n");
+        button.set_tooltip_text(Some(&description));
+        button.update_property(&[gtk::accessible::Property::Description(&description)]);
         let target = item.clone();
         button.connect_clicked(glib::clone!(
             #[weak(rename_to=ui)]
@@ -1337,6 +1339,15 @@ impl Window {
                 item,
                 move || ui.open_editor(Some(item.clone()))
             ),
+        );
+        let address = endpoint_text(item, false);
+        let clipboard = self.window.clipboard();
+        menu.item(
+            &section,
+            "copy-address",
+            tr("Copy address", "复制地址"),
+            true,
+            move || clipboard.set_text(&address),
         );
         menu.item(
             &section,

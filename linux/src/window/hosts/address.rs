@@ -25,6 +25,32 @@ pub(super) fn line(address: &str, route: &str) -> AddressLine {
     line
 }
 
+// Pango stretches the last ellipsis glyph to fill the line. Allocate only
+// its natural advance so the suffix stays attached, keeping the label intact.
+fn compact_width(label: &gtk::Label, width: i32) -> i32 {
+    use gtk::pango::{ANALYSIS_FLAG_IS_ELLIPSIS, SCALE, prelude::FontExt};
+
+    if width <= 0 || label.measure(Horizontal, -1).1 <= width {
+        return width;
+    }
+    let layout = label.layout().copy();
+    layout.set_width(width * SCALE);
+    if let Some(line) = layout.line_readonly(0) {
+        for run in line.runs() {
+            let item = run.item();
+            let analysis = item.analysis();
+            if i32::from(analysis.flags()) & ANALYSIS_FLAG_IS_ELLIPSIS != 0
+                && let Some(last) = run.glyph_string().glyph_info().last()
+            {
+                let natural = analysis.font().glyph_extents(last.glyph()).1.width();
+                let extra = (last.geometry().width() - natural).max(0);
+                return (width - extra / SCALE).max(0);
+            }
+        }
+    }
+    width
+}
+
 mod imp {
     use super::*;
 
@@ -88,10 +114,9 @@ mod imp {
             let (below, route, first, second) = self.layout(width);
             let right = if below || route == 0 { 0 } else { route + GAP };
             if self.address.is_visible() {
-                self.address.size_allocate(
-                    &gtk::Allocation::new(0, 0, (width - right).max(0), first),
-                    -1,
-                );
+                let available = compact_width(&self.address, (width - right).max(0));
+                self.address
+                    .size_allocate(&gtk::Allocation::new(0, 0, available, first), -1);
             }
             if self.route.is_visible() {
                 let (x, y) = if below {
@@ -99,8 +124,9 @@ mod imp {
                 } else {
                     ((width - route).max(0), 0)
                 };
+                let available = compact_width(&self.route, width - x);
                 self.route
-                    .size_allocate(&gtk::Allocation::new(x, y, width - x, second), -1);
+                    .size_allocate(&gtk::Allocation::new(x, y, available, second), -1);
             }
         }
     }
