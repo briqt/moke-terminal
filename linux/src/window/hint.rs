@@ -17,6 +17,12 @@ pub(super) struct Hint {
     below: Cell<Option<(u64, bool)>>,
 }
 
+/// Trying again can't help. The host was deleted or leads elsewhere by now.
+pub(super) fn unavailable(session: &Value) -> bool {
+    let reason = session["reason"].as_str();
+    matches!(reason, Some("missing" | "conflict"))
+}
+
 impl Hint {
     pub fn new() -> Self {
         let bar = gtk::Box::builder()
@@ -146,6 +152,8 @@ impl Hint {
             tr("Verify fingerprint", "核实指纹")
         } else if session["reason"] == "remoteUnsupported" {
             tr("Use a plain shell", "使用普通 Shell")
+        } else if remote && unavailable(session) {
+            tr("Hosts", "主机")
         } else if remote {
             tr("Reconnect", "重新连接")
         } else {

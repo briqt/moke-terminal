@@ -801,7 +801,7 @@ impl Window {
         let reason = pane.session["reason"].as_str().filter(|s| !s.is_empty());
         let failure = pane
             .failure
-            .or_else(|| reason.map(|code| message(self.storage_error(code))))
+            .or_else(|| reason.map(|code| self.session_error(code)))
             .map(|text| {
                 if pane.session["jump"] == true {
                     concerning(&pane.session["host"]["jump"], text)
@@ -1205,10 +1205,10 @@ impl Window {
                 if ok || matches!(event["status"].as_str(), Some("cancelled" | "closed")) {
                     return;
                 }
-                let description = message(self.storage_error(code));
                 p.session["stage"] = "disconnected".into();
+                p.session["reason"] = code.into();
                 p.prompt = None;
-                p.failure = Some(description);
+                p.failure = Some(self.session_error(code));
                 p.display();
                 drop(panes);
                 self.refresh();

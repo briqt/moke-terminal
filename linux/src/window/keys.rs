@@ -585,12 +585,12 @@ impl Window {
 
     pub(super) fn verify_change(self: &Rc<Self>) {
         let focus = self.focus.get();
-        let Some(state) = self
+        let Some((state, remote)) = self
             .panes
             .borrow()
             .iter()
             .find(|p| p.view == focus.view)
-            .map(|p| p.session.clone())
+            .map(|p| (p.session.clone(), p.group.is_some()))
         else {
             return;
         };
@@ -598,7 +598,11 @@ impl Window {
             state["oldFingerprint"].as_str(),
             state["newFingerprint"].as_str(),
         ) else {
-            self.restart(false);
+            if remote && hint::unavailable(&state) {
+                self.show_form();
+            } else {
+                self.restart(false);
+            }
             return;
         };
         let title = if state["jump"] == true {

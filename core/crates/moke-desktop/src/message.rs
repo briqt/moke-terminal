@@ -925,6 +925,17 @@ const TEXTS: &[Entry] = &[
         "无法显示终端。",
         "Couldn't display the terminal.",
     ),
+    // A session can't be opened again from where it is.
+    Entry(
+        &["session.missing"],
+        "主机列表中已无此主机。如仍需要，请在主机页重新添加。",
+        "This host is no longer in the host list. Add it again in Hosts if needed.",
+    ),
+    Entry(
+        &["session.conflict"],
+        "主机信息已变更。请从主机页重新打开。",
+        "Host details changed. Open the host again from Hosts.",
+    ),
     Entry(
         &["launch.busy"],
         "暂时无法打开会话，请重试。",
@@ -1095,6 +1106,9 @@ fn every_code_has_one_sentence_in_both_languages() {
     // A place without a text of its own takes the common one.
     assert_ne!(text("manage.stale", false), text("stale", false));
     assert_eq!(text("manage.write", true), text("write", true));
+    // A session has no list to refresh. The code of one can have a place itself.
+    assert_ne!(text("session.missing", true), text("missing", true));
+    assert_eq!(text("session.launch.start", true), text("launch.start", true));
     assert_eq!(text("manage.other", true), None);
 }
 

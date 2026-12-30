@@ -25,6 +25,8 @@ extension Workspace {
         row.userTitle = entry.string("title")
         let name = entry.string("label")
         row.title = !name.isEmpty ? name : label(row.target == nil ? "shell" : "unavailableHost")
+        // Its host was deleted before the window was opened again.
+        if row.group.isEmpty { row.group = label("unavailableHost") }
         row.deferred = row.target != nil && entry["start"] as? Bool != true
         row.phase = "failed"
         row.stage = "disconnected"

@@ -243,8 +243,10 @@ public sealed partial class MainWindow
         }
         else if (login.Stage == "disconnected")
         {
-            bool staleConfig = login.Target.Config && login.Target.Lookup == null && login.Error is "conflict" or "missing";
-            string message = staleConfig ? Strings.ConfigChanged : LoginError(login, pane.Jump);
+            // Trying again can't help. The host was deleted or leads elsewhere by now.
+            bool stale = login.Target.Lookup == null && login.Error is "conflict" or "missing";
+            string message = !stale ? LoginError(login, pane.Jump) :
+                login.Target.Config ? Strings.ConfigChanged : Strings.HostError("session." + login.Error);
             bool cleared = login.Attempt != 0 && login.ClearedFingerprint == login.Attempt;
             if (cleared) message = Strings.KeyCleared;
             void Restart()
@@ -267,7 +269,7 @@ public sealed partial class MainWindow
             }
             else if (login.Command == 0)
             {
-                (string, Action) next = staleConfig ? (Strings.Hosts, ShowHosts) :
+                (string, Action) next = stale ? (Strings.Hosts, ShowHosts) :
                     (login.Error == "remoteUnsupported" ? Strings.PlainShell :
                         login.Target.Lookup == null ? Strings.Reconnect : Strings.Retry, Restart);
                 if (!cleared && pane.Detail.Length != 0) NotifyDetails(row, message, pane.Detail, next);

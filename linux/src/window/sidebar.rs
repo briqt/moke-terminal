@@ -325,6 +325,8 @@ impl Window {
             let name = match name {
                 _ if host.is_empty() => tr("Local", "本机"),
                 Some(name) => name,
+                // A host that was deleted before the window was opened again.
+                None if rows[0].address.is_empty() => tr("Unavailable host", "主机不可用"),
                 None => &rows[0].address,
             };
             heading.name.set_label(name);

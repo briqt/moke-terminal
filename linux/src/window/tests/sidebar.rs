@@ -184,6 +184,14 @@ fn session_sections() {
         view
     };
     let (one, two) = (host("one"), host("two"));
+    // The host is not there, so the way on is to the hosts.
+    let hint = &ui.controls.hint;
+    until("no way to connect", || hint.action.is_visible());
+    assert_eq!(hint.text.text(), message("session.missing"));
+    assert_eq!(hint.action.label().unwrap(), tr("Hosts", "主机"));
+    capture(&ui, &dir, "missing-host.png");
+    hint.action.emit_clicked();
+    assert!(ui.controls.form.is_visible());
     ui.select(first);
     let third = shell(&ui, false, "");
     // The lines that can be seen: the views, and the headings as 0.
@@ -235,6 +243,11 @@ fn session_sections() {
     assert_eq!(ui.focus.get().view, third);
     ui.close(one);
     until("only this computer", || lines() == [0, first, third]);
+    // One that was deleted before the window was opened again has lost its name as well.
+    ui.add_row(99, Some(&json!({"source":"saved","id":"gone","name":""})));
+    let name = tr("Unavailable host", "主机不可用");
+    assert!(labelled(ui.list.upcast_ref(), name).is_some());
+    ui.remove(99);
     ui.shutdown();
     until("stopped", || ui.host.drained());
 }

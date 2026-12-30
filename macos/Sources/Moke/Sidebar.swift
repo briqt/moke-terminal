@@ -149,7 +149,8 @@ func label(_ key: String) -> String { NSLocalizedString(key, bundle: .moke, comm
         switch phase {
         case "ended": return label(hostID == nil ? "ended" : "disconnected")
         case "failed" where hostID == nil && reason.isEmpty: return label("ended")
-        case "failed": return reason == "clearedPin" ? label("clearedPin") : hostError(reason)
+        case "failed" where reason == "clearedPin": return label("clearedPin")
+        case "failed": return hostError(reason.isEmpty ? "" : "session." + reason)
         default: return label("connecting")
         }
     }

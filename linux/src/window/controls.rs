@@ -740,6 +740,10 @@ impl Window {
             _ => code,
         }
     }
+    /// Why a session can't be opened.
+    pub(super) fn session_error(&self, code: &str) -> &'static str {
+        message(&format!("session.{}", self.storage_error(code)))
+    }
     pub(super) fn host_error(&self, code: &str) {
         let text = message(self.storage_error(code));
         if self.controls.hosts.editing_page() {

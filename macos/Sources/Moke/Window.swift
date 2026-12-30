@@ -841,7 +841,8 @@ import CMoke
             retry.isEnabled = row.openID == nil && !row.clearing
             actions.append(retry)
         } else if row.reason != "manual" {
-            let stale = row.fromConfig && row.reason == "conflict"
+            // Trying again can't help. Its host was deleted or leads elsewhere by now.
+            let stale = row.hostID != nil && ["missing", "conflict"].contains(row.reason)
             let again = row.hostID == nil ? "restart" : row.reason == "remoteUnsupported" ? "plainShell" : "reconnect"
             let retry = NSButton(title: label(stale ? "hosts" : again), target: self,
                                  action: stale ? #selector(connect) : #selector(reconnect))

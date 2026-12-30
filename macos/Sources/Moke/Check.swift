@@ -195,6 +195,8 @@ import Network
                 try capture(window, directory.appendingPathComponent("missing-shell.png"))
                 let manual = window.restoredRow(["view":42, "manual":true])
                 try require(manual.detail == sharedText("manual"), "manual entry")
+                let gone = window.restoredRow(["view":43, "host":["source":"saved", "id":"gone", "name":""] as Payload])
+                try require(gone.group == label("unavailableHost") && gone.sessionTitle == gone.group, "deleted host has a name")
             } else {
                 window.sessionWillEnd()
                 window.resumeSession()
@@ -1093,6 +1095,13 @@ import Network
             try wait("no such host") { row.stage == "disconnected" && row.openID == nil }
             opened.append(row)
         }
+        // The host is not there, so the way on is to the hosts.
+        try require(workspace.feedback.text == sharedText("session.missing"), "why it can't be opened")
+        let ways = workspace.feedback.subviews.compactMap { $0 as? NSButton }
+        try require(ways.map(\.title) == [label("close"), label("hosts")], "ways on without a host")
+        try capture(workspace, directory.appendingPathComponent("missing-host.png"))
+        ways[1].performClick(nil)
+        try require(workspace.hostsPage != nil, "hosts from there")
         try wait("a section each") {
             workspace.sections.map(\.host).suffix(2) == ["one", "two"] && rows() == first + opened.map(\.id)
         }
