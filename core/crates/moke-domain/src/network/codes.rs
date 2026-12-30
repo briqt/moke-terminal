@@ -87,6 +87,11 @@ const TABLE: [(NetCode, &str, Option<Recovery>); 26] = [
 ];
 
 impl NetCode {
+    /// All stable error codes understood by the network runtime.
+    pub fn all() -> impl Iterator<Item = Self> {
+        TABLE.iter().map(|&(code, _, _)| code)
+    }
+
     /// An unknown code is an internal failure.
     pub fn parse(code: &str) -> Self {
         TABLE

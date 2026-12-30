@@ -11,23 +11,110 @@ struct Entry(&'static [&'static str], &'static str, &'static str);
 ///
 /// A code can mean something else in one place. Look it up there with that
 /// place in front, as in `config.busy` or `manage.stale`. Without an entry
-/// of its own it has the common text. An empty code is a plain disconnect.
+/// of its own it has the common text, except that network dialogs only
+/// use network messages. An empty code is a plain disconnect.
 pub fn text(code: &str, chinese: bool) -> Option<&'static str> {
     if let Some(reason) = code.strip_prefix("control.")
         && crate::notice::route("control", reason, true) == crate::notice::Route::Silent
     {
         return None;
     }
-    let find = |code: &str| TEXTS.iter().find(|entry| entry.0.contains(&code));
-    let Entry(_, zh, en) =
-        find(code).or_else(|| code.split_once('.').and_then(|(_, code)| find(code)))?;
+    let network = |code: &str| {
+        NETWORK_TEXTS
+            .iter()
+            .chain(NETWORK_STATES)
+            .find(|entry| entry.0.contains(&code))
+    };
+    let find = |code: &str| {
+        TEXTS
+            .iter()
+            .find(|entry| entry.0.contains(&code))
+            .or_else(|| network(code))
+    };
+    // Dialog errors such as "missing" have a different subject from the
+    // host catalog. Only use the bare code if it belongs to networking.
+    let Entry(_, zh, en) = if let Some(reason) = code.strip_prefix("network.") {
+        network(code).or_else(|| network(reason))
+    } else {
+        find(code).or_else(|| code.split_once('.').and_then(|(_, code)| find(code)))
+    }?;
     Some(if chinese { zh } else { en })
 }
 
-const TEXTS: &[Entry] = &[
-    // Built-in networks.
+const NETWORK_TEXTS: &[Entry] = &[
     Entry(
-        &["network.read", "networkRead", "loginStoreUnreadable"],
+        &["network.missing", "loginStoreMissing"],
+        "此网络已删除。如仍需要，请返回后重新添加。",
+        "This network was deleted. Go back and add it again if needed.",
+    ),
+    Entry(
+        &["network.invalid", "loginStoreInvalid", "INVALID_ARGUMENT"],
+        "网络设置无效。请检查输入。",
+        "Invalid network settings. Check the fields.",
+    ),
+    Entry(
+        &["network.address"],
+        "请填写有效的代理地址。",
+        "Enter a valid proxy address.",
+    ),
+    Entry(
+        &["network.port"],
+        "请填写 1–65535 之间的代理端口。",
+        "Enter a proxy port from 1 to 65535.",
+    ),
+    Entry(
+        &["ROUTE_CHANGED"],
+        "连接配置已更改，请重新打开连接。",
+        "Connection settings have changed. Open the connection again.",
+    ),
+    Entry(
+        &["PEER_CAP_MISMATCH"],
+        "控制服务器与目标主机的旧版 Tailscale（低于 1.106）不兼容，无法连接。请升级控制服务器，或将目标主机的 Tailscale 升级到 1.106 或更高版本。",
+        "The control server isn't compatible with the older Tailscale (below 1.106) on the host. Update the control server, or update Tailscale on the host to 1.106 or later.",
+    ),
+    Entry(
+        &["TARGET_UNREACHABLE"],
+        "无法访问目标主机，它可能已离线。",
+        "The host can't be reached. It may be offline.",
+    ),
+    Entry(
+        &["TARGET_REFUSED"],
+        "目标主机拒绝连接。",
+        "The host refused the connection.",
+    ),
+    Entry(&["TIMEOUT"], "连接超时。", "The connection timed out."),
+    Entry(
+        &["INTERNAL", "network.panic"],
+        "内置网络发生错误。",
+        "An internal network error occurred.",
+    ),
+    Entry(
+        &["CANCELLED", "network.cancelled"],
+        "已取消网络操作。",
+        "Network operation cancelled.",
+    ),
+    Entry(
+        &["network.closed"],
+        "内置网络已关闭。",
+        "Built-in networking is closed.",
+    ),
+    Entry(
+        &["ALREADY_STARTED"],
+        "此网络已启动。",
+        "This network is already running.",
+    ),
+    Entry(
+        &["LIMIT"],
+        "同时使用的网络过多，请稍后重试或关闭一些会话。",
+        "Too many networks are in use at once. Try again shortly or close some sessions.",
+    ),
+    Entry(
+        &[
+            "network.read",
+            "network.unreadable",
+            "networkRead",
+            "loginStoreUnreadable",
+        ],
         "无法读取网络资料，原数据已保留。",
         "Couldn't read the saved networks. The data has been kept.",
     ),
@@ -42,9 +129,14 @@ const TEXTS: &[Entry] = &[
         "This network changed. Open it again.",
     ),
     Entry(
-        &["network.write", "loginStoreIo", "loginStoreEncryption"],
+        &["network.write", "loginStoreIo"],
         "无法保存网络，请检查安全存储。",
         "Couldn't save the network. Check secure storage.",
+    ),
+    Entry(
+        &["loginStoreEncryption", "network.encryption"],
+        "无法加密网络设置，原数据未被覆盖。",
+        "Couldn't encrypt network settings. The stored data has not been replaced.",
     ),
     Entry(
         &["network.unconfirmed"],
@@ -118,12 +210,12 @@ const TEXTS: &[Entry] = &[
         "Built-in networking is unavailable. Restart the app.",
     ),
     Entry(
-        &["network.inUse"],
+        &["inUse"],
         "请先关闭使用此网络的会话。",
         "Close the sessions using this network first.",
     ),
     Entry(
-        &["network.loginPaused"],
+        &["loginPaused"],
         "网络已保存，请稍后重试登录。",
         "Network saved. Try logging in again later.",
     ),
@@ -188,37 +280,19 @@ const TEXTS: &[Entry] = &[
         "This proxy does not support UDP, which mosh requires.",
     ),
     Entry(
-        &["network.BUSY", "network.LIMIT"],
+        &["BUSY", "network.busy"],
         "网络暂时不可用，请稍后重试。",
         "Network temporarily unavailable. Try again later.",
     ),
     Entry(
-        &["network.checking", "checking"],
-        "正在检查网络。",
-        "Checking network.",
-    ),
-    Entry(
-        &["network.waitingBrowser"],
-        "请在浏览器中完成登录。",
-        "Complete login in your browser.",
-    ),
-    Entry(&["network.connecting"], "正在连接。", "Connecting."),
-    Entry(&["network.notLoggedIn"], "尚未登录。", "Not logged in."),
-    Entry(&["network.expired"], "登录已过期。", "Login expired."),
-    Entry(
-        &["network.active", "network.loggedIn"],
-        "已登录。",
-        "Logged in.",
-    ),
-    Entry(
-        &["network.waitingApproval"],
-        "等待管理员批准本机加入网络。",
-        "Waiting for an administrator to approve this device.",
+        &["network.leaveTailnet"],
+        "本机也会退出此 tailnet。",
+        "This device also leaves the tailnet.",
     ),
     Entry(
         &["network.removal"],
-        "使用此网络的会话将关闭。主机配置会保留，重新连接前需改选网络。",
-        "Sessions using this network will close. Saved hosts will need another network to reconnect.",
+        "使用此网络的会话将关闭。主机配置会保留，重新连接前需改选网络。此操作无法撤销。",
+        "Sessions using this network will close. Saved hosts will need another network to reconnect. This can't be undone.",
     ),
     Entry(
         &["network.logout"],
@@ -240,6 +314,29 @@ const TEXTS: &[Entry] = &[
         "HTTP 代理的认证信息以明文传输。",
         "HTTP proxy credentials are sent in plain text.",
     ),
+];
+
+const NETWORK_STATES: &[Entry] = &[
+    Entry(&["checking"], "正在读取登录状态…", "Reading login status…"),
+    Entry(&["network.connecting"], "正在准备登录…", "Preparing login…"),
+    Entry(
+        &["network.waitingBrowser"],
+        "等待授权",
+        "Waiting for authorization",
+    ),
+    Entry(
+        &["network.waitingApproval"],
+        "等待批准",
+        "Waiting for approval",
+    ),
+    Entry(&["network.notLoggedIn"], "未登录", "Not logged in"),
+    Entry(&["network.expired"], "登录已过期", "Login expired"),
+    Entry(&["network.active"], "使用中", "Active"),
+    Entry(&["network.connected"], "已连接", "Connected"),
+    Entry(&["network.loggedIn"], "已登录", "Logged in"),
+];
+
+const TEXTS: &[Entry] = &[
     // Reaching the host.
     // Without evidence of the cause, no cause is given.
     Entry(&["connect", "protocol"], "连接失败。", "Connection failed."),
@@ -956,7 +1053,7 @@ fn text_lookup_never_writes_a_partial_message() {
 #[test]
 fn every_code_has_one_sentence_in_both_languages() {
     let mut seen = std::collections::HashSet::new();
-    for Entry(codes, zh, en) in TEXTS {
+    for Entry(codes, zh, en) in TEXTS.iter().chain(NETWORK_TEXTS) {
         assert!(!codes.is_empty() && zh.ends_with('。') && en.ends_with('.'));
         assert!(!en.contains(|c: char| ('\u{4e00}'..='\u{9fff}').contains(&c)));
         for code in *codes {
@@ -977,5 +1074,68 @@ fn control_login_shows_only_actionable_failures() {
         assert_eq!(text("control.stale", zh), None);
         assert_eq!(text("control.controlChallenge", zh), None);
         assert_eq!(text("control.auth", zh), text("auth", zh));
+    }
+}
+
+#[test]
+fn every_network_error_has_its_own_text_in_both_languages() {
+    use moke_domain::network::codes::NetCode;
+
+    for chinese in [true, false] {
+        let translated = |code: &str| {
+            let value = text(code, chinese).unwrap_or_else(|| panic!("no text for {code}"));
+            assert!(!value.is_empty(), "{code}");
+            value
+        };
+        for code in NetCode::all().map(NetCode::as_str).chain([
+            "networkRead",
+            "networkMissing",
+            "bridgeLost",
+            "inUse",
+            "loginPaused",
+            "loginStoreUnreadable",
+            "loginStoreEncryption",
+            "loginStoreMissing",
+            "loginStoreConflict",
+            "loginStoreDuplicate",
+            "loginStoreLimit",
+            "loginStoreInvalid",
+            "loginStoreIo",
+            "checking",
+        ]) {
+            assert_eq!(translated(code), translated(&format!("network.{code}")));
+        }
+        for code in [
+            "read",
+            "write",
+            "missing",
+            "invalid",
+            "conflict",
+            "stale",
+            "busy",
+            "cancelled",
+            "closed",
+            "unconfirmed",
+            "duplicateNetwork",
+            "limit",
+            "nameRequired",
+            "control",
+            "authKey",
+            "device",
+            "address",
+            "port",
+            "proxyUser",
+            "proxyPassword",
+            "ca",
+            "proxyCredentials",
+            "panic",
+        ] {
+            let specific = translated(&format!("network.{code}"));
+            assert_ne!(Some(specific), text(code, chinese), "{code}");
+        }
+        assert_eq!(text("network.user", chinese), None);
+    }
+    for Entry(codes, zh, en) in NETWORK_STATES {
+        assert!(!zh.ends_with('。') && !en.ends_with('.'), "{codes:?}");
     }
 }

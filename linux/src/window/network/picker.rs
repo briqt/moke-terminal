@@ -5,6 +5,7 @@ use super::*;
 
 pub(in crate::window) struct Picker {
     row: adw::ComboRow,
+    via: adw::ActionRow,
     manage: gtk::Button,
     devices: gtk::Button,
     generation: Cell<u64>,
@@ -31,9 +32,16 @@ impl Picker {
         let manage = tool("emblem-system-symbolic", tr("Manage networks", "管理网络"));
         row.add_suffix(&devices);
         row.add_suffix(&manage);
+        let via = adw::ActionRow::builder()
+            .title(tr("Network", "网络"))
+            .subtitle(tr("Uses the jump host’s network", "使用跳板机的网络"))
+            .visible(false)
+            .build();
         fields.append(&row);
+        fields.append(&via);
         Self {
             row,
+            via,
             manage,
             devices,
             generation: Default::default(),
@@ -55,6 +63,7 @@ impl Picker {
     }
     fn display(&self, via_jump: bool) {
         self.row.set_visible(!via_jump);
+        self.via.set_visible(via_jump);
         self.devices
             .set_visible(!via_jump && self.device_network().is_some());
     }
@@ -144,8 +153,8 @@ impl Window {
                 }
                 let Some(rows) = reply["data"]["items"].as_array() else {
                     picker.row.set_model(Some(&gtk::StringList::new(&[tr(
-                        "Network unavailable",
-                        "网络不可用",
+                        "Couldn’t read saved networks",
+                        "无法读取已保存的网络",
                     )])));
                     return;
                 };
@@ -159,7 +168,7 @@ impl Window {
                     }
                 }
                 if !id.is_empty() && selected == 0 {
-                    model.append(tr("Network unavailable", "网络不可用"));
+                    model.append(tr("Deleted network", "已删除的网络"));
                     selected = rows.len() as u32 + 1;
                 }
                 picker.records.replace(rows.clone());
@@ -170,8 +179,8 @@ impl Window {
             }),
         ) {
             picker.row.set_model(Some(&gtk::StringList::new(&[tr(
-                "Network unavailable",
-                "网络不可用",
+                "Couldn’t read saved networks",
+                "无法读取已保存的网络",
             )])));
         }
     }

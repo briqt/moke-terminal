@@ -73,7 +73,7 @@ import AppKit
             guard let self, read == ticket else { return }
             select.removeAllItems()
             guard reply.ok, let rows = reply.data["items"] as? [Payload] else {
-                select.addItem(withTitle: label("netMissing"))
+                select.addItem(withTitle: label("netUnreadable"))
                 refreshControls()
                 return
             }

@@ -267,7 +267,7 @@
 "netMethod" = "Login method";
 "netBrowser" = "Browser";
 "netKey" = "Auth key";
-"netOnce" = "Used for this login only";
+"netOnce" = "Used for this login only. Not saved.";
 "netLogin" = "Save and Log In";
 "netCancel" = "Cancel Login";
 "netReopen" = "Open Authorization Page";
@@ -278,7 +278,8 @@
 "netOnline" = "Online";
 "netOffline" = "Offline";
 "netManage" = "Manage Networks";
-"netMissing" = "Network unavailable";
+"netMissing" = "Deleted network";
+"netUnreadable" = "Couldn’t read saved networks";
 "netVia" = "Uses the jump host’s network";
 "netName" = "Name";
 "netUser" = "Username";

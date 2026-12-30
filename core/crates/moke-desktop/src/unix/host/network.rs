@@ -11,6 +11,7 @@ pub(super) async fn ensure(networks: &Networks, data: Access) -> Result<()> {
         Ok(_) => Ok(()),
         Err("NOT_INITIALIZED") => match networks.open(move || data.options()).await {
             Err("busy") => networks.active().map(drop),
+            Err("read") => Err("networkRead"),
             result => result,
         },
         Err(code) => Err(code),

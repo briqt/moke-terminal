@@ -1187,6 +1187,7 @@ impl Window {
             return;
         }
         self.transport.take();
+        self.stop_network_panel();
         self.controls.password.set_text("");
         self.controls.change.set_text("");
         gtk::prelude::GtkWindowExt::set_focus(&self.window, gtk::Widget::NONE);

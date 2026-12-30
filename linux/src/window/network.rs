@@ -48,7 +48,7 @@ impl Window {
     }
 
     pub(super) fn show_networks(self: &Rc<Self>, devices: Option<Value>) {
-        if self.networks.panel.borrow().is_some() {
+        if self.closing.get() || self.networks.panel.borrow().is_some() {
             return;
         }
         let panel = Panel::new(self);
@@ -76,6 +76,15 @@ impl Window {
                 p.timer.replace(Some(timer));
             },
         );
+    }
+
+    pub(super) fn stop_network_panel(&self) {
+        if let Some(panel) = self.networks.panel.take() {
+            panel.clear();
+            if let Some(timer) = panel.timer.take() {
+                timer.remove();
+            }
+        }
     }
 
     pub(super) fn network_button(self: &Rc<Self>) -> gtk::Button {
@@ -141,12 +150,8 @@ impl Panel {
             #[weak]
             ui,
             move |_| {
-                let panel = ui.networks.panel.take();
-                if let Some(p) = panel {
-                    p.clear();
-                    if let Some(timer) = p.timer.take() {
-                        timer.remove();
-                    }
+                ui.stop_network_panel();
+                if !ui.closing.get() {
                     ui.network_request(
                         json!({"op":"networkWatch","on":false}),
                         None,
@@ -317,7 +322,7 @@ impl Panel {
     fn summary(state: &Value) -> &'static str {
         net(state["login"]["code"]
             .as_str()
-            .or_else(|| state["phase"].as_str())
+            .or_else(|| state["statusLabel"].as_str())
             .unwrap_or("checking"))
     }
 
@@ -742,7 +747,9 @@ impl Panel {
                     return;
                 }
                 if !glib::Uri::parse(url, glib::UriFlags::NONE).is_ok_and(|u| {
-                    u.scheme() == "https" && u.host().is_some() && u.userinfo().is_none()
+                    u.scheme() == "https"
+                        && u.host().is_some_and(|host| !host.is_empty())
+                        && u.userinfo().is_none()
                 }) {
                     p.report("browser");
                     return;
@@ -770,6 +777,10 @@ impl Panel {
             tr("Delete network", "删除网络")
         };
         let mut note = net(if logout { "logout" } else { "removal" }).to_owned();
+        if !logout && row["kind"] == "TAILSCALE" && self.state(&row["id"])["phase"] != "notLoggedIn"
+        {
+            note = format!("{}\n{note}", net("leaveTailnet"));
+        }
         if !logout && let Some(n) = row["hosts"].as_u64() {
             note.push_str(&format!(
                 "\n{}  {n}",
@@ -783,13 +794,38 @@ impl Panel {
             action,
         );
         let row = row.clone();
-        dialog.connect_response(Some("confirm"),glib::clone!(#[weak(rename_to=p)]self,move |_,_|{
-            p.send(json!({"op":if logout{"networkLogout"}else{"networkDelete"},"id":row["id"],"stamp":row["stamp"]}),
-                None,true,|p,data|{
-                    p.list(None);
-                    if data["offline"]==true {p.report("offline");}
-                });
-        }));
+        let page = self.page.get();
+        dialog.connect_response(
+            Some("confirm"),
+            glib::clone!(
+                #[weak(rename_to=p)]
+                self,
+                move |_, _| {
+                    if p.page.get() != page || p.writing.get() {
+                        return;
+                    }
+                    if let Some(password) = p.secret.borrow().as_ref() {
+                        password.set_text("");
+                    }
+                    let op = if logout {
+                        "networkLogout"
+                    } else {
+                        "networkDelete"
+                    };
+                    p.send(
+                        json!({"op":op,"id":row["id"],"stamp":row["stamp"]}),
+                        None,
+                        true,
+                        |p, data| {
+                            p.list(None);
+                            if data["offline"] == true {
+                                p.report("offline");
+                            }
+                        },
+                    );
+                }
+            ),
+        );
         dialog.present(Some(&self.dialog));
     }
 

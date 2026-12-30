@@ -267,7 +267,7 @@
 "netMethod" = "登录方式";
 "netBrowser" = "浏览器";
 "netKey" = "认证密钥";
-"netOnce" = "仅用于本次登录";
+"netOnce" = "仅用于本次登录，不会保存。";
 "netLogin" = "保存并登录";
 "netCancel" = "取消登录";
 "netReopen" = "打开授权页";
@@ -278,7 +278,8 @@
 "netOnline" = "在线";
 "netOffline" = "离线";
 "netManage" = "管理网络";
-"netMissing" = "网络不可用";
+"netMissing" = "已删除的网络";
+"netUnreadable" = "无法读取已保存的网络";
 "netVia" = "使用跳板机的网络";
 "netName" = "名称";
 "netUser" = "用户名";

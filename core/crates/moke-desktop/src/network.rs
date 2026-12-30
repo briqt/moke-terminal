@@ -425,6 +425,10 @@ impl Networks {
             .map(|item| {
                 json!({"id":item.network,"running":item.running,"leases":item.leases,
                 "phase":item.phase.map(phase),
+                "statusLabel":item.phase.map(|state| match state {
+                    TailnetPhase::Active if item.leases == 0 => "connected",
+                    other => phase(other),
+                }),
                 "actions":item.phase.map(actions),"loggedIn":item.logged_in,"expired":item.expired,
                 "node":item.node.map(|(_,node)|json!({
                     "loginName":node.login_name,"tailnet":node.tailnet,"ips":node.ips

@@ -175,7 +175,9 @@ private func networkText(_ key: String) -> String {
             guard reply.ok, let rows = reply.data["networks"] as? [Payload] else {
                 secret?.discardSecret()
                 update?()
-                report(reply.data.string("state") == "failed" ? "failed" : "read")
+                let failed = reply.data.string("state") == "failed"
+                if failed { timer?.cancel(); timer = nil }
+                report(failed ? "failed" : "read")
                 return
             }
             for row in rows { current[row.string("id")] = row }
@@ -238,7 +240,7 @@ private func networkText(_ key: String) -> String {
     private func summary(_ id: String) -> String {
         let row = current[id] ?? [:]
         let code = (row["login"] as? Payload)?.string("code") ?? ""
-        let phase = row.string("phase")
+        let phase = row.string("statusLabel")
         return networkText(code.isEmpty ? (phase.isEmpty ? "checking" : phase) : code)
     }
 
@@ -416,7 +418,7 @@ private func networkText(_ key: String) -> String {
             let value = data.string("url")
             if auto && value.isEmpty { return }
             guard let url = URL(string: value), url.scheme?.lowercased() == "https",
-                  url.host != nil, url.user == nil, url.password == nil, NSWorkspace.shared.open(url)
+                  url.host?.isEmpty == false, url.user == nil, url.password == nil, NSWorkspace.shared.open(url)
             else { report("browser"); return }
         }
     }
@@ -427,6 +429,9 @@ private func networkText(_ key: String) -> String {
         let verb = label(logout ? "netLogout" : "netDelete")
         alert.messageText = verb + " · " + row.string("name")
         var text = networkText(logout ? "logout" : "removal")
+        if !logout, row.string("kind") == "TAILSCALE", current[row.string("id")]?.string("phase") != "notLoggedIn" {
+            text = networkText("leaveTailnet") + "\n" + text
+        }
         if !logout, let count = row["hosts"] as? Int { text += "\n" + label("netAffected") + "  " + String(count) }
         alert.informativeText = text
         alert.addButton(withTitle: label("cancel"))
