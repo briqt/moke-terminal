@@ -1059,6 +1059,11 @@ impl Window {
     pub(super) fn end_paste(&self) {
         let asked = self.pasting.borrow().clone();
         if let Some((_, dialog)) = asked {
+            // libadwaita 1.5 ignores this until the second frame after the dialog appears.
+            dialog.add_tick_callback(|dialog, _| {
+                dialog.close();
+                glib::ControlFlow::Continue
+            });
             dialog.close();
         }
     }
