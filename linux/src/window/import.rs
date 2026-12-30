@@ -191,7 +191,7 @@ impl Panel {
         keys.append(&include);
         paths.set_yalign(0.);
         let key_scroll = gtk::ScrolledWindow::builder()
-            .margin_start(24)
+            .margin_start(28)
             .max_content_height(92)
             .propagate_natural_height(true)
             .hscrollbar_policy(gtk::PolicyType::Never)
@@ -427,6 +427,7 @@ impl Panel {
                 "未找到可导入的主机。",
             )));
         }
+        let prefixes = gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal);
         for (index, group) in items(&state["groups"]).enumerate() {
             let name = word(group, "name");
             let heading = if group["system"] == true {
@@ -455,7 +456,12 @@ impl Panel {
                     .filter_map(Value::as_str)
                     .map(str::to_owned)
                     .collect();
-                if !actions.is_empty() {
+                if actions.is_empty() {
+                    let space = gtk::Box::new(Horizontal, 0);
+                    prefixes.add_widget(&space);
+                    entry.add_prefix(&space);
+                } else {
+                    prefixes.add_widget(&check);
                     selectable = true;
                     entry.add_prefix(&check);
                     entry.set_activatable_widget(Some(&check));
