@@ -812,6 +812,8 @@ fun ListRow(
     subtitleCut: TextOverflow = TextOverflow.Ellipsis,
     /** Shares the title's baseline without taking space from the second line. */
     titleStatus: String? = null,
+    /** Beside both lines and in the middle of the row, as [trailing] is. It takes no more than half of their width. */
+    status: String? = null,
     trailing: @Composable RowScope.() -> Unit = {},
 ) {
     val longClick: (() -> Unit)? = if (dragHandle != null) ({}) else onLongClick
@@ -833,53 +835,61 @@ fun ListRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(RowIcon), contentAlignment = Alignment.Center) { mark() }
-        Column(
-            modifier = Modifier.weight(1f).padding(start = RowIconTextGap, end = 4.dp),
-        ) {
-            val muted = MaterialTheme.colorScheme.onSurfaceVariant
-            val heading: @Composable (Modifier) -> Unit = { textModifier ->
-                Text(
-                    title, textModifier,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = if (faded) muted else MaterialTheme.colorScheme.onSurface,
-                    maxLines = maxLines, overflow = cut,
-                )
-            }
-            if (titleStatus == null) heading(Modifier) else BoxWithConstraints {
-                val limit = maxWidth / 2
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    heading(Modifier.weight(1f).alignByBaseline())
-                    Text(titleStatus, Modifier.widthIn(max = limit).alignByBaseline(),
-                        style = MaterialTheme.typography.bodyMedium, color = muted, textAlign = TextAlign.End)
+        val muted = MaterialTheme.colorScheme.onSurfaceVariant
+        val lines: @Composable (Modifier) -> Unit = { place ->
+            Column(place) {
+                val heading: @Composable (Modifier) -> Unit = { textModifier ->
+                    Text(
+                        title, textModifier,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = if (faded) muted else MaterialTheme.colorScheme.onSurface,
+                        maxLines = maxLines, overflow = cut,
+                    )
                 }
-            }
-            val style = MaterialTheme.typography.bodyMedium
-            val description: @Composable (Modifier) -> Unit = { textModifier ->
-                if (subtitle != null) Text(
-                    subtitle as? androidx.compose.ui.text.AnnotatedString ?: androidx.compose.ui.text.AnnotatedString(subtitle.toString()),
-                    textModifier, style = style, color = muted, maxLines = maxLines, overflow = subtitleCut,
-                )
-            }
-            if (kept.isEmpty() && subtitle != null && subtitle.isEmpty()) {
-                // Reserve the second line without adding empty text to the accessibility tree.
-                Spacer(Modifier.height(with(LocalDensity.current) { style.lineHeight.toDp() }))
-            } else if (kept.isEmpty()) description(Modifier)
-            else BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val counts = kept.joinToString(" · ")
-                val measurer = rememberTextMeasurer()
-                val remaining = constraints.maxWidth - measurer.measure(counts, style, softWrap = false).size.width
-                val gap = 8.dp
-                val minimum = measurer.measure("…", style).size.width + with(LocalDensity.current) { gap.roundToPx() }
-                if (!subtitle.isNullOrEmpty() && remaining >= minimum) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
-                        description(Modifier.weight(1f).alignByBaseline())
-                        Text(counts, Modifier.alignByBaseline(), style = style, color = muted, softWrap = false)
+                if (titleStatus == null) heading(Modifier) else BoxWithConstraints {
+                    val limit = maxWidth / 2
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        heading(Modifier.weight(1f).alignByBaseline())
+                        Text(titleStatus, Modifier.widthIn(max = limit).alignByBaseline(),
+                            style = MaterialTheme.typography.bodyMedium, color = muted, textAlign = TextAlign.End)
                     }
-                } else Column(Modifier.fillMaxWidth()) {
-                    if (!subtitle.isNullOrEmpty()) description(Modifier)
-                    val lines = if (remaining >= 0) counts else kept.joinToString("\n")
-                    Text(lines, Modifier.align(Alignment.End), style = style, color = muted, textAlign = TextAlign.End)
                 }
+                val style = MaterialTheme.typography.bodyMedium
+                val description: @Composable (Modifier) -> Unit = { textModifier ->
+                    if (subtitle != null) Text(
+                        subtitle as? androidx.compose.ui.text.AnnotatedString ?: androidx.compose.ui.text.AnnotatedString(subtitle.toString()),
+                        textModifier, style = style, color = muted, maxLines = maxLines, overflow = subtitleCut,
+                    )
+                }
+                if (kept.isEmpty() && subtitle != null && subtitle.isEmpty()) {
+                    // Reserve the second line without adding empty text to the accessibility tree.
+                    Spacer(Modifier.height(with(LocalDensity.current) { style.lineHeight.toDp() }))
+                } else if (kept.isEmpty()) description(Modifier)
+                else BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val counts = kept.joinToString(" · ")
+                    val measurer = rememberTextMeasurer()
+                    val remaining = constraints.maxWidth - measurer.measure(counts, style, softWrap = false).size.width
+                    val gap = 8.dp
+                    val minimum = measurer.measure("…", style).size.width + with(LocalDensity.current) { gap.roundToPx() }
+                    if (!subtitle.isNullOrEmpty() && remaining >= minimum) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
+                            description(Modifier.weight(1f).alignByBaseline())
+                            Text(counts, Modifier.alignByBaseline(), style = style, color = muted, softWrap = false)
+                        }
+                    } else Column(Modifier.fillMaxWidth()) {
+                        if (!subtitle.isNullOrEmpty()) description(Modifier)
+                        val rows = if (remaining >= 0) counts else kept.joinToString("\n")
+                        Text(rows, Modifier.align(Alignment.End), style = style, color = muted, textAlign = TextAlign.End)
+                    }
+                }
+            }
+        }
+        val room = Modifier.weight(1f).padding(start = RowIconTextGap, end = 4.dp)
+        if (status == null) lines(room) else BoxWithConstraints(room) {
+            val limit = maxWidth / 2
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                lines(Modifier.weight(1f))
+                Text(status, Modifier.widthIn(max = limit), style = MaterialTheme.typography.bodyMedium, color = muted, textAlign = TextAlign.End)
             }
         }
         trailing()

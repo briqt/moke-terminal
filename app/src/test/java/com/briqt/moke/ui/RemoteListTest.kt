@@ -740,7 +740,7 @@ class RemoteListTest {
         switcher()
         see(text(R.string.tmux_new))
         app.settingsStore.setSessionGroupBy(GroupBy.PROJECT)
-        until { vm.sessionGroupBy.value == GroupBy.PROJECT && shows("web · $heading") && shows("build") }
+        until { vm.sessionGroupBy.value == GroupBy.PROJECT && row(heading) == listOf(heading, "web", "2") && shows("build") }
         assertTrue(open(text(R.string.tmux_new)))
         meanwhile { app.kernelStores.removeHost(telnet.id) }
     }

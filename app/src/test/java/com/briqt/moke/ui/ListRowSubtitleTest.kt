@@ -435,6 +435,32 @@ class ListRowSubtitleTest {
         }
     }
 
+    @Test @Config(qualifiers = "zh-rCN-w411dp-h914dp-mdpi")
+    fun aRemoteLineNamesItsHostBelowAndKeepsWhatIsBesideInTheMiddle() {
+        val source = RemoteViewer("a", "a", TmuxScope("target", "a"), true, TmuxUiState(), 1, TmuxIntent.None, false, true, Destination.Shell)
+        val sessions = List(2) { TmuxSession("$it", "work", 1, 0, 1) }
+        for (host in listOf("web-01", "production-database-replica-eu-west-1")) for (state in listOf(ListingState.KNOWN, ListingState.UNREADABLE)) {
+            val line = HostLine("a", host, null, state, source, if (state == ListingState.KNOWN) sessions else emptyList(), emptyList())
+            for (scale in listOf(1f, 2f)) render(fontScale = scale, content = {
+                val opener = RemoteOpener(rememberCoroutineScope(), remember { mutableStateOf(false) }) { _, _ -> SessionResult.Failure() }
+                Column(Modifier.wrapContentSize(Alignment.TopStart).width(280.dp).sessionListViewport(4.dp, 12.dp)) {
+                    RemoteLines(listOf(line), true, remember { RemoteFolds(still = true) }, RemoteActions({}, {}, opener, {}))
+                }
+            }) { nodes ->
+                val texts = textNodes(nodes).toMap()
+                val title = texts.getValue("其他远端会话")
+                val name = texts.getValue(host).boundsInRoot
+                val beside = texts.getValue(if (state == ListingState.KNOWN) "2" else "无法检查")
+                val info = "$host $state $scale: ${title.boundsInRoot} $name ${beside.boundsInRoot}"
+                for (whole in listOf(title, beside)) layoutOf(whole).let { assertFalse(info, it.isLineEllipsized(it.lineCount - 1)) }
+                assertTrue(info, name.top >= title.boundsInRoot.bottom)
+                // With large type the reason goes below, where the host makes room for it.
+                if (state == ListingState.UNREADABLE && scale > 1f) assertTrue(info, beside.boundsInRoot.top >= title.boundsInRoot.bottom)
+                else assertEquals(info, buttonFor(title).boundsInRoot.center.y, beside.boundsInRoot.center.y, 1f)
+            }
+        }
+    }
+
     @Test fun lastOpenedSharesTheNameBaselineAndOpeningKeepsCountsAndRowsInPlace() {
         val row = TmuxSession("1", "project-with-a-long-name", 2, 3, 1, "/work/" + "project/".repeat(12))
         val rows = listOf(row, TmuxSession("2", "next", 1, 0, 2))
