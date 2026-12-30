@@ -2,6 +2,137 @@
 
 This project follows [Semantic Versioning](https://semver.org/). Versions up to 0.3.1-rc.3 are described in [Chinese](CHANGELOG.zh-CN.md) only.
 
+## [0.3.1-rc.6] - 2026-12-31
+
+### Android
+
+- Remote sessions now work on servers that run Dropbear, and on macOS with tmux from Homebrew or MacPorts.
+- Fixes for wrong names and cut-off titles of remote sessions. Tapping one that has ended now says so.
+
+#### Changed
+
+- **Other remote sessions** shows its host in a second line, and its title is no longer cut off.
+
+#### Fixed
+
+- Hosts with tmux turned on open a terminal on servers that run Dropbear.
+- tmux and mosh installed by Homebrew or MacPorts on a macOS server are no longer reported as missing.
+- If a server drops the connection while it is checked for remote sessions, **Use a plain shell** now opens a terminal.
+- After a remote session is created, the session it was created from keeps its name instead of showing that of the host.
+- Tapping a remote session that has already ended now says so.
+
+#### Known issues
+
+- Remote sessions aren't supported on servers with only the BusyBox tools, such as a default Alpine Linux. Use a plain shell there.
+
+### Windows
+
+- Remote sessions now work on servers that run Dropbear, and on macOS with tmux from Homebrew or MacPorts.
+- The installer no longer asks for a language and can start the app when it is done.
+- Improvements to the host form and the session list, and a fix for pastes that were sometimes lost.
+
+#### Changed
+
+- The installer uses the display language of Windows instead of asking for one, and can start the app when it is done.
+- After a session is closed, another one on the same host comes first.
+- Restored remote sessions show their name before they are connected again.
+- A session whose host was removed leads to **Hosts** instead of offering a **Reconnect** that can't work.
+- On the Hosts page, entries of an SSH configuration are listed under the path of its file.
+- Errors in the host form are shown below the field they are about and go away once it is changed.
+
+#### Fixed
+
+- Hosts with tmux turned on open a terminal on servers that run Dropbear.
+- tmux and mosh installed by Homebrew or MacPorts on a macOS server are no longer reported as missing.
+- If a server drops the connection while it is checked for remote sessions, **Use a plain shell** now opens a terminal.
+- A paste is no longer lost when the clipboard was empty or couldn't be read just before.
+- Text in the session list stays readable after switching between light and dark.
+- A new session is scrolled into view in the session list.
+- Local sessions restored with the window are no longer marked as having new output.
+- Open sessions keep their name and address after their host is changed or removed.
+- The menu key opens the menu at the cursor.
+- **Add host** stays visible after returning from the host form.
+
+#### Known issues
+
+- The installer isn't signed. Windows may warn about an unknown publisher.
+- Split panes, browsing remote files and configuration backup aren't available yet.
+- Remote sessions aren't supported on servers with only the BusyBox tools, such as a default Alpine Linux. Use a plain shell there.
+
+### macOS
+
+- The terminal no longer stops for up to half a minute before it shows new output.
+- Remote sessions now work on servers that run Dropbear, and on macOS with tmux from Homebrew or MacPorts.
+- The question before closing names the programs and hosts affected. Fixes for the session list, the host form and pasting.
+
+#### Changed
+
+- Before a session or the window closes, the question names the programs that end and the hosts that disconnect. If nothing is lost, there is no question.
+- Command-Q asks about quitting the app, not about closing the window.
+- After a session is closed, another one on the same host comes first.
+- Restored remote sessions show their name before they are connected again.
+- A session whose host was removed leads to **Hosts** instead of offering a **Reconnect** that can't work.
+- On the Hosts page, entries of an SSH configuration are listed under the path of its file.
+
+#### Fixed
+
+- New output appears in the terminal at once. It could stay hidden for up to half a minute.
+- Hosts with tmux turned on open a terminal on servers that run Dropbear.
+- tmux and mosh installed by Homebrew or MacPorts on a macOS server are no longer reported as missing.
+- If a server drops the connection while it is checked for remote sessions, **Use a Plain Shell** now opens a terminal.
+- A paste is no longer lost when the clipboard was empty or couldn't be read just before.
+- The popover for **Other Remote Sessions** lists the sessions, and their status is shown in full in the sidebar.
+- The session list stays where it was scrolled to while sessions update.
+- Local sessions restored with the window are no longer marked as having new output.
+- An error in the host form goes away once its field is changed.
+- Buttons in the strip above the terminal are easier to read.
+- With a light theme, a session that isn't connected no longer has a black background.
+
+#### Known issues
+
+- The app isn't notarized. The [macOS guide](https://github.com/briqt/moke-terminal/blob/main/docs/macos.md#first-launch) explains how to open it the first time.
+- The app checks for updates but doesn't install them. Download new versions from GitHub.
+- Split panes, browsing remote files and configuration backup aren't available yet.
+- Remote sessions aren't supported on servers with only the BusyBox tools, such as a default Alpine Linux. Use a plain shell there.
+
+### Linux
+
+- Remote sessions now work on servers that run Dropbear, and on macOS with tmux from Homebrew or MacPorts.
+- The question before closing names the programs and hosts affected.
+- Improvements to the host form and the session list, and fixes for menus, icons and pasting.
+
+#### Changed
+
+- Before a session or the window closes, the question names the programs that end and the hosts that disconnect. If nothing is lost, there is no question.
+- After a session is closed, another one on the same host comes first.
+- Restored remote sessions show their name before they are connected again.
+- A session whose host was removed leads to **Hosts** instead of offering a **Reconnect** that can't work.
+- On the Hosts page, entries of an SSH configuration are listed under the path of its file.
+- Errors in the host form are shown below the field they are about and go away once it is changed.
+
+#### Fixed
+
+- Hosts with tmux turned on open a terminal on servers that run Dropbear.
+- tmux and mosh installed by Homebrew or MacPorts on a macOS server are no longer reported as missing.
+- If a server drops the connection while it is checked for remote sessions, **Use a plain shell** now opens a terminal.
+- A paste is no longer lost when the clipboard was empty or couldn't be read just before.
+- The session list keeps the current session in view and stays where it was scrolled to.
+- Local sessions restored with the window are no longer marked as having new output.
+- Context menus open where the button is released, also on the shells in the menu beside **+**.
+- Icons are shown without the SVG loader installed.
+- Long addresses, paths and fingerprints are no longer broken with a hyphen.
+- The strips above the terminal have an opaque background.
+- An invalid port is reported instead of being saved as another number.
+- The first private key can be added while there is none yet.
+- Removing the package on Fedora no longer leaves an empty license folder.
+
+#### Known issues
+
+- Saving hosts and keys requires a desktop keyring with Secret Service. Without one, they last until you quit.
+- The app checks for updates but doesn't install them. Download new versions from GitHub.
+- Split panes, browsing remote files and configuration backup aren't available yet.
+- Remote sessions aren't supported on servers with only the BusyBox tools, such as a default Alpine Linux. Use a plain shell there.
+
 ## [0.3.1-rc.5] - 2026-12-30
 
 ### Android
@@ -149,4 +280,5 @@ This project follows [Semantic Versioning](https://semver.org/). Versions up to 
 - Windows may warn about an unknown publisher. Select "More info", then "Run anyway". Smart App Control blocks the installer when turned on.
 - Installs for the current user and needs no administrator rights. Uninstalling keeps hosts and settings in the .moke folder of the user directory.
 
+[0.3.1-rc.6]: https://github.com/briqt/moke-terminal/releases/tag/v0.3.1-rc.6
 [0.3.1-rc.5]: https://github.com/briqt/moke-terminal/releases/tag/v0.3.1-rc.5
