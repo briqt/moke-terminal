@@ -492,10 +492,22 @@ impl Network {
     /// `false` while anything is left; the binding stays and this may be
     /// called again.
     pub async fn finish(&self, root: OperationId) -> bool {
+        self.finish_root(root, false).await
+    }
+
+    /// The external network process has been reaped and its storage callbacks
+    /// have finished. Its instances cannot survive, even if the last lifecycle
+    /// call has no known outcome. Leave durable retirement to the next root.
+    /// Never use this for an in-process bridge or just a broken pipe.
+    pub async fn finish_after_host_exit(&self, root: OperationId) -> bool {
+        self.finish_root(root, true).await
+    }
+
+    async fn finish_root(&self, root: OperationId, host_exited: bool) -> bool {
         let Some(rt) = self.bound(root) else {
             return self.hub.last.lock().unwrap().is_some_and(|l| l == root);
         };
-        if !rt.finish().await {
+        if !rt.finish(host_exited).await {
             return false;
         }
         let mut bound = self.hub.bound.lock().unwrap();
@@ -996,7 +1008,7 @@ impl Runtime {
         }
     }
 
-    async fn finish(self: &Arc<Self>) -> bool {
+    async fn finish(self: &Arc<Self>, host_exited: bool) -> bool {
         self.closing.store(true, Ordering::SeqCst);
         // Keep completed startup available to internal retirement during shutdown.
         self.listed.send_if_modified(|state| {
@@ -1007,19 +1019,32 @@ impl Runtime {
             true
         });
         self.rounds.lock().unwrap().close();
+        if host_exited {
+            let holders = self.table.lock().unwrap().revoke_all();
+            for holder in holders {
+                (holder.revoke)();
+            }
+        }
+        let drained = || {
+            let table = self.table.lock().unwrap();
+            table.idle() && (!host_exited || table.holders_drained())
+        };
         let deadline = tokio::time::Instant::now() + FINISH_BUDGET;
         let mut pause = Duration::from_millis(50);
         loop {
-            let mut done = self.table.lock().unwrap().idle();
+            let mut done = drained();
             for actor in self.actors() {
                 if self.stopping.load(Ordering::SeqCst) {
                     break;
                 }
                 let (tx, rx) = oneshot::channel();
-                let _ = actor.now.send(Now::Finish { reply: tx });
+                let _ = actor.now.send(Now::Finish {
+                    host_exited,
+                    reply: tx,
+                });
                 done &= rx.await.unwrap_or(false);
             }
-            if done && self.table.lock().unwrap().idle() {
+            if done && drained() {
                 // Keep the handles across cancellation of the caller. A later
                 // finish can resume waiting for the same tasks to exit.
                 self.stopping.store(true, Ordering::SeqCst);

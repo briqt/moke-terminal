@@ -328,6 +328,21 @@ impl Table {
         self.changed.subscribe()
     }
 
+    /// The process is gone. Cancel remaining users outside the table lock
+    /// and wait for their ticket and relay records to settle as usual.
+    pub(super) fn revoke_all(&mut self) -> Vec<Holder> {
+        self.holders
+            .values_mut()
+            .flat_map(|h| h.links.drain().map(|(_, link)| link.holder))
+            .collect()
+    }
+
+    pub(super) fn holders_drained(&self) -> bool {
+        self.holders
+            .values()
+            .all(|h| h.outstanding == 0 && h.links.is_empty())
+    }
+
     /// The revoke handles of every unsealed holder that used `network`, to
     /// be called outside the lock. They no longer count as its users.
     pub(crate) fn revoke_network(

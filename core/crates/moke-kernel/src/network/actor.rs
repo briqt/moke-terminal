@@ -303,6 +303,7 @@ pub(crate) enum Now {
     },
     PathChanged,
     Finish {
+        host_exited: bool,
         reply: oneshot::Sender<bool>,
     },
     /// An unfinished retirement or an identity with no stored owner.
@@ -3009,12 +3010,18 @@ impl Actor {
         }
     }
 
-    fn finish(&mut self, reply: oneshot::Sender<bool>) {
+    fn finish(&mut self, host_exited: bool, reply: oneshot::Sender<bool>) {
         self.attempt_step(moke_domain::network::login::Event::Cancel);
         self.login_revoked();
         self.recheck_pending();
         for op in self.waiting.clone() {
             self.finish_use(op, UseReply::Failed(NetCode::Cancelled));
+        }
+        if host_exited {
+            // The runtime still waits for outstanding calls and lease owners.
+            // No further stop or logout can establish what happened.
+            let _ = reply.send(true);
+            return;
         }
         if self.m.fault || self.m.retire.is_some() || self.retire_pending() {
             let _ = reply.send(false);
@@ -3149,7 +3156,7 @@ impl Actor {
                     self.subscribe_sample();
                 }
             }
-            Now::Finish { reply } => self.finish(reply),
+            Now::Finish { host_exited, reply } => self.finish(host_exited, reply),
             Now::Startup { marked, ready } => {
                 if !self.rt.closing() {
                     self.startup(marked);

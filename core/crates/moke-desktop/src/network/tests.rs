@@ -790,3 +790,6 @@ done"#,
             .unwrap();
     });
 }
+
+#[cfg(unix)]
+mod loss;

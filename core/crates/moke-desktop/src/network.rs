@@ -162,8 +162,7 @@ impl Host {
         if self.lost.load(Ordering::Acquire) {
             if self.helper_finished() {
                 match call {
-                    NetCall::Stop { .. }
-                    | NetCall::CloseRelay { .. }
+                    NetCall::CloseRelay { .. }
                     | NetCall::CancelDial { .. }
                     | NetCall::SweepTickets => return answered(NetReply::Done),
                     NetCall::Leases { .. } => return answered(NetReply::Count(0)),
@@ -449,10 +448,15 @@ impl Networks {
         self.network.seal(host.root);
         // Let the reader finish even a state write already in progress
         // before asking the kernel to dispose of this root's instances.
-        while host.lost.load(Ordering::Acquire) && !host.helper_finished() {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-        if !self.network.finish(host.root).await {
+        let finished = if host.lost.load(Ordering::Acquire) {
+            while !host.helper_finished() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            self.network.finish_after_host_exit(host.root).await
+        } else {
+            self.network.finish(host.root).await
+        };
+        if !finished {
             return Err("busy");
         }
         while !host.try_finish() {

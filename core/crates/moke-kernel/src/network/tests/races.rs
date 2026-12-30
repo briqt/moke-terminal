@@ -372,3 +372,17 @@ async fn shutdown_ends_a_pending_listing() {
     assert!(within(r.net.finish(NET_ROOT)).await);
     assert_eq!(tokio::time::timeout(SHORT, listed).await, Ok(false));
 }
+
+#[tokio::test(start_paused = true)]
+async fn losing_a_process_does_not_release_a_ticket_held_by_a_caller() {
+    let rig = Rig::with(manual_open).await;
+    let ticket = running_tailnet(&rig).await;
+    assert!(rig.net.seal(NET_ROOT));
+    assert!(!within(rig.net.finish_after_host_exit(NET_ROOT)).await);
+    assert!(rig.net.bound_to(NET_ROOT));
+    assert_eq!(rig.revoked.lock().unwrap().len(), 1);
+    drop(ticket);
+    assert!(within(rig.net.finish_after_host_exit(NET_ROOT)).await);
+    assert!(!rig.net.bound_to(NET_ROOT));
+    assert_eq!(rig.count(is("Stop")), 0);
+}
