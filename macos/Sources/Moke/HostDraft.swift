@@ -6,13 +6,11 @@ import CMoke
 
 @MainActor final class HostDraft {
     var base: Payload?
-    var network: String
     var blocked = false
     var wasTelnet = false
 
     init(_ entry: Payload?) {
         base = entry
-        network = entry?.string("networkId") ?? ""
     }
 
     func review(_ values: Payload, _ latest: Payload?, _ cancel: Bool) -> Payload? {

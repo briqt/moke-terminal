@@ -141,10 +141,29 @@ impl Remote {
 impl Window {
     /// Opens the list of what else runs on a host beside the line it was asked for in.
     pub(super) fn browse_remotes(self: &Rc<Self>, host: &str, anchor: &gtk::Widget) {
-        self.close_remotes();
+        if self.controls.form.is_visible() {
+            let id = host.to_owned();
+            let source = anchor.downgrade();
+            if self.guard_editor(false, move |ui| {
+                if let Some(anchor) = source.upgrade().filter(|a| a.is_mapped()) {
+                    ui.browse_remotes(&id, &anchor);
+                }
+            }) {
+                return;
+            }
+        }
         let Some(view) = self.remote_source(host) else {
             return;
         };
+        if self.controls.form.is_visible() {
+            // Keep the popover anchor visible on a collapsed sidebar.
+            if !self.turn_to(view) {
+                return;
+            }
+            self.cancel_form();
+            self.refresh();
+        }
+        self.close_remotes();
         let browser = Rc::new(Browser::new());
         browser.title.add_css_class("heading");
         let scroll = gtk::ScrolledWindow::builder()

@@ -1918,10 +1918,11 @@ fn network_commands_preserve_the_selection_without_echoing_the_password() {
     let host = p.call(json!({"op":"saveHost","address":"target.invalid","port":22,
         "user":"guest","tmux":false,"auth":"password","networkId":row["id"]}));
     assert_eq!(host["status"], "ok");
-    assert_eq!(
-        p.call(json!({"op":"hosts"}))["data"]["hosts"][0]["networkId"],
-        row["id"]
-    );
+    let listed = p.call(json!({"op":"hosts"}));
+    let card = &listed["data"]["hosts"][0];
+    assert_eq!(card["networkId"], row["id"]);
+    assert_eq!(card["networkName"], "Office");
+    assert!(!card.to_string().contains("private value"));
     assert_eq!(
         p.call(json!({"op":"networkStatus"}))["data"]["state"],
         "idle"

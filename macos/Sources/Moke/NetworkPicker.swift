@@ -15,6 +15,7 @@ import AppKit
     private var saving = false
     private var loaded = false
     var viaJump = false { didSet { refreshControls() } }
+    private(set) var presenting = false
     private(set) var id: String
     var changed: (() -> Void)?
 
@@ -38,6 +39,11 @@ import AppKit
         reload()
     }
     required init?(coder: NSCoder) { fatalError() }
+
+    func rebase(_ network: String) {
+        id = network
+        reload()
+    }
 
     func setSaving(_ value: Bool) {
         saving = value
@@ -97,14 +103,18 @@ import AppKit
     }
 
     private func open(devices: Bool) {
-        guard !saving, let window else { return }
+        guard !saving, !presenting, let window, window.attachedSheet == nil else { return }
         let item = devices ? records.first(where: { $0.string("id") == id }) : nil
         guard !devices || (!viaJump && item != nil) else { return }
         let ticket = read
+        presenting = true
         NetworkSheet(host).present(on: window, devices: item, picked: { [weak self] value in
             guard let self, self.window != nil, !viaJump, !saving, ticket == read, id == item?.string("id") else { return }
             address?.stringValue = value
             changed?()
-        }, finished: { [weak self] in self?.reload() })
+        }, finished: { [weak self] in
+            self?.presenting = false
+            self?.reload()
+        })
     }
 }

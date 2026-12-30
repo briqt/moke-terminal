@@ -794,7 +794,8 @@ impl Window {
                     && h["user"].as_str().unwrap_or_default() == c.user.text().trim()
                     && h["address"].as_str().unwrap_or_default() == c.address.text().trim()
                     && h["port"].as_u64() == Some(c.port.value() as u64)
-                    && h["networkId"].as_str().unwrap_or_default() == c.network.id()
+                    && (c.keys.has_jump()
+                        || h["networkId"].as_str().unwrap_or_default() == c.network.id())
                     && h["jumpHostId"].as_str().unwrap_or_default() == c.keys.selected_jump_id()
             });
         c.clear.set_visible(saved);
@@ -882,7 +883,6 @@ impl Window {
             .set_text(item["loginCommand"].as_str().unwrap_or_default());
         c.forward_ports
             .set_text(item["forwardPorts"].as_str().unwrap_or_default());
-        c.hosts.network.replace(item["networkId"].clone());
         c.editing.replace(card);
         c.change.set_text("");
         c.clear.set_active(false);
@@ -938,7 +938,6 @@ impl Window {
         if let Some((id, _)) = self.saving.take() {
             self.retire(id);
         }
-        self.controls.hosts.network.take();
         self.clear_conflict();
         self.controls.login_command.buffer().set_text("");
         self.controls.hosts.editor.set_visible(false);
@@ -1018,9 +1017,6 @@ impl Window {
             for name in ["id", "revision", "source"] {
                 command[name] = card[name].clone();
             }
-        }
-        if let Some(network) = c.hosts.network.borrow().as_str() {
-            command["networkId"] = network.into();
         }
         if let Err(message) = c.keys.apply(&mut command, telnet) {
             self.form_error(message);

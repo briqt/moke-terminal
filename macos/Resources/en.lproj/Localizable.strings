@@ -249,6 +249,7 @@
 "openLink" = "Open Link";
 "copyLink" = "Copy Link";
 
+"direct" = "Direct";
 "networks" = "Network";
 "netAddProxy" = "Add Proxy";
 "netAddTail" = "Add Tailscale";

@@ -31,7 +31,6 @@ pub(super) struct Hosts {
     pub config_error: RefCell<Option<String>>,
     pub temporary: Cell<bool>,
     pub card_updaters: RefCell<Vec<CardUpdater>>,
-    pub network: RefCell<Value>,
 }
 
 pub(super) fn host_name(card: &Value) -> &str {
@@ -283,7 +282,6 @@ impl Hosts {
             config_error: RefCell::default(),
             temporary: Cell::default(),
             card_updaters: RefCell::default(),
-            network: RefCell::default(),
         }
     }
 
@@ -411,7 +409,6 @@ impl Window {
         self.controls.change.set_text("");
         self.controls.clear.set_active(false);
         self.controls.editing.replace(None);
-        h.network.take();
         self.draw_host_cards();
         h.filter.grab_focus();
     }

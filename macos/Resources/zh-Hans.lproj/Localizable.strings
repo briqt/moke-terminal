@@ -249,6 +249,7 @@
 "openLink" = "打开链接";
 "copyLink" = "复制链接";
 
+"direct" = "直连";
 "networks" = "网络";
 "netAddProxy" = "添加代理";
 "netAddTail" = "添加 Tailscale";

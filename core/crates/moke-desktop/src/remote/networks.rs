@@ -176,7 +176,9 @@ fn outcome(result: StoreResult, id: &str) -> Result<Value> {
 }
 
 impl Catalog {
-    async fn networks(&self) -> Result<(Vec<Entry>, std::collections::HashMap<String, u64>)> {
+    pub(super) async fn networks(
+        &self,
+    ) -> Result<(Vec<Entry>, std::collections::HashMap<String, u64>)> {
         let view = self
             .store
             .view(self.root, vec![Block::Networks], false, true)

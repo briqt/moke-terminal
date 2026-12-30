@@ -304,6 +304,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
     private var shellsPending: UInt64?
     private var shellsTicket: UUID?
     private var interrupted = false
+    private weak var networkPicker: NetworkPicker?
     private var discardAlert: NSAlert?
     private var review: ((Payload?, Bool) -> Payload?)?
     private var credentials: Credentials?
@@ -683,7 +684,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
 
     var canRequestQuit: Bool {
         (form == nil || ticket == nil) && discardAlert == nil &&
-            importPanel == nil && filePicker == nil && window?.attachedSheet == nil
+            importPanel == nil && filePicker == nil && networkPicker?.presenting != true && window?.attachedSheet == nil
     }
 
     func deferLeaving(cancelled: (() -> Void)? = nil, then action: @escaping () -> Void) -> Bool {
@@ -709,7 +710,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
     }
 
     private func cancelHost() {
-        guard ticket == nil, discardAlert == nil, review?(nil, true)?["ask"] as? Bool != true else { return }
+        guard canRequestQuit, review?(nil, true)?["ask"] as? Bool != true else { return }
         reload()
     }
 
@@ -855,6 +856,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         let credentials = Credentials(host: host, draft: entry, candidates: cards ?? [])
         self.credentials = credentials
         let networks = NetworkPicker(host: host, draft: entry, address: address)
+        networkPicker = networks
         networks.changed = { [weak self] in self?.routeCheck?(); self?.needsLayout = true }
         let stack = NSStackView(views: [
             conflictBox, basicGrid, telnetWarning, credentials, networks, moshJumpNote,
@@ -923,6 +925,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         credentials.changed = { [weak self] in
             guard let self else { return }
             self.status.stringValue = ""
+            self.routeCheck?()
             updateSubmitButtons()
         }
         updateProtocolLayout(false)
@@ -947,7 +950,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
             var raw: Payload = [
                 "name": name.stringValue, "group": group.stringValue, "user": user.stringValue,
                 "protocol": isTelnet() ? "telnet" : isMosh() ? "mosh" : "ssh",
-                "address": address.stringValue, "port": port.stringValue, "networkId": draft.network,
+                "address": address.stringValue, "port": port.stringValue, "networkId": networks.id,
                 "tmux": tmux.state == .on, "startupCommand": command.stringValue,
                 "loginCommand": loginText.string, "forwardPorts": forwards.stringValue,
                 "telnetCharset": charset.indexOfSelectedItem == 1 ? "GB18030" : "UTF_8",
@@ -963,7 +966,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
             guard let self, let credentials, self.credentials === credentials,
                   let result = self.review?(latest, false), let values = result["merged"] as? Payload else { return }
             draft.base = latest
-            draft.network = values.string("networkId")
+            networks.rebase(values.string("networkId"))
             draft.blocked = false
             self.heading.stringValue = label(latest == nil ? "addHost" : "editHost")
             name.stringValue = values.string("name")
@@ -1085,7 +1088,6 @@ private func formatLastConnection(_ millis: UInt64) -> String {
             var request = draft.base?.reference ?? [:]
             request["op"] = "saveHost"
             request["protocol"] = telnet ? "telnet" : (isMosh() ? "mosh" : "ssh")
-            request["networkId"] = draft.network
             request["name"] = name.stringValue
             request["group"] = group.stringValue
             request["user"] = telnet ? "" : user.stringValue

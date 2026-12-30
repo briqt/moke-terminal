@@ -325,8 +325,22 @@ impl Catalog {
             let guard = self.writes.lock().await;
             self.hosts(&guard).await?.0
         };
-        let networks = self.routes().await;
-        let listed = hosts.iter().map(|h| listed(h, &hosts, &networks));
+        // A refresh can introduce a network absent from the open picker.
+        // Resolve its display name from the same snapshot as the password route.
+        let (entries, _) = self.networks().await.unwrap_or_default();
+        let networks = entries
+            .iter()
+            .map(|n| route_network(&n.record))
+            .collect::<Vec<_>>();
+        let listed = hosts.iter().map(|h| {
+            let mut card = listed(h, &hosts, &networks);
+            if !h.record.network_id.is_empty()
+                && let Some(network) = entries.iter().find(|n| n.record.id == h.record.network_id)
+            {
+                card["networkName"] = network.record.name.clone().into();
+            }
+            card
+        });
         let mut out = json!({"hosts":listed.collect::<Vec<_>>()});
         if include_config && let Some(source) = &self.config {
             out["config"] = json!([]);

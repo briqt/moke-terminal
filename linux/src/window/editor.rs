@@ -27,7 +27,7 @@ impl Window {
             "auth": match c.keys.auth.selected() { 1 => "key", 2 => "agent", _ => "password" },
             "keyId": *c.keys.wanted_key_id.borrow(),
             "jumpHostId": via, "jump": jump, "refreshedJump": refreshed,
-            "networkId": *c.hosts.network.borrow(),
+            "networkId": c.network.id(),
             "tmux": c.remote.enable.is_active(),
             "startupCommand": c.startup_command.text().as_str(),
             "loginCommand": self.login_command_text(),

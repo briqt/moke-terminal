@@ -99,8 +99,9 @@ pub fn review(base: &Value, draft: &Value, latest: &Value, cancel: bool) -> Valu
         };
         if matches!(
             key,
-            "protocol" | "address" | "port" | "user" | "networkId" | "jumpHostId" | "auth"
-        ) {
+            "protocol" | "address" | "port" | "user" | "jumpHostId" | "auth"
+        ) || (key == "networkId" && via == "")
+        {
             route_changed |= value != current;
         }
         merged[key] = value;
@@ -342,6 +343,23 @@ mod tests {
         assert_eq!(next["merged"]["group"], "three");
         assert_eq!(next["merged"]["networkId"], "c");
     }
+    #[test]
+    fn the_network_of_the_first_hop_controls_password_reuse() {
+        for jump in ["", "via"] {
+            let base = json!({"jumpHostId":jump,"networkId":"first"});
+            let mut draft = base.clone();
+            draft["passwordEdited"] = true.into();
+            let latest = json!({"jumpHostId":jump,"networkId":"second"});
+            let kept = review(&base, &draft, &latest, false);
+            assert_eq!(kept["merged"]["networkId"], "second");
+            assert_eq!(kept["resetPassword"], jump.is_empty());
+            draft["networkId"] = "mine".into();
+            let changed = review(&base, &draft, &latest, false);
+            assert_eq!(changed["merged"]["networkId"], "mine");
+            assert_eq!(changed["resetPassword"], false);
+        }
+    }
+
     #[test]
     fn summaries_use_names_and_do_not_expose_internal_ids() {
         let mut saved = json!({"auth":"key","keyId":"k-id","jumpHostId":"hop-id","networkId":"n-id","protocol":"mosh"});
