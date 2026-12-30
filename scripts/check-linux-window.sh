@@ -30,7 +30,7 @@ cleanup() {
 trap cleanup EXIT
 
 # A name that matches nothing would pass.
-scenarios=(desktop_session multiplex_session upload_clipboard session_rows terminal_keys terminal_symbols)
+scenarios=(desktop_session multiplex_session upload_clipboard session_rows terminal_keys terminal_symbols icons_need_no_loader)
 "$tests" --list --ignored --format terse >"$work/tests"
 cases=("${scenarios[@]/#/window::tests::}" window::tests::sidebar::current_session_in_view window::network::tests::deleting_the_network_of_the_last_session_keeps_the_result_visible)
 for name in "${cases[@]}" storage::tests::isolated_keyring; do

@@ -16,4 +16,12 @@ fn main() {
         assert!(values.next().is_none());
         println!("cargo::rustc-env={variable}={value}");
     }
+    println!("cargo::rerun-if-changed=icons");
+    let target = std::env::var("OUT_DIR").unwrap() + "/icons.gresource";
+    let status = std::process::Command::new("glib-compile-resources")
+        .args(["--sourcedir=icons", "--target", &target])
+        .arg("icons/icons.gresource.xml")
+        .status()
+        .expect("glib-compile-resources comes with the GLib headers");
+    assert!(status.success());
 }

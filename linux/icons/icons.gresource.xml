@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Copyright (C) 2026 briqt -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- The toolkits draw SVG icons with a loader that is only recommended on some systems. These stand in
+     for the ones that the app and its widgets show and GTK has as SVG alone. An icon theme comes first
+     where it can be drawn. The pictures come from the SVG of the same name: rsvg-convert -w 16 and -w 32. -->
+<gresources>
+  <gresource prefix="/com/mokelabs/terminal/icons">
+    <file alias="16x16/actions/adw-external-link-symbolic.symbolic.png">adw-external-link-16.png</file>
+    <file alias="32x32/actions/adw-external-link-symbolic.symbolic.png">adw-external-link-32.png</file>
+    <file alias="16x16/actions/computer-symbolic.symbolic.png">computer-16.png</file>
+    <file alias="32x32/actions/computer-symbolic.symbolic.png">computer-32.png</file>
+    <file alias="16x16/actions/document-edit-symbolic.symbolic.png">document-edit-16.png</file>
+    <file alias="32x32/actions/document-edit-symbolic.symbolic.png">document-edit-32.png</file>
+    <file alias="16x16/actions/help-about-symbolic.symbolic.png">help-about-16.png</file>
+    <file alias="32x32/actions/help-about-symbolic.symbolic.png">help-about-32.png</file>
+    <file alias="16x16/actions/sidebar-show-symbolic.symbolic.png">sidebar-show-16.png</file>
+    <file alias="32x32/actions/sidebar-show-symbolic.symbolic.png">sidebar-show-32.png</file>
+    <file alias="16x16/actions/software-update-available-symbolic.symbolic.png">software-update-available-16.png</file>
+    <file alias="32x32/actions/software-update-available-symbolic.symbolic.png">software-update-available-32.png</file>
+    <file alias="16x16/actions/utilities-terminal-symbolic.symbolic.png">utilities-terminal-16.png</file>
+    <file alias="32x32/actions/utilities-terminal-symbolic.symbolic.png">utilities-terminal-32.png</file>
+  </gresource>
+</gresources>

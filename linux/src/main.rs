@@ -9,10 +9,16 @@ mod terminal;
 mod window;
 
 use adw::prelude::*;
-use gtk::glib;
+use gtk::{gio, glib};
+
+/// GTK looks for them below the path of the application by itself.
+fn register_icons() {
+    gio::resources_register_include!("icons.gresource").expect("its own icons");
+}
 
 fn main() -> glib::ExitCode {
     fonts::register();
+    register_icons();
     glib::set_application_name("Moke Terminal");
     let app = adw::Application::builder()
         .register_session(true)

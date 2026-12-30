@@ -1711,6 +1711,48 @@ fn terminal_symbols() {
     until("shutdown", || ui.host.drained());
 }
 
+/// Without the loader for SVG, a theme has none of its icons to show.
+#[test]
+#[ignore = "requires an isolated Wayland session"]
+fn icons_need_no_loader() {
+    crate::register_icons();
+    gtk::init().unwrap();
+    let has = |root: &str, name: &str| {
+        let path = format!("{root}/16x16");
+        let kinds = gio::resources_enumerate_children(&path, gio::ResourceLookupFlags::NONE);
+        kinds.unwrap().iter().any(|kind| {
+            let file = format!("{path}/{kind}{name}.symbolic.png");
+            gio::resources_lookup_data(&file, gio::ResourceLookupFlags::NONE).is_ok()
+        })
+    };
+    let mut folders = vec![PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src")];
+    let mut found = 0;
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                folders.push(path);
+                continue;
+            }
+            let source = fs::read_to_string(&path).unwrap();
+            for name in source.split('"').filter(|text| {
+                text.strip_suffix("-symbolic").is_some_and(|name| {
+                    !name.is_empty() && name.bytes().all(|b| b.is_ascii_lowercase() || b == b'-')
+                })
+            }) {
+                found += 1;
+                let known = ["/org/gtk/libgtk/icons", "/com/mokelabs/terminal/icons"];
+                assert!(
+                    known.iter().any(|root| has(root, name)),
+                    "{name} in {} is only in the theme",
+                    path.display()
+                );
+            }
+        }
+    }
+    assert!(found > 0);
+}
+
 #[test]
 #[ignore = "requires an isolated Wayland session"]
 fn control_offer_returns_focus_to_the_terminal() {
