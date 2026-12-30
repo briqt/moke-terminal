@@ -288,3 +288,21 @@
 "netDone" = "完成";
 "netAffected" = "使用此网络的主机";
 "netSearch" = "搜索设备";
+
+"importTitle" = "导入 SSH 配置";
+"importHosts" = "导入";
+"importFile" = "从文件导入 SSH 配置…";
+"importCount" = "导入 %d 台";
+"importOne" = "导入 1 台";
+"importHint" = "导入后可编辑主机，之后与配置文件互不影响。";
+"importNone" = "未找到可导入的主机。";
+"importUpdate" = "更新";
+"importNew" = "另存为新主机";
+"importKeys" = "同时导入私钥";
+"importKeysNote" = "私钥将加密保存在本机。";
+"importKeyPick" = "为以下主机导入私钥，或选择已保存的密钥。";
+"importChanged" = "主机或 SSH 配置已变更，清单已更新。请确认后再导入。";
+"importFinish" = "完成";
+"importKeyUse" = "使用密钥";
+"importSkip" = "跳过";
+"importStored" = "已导入主机";

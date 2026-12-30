@@ -781,6 +781,15 @@ impl Window {
             let title = section_heading(tr("SSH configuration", "SSH 配置"));
             title.set_hexpand(true);
             head.append(&title);
+            if config_error.is_none() {
+                let import = gtk::Button::with_label(tr("Import", "导入"));
+                import.connect_clicked(glib::clone!(
+                    #[weak(rename_to=ui)]
+                    self,
+                    move |_| ui.show_import(None, Vec::new())
+                ));
+                head.append(&import);
+            }
             if let Some(code) = &config_error {
                 let retry = gtk::Button::with_label(tr("Refresh", "刷新"));
                 retry.connect_clicked(glib::clone!(
@@ -1166,9 +1175,11 @@ impl Window {
             right.connect_pressed(glib::clone!(
                 #[weak(rename_to=ui)]
                 self,
-                move |gesture, _, _, _| {
+                move |gesture, _, x, y| {
                     gesture.set_state(gtk::EventSequenceState::Claimed);
-                    ui.show_config_details(&detail_item);
+                    if let Some(card) = gesture.widget() {
+                        ui.import_menu(&card, &detail_item, x, y);
+                    }
                 }
             ));
             card.add_controller(right);

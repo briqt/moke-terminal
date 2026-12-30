@@ -855,7 +855,7 @@ internal static unsafe class Program
                 {"jump":"gate1","startupCommand":"reboot","forwardPorts":[]}]},
               {"id":1,"name":"plain","status":"new","checked":true,"actions":["add"],"extras":[]}]}]}
             """).RootElement);
-        string Shown(uint id) => string.Join(" | ", Strings.ImportExtras(choices.Row(id), choices));
+        string Shown(uint id) => string.Join(" | ", choices.Extras(choices.Row(id)));
         bool chinese = Strings.Language == "zh";
         string gate = chinese ? "跳板机 gate1 的启动命令：reboot" : "Startup command of jump host gate1: reboot";
         Says(0, gate, "Commands of an update");
@@ -868,10 +868,12 @@ internal static unsafe class Program
         // The reasons of the kernel that are no settings are put into words.
         foreach (string reason in new[] { "Unknown", "Encoding" })
         {
-            var row = ImportRow.Read(JsonDocument.Parse($$$"""
+            choices = new ImportChoices(JsonDocument.Parse($$$"""
+                {"groups":[{"rows":[
                 {"id":0,"name":"a","status":"unsupported","problem":{"reason":"line","name":"{{{reason}}}","file":"config","line":3}}
+                ]}]}
                 """).RootElement);
-            if (Strings.ImportStatus(row, choices) is var text && (text.Contains(reason) || !text.Contains("config"))) throw new Exception(text);
+            if (choices.Note(choices.Row(0)) is var text && (text.Contains(reason) || !text.Contains("config"))) throw new Exception(text);
         }
         if (Strings.Language != "zh" && (Strings.ImportKeys(["a"]).Contains("keys") || !Strings.ImportKeys(["a", "b"]).Contains("keys")))
             throw new Exception(Strings.ImportKeys(["a"]));

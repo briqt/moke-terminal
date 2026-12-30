@@ -125,13 +125,7 @@ public sealed partial class MainWindow
                 list.Children.Add(section);
             }
             if (choices.Groups.Length == 0) Note(Strings.ImportNone);
-            int hidden = preview.Field("codeHosts").GetArrayLength();
-            if (hidden > 0) Note(Strings.ImportHidden(hidden));
-            if (preview.Int("missingIncludes") is > 0 and var missing) Note(Strings.ImportMissing(missing));
-            string Join(JsonElement values) => string.Join(Strings.Separator, values.EnumerateArray().Select(v => v.ToString()));
-            if (Join(preview.Field("unused")) is { Length: > 0 } unused) Note(Strings.ImportUnused(unused));
-            foreach (var skipped in preview.Field("skipped").EnumerateArray())
-                Note(Strings.ImportSkipped(skipped.Str("file"), Join(skipped.Field("lines"))));
+            foreach (var note in choices.Notes) Note(note);
             Refresh();
         }
         JsonObject Request()
@@ -272,10 +266,10 @@ public sealed partial class MainWindow
         }
         refresh.Add(() =>
         {
-            status.Text = Strings.ImportStatus(row, choices);
+            status.Text = choices.Note(row);
             // A command can be long. One line of it is shown, and the pointer shows the rest.
             extras.Children.Clear();
-            foreach (string text in Strings.ImportExtras(row, choices))
+            foreach (string text in choices.Extras(row))
             {
                 var words = new TextBlock { Text = text, Style = StyleFor("Subtle"), TextTrimming = TextTrimming.CharacterEllipsis };
                 ToolTipService.SetToolTip(words, new ToolTip { Content = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap } });

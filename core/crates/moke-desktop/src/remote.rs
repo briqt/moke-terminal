@@ -40,6 +40,7 @@ pub use transport::mosh_wait;
 pub mod sessions;
 pub use answer::{CommandSecrets, InputText, split_secrets};
 pub use config::ConfigLogin;
+pub use import::ImportList;
 pub use keys::KeyInput;
 pub use login::{Login, Prompt};
 

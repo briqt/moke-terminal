@@ -19,6 +19,12 @@ uint8_t moke_notice(const char *place, const char *code, uint8_t attached);
 int32_t moke_message(const uint8_t *code, size_t len, int32_t chinese, uint16_t *out, size_t units);
 // Returns the replacement port when toggling Telnet, or zero to keep the input.
 int32_t moke_switched_port(const uint8_t *port, size_t len, int32_t was_telnet, int32_t telnet);
+// One SSH import list per panel, used on the UI thread. The UTF-8 JSON
+// result is borrowed until the next edit or release. No private key data.
+typedef struct MokeImportList MokeImportList;
+MokeImportList *moke_import_list(void);
+const char *moke_import_edit(MokeImportList *list, const uint8_t *json, size_t len);
+void moke_import_release(MokeImportList *list);
 // NUL-terminated UTF-8 id and tone ("" for ink). Writes 0xRRGGBB values
 // for ANSI 0..15, foreground and background. Returns MOKE_OK on success.
 int32_t moke_palette(const char *id, const char *tone, uint32_t out[18]);

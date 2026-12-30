@@ -8,6 +8,7 @@ mod controls;
 mod find;
 mod hint;
 mod hosts;
+mod import;
 mod keys;
 mod launcher;
 mod links;
@@ -146,6 +147,7 @@ pub struct Window {
     settings: settings::Settings,
     toast: adw::ToastOverlay,
     messages: RefCell<Vec<glib::WeakRef<adw::Toast>>>,
+    import: RefCell<Option<Rc<import::Panel>>>,
     transport: RefCell<Option<transport::Watch>>,
     controls: controls::Controls,
     panes: RefCell<Vec<Pane>>,
@@ -318,12 +320,14 @@ impl Window {
             clearing: Cell::default(),
             closing: Cell::default(),
             confirming: Cell::default(),
+            import: RefCell::default(),
             transport: RefCell::default(),
             pasting: RefCell::default(),
         });
         owner.install_control();
         owner.watch_transport();
         owner.install_colors();
+        owner.install_imports();
         owner.setup();
         owner.screen.install(&owner);
         owner.install_pointer();
@@ -982,6 +986,7 @@ impl Window {
             return;
         }
         if self.close_result(id, &event)
+            || self.import_result(id, &event)
             || self.control_result(id, &event)
             || self.network_result(id, &event)
             || self.launcher_result(id, &event)
@@ -1185,6 +1190,10 @@ impl Window {
     fn shutdown(&self) {
         if self.closing.replace(true) {
             return;
+        }
+        let panel = self.import.take();
+        if let Some(panel) = panel {
+            panel.retire();
         }
         self.transport.take();
         self.stop_network_panel();

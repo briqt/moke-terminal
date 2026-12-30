@@ -801,7 +801,8 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
                 self.settings(c);
                 Ok(Reply::Later)
             }
-            Op::Hosts | Op::SaveHost | Op::DeleteHost | Op::Keys | Op::SaveKey | Op::DeleteKey => {
+            Op::Hosts | Op::SaveHost | Op::DeleteHost | Op::Keys | Op::SaveKey | Op::DeleteKey
+            | Op::ImportPreview | Op::Import | Op::UseKey => {
                 self.directory(c, None);
                 Ok(Reply::Later)
             }

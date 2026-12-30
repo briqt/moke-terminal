@@ -1937,3 +1937,43 @@ fn network_commands_preserve_the_selection_without_echoing_the_password() {
     );
     p.quit();
 }
+
+#[test]
+fn import_preview_pins_the_file_and_binds_a_single_key_to_every_selected_host() {
+    use crate::remote::ImportList;
+    let mut p = Probe::new("import");
+    let file = p.home.join("external");
+    let entries = "Host first\n HostName first.invalid\n User dev\n IdentityFile ~/.ssh/shared\nHost second\n HostName second.invalid\n User dev\n IdentityFile ~/.ssh/shared\n";
+    std::fs::write(&file, entries).unwrap();
+    let mut list = ImportList::default();
+    let preview =
+        |p: &mut Probe| p.call(json!({"op":"importPreview","files":[file]}))["data"].take();
+    let request = |p: &mut Probe, list: &mut ImportList| {
+        let data = preview(p);
+        let state = list.edit(&json!({"preview":data})).unwrap();
+        assert_eq!(state["choices"].as_array().unwrap().len(), 2);
+        assert_eq!(state["keys"].as_array().unwrap().len(), 1);
+        json!({"op":"import","files":[file],"revision":data["revision"],"choices":state["choices"]})
+    };
+    let stale = request(&mut p, &mut list);
+    std::fs::write(&file, entries.replace("first.invalid", "changed.invalid")).unwrap();
+    assert_eq!(p.call(stale)["code"], "conflict");
+    let req = request(&mut p, &mut list);
+    let result = p.call(req);
+    let ids = &result["data"]["keys"][0]["hosts"];
+    assert_eq!(ids.as_array().unwrap().len(), 2);
+    let saved = p.call(json!({"op":"saveKey","method":"ed25519","name":"shared"}));
+    let key = &saved["data"]["id"];
+    assert!(key.is_string(), "{saved}");
+    assert_eq!(
+        p.call(json!({"op":"useKey","keyId":key,"hosts":ids}))["status"],
+        "ok"
+    );
+    let hosts = p.call(json!({"op":"hosts"}));
+    let cards = hosts["data"]["hosts"].as_array().unwrap();
+    assert_eq!(cards.len(), 2);
+    assert!(cards.iter().all(|h| &h["keyId"] == key));
+    let again = list.edit(&json!({"preview":preview(&mut p)})).unwrap();
+    assert_eq!(again["choices"], json!([]));
+    p.quit();
+}

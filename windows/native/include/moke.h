@@ -53,6 +53,12 @@ int32_t moke_copy_report(uintptr_t window, const uint8_t *bytes, size_t len);
 // its length in UTF-16 units and copies it when the buffer holds all of it.
 // Zero means that the code has no text.
 int32_t moke_message(const uint8_t *code, size_t len, int32_t chinese, uint16_t *out, size_t units);
+// One SSH import list per panel, used on the UI thread. The UTF-8 JSON
+// result is borrowed until the next edit or release. No private key data.
+typedef struct MokeImportList MokeImportList;
+MokeImportList *moke_import_list(void);
+const char *moke_import_edit(MokeImportList *list, const uint8_t *json, size_t len);
+void moke_import_release(MokeImportList *list);
 
 // Where a failure of an operation is shown, on any thread and without a host.
 // 0 nowhere, 1 beside what it is about, 2 over the page.

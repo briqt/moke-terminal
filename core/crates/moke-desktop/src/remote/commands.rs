@@ -20,6 +20,9 @@ impl Catalog {
     pub async fn command(&self, op: Op, args: &Value, cancel: &AtomicBool) -> Result<Value> {
         match op {
             Op::Hosts => self.list().await,
+            Op::ImportPreview => self.preview_import(args).await,
+            Op::Import => self.import(args, cancel).await,
+            Op::UseKey => self.use_key(args, cancel).await.map(|_| json!({})),
             Op::Keys => self.list_keys().await,
             Op::DeleteKey => self.delete_key(args, cancel).await,
             Op::SaveHost => self.save(args, cancel).await,

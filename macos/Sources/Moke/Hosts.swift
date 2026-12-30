@@ -221,6 +221,10 @@ private func formatLastConnection(_ millis: UInt64) -> String {
             open.topAnchor.constraint(equalTo: box.topAnchor), open.bottomAnchor.constraint(equalTo: box.bottomAnchor)
         ])
         if let entry, entry.fromConfig {
+            let menu = NSMenu()
+            menu.addItem(withTitle: label("configDetails"), action: #selector(showDetails), keyEquivalent: "").target = self
+            menu.addItem(withTitle: label("importHosts"), action: #selector(importHost), keyEquivalent: "").target = self
+            open.menu = menu
             let info = NSButton(title: "", target: self, action: #selector(showDetails))
             info.image = NSImage(systemSymbolName: "info.circle", accessibilityDescription: label("configDetails"))
             info.isBordered = false
@@ -261,6 +265,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
     @objc private func showMenu(_ sender: NSButton) {
         sender.menu?.popUp(positioning: nil, at: NSPoint(x: 0, y: 0), in: sender)
     }
+    @objc private func importHost() { if let entry { page?.importHosts(only: entry.string("name")) } }
     @objc private func showDetails() { if let entry { page?.describe(entry) } }
     @objc private func edit() { if let entry { page?.edit(entry) } }
     @objc private func remove() { if let entry { page?.confirmDelete(entry) } }
@@ -318,6 +323,9 @@ private func formatLastConnection(_ millis: UInt64) -> String {
     private var configStart: Int?
     private let configTitle = NSTextField(labelWithString: label("configuration"))
     private let configHelp = NSTextField(wrappingLabelWithString: "")
+    private let importButton = HostButton(label("importHosts"))
+    private var importPanel: ConfigImport?
+    private weak var filePicker: NSOpenPanel?
     private let configAction = HostButton("")
     private var showHidden = false
     private var readingDetails = false
@@ -347,7 +355,35 @@ private func formatLastConnection(_ millis: UInt64) -> String {
     }
     required init?(coder: NSCoder) { fatalError() }
 
+    fileprivate func importHosts(only: String? = nil, paths: [String] = []) {
+        guard let window, importPanel == nil, form == nil, window.attachedSheet == nil else { return }
+        let panel = ConfigImport(host: host, only: only, paths: paths)
+        importPanel = panel
+        window.beginSheet(panel)
+        panel.start { [weak self] in
+            self?.importPanel = nil
+            self?.reload()
+        }
+    }
+
+    @objc private func importFile() {
+        guard let window, filePicker == nil, form == nil else { return }
+        let picker = NSOpenPanel()
+        picker.allowsMultipleSelection = true
+        picker.canChooseDirectories = false
+        filePicker = picker
+        picker.beginSheetModal(for: window) { [weak self, weak picker] response in
+            guard let self, let picker, filePicker === picker else { return }
+            filePicker = nil
+            if response == .OK { importHosts(paths: picker.urls.map(\.path)) }
+        }
+    }
+
     func retire() {
+        filePicker?.cancel(nil)
+        filePicker = nil
+        importPanel?.retire()
+        importPanel = nil
         credentials?.retire()
         credentials = nil
         abandonRequest()
@@ -419,7 +455,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
     func refreshSource() {
         // Save and cancel both reload the list. A source notification must
         // never replace an open host draft or advance its pinned revision.
-        guard form == nil || readingDetails else { return }
+        guard importPanel == nil, form == nil || readingDetails else { return }
         reload()
     }
 
@@ -438,7 +474,17 @@ private func formatLastConnection(_ millis: UInt64) -> String {
             guard let self, let window else { return }
             NetworkSheet(host).present(on: window, finished: { [weak self] in self?.refreshSource() })
         }
-        tools = [back,networks,add]
+        let files = HostButton("")
+        files.image = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: label("importFile"))
+        files.toolTip = label("importFile")
+        files.sizeToFit()
+        files.invoke = { [weak self, weak files] in
+            guard let self, let files else { return }
+            let menu = NSMenu()
+            menu.addItem(withTitle: label("importFile"), action: #selector(self.importFile), keyEquivalent: "").target = self
+            menu.popUp(positioning: nil, at: .zero, in: files)
+        }
+        tools = [back,networks,add,files]
         tools.forEach { document.addSubview($0) }
         status.stringValue = label("loading")
         needsLayout = true
@@ -466,7 +512,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
             guard reply.ok, let saved = reply.data["hosts"] as? [Payload], saved.allSatisfy(\.isSavedHost) else {
                 status.stringValue = hostError(reply.string("code"), defaultKey: "read")
                 let retry = HostButton(label("retry")) { [weak self] in self?.reload() }
-                tools = [back,networks,retry]
+                tools = [back,networks,retry,files]
                 add.removeFromSuperview()
                 document.addSubview(retry)
                 needsLayout = true
@@ -531,7 +577,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
             }
         }
         configStart = nil
-        [configTitle, configHelp, configAction].forEach { $0.removeFromSuperview() }
+        [configTitle, configHelp, configAction, importButton].forEach { $0.removeFromSuperview() }
         let hidden = configured.filter { $0["hidden"] as? Bool == true }.count
         let visible = configured.filter {
             (showHidden || !needle.isEmpty || $0["hidden"] as? Bool != true) && matches($0)
@@ -546,6 +592,8 @@ private func formatLastConnection(_ millis: UInt64) -> String {
                 configAction.invoke = { [weak self] in self?.reload() }
                 document.addSubview(configAction)
             } else {
+                importButton.invoke = { [weak self] in self?.importHosts() }
+                document.addSubview(importButton)
                 configHelp.stringValue = label("configReadOnly")
                 if hidden > 0 && needle.isEmpty {
                     configAction.title = String(format: label(showHidden ? "hideConfig" : "showConfig"), hidden)
@@ -1111,7 +1159,9 @@ private func formatLastConnection(_ millis: UInt64) -> String {
                 y = bottom
                 col = 0
                 let actionWidth = configAction.superview == nil ? 0 : configAction.frame.width
-                configTitle.frame = NSRect(x: inset, y: y, width: max(0, available - actionWidth - 8), height: 26)
+                let importWidth = importButton.superview == nil ? 0 : importButton.frame.width + 8
+                importButton.frame.origin = NSPoint(x: width - inset - actionWidth - importWidth, y: y)
+                configTitle.frame = NSRect(x: inset, y: y, width: max(0, available - actionWidth - importWidth - 8), height: 26)
                 configAction.frame.origin = NSPoint(x: width - inset - actionWidth, y: y)
                 configHelp.frame = NSRect(x: inset, y: y + 30, width: available, height: 36)
                 y += 72

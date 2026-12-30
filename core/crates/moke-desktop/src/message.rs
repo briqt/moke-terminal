@@ -746,8 +746,8 @@ const TEXTS: &[Entry] = &[
     ),
     Entry(
         &["storage.recovered"],
-        "已从备份恢复设置。",
-        "Restored settings from a backup.",
+        "已恢复设置。",
+        "Settings restored.",
     ),
     Entry(
         &["storage.tooBroad"],

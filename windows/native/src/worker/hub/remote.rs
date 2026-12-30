@@ -50,16 +50,7 @@ impl Hub {
                     let result = match job.op {
                         Op::CopyPublicKey => copy_public_key(&catalog, &job.args, job.cancel).await,
                         Op::Hosts => recent::list(&catalog).await,
-                        Op::Keys | Op::DeleteKey | Op::SaveHost | Op::DeleteHost => {
-                            catalog.command(job.op, &job.args, &job.cancel).await
-                        }
-                        Op::ImportPreview => catalog.preview_import(&job.args).await,
-                        Op::Import => catalog.import(&job.args, &job.cancel).await,
-                        Op::UseKey => catalog
-                            .use_key(&job.args, &job.cancel)
-                            .await
-                            .map(|_| json!({})),
-                        _ => unreachable!(),
+                        op => catalog.command(op, &job.args, &job.cancel).await,
                     };
                     shared.events.complete(job.id, result.map(Some));
                 });

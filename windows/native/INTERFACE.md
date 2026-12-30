@@ -577,12 +577,21 @@ a jump host that comes along, and `waitsFor` one the user has to choose first.
 groups but can be chosen by id. `keys` lists the private key files with the rows
 that need them. A row that is saved as a new host instead can need another one.
 
+Each import panel owns one `moke_import_list()` and releases it with
+`moke_import_release`. Call `moke_import_edit` on the UI thread with a JSON
+object containing `preview`, `chinese` and optionally `only` (a host name).
+To change the selection pass `row` or `group` and `on`, `row` and `action`, or
+`withKeys`. The borrowed result includes the display rows and groups, current
+`choices`, eligible `keys` and explicitly agreed paths. Copy it before the next
+call. A replacement preview retains choices only for unchanged entries.
+Any change to the list of key paths clears consent.
+
 The files are read again for the import. If the list would look different by
 then, nothing is written and the result is `conflict`. Show a new preview.
 These commands never write to the configuration. The private key files of the
 imported hosts are not read either. Each entry of `keys` in the result names such
 a file, the IDs and names of the hosts that need it, and its path on this computer
-if known. Only read a file without asking if the preview named it.
+if known. Read a file automatically only if its path was explicitly approved in the preview.
 Save the key with `saveKey`, or let the user select a stored one, and then send
 `useKey`.
 

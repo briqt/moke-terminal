@@ -3,150 +3,100 @@
 
 #nullable enable annotations
 
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Microsoft.Win32.SafeHandles;
 
 namespace MokeTerminal;
 
-internal sealed record ImportChange(string Field, string From, string To);
+internal sealed record ImportRow(uint Id, string Name, string Target, string[] Actions);
+internal sealed record ImportGroup(uint Id, string Name, bool System, ImportRow[] Rows);
+internal sealed record ImportKey(string Name, string Path);
 
-/// <summary>What only a new host gets. With a jump host it is for that one, which comes along without a row.</summary>
-internal sealed record ImportExtras(string Jump, string Command, string Ports);
-
-internal sealed record ImportRow(uint Id, string Name, string Address, int Port, string User, string Via,
-    string Status, bool Checked, string[] Actions, uint? Brings, uint? WaitsFor, string SavedName,
-    string Digest, ImportExtras[] Extras, ImportChange[] Changes, JsonElement Problem)
-{
-    internal string Target => (User.Length == 0 ? "" : User + "@") +
-        (Port == 22 ? Address : Address.Contains(':') ? $"[{Address}]:{Port}" : $"{Address}:{Port}");
-
-    /// <summary>It leads to the same place, and choosing it would do and save the same.</summary>
-    internal bool Same(ImportRow row) => Name == row.Name && Status == row.Status && Digest == row.Digest &&
-        Via == row.Via && SavedName == row.SavedName && Changes.SequenceEqual(row.Changes);
-
-    internal static ImportRow Read(JsonElement row)
-    {
-        static uint? Row(JsonElement value) => value.ValueKind == JsonValueKind.Number ? value.GetUInt32() : null;
-        static T[] List<T>(JsonElement value, Func<JsonElement, T> read) =>
-            value.ValueKind == JsonValueKind.Array ? value.EnumerateArray().Select(read).ToArray() : [];
-        return new((uint)row.Number("id"), row.Str("name"), row.Str("address"), row.Int("port"), row.Str("user"),
-            string.Join(" · ", List(row.Field("via"), v => v.GetString())), row.Str("status"), row.Flag("checked"),
-            List(row.Field("actions"), v => v.GetString()!), Row(row.Field("brings")), Row(row.Field("waitsFor")),
-            row.Str("savedName"), row.Str("digest"), List(row.Field("extras"), e => new ImportExtras(e.Str("jump"), e.Str("startupCommand"),
-                string.Join(", ", List(e.Field("forwardPorts"), p => p.GetInt32())))), List(row.Field("changes"), c => new ImportChange(c.Str("field"), c.Str("from"), c.Str("to"))),
-            row.Field("problem").ValueKind == JsonValueKind.Object ? row.Field("problem").Clone() : default);
-    }
-}
-
-internal sealed record ImportGroup(string Name, bool System, ImportRow[] Rows)
-{
-    internal static ImportRow[] Read(JsonElement rows) => rows.ValueKind == JsonValueKind.Array
-        ? rows.EnumerateArray().Select(ImportRow.Read).ToArray() : [];
-}
-
-/// <summary>A private key file on this computer, and the rows that need it once they are imported.</summary>
-internal sealed record ImportKey(string Name, string Path, uint[] Rows);
-
-/// <summary>What the user chose in the list the kernel made. What can be chosen, and what comes along with it,
-/// the list says itself.</summary>
+/// <summary>One native selection per panel. Controls keep row IDs across edits.</summary>
 internal sealed class ImportChoices
 {
-    internal string Revision { get; }
-    internal ImportGroup[] Groups { get; }
-    private readonly Dictionary<uint, ImportRow> rows;
-    private readonly HashSet<uint> wanted;
-    private readonly Dictionary<uint, string> actions = [];
-    private readonly string? only;
-    private readonly ImportKey[] keys;
-    private bool withKeys;
+    private sealed class ListHandle : SafeHandleZeroOrMinusOneIsInvalid
+    {
+        internal ListHandle() : base(true) => SetHandle(Native.moke_import_list());
+        protected override bool ReleaseHandle()
+        {
+            Native.moke_import_release(handle);
+            return true;
+        }
+    }
 
-    /// <summary>With a name only that host is chosen, also when it is one of those that are not listed.</summary>
+    private readonly ListHandle list = new();
+    private readonly string? only;
+    private readonly Dictionary<uint, ImportRow> rows = [];
+    private readonly Dictionary<uint, JsonElement> state = [];
+    private JsonElement snapshot;
+    internal string Revision { get; private set; } = "";
+    internal ImportGroup[] Groups { get; private set; } = [];
+
     internal ImportChoices(JsonElement preview, string? only = null)
     {
         this.only = only;
+        On(preview);
+    }
+
+    private unsafe void Change(JsonObject edit)
+    {
+        byte[] data = System.Text.Encoding.UTF8.GetBytes(edit.ToJsonString());
+        string json;
+        fixed (byte* bytes = data)
+        {
+            nint result = Native.moke_import_edit(list.DangerousGetHandle(), bytes, (nuint)data.Length);
+            json = Marshal.PtrToStringUTF8(result) ?? throw new InvalidOperationException();
+            GC.KeepAlive(list);
+        }
+        using var document = JsonDocument.Parse(json);
+        snapshot = document.RootElement.Clone();
+        state.Clear();
+        foreach (var item in snapshot.Field("rows").EnumerateArray()) state[(uint)item.Number("id")] = item;
+    }
+
+    internal ImportChoices On(JsonElement preview)
+    {
+        Change(new() { ["preview"] = JsonNode.Parse(preview.GetRawText()), ["only"] = only, ["chinese"] = Strings.Language == "zh" });
         Revision = preview.Str("revision");
-        keys = [.. preview.Field("keys").ValueKind != JsonValueKind.Array ? [] : preview.Field("keys").EnumerateArray()
-            .Select(k => new ImportKey(k.Str("name"), k.Str("path"), [.. k.Field("rows").EnumerateArray().Select(r => r.GetUInt32())]))
-            .Where(k => k.Path.Length > 0)];
-        var groups = preview.Field("groups").EnumerateArray()
-            .Select(g => new ImportGroup(g.Str("name"), g.Flag("system"), ImportGroup.Read(g.Field("rows")))).ToList();
-        var hidden = new ImportGroup("", false, ImportGroup.Read(preview.Field("codeHosts")));
-        // A jump host can be among those that are not listed. It comes along all the same.
-        rows = groups.SelectMany(g => g.Rows).Concat(hidden.Rows).ToDictionary(r => r.Id);
-        if (Array.Find(hidden.Rows, r => r.Name == only) is { } asked) groups.Add(new ImportGroup("", false, [asked]));
-        Groups = [.. groups];
-        wanted = [.. groups.SelectMany(g => g.Rows)
-            .Where(r => only == null ? r.Checked : r.Name == only && r.Actions.Length > 0).Select(r => r.Id)];
+        rows.Clear();
+        foreach (var (id, item) in state)
+            rows[id] = new(id, item.Str("name"), item.Str("target"),
+                item.Field("actions").ValueKind == JsonValueKind.Array ?
+                    [.. item.Field("actions").EnumerateArray().Select(a => a.GetString()!)] : []);
+        Groups = [.. snapshot.Field("groups").EnumerateArray().Select(g =>
+            new ImportGroup((uint)g.Number("id"), g.Str("name"), g.Flag("system"),
+                [.. g.Field("rows").EnumerateArray().Select(i => Row(i.GetUInt32()))]))];
+        return this;
     }
 
     internal ImportRow Row(uint id) => rows[id];
-
-    /// <summary>Whether it can be chosen. With a jump host that is still to be decided on, not yet.</summary>
-    internal bool Open(ImportRow row) => row.Actions.Length > 0 && (row.WaitsFor is not { } jump || wanted.Contains(jump));
-
-    private IEnumerable<uint> Own => wanted.Where(id => Open(rows[id]));
-
-    /// <summary>It comes along with a host that needs it, so it cannot be left out.</summary>
-    internal bool Held(ImportRow row) => Own.Any(id => rows[id].Brings == row.Id);
-
-    internal bool Takes(ImportRow row) => wanted.Contains(row.Id) && Open(row) || Held(row);
-
-    /// <summary>The rows that will be imported.</summary>
+    internal bool Open(ImportRow row) => state[row.Id].Flag("open");
+    internal bool Held(ImportRow row) => state[row.Id].Flag("held");
+    internal bool Takes(ImportRow row) => state[row.Id].Flag("on");
     internal IEnumerable<ImportRow> Taken => rows.Values.Where(Takes);
-
-    /// <summary>The private keys that can be imported along with what is chosen.</summary>
-    internal ImportKey[] Keys => [.. keys.Where(k => k.Rows.Any(id => Takes(rows[id])))];
-
-    /// <summary>Whether to import them. That has to be said again after there were none.</summary>
-    internal bool WithKeys { get => withKeys; set => withKeys = value && Keys.Length > 0; }
-
-    /// <summary>The files to read without another question, which are those the user saw and agreed to.</summary>
-    internal HashSet<string> KeysToRead => withKeys ? [.. Keys.Select(k => k.Path)] : [];
-
-    internal string Action(ImportRow row) => actions.GetValueOrDefault(row.Id, row.Actions[0]);
-
-    /// <summary>Null when some are chosen. No group is shown with a box if nothing in it can be.</summary>
+    internal string Action(ImportRow row) => state[row.Id].Str("action");
+    internal IEnumerable<string> Notes => snapshot.Field("notes").EnumerateArray().Select(v => v.GetString()!);
+    internal string Note(ImportRow row) => state[row.Id].Str("note");
+    internal IEnumerable<string> Extras(ImportRow row) =>
+        state[row.Id].Field("extras").EnumerateArray().Select(v => v.GetString()!);
+    internal ImportKey[] Keys => [.. snapshot.Field("keys").EnumerateArray().Select(k => new ImportKey(k.Str("name"), k.Str("path")))];
+    internal HashSet<string> KeysToRead => [.. snapshot.Field("agreed").EnumerateArray().Select(k => k.GetString()!)];
+    internal bool WithKeys
+    {
+        get => snapshot.Field("agreed").GetArrayLength() > 0;
+        set => Change(new() { ["withKeys"] = value });
+    }
     internal bool? State(ImportGroup group)
     {
-        var open = group.Rows.Where(Open).ToList();
-        int taken = open.Count(Takes);
-        return taken == 0 ? false : taken == open.Count ? true : null;
+        var value = snapshot.Field("groups")[(int)group.Id].Field("on");
+        return value.ValueKind == JsonValueKind.Null ? null : value.GetBoolean();
     }
-
-    internal void Set(ImportRow row, bool on)
-    {
-        if (on) wanted.Add(row.Id);
-        else wanted.Remove(row.Id);
-        WithKeys = withKeys;
-    }
-
-    internal void Set(ImportGroup group, bool on)
-    {
-        foreach (var row in group.Rows.Where(r => r.Actions.Length > 0)) Set(row, on);
-    }
-
-    /// <summary>Saying what to do with a host says that it is wanted.</summary>
-    internal void Pick(ImportRow row, string action)
-    {
-        actions[row.Id] = action;
-        Set(row, true);
-    }
-
-    /// <summary>The same choices in a list that was made anew, for the hosts it says the same of. The others are
-    /// as the new list has them at first.</summary>
-    internal ImportChoices On(JsonElement preview)
-    {
-        var next = new ImportChoices(preview, only);
-        foreach (var row in next.Groups.SelectMany(g => g.Rows))
-        {
-            if (rows.Values.FirstOrDefault(row.Same) is not { } old) continue;
-            next.Set(row, wanted.Contains(old.Id));
-            if (actions.TryGetValue(old.Id, out var action)) next.actions[row.Id] = action;
-        }
-        next.WithKeys = withKeys && next.Keys.Select(k => k.Path).SequenceEqual(Keys.Select(k => k.Path));
-        return next;
-    }
-
-    internal JsonArray Request() => new([.. Taken.OrderBy(r => r.Id).Select(r =>
-        (JsonNode)new JsonObject { ["row"] = r.Id, ["action"] = Action(r) })]);
+    internal void Set(ImportRow row, bool on) => Change(new() { ["row"] = row.Id, ["on"] = on });
+    internal void Set(ImportGroup group, bool on) => Change(new() { ["group"] = group.Id, ["on"] = on });
+    internal void Pick(ImportRow row, string action) => Change(new() { ["row"] = row.Id, ["action"] = action });
+    internal JsonArray Request() => new([.. snapshot.Field("choices").EnumerateArray().Select(r =>
+        (JsonNode)new JsonObject { ["row"] = r.Number("row"), ["action"] = r.Str("action") })]);
 }
