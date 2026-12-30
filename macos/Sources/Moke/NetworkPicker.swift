@@ -18,8 +18,6 @@ import AppKit
     private(set) var presenting = false
     private(set) var id: String
     var changed: (() -> Void)?
-    /// The address of a device was put in the form.
-    var picked: (() -> Void)?
 
     init(host: Host, draft: Payload?, address: NSTextField) {
         self.host = host
@@ -119,7 +117,6 @@ import AppKit
         NetworkSheet(host).present(on: window, devices: item, picked: { [weak self] value in
             guard let self, self.window != nil, !viaJump, !saving, ticket == read, id == item?.string("id") else { return }
             address?.stringValue = value
-            picked?()
             changed?()
         }, finished: { [weak self] in
             self?.presenting = false

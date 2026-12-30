@@ -1547,6 +1547,8 @@ import Network
             "password": "first"
         ])
         try require(prod.ok && prod.data["passwordSaved"] as? Bool == true, "seed prod host")
+        let hop = try call(["op":"saveHost", "name":"Hop", "address":"hop.invalid", "port":22, "user":"ops", "tmux":false])
+        try require(hop.ok, "seed jump host")
         let app = try call([
             "op": "saveHost", "name": "App Node", "group": "Production",
             "address": "app.invalid", "user": "deploy", "port": 2222, "protocol": "mosh",
@@ -1670,6 +1672,19 @@ import Network
             enter(right, in: wanted)
             try require(!told(code), "\(code) put right")
         }
+        // It also goes with its field, but not while that is still there.
+        func use(_ segment: Int) {
+            proto.selectedSegment = segment
+            _ = proto.sendAction(proto.action, to: proto.target)
+        }
+        enter("", in: userField)
+        submit.performClick(nil)
+        use(1)
+        try require(told("user"), "user of a mosh host")
+        use(2)
+        try require(!told("user") && userField.isHiddenOrHasHiddenAncestor, "no user of a Telnet host")
+        use(0)
+        enter("ops", in: userField)
 
         // Verify Telnet hosts are excluded from jump candidates and mosh + jump shows hint.
         let popups = all(editor, as: NSPopUpButton.self)
@@ -1688,6 +1703,25 @@ import Network
         try require(labels.contains(where: { $0.stringValue == label("moshJump") && !$0.isHiddenOrHasHiddenAncestor }),
                     "mosh jump hint visible")
         try captureWindow(workspace, directory.appendingPathComponent("editor-mosh.png"))
+
+        // What the host refuses stands below the form and stays by the same rule.
+        func pick(_ menu: NSPopUpButton, _ index: Int) {
+            menu.selectItem(at: index)
+            _ = menu.sendAction(menu.action, to: menu.target)
+        }
+        guard let deleted = jumpPopup.itemTitles.firstIndex(where: { $0.contains("Hop") }) else { throw Failure.failed("jump host") }
+        pick(jumpPopup, deleted)
+        var removal = hop.data.reference
+        removal["op"] = "deleteHost"
+        try require(try call(removal).ok, "delete the jump host")
+        submit.performClick(nil)
+        try wait("jump host refused") { page.statusText == hostError("jumpMissing") }
+        pick(auth, 2)
+        pick(auth, 0)
+        enter("2223", in: portField)
+        try require(page.statusText == hostError("jumpMissing"), "jump host still wrong: \(page.statusText)")
+        pick(jumpPopup, 0)
+        try require(page.statusText.isEmpty, "jump host put right")
 
         // Verify editing a saved Telnet host succeeds (previously blocked as unsupported).
         guard let savedTelnet = page.cards?.first(where: { $0.string("id") == router.data.string("id") }) else {

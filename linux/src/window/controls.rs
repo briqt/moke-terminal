@@ -42,8 +42,8 @@ pub(super) struct Controls {
     pub connect: gtk::Button,
     notice: gtk::Label,
     pub invalid: gtk::Label,
-    /// The field that it is about.
-    pub refused: RefCell<Option<gtk::Widget>>,
+    /// The field that it is about, and what was wrong in it.
+    pub refused: RefCell<Option<(gtk::Widget, String)>>,
     pub ask: gtk::Box,
     pub question: Cell<Option<(u64, u64, u64)>>,
     pub detail: gtk::Label,
@@ -676,40 +676,78 @@ impl Window {
             tr("Save and connect", "保存并连接")
         });
     }
-    /// Tells what is wrong until the field that it is about changes, or the host is saved again.
+    /// Tells what is wrong until the field that it is about has another value or is out of sight,
+    /// or the host is saved again.
     pub(super) fn form_error(&self, message: &str, field: Option<gtk::Widget>) {
         let c = &self.controls;
-        c.refused.replace(field);
+        let about = field.map(|field| {
+            let wrong = self.value_of(&field);
+            (field, wrong)
+        });
+        c.refused.replace(about);
         c.invalid.set_text(message);
         c.invalid.set_visible(true);
     }
-    /// What was wrong is being put right. Another field says nothing about it.
-    pub(super) fn edited(&self, field: &impl IsA<gtk::Widget>) {
+    fn value_of(&self, field: &gtk::Widget) -> String {
         let c = &self.controls;
-        let refused = |f: &mut gtk::Widget| f == field.upcast_ref();
-        if c.refused.borrow_mut().take_if(refused).is_some() {
+        if let Some(text) = field.dynamic_cast_ref::<gtk::Editable>() {
+            text.text().into()
+        } else if field == c.keys.choose.upcast_ref::<gtk::Widget>() {
+            c.keys.wanted_key_id.borrow().clone()
+        } else if field == c.keys.jump.upcast_ref::<gtk::Widget>() {
+            c.keys.selected_jump_id()
+        } else if field == c.network.field().upcast_ref::<gtk::Widget>() {
+            c.network.id()
+        } else {
+            c.keys.auth.selected().to_string()
+        }
+    }
+    /// Takes the error back once it no longer holds. Another field says nothing about it, and
+    /// neither does a list that was read again.
+    pub(super) fn recheck(&self) {
+        let c = &self.controls;
+        let over = |(field, wrong): &mut (gtk::Widget, String)| {
+            !field.get_visible() || self.value_of(field) != *wrong
+        };
+        if c.refused.borrow_mut().take_if(over).is_some() {
             c.invalid.set_visible(false);
         }
     }
     fn watch_fields(self: &Rc<Self>) {
         let c = &self.controls;
-        for field in [&c.address, &c.user, &c.forward_ports, c.change.upcast_ref()] {
+        let texts: [&gtk::Editable; 5] = [
+            c.address.upcast_ref(),
+            c.user.upcast_ref(),
+            c.port.upcast_ref(),
+            c.forward_ports.upcast_ref(),
+            c.change.upcast_ref(),
+        ];
+        for field in texts {
             field.connect_changed(glib::clone!(
                 #[weak(rename_to=ui)]
                 self,
-                move |field| ui.edited(field)
+                move |_| ui.recheck()
             ));
         }
-        c.port.connect_changed(glib::clone!(
-            #[weak(rename_to=ui)]
-            self,
-            move |field| ui.edited(field)
-        ));
-        for field in [&c.keys.auth, &c.keys.choose, &c.keys.jump] {
+        let choices = [
+            &c.keys.auth,
+            &c.keys.choose,
+            &c.keys.jump,
+            c.network.field(),
+        ];
+        for field in choices {
             field.connect_selected_notify(glib::clone!(
                 #[weak(rename_to=ui)]
                 self,
-                move |field| ui.edited(field)
+                move |_| ui.recheck()
+            ));
+        }
+        let texts = texts.map(|field| field.upcast_ref::<gtk::Widget>());
+        for field in texts.into_iter().chain(choices.map(|f| f.upcast_ref())) {
+            field.connect_visible_notify(glib::clone!(
+                #[weak(rename_to=ui)]
+                self,
+                move |_| ui.recheck()
             ));
         }
     }

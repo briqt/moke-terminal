@@ -364,7 +364,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
     private var formWidth: NSLayoutConstraint?
     private var formActions = [AnyObject]()
     private var routeCheck: (() -> Void)?
-    private var edited: ((NSTextField) -> Void)?
+    private var edited: (() -> Void)?
     private var tools = [NSButton]()
     private(set) var shells = [LocalShell]()
     private var shellsLoaded = false
@@ -622,7 +622,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         if form == nil && cards != nil { populate() }
         else if form != nil {
             routeCheck?()
-            if let field = obj.object as? NSTextField { edited?(field) }
+            edited?()
         }
     }
     private func clearList() {
@@ -950,11 +950,10 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         let networks = NetworkPicker(host: host, draft: entry, address: address)
         networkPicker = networks
         networks.changed = { [weak self] in
-            self?.status.stringValue = ""
+            self?.edited?()
             self?.routeCheck?()
             self?.needsLayout = true
         }
-        networks.picked = { [weak self] in self?.edited?(address) }
         let basic = HostFormLayout.section("hostSection", [basicGrid, telnetWarning])
         let accessTitle = NSTextField(labelWithString: label("hostAccess"))
         let access = HostFormLayout.section(accessTitle, [credentials, networks, moshJumpNote])
@@ -993,7 +992,8 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         invalid.font = .systemFont(ofSize: 12)
         invalid.textColor = .systemRed
         invalid.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        weak var refused: NSTextField?
+        // What the field that is told about holds now, nil out of sight, and what was wrong in it.
+        var refused: (value: () -> String?, wrong: String?)?
         func clearValidation() {
             refused = nil
             for grid in [basicGrid, sshOptionsGrid] {
@@ -1007,26 +1007,43 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         func reveal(_ code: String, _ field: NSTextField, in grid: NSGridView) {
             guard let row = grid.cell(for: field)?.row else { return }
             invalid.stringValue = hostError(code)
-            refused = field
+            let value = { [weak field] in
+                (field === user || field === forwards) && isTelnet() ? nil : field?.stringValue
+            }
+            refused = (value, value())
             grid.insertRow(at: grid.index(of: row) + 1, with: [NSGridCell.emptyContentView, invalid])
             field.window?.makeFirstResponder(field)
             grid.window?.contentView?.layoutSubtreeIfNeeded()
             grid.scrollToVisible(field.frame.union(invalid.frame).insetBy(dx: 0, dy: -6))
         }
-        // What was wrong is being put right. Another field says nothing about it.
-        edited = { [weak self] field in
-            guard field === refused else { return }
+        func about(_ code: String) -> (() -> String?)? {
+            switch code {
+            case "selectKey", "keyMissing": { [weak credentials] in credentials?.refusedKey }
+            case "selectJump", "jumpMissing", "jumpCycle", "jumpChain", "jumpUnsupported", "jumpKeyMissing":
+                { [weak credentials] in credentials?.selectedJumpID }
+            case "networkMissing", "CONTROL_CHANGED":
+                credentials.hasJumpHost ? { [weak credentials] in credentials?.selectedJumpID } :
+                    { [weak credentials, weak networks] in credentials?.hasJumpHost == true ? nil : networks?.id }
+            default: nil
+            }
+        }
+        // An error goes once its field has another value or is out of sight. Another field says
+        // nothing about it, and neither does a list that was read again.
+        edited = { [weak self] in
+            guard let now = refused, now.value() != now.wrong else { return }
             clearValidation()
+            self?.status.stringValue = ""
             self?.needsLayout = true
         }
 
-        func showProtocolFields(_ telnet: Bool) {
-            clearValidation()
+        let showProtocolFields: (Bool) -> Void = { [weak self] telnet in
             accessTitle.stringValue = label(telnet ? "hostRoute" : "hostAccess")
-            basicGrid.row(at: 3).isHidden = telnet
+            // An error can stand above it.
+            basicGrid.cell(for: user)?.row?.isHidden = telnet
             telnetWarning.isHidden = !telnet
             sshOptionsGrid.isHidden = telnet
             telnetOptionsGrid.isHidden = !telnet
+            self?.edited?()
         }
 
         let updateProtocolLayout: (Bool) -> Void = { [weak self, weak credentials] switched in
@@ -1057,7 +1074,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         bindAction(proto) { updateProtocolLayout(true) }
         credentials.changed = { [weak self] in
             guard let self else { return }
-            self.status.stringValue = ""
+            self.edited?()
             self.routeCheck?()
             updateSubmitButtons()
         }
@@ -1252,6 +1269,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
                     case "user": reveal(code, user, in: basicGrid)
                     case "port": reveal(code, port, in: basicGrid)
                     default:
+                        refused = about(code).map { ($0, $0()) }
                         self.status.stringValue = hostError(code, defaultKey: "write")
                         self.needsLayout = true
                     }

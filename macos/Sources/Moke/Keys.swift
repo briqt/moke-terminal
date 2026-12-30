@@ -233,6 +233,8 @@ extension NSSecureTextField {
     }
 
     private var method: String? { auth.selectedItem?.representedObject as? String }
+    /// The key that an error can be about, nil without one.
+    var refusedKey: String? { telnetMode || method != "key" ? nil : chosenID }
     private var selected: Payload? { picker.selectedItem?.representedObject as? Payload }
     var editingKey: Bool { activeEditor != nil }
     var canSubmit: Bool {

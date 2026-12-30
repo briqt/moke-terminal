@@ -31,7 +31,7 @@ public sealed partial class MainWindow
 
     private (Action<JsonObject> Apply, Func<string?> Password, Action<bool> Route,
         Func<JsonObject, string?, string?> Snapshot, TextBox Startup,
-        ComboBox Jump, Func<string, Control?> InvalidField) EditLogin(StackPanel page, StackPanel credentials,
+        ComboBox Jump, Func<string, Control?> InvalidField, Func<Control, string> Chosen) EditLogin(StackPanel page, StackPanel credentials,
         RemoteHost? original, RemoteHost? initial, ComboBox? multiplexer, TransportFields transport, TextBox address,
         string? editedPassword, Action clearHiddenWarning)
     {
@@ -281,6 +281,7 @@ public sealed partial class MainWindow
             if (jump.SelectedIndex < 0) return;
             selectedId = jump.SelectedIndex == 0 ? "" : choices[jump.SelectedIndex - 1].Id;
             UpdatePassword();
+            clearHiddenWarning();
         };
         string? Password()
         {
@@ -299,7 +300,9 @@ public sealed partial class MainWindow
             "networkMissing" or "CONTROL_CHANGED" => network.IsEnabled ? network : jump,
             _ => null
         };
-        return (Apply, Password, Route, Snapshot, startup, jump, InvalidField);
+        // Lists are filled again without another choice.
+        string Chosen(Control field) => field == list ? keyId : field == jump ? selectedId : networkId;
+        return (Apply, Password, Route, Snapshot, startup, jump, InvalidField, Chosen);
     }
 
     private static Border KeyRemovalPrompt(string name, JsonElement users, bool changed, Action cancel, Action confirm)

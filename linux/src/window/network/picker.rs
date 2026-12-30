@@ -122,7 +122,6 @@ impl Window {
                 };
                 picker.selected.replace(id);
                 picker.display(false);
-                ui.edited(row);
                 ui.update_password_editor();
             }
         ));

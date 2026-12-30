@@ -93,9 +93,10 @@ public sealed partial class MainWindow
         var issue = new StackPanel { Spacing = 8, Visibility = Visibility.Collapsed };
         var userIssue = new StackPanel();
         Action? layoutEndpoint = null;
-        // The fields that take back the warning about them, and what the last one had in it.
+        // The fields that take back the warning about them, and what was wrong in the last one.
         var watched = new HashSet<Control>();
-        string? refused = null;
+        string refused = "";
+        Func<Control, string>? chosen = null;
         void ClearWarning()
         {
             issue.Visibility = Visibility.Collapsed;
@@ -152,6 +153,8 @@ public sealed partial class MainWindow
             // Protocol and authentication choices can hide a whole group of fields.
             void ClearHiddenWarning()
             {
+                // The network of a host is not used behind a jump host.
+                if (warningFocus is { IsEnabled: false }) ClearWarning();
                 for (FrameworkElement? item = warningFocus; item != null && item != fields; item = item.Parent as FrameworkElement)
                 {
                     if (item.Visibility != Visibility.Collapsed) continue;
@@ -184,6 +187,7 @@ public sealed partial class MainWindow
                 editedPassword, ClearHiddenWarning);
             login = editor.Apply;
             loginField = editor.InvalidField;
+            chosen = editor.Chosen;
             password = editor.Password;
             // The saved password does not follow the host to another address.
             void CheckRoute() => editor.Route(original != null && user.Text.Trim() == original.User &&
@@ -221,11 +225,9 @@ public sealed partial class MainWindow
         cancel.Click += (_, _) => LeaveHost(true);
         if (promptPassword)
         {
-            var ask = Bar(Strings.RoutePassword, false);
             issue.Visibility = Visibility.Visible;
-            issue.Children.Add(ask);
-            if (hostPassword is { } typed)
-                typed.PasswordChanged += (_, _) => { if (issue.Children.Contains(ask)) ClearWarning(); };
+            issue.Children.Add(Bar(Strings.RoutePassword, false));
+            if (hostPassword is { } secret) Watch(secret);
         }
 
         // A text box can request a caret scroll even after focus has moved to
@@ -243,16 +245,27 @@ public sealed partial class MainWindow
             args.AnimationDesired = false;
         };
 
-        // What was wrong is being put right. Another field says nothing about it.
+        string Value(Control field) => field switch
+        {
+            TextBox text => text.Text,
+            PasswordBox secret => secret.Password,
+            _ => chosen?.Invoke(field) ?? ""
+        };
+
+        // A warning goes once its field has another value or is out of sight. Another field says
+        // nothing about it, and neither does a list that is filled again.
         void Watch(Control field)
         {
-            refused = (field as TextBox)?.Text;
+            warningFocus = field;
+            refused = Value(field);
             if (!watched.Add(field)) return;
-            if (field is TextBox text)
-                // The change to what was refused can be told after that.
-                text.TextChanged += (_, _) => { if (warningFocus == text && text.Text != refused) ClearWarning(); };
-            else if (field is ComboBox choice)
-                choice.SelectionChanged += (_, _) => { if (warningFocus == choice) ClearWarning(); };
+            void Changed()
+            {
+                if (warningFocus == field && Value(field) != refused) ClearWarning();
+            }
+            if (field is TextBox text) text.TextChanged += (_, _) => Changed();
+            else if (field is PasswordBox secret) secret.PasswordChanged += (_, _) => Changed();
+            else if (field is ComboBox choice) choice.SelectionChanged += (_, _) => Changed();
         }
 
         void Warning(string code)

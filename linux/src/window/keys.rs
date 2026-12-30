@@ -128,6 +128,8 @@ impl Keys {
             selected = choices.len() as u32;
         }
         self.jump_candidates.replace(choices);
+        // A new list selects its first line at once. Only what is chosen in the end is told.
+        let _quiet = self.jump.freeze_notify();
         self.jump.set_model(Some(&labels));
         self.jump.set_selected(selected);
     }
@@ -332,6 +334,7 @@ impl Window {
             ));
         }
         keys.records.replace(records);
+        let _quiet = keys.choose.freeze_notify();
         keys.choose.set_model(Some(&labels));
         keys.set_key(&id);
     }

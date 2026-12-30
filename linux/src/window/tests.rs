@@ -1960,6 +1960,21 @@ fn hosts_parity() {
         field.set_text(&right);
         assert!(!c.invalid.is_visible());
     }
+    // It also goes with its field, but not while that is still there.
+    c.user.set_text("");
+    c.save.emit_clicked();
+    c.protocol.set_selected(1);
+    assert!(c.invalid.is_visible());
+    c.protocol.set_selected(2);
+    assert!(!c.invalid.is_visible(), "Telnet has no user");
+    c.protocol.set_selected(0);
+    c.user.set_text("ops");
+    ui.prompt_password();
+    assert!(c.invalid.is_visible());
+    c.keys.auth.set_selected(2);
+    assert!(!c.invalid.is_visible(), "an agent needs no password");
+    c.keys.auth.set_selected(0);
+    c.change.set_text("initial-secret");
     c.address.set_text("bastion.invalid");
     c.save.emit_clicked();
     until("saved prod bastion", || {
@@ -2370,6 +2385,9 @@ fn hosts_parity() {
     c.save.emit_clicked();
     assert_eq!(c.invalid.text(), message("jumpMissing"));
     assert!(c.invalid.is_visible());
+    ui.request_hosts_data();
+    until("hosts listed again", || ui.listing.get().is_none());
+    assert!(c.invalid.is_visible(), "the same choice in a new list");
     c.keys.jump.set_selected(0);
     assert!(!c.invalid.is_visible());
 
@@ -2783,6 +2801,16 @@ fn editor_refresh(ui: &Rc<Window>) {
             .unwrap();
         keys.choose.set_selected(i as u32);
     };
+    // A key that was refused stays so when the keys are listed again.
+    ui.open_editor(Some(original.clone()));
+    until("refused key", || keys.pending.get().is_none());
+    choose(&local);
+    ui.host_error("keyMissing");
+    ui.reload_editor_keys();
+    until("keys listed again", || keys.pending.get().is_none());
+    assert!(c.invalid.is_visible());
+    choose(&first);
+    assert!(!c.invalid.is_visible());
     for keep in [true, false] {
         ui.open_editor(Some(original.clone()));
         until("initial key selected", || keys.pending.get().is_none());
