@@ -99,8 +99,12 @@ public sealed partial class MainWindow
             foreach (var button in ((StackPanel)LoginFields.Children[^1]).Children.OfType<Button>()) button.IsEnabled = false;
             void Complete(JsonElement result)
             {
-                if (result.Ok()) login.ClearedFingerprint = shown.Attempt;
                 if (login.Attempt != shown.Attempt) return;
+                if (result.Ok())
+                {
+                    login.ClearedFingerprint = shown.Attempt;
+                    login.FingerprintNotice = default;
+                }
                 string problem = result.Ok() ? "" : result.Str("code") == "conflict" ? Strings.KeyRecordChanged : Strings.ClearKeyFailed;
                 clearIssue = null;
                 if (pane == shown && current == row)

@@ -164,6 +164,9 @@ impl crate::remote::sessions::Sessions {
                     .await
             }
             Destination::Attached(a) => {
+                if let Some(fresh) = self.fresh_if_changed(&host, &a.keys).await? {
+                    return Ok(fresh);
+                }
                 self.register(
                     host,
                     TmuxIntent::Open {

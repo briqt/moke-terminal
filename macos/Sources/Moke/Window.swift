@@ -855,8 +855,14 @@ import CMoke
     }
 
     private func fingerprintDetails(_ row: SessionRow) -> String {
-        [row.hopName, row.detail, label("previousFingerprint") + " " + row.oldFingerprint,
+        [row.hopName, hostError("changed"), label("previousFingerprint") + " " + row.oldFingerprint,
          label("presentedFingerprint") + " " + row.newFingerprint].joined(separator: "\n")
+    }
+
+    private func finishFingerprintPanel(_ row: SessionRow) {
+        guard current === row else { return }
+        dismiss()
+        showState(row)
     }
 
     @objc private func confirmClear() {
@@ -889,20 +895,18 @@ import CMoke
                 self.updateSidebar()
                 guard self.current === row, self.hostsPage == nil, !self.checking, !self.closing else { return }
                 if reply.ok {
-                    if row.stage == "disconnected" { self.showDisconnect(row) }
-                    else { self.dismiss(); self.showState(row); self.showStatus() }
-                }
-                else {
+                    self.finishFingerprintPanel(row)
+                } else {
                     self.panel(hostError("clearFailed"), detail: hostError(reply.string("code"), defaultKey: "conflict"),
                                confirm: label("ok"), accept: { [weak self, weak row] in
-                        if let self, let row, self.current === row { self.showState(row) }
+                        if let row { self?.finishFingerprintPanel(row) }
                     })
                 }
             }
             let command: Payload = ["op":"clearFingerprint","view":row.id,"attempt":attempt,"jump":jump,"saved":saved]
             if self.host.send(command, completion: result) == nil { result(["code":"busy"]) }
         }, reject: { [weak self, weak row] in
-            if let self, let row, self.current === row { self.showState(row) }
+            if let row { self?.finishFingerprintPanel(row) }
         })
     }
 

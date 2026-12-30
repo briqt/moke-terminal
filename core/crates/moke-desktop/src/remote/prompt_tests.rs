@@ -257,6 +257,52 @@ fn an_open_question_rechecks_the_destination_and_each_credential_source() {
 }
 
 #[test]
+fn restoring_an_attachment_requires_the_current_pin() {
+    use crate::window::{Attachment, Destination, Remote};
+    for pins in [
+        json!({"node:22":"first"}),
+        json!({"node:22":"second"}),
+        json!({}),
+    ] {
+        let d = desktop(pins.clone());
+        d.handle().block_on(async {
+            d.port.tmux_start().await.unwrap();
+            let card = d
+                .catalog
+                .save(
+                    &json!({"address":"node","user":"test","tmux":true}),
+                    &AtomicBool::new(false),
+                )
+                .await
+                .unwrap();
+            let link = d
+                .sessions
+                .first(d.catalog.resolve(&card).await.unwrap())
+                .await
+                .unwrap();
+            let mut remote = Remote::capture(&link);
+            d.sessions.close(&link).await;
+            remote.destination = Destination::Attached(Box::new(Attachment {
+                session: sessions::tests::object(),
+                keys: moke_ssh::HostKeys {
+                    target: "first".into(),
+                    jump: None,
+                },
+            }));
+            let host = remote.resolve(&d.catalog).await.unwrap();
+            let restored = d.sessions.restore(host, &remote).await.unwrap();
+            let same = pins["node:22"] == "first";
+            let options = restored.options().unwrap();
+            assert_eq!(restored.pending(), !same);
+            assert_eq!(options.startup.is_some(), same);
+            assert_eq!(options.server.is_some(), same);
+            d.sessions.close(&restored).await;
+            d.catalog.finish().await;
+        });
+    }
+}
+
+#[test]
 fn clear_only_the_record_shown_for_the_rejected_hop() {
     let d = desktop(json!({"outer:22":"a","inner:22":"b"}));
     d.handle().block_on(async {

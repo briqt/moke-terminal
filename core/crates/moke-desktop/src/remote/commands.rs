@@ -77,6 +77,19 @@ impl Catalog {
 }
 
 impl sessions::Sessions {
+    /// Both a reconnect and a restored tab must forget the attachment
+    /// when its server is no longer pinned on this route.
+    pub(crate) async fn fresh_if_changed(
+        &self,
+        host: &Host,
+        server: &moke_ssh::HostKeys,
+    ) -> Result<Option<Arc<sessions::Link>>> {
+        if self.catalog.still_trusted(host, server).await? {
+            return Ok(None);
+        }
+        self.first(host.clone()).await.map(Some)
+    }
+
     pub async fn open_link(
         &self,
         host: Host,
@@ -89,9 +102,9 @@ impl sessions::Sessions {
                     && old.host.target == host.target
                     && host.card["tmux"] == true
                     && let Some(server) = old.verified_keys()
-                    && !self.catalog.still_trusted(&host, server).await?
+                    && let Some(fresh) = self.fresh_if_changed(&host, server).await?
                 {
-                    return self.first(host).await;
+                    return Ok(fresh);
                 }
                 self.restart(host, old).await
             }

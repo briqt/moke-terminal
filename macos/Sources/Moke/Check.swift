@@ -515,6 +515,7 @@ import Network
         try wait("the store in the end") { stored && listed }
         log("Typing went on in \(took) while the store was held")
         try checkHostsAndEditor(workspace, directory)
+        try checkFingerprintNotice(workspace, original)
         try checkControlOffer(workspace, original)
         workspace.select(original)
         log("Isolated SSH cards, unavailable routes and replacement notification passed")
@@ -1224,6 +1225,44 @@ import Network
         try require(row.attempt == attempt + 1, "next attempt")
         try live("shell that ended at once")
         try wait("usable after all") { row.stage == "ready" && workspace.terminal.acceptsInput }
+    }
+
+    private static func checkFingerprintNotice(_ workspace: Workspace, _ row: SessionRow) throws {
+        // A running shell has no record to clear, so the host will reject the request.
+        workspace.host.event?(["event":"fingerprintChanged", "view":row.id,
+                               "value":["attempt":row.attempt, "oldFingerprint":"old", "newFingerprint":"new"] as Payload])
+        defer {
+            row.oldFingerprint = ""
+            row.newFingerprint = ""
+            workspace.select(row)
+        }
+        func button(_ key: String, in view: NSView?) throws -> NSButton {
+            guard let view, let button = find(NSButton.self, in: view, { $0.title == label(key) && $0.isEnabled })
+            else { throw Failure.failed(key) }
+            return button
+        }
+        for action in ["cancel", "escape", "clear"] {
+            try button("clearPin", in: workspace.feedback).performClick(nil)
+            guard let card = workspace.card else { throw Failure.failed("verify fingerprint") }
+            let reason = find(NSTextField.self, in: card) { $0.stringValue.contains(hostError("changed")) }
+            try require(!workspace.terminal.acceptsInput && reason != nil, "fingerprint changed on a live terminal")
+            if action == "escape" {
+                guard let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                                windowNumber: workspace.window.windowNumber, context: nil,
+                                                characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}",
+                                                isARepeat: false, keyCode: 53) else { throw Failure.failed("escape") }
+                _ = workspace.window.performKeyEquivalent(with: key)
+            } else {
+                try button(action, in: card).performClick(nil)
+                if action == "clear" {
+                    try wait("failed to clear") { !row.clearing && workspace.card != nil }
+                    try button("ok", in: workspace.card).performClick(nil)
+                }
+            }
+            try require(workspace.card == nil && workspace.terminal.acceptsInput &&
+                        workspace.window.firstResponder === workspace.terminal, "terminal after \(action)")
+            _ = try button("clearPin", in: workspace.feedback)
+        }
     }
 
     /// Hosts page local shells, protocol/Telnet/forward/login form fields, and save conflict comparison.
