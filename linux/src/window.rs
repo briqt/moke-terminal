@@ -193,9 +193,29 @@ fn tr(en: &'static str, zh: &'static str) -> &'static str {
     if chinese() { zh } else { en }
 }
 
+/// Breaks what is too long for a line without a hyphen. In a fingerprint, an address or a path it
+/// would read as a part of it. Takes every label inside, as those of a row or a dialog.
+fn unhyphenated<W: IsA<gtk::Widget>>(root: W) -> W {
+    if let Some(label) = root.dynamic_cast_ref::<gtk::Label>() {
+        let whole = gtk::pango::AttrList::new();
+        whole.insert(gtk::pango::AttrInt::new_insert_hyphens(false));
+        label.set_attributes(Some(&whole));
+    }
+    let mut child = root.first_child();
+    while let Some(widget) = child {
+        child = widget.next_sibling();
+        unhyphenated(widget);
+    }
+    root
+}
+
 /// Asks before something is lost. Return stays with Cancel.
 fn destructive(title: &str, note: &str, action: &str, label: &str) -> adw::AlertDialog {
     let dialog = adw::AlertDialog::new(Some(title), Some(note));
+    // It has its labels only once it is shown.
+    dialog.connect_map(|dialog| {
+        unhyphenated(dialog.clone());
+    });
     dialog.add_response("cancel", tr("Cancel", "取消"));
     dialog.add_response(action, label);
     dialog.set_close_response("cancel");

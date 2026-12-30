@@ -641,8 +641,8 @@ impl Window {
         {
             latest["keyName"] = key["name"].clone();
         }
-        inner.append(
-            &gtk::Label::builder()
+        inner.append(&unhyphenated(
+            gtk::Label::builder()
                 .label(moke_desktop::remote::editor::summary(
                     &self.review_host(&latest, false),
                     &latest,
@@ -654,7 +654,7 @@ impl Window {
                 .selectable(true)
                 .css_classes(["caption", "dim-label"])
                 .build(),
-        );
+        ));
         let actions = gtk::Box::new(Horizontal, 8);
         let use_saved = gtk::Button::with_label(tr("Use saved details", "使用已保存的内容"));
         let latest_for_load = latest.clone();
@@ -1529,7 +1529,7 @@ impl Window {
             .selectable(true)
             .build();
         let dialog = adw::AlertDialog::new(Some(tr("SSH host details", "SSH 主机详情")), None);
-        dialog.set_extra_child(Some(&body));
+        dialog.set_extra_child(Some(&unhyphenated(body)));
         dialog.add_response("close", tr("Close", "关闭"));
         dialog.set_close_response("close");
         if mode == "native" {

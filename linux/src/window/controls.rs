@@ -68,12 +68,13 @@ fn center() -> gtk::Box {
         .build()
 }
 fn line() -> gtk::Label {
-    gtk::Label::builder()
+    let label = gtk::Label::builder()
         .wrap(true)
         .wrap_mode(gtk::pango::WrapMode::Char)
         .max_width_chars(36)
         .selectable(true)
-        .build()
+        .build();
+    unhyphenated(label)
 }
 impl Controls {
     pub fn new() -> Self {

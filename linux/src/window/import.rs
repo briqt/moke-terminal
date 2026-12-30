@@ -51,13 +51,14 @@ pub(super) struct Panel {
 }
 
 fn note(text: &str) -> gtk::Label {
-    gtk::Label::builder()
+    let label = gtk::Label::builder()
         .label(text)
         .xalign(0.)
         .wrap(true)
         .wrap_mode(gtk::pango::WrapMode::WordChar)
         .css_classes(["dim-label"])
-        .build()
+        .build();
+    unhyphenated(label)
 }
 fn items(value: &Value) -> impl Iterator<Item = &Value> {
     value.as_array().into_iter().flatten()
@@ -452,6 +453,7 @@ impl Panel {
                     .use_markup(false)
                     .title(word(row, "name"))
                     .build();
+                let entry = unhyphenated(entry);
                 let actions: Vec<_> = items(&row["actions"])
                     .filter_map(Value::as_str)
                     .map(str::to_owned)

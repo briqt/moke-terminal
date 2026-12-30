@@ -343,12 +343,13 @@ fn field<'a>(data: &'a Value, key: &str) -> &'a str {
     data[key].as_str().unwrap_or_default()
 }
 fn label(text: &str) -> gtk::Label {
-    gtk::Label::builder()
+    let label = gtk::Label::builder()
         .label(text)
         .xalign(0.)
         .wrap(true)
         .wrap_mode(gtk::pango::WrapMode::WordChar)
-        .build()
+        .build();
+    unhyphenated(label)
 }
 fn bullets(parent: &gtk::Box, items: &Value) {
     for item in items

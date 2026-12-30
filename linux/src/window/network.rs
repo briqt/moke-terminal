@@ -942,7 +942,7 @@ impl Panel {
                             });
                         }
                     ));
-                    group.add(&button);
+                    group.add(&unhyphenated(button.clone()));
                     choices.push((format!("{title} {subtitle}").to_lowercase(), button));
                 }
                 if items.is_empty() {
@@ -961,13 +961,14 @@ impl Panel {
 }
 
 fn hint(title: &str) -> gtk::Label {
-    gtk::Label::builder()
+    let label = gtk::Label::builder()
         .xalign(0.)
         .label(title)
         .wrap(true)
         .wrap_mode(gtk::pango::WrapMode::WordChar)
         .css_classes(["dim-label"])
-        .build()
+        .build();
+    unhyphenated(label)
 }
 fn entry(group: &adw::PreferencesGroup, title: &str, value: &str) -> adw::EntryRow {
     let field = adw::EntryRow::builder().title(title).text(value).build();

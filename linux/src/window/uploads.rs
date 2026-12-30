@@ -94,7 +94,7 @@ impl Window {
             .wrap_mode(gtk::pango::WrapMode::WordChar)
             .accessible_role(gtk::AccessibleRole::Status)
             .build();
-        bar.body.append(&heading);
+        bar.body.append(&unhyphenated(heading));
         if data["state"] == "asking" {
             let files = gtk::Box::new(gtk::Orientation::Vertical, 4);
             if let Some(list) = data["files"].as_array() {

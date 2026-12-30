@@ -65,7 +65,7 @@ impl Window {
                     .margin_start(12)
                     .margin_end(12)
                     .build();
-                row.add_row(&label);
+                row.add_row(&unhyphenated(label));
                 let copy = adw::ActionRow::builder()
                     .title(tr("Copy", "复制"))
                     .activatable(true)

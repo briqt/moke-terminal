@@ -413,7 +413,7 @@ impl Window {
             .max_width_chars(38)
             .build();
         let scroll = gtk::ScrolledWindow::builder()
-            .child(&label)
+            .child(&unhyphenated(label))
             .hscrollbar_policy(gtk::PolicyType::Never)
             .max_content_height(180)
             .propagate_natural_height(true)
@@ -632,7 +632,7 @@ impl Window {
         if state["stage"] == "disconnected" {
             dialog.add_response("retry", tr("Reconnect", "重新连接"));
         }
-        dialog.set_extra_child(Some(&info));
+        dialog.set_extra_child(Some(&unhyphenated(info)));
         dialog.connect_response(None,glib::clone!(#[weak(rename_to=ui)] self,move |_,response|{
             if response=="retry" && ui.focus.get()==focus && ui.clearing.get().is_none() {
                 ui.restart(false);
