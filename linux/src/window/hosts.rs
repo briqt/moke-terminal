@@ -500,7 +500,7 @@ impl Window {
             .iter()
             .find(|h| h["id"].as_str() == Some(id.as_str()))
             .cloned();
-        let Some(latest) = latest else {
+        let Some(mut latest) = latest else {
             clear_box(&c.conflict_box);
             let save_as = gtk::Button::builder()
                 .label(tr("Save as new host", "另存为新主机"))
@@ -533,6 +533,10 @@ impl Window {
             c.conflict_box.set_visible(true);
             return;
         };
+        if latest["auth"] == "unsupported" {
+            self.show_editor_conflict("unsupported");
+            return;
+        }
         clear_box(&c.conflict_box);
         c.conflict_blocked.set(true);
         c.save.set_sensitive(false);
@@ -553,6 +557,15 @@ impl Window {
                 .css_classes(["heading"])
                 .build(),
         );
+        if let Some(key) = c
+            .keys
+            .records
+            .borrow()
+            .iter()
+            .find(|k| k["id"] == latest["keyId"])
+        {
+            latest["keyName"] = key["name"].clone();
+        }
         inner.append(
             &gtk::Label::builder()
                 .label(moke_desktop::remote::editor::summary(
@@ -593,6 +606,13 @@ impl Window {
         let c = &self.controls;
         let h = &c.hosts;
         if self.saving.get().is_some() {
+            return;
+        }
+        if card
+            .as_ref()
+            .is_some_and(|item| item["auth"] == "unsupported")
+        {
+            self.host_error("unsupported");
             return;
         }
         h.editor_title.set_label(if card.is_some() {

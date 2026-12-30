@@ -25,9 +25,16 @@ public sealed partial class MainWindow
         } : null
     };
 
-    private unsafe JsonElement ReviewHost(RemoteHost? original, JsonObject draft, RemoteHost? latest, bool cancel)
+    private static JsonObject? JumpValues(RemoteHost? h) => h == null ? null : new()
+    {
+        ["user"] = h.User, ["address"] = h.Address, ["port"] = h.Port,
+        ["networkId"] = h.NetworkId, ["protocol"] = h.Protocol, ["jumpHostId"] = h.JumpId
+    };
+
+    private unsafe JsonElement ReviewHost(RemoteHost? original, JsonObject draft, RemoteHost? latest, bool cancel, string? keyName)
     {
         var saved = HostValues(latest);
+        if (saved != null && keyName != null) saved["keyName"] = keyName;
         if (saved != null && latest != null && networkEntries.TryGetValue(latest.NetworkId, out var network))
             saved["networkName"] = network.Str("name");
         var args = new JsonObject { ["base"] = HostValues(original), ["draft"] = draft,
@@ -68,8 +75,7 @@ public sealed partial class MainWindow
         if (reviewHost == null || !browsing) return false;
         if (hostWrite || discardHost != null) return true;
         var decision = reviewHost(null, cancel);
-        if (decision.ValueKind != JsonValueKind.Object) return true;
-        if (decision.Flag("ask"))
+        if (!cancel && (decision.ValueKind != JsonValueKind.Object || decision.Flag("ask")))
         {
             ConfirmDiscard(resume);
             return true;

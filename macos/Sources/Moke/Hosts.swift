@@ -681,9 +681,14 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         window?.makeFirstResponder(back)
     }
 
+    var canRequestQuit: Bool {
+        (form == nil || ticket == nil) && discardAlert == nil &&
+            importPanel == nil && filePicker == nil && window?.attachedSheet == nil
+    }
+
     func deferLeaving(cancelled: (() -> Void)? = nil, then action: @escaping () -> Void) -> Bool {
         guard let review else { return false }
-        guard ticket == nil, discardAlert == nil, let window, window.attachedSheet == nil else {
+        guard canRequestQuit, let window else {
             cancelled?()
             return true
         }
@@ -937,8 +942,8 @@ private func formatLastConnection(_ millis: UInt64) -> String {
             dial.isEnabled = enabled && !draft.blocked && credentials.canSubmit
         }
 
-        review = { [weak credentials] latest, cancel in
-            guard let credentials else { return nil }
+        review = { [weak self, weak credentials] latest, cancel in
+            guard let self, let credentials else { return nil }
             var raw: Payload = [
                 "name": name.stringValue, "group": group.stringValue, "user": user.stringValue,
                 "protocol": isTelnet() ? "telnet" : isMosh() ? "mosh" : "ssh",
@@ -948,8 +953,10 @@ private func formatLastConnection(_ millis: UInt64) -> String {
                 "telnetCharset": charset.indexOfSelectedItem == 1 ? "GB18030" : "UTF_8",
                 "telnetBackspace": backspace.indexOfSelectedItem == 1 ? "CTRL_H" : "DEL"
             ]
-            credentials.snapshot(into: &raw)
-            return draft.review(raw, latest, cancel)
+            credentials.snapshot(into: &raw, candidates: self.cards ?? [])
+            var saved = latest
+            if let latest { saved?["keyName"] = credentials.keyName(latest.string("keyId")) }
+            return draft.review(raw, saved, cancel)
         }
 
         let keep: (Payload?) -> Void = { [weak self, weak credentials] latest in
@@ -978,7 +985,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
             self.routeCheck?()
             credentials.rebase(latest, values: values, candidates: self.cards ?? [], resetPassword: reset)
             clearConflict()
-            self.status.stringValue = reset ? label("routePassword") : ""
+            if result["promptPassword"] as? Bool == true { credentials.promptPassword() }
             updateSubmitButtons()
         }
 
@@ -1005,8 +1012,11 @@ private func formatLastConnection(_ millis: UInt64) -> String {
                         return
                     }
                     self.cards = saved
-                    credentials.refreshJumpCandidates(saved)
+                    // Keep the old jump in the form until the user chooses a new base.
                     guard let base = draft.base else {
+                        guard let change = self.review?(nil, false) else { showConflictWarning("read"); return }
+                        credentials.refreshJumpCandidates(saved, resetPassword: change["resetPassword"] as? Bool == true)
+                        if change["promptPassword"] as? Bool == true { credentials.promptPassword() }
                         draft.blocked = false
                         clearConflict()
                         updateSubmitButtons()

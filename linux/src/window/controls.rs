@@ -562,7 +562,9 @@ impl Window {
                 } else if command && key.to_lower() == Key::t {
                     ui.open_pane(None);
                 } else if command && key.to_lower() == Key::w {
-                    ui.check_close(ui.focus.get().view);
+                    if !ui.controls.form.is_visible() {
+                        ui.check_close(ui.focus.get().view);
+                    }
                 } else if (mods == M::CONTROL_MASK || command)
                     && matches!(key, Key::Tab | Key::ISO_Left_Tab)
                 {
@@ -691,12 +693,24 @@ impl Window {
             .unwrap_or_default()
             .to_owned();
         c.cards.replace(cards.clone());
-        // Replacing the model temporarily selects the first item. That
-        // intermediate route must not erase a pending password removal.
-        let clearing = c.clear.is_active();
-        c.keys.jumps(cards, &self_id, &Value::String(selected));
-        if clearing && c.clear.is_visible() {
-            c.clear.set_active(true);
+        // Keep the selected route pinned until a conflict is resolved. New
+        // hosts have no saved card to compare, so refresh their jump now.
+        if !(c.conflict_refreshing.get() && c.editing.borrow().is_some()) {
+            let review = c
+                .hosts
+                .editing_page()
+                .then(|| self.review_host(&Value::Null, false));
+            let clearing = c.clear.is_active();
+            c.keys.jumps(cards, &self_id, &Value::String(selected));
+            if review.as_ref().is_some_and(|r| r["resetPassword"] == true) {
+                c.change.set_text("");
+                c.clear.set_active(false);
+                if review.as_ref().is_some_and(|r| r["promptPassword"] == true) {
+                    self.prompt_password();
+                }
+            } else if clearing && c.clear.is_visible() {
+                c.clear.set_active(true);
+            }
         }
         let error = data["configError"].as_str().map(str::to_owned);
         let configured = data["config"]
@@ -841,9 +855,14 @@ impl Window {
                 .as_f64()
                 .unwrap_or(if telnet { 23. } else { 22. }),
         );
+        let was_key = c.keys.auth.selected() == 1;
         c.keys.edit(item, &c.cards.borrow());
         self.edit_network(item);
-        c.remote.enable.set_active(!telnet && item["tmux"] == true);
+        if was_key || (telnet && c.keys.auth.selected() == 1) {
+            // Setting the same authentication method emits no selection change.
+            self.reload_editor_keys();
+        }
+        c.remote.enable.set_active(item["tmux"] == true);
         c.startup_command
             .set_text(item["startupCommand"].as_str().unwrap_or_default());
         c.telnet_charset

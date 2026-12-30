@@ -14,7 +14,7 @@ extension NSSecureTextField {
 
 // The host draft remains in its parent editor while key changes commit
 // independently. Only public summaries survive the operation.
-@MainActor final class Credentials: NSStackView {
+@MainActor final class Credentials: NSStackView, NSTextFieldDelegate {
     static let labelWidth = [
         "authMethod", "startupCommand", "jumpHost", "address", "hostName", "user",
         "keyLabel", "keyMethod", "passphrase", "protocol", "telnetCharset",
@@ -91,6 +91,7 @@ extension NSSecureTextField {
             grid.rowSpacing = 10
         }
         addFullWidth(authGrid)
+        password.delegate = self
         password.setAccessibilityLabel(label("password"))
         password.cell?.isScrollable = true
         password.setContentHuggingPriority(.defaultLow, for: .horizontal)
@@ -156,7 +157,11 @@ extension NSSecureTextField {
         }
     }
 
-    func refreshJumpCandidates(_ candidates: [Payload]) {
+    func refreshJumpCandidates(_ candidates: [Payload], resetPassword: Bool) {
+        if resetPassword {
+            password.discardSecret()
+            clearPassword.state = .off
+        }
         let current = selectedJumpID
         populateJumpCandidates(candidates, selecting: current)
         refreshPasswordControl()
@@ -169,10 +174,20 @@ extension NSSecureTextField {
     }
     var hasJumpHost: Bool { jump.indexOfSelectedItem > 0 }
 
-    func snapshot(into draft: inout Payload) {
+    func keyName(_ id: String) -> String? {
+        picker.itemArray.compactMap { $0.representedObject as? Payload }
+            .first { $0.string("id") == id }?.string("name")
+    }
+
+    func snapshot(into draft: inout Payload, candidates: [Payload]) {
         draft["auth"] = method ?? "password"
         draft["keyId"] = chosenID
         draft["jumpHostId"] = selectedJumpID
+        if !selectedJumpID.isEmpty {
+            draft["jump"] = jump.selectedItem?.representedObject as? Payload
+            draft["refreshedJump"] = candidates.first { $0.string("id") == selectedJumpID } as Any? ?? NSNull()
+        }
+        draft["passwordCleared"] = clearPassword.state == .on
         draft["passwordEdited"] = clearPassword.state == .on || !password.stringValue.isEmpty
     }
 
@@ -279,6 +294,12 @@ extension NSSecureTextField {
     func cancelEditor() {
         retire()
         updateAuth()
+    }
+
+    func promptPassword() { tell(label("routePassword")) }
+
+    func controlTextDidChange(_ obj: Notification) {
+        if message.stringValue == label("routePassword") { tell() }
     }
 
     private func tell(_ text: String = "") {

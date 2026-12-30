@@ -19,6 +19,7 @@ pub(super) struct Keys {
     pub add: gtk::Button,
     pub remove: gtk::Button,
     pub copy: gtk::Button,
+    pub wanted_key_id: RefCell<String>,
     pub records: RefCell<Vec<Value>>,
     /// The hosts to choose from by their ID. One that was deleted has no record.
     pub jump_candidates: RefCell<Vec<(String, Option<Value>)>>,
@@ -67,6 +68,7 @@ impl Keys {
             add,
             remove,
             copy,
+            wanted_key_id: RefCell::default(),
             records: RefCell::default(),
             jump_candidates: RefCell::default(),
             removing: RefCell::default(),
@@ -147,6 +149,11 @@ impl Keys {
             .unwrap_or_default()
     }
 
+    pub(super) fn selected_jump(&self) -> Option<Value> {
+        let index = self.jump.selected().checked_sub(1)?;
+        self.jump_candidates.borrow().get(index as usize)?.1.clone()
+    }
+
     fn set_key(&self, id: &Value) {
         self.choose.set_selected(
             self.records
@@ -155,6 +162,8 @@ impl Keys {
                 .position(|k| k["id"] == *id)
                 .map_or(gtk::INVALID_LIST_POSITION, |n| n as u32),
         );
+        self.wanted_key_id
+            .replace(id.as_str().unwrap_or_default().to_owned());
         self.actions();
     }
     pub fn edit(&self, card: &Value, cards: &[Value]) {
@@ -163,16 +172,11 @@ impl Keys {
             card["id"].as_str().unwrap_or_default(),
             &card["jumpHostId"],
         );
-        let telnet = card["protocol"] == "telnet";
-        self.auth.set_selected(if telnet {
-            0
-        } else {
-            match card["auth"].as_str() {
-                Some("key") => 1,
-                Some("agent") => 2,
-                Some("password") | None => 0,
-                _ => gtk::INVALID_LIST_POSITION,
-            }
+        self.auth.set_selected(match card["auth"].as_str() {
+            Some("key") => 1,
+            Some("agent") => 2,
+            Some("password" | "none") | None => 0,
+            _ => gtk::INVALID_LIST_POSITION,
         });
         self.set_key(&card["keyId"]);
     }
@@ -181,7 +185,10 @@ impl Keys {
             command["auth"] = match self.auth.selected() {
                 0 => "password",
                 1 => {
-                    let key = self.selected().ok_or(message("selectKey"))?;
+                    let key = self
+                        .selected()
+                        .filter(|key| key["id"] == *self.wanted_key_id.borrow())
+                        .ok_or(message("selectKey"))?;
                     command["keyId"] = key["id"].clone();
                     "key"
                 }
@@ -217,8 +224,8 @@ impl Window {
                 let telnet = ui.controls.protocol.selected() == 2;
                 let enabled = !telnet && auth.selected() == 1;
                 ui.controls.keys.choose.set_visible(enabled);
-                if enabled && ui.controls.keys.pending.get().is_none() {
-                    ui.load_keys();
+                if enabled {
+                    ui.reload_editor_keys();
                 }
             }
         ));
@@ -233,7 +240,14 @@ impl Window {
         keys.choose.connect_selected_notify(glib::clone!(
             #[weak(rename_to=ui)]
             self,
-            move |_| ui.controls.keys.actions()
+            move |_| {
+                let keys = &ui.controls.keys;
+                if let Some(key) = keys.selected() {
+                    keys.wanted_key_id
+                        .replace(key["id"].as_str().unwrap_or_default().to_owned());
+                }
+                keys.actions();
+            }
         ));
         keys.add.connect_clicked(glib::clone!(
             #[weak(rename_to=ui)]
@@ -257,6 +271,20 @@ impl Window {
             move |_| ui.remove_key()
         ));
     }
+    pub(super) fn reload_editor_keys(&self) {
+        let keys = &self.controls.keys;
+        if let Some((id, action)) = keys.pending.get() {
+            if !matches!(action, Action::List) {
+                return;
+            }
+            self.retire(id);
+            keys.pending.set(None);
+        }
+        if keys.auth.selected() == 1 {
+            self.load_keys();
+        }
+    }
+
     fn load_keys(&self) {
         self.controls.keys.pending.set(
             self.request(json!({"op":"keys"}))
@@ -274,19 +302,11 @@ impl Window {
             return;
         }
         let data = &reply["data"];
-        let selected = keys.selected().map(|k| k["id"].clone());
         let mut records = keys.records.take();
         let id = match action {
             Action::List => {
                 records = data["keys"].as_array().cloned().unwrap_or_default();
-                selected.unwrap_or_else(|| {
-                    self.controls
-                        .editing
-                        .borrow()
-                        .as_ref()
-                        .map(|card| card["keyId"].clone())
-                        .unwrap_or_default()
-                })
+                keys.wanted_key_id.borrow().clone().into()
             }
             Action::Add => {
                 records.push(data.clone());

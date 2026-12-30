@@ -82,6 +82,10 @@ public sealed partial class MainWindow
         if (draft != null && !draft.Matches(login)) return;
         if (owner != null && draft == null && (rename == null || !allowRename || login.Catalog.OwnToken != rename.Token ||
             login.Catalog.Managed(rename.Token)?.Name != rename.Name)) return;
+        // Validate again after the dialog. No provisional tab, refresh or
+        // remote action belongs to a navigation the user hasn't accepted.
+        if (DeferHostLeave(() => BrowseRemotes(id, anchor, owner, rename, draft))) return;
+        if (browsing && !Switch(source)) return;
         var choices = new RemoteChoices(this, source, false);
         var flyout = new Flyout
         {

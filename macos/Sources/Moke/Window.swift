@@ -49,7 +49,9 @@ import CMoke
     private let sessionTitle = NSTextField(labelWithString: "")
     private(set) var closing = false
     private(set) var checking = false
-    var canRequestQuit: Bool { !checking || closing }
+    var canRequestQuit: Bool {
+        closing || (!checking && window.attachedSheet == nil && hostsPage?.canRequestQuit != false)
+    }
     let feedback = Notice()
     private(set) var card: NSView?
     private weak var passwordField: NSSecureTextField?
@@ -261,10 +263,10 @@ import CMoke
     }
 
     func select(_ row: SessionRow) {
-        if hostsPage?.deferLeaving(then: { [weak self, weak row] in
+        guard !checking, !closing, rows.contains(row) else { return }
+        if hostsPage?.deferLeaving(cancelled: { [weak self] in self?.updateSidebar() }, then: { [weak self, weak row] in
             if let row { self?.select(row) }
         }) == true { return }
-        guard !checking, !closing, rows.contains(row) else { return }
         navigation &+= 1
         remotePopup?.close()
         remotePopup = nil
@@ -1086,6 +1088,10 @@ extension Workspace {
 
     func showOthers(_ row: SessionRow, _ anchor: NSView, rename: Payload? = nil) {
         guard !checking, !closing, rows.contains(row), row.otherSource else { return }
+        if hostsPage?.deferLeaving(then: { [weak self, weak row] in
+            if let self, let row { self.showOthers(row, anchor, rename: rename) }
+        }) == true { return }
+        if hostsPage != nil { select(row) }
         remotePopup?.close()
         let picker = remotePicker(row, inline: false)
         let controller = NSViewController()
@@ -1095,7 +1101,8 @@ extension Workspace {
         popup.contentViewController = controller
         popup.contentSize = NSSize(width: 430, height: 380)
         remotePopup = popup
-        popup.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxX)
+        let source = anchor.window == nil ? terminal : anchor
+        popup.show(relativeTo: source.bounds, of: source, preferredEdge: .maxX)
         if let rename { picker.beginEditing(rename) } else { picker.showFocus() }
     }
 

@@ -209,18 +209,27 @@ public sealed partial class MainWindow
         });
     }
 
-    private void LeaveNetworks()
+    private void CloseNetworkPage()
     {
-        if (hostWrite) return;
         ResetNetworkPage();
+        networkFocus = null;
+        networkReturn = null;
+        networkEditorReturn = false;
         NetworkPanel.Content = null;
         NetworkPanel.Visibility = Visibility.Collapsed;
         WatchNetworks();
-        var page = networkEditorReturn ? HostEditor : HostList;
+    }
+
+    private void LeaveNetworks()
+    {
+        if (hostWrite || !networksVisible) return;
+        bool editor = networkEditorReturn;
+        var returned = networkReturn;
+        CloseNetworkPage();
+        var page = editor ? HostEditor : HostList;
         page.Visibility = Visibility.Visible;
-        networkReturn?.Invoke();
-        networkReturn = null;
-        if (!networkEditorReturn) { DrawCards(); ReadHosts(); }
+        returned?.Invoke();
+        if (!editor) { DrawCards(); ReadHosts(); }
         if (browsing) { EnterPage(page); FocusHosts(); }
     }
 

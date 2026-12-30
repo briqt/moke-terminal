@@ -9,7 +9,14 @@ impl Window {
         let c = &self.controls;
         let original = c.editing.borrow();
         let base = original.as_ref().unwrap_or(&Value::Null);
-        let key = c.keys.selected();
+        let via = c.keys.selected_jump_id();
+        let jump = c.keys.selected_jump();
+        let refreshed = c
+            .cards
+            .borrow()
+            .iter()
+            .find(|card| card["id"] == via)
+            .cloned();
         let draft = json!({
             "name": c.name.text().as_str(),
             "group": c.group.text().as_str(),
@@ -18,8 +25,8 @@ impl Window {
             "user": c.user.text().as_str(),
             "port": c.port.text().as_str(),
             "auth": match c.keys.auth.selected() { 1 => "key", 2 => "agent", _ => "password" },
-            "keyId": key.as_ref().map_or(&base["keyId"], |k| &k["id"]),
-            "jumpHostId": c.keys.selected_jump_id(),
+            "keyId": *c.keys.wanted_key_id.borrow(),
+            "jumpHostId": via, "jump": jump, "refreshedJump": refreshed,
             "networkId": *c.hosts.network.borrow(),
             "tmux": c.remote.enable.is_active(),
             "startupCommand": c.startup_command.text().as_str(),
@@ -27,6 +34,7 @@ impl Window {
             "forwardPorts": c.forward_ports.text().as_str(),
             "telnetCharset": if c.telnet_charset.selected() == 1 { "GB18030" } else { "UTF_8" },
             "telnetBackspace": if c.telnet_backspace.selected() == 1 { "CTRL_H" } else { "DEL" },
+            "passwordCleared": c.clear.is_active(),
             "passwordEdited": c.clear.is_active() || !c.change.text().is_empty(),
         });
         editor::review(base, &draft, latest, cancel)
@@ -52,17 +60,21 @@ impl Window {
         if c.editing.borrow().is_none() {
             c.hosts.editor_title.set_label(tr("Add host", "添加主机"));
         }
-        if review["resetPassword"] == true {
-            self.form_error(tr(
-                "The connection changed. Enter the password again.",
-                "连接信息已更改，请重新输入密码。",
-            ));
-        } else if c.change.is_visible() {
+        if review["promptPassword"] == true {
+            self.prompt_password();
+        } else if review["resetPassword"] != true && c.change.is_visible() {
             c.change.set_text(&password);
             if clear && c.clear.is_visible() {
                 c.clear.set_active(true);
             }
         }
+    }
+
+    pub(super) fn prompt_password(&self) {
+        self.form_error(tr(
+            "The connection changed. Enter the password again.",
+            "连接信息已更改，请重新输入密码。",
+        ));
     }
 
     pub(super) fn leave_editor(self: &Rc<Self>) {

@@ -2091,6 +2091,9 @@ fn hosts_parity() {
         card("New node").is_some_and(|h| h["id"] != removed["id"])
     });
 
+    jump_refresh(&ui);
+    editor_refresh(&ui);
+
     // 8. A session that is closed or comes back leaves an open page alone. The cards count it.
     ui.open_target(None, None);
     until("second shell", || {
@@ -2331,4 +2334,120 @@ fn upload_clipboard() {
     assert_eq!(buttons(), 2);
     capture(&ui, &dir, "retry.png");
     ui.shutdown();
+}
+
+fn jump_refresh(ui: &Rc<Window>) {
+    let c = &ui.controls;
+    let saved = c.cards.borrow().clone();
+    let target =
+        json!({"id":"target","auth":"password","address":"node.invalid","port":22,"user":"ops"});
+    let mut via =
+        json!({"id":"via","auth":"password","address":"old.invalid","port":22,"user":"ops"});
+    for original in [None, Some(target.clone())] {
+        c.cards.replace(vec![target.clone(), via.clone()]);
+        ui.open_editor(original.clone());
+        let index = c
+            .keys
+            .jump_candidates
+            .borrow()
+            .iter()
+            .position(|(id, _)| id == "via")
+            .unwrap();
+        c.keys.jump.set_selected(index as u32 + 1);
+        c.change.set_text("typed");
+        via["port"] = (via["port"].as_u64().unwrap() + 1).into();
+        c.conflict_refreshing.set(true);
+        ui.hosts(&json!({"status":"ok","data":{"hosts":[target,via]}}));
+        if original.is_some() {
+            assert!(c.conflict_blocked.get());
+            ui.keep_draft(original);
+        }
+        assert!(c.change.text().is_empty() && c.invalid.is_visible());
+        assert_eq!(c.keys.selected_jump_id(), "via");
+        ui.cancel_editor();
+    }
+    c.cards.replace(saved);
+}
+
+fn editor_refresh(ui: &Rc<Window>) {
+    let c = &ui.controls;
+    let keys = &c.keys;
+    ui.open_editor(None);
+    keys.auth.set_selected(1);
+    until("initial keys", || keys.pending.get().is_none());
+    let generate = |name: &str| {
+        let cmd = json!({"op":"saveKey","name":name,"method":"ed25519"});
+        let request = ui
+            .secret_command(cmd, &[("passphrase", ""), ("pem", "")])
+            .unwrap();
+        keys.pending.set(Some((request, keys::Action::Add)));
+        until("key generated", || keys.pending.get().is_none());
+        keys.records
+            .borrow()
+            .iter()
+            .find(|k| k["name"] == name)
+            .unwrap()
+            .clone()
+    };
+    let first = generate("First");
+    let local = generate("Local");
+    let old_list = json!({"status":"ok","data":{"keys":[first,local]}});
+    let other = generate("Other");
+    let mut original = json!({"id":"target","auth":"key","keyId":first["id"],"name":"Original","address":"node.invalid","port":22,"user":"ops"});
+    let mut latest = original.clone();
+    latest["keyId"] = other["id"].clone();
+    let choose = |key: &Value| {
+        let i = keys
+            .records
+            .borrow()
+            .iter()
+            .position(|k| k["id"] == key["id"])
+            .unwrap();
+        keys.choose.set_selected(i as u32);
+    };
+    for keep in [true, false] {
+        ui.open_editor(Some(original.clone()));
+        until("initial key selected", || keys.pending.get().is_none());
+        // Reproduce the cached list from before the other editor added its key.
+        ui.key_result(keys::Action::List, &old_list);
+        c.name.set_text("Local name");
+        if keep {
+            ui.keep_draft(Some(latest.clone()));
+        } else {
+            ui.open_editor(Some(latest.clone()));
+        }
+        until("reloaded keys", || keys.pending.get().is_none());
+        assert_eq!(
+            keys.selected().map(|k| k["id"].clone()),
+            Some(other["id"].clone())
+        );
+        let mut command = json!({});
+        keys.apply(&mut command, false).unwrap();
+        assert_eq!(command["keyId"], other["id"]);
+    }
+    ui.open_editor(Some(original.clone()));
+    until("local choice", || keys.pending.get().is_none());
+    choose(&local);
+    ui.keep_draft(Some(latest));
+    until("local choice kept", || keys.pending.get().is_none());
+    assert_eq!(keys.selected().unwrap()["id"], local["id"]);
+    ui.open_editor(None);
+    keys.auth.set_selected(1);
+    until("switch to key", || keys.pending.get().is_none());
+    choose(&local);
+    keys.auth.set_selected(0);
+    assert_eq!(ui.review_host(&Value::Null, false)["ask"], false);
+    ui.open_editor(Some(original.clone()));
+    c.protocol.set_selected(2);
+    c.startup_command.set_text("exec bash");
+    ui.keep_draft(Some(original.clone()));
+    c.protocol.set_selected(0);
+    until("key after switching back", || keys.pending.get().is_none());
+    assert_eq!(keys.auth.selected(), 1);
+    assert_eq!(keys.selected().unwrap()["id"], first["id"]);
+    assert_eq!(c.startup_command.text(), "exec bash");
+    original["auth"] = "unsupported".into();
+    ui.cancel_editor();
+    ui.open_editor(Some(original));
+    assert!(!c.hosts.editing_page());
 }

@@ -26,6 +26,7 @@ public sealed partial class MainWindow
     private void ShowList()
     {
         if (hostWrite) return;
+        if (networksVisible) CloseNetworkPage();
         cancelKey = null;
         ClearHostPassword();
         editorFocus = null;
@@ -64,7 +65,7 @@ public sealed partial class MainWindow
     };
 
     private void EditHost(RemoteHost? original, bool delete = false, JsonElement merged = default,
-        string? editedPassword = null, bool resetPassword = false)
+        string? editedPassword = null, bool promptPassword = false)
     {
         if (original?.Config == true || hostWrite || !browsing || modal || host.Closing) return;
         ClearHostPassword();
@@ -82,7 +83,6 @@ public sealed partial class MainWindow
         TransportFields? transport = null;
         Action<System.Text.Json.Nodes.JsonObject>? login = null;
         Func<string?>? password = null;
-        Action? refreshJumps = null;
         if (delete)
         {
             fields.Children.Add(new TextBlock { Text = original!.Label, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
@@ -160,11 +160,10 @@ public sealed partial class MainWindow
                     ["user"] = user.Text, ["port"] = port.Text, ["tmux"] = multiplexer?.SelectedIndex == 1,
                     ["passwordEdited"] = editor.Password() != null
                 };
-                transport.Apply(values);
-                editor.Apply(values);
-                return ReviewHost(original, values, latest, cancel);
+                transport.Apply(values, snapshot: true);
+                string? keyName = editor.Snapshot(values, latest?.KeyId);
+                return ReviewHost(original, values, latest, cancel, keyName);
             };
-            refreshJumps = editor.Refresh;
             transport.Bind(fields, user, port, credentials, multiplexer, editor.Startup, editor.Jump, LayoutFields);
         }
         var issue = new StackPanel { Spacing = 8, Visibility = Visibility.Collapsed };
@@ -178,7 +177,7 @@ public sealed partial class MainWindow
         if (!delete) SubmitOnEnter(fields, () => { if (connect.IsEnabled) Submit(true); });
         save.Click += (_, _) => Submit(false);
         cancel.Click += (_, _) => LeaveHost(true);
-        if (resetPassword)
+        if (promptPassword)
         {
             issue.Visibility = Visibility.Visible;
             issue.Children.Add(Bar(Strings.RoutePassword, false));
@@ -197,6 +196,15 @@ public sealed partial class MainWindow
             issue.StartBringIntoView();
         }
 
+        void Keep(RemoteHost? latest)
+        {
+            if (editPage != fields || reviewHost == null) return;
+            var review = reviewHost(latest, false);
+            if (review.Field("merged") is not { ValueKind: JsonValueKind.Object } values) { Warning("read"); return; }
+            EditHost(latest, merged: values, editedPassword: review.Flag("resetPassword") ? null : password!(),
+                promptPassword: review.Flag("promptPassword"));
+        }
+
         void Refresh()
         {
             if (hostWrite) return;
@@ -204,13 +212,8 @@ public sealed partial class MainWindow
             {
                 if (editPage != fields || hostWrite) return;
                 if (error != "" && error != "unsupported") { Warning(error); return; }
-                refreshJumps?.Invoke();
-                if (original == null)
-                {
-                    connect.IsEnabled = save.IsEnabled = true;
-                    issue.Visibility = Visibility.Collapsed;
-                    return;
-                }
+                // Review against the jump that was selected before the read.
+                if (original == null) { Keep(null); return; }
                 var latest = savedHosts?.Find(h => h.Id == original.Id);
                 if (latest == null && (error != "" || delete)) { Warning(error != "" ? error : "missing"); return; }
                 if (delete) { EditHost(latest, true); return; }
@@ -221,21 +224,21 @@ public sealed partial class MainWindow
                 {
                     var review = reviewHost!(latest, false);
                     issue.Children.Add(new TextBlock { Text = Strings.Latest, FontWeight = FontWeights.SemiBold });
-                    issue.Children.Add(new TextBlock { Text = review.Str("summary"), TextWrapping = TextWrapping.Wrap });
+                    var summary = new TextBlock { Text = review.Str("summary"), TextWrapping = TextWrapping.Wrap };
+                    issue.Children.Add(summary);
+                    if (latest.NetworkId != "" && !networkEntries.ContainsKey(latest.NetworkId))
+                        ReadNetworks(ok =>
+                        {
+                            if (ok && editPage == fields && reviewHost != null && summary.Parent == issue)
+                                summary.Text = reviewHost(latest, false).Str("summary");
+                        });
                     var load = new Button { Content = Strings.LoadSaved };
                     load.Click += (_, _) => { if (editPage == fields) EditHost(latest); };
                     choices.Children.Add(load);
                 }
                 else issue.Children.Add(new TextBlock { Text = Strings.DeletedHost, TextWrapping = TextWrapping.Wrap });
                 var keep = new Button { Content = latest == null ? Strings.ImportAction("add") : Strings.KeepDraft };
-                keep.Click += (_, _) =>
-                {
-                    if (editPage != fields || reviewHost == null) return;
-                    var review = reviewHost(latest, false);
-                    if (review.Field("merged") is not { ValueKind: JsonValueKind.Object } values) { Warning("read"); return; }
-                    bool reset = review.Flag("resetPassword");
-                    EditHost(latest, merged: values, editedPassword: reset ? null : password!(), resetPassword: reset);
-                };
+                keep.Click += (_, _) => Keep(latest);
                 choices.Children.Add(keep);
                 issue.Children.Add(choices);
                 Root.UpdateLayout();
@@ -315,6 +318,6 @@ public sealed partial class MainWindow
         Root.UpdateLayout();
         EnterPage(HostEditor);
         FocusHosts();
-        if (resetPassword) issue.StartBringIntoView();
+        if (promptPassword) issue.StartBringIntoView();
     }
 }

@@ -29,14 +29,15 @@ public sealed partial class MainWindow
         return field;
     }
 
-    private (Action<JsonObject> Apply, Func<string?> Password, Action<bool> Route, Action Refresh, TextBox Startup,
+    private (Action<JsonObject> Apply, Func<string?> Password, Action<bool> Route,
+        Func<JsonObject, string?, string?> Snapshot, TextBox Startup,
         ComboBox Jump) EditLogin(StackPanel page, StackPanel credentials,
         RemoteHost? original, RemoteHost? initial, ComboBox? multiplexer, TransportFields transport, TextBox address,
         string? editedPassword)
     {
         string[] modes = ["password", "key", "agent"];
         var auth = Choices(Strings.Authentication, modes.Select(Strings.AuthName).ToArray());
-        auth.SelectedIndex = Array.IndexOf(modes, initial?.Telnet == true ? "password" : initial?.Auth ?? "password");
+        auth.SelectedIndex = Array.IndexOf(modes, initial?.Auth is null or "none" ? "password" : initial.Auth);
         credentials.Children.Add(auth);
         // The saved password is never shown. An empty field leaves it alone.
         var secret = Columns(2);
@@ -215,24 +216,16 @@ public sealed partial class MainWindow
 
         var choices = new List<RemoteHost>();
         var jump = Choices(Strings.JumpHost);
-        void RefreshJumps()
-        {
-            if (jump.SelectedIndex == 0) selectedId = "";
-            else if (jump.SelectedIndex > 0) selectedId = choices[jump.SelectedIndex - 1].Id;
-            jump.Items.Clear();
-            choices.Clear();
-            jump.Items.Add(Strings.NoMux);
-            if (savedHosts != null)
-                foreach (var h in savedHosts.Where(h => h.Id != original?.Id && !h.Telnet))
-                {
-                    choices.Add(h);
-                    jump.Items.Add(h.Name == "" ? h.Target : $"{h.Name}  ·  {h.Target}");
-                }
-            int index = choices.FindIndex(h => h.Id == selectedId);
-            jump.SelectedIndex = selectedId == "" ? 0 : index < 0 ? -1 : index + 1;
-            jump.PlaceholderText = Strings.JumpMissing;
-        }
-        RefreshJumps();
+        jump.Items.Add(Strings.NoMux);
+        if (savedHosts != null)
+            foreach (var h in savedHosts.Where(h => h.Id != original?.Id && !h.Telnet))
+            {
+                choices.Add(h);
+                jump.Items.Add(h.Name == "" ? h.Target : $"{h.Name}  ·  {h.Target}");
+            }
+        int jumpIndex = choices.FindIndex(h => h.Id == selectedId);
+        jump.SelectedIndex = selectedId == "" ? 0 : jumpIndex < 0 ? -1 : jumpIndex + 1;
+        jump.PlaceholderText = Strings.JumpMissing;
         page.Children.Add(jump);
         NetworkSelector(page, networkId, address, jump,
             () => jump.SelectedIndex > 0 && jump.SelectedIndex <= choices.Count ? choices[jump.SelectedIndex - 1] : null,
@@ -248,6 +241,22 @@ public sealed partial class MainWindow
             void UpdateCommand() => startup.IsEnabled = multiplexer.SelectedIndex == 0;
             multiplexer.SelectionChanged += (_, _) => UpdateCommand();
             UpdateCommand();
+        }
+        string? Snapshot(JsonObject values, string? latestKey)
+        {
+            // Hidden SSH controls keep their values during a switch to Telnet.
+            values["auth"] = auth.SelectedIndex >= 0 ? modes[auth.SelectedIndex] : "";
+            values["keyId"] = keyId;
+            values["startupCommand"] = startup.Text;
+            values["networkId"] = networkId;
+            values["jumpHostId"] = selectedId;
+            values["passwordCleared"] = cleared && password.Password.Length == 0;
+            if (selectedId != "")
+            {
+                values["jump"] = JumpValues(choices.Find(h => h.Id == selectedId));
+                values["refreshedJump"] = JumpValues(savedHosts?.Find(h => h.Id == selectedId));
+            }
+            return available.Find(k => k.Id == latestKey)?.Name;
         }
         void Apply(JsonObject args)
         {
@@ -282,7 +291,7 @@ public sealed partial class MainWindow
             sameEndpoint = same;
             UpdatePassword();
         }
-        return (Apply, Password, Route, RefreshJumps, startup, jump);
+        return (Apply, Password, Route, Snapshot, startup, jump);
     }
 
     private static Border KeyRemovalPrompt(string name, JsonElement users, bool changed, Action cancel, Action confirm)

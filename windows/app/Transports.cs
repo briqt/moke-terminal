@@ -70,13 +70,13 @@ public sealed partial class MainWindow
             Update();
         }
 
-        internal void Apply(JsonObject args)
+        internal void Apply(JsonObject args, bool snapshot = false)
         {
             args["protocol"] = Telnet ? "telnet" : Mosh ? "mosh" : "ssh";
             args["telnetCharset"] = charset.SelectedIndex == 1 ? "GB18030" : "UTF_8";
             args["telnetBackspace"] = erase.SelectedIndex == 1 ? "CTRL_H" : "DEL";
             args["loginCommand"] = login.Text;
-            if (!Telnet) args["forwardPorts"] = forwards.Text;
+            if (snapshot || !Telnet) args["forwardPorts"] = forwards.Text;
         }
     }
 
