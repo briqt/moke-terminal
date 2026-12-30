@@ -237,37 +237,50 @@ impl Networks {
         self.bind(setup).await
     }
 
-    /// An explicit connection or a newly opened network panel may replace a
-    /// failed root. Polling and replies to earlier requests never restart it.
+    /// Bind before dispatching a new request. Polling, cancellation and
+    /// replies to earlier requests never restart a failed helper.
     async fn ensure(
         &self,
         setup: impl FnOnce() -> io::Result<Options> + Send + 'static,
     ) -> Result<()> {
         let observed = self.current();
-        let _operation = self.lifecycle.lock().await;
+        let operation = self.lifecycle.lock().await;
         if self.binding.lock().unwrap().shutdown {
             return Err("closed");
         }
-        if let Some(host) = self.current() {
-            if !host.lost.load(Ordering::Acquire)
-                || !observed.as_ref().is_some_and(|old| Arc::ptr_eq(old, &host))
-            {
-                return self.active().map(drop);
-            }
-            if !matches!(
+        if let Some(host) = self.current()
+            && host.lost.load(Ordering::Acquire)
+            && observed.as_ref().is_some_and(|old| Arc::ptr_eq(old, &host))
+            && !matches!(
                 tokio::time::timeout(Duration::from_secs(4), self.drain_locked()).await,
                 Ok(Ok(()))
-            ) {
-                return Err("bridgeLost");
-            }
+            )
+        {
+            return Err("bridgeLost");
         }
         // A preceding retry can drain the failed root but fail to open the
         // store. Shutdown is checked under the binding lock again in bind.
-        self.bind(setup).await.map_err(|code| match code {
-            "read" => "networkRead",
-            "busy" => "BUSY",
-            _ => code,
-        })
+        if self.current().is_none() {
+            self.bind(setup).await.map_err(|code| match code {
+                "read" => "networkRead",
+                "busy" => "BUSY",
+                _ => code,
+            })?;
+        }
+        let root = self.current().ok_or("bridgeLost")?.root;
+        drop(operation);
+        // Even a successful open returns before startup has installed the
+        // retirement barriers. A device lookup at that point would be refused.
+        let ready = tokio::time::timeout(Duration::from_secs(2), self.network.listed()).await;
+        if !self.current().is_some_and(|host| host.root == root) {
+            return Err("bridgeLost");
+        }
+        self.active()?;
+        match ready {
+            Ok(true) => Ok(()),
+            Ok(false) => Err("bridgeLost"),
+            Err(_) => Err("networkRead"),
+        }
     }
 
     async fn bind(

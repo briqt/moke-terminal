@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use super::*;
-use crate::network::{self, Networks};
+use crate::network;
 
 /// Open, close and watch must be observed in order. No device lookup or
 /// retirement should hold up cancellation, the host list or another network.
@@ -34,20 +34,6 @@ impl Jobs {
     }
 }
 
-/// A restored session can be the first user of a network. Only the owner
-/// that wins the open acquires the profile lock.
-pub(super) async fn ensure(networks: &Networks, data: Access) -> Result<()> {
-    match networks.active() {
-        Ok(_) => Ok(()),
-        Err("NOT_INITIALIZED") => match networks.open(move || data.options()).await {
-            Err("busy") => networks.active().map(drop),
-            Err("read") => Err("networkRead"),
-            result => result,
-        },
-        Err(code) => Err(code),
-    }
-}
-
 impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
     pub(super) fn network(&mut self, c: Command) {
         let shared = self.shared.clone();
@@ -58,15 +44,6 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             let id = c.id;
             let deadline = shared.deadline();
             let result = work::guarded(async move {
-                if c.cancel.load(Ordering::Acquire) {
-                    return Err("cancelled");
-                }
-                if matches!(
-                    c.op,
-                    Op::NetworkSave | Op::NetworkDelete | Op::NetworkLogout | Op::NetworkDevices
-                ) {
-                    ensure(&networks, data.clone()).await?;
-                }
                 let command = network::Command {
                     op: c.op,
                     args: &c.args,
@@ -107,7 +84,7 @@ fn a_pending_device_query_does_not_delay_login_cancellation_or_listing_hosts() {
     alone(async |w| {
         let limit = Duration::from_secs(5);
         let data = Access::new(|| Some(ProfileData::Temporary(crate::unix::storage::temporary())));
-        tokio::time::timeout(limit, ensure(&w.desktop.networks, data))
+        tokio::time::timeout(limit, w.desktop.networks.open(move || data.options()))
             .await
             .unwrap()
             .unwrap();

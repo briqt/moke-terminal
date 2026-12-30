@@ -235,3 +235,64 @@ fn lost_during_logout() {
 fn lost_during_retirement_write() {
     lost_during("RetireWrite");
 }
+
+#[test]
+fn retrying_a_device_query_rebinds_the_failed_root() {
+    use crate::protocol::Op;
+
+    let _binding = TEST_BINDING.lock().unwrap();
+    let first = helper("Peers");
+    let replacement = helper("Never");
+    let record = Record::default();
+    let d = desktop();
+    let n = &d.networks;
+    let scenario = async {
+        let cancel = AtomicBool::new(false);
+        let saved = d
+            .catalog
+            .save_network(
+                &d.network,
+                &json!({
+                    "name":"tail","kind":"TAILSCALE","controlUrl":"https://control.invalid",
+                    "deviceName":"client"
+                }),
+                Default::default(),
+                &cancel,
+            )
+            .await
+            .unwrap();
+        let id = saved["id"].as_str().unwrap();
+        n.open(setup(&first, &record, None)).await.unwrap();
+        assert!(d.network.listed().await);
+        let original = n.current().unwrap();
+        original
+            .store
+            .local(&NetCall::MarkerWrite { network: id.into() })
+            .unwrap();
+        let deadline = || tokio::time::Instant::now() + Duration::from_secs(5);
+        let request = || {
+            n.command(
+                &d.catalog,
+                Command {
+                    op: Op::NetworkDevices,
+                    args: &saved,
+                    secret: None,
+                    cancelled: &cancel,
+                },
+                deadline(),
+                setup(&replacement, &record, None),
+            )
+        };
+        assert!(request().await.is_err());
+        assert!(original.lost.load(Ordering::Acquire));
+        assert_eq!(request().await.unwrap(), json!({"items":[]}));
+        assert!(n.current().unwrap().root.serial > original.root.serial);
+        n.close(deadline()).await.unwrap();
+        d.catalog.finish().await;
+    };
+    d.handle().block_on(async {
+        tokio::time::timeout(Duration::from_secs(12), scenario)
+            .await
+            .unwrap();
+    });
+}

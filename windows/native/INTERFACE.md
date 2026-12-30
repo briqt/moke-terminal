@@ -987,10 +987,11 @@ helper must be installed next to the application as `moke-netbridge.exe`.
 
 The `data` of a successful status result has a `state`. For `closed`, `closing`
 or `failed`, discard previous entries. A failed helper cannot restart on the
-same root. Discard its tickets and relays. Reopening the network panel or
-connecting through a selected network can bind a fresh root after the old
-process, state callbacks and leases drain. A lost result after dispatch has
-unknown effect. Never replay a call or switch to a direct route.
+same root. Discard its tickets and relays. A new connection, page watch,
+device query or edit can bind a fresh root once the old process, state
+callbacks and leases drain. The new root resumes durable retirement.
+A lost result after dispatch has unknown effect. Never replay a call or
+switch to a direct route.
 
 `idle` means the root is open without a helper. `running` means the helper is
 present. Both include a kernel snapshot version and a `networks` array.
@@ -1027,6 +1028,7 @@ Passwords and registration keys are absent from the listing.
   to register with a key. Only the top-level `value` supplies a password
   or registration key. Return the saved ID. A save is not a login receipt.
 - `networkWatch` takes a boolean `on` indicating page visibility.
+  Wait for a successful watch before polling or opening the device picker.
   `networkStatus` reports the current attempt, including a presentation
   code on failure. Use that same code at connection time.
 - `networkLoginUrl` takes `id`, `attempt` and `auto`. Consume the optional
