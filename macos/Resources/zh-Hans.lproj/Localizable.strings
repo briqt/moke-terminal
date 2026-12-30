@@ -305,4 +305,6 @@
 "importFinish" = "完成";
 "importKeyUse" = "使用密钥";
 "importSkip" = "跳过";
-"importStored" = "已导入主机";
+"importKeysTitle" = "选择私钥";
+"importStoredOne" = "已导入 1 台主机。";
+"importStored" = "已导入 %d 台主机。";

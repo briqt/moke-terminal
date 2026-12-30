@@ -48,6 +48,7 @@ private final class ImportDocument: NSStackView {
     private var summaries = [Payload]()
     private var needed = [Payload]()
     private var agreed = Set<String>()
+    private var imported = 0
     private var choosing = false
 
     init(host: Host, only: String?, paths: [String]) {
@@ -174,6 +175,7 @@ private final class ImportDocument: NSStackView {
 
     private func load(changed: Bool = false) {
         revision = ""
+        submit.isEnabled = false
         send(source("importPreview")) { panel, reply in
             guard reply.ok else {
                 panel.submit.isEnabled = false
@@ -324,17 +326,28 @@ private final class ImportDocument: NSStackView {
             panel.needed = result.data["keys"] as? [Payload] ?? []
             if panel.needed.isEmpty { panel.leave(); return }
             panel.choosing = true
-            panel.title = label("chooseKey")
+            panel.imported = Int(result.data.number("added") + result.data.number("updated"))
+            panel.title = label("importKeysTitle")
             panel.keys.isHidden = true
             panel.keyScroll.isHidden = true
             panel.cancel.title = label("importFinish")
             panel.submit.isHidden = true
             panel.send(["op":"keys"]) { view, result in
-                view.summaries = result.data["keys"] as? [Payload] ?? []
+                guard result.ok, let keys = result.data["keys"] as? [Payload] else {
+                    view.keyListFailed(result.string("code"))
+                    return
+                }
+                view.summaries = keys
                 view.nextKey()
-                if !result.ok { view.warn(hostError(result.string("code"))) }
             }
+            if panel.pending == nil { panel.keyListFailed("busy") }
         }
+    }
+
+    private func keyListFailed(_ code: String) {
+        agreed.removeAll()
+        nextKey()
+        warn(hostError(code, defaultKey: "keyRead"))
     }
 
     private func nextKey() {
@@ -342,7 +355,8 @@ private final class ImportDocument: NSStackView {
         clear()
         warn("")
         guard let file = needed.first else { leave(); return }
-        append(NSTextField(labelWithString: label("importStored")))
+        let count = imported == 1 ? label("importStoredOne") : String(format: label("importStored"), imported)
+        append(NSTextField(labelWithString: count))
         append(line(label("importKeyPick")))
         let path = file.string("path")
         append(line(path.isEmpty ? file.string("name") : path))
@@ -366,6 +380,8 @@ private final class ImportDocument: NSStackView {
             name.stringValue = file.string("name")
             pass.placeholderString = label("passphrase")
             pass.setAccessibilityLabel(label("passphrase"))
+            pass.target = self
+            pass.action = #selector(readKey)
             append(name)
             append(pass)
             append(HostButton(label("importHosts")) { [weak self] in self?.readKey() })
@@ -380,8 +396,8 @@ private final class ImportDocument: NSStackView {
         if agreed.remove(path) != nil { readKey() }
     }
 
-    private func readKey() {
-        guard let file = needed.first, pending == nil else { return }
+    @objc private func readKey() {
+        guard let file = needed.first, !file.string("path").isEmpty, pending == nil else { return }
         let args: Payload = ["op":"saveKey", "method":"file", "reuse":true, "remember":false,
                              "name":name.stringValue, "path":file.string("path"), "passphrase":pass.stringValue]
         pass.discardSecret()

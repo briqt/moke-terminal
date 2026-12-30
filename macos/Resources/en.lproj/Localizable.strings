@@ -301,8 +301,10 @@
 "importKeys" = "Also import private keys";
 "importKeysNote" = "Private keys are stored encrypted on this device.";
 "importKeyPick" = "Import each private key or choose a saved key for the hosts shown.";
-"importChanged" = "Saved hosts or the SSH configuration changed. Check the updated list before importing.";
+"importChanged" = "Saved hosts or the SSH configuration changed. The list was updated. Check it before importing.";
 "importFinish" = "Done";
 "importKeyUse" = "Use Key";
 "importSkip" = "Skip";
-"importStored" = "Hosts imported";
+"importKeysTitle" = "Select Private Keys";
+"importStoredOne" = "1 host imported.";
+"importStored" = "%d hosts imported.";

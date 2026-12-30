@@ -325,7 +325,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
     private let configHelp = NSTextField(wrappingLabelWithString: "")
     private let importButton = HostButton(label("importHosts"))
     private var importPanel: ConfigImport?
-    private weak var filePicker: NSOpenPanel?
+    private var filePicker: NSOpenPanel?
     private let configAction = HostButton("")
     private var showHidden = false
     private var readingDetails = false
@@ -356,7 +356,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
     required init?(coder: NSCoder) { fatalError() }
 
     fileprivate func importHosts(only: String? = nil, paths: [String] = []) {
-        guard let window, importPanel == nil, form == nil, window.attachedSheet == nil else { return }
+        guard let window, filePicker == nil, importPanel == nil, form == nil, window.attachedSheet == nil else { return }
         let panel = ConfigImport(host: host, only: only, paths: paths)
         importPanel = panel
         window.beginSheet(panel)
@@ -367,15 +367,19 @@ private func formatLastConnection(_ millis: UInt64) -> String {
     }
 
     @objc private func importFile() {
-        guard let window, filePicker == nil, form == nil else { return }
+        guard let window, filePicker == nil, importPanel == nil, form == nil, window.attachedSheet == nil else { return }
         let picker = NSOpenPanel()
         picker.allowsMultipleSelection = true
         picker.canChooseDirectories = false
         filePicker = picker
         picker.beginSheetModal(for: window) { [weak self, weak picker] response in
             guard let self, let picker, filePicker === picker else { return }
+            let paths = response == .OK ? picker.urls.filter(\.isFileURL).map(\.path) : []
+            // The completion can run while the file picker is still the attached sheet.
+            picker.orderOut(nil)
             filePicker = nil
-            if response == .OK { importHosts(paths: picker.urls.map(\.path)) }
+            guard !paths.isEmpty else { return }
+            importHosts(paths: paths)
         }
     }
 
@@ -1159,7 +1163,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
                 y = bottom
                 col = 0
                 let actionWidth = configAction.superview == nil ? 0 : configAction.frame.width
-                let importWidth = importButton.superview == nil ? 0 : importButton.frame.width + 8
+                let importWidth = importButton.superview == nil ? 0 : importButton.frame.width + (actionWidth > 0 ? 8 : 0)
                 importButton.frame.origin = NSPoint(x: width - inset - actionWidth - importWidth, y: y)
                 configTitle.frame = NSRect(x: inset, y: y, width: max(0, available - actionWidth - importWidth - 8), height: 26)
                 configAction.frame.origin = NSPoint(x: width - inset - actionWidth, y: y)

@@ -11,7 +11,7 @@ use std::{
 
 #[derive(Clone, Copy)]
 enum Step {
-    Preview,
+    Preview { changed: bool },
     Import,
     Keys,
     Read,
@@ -43,6 +43,7 @@ pub(super) struct Panel {
     groups: RefCell<Vec<gtk::CheckButton>>,
     lines: RefCell<HashMap<u64, Line>>,
     waiting: Cell<Option<(u64, Step)>>,
+    imported: Cell<u64>,
     needed: RefCell<VecDeque<Value>>,
     saved: RefCell<Vec<Value>>,
     key_name: gtk::Entry,
@@ -152,7 +153,7 @@ impl Window {
         let panel = Panel::new(self, only, files);
         self.import.replace(Some(panel.clone()));
         panel.dialog.present(Some(&self.window));
-        panel.load();
+        panel.load(false);
     }
 
     pub(super) fn import_result(&self, id: u64, event: &Value) -> bool {
@@ -243,6 +244,7 @@ impl Panel {
             groups: RefCell::default(),
             lines: RefCell::default(),
             waiting: Cell::default(),
+            imported: Cell::default(),
             needed: RefCell::default(),
             saved: RefCell::default(),
             key_name: gtk::Entry::builder()
@@ -252,6 +254,11 @@ impl Panel {
                 .placeholder_text(tr("Key passphrase", "私钥口令"))
                 .build(),
         });
+        panel.pass.connect_activate(glib::clone!(
+            #[weak]
+            panel,
+            move |_| panel.read_key()
+        ));
         panel.cancel.connect_clicked(glib::clone!(
             #[weak]
             panel,
@@ -304,7 +311,7 @@ impl Panel {
         if ui.closing.get() || self.waiting.get().is_some() {
             return;
         }
-        if matches!(step, Step::Preview | Step::Import) && !self.files.is_empty() {
+        if matches!(step, Step::Preview { .. } | Step::Import) && !self.files.is_empty() {
             command["files"] = json!(self.files);
         }
         self.warn("");
@@ -322,9 +329,10 @@ impl Panel {
             self.warn(message("busy"))
         }
     }
-    fn load(&self) {
+    fn load(&self, changed: bool) {
+        self.revision.take();
         self.submit.set_sensitive(false);
-        self.send(Step::Preview, json!({"op":"importPreview"}));
+        self.send(Step::Preview { changed }, json!({"op":"importPreview"}));
     }
 
     fn reply(self: &Rc<Self>, step: Step, event: &Value) {
@@ -332,27 +340,36 @@ impl Panel {
         if event["status"] != "ok" {
             let code = error_code(event);
             if matches!(step, Step::Import) && code == "conflict" {
-                self.load();
-                self.warn(tr("Saved hosts or the SSH configuration changed. Check the updated list before importing.","主机或 SSH 配置已变更，清单已更新。请确认后再导入。"));
+                self.load(true);
             } else {
                 if matches!(step, Step::Keys) {
-                    self.next_key();
+                    self.key_list_failed(code);
+                    return;
                 }
-                self.warn(if matches!(step, Step::Import | Step::Preview) {
+                self.warn(if matches!(step, Step::Import | Step::Preview { .. }) {
                     message(&format!("import.{code}"))
                 } else {
                     message(code)
                 });
                 if matches!(code, "passphraseRequired" | "wrongPassphrase") {
                     self.pass.grab_focus();
+                } else if matches!(code, "keyExists" | "keyName") {
+                    self.key_name.grab_focus();
+                    self.key_name.select_region(0, -1);
                 }
             }
             return;
         }
         match step {
-            Step::Preview => {
+            Step::Preview { changed } => {
                 self.revision.replace(data["revision"].clone());
                 self.edit(json!({"preview":data,"only":self.only,"chinese":chinese()}));
+                if changed {
+                    self.warn(tr(
+                        "Saved hosts or the SSH configuration changed. The list was updated. Check it before importing.",
+                        "主机或 SSH 配置已变更，清单已更新。请确认后再导入。",
+                    ));
+                }
             }
             Step::Import => {
                 self.needed.replace(items(&data["keys"]).cloned().collect());
@@ -360,15 +377,26 @@ impl Panel {
                     self.dialog.close();
                     return;
                 }
+                self.imported.set(
+                    data["added"].as_u64().unwrap_or_default()
+                        + data["updated"].as_u64().unwrap_or_default(),
+                );
                 self.dialog.set_title(tr("Select private keys", "选择私钥"));
                 self.cancel.set_label(tr("Done", "完成"));
                 self.submit.set_visible(false);
                 self.paths.set_visible(false);
                 self.include.set_visible(false);
                 self.send(Step::Keys, json!({"op":"keys"}));
+                if self.waiting.get().is_none() {
+                    self.key_list_failed("busy");
+                }
             }
             Step::Keys => {
-                self.saved.replace(items(&data["keys"]).cloned().collect());
+                let Some(keys) = data["keys"].as_array() else {
+                    self.key_list_failed("keyRead");
+                    return;
+                };
+                self.saved.replace(keys.clone());
                 self.next_key();
             }
             Step::Read => {
@@ -556,7 +584,8 @@ impl Panel {
             format!("Import {count} hosts")
         };
         self.submit.set_label(&action);
-        self.submit.set_sensitive(count > 0);
+        self.submit
+            .set_sensitive(count > 0 && self.revision.borrow().is_string());
         let files: Vec<_> = items(&state["keys"])
             .map(|k| {
                 word(
@@ -604,6 +633,12 @@ impl Panel {
         }
     }
 
+    fn key_list_failed(self: &Rc<Self>, code: &str) {
+        self.snapshot.borrow_mut()["agreed"] = Value::Null;
+        self.next_key();
+        self.warn(message(code));
+    }
+
     fn next_key(self: &Rc<Self>) {
         self.clear();
         self.pass.set_text("");
@@ -612,9 +647,18 @@ impl Panel {
             self.dialog.close();
             return;
         };
+        let count = self.imported.get();
+        let total = if chinese() {
+            format!("已导入 {count} 台主机。")
+        } else if count == 1 {
+            "1 host imported.".to_owned()
+        } else {
+            format!("{count} hosts imported.")
+        };
+        self.list.append(&note(&total));
         self.list.append(&note(tr(
-            "Hosts imported. Import a private key or choose a saved key for the hosts shown.",
-            "主机已导入。为以下主机导入私钥，或选择已保存的密钥。",
+            "Import a private key or choose a saved key for the hosts shown.",
+            "为以下主机导入私钥，或选择已保存的密钥。",
         )));
         let path = word(&file, "path");
         let title = note(if path.is_empty() {

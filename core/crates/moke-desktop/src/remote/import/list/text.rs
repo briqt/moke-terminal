@@ -122,7 +122,7 @@ pub(super) fn status(row: &Row, waiting: Option<&Row>, zh: bool) -> String {
             let mut label = if zh {
                 format!("更新「{saved}」：{fields}")
             } else {
-                format!("Update “{saved}” · {fields}")
+                format!("Update “{saved}”: {fields}")
             };
             if status == "changedBoth" {
                 label.push_str(if zh {
@@ -153,17 +153,45 @@ pub(super) fn status(row: &Row, waiting: Option<&Row>, zh: bool) -> String {
             } else if zh {
                 format!("经 {via}")
             } else {
-                format!("via {via}")
+                format!("Via {via}")
             }
         }
     }
+}
+
+// Unicode 18.0, DerivedGeneralCategory.txt, category Cf. Combining marks
+// and nonbreaking spaces in file names are part of the displayed text.
+fn is_format(c: char) -> bool {
+    matches!(c,
+        '\u{00ad}'
+            | '\u{0600}'..='\u{0605}'
+            | '\u{061c}'
+            | '\u{06dd}'
+            | '\u{070f}'
+            | '\u{0890}'..='\u{0891}'
+            | '\u{08e2}'
+            | '\u{180e}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{2066}'..='\u{206f}'
+            | '\u{feff}'
+            | '\u{fff9}'..='\u{fffb}'
+            | '\u{110bd}'
+            | '\u{110cd}'
+            | '\u{13430}'..='\u{1343f}'
+            | '\u{1bca0}'..='\u{1bca3}'
+            | '\u{1d173}'..='\u{1d17a}'
+            | '\u{e0001}'
+            | '\u{e0020}'..='\u{e007f}'
+    )
 }
 
 // A configuration file may try to hide or reverse part of a command.
 fn plain(s: &str) -> String {
     let mut out = String::new();
     for c in s.chars() {
-        if c != '\t' && (c.is_control() || c.escape_debug().to_string().starts_with("\\u{")) {
+        if c != '\t' && (c.is_control() || is_format(c)) {
             use std::fmt::Write;
             let _ = write!(out, "\\u{:04X}", c as u32);
         } else {
@@ -251,10 +279,20 @@ pub(super) fn notes(preview: &Value, zh: bool) -> Vec<String> {
             .collect::<Vec<_>>()
             .join(separator);
         notes.push(if zh {
-            format!("{file} 第 {lines} 行无法识别，已跳过。")
+            format!("{file}：第 {lines} 行无法识别，已跳过。")
         } else {
             format!("{file} · Skipped unrecognized lines ({lines}).")
         });
     }
     notes
+}
+
+#[test]
+fn preview_keeps_path_spelling_but_exposes_invisible_controls() {
+    let path = "cd Cafe\u{301}/one\u{a0}two";
+    assert_eq!(plain(path), path);
+    assert_eq!(
+        plain("\u{202e}\u{200b}\u{1b}\u{e0001}"),
+        "\\u202E\\u200B\\u001B\\uE0001"
+    );
 }

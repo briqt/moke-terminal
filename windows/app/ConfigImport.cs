@@ -447,13 +447,17 @@ public sealed partial class MainWindow
         finish.Click += (_, _) => Leave();
         ShowEditor(surface, fields, back, new StackPanel { Children = { FormActions(null, finish) } });
         cancelKey = Leave;
-        Send(problems, done => host.Send("keys", complete: done), result =>
+        if (!Send(problems, done => host.Send("keys", complete: done), result =>
         {
             if (result.Ok()) saved.AddRange(result.Field("data").Field("keys").EnumerateArray().Select(KeyChoice.Read));
-            else Warning(problems, result.Str("code"));
+            else
+            {
+                later.Clear();
+                Warning(problems, result.Str("code"));
+            }
             foreach (var update in refresh) update();
             last = back;
             Next();
-        });
+        })) later.Clear();
     }
 }
