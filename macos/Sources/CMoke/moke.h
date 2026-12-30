@@ -34,6 +34,8 @@ void moke_host_edit_release(char *result);
 // for ANSI 0..15, foreground and background. Returns MOKE_OK on success.
 int32_t moke_palette(const char *id, const char *tone, uint32_t out[18]);
 
+// Stateless UTF-8 JSON. MOKE_MORE reports the size needed for the answer.
+int32_t moke_update(const uint8_t *question, size_t length, uint8_t *out, size_t capacity, size_t *size);
 typedef struct Moke Moke;
 typedef struct { uint64_t code; uint16_t version[4], os[3]; } MokeBuild;
 typedef struct MokeImage MokeImage;

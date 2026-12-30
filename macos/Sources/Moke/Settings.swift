@@ -19,6 +19,7 @@ import UniformTypeIdentifiers
         }
     }
 
+    private let updates = Updates()
     private let host: Host
     private let apply: (Payload) -> Void
     private var pane = Pane.appearance
@@ -59,6 +60,11 @@ import UniformTypeIdentifiers
         let panel = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 540, height: 320),
                              styleMask: [.titled, .closable], backing: .buffered, defer: true)
         super.init(window: panel)
+        updates.save = { [weak self] patch in
+            self?.queued.merge(patch) { _, value in value }
+            self?.flush()
+        }
+        updates.resize = { [weak self] in self?.fit() }
         panel.isReleasedWhenClosed = false
         panel.tabbingMode = .disallowed
         panel.toolbarStyle = .preference
@@ -266,6 +272,10 @@ import UniformTypeIdentifiers
             self.settingsError = reply.ok ? nil : "prefs.readError"
             if reply.ok {
                 self.stored = reply.data
+                if !self.updates.loaded {
+                    self.updates.load(reply.data, in: self.window)
+                    if self.window?.title == Pane.about.title { self.about() }
+                }
                 self.apply(reply.data)
                 self.window?.appearance = NSApp.appearance
             }
@@ -463,7 +473,7 @@ import UniformTypeIdentifiers
         let header = NSStackView(views: [app, links])
         header.orientation = .vertical
         header.alignment = .centerX
-        display(Pane.about.title, [header, NSBox.separator(),
+        display(Pane.about.title, [header, NSBox.separator()] + updates.rows() + [NSBox.separator(),
                                     row("prefs.licenses", NSStackView(views: [notice, open])),
                                     row("prefs.diagnostics", reports)])
         let ticket = generation

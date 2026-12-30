@@ -31,6 +31,8 @@ mod telnet;
 #[cfg(test)]
 mod tests;
 mod transport;
+mod update_http;
+mod updates;
 mod uploads;
 
 use crate::{

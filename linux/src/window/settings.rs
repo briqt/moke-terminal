@@ -18,6 +18,7 @@ enum Request {
 const THEMES: [&str; 3] = ["system", "light", "dark"];
 pub(super) struct Settings {
     pub dialog: adw::PreferencesDialog,
+    pub(super) updates: updates::Updates,
     pub colors: colors::Colors,
     pub theme: adw::ComboRow,
     pub font: adw::SpinRow,
@@ -106,7 +107,10 @@ impl Settings {
             group.add(&row);
             switches.push((key, row));
         }
+        let updates = updates::Updates::new();
+        page.add(&updates.group);
         Self {
+            updates,
             dialog,
             colors,
             theme,
@@ -256,14 +260,9 @@ impl Settings {
 
 impl Window {
     pub(super) fn install_settings(self: &Rc<Self>, bar: &adw::HeaderBar) {
-        let main = gio::Menu::new();
+        self.install_updates(bar);
         let actions = gio::SimpleActionGroup::new();
-        for (name, label) in [
-            ("settings", tr("Settings", "设置")),
-            ("reports", tr("Crash reports", "崩溃记录")),
-            ("about", tr("About Moke Terminal", "关于 Moke Terminal")),
-        ] {
-            main.append(Some(label), Some(&format!("appmenu.{name}")));
+        for name in ["settings", "reports", "about"] {
             let action = gio::SimpleAction::new(name, None);
             action.connect_activate(glib::clone!(
                 #[weak(rename_to=ui)]
@@ -277,13 +276,6 @@ impl Window {
             actions.add_action(&action);
         }
         self.window.insert_action_group("appmenu", Some(&actions));
-        bar.pack_end(
-            &gtk::MenuButton::builder()
-                .menu_model(&main)
-                .icon_name("open-menu-symbolic")
-                .tooltip_text(tr("Main menu", "主菜单"))
-                .build(),
-        );
         let s = &self.settings;
         s.theme.connect_selected_notify(glib::clone!(
             #[weak(rename_to=ui)]
@@ -394,6 +386,7 @@ impl Window {
                     {
                         self.request_hosts_data();
                     }
+                    self.load_updates(data);
                     let scheme = match data["theme"].as_str() {
                         Some("light") => adw::ColorScheme::ForceLight,
                         Some("dark") => adw::ColorScheme::ForceDark,
@@ -432,7 +425,7 @@ impl Window {
         }
         true
     }
-    fn about(&self) {
+    fn about(self: &Rc<Self>) {
         let dialog = adw::AboutDialog::builder()
             .application_name("Moke Terminal")
             .application_icon(crate::storage::APPLICATION)
@@ -440,6 +433,29 @@ impl Window {
             .version(env!("MOKE_VERSION"))
             .license_type(gtk::License::Gpl30)
             .build();
+        let button = &self.settings.updates.button;
+        dialog.add_link(
+            button
+                .label()
+                .as_deref()
+                .unwrap_or(tr("Check for updates", "检查更新")),
+            "moke:updates",
+        );
+        dialog.connect_activate_link(glib::clone!(
+            #[weak(rename_to=ui)]
+            self,
+            #[upgrade_or]
+            false,
+            move |dialog, url| {
+                if url != "moke:updates" {
+                    return false;
+                }
+                dialog.close();
+                ui.show_settings();
+                ui.settings.updates.button.grab_focus();
+                true
+            }
+        ));
         for file in [
             "/usr/share/doc/moke-terminal/copyright",
             "/usr/share/licenses/moke-terminal/copyright",

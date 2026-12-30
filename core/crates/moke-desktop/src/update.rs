@@ -3,7 +3,9 @@
 
 //! Update checks for windows that are not written in Rust, as questions and answers in JSON. The
 //! window makes the requests, and asks again with what has come of them until it gets no other.
+mod panel;
 use moke_domain::update::*;
+pub use moke_domain::update::{Arch, PackageKind, PackageTarget, Platform};
 use serde_json::{Value, json};
 
 /// Seconds from one automatic check to the next.
@@ -13,6 +15,7 @@ const INTERVAL: u64 = 6 * 60 * 60;
 pub fn answer(question: &Value, target: PackageTarget) -> Option<Value> {
     let text = |key: &str| question[key].as_str();
     match text("ask")? {
+        "action" => panel::action(question, target),
         "check" => {
             let current = text("current")?;
             let previews = includes_previews(current, chosen(question)?);
@@ -88,6 +91,9 @@ fn details(
     let contents = body(first).and_then(|text| release_contents(text, tag, target));
     let mut known = json!({});
     if let Some(contents) = contents {
+        if target.platform == Platform::Linux && contents.package_bytes.is_some() {
+            known["download"] = release_files(tag, target)?.package_url.into();
+        }
         known["package"] = contents.package_bytes.is_some().into();
         known["bytes"] = contents.package_bytes.unwrap_or(0).into();
     }
@@ -141,11 +147,58 @@ fn replies(question: &Value) -> Option<Vec<UpdateReply>> {
     question["replies"].as_array()?.iter().map(read).collect()
 }
 
+#[cfg(target_os = "macos")]
+/// What to ask next about an update, or what came of it, as JSON. MORE reports
+/// the size that is needed. Takes no host and runs on any thread.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn moke_update(
+    question: *const u8,
+    len: usize,
+    out: *mut u8,
+    capacity: usize,
+    size: *mut usize,
+) -> i32 {
+    use crate::protocol::{INVALID, MORE, OK, PANIC};
+    use std::{
+        panic::{AssertUnwindSafe, catch_unwind},
+        ptr, slice,
+    };
+    const TARGET: PackageTarget = PackageTarget {
+        platform: Platform::MacOs,
+        arch: if cfg!(target_arch = "aarch64") {
+            Arch::Arm64
+        } else {
+            Arch::X64
+        },
+        kind: PackageKind::Dmg,
+    };
+    catch_unwind(AssertUnwindSafe(|| {
+        if question.is_null() || size.is_null() || (out.is_null() && capacity != 0) {
+            return INVALID;
+        }
+        let question = unsafe { slice::from_raw_parts(question, len) };
+        let Some(answer) = serde_json::from_slice(question)
+            .ok()
+            .and_then(|question| answer(&question, TARGET))
+        else {
+            return INVALID;
+        };
+        let answer = answer.to_string();
+        unsafe { *size = answer.len() };
+        if answer.len() > capacity {
+            return MORE;
+        }
+        unsafe { ptr::copy_nonoverlapping(answer.as_ptr(), out, answer.len()) };
+        OK
+    }))
+    .unwrap_or(PANIC)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const X64: PackageTarget = PackageTarget {
+    pub(super) const X64: PackageTarget = PackageTarget {
         platform: Platform::Windows,
         arch: Arch::X64,
         kind: PackageKind::Exe,
