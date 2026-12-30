@@ -1187,14 +1187,17 @@ import Network
         let row = SessionRow(900, host: ["source":"saved", "id":"box", "name":"this-mac", "address":"127.0.0.1", "tmux":true])
         row.phase = "ready"
         row.stage = "ready"
-        func shown(_ list: Payload, _ name: String) throws -> RemotePicker {
-            row.remote = RemoteList(list)
-            let picker = workspace.remotePicker(row, inline: false)
+        func draw(_ picker: RemotePicker, _ name: String) throws {
             picker.setFrameSize(picker.fittingSize)
             picker.layoutSubtreeIfNeeded()
             guard let picture = picker.bitmapImageRepForCachingDisplay(in: picker.bounds) else { throw Failure.failed("popover") }
             picker.cacheDisplay(in: picker.bounds, to: picture)
             try picture.representation(using: .png, properties: [:])?.write(to: directory.appendingPathComponent("others\(name).png"))
+        }
+        func shown(_ list: Payload, _ name: String) throws -> RemotePicker {
+            row.remote = RemoteList(list)
+            let picker = workspace.remotePicker(row, inline: false)
+            try draw(picker, name)
             return picker
         }
         // Without a session there is one line to read and no empty place for a list.
@@ -1204,11 +1207,27 @@ import Network
             try require(!line.isHiddenOrHasHiddenAncestor && picker.bounds.height < 130 && picker.bounds.width == 430,
                         "\(state) without sessions takes \(picker.bounds.size)")
         }
-        for count in [1, 3, 30] {
-            let items: [Payload] = (1...count).map {
-                ["token":"t\($0)", "name":"session \($0)", "doing":"zsh", "canManage":true, "landing":0]
+        func sessions(_ count: Int) -> Payload {
+            ["state":"known", "generation":1, "canCreate":true, "landing":0, "items":(1...count).map {
+                ["token":"t\($0)", "name":"session \($0)", "doing":"zsh", "canManage":true, "landing":0] as Payload
+            }]
+        }
+        /// What stands around the list is never cut for it.
+        func whole(_ picker: RemotePicker, _ what: String) throws {
+            let around = picker.subviews.flatMap(\.subviews).filter { !($0 is NSScrollView) && !$0.isHidden }
+            for view in around {
+                let parts = (view as? NSStackView)?.arrangedSubviews.filter { !$0.isHidden } ?? [view]
+                for part in parts {
+                    let least = part.intrinsicContentSize.height
+                    try require(part.frame.height >= least && picker.bounds.contains(part.convert(part.bounds, to: picker)),
+                                "\(what): \(type(of: part)) is \(part.frame.height) of \(least) high")
+                }
             }
-            let picker = try shown(["state":"known", "generation":1, "canCreate":true, "landing":0, "items":items], count == 3 ? "" : "-\(count)")
+        }
+        for count in [1, 3, 5, 6, 30] {
+            let items = sessions(count)["items"] as? [Payload] ?? []
+            let picker = try shown(sessions(count), count == 3 ? "" : "-\(count)")
+            try whole(picker, "\(count) sessions")
             guard let table = find(NSTableView.self, in: picker), let scroll = table.enclosingScrollView,
                   let title = find(NSTextField.self, in: picker) else { throw Failure.failed("other sessions") }
             let seen = scroll.convert(scroll.documentVisibleRect, from: table).intersection(scroll.bounds)
@@ -1225,9 +1244,31 @@ import Network
             try require(title.stringValue.contains("this-mac") && title.frame.width >= title.intrinsicContentSize.width, "whole title")
             // It is as high as its lines, up to where they scroll.
             let last = scroll.convert(table.rect(ofRow: count - 1), from: table), left = scroll.contentView.frame.maxY - last.maxY
-            try require(count == 30 ? picker.bounds.height == 380 && left < 0 : (0...12).contains(left),
+            try require(picker.bounds.height == 380 ? count > 3 && left <= 12 : count < 30 && (0...12).contains(left),
                         "\(count) sessions leave \(left) in \(picker.bounds.height)")
+            for (item, name) in [(nil, "create"), (items[0], "rename")] as [(Payload?, String)] {
+                picker.beginEditing(item)
+                guard let editor = find(NSTextField.self, in: picker, { $0.isEditable && !($0 is NSSearchField) }) else {
+                    throw Failure.failed("name to \(name)")
+                }
+                try draw(picker, "-\(count)-\(name)")
+                try require(!editor.isHiddenOrHasHiddenAncestor && editor.stringValue == item?.string("name") ?? "", "name to \(name)")
+                try whole(picker, "\(name) among \(count)")
+                picker.showError(hostError("manage.exists"))
+                try draw(picker, "-\(count)-\(name)-again")
+                try whole(picker, "\(name) again among \(count)")
+                picker.cancelOperation(nil)
+            }
         }
+        // The list can come in while it is open.
+        let picker = try shown(["state":"unreadable", "generation":1, "items":[Payload]()], "-before")
+        let low = picker.bounds.height
+        row.remote = RemoteList(sessions(3))
+        picker.update()
+        try draw(picker, "-after")
+        guard let table = find(NSTableView.self, in: picker), let scroll = table.enclosingScrollView else { throw Failure.failed("list that came in") }
+        try require(picker.bounds.height > low && !scroll.isHidden && scroll.bounds.height >= table.rect(ofRow: 2).maxY, "three sessions in \(scroll.bounds.height)")
+        try whole(picker, "a list that came in")
         log("The other sessions of a host are in sight in a popover")
         // The line below the sessions of a host may cut its own name but not what is known.
         let width = workspace.sidebar.view.frame.width

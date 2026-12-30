@@ -63,10 +63,11 @@ enum RemoteAction {
     private let header = NSTextField(labelWithString: "")
     private let message = NSTextField(wrappingLabelWithString: "")
     private let scroll = NSScrollView()
-    /// The height of all lines, as far as there is room.
+    /// The height of all lines, as far as the views around the list leave room for them.
     private lazy var lines: NSLayoutConstraint = {
         let height = scroll.heightAnchor.constraint(equalToConstant: 0)
-        height.priority = .defaultHigh
+        // They hold on to their own height with .defaultHigh.
+        height.priority = .init(NSLayoutConstraint.Priority.defaultHigh.rawValue - 1)
         return height
     }()
     private let editor = NSTextField()
