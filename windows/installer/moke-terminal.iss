@@ -45,7 +45,9 @@ DisableProgramGroupPage=yes
 SetupIconFile={#PayloadDir}\Moke.ico
 UninstallDisplayIcon={app}\{#Binary}
 SetupMutex={#Identity}.setup
-AppMutex={#Identity}.running
+AppMutex={code:ApplicationMutex}
+Uninstallable=not Updating
+CreateUninstallRegKey=not Updating
 CloseApplications=no
 RestartApplications=no
 WizardStyle=modern
@@ -71,8 +73,21 @@ zh.OnlyOnTheseArchitectures=此安装包适用于 %1。请在 ARM64 设备上使
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
 
 [Icons]
-Name: "{userprograms}\{#Product}"; Filename: "{app}\{#Binary}"; IconFilename: "{app}\{#Binary}"; AppUserModelID: "{#Identity}"
-Name: "{userdesktop}\{#Product}"; Filename: "{app}\{#Binary}"; IconFilename: "{app}\{#Binary}"; AppUserModelID: "{#Identity}"; Tasks: desktopicon
+Name: "{userprograms}\{#Product}"; Filename: "{app}\{#Binary}"; IconFilename: "{app}\{#Binary}"; AppUserModelID: "{#Identity}"; Check: not Updating
+Name: "{userdesktop}\{#Product}"; Filename: "{app}\{#Binary}"; IconFilename: "{app}\{#Binary}"; AppUserModelID: "{#Identity}"; Check: not Updating; Tasks: desktopicon
 
 [Files]
-Source: "{#PayloadDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
+Source: "{#PayloadDir}\*"; DestDir: "{code:Payload}"; Flags: ignoreversion recursesubdirs
+
+[InstallDelete]
+Type: filesandordirs; Name: "{app}\new"; Check: not Updating
+Type: filesandordirs; Name: "{app}\old"; Check: not Updating
+Type: files; Name: "{app}\update.failed"; Check: not Updating
+
+[UninstallDelete]
+Type: filesandordirs; Name: "{app}\new"
+Type: filesandordirs; Name: "{app}\old"
+Type: filesandordirs; Name: "{app}\update"
+Type: files; Name: "{app}\update.failed"
+
+#include "update.iss"

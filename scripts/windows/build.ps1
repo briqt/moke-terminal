@@ -237,7 +237,7 @@ if ($Test) {
 Write-Host '::endgroup::'
 
 Write-Host '::group::Check runtime imports and compile the unsigned installer'
-Copy-Item windows/installer/moke-terminal.iss $out
+Copy-Item windows/installer/moke-terminal.iss,windows/installer/update.iss $out
 Get-VerifiedFile 'https://raw.githubusercontent.com/jrsoftware/issrc/6ef32198ef1f7b7b375cd4b6b90896c2a58eb4c2/Files/Languages/ChineseSimplified.isl' `
     "$out\ChineseSimplified.isl" 'e0b0b350e2245f3c5e65586dfe43d574f6e7f06f2261149aba284954b3fc9a8d'
 Get-VerifiedFile 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe' `

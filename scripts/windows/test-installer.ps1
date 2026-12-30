@@ -174,6 +174,69 @@ function Test-Window([bool]$Busy) {
     }
 }
 
+function Test-Update([string]$Case) {
+    $ticket = [guid]::NewGuid().ToString('N')
+    $name = "com.mokelabs.terminal.update.$ticket"
+    $prepared = [Threading.EventWaitHandle]::new($false, 'ManualReset', "$name.prepared")
+    $consent = [Threading.EventWaitHandle]::new($false, 'ManualReset', "$name.consent")
+    $ready = [Threading.EventWaitHandle]::new($false, 'ManualReset', "$name.ready")
+    $locked = $null
+    $process = $null
+    $log = "$out\update-$Case.log"
+    try {
+        $busy = [Threading.Mutex]::new($false, 'com.mokelabs.terminal.running')
+        $before = (Get-FileHash $app).Hash
+        Set-ItemProperty $key DisplayVersion '0.0.1'
+        $arguments = "/update /ticket=$ticket /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /LOG=`"$log`""
+        $process = Start-Process $installer[0].FullName -PassThru -ArgumentList $arguments
+        if (!$prepared.WaitOne(45000) -or $process.HasExited -or !(Test-Path "$dir\new\MokeTerminal.exe")) {
+            throw 'Setup did not stage alongside the running version'
+        }
+        if ((Get-FileHash $app).Hash -ne $before) { throw 'Running version changed' }
+        if ($Case -eq 'locked') {
+            $locked = [IO.File]::OpenRead("$dir\moke_win.dll")
+        } elseif ($Case -eq 'early') {
+            # A harmless child that exits without a window or a ready signal.
+            Copy-Item "$env:SystemRoot\System32\whoami.exe" "$dir\new\MokeTerminal.exe" -Force
+        } elseif ($Case -eq 'invalid') {
+            [IO.File]::WriteAllBytes("$dir\new\MokeTerminal.exe", [byte[]](1,2,3))
+        }
+        $busy.Dispose()
+        [void]$consent.Set()
+        if (!$process.WaitForExit(95000) -or $process.ExitCode) { throw "Update failed: $Case" }
+        if ($locked) { $locked.Dispose() }
+        $expected = if ($Case -eq 'success') { $version } else { '0.0.1' }
+        if ((Get-ItemProperty $key).DisplayVersion -cne $expected -or (Get-FileHash $app).Hash -ne $before) {
+            throw "Unexpected version after $Case"
+        }
+        if ($ready.WaitOne(0) -ne ($Case -eq 'success')) { throw "Unexpected ready signal after $Case" }
+        if ((Test-Path "$dir\new") -or (Test-Path "$dir\old")) { throw 'Staging directory left over' }
+        if ((Test-Path "$dir\update.failed") -ne ($Case -in 'early','invalid')) { throw 'Unexpected retry state' }
+        $timer = [Diagnostics.Stopwatch]::StartNew()
+        do {
+            $windows = @(Get-Process MokeTerminal -ErrorAction SilentlyContinue | Where-Object {
+                $_.Path -eq $app -and $_.MainWindowHandle -ne 0
+            })
+            if ($timer.Elapsed.TotalSeconds -gt 45) { throw "No window after $Case" }
+            if (!$windows.Count) { Start-Sleep -Milliseconds 100 }
+        } until ($windows.Count)
+        if ($windows.Count -ne 1 -or !$windows[0].CloseMainWindow() -or !$windows[0].WaitForExit(30000)) {
+            throw "Cannot close the window after $Case"
+        }
+        Write-Host "Update $Case passed"
+    } catch {
+        Get-Content $log -Tail 30 -ErrorAction SilentlyContinue
+        throw
+    } finally {
+        if ($busy) { $busy.Dispose() }
+        if ($locked) { $locked.Dispose() }
+        if ($process) { $process.Dispose() }
+        $consent.Dispose()
+        $prepared.Dispose()
+        $ready.Dispose()
+    }
+}
+
 if ((Test-Path $dir) -or (Test-Path $menu) -or (Test-Path $key)) { throw 'Expected a clean runner' }
 $failure = $null
 try {
@@ -190,6 +253,12 @@ try {
         python -I "$PSScriptRoot\check-imports.py" $dir $installer[0].FullName --arch $Arch --installed
         if ($LASTEXITCODE) { throw 'Installed import check failed' }
         Test-Window ($phase -eq 'reinstall')
+    }
+    if ($env:GITHUB_ACTIONS -eq 'true') {
+        foreach ($case in 'locked','invalid','early') {
+            if (Test-Path "$dir\update.failed") { Remove-Item -LiteralPath "$dir\update.failed" }
+            Test-Update $case
+        }
     }
 } catch {
     $failure = $_
