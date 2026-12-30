@@ -444,7 +444,6 @@ internal static unsafe class Program
         regular.BeginSelection(21);
         if (!regular.Snapshot(Parse("""{"host":"a","source":"saved","tmux":true,"attempt":4,"stage":"ready","destination":"shell"}""")))
             throw new Exception("Shell did not keep its connection");
-        if (regular.Persists) throw new Exception("A plain shell was said to outlive its connection");
         regular.FinishSelection(Parse("""{"status":"ok"}"""));
         if (!regular.AcceptsInput || regular.Pending || regular.Reopens(mux))
             throw new Exception("Regular shell was treated as unanswered");
@@ -460,7 +459,6 @@ internal static unsafe class Program
             (ulong)beforeSwitch["paneSample"] != 0 || (ulong)regular.PasteTarget()["paneSample"] != 3 ||
             (ulong)regular.PasteTarget()["attempt"] != 4 || !regular.AcceptsInput)
             throw new Exception("Paste target did not follow the observed pane");
-        if (!regular.Persists) throw new Exception("A remote session was said to end with its connection");
         if (!regular.ReuseOnly) throw new Exception("A live shell could be replaced");
         regular.BeginSelection(22);
         if (!regular.Snapshot(Parse("""{"host":"a","source":"saved","tmux":true,"attempt":7,"stage":"login","destination":"remote"}""")) ||
@@ -660,62 +658,17 @@ internal static unsafe class Program
          "jump":{"id":"a-jump","name":"gate","address":"jump.invalid","port":2222,"user":"v"}}
         """)) ?? throw new Exception("Missing configured host with a jump host");
 
-    // Closing a connection must name its host and say what happens to the programs.
-    private static void CheckDisconnectNotes()
+    // The words come from the shared layer, which has its own tests. This is the way there and back.
+    private static void CheckCloseNote()
     {
-        bool zh = Strings.Language == "zh";
-        string ends = zh ? "将断开与「box」的连接，其中的程序会被终止。" :
-            "The connection to box will close and its programs will be terminated.";
-        string unsure = zh ? "服务器未响应。断开与「box」的连接后，其中的程序可能仍在运行，且无法重新连接到该会话。" :
-            "The server isn't responding. If you close the connection to box, its programs may keep running, and you won't be able to reconnect to this session.";
-        string keeps = zh ? "将断开与「box」的连接，远端会话仍会运行。" :
-            "The connection to box will close. Its remote sessions will keep running.";
-
-        // The destination is empty on a host without remote sessions.
-        static CloseEffect Closing(string protocol, string destination, string wait = "", string stage = "ready")
+        string many = string.Concat(Enumerable.Repeat("box", 300));
+        foreach (string name in new[] { "box", many })
         {
-            bool telnet = protocol == "telnet";
-            string tmux = destination.Length > 0 ? "true" : "false";
-            var row = new Connection(RemoteHost.Read(Parse($$"""
-                {"source":"saved","id":"a","revision":"r1","name":"box","address":"example.invalid","port":22,"protocol":"{{protocol}}",
-                 "user":"{{(telnet ? "" : "u")}}","auth":"{{(telnet ? "none" : "password")}}","tmux":{{tmux}} }
-                """)) ?? throw new Exception("Missing " + protocol));
-            row.Begin(1);
-            if (!row.Snapshot(Parse($$"""
-                {"host":"a","source":"saved","attempt":9,"tmux":{{tmux}},"destination":"{{destination}}","stage":"{{stage}}"}
-                """))) throw new Exception("Missing session of " + protocol);
-            return row.Closing(wait);
+            var host = new JsonObject { ["name"] = name, ["stage"] = "ready", ["destination"] = "", ["moshWait"] = "" };
+            string note = Strings.CloseNote(new() { ["local"] = null, ["hosts"] = new JsonArray(host) });
+            if (note.Split('\n') is not [_, var last] || !last.Contains(name)) throw new Exception($"Said “{note}”");
         }
-        void Says(string expected, CloseEffect effect)
-        {
-            if (Strings.CloseNote(effect, ["box"]) is var note && note != expected) throw new Exception($"Said “{note}”, not “{expected}”");
-            // A shell on a host with remote sessions reads the same.
-            if (expected.Length > 0 && Strings.DisconnectNote("box", "", false, effect) != expected) throw new Exception("Two wordings for " + effect);
-        }
-        Says(ends, Closing("ssh", ""));
-        Says(ends, Closing("ssh", "shell"));
-        Says(keeps, Closing("ssh", "remote"));
-        Says(ends, Closing("telnet", ""));
-        Says(ends, Closing("mosh", ""));
-        Says(ends, Closing("mosh", "shell"));
-        foreach (string wait in new[] { "first", "server", "ack", "offline", "unreachable" })
-        {
-            Says(unsure, Closing("mosh", "", wait));
-            Says(unsure, Closing("mosh", "shell", wait));
-            Says(keeps, Closing("mosh", "remote", wait));
-        }
-        // Nothing runs before the session is ready, so there is nothing to ask.
-        foreach (string protocol in new[] { "ssh", "mosh", "telnet" })
-            foreach (string stage in new[] { "connecting", "opening", "disconnected" })
-                if (Closing(protocol, "", "", stage) != CloseEffect.None) throw new Exception($"Asked about {protocol} while {stage}");
-        if (Closing("ssh", "pending", "", "selecting") != CloseEffect.None) throw new Exception("Asked before a remote session was chosen");
-
-        foreach (string[] hosts in new string[][] { ["one"], ["one", "two"], ["one", "two", "three"] })
-            foreach (var effect in new[] { CloseEffect.Ends, CloseEffect.Unsure, CloseEffect.Keeps })
-                if (Strings.CloseNote(effect, hosts) is var note && hosts.Any(h => note.Split(h).Length != 2))
-                    throw new Exception("Host missing from " + note);
-        string many = Strings.CloseNote(CloseEffect.Ends, ["one", "two", "three", "four", "five"]);
-        if (many.Contains("four") || !many.Contains(zh ? "5" : "2 more")) throw new Exception(many);
+        if (Strings.CloseNote(new() { ["hosts"] = new JsonArray() }) != "") throw new Exception("Asked about nothing");
     }
 
     // The entries of the shortcut table, and nothing else, may be taken from a focused terminal.
@@ -978,7 +931,7 @@ internal static unsafe class Program
         CheckImportKeys();
         CheckTerminalKeys();
         CheckConfiguredJump();
-        CheckDisconnectNotes();
+        CheckCloseNote();
         CheckSettingsKeys();
         Expect(WindowLayout.CaptionPixels(0, 1.25), 40);
         Expect(WindowLayout.CaptionPixels(49, 1.5), 49);

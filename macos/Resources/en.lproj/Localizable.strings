@@ -18,10 +18,8 @@
 "trust" = "Trust and Connect";
 "connecting" = "Connecting…";
 "ended" = "Ended";
-"closeSession" = "Close session?";
+"closeSession" = "Close this session?";
 "closeWindow" = "Close window?";
-"running" = "A running program will be terminated.";
-"unknown" = "Unable to confirm whether a program is running.";
 "pasteTitle" = "Paste %llu lines of text?";
 "pasteLine" = "Paste 1 line of text?";
 "pasteNote" = "The current program will run the pasted text line by line.";
@@ -142,9 +140,6 @@
 "clients" = "%ld connections";
 "askDisconnect" = "Disconnect?";
 "disconnect" = "Disconnect";
-"remoteUncertain" = "Couldn't verify the remote session. Only this connection will close.";
-"disconnectRemote" = "The remote session will keep running.";
-"disconnectPlain" = "The connection to this host will close.";
 "find" = "Find in Terminal";
 "screenOnly" = "Current screen only";
 "older" = "Previous Match";

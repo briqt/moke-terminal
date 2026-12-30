@@ -1222,18 +1222,15 @@ impl Window {
         c.answer.set_sensitive(accepted.is_none());
     }
 
-    pub(super) fn confirm_close(self: &Rc<Self>, view: u64) {
+    pub(super) fn confirm_close(self: &Rc<Self>, view: u64, note: &str) {
         self.confirming.set(true);
         let dialog = destructive(
             if view == 0 {
                 tr("Close window?", "关闭窗口？")
             } else {
-                tr("Close session?", "关闭会话？")
+                tr("Close this session?", "关闭此会话？")
             },
-            tr(
-                "Connections will close and local programs may stop.",
-                "连接将断开，本机程序可能会结束。",
-            ),
+            note,
             "close",
             tr("Close", "关闭"),
         );

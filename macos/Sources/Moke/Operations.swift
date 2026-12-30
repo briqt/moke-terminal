@@ -2,6 +2,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import AppKit
+import CMoke
+
+/// What closing them ends, empty if nothing is lost. `answer` is what the host said of it.
+@MainActor func closeNote(_ rows: [SessionRow], _ answer: Payload) -> String {
+    var question = answer
+    question["hosts"] = rows.filter { $0.target != nil }.map { row -> Payload in
+        ["name":row.group, "stage":row.stage, "destination":row.destination, "moshWait":row.state.string("moshWait")]
+    }
+    return sharedWords(for: question) { moke_close_note($0, $1, $2, $3, $4) }
+}
 
 @MainActor final class SessionAction: NSMenuItem {
     private let run: () -> Void

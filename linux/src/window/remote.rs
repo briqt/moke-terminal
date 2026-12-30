@@ -675,7 +675,8 @@ impl Window {
                 return true;
             };
             let cmd = json!({"op":"close","view":view,"attempt":attempt,"closeToken":token});
-            if data["action"] == "close" {
+            let note = self.close_note(view, json!({ "check": data }));
+            if data["action"] == "close" || note.is_empty() {
                 if force {
                     self.request(cmd);
                 } else {
@@ -683,22 +684,9 @@ impl Window {
                 }
                 return true;
             }
-            let body = if data["unknown"] == true {
-                tr(
-                    "The remote session state is unknown.",
-                    "无法确认远端会话状态。",
-                )
-            } else if data["name"].as_str().is_some_and(|name| !name.is_empty()) {
-                tr(
-                    "The remote session will continue running.",
-                    "远端会话将继续运行。",
-                )
-            } else {
-                tr("Remote programs may stop.", "远端程序可能会结束。")
-            };
             let dialog = destructive(
                 tr("Disconnect?", "断开连接？"),
-                body,
+                &note,
                 "disconnect",
                 tr("Disconnect", "断开连接"),
             );

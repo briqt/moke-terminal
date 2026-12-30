@@ -129,6 +129,8 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         });
     }
 
+    /// What runs in the shells of this computer. What closing a session on a host ends is known
+    /// from its row.
     pub(super) fn foreground(&mut self, c: &Command) -> Result<()> {
         let view = c.view;
         if view != 0
@@ -141,15 +143,22 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         let panes = self.panes.values_mut();
         let asked: Vec<_> = panes
             .filter(|p| !self.hidden.contains_key(&p.view) && (view == 0 || p.view == view))
-            .map(|p| tokio::spawn(p.foreground()))
+            .filter(|p| p.remote.is_none())
+            .map(|p| (tokio::spawn(p.foreground()), p.process.clone()))
             .collect();
         let shared = self.shared.clone();
         let id = c.id;
         tokio::spawn(async move {
             let (mut running, mut unknown) = (0, 0);
-            for one in asked {
+            let mut program = None;
+            for (one, process) in asked {
                 match one.await.unwrap_or(Foreground::Unknown) {
-                    Foreground::Running => running += 1,
+                    Foreground::Running => {
+                        running += 1;
+                        if let Some(process) = process.filter(|_| view != 0) {
+                            program = process.program().await;
+                        }
+                    }
                     Foreground::Unknown => unknown += 1,
                     Foreground::Idle => (),
                 }
@@ -159,7 +168,8 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                 (0, _) => "unknown",
                 _ => "running",
             };
-            let data = json!({"running":running,"unknown":unknown,"state":state});
+            let data = json!({"running":running,"unknown":unknown,"state":state,
+                "program":program.unwrap_or_default()});
             shared.events.complete(id, Ok(Some(data)));
         });
         Ok(())

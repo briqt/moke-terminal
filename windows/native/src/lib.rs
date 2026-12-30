@@ -659,6 +659,30 @@ pub unsafe extern "C" fn moke_detail(
     }))
     .unwrap_or(0)
 }
+/// What closing sessions ends, see `session::closing`. Follows the rule of `moke_detail` for the
+/// length. Zero if nothing is lost. Takes no host and runs on any thread.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn moke_close_note(
+    question: *const u8,
+    len: usize,
+    chinese: i32,
+    out: *mut u16,
+    units: usize,
+) -> usize {
+    catch_unwind(AssertUnwindSafe(|| {
+        if question.is_null() || out.is_null() {
+            return 0;
+        }
+        let (question, out) = unsafe {
+            (
+                slice::from_raw_parts(question, len),
+                slice::from_raw_parts_mut(out, units),
+            )
+        };
+        moke_desktop::session::closing::copy_note(question, chinese != 0, out)
+    }))
+    .unwrap_or(0)
+}
 /// Where a failure is shown: 0 nowhere, 1 in place, 2 over the page.
 /// Takes no host and runs on any thread.
 #[unsafe(no_mangle)]

@@ -103,18 +103,20 @@ extension SessionRow {
     /// What goes on in it, in the words that every desktop app has for that.
     var news: String {
         let parts = state.filter { ["message","seconds","program","detail","percent","idle","directory"].contains($0.key) }
-        guard let row = try? JSONSerialization.data(withJSONObject: parts) else { return "" }
-        let chinese = Bundle.main.preferredLocalizations.first?.hasPrefix("zh") == true
         let elapsed = UInt64(max(0, (ContinuousClock.now - told).components.seconds))
-        var text = [UInt16](repeating: 0, count: 512)
-        while true {
-            let count = row.withUnsafeBytes { bytes in
-                moke_detail(bytes.bindMemory(to: UInt8.self).baseAddress, row.count, elapsed, chinese ? 1 : 0,
-                            &text, text.count)
-            }
-            if count <= text.count { return String(decoding: text[..<count], as: UTF16.self) }
-            text = [UInt16](repeating: 0, count: count)
-        }
+        return sharedWords(for: parts) { moke_detail($0, $1, elapsed, $2, $3, $4) }
+    }
+}
+
+/// Words that every desktop app has in common, for what is told in JSON.
+@MainActor func sharedWords(for payload: Payload, _ find: (UnsafePointer<UInt8>?, Int, Int32, UnsafeMutablePointer<UInt16>, Int) -> Int) -> String {
+    guard let data = try? JSONSerialization.data(withJSONObject: payload) else { return "" }
+    let chinese: Int32 = Bundle.main.preferredLocalizations.first?.hasPrefix("zh") == true ? 1 : 0
+    var text = [UInt16](repeating: 0, count: 512)
+    while true {
+        let count = data.withUnsafeBytes { find($0.bindMemory(to: UInt8.self).baseAddress, data.count, chinese, &text, text.count) }
+        if count <= text.count { return String(decoding: text[..<count], as: UTF16.self) }
+        text = [UInt16](repeating: 0, count: count)
     }
 }
 

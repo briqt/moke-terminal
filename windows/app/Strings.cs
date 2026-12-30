@@ -56,11 +56,6 @@ internal static partial class Strings
     internal static string CloseSession => Zh ? "关闭会话" : "Close session";
     internal static string ConfirmSession => Zh ? "关闭此会话？" : "Close this session?";
     internal static string ConfirmWindow => Zh ? "关闭窗口？" : "Close window?";
-    internal static string Running(string name) => Zh ? $"{name} 正在运行，关闭后将被终止。" : $"{name} is running and will be terminated.";
-    internal static string RunningCount(int count) => Zh ? $"{count} 个会话中有程序正在运行，关闭后将被终止。" :
-        count == 1 ? "A program is running in one session and will be terminated." :
-        $"Programs are running in {count} sessions and will be terminated.";
-    internal static string Unknown => Zh ? "无法确认是否有程序在运行。" : "Couldn't confirm whether a program is running.";
     internal static string Close => Zh ? "关闭" : "Close";
     internal static string Cancel => Zh ? "取消" : "Cancel";
     internal static string Undo => Zh ? "撤销" : "Undo";
@@ -147,4 +142,5 @@ internal static partial class Strings
     }
 
     internal static string Detail(JsonElement state, long elapsed) => Native.Detail(state, elapsed, Zh);
+    internal static string CloseNote(System.Text.Json.Nodes.JsonObject question) => Native.CloseNote(question, Zh);
 }

@@ -18,10 +18,8 @@
 "trust" = "信任并连接";
 "connecting" = "连接中…";
 "ended" = "已结束";
-"closeSession" = "关闭会话？";
+"closeSession" = "关闭此会话？";
 "closeWindow" = "关闭窗口？";
-"running" = "关闭将终止正在运行的程序。";
-"unknown" = "无法确认是否有程序在运行。";
 "pasteTitle" = "粘贴 %llu 行文本？";
 "pasteLine" = "粘贴 1 行文本？";
 "pasteNote" = "当前程序会逐行执行粘贴的内容。";
@@ -142,9 +140,6 @@
 "clients" = "已有 %ld 个连接";
 "askDisconnect" = "断开连接？";
 "disconnect" = "断开连接";
-"remoteUncertain" = "无法确认远端会话状态。仅断开本机连接。";
-"disconnectRemote" = "远端会话将继续运行。";
-"disconnectPlain" = "将断开与此主机的连接。";
 "find" = "查找终端内容";
 "screenOnly" = "仅查找当前屏幕";
 "older" = "上一处";

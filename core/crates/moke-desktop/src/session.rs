@@ -3,6 +3,7 @@
 
 //! What every terminal session of a desktop app has in common.
 
+pub mod closing;
 pub mod list;
 pub mod status;
 
@@ -12,6 +13,17 @@ use moke_vt::{Palette, Size};
 
 /// So many rows above the screen each session keeps.
 pub const HISTORY: usize = 10_000;
+
+/// Copies a text for an app that wants UTF-16. Returns how many units it takes, and copies them if
+/// there is room for all.
+#[cfg(any(windows, target_os = "macos"))]
+fn copy_text(text: &str, out: &mut [u16]) -> usize {
+    let text: Vec<_> = text.encode_utf16().collect();
+    if let Some(out) = out.get_mut(..text.len()) {
+        out.copy_from_slice(&text);
+    }
+    text.len()
+}
 
 /// A session of this computer. One of a host gets its target when it is opened.
 pub fn seed(id: String, size: Size, palette: Palette) -> Seed {

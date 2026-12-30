@@ -728,6 +728,9 @@ import Network
         try wait("foreground") { text.contains("foreground running") }
         workspace.closeCurrent()
         try wait("running asks") { workspace.awaitingConfirmation }
+        let ends = workspace.card.flatMap { find(NSTextField.self, in: $0) { $0.stringValue.contains("cat") } }
+        try require(ends != nil, "names what ends")
+        try capture(workspace, directory.appendingPathComponent("close-running.png"))
         workspace.respond(false)
         try require(workspace.rows.count == 2, "cancel close")
         workspace.terminal.sendKey?(8, 99, 4)
@@ -847,6 +850,9 @@ import Network
         try wait("first remote session") { row.stage == "ready" && row.remoteName == "work" && row.remote.items.count == 1 }
         workspace.closeCurrent()
         try wait("question before it is disconnected") { workspace.awaitingConfirmation }
+        let keeps = workspace.card.flatMap { find(NSTextField.self, in: $0) { $0.stringValue.contains("work") && $0.stringValue.contains(row.group) } }
+        try require(keeps != nil, "names what goes on")
+        try capture(workspace, directory.appendingPathComponent("remote-close.png"))
         workspace.respond(true)
         try wait("disconnected session leaves") { !workspace.rows.contains(row) }
         let attempt = row.attempt

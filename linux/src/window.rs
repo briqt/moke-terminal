@@ -1196,7 +1196,8 @@ impl Window {
         } else if let Some((check, view, _)) = self.checking.get()
             && check == id
         {
-            self.finish_check(id, view, ok && event["data"]["state"] == "idle");
+            let local = if ok { &event["data"] } else { &Value::Null };
+            self.finish_check(id, view, local);
         } else {
             let mut panes = self.panes.borrow_mut();
             let pane = panes.iter_mut().find(|p| p.opening == id);
@@ -1276,7 +1277,7 @@ impl Window {
         }
         let id = self.next();
         if self.host.command(id, command.to_string().as_bytes()) != protocol::OK {
-            self.confirm_close(view);
+            self.confirm_close(view, &self.close_note(view, json!({"local":null})));
             return;
         }
         self.checking.set(Some((id, view, force)));
@@ -1289,14 +1290,32 @@ impl Window {
                 move || {
                     if ui.checking.get() == Some((id, view, force)) {
                         ui.retire(id);
-                        ui.finish_check(id, view, false);
+                        ui.finish_check(id, view, &Value::Null);
                     }
                 }
             ),
         );
     }
 
-    fn finish_check(self: &Rc<Self>, id: u64, view: u64, idle: bool) {
+    /// What closing one session or the window, which is 0, ends. Empty if nothing is lost.
+    fn close_note(&self, view: u64, mut question: Value) -> String {
+        let panes = self.panes.borrow();
+        let closes = panes.iter().filter(|p| view == 0 || p.view == view);
+        let hosts = closes.filter_map(|p| {
+            let host = p.group.as_deref()?;
+            let name = self.host_name(host).unwrap_or_else(|| p.address.clone());
+            Some(json!({"name":name,"stage":p.session["stage"],
+                "destination":p.session["destination"],"moshWait":p.session["moshWait"]}))
+        });
+        question["hosts"] = hosts.collect();
+        if view != 0 && question["hosts"] != json!([]) {
+            // It has no shell of this computer.
+            question.as_object_mut().unwrap().remove("local");
+        }
+        moke_desktop::session::closing::note(&question, chinese())
+    }
+
+    fn finish_check(self: &Rc<Self>, id: u64, view: u64, local: &Value) {
         let Some((expected, target, force)) = self.checking.get() else {
             return;
         };
@@ -1308,12 +1327,13 @@ impl Window {
         if view != 0 && !self.panes.borrow().iter().any(|p| p.view == view) {
             return;
         }
-        if idle && !force && view > 0 && self.panes.borrow().len() > 1 {
+        let note = self.close_note(view, json!({ "local": local }));
+        if !note.is_empty() {
+            self.confirm_close(view, &note);
+        } else if !force && view > 0 && self.panes.borrow().len() > 1 {
             self.unconfirmed_close(view, json!({"op":"close","view":view}));
-        } else if idle {
-            self.close(view);
         } else {
-            self.confirm_close(view);
+            self.close(view);
         }
     }
     fn close(&self, view: u64) {

@@ -416,14 +416,9 @@ pub fn detail(row: &Value, elapsed: u64, chinese: bool) -> String {
 /// takes, and copies them if there is room for all. Zero if there is no such row.
 #[cfg(any(windows, target_os = "macos"))]
 pub fn copy_detail(row: &[u8], elapsed: u64, chinese: bool, out: &mut [u16]) -> usize {
-    let Ok(row) = serde_json::from_slice(row) else {
-        return 0;
-    };
-    let text: Vec<_> = detail(&row, elapsed, chinese).encode_utf16().collect();
-    if let Some(out) = out.get_mut(..text.len()) {
-        out.copy_from_slice(&text);
-    }
-    text.len()
+    serde_json::from_slice(row).map_or(0, |row| {
+        super::copy_text(&detail(&row, elapsed, chinese), out)
+    })
 }
 
 #[cfg(test)]

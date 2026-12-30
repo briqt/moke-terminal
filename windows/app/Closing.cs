@@ -27,8 +27,22 @@ public sealed partial class MainWindow
         undoDeadline.Tick += (_, _) => UpdateUndo();
     }
 
-    private static CloseEffect Effect(SessionRow row) =>
-        row.Remote?.Closing(row.State.Str("moshWait")) ?? CloseEffect.None;
+    // What closing them ends, in the words of every desktop app. Empty if nothing is lost.
+    private string CloseNote(IEnumerable<SessionRow> closing, string? key = null, JsonElement answer = default)
+    {
+        var hosts = new JsonArray();
+        foreach (var row in closing)
+            if (row.Remote is { } remote)
+                hosts.Add((JsonNode)new JsonObject
+                {
+                    ["name"] = remote.Target.GroupLabel(groupNames), ["stage"] = remote.Pending ? "selecting" : remote.Stage,
+                    ["destination"] = row.State.Str("destination"), ["moshWait"] = row.State.Str("moshWait")
+                });
+        var question = new JsonObject { ["hosts"] = hosts };
+        // No answer is told apart from no question.
+        if (key != null) question[key] = answer.ValueKind == JsonValueKind.Undefined ? null : JsonNode.Parse(answer.GetRawText());
+        return Strings.CloseNote(question);
+    }
 
     private void RequestClose(SessionRow? row, bool forceCheck = false)
     {
@@ -66,37 +80,27 @@ public sealed partial class MainWindow
                     return;
                 }
                 disconnect = proof;
-                if (!proof.Ask || Effect(row) == CloseEffect.None)
+                message = CloseNote([row], "check", data);
+                if (!proof.Ask || message == "")
                 {
                     CommitClose(requireUndo: !confirmClose && remote.Stage != "disconnected");
                     return;
                 }
-                message = Strings.DisconnectNote(remote.Target.GroupLabel(groupNames), proof.Name, proof.Unknown, Effect(row));
             }
             else if (row != null)
             {
                 bool lastVisible = sessions.Count(s => !s.Hidden) == 1;
-                if ((!forceCheck && !lastVisible && !ask.IsOn) || data.Str("state") == "idle")
+                message = CloseNote([row], row.Remote == null ? "local" : null, data);
+                if ((!forceCheck && !lastVisible && !ask.IsOn) || message == "")
                 {
                     CommitClose(requireUndo: !forceCheck && !lastVisible);
                     return;
                 }
-                message = row.Remote is { } direct ? Strings.CloseNote(Effect(row), [direct.Target.GroupLabel(groupNames)]) :
-                    data.Str("state") == "running" && data.Str("program") is { Length: > 0 } program
-                        ? Strings.Running(program) : Strings.Unknown;
             }
             else
             {
-                int count = data.Int("running");
-                bool unknown = !result.Ok() || data.Int("unknown", 1) > 0;
-                List<string> notes = [];
-                if (count > 0) notes.Add(Strings.RunningCount(count));
-                if (unknown) notes.Add(Strings.Unknown);
-                notes.AddRange(sessions.Where(s => !s.Hidden && Effect(s) != CloseEffect.None)
-                    .GroupBy(Effect, s => s.Remote!.Target.GroupLabel(groupNames)).OrderBy(g => g.Key)
-                    .Select(g => Strings.CloseNote(g.Key, [.. g.Distinct()])));
-                if (notes.Count == 0) { CommitClose(); return; }
-                message = string.Join("\n", notes);
+                message = CloseNote(sessions.Where(s => !s.Hidden), "local", result.Ok() ? data : default);
+                if (message == "") { CommitClose(); return; }
             }
             host.Phase = ClosePhase.Confirming;
             Confirm.Content = disconnect != null ? Strings.Disconnect : Strings.Close;
@@ -121,7 +125,7 @@ public sealed partial class MainWindow
         else if (row?.Remote != null)
         {
             // A direct connection has no local foreground process to inspect.
-            if (Effect(row) == CloseEffect.None) CommitClose();
+            if (CloseNote([row]) == "") CommitClose();
             else Inspected(default);
         }
         else if (!host.Send("foreground", row?.Id ?? 0, complete: Inspected))

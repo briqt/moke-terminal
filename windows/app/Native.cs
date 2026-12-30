@@ -71,6 +71,24 @@ internal static unsafe partial class Native
     }
     [LibraryImport(Dll)]
     private static partial nuint moke_detail(byte* row, nuint length, ulong elapsed, int chinese, char* text, nuint units);
+    [LibraryImport(Dll)]
+    private static partial nuint moke_close_note(byte* question, nuint length, int chinese, char* text, nuint units);
+
+    // Empty if nothing is lost.
+    internal static string CloseNote(JsonObject question, bool chinese)
+    {
+        byte[] data = System.Text.Encoding.UTF8.GetBytes(question.ToJsonString());
+        var buffer = new char[512];
+        while (true)
+        {
+            int length;
+            fixed (byte* bytes = data)
+            fixed (char* text = buffer)
+                length = checked((int)moke_close_note(bytes, (nuint)data.Length, chinese ? 1 : 0, text, (nuint)buffer.Length));
+            if (length <= buffer.Length) return new string(buffer, 0, length);
+            buffer = new char[length];
+        }
+    }
 
     // The second line of a session, so many seconds after its last event.
     internal static string Detail(JsonElement row, long elapsed, bool chinese)

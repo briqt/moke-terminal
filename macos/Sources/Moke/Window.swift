@@ -1063,8 +1063,9 @@ import CMoke
         let decide: (Payload) -> Void = { [weak self] reply in
             guard let self, self.inspection == ticket else { return }
             self.inspection = nil
-            let running = reply.data.number("running") > 0
-            let unknown = !reply.ok || reply.data.number("unknown") > 0
+            // A session on a host has no shell of this computer.
+            let local: Payload = row?.target == nil ? ["local":reply.ok ? reply.data : NSNull()] : [:]
+            let note = closeNote(row.map { [$0] } ?? self.rows, local)
             let close: (Bool) -> Void = { [weak self] guarded in
                 guard let self else { return }
                 if let row {
@@ -1076,12 +1077,12 @@ import CMoke
                 } else { self.finish() }
             }
             let reversible = row != nil && self.rows.count > 1
-            if (!force && reversible && !self.confirmClose) || (!running && !unknown) {
+            if (!force && reversible && !self.confirmClose) || note.isEmpty {
                 close(reversible && !force)
                 return
             }
             self.panel(label(row != nil ? "closeSession" : "closeWindow"),
-                       detail: label(running ? "running" : "unknown"), confirm: label("close"),
+                       detail: note, confirm: label("close"),
                        destructive: true, accept: { close(false) }, reject: { [weak self] in
                 guard let self else { return }
                 self.checking = false
@@ -1422,11 +1423,9 @@ extension Workspace {
                 guard row.attempt == attempt, self.rows.contains(row) else { self.remoteCloseError(row); return }
                 self.sendClose(row, requireUndo: needsUndo, token: token)
             }
-            if action == "close" { commit(guarded); return }
-            let text = reply.data["unknown"] as? Bool == true ? label("remoteUncertain") :
-                [row.group, reply.data.string("name")].filter { !$0.isEmpty }.joined(separator:" · ") + "\n" +
-                label(row.destination == "remote" ? "disconnectRemote" : "disconnectPlain")
-            self.panel(label("askDisconnect"),detail:text,confirm:label("disconnect"),
+            let note = closeNote([row], ["check":reply.data])
+            if action == "close" || note.isEmpty { commit(guarded); return }
+            self.panel(label("askDisconnect"),detail:note,confirm:label("disconnect"),
                        destructive:true,accept:{ commit(false) },reject:{ [weak self] in
                 guard let self else { return }
                 self.checking = false
