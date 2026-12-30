@@ -791,7 +791,8 @@ fun ListRow(
     mark: @Composable () -> Unit,
     title: String,
     subtitle: CharSequence?,
-    onClick: () -> Unit,
+    /** Null for a row that leads nowhere at the moment. */
+    onClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
     /** Counts at the end of the second line. Keep each one whole when space is tight. */
     kept: List<String> = emptyList(),
@@ -801,8 +802,6 @@ fun ListRow(
     maxLines: Int = 1,
     /** What is shown in the middle, or in front. */
     current: Boolean = false,
-    /** Something the user gave a name, among others of its kind. */
-    strong: Boolean = false,
     /** Over, but still there to open. */
     faded: Boolean = false,
     enabled: Boolean = true,
@@ -821,8 +820,9 @@ fun ListRow(
             .then(if (dragging) Modifier.shadow(6.dp, MokeShapes.card) else Modifier)
             .then(if (dragging) Modifier.clip(MokeShapes.card).background(MaterialTheme.colorScheme.surfaceContainerHigh) else Modifier.segment(current))
             .then(
-                if (longClick != null) Modifier.combinedClickable(enabled, onClickLabel, onClick = onClick, onLongClick = longClick)
-                else Modifier.clickable(enabled, onClickLabel, onClick = onClick)
+                if (longClick != null) Modifier.combinedClickable(enabled, onClickLabel, onClick = onClick ?: {}, onLongClick = longClick)
+                else if (onClick != null) Modifier.clickable(enabled, onClickLabel, onClick = onClick)
+                else Modifier
             )
             // 拖动检测要排在点击之后（更靠内，先拿到事件）：点击的长按判定一触发就吞掉后续事件，排在前面拖动就收不到。
             .then(dragHandle ?: Modifier)
@@ -840,7 +840,6 @@ fun ListRow(
                 Text(
                     title, textModifier,
                     style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = if (strong) FontWeight.Medium else FontWeight.Normal,
                     color = if (faded) muted else MaterialTheme.colorScheme.onSurface,
                     maxLines = maxLines, overflow = cut,
                 )

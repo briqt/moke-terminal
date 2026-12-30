@@ -213,6 +213,12 @@ class RemoteListTest {
         }
         suspend fun toSession(ts: TermSession) { toSessions(); tap(ts.displayTitle.value); inFront(ts) }
         suspend fun switcher() = tap(text(R.string.session_switch))
+        /** The page of all sessions at the host of [ts], from its row in the list. */
+        suspend fun manage(ts: TermSession) {
+            tap(text(R.string.action_more_of, ts.displayTitle.value))
+            tap(text(R.string.tmux_open))
+            until { shows(text(R.string.tmux_title, ts.host.label)) }
+        }
     }
     private fun onPage(work: suspend Page.() -> Unit) = onApplication(::Page) {
         work()
@@ -608,7 +614,7 @@ class RemoteListTest {
         // It is open from now on, while it is still on its way as well.
         toSessions()
         until { count(1) }
-        tap(heading)
+        manage(ts)
         until { row("agent") == listOf("agent", text(R.string.tmux_opened)) }
     }
 
@@ -624,7 +630,7 @@ class RemoteListTest {
         // The list it got first is older than its terminal, and nobody looks on this page.
         connect(late, null)
         ServerWithSessions.inside[late.connectionId] = "agent"
-        tap(heading)
+        manage(ts)
         until { row("agent") == listOf("agent", text(R.string.tmux_opened)) }
         tap("agent")
         inFront(late)
@@ -660,7 +666,7 @@ class RemoteListTest {
         inFront(astray)
         // While the terminal is still starting, it can only lead back to that same attempt.
         toSessions()
-        tap(heading)
+        manage(ts)
         tap("agent")
         inFront(astray)
         assertEquals(listOf(ts, astray), sessions)
@@ -668,7 +674,7 @@ class RemoteListTest {
         connect(astray, null)
         assertEquals(TmuxPresence.Pending, astray.tmuxState.value.presence)
         toSessions()
-        tap(heading)
+        manage(ts)
         until { row("agent") == listOf("agent", text(R.string.tmux_opened)) }
         tap("agent")
         see(text(R.string.tmux_action_failed))
@@ -700,7 +706,7 @@ class RemoteListTest {
     }
 
     @Test(timeout = 90_000)
-    fun aNewOneIsOfferedForTheHostInFrontOnly() = onPage {
+    fun aNewOneIsOfferedWhereTheOthersAreListed() = onPage {
         val api = open(host, "api")
         val other = open(plain, null)
         val telnet = host.copy(id = "telnet", label = "old", hostProtocol = HostProtocol.TELNET)
@@ -710,6 +716,10 @@ class RemoteListTest {
         toSessions()
         until { count(2) }
         assertFalse(shows(text(R.string.tmux_new)))
+        tap(heading)
+        until { shows("agent") && shows("build") && open(text(R.string.tmux_new)) }
+        tap(heading)
+        until { !shows("agent") && !shows(text(R.string.tmux_new)) }
         for (without in listOf(other, old)) {
             toSession(without)
             switcher()
@@ -728,7 +738,7 @@ class RemoteListTest {
     }
 
     @Test(timeout = 90_000)
-    fun theHeadingLeadsToManagementAndBackWithAnyNumberOfRows() = onPage {
+    fun theHeadingFoldsItsRowsAndUnfoldsThemAsTheyAreByThen() = onPage {
         ServerWithSessions.names = listOf("api", "agent", "build", "docs")
         val ts = open(host, "api")
         toSession(ts)
@@ -738,13 +748,17 @@ class RemoteListTest {
         look(ts)
         assertFalse(shows("logs"))
         tap(heading)
-        until { shows(text(R.string.tmux_title, "web")) }
+        until { !shows("docs") }
+        assertFalse(shows(text(R.string.tmux_title, "web")))
+        tap(heading)
+        until { shows("docs") && shows("logs") }
+        manage(ts)
         until { row("api") == listOf("api", text(R.string.tmux_current)) }
         assertEquals(listOf("docs"), row("docs"))
         // Back is where it was opened from, and the row in front leads to the terminal.
         tap(text(R.string.action_back))
-        until { shows(heading) && !shows("logs") }
-        tap(heading)
+        until { shows(heading) && shows("logs") }
+        manage(ts)
         tap("api")
         until { !shows("docs") }
         assertEquals(listOf(ts), sessions)
@@ -775,8 +789,7 @@ class RemoteListTest {
         toSessions()
         until { count(1) }
         assertFalse(shows("build"))
-        tap(heading)
-        until { shows(text(R.string.tmux_title, "web")) }
+        manage(api)
         // None of them is in front.
         until { row("api") == listOf("api", text(R.string.tmux_opened)) && row("agent") == listOf("agent", text(R.string.tmux_opened)) }
         assertFalse(shows(text(R.string.tmux_current)))
@@ -818,7 +831,7 @@ class RemoteListTest {
     fun theOneThatTellsMayBeOpenedToo() = onPage {
         val api = open(host, "api")
         toSessions()
-        tap(heading)
+        manage(api)
         until { row("api") == listOf("api", text(R.string.tmux_opened)) }
         tap("api")
         inFront(api)
@@ -947,7 +960,7 @@ class RemoteListTest {
     }
 
     @Test(timeout = 90_000)
-    fun createStaysInPlaceAcrossTheFirstRead() = onPage {
+    fun aListThatComesLateWaitsForATap() = onPage {
         val ts = app.sessions.open(host.summary(), networkEpoch = 0, observeTmux = true)
         ts.setTitleOverrides(null, "shell")
         until { ts.displayTitle.value == "shell" }
@@ -957,18 +970,16 @@ class RemoteListTest {
             meanwhile { app.sessions.tmux.fact(TmuxInput.Ready(ts.scopeKey.core(), TmuxReady("a".repeat(32), true, null))) }
             ts.dataReady.value = true
             switcher()
-            val create = text(R.string.tmux_new)
             see(heading)
             var frames = 0
             until { ++frames > 60 }
-            assertFalse(open(create))
-            val before = top(create)
             gate.complete(Unit)
-            until { count(3) && open(create) }
-            assertFalse(shows("build"))
+            until { count(3) }
             frames = 0
             until { ++frames > 60 }
-            assertEquals(before, top(create), 0f)
+            assertFalse(shows("build"))
+            tap(heading)
+            until { shows("build") && open(text(R.string.tmux_new)) }
         } finally {
             gate.complete(Unit)
         }

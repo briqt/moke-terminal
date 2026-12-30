@@ -1,13 +1,9 @@
 package com.briqt.moke.ui
 
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -21,22 +17,17 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.briqt.moke.R
@@ -139,9 +130,22 @@ internal fun sessionLayout(sessions: List<TermSession>, grouping: GroupBy, sort:
         }
     }
 
+/** The hosts whose other remote sessions are listed. [still]: as they were when that began, however long it is open. */
+@Stable
+internal class RemoteFolds(private val still: Boolean) {
+    private val open = mutableStateMapOf<String, HostLine>()
+
+    fun toggle(line: HostLine) { if (open.remove(line.host) == null) open[line.host] = line }
+
+    /** What is listed below [line], or null while it is folded. */
+    fun below(line: HostLine): HostLine? = open[line.host]?.let { then ->
+        if (still) then else line.takeIf { it.state == ListingState.KNOWN || it.targets.isNotEmpty() }
+    }
+}
+
 /** A switcher and the management page opened over it share one visit. */
 internal class Switcher {
-    var frozen: HostLine? = null
+    val folds = RemoteFolds(still = true)
     var initialized = false
     var collapsed by mutableStateOf(emptySet<String>())
 }
@@ -260,75 +264,74 @@ internal fun RefreshRemotes(lines: List<HostLine>, actions: RemoteActions) {
     }
 }
 
+/** Below the open sessions of each host: a line that unfolds the others in place, and makes a new one. */
 @Composable
-internal fun RemoteLines(lines: List<HostLine>, named: Boolean, front: String?, frozen: HostLine?, actions: RemoteActions) {
-    // Only the switcher shows a create button beside one host. Keep every host's count next to its label.
-    val inlineCount = front != null && !named
-    val createLabel = if (largeText()) null else stringResource(R.string.action_create)
-    val createWidth = if (inlineCount) {
-        val pad = ButtonDefaults.TextButtonContentPadding
-        val direction = LocalLayoutDirection.current
-        val labelWidth = createLabel?.let {
-            rememberTextMeasurer().measure(it, MaterialTheme.typography.labelLarge, softWrap = false).size.width
-        } ?: 0
-        with(LocalDensity.current) {
-            // Match the independent rounding of the icon and both insets, without constraining the button.
-            val sides = pad.calculateLeftPadding(direction).roundToPx() + pad.calculateRightPadding(direction).roundToPx()
-            maxOf(48.dp, ButtonDefaults.MinWidth, (RowIcon.roundToPx() + labelWidth + sides).toDp())
-        }
-    } else 0.dp
+internal fun RemoteLines(lines: List<HostLine>, named: Boolean, folds: RemoteFolds, actions: RemoteActions) {
     for ((index, line) in lines.withIndex()) key(line.host) {
-        val source = line.source
-        val active = source?.takeIf { it.ready }
-        val canOpen = active != null && actions.opener.opening == null
-        val expanded = line.host == front
-        val label = stringResource(R.string.remote_others)
-        SegmentSlot(first = line.section == null && index == 0, last = index == lines.lastIndex) {
-            Row(Modifier.fillMaxWidth().segment(), verticalAlignment = Alignment.CenterVertically) {
-                Row(Modifier.weight(1f).clickable(enabled = canOpen) {
-                    active?.let { actions.onList(it.id) }
-                }.heightIn(min = 48.dp).padding(
-                    start = if (named || largeText()) RowPad else 48.dp,
-                    // Keep the spare space inside the tap target when this host has no create button.
-                    end = if (!expanded && line.state == ListingState.KNOWN) 8.dp + createWidth else 8.dp,
-                ),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (named) "${line.label} · $label" else label,
-                        Modifier.weight(1f, fill = !inlineCount).padding(end = if (inlineCount) 8.dp else 4.dp),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    when (line.state) {
-                        ListingState.KNOWN -> Text(line.others.size.toString(), style = MaterialTheme.typography.bodyMedium)
-                        ListingState.CONNECTING, ListingState.CHECKING -> CircularProgressIndicator(
-                            Modifier.size(16.dp).semantics { stateDescription = label }, strokeWidth = 2.dp)
-                        else -> Text(stringResource(when (line.state) {
-                            ListingState.OFFLINE -> R.string.remote_offline
-                            ListingState.NOT_INSTALLED -> R.string.remote_not_installed
-                            else -> R.string.remote_check_failed
-                        }), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    if (canOpen) Icon(MokeIcons.KeyboardArrowRight, contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(RowIcon))
-                    else Spacer(Modifier.size(RowIcon))
+        val active = line.source?.takeIf { it.ready }
+        val below = folds.below(line)
+        val last = index == lines.lastIndex
+        SegmentSlot(first = line.section == null && index == 0, last = last && below == null) {
+            RemoteHeading(line, named, below != null, onFold = { folds.toggle(line) },
+                onList = active?.takeIf { actions.opener.opening == null }?.let { { actions.onList(it.id) } })
+        }
+        if (below != null) {
+            // A touch stays with its session, should the list change under the finger.
+            below.targets.forEachIndexed { i, target -> key(target) {
+                val now = line.targets.indexOfFirst { it.sameInstance(target) }
+                val row = line.others.getOrNull(now) ?: below.others[i]
+                SegmentSlot(first = false, last = false) {
+                    RemoteOne(active?.takeIf { now >= 0 && line.state == ListingState.KNOWN }, row, target, actions.opener)
                 }
-                if (expanded) {
-                    val create = stringResource(R.string.tmux_new)
-                    val enabled = active?.state?.let(::canCreateTmuxFromEndNotice) == true && actions.opener.opening == null
-                    androidx.compose.material3.TextButton(onClick = { active?.let { actions.add(it.id) } }, enabled = enabled,
-                        modifier = Modifier.semantics { contentDescription = create }) {
-                        Icon(MokeIcons.Add, contentDescription = null, modifier = Modifier.size(RowIcon))
-                        if (createLabel != null) Text(createLabel, Modifier.clearAndSetSemantics {}, maxLines = 1, softWrap = false)
-                    }
-                }
+            } }
+            SegmentSlot(first = false, last = last) {
+                ListRow(
+                    mark = { RowGlyph(MokeIcons.Add) },
+                    title = stringResource(R.string.tmux_new),
+                    subtitle = null,
+                    enabled = active?.state?.let(::canCreateTmuxFromEndNotice) == true && actions.opener.opening == null,
+                    onClick = { active?.let { actions.add(it.id) } },
+                )
             }
         }
-        if (expanded && frozen != null && frozen.host == line.host) {
-            frozen.targets.forEachIndexed { i, target ->
-                val now = line.targets.indexOfFirst { it.sameInstance(target) }
-                val row = line.others.getOrNull(now) ?: frozen.others[i]
-                RemoteOne(active?.takeIf { now >= 0 && line.state == ListingState.KNOWN }, row, target, actions.opener)
+    }
+}
+
+/** Its arrow tells what a tap does: it folds or unfolds the list, or leads to the page that tells why there is none. */
+@Composable
+private fun RemoteHeading(line: HostLine, named: Boolean, unfolded: Boolean, onFold: () -> Unit, onList: (() -> Unit)?) {
+    val label = stringResource(R.string.remote_others)
+    val reading = line.state == ListingState.CONNECTING || line.state == ListingState.CHECKING
+    val folds = unfolded || line.state == ListingState.KNOWN
+    val leads = onList?.takeIf { !folds && !reading }
+    ListRow(
+        mark = { RowGlyph(MokeIcons.Dashboard) },
+        title = if (named) "${line.label} · $label" else label,
+        subtitle = null,
+        maxLines = if (largeText()) 2 else 1,
+        onClick = if (folds) onFold else leads,
+    ) {
+        val style = MaterialTheme.typography.bodyMedium
+        val muted = MaterialTheme.colorScheme.onSurfaceVariant
+        when {
+            line.state == ListingState.KNOWN -> Text(line.others.size.toString(), style = style, color = muted)
+            reading -> CircularProgressIndicator(Modifier.size(16.dp).semantics { stateDescription = label }, strokeWidth = 2.dp)
+            else -> Text(stringResource(when (line.state) {
+                ListingState.OFFLINE -> R.string.remote_offline
+                ListingState.NOT_INSTALLED -> R.string.remote_not_installed
+                else -> R.string.remote_check_failed
+            }), style = style, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        // Its place is kept, so that nothing beside it moves when the answer comes.
+        Box(Modifier.padding(start = 6.dp, end = 15.dp).size(18.dp)) {
+            val arrow = when {
+                unfolded -> MokeIcons.KeyboardArrowUp to R.string.group_collapse
+                folds -> MokeIcons.KeyboardArrowDown to R.string.group_expand
+                leads != null -> MokeIcons.KeyboardArrowRight to null
+                else -> null
             }
+            if (arrow != null) Icon(arrow.first, contentDescription = arrow.second?.let { stringResource(it) },
+                tint = MaterialTheme.colorScheme.outline)
         }
     }
 }

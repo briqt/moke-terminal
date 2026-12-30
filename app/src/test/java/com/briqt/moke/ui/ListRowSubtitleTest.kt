@@ -396,7 +396,7 @@ class ListRowSubtitleTest {
     }
 
     @Config(qualifiers = "en-w411dp-h914dp-420dpi")
-    @Test fun switcherCountsStayBesideTheirLabelsWithOrWithoutCreate() {
+    @Test fun remoteLinesKeepTheirCountsInOneColumnFoldedOrNot() {
         val lines = listOf("first", "second").mapIndexed { i, host ->
             val source = RemoteViewer(host, host, TmuxScope("target", host), true, TmuxUiState(canCreate = true),
                 1, TmuxIntent.None, false, true, Destination.Shell)
@@ -404,16 +404,17 @@ class ListRowSubtitleTest {
         }
         render(content = {
             val opener = RemoteOpener(rememberCoroutineScope(), remember { mutableStateOf(false) }) { _, _ -> SessionResult.Failure() }
+            val folds = remember { RemoteFolds(still = true).apply { toggle(lines.first()) } }
             Column(Modifier.wrapContentSize(Alignment.TopStart).width(320.dp).sessionListViewport(4.dp, 12.dp)) {
-                RemoteLines(lines, false, "first", lines.first(), RemoteActions({}, {}, opener, {}))
+                RemoteLines(lines, false, folds, RemoteActions({}, {}, opener, {}))
             }
         }) { nodes ->
             val texts = textNodes(nodes).toMap()
             val zero = texts.getValue("0")
             val one = texts.getValue("1")
-            assertEquals(zero.boundsInRoot.left, one.boundsInRoot.left, 1f)
-            assertTrue(buttonFor(zero).boundsInRoot.right < buttonFor(one).boundsInRoot.right)
-            assertTrue(buttonFor(one).boundsInRoot.right > one.boundsInRoot.right)
+            assertEquals(zero.boundsInRoot.right, one.boundsInRoot.right, 1f)
+            assertEquals(buttonFor(zero).boundsInRoot.height, buttonFor(one).boundsInRoot.height, 1f)
+            assertEquals(1, textNodes(nodes).count { it.first == "New remote session" })
         }
     }
 

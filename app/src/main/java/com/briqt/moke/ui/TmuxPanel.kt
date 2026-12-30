@@ -474,7 +474,6 @@ private fun TmuxSessionRow(
         titleStatus = status?.let { stringResource(it) },
         subtitle = if (error == null) session.doing.orEmpty() else AnnotatedString(error, SpanStyle(MaterialTheme.colorScheme.error)),
         kept = remoteDetail(session, place.elsewhere),
-        strong = true,
         current = current,
         enabled = enabled,
         cut = TextOverflow.MiddleEllipsis,

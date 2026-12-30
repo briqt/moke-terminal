@@ -82,6 +82,7 @@ import com.briqt.moke.MainActivity
 import com.briqt.moke.MokeApplication
 import com.briqt.moke.R
 import com.briqt.moke.core.uniffi.projectHosts
+import com.briqt.moke.core.uniffi.ListingState
 import com.briqt.moke.data.GroupBy
 import com.briqt.moke.data.HostSummary
 import com.briqt.moke.data.KeySummary
@@ -678,7 +679,6 @@ private fun HostCard(
         current = current,
         title = host.displayName.ifBlank { stringResource(R.string.unnamed) },
         subtitle = subtitle,
-        strong = true,
         onClick = onConnect,
         onLongClick = { onMenu(true) },
         dragHandle = dragHandle,
@@ -862,8 +862,10 @@ private fun SessionsContent(
     val groups = projection.groups(sessions)
     val ungroupedLabel = stringResource(R.string.ungrouped)
     val front = if (switcher == null) null else sessions.firstOrNull { it.id == marked }?.host?.id
+    val folds = switcher?.folds ?: remember { RemoteFolds(still = false) }
     if (switcher != null && !switcher.initialized) {
-        switcher.frozen = remotes.find { it.host == front }
+        // What is not known yet waits for a tap, so that no rows come in under the finger.
+        remotes.find { it.host == front && (it.state == ListingState.KNOWN || it.targets.isNotEmpty()) }?.let(folds::toggle)
         switcher.initialized = true
     }
     val bySection = remotes.groupBy { it.section }
@@ -899,10 +901,10 @@ private fun SessionsContent(
         onItemHold = { menuFor = it.connectionId },
         startAt = marked.takeIf { !whole },
         footers = bySection.keys.filterNotNull().toSet(),
-        footer = { group -> Column { RemoteLines(bySection[group].orEmpty(), named, front, switcher?.frozen, remote) } },
+        footer = { group -> Column { RemoteLines(bySection[group].orEmpty(), named, folds, remote) } },
         afterGroups = {
             bySection[null]?.let { end -> item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
-                Column(Modifier.padding(top = 8.dp)) { RemoteLines(end, true, front, switcher?.frozen, remote) }
+                Column(Modifier.padding(top = 8.dp)) { RemoteLines(end, true, folds, remote) }
             } }
         },
         header = if (projection.grouped) { group, dragging, handle ->
@@ -923,6 +925,7 @@ private fun SessionsContent(
             onDuplicate = { onDuplicate(ts.id) }, onTitle = { editingTitleId = ts.id },
             menuOpen = menuFor == ts.connectionId, onMenu = { menuFor = if (it) ts.connectionId else null },
             dragHandle = handle, dragging = dragging, current = ts.id == marked,
+            remotes = remotes.find { it.host == ts.host.id }, onRemotes = remote.onList,
         )
     }
     sessions.firstOrNull { it.id == editingTitleId }?.let { session ->
@@ -946,6 +949,9 @@ private fun SessionCard(
     dragHandle: Modifier? = null,
     dragging: Boolean = false,
     current: Boolean = false,
+    /** The other sessions at its host, if it has any to manage. */
+    remotes: HostLine? = null,
+    onRemotes: (String) -> Unit = {},
 ) {
     val row by remember(ts) { ts.row.paced() }.collectAsState(remember(ts) { ts.row.value })
     val alive by ts.alive.collectAsState()
@@ -967,7 +973,6 @@ private fun SessionCard(
         modifier = Modifier.heightIn(min = RowTwoLines),
         subtitle = if (status.mark == SessionMark.FAILED) AnnotatedString(line, failed) else line,
         subtitleCut = if (row.after.isEmpty()) TextOverflow.Ellipsis else TextOverflow.MiddleEllipsis,
-        strong = true,
         faded = !alive,
         onClick = onOpen,
         onLongClick = { onMenu(true) },
@@ -990,6 +995,15 @@ private fun SessionCard(
                         text = { Text(stringResource(R.string.files_open)) },
                         leadingIcon = { Icon(MokeIcons.Folder, contentDescription = null, modifier = Modifier.size(20.dp)) },
                         onClick = { onMenu(false); onOpenFiles() },
+                    )
+                }
+                if (remotes != null) {
+                    val source = remotes.source?.takeIf { it.ready }
+                    MenuItem(
+                        text = { Text(stringResource(R.string.tmux_open)) },
+                        leadingIcon = { Icon(MokeIcons.Dashboard, contentDescription = null, modifier = Modifier.size(20.dp)) },
+                        enabled = source != null,
+                        onClick = { onMenu(false); source?.let { onRemotes(it.id) } },
                     )
                 }
                 // 复制：用同一主机再开一个独立会话（新连接，非克隆 live 状态）；沿用标题并加不重复标记。
