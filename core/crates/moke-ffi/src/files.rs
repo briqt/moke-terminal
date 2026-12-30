@@ -623,8 +623,7 @@ mod batches {
         progress: watch::Receiver<u64>,
     }
 
-    /// The server the terminal `session` is on, as soon as it is ready. Stays
-    /// after its end. None if it ends before that, or has none.
+    /// The verified terminal peer, including a shell retry after a failed SSH probe.
     #[uniffi::export]
     pub async fn terminal_server(session: OperationId) -> Option<HostKeys> {
         let port = &crate::runtime::kernel().port;

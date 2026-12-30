@@ -18,7 +18,7 @@ use crate::executor::Pools;
 use crate::platform::{DialApproval, Progress};
 use client::{ClientError, Launch, Launcher, Lifecycle, Reclaim};
 use guard::{Effect, Event, Guard};
-use moke_domain::{tmux_machine::TmuxReady, tmux_plan, tmux_probed};
+use moke_domain::{tmux_machine::TmuxReady, tmux_plan};
 use moke_ssh::{ConnectOptions, ExecOutcome, IoKind, SshConnect, hooks::Expecting};
 pub use remote::MoshText;
 use slot::Slot;
@@ -554,7 +554,7 @@ impl Start {
             platform,
             size,
             stop,
-            settings: _,
+            ..
         } = opening;
         let text = &self.options.text;
         let failed = |key: &str, line: String| {
@@ -631,10 +631,10 @@ impl Start {
         let mut capability = None;
         let mut system = None;
         if let Some(token) = &self.options.observer {
-            let probe = ssh::command(&route, &tmux_plan::capability()).await;
-            let (result, found) = probe
-                .as_deref()
-                .map_or((TmuxCapability::Unsupported, None), tmux_probed);
+            let probe = route
+                .probe(&tmux_plan::capability(), Duration::from_secs(10))
+                .await;
+            let (result, found) = ssh::probe_result(&probe);
             capability = Some(result);
             system = found;
             if result == TmuxCapability::Supported

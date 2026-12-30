@@ -28,6 +28,7 @@ struct Section {
         switch state {
         case "known": String(count ?? 0)
         case "offline": label("remoteOffline")
+        case "unsupported": label("remoteUnsupported")
         case "notInstalled": label("remoteMissing")
         case "connecting", "checking": label("remoteChecking")
         default: label("remoteUnread")

@@ -261,14 +261,27 @@ fn an_unsupported_observer_offers_only_a_plain_shell() {
             projection: Some(link.project(true, true)),
             ..Default::default()
         };
-        let (lists, _) = Sections::default().arrange(&[member], 1, true);
+        let (lists, sections) = Sections::default().arrange(&[member], 1, true);
         assert_eq!(lists[0]["state"], "unsupported");
+        assert_eq!(sections.unwrap()[0]["remote"]["state"], "unsupported");
         assert_eq!(lists[0]["shell"], true);
         assert_eq!(lists[0]["canCreate"], false);
+        assert!(
+            sessions
+                .open_link(host(true), Some(&link), Some("remoteUnsupported"))
+                .await
+                .is_err()
+        );
+        let keys = HostKeys {
+            target: "one-time".into(),
+            jump: None,
+        };
+        assert!(link.server.set(keys.clone()).is_ok());
         let plain = sessions
             .open_link(host(true), Some(&link), Some("remoteUnsupported"))
             .await
             .unwrap();
+        assert_eq!(plain.verified_keys(), Some(&keys));
         assert!(plain.options().unwrap().observer.is_none());
         assert_eq!(plain.ready_stage(), "ready");
         assert!(sessions.first(host(true)).await.unwrap().pending());

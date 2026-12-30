@@ -125,6 +125,7 @@
 "plainShell" = "使用普通 Shell";
 "remoteOffline" = "未连接";
 "remoteMissing" = "未安装";
+"remoteUnsupported" = "不支持";
 "remoteUnread" = "无法检查";
 "noRemote" = "暂无远端会话";
 "remoteChecking" = "正在检查…";

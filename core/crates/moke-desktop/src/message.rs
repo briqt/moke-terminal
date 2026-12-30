@@ -731,7 +731,7 @@ const TEXTS: &[Entry] = &[
     Entry(
         &["remoteUnsupported"],
         "服务器不支持远端会话。",
-        "The server doesn’t support remote sessions.",
+        "The server doesn't support remote sessions.",
     ),
     Entry(
         &["manage.read"],

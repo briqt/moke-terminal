@@ -156,7 +156,7 @@ internal static partial class Strings
     internal static string RemoteStatus(string state, bool brief = false) => state switch
     {
         "offline" => Zh ? "未连接" : "Not connected",
-        "unsupported" => HostError("remoteUnsupported"),
+        "unsupported" => brief ? (Zh ? "不支持" : "Unsupported") : HostError("remoteUnsupported"),
         "notInstalled" => brief ? (Zh ? "未安装" : "Not installed")
             : (Zh ? "远端未安装 tmux。" : "tmux isn't installed on the host."),
         "connecting" or "checking" => Zh ? "正在检查…" : "Checking…",

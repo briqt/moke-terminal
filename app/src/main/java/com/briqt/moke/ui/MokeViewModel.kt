@@ -810,6 +810,8 @@ class MokeViewModel(app: Application) : AndroidViewModel(app) {
     suspend fun reconnectSession(
         source: TermSession, useSsh: Boolean = false, missing: Boolean = false, plain: Boolean = false,
     ): String {
+        // Even a one-time trust decision binds this retry to both original SSH hops.
+        val plainServer = if (plain) source.transport.server() ?: return "" else null
         val epoch = sessions.nextTmuxChoice(source.host.id)
         return storeMutex.withLock {
             val saved = sessions.storedRouteOf(source.host.id)
@@ -843,7 +845,7 @@ class MokeViewModel(app: Application) : AndroidViewModel(app) {
                 refusal = refused?.connectFailureText(getApplication()),
                 tmuxIntent = if (picker) TmuxIntent.None else intent,
                 rememberEpoch = epoch, observeTmux = !plain && (picker || host.tmuxEnabled || intent != TmuxIntent.None),
-                sshInsteadOfMosh = useSsh || source.sshInsteadOfMosh,
+                sshInsteadOfMosh = useSsh || source.sshInsteadOfMosh, server = plainServer,
             ).also {
                 it.recovery.value = refused?.networkRecovery()
                 it.setTitleOverrides(source.customPrefix.value, source.customTitle.value)

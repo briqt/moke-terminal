@@ -72,10 +72,14 @@ impl Sections {
             };
             let from = line.source.unwrap_or(line.anchor) as usize;
             let count = (line.state == ListingState::Known).then_some(line.others.len());
+            let unsupported = members[from]
+                .projection
+                .as_ref()
+                .is_some_and(|p| p.unsupported);
             sections[section as usize]["remote"] = json!({
                 "view":members[from].view, "attempt":members[from].attempt,
                 "generation":lists[from]["generation"],
-                "state":state_name(line.state), "count":count,
+                "state":state_name(line.state, unsupported), "count":count,
             });
         }
         let changed = self.0 != sections;
@@ -153,11 +157,6 @@ fn lists(members: &[Member], all: &[ListedSession], active: u64, management: boo
             Landing::Undecided { index } => members[index as usize].view,
             _ => 0,
         };
-        let status = if state == ListingState::Unreadable && p.unsupported {
-            "unsupported"
-        } else {
-            state_name(state)
-        };
         let can_create = manage && p.can_create;
         let default_name = match can_create {
             true => p.default_name(&all[n].row.display_name),
@@ -165,7 +164,7 @@ fn lists(members: &[Member], all: &[ListedSession], active: u64, management: boo
         };
         json!({
             "canCreate":can_create, "defaultName":default_name, "landing":creation,
-            "ownToken":own_token, "state":status, "generation":p.generation,
+            "ownToken":own_token, "state":state_name(state, p.unsupported), "generation":p.generation,
             "busy":p.busy, "shell":p.shell && !all[n].changed, "ended":p.ended && !p.unsupported, "items":items,
         })
     };

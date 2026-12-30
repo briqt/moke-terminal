@@ -125,6 +125,7 @@
 "plainShell" = "Use a Plain Shell";
 "remoteOffline" = "Not connected";
 "remoteMissing" = "Not installed";
+"remoteUnsupported" = "Unsupported";
 "remoteUnread" = "Check failed";
 "noRemote" = "No remote sessions";
 "remoteChecking" = "Checking…";

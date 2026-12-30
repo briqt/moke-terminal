@@ -8,13 +8,14 @@ use moke_domain::{
 };
 use sha2::{Digest, Sha256};
 
-pub fn state_name(s: ListingState) -> &'static str {
+pub fn state_name(s: ListingState, unsupported: bool) -> &'static str {
     match s {
         ListingState::Known => "known",
         ListingState::Checking => "checking",
         ListingState::Connecting => "connecting",
         ListingState::Offline => "offline",
         ListingState::NotInstalled => "notInstalled",
+        ListingState::Unreadable if unsupported => "unsupported",
         ListingState::Unreadable => "unreadable",
     }
 }

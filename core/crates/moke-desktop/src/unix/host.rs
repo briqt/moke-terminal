@@ -750,6 +750,13 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
             Work::Update(view, attempt, snap, ack) => {
                 if let Some(p) = self.panes.get_mut(&view).filter(|p| p.attempt == attempt) {
                     let opened = p.stage != Stage::Ready;
+                    if snap
+                        .as_ref()
+                        .is_some_and(|s| s.failure_key == "RemoteUnsupported")
+                        && let Some(link) = p.link()
+                    {
+                        link.remember_server(&p.session).await;
+                    }
                     p.update(events, snap.as_deref());
                     if opened
                         && p.stage == Stage::Ready

@@ -7,6 +7,7 @@ mod common;
 use common::block_on;
 use moke_ssh::DialTicket;
 use moke_ssh::hooks::{AsyncHooks, Expecting, GatewayLease, Hook};
+use moke_ssh::session::Probe;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -207,6 +208,11 @@ impl server::Handler for Server {
                 }
             }
             b"pending" => session.channel_success(id),
+            b"no-tools" | b"failed" => {
+                session.channel_success(id)?;
+                session.exit_status_request(id, if data == b"no-tools" { 125 } else { 1 })?;
+                session.close(id)
+            }
             b"probe" => {
                 session.channel_success(id)?;
                 session.data(id, b"yes".as_slice())?;
@@ -490,24 +496,68 @@ fn a_terminal_starts_whatever_the_server_does_with_the_probe() {
         ..Default::default()
     };
     for (case, server, probe, answered, waits) in [
-        ("answers", Server::default(), "probe", true, false),
-        ("refuses the command", Server::default(), "none", false, false),
-        ("never ends it", Server::default(), "pending", false, true),
-        ("refuses a second channel", one(false), "probe", false, false),
-        ("says nothing to it", one(true), "probe", false, true),
+        (
+            "answers",
+            Server::default(),
+            "probe",
+            Probe::Output("yes".into()),
+            false,
+        ),
+        (
+            "missing tools",
+            Server::default(),
+            "no-tools",
+            Probe::Refused,
+            false,
+        ),
+        (
+            "inconclusive",
+            Server::default(),
+            "failed",
+            Probe::Failed,
+            false,
+        ),
+        (
+            "refuses the command",
+            Server::default(),
+            "none",
+            Probe::Refused,
+            false,
+        ),
+        (
+            "never ends it",
+            Server::default(),
+            "pending",
+            Probe::TimedOut,
+            true,
+        ),
+        (
+            "refuses a second channel",
+            one(false),
+            "probe",
+            Probe::Refused,
+            false,
+        ),
+        (
+            "says nothing to it",
+            one(true),
+            "probe",
+            Probe::TimedOut,
+            true,
+        ),
     ] {
         with_server(server, async |session| {
             let from = std::time::Instant::now();
             let mut answer = None;
             let shell = session.open_probed_shell(probe, |text| {
-                answer = text;
+                answer = Some(text);
                 (PTY, Some("exit".into()))
             });
             let shell = timeout(Duration::from_secs(5), shell)
                 .await
                 .unwrap_or_else(|_| panic!("{case}: it waits for the probe"))
                 .unwrap_or_else(|error| panic!("{case}: {error}"));
-            assert_eq!(answer.as_deref(), answered.then_some("yes"), "{case}");
+            assert_eq!(answer, Some(answered), "{case}");
             assert_eq!(from.elapsed() >= Duration::from_secs(3), waits, "{case}");
             let first = shell.read(1024).await.unwrap();
             assert!(matches!(first, ChannelRead::Data(_)), "{case}: {first:?}");
@@ -521,7 +571,7 @@ fn a_refused_terminal_receiver_leaves_a_login_shell() {
     with_session(async |session| {
         let shell = session
             .open_probed_shell("probe", |answer| {
-                assert_eq!(answer.as_deref(), Some("yes"));
+                assert_eq!(answer, Probe::Output("yes".into()));
                 (PTY, Some("x".repeat(32000)))
             })
             .await

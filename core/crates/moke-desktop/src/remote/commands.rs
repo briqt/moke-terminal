@@ -98,15 +98,8 @@ impl sessions::Sessions {
     ) -> Result<Arc<sessions::Link>> {
         match previous {
             Some(old) => {
-                if old.enabled
-                    && !old.changed()
-                    && old.host.target == host.target
-                    && host.card["tmux"] == true
-                    && let Some(server) = old.verified_keys()
-                    && let Some(fresh) = self.fresh_if_changed(&host, server).await?
-                {
-                    return Ok(fresh);
-                }
+                // A one-time trust decision has no stored pin. Require the
+                // authenticated peer from the failed attempt on this retry.
                 if previous_error == Some("remoteUnsupported") {
                     if old.changed() || old.host.target != host.target || !old.enabled {
                         return Err("conflict");
@@ -115,11 +108,20 @@ impl sessions::Sessions {
                         .register(
                             host,
                             moke_domain::TmuxIntent::None,
-                            old.verified_keys().cloned(),
+                            Some(old.verified_keys().ok_or("conflict")?.clone()),
                             None,
                             true,
                         )
                         .await;
+                }
+                if old.enabled
+                    && !old.changed()
+                    && old.host.target == host.target
+                    && host.card["tmux"] == true
+                    && let Some(server) = old.verified_keys()
+                    && let Some(fresh) = self.fresh_if_changed(&host, server).await?
+                {
+                    return Ok(fresh);
                 }
                 self.restart(host, old).await
             }

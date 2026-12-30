@@ -3,7 +3,8 @@
 
 //! The secure shell link: one interactive channel on an owned connection.
 use super::*;
-use moke_domain::{TmuxCapability, tmux_machine::TmuxReady, tmux_plan, tmux_probed};
+use moke_domain::{TmuxCapability, TmuxSystem, tmux_machine::TmuxReady, tmux_plan, tmux_probed};
+use moke_ssh::session::Probe;
 use moke_ssh::{
     ChannelRead, ConnectOptions, ExecChannel, ExecOutcome, ShellChannel, SshConnect, Target,
     hooks::Expecting, runtime::SshExecutor,
@@ -152,12 +153,44 @@ pub(super) async fn output(channel: &ExecChannel, command: &str) -> Result<Strin
     }
 }
 
+pub(super) fn probe_result(answer: &Probe) -> (TmuxCapability, Option<TmuxSystem>) {
+    match answer {
+        Probe::Output(text) => tmux_probed(text),
+        Probe::Refused | Probe::TransportClosed => (TmuxCapability::Unsupported, None),
+        Probe::TimedOut | Probe::Failed => (TmuxCapability::Failure, None),
+    }
+}
+
+fn terminal_command(
+    result: TmuxCapability,
+    token: &str,
+    original: Option<&str>,
+) -> (Option<String>, Option<String>) {
+    match result {
+        TmuxCapability::Supported => {
+            if let Some(wrapper) = tmux_plan::launch(token, original) {
+                return (Some(token.to_owned()), Some(format!("exec {wrapper}")));
+            }
+        }
+        TmuxCapability::Unsupported => return (None, None),
+        TmuxCapability::Failure => {}
+    }
+    // A slow probe says nothing about the requested attachment. It is
+    // still an internal script and uses the same bounded terminal request.
+    (None, original.map(str::to_owned))
+}
+
 async fn connect_shell(
     options: SshOptions,
     opening: Opening,
     executor: SshExecutor,
 ) -> Result<Live, Failure> {
-    let Opening { platform, size, .. } = opening;
+    let Opening {
+        platform,
+        size,
+        server,
+        ..
+    } = opening;
     let target = platform.target.clone();
     let HostAnswer::Commands {
         startup,
@@ -189,28 +222,26 @@ async fn connect_shell(
         .as_ref()
         .filter(|_| options.observe_default || override_command.is_some());
     let channel = if let Some(token) = observer {
-        let choose = |answer: Option<String>| {
-            let (result, found) = answer
-                .as_deref()
-                .map_or((TmuxCapability::Unsupported, None), tmux_probed);
+        let verified = route.host_keys();
+        let mut lost_probe = false;
+        let choose = |answer: Probe| {
+            lost_probe = answer == Probe::TransportClosed;
+            let (result, found) = probe_result(&answer);
             capability = Some(result);
             system = found;
-            let wrapper = (result == TmuxCapability::Supported)
-                .then(|| tmux_plan::launch(token, original.as_deref()))
-                .flatten();
-            nonce = wrapper.is_some().then(|| token.clone());
-            (window(), wrapper.map(|script| format!("exec {script}")))
+            let (owner, script) = terminal_command(result, token, original.as_deref());
+            nonce = owner;
+            (window(), script)
         };
         let channel = route
             .open_probed_shell(&tmux_plan::capability(), choose)
             .await
             .map_err(|error| {
                 let mut failure = Failure::from(error);
-                // Some authenticated servers close the transport rather than
-                // decline the probe. A shell-only login is a user decision.
-                if capability == Some(TmuxCapability::Unsupported)
-                    && !matches!(failure.error, SshError::Cancelled)
-                {
+                // Later failures while opening a terminal have their own
+                // cause, even when the probe explicitly reported no support.
+                if lost_probe && !matches!(failure.error, SshError::Cancelled) {
+                    let _ = server.set(verified);
                     failure.key = "RemoteUnsupported".into();
                 }
                 failure
@@ -246,4 +277,40 @@ async fn connect_shell(
         exit_notice: original.filter(|_| options.startup.is_none()),
         extension: None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_slow_probe_keeps_the_attachment_without_claiming_an_observer() {
+        let token = "0123456789abcdef0123456789abcdef";
+        let attach = tmux_plan::restore("work", None, None, false).unwrap();
+        assert!(attach.len() > 9000);
+        for answer in [
+            Probe::TimedOut,
+            Probe::Failed,
+            Probe::Output("incomplete".into()),
+        ] {
+            let (capability, _) = probe_result(&answer);
+            assert_eq!(capability, TmuxCapability::Failure);
+            assert_eq!(
+                terminal_command(capability, token, Some(&attach)),
+                (None, Some(attach.clone()))
+            );
+        }
+        for answer in [
+            Probe::Refused,
+            Probe::TransportClosed,
+            Probe::Output("__MOKE_TMUX_V1__|CAPABILITY|UNSUPPORTED\n".into()),
+        ] {
+            let (capability, _) = probe_result(&answer);
+            assert_eq!(capability, TmuxCapability::Unsupported);
+            assert_eq!(
+                terminal_command(capability, token, Some(&attach)),
+                (None, None)
+            );
+        }
+    }
 }

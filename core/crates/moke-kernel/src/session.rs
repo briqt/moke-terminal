@@ -218,14 +218,13 @@ impl Session {
     }
     /// The server this terminal is on, by the key that each hop of its own
     /// connection showed, whatever the host trusts by now. Every further
-    /// connection made for it has to reach the same one. `None` before the
-    /// terminal is ready and for one without a secure shell connection to
-    /// its host. Stays after the end.
+    /// connection made for it has to reach the same one. Also retained for
+    /// a shell retry when a probe ended the authenticated connection.
     pub(crate) fn server(&self) -> Option<HostKeys> {
         self.server.get().cloned()
     }
-    /// [`Self::server`], as soon as the terminal is ready. `None` if it ends
-    /// before that, or has none.
+    /// Wait until opening has either succeeded or failed. A failed probe
+    /// can still identify the authenticated server for a plain shell retry.
     pub async fn server_once_ready(&self) -> Option<HostKeys> {
         let mut updates = self.updates.clone();
         loop {
@@ -730,6 +729,7 @@ async fn establish(
         seen: d.seen.clone(),
     });
     let mut opening = connector(Opening {
+        server: inbox.server.clone(),
         platform,
         size: latest,
         settings: inbox.settings.clone(),

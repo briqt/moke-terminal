@@ -13,6 +13,7 @@ use std::sync::{Arc, OnceLock};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
+use crate::exec::CommandError;
 use crate::hooks::{AsyncHooks, Report};
 use crate::known_hosts::{HostStatus, Records};
 use crate::local::{LocalEvent, LocalSsh};
@@ -572,6 +573,7 @@ impl SshConnect {
         };
         let received = Arc::new(AtomicU64::new(0));
         let transport = Transport::new(stream, stop.clone(), received.clone());
+        let began = Instant::now();
         let (mut handle, probe) = if settings.as_ref().is_some_and(|s| s.identities.is_some()) {
             let (stream, probe) = signing::watch(transport);
             let handle = timeout(limit, client::connect_stream(config, stream, handler)).await??;
@@ -581,6 +583,7 @@ impl SshConnect {
                 timeout(limit, client::connect_stream(config, transport, handler)).await??;
             (handle, None)
         };
+        let handshake = began.elapsed();
         let peer = auth::Peer {
             probe,
             user: &endpoint.user,
@@ -618,6 +621,7 @@ impl SshConnect {
         }
         result?;
         Ok(Link {
+            handshake,
             received,
             handle: Arc::new(handle),
             kex,
@@ -628,12 +632,24 @@ impl SshConnect {
 }
 
 pub(crate) struct Link {
+    handshake: Duration,
     received: Arc<AtomicU64>,
     handle: Arc<Handle<ClientHandler>>,
     kex: Arc<OnceLock<String>>,
     server: Arc<OnceLock<Vec<u8>>>,
     /// The key the host trusted.
     host_key: Arc<OnceLock<String>>,
+}
+
+/// Only a definite denial or loss of the authenticated route is a
+/// compatibility failure. An inconclusive probe can be retried later.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Probe {
+    Output(String),
+    Refused,
+    TransportClosed,
+    TimedOut,
+    Failed,
 }
 
 pub struct SshSession {
@@ -715,6 +731,10 @@ impl SshSession {
     }
 
     pub async fn open_exec(&self) -> Result<ExecChannel, SshError> {
+        self.command_channel().await.map_err(Into::into)
+    }
+
+    async fn command_channel(&self) -> Result<ExecChannel, CommandError> {
         // The receiver can time out while the peer is still opening the
         // channel. Keep receiving the reply and close any unclaimed channel.
         let stop = self.route.target.clone();
@@ -723,12 +743,13 @@ impl SshSession {
         let task = self.executor.spawn(async move {
             tokio::select! {
                 biased;
-                _ = stop.cancelled() => Err(SshError::Cancelled),
+                _ = stop.cancelled() => Err(SshError::Cancelled.into()),
                 channel = handle.channel_open_session() => Ok(ExecChannel::new(executor, channel?, stop)),
             }
         });
         timeout(HANDSHAKE_TIMEOUT, task)
-            .await?
+            .await
+            .map_err(SshError::from)?
             .map_err(|_| SshError::protocol("command channel task failed"))?
     }
 
@@ -773,7 +794,7 @@ impl SshSession {
     pub async fn open_probed_shell(
         &self,
         probe: &str,
-        choose: impl FnOnce(Option<String>) -> (crate::Pty, Option<String>),
+        choose: impl FnOnce(Probe) -> (crate::Pty, Option<String>),
     ) -> Result<crate::ShellChannel, SshError> {
         let asked = Instant::now();
         let end = asked + HANDSHAKE_TIMEOUT;
@@ -781,14 +802,28 @@ impl SshSession {
             .target
             .server
             .get()
-            .is_some_and(|id| id.starts_with(b"SSH-2.0-dropbear_"));
+            .is_some_and(|id| id.starts_with(b"SSH-2.0-dropbear"));
         let reserved = if late {
             None
         } else {
             Some(self.terminal_channel(end).await?)
         };
         let probing = Instant::now();
-        let (pty, command) = choose(self.answer(probe, probe_limit(probing - asked)).await);
+        // With no reserved channel there is no round trip to sample.
+        // Use the SSH handshake, excluding time spent on authentication.
+        let limit = if late {
+            probe_limit(self.target.handshake).max(Duration::from_secs(5))
+        } else {
+            probe_limit(probing - asked)
+        };
+        let answer = self.probe(probe, limit).await;
+        let lost = answer == Probe::TransportClosed;
+        let (pty, command) = choose(answer);
+        if lost {
+            return Err(SshError::Io {
+                kind: IoKind::Reset,
+            });
+        }
         let end = end + probing.elapsed();
         let channel = match reserved {
             Some(channel) => channel,
@@ -810,20 +845,39 @@ impl SshSession {
         Ok(shell)
     }
 
-    /// The output of a command that succeeds within `limit`, counted from
-    /// asking for its channel on.
-    async fn answer(&self, command: &str, limit: Duration) -> Option<String> {
+    /// The deadline covers opening the channel as well as running the probe.
+    pub async fn probe(&self, command: &str, limit: Duration) -> Probe {
+        use crate::ExecOutcome::{Closed, StillOpen};
         let end = Instant::now() + limit;
-        // Either closes its channel once nobody waits for it any more.
-        let channel = timeout_at(end, self.open_exec()).await.ok()?.ok()?;
-        let left = end.saturating_duration_since(Instant::now());
-        match channel.run_script(command, left, false).await {
-            Ok(crate::ExecOutcome::Closed {
+        // A late channel open is drained by command_channel. Once opened,
+        // run_command owns the deadline and closes an unfinished command.
+        let answer = match timeout_at(end, self.command_channel()).await {
+            Ok(Ok(channel)) => {
+                let left = end.saturating_duration_since(Instant::now());
+                channel.run_command(command, left, false, true).await
+            }
+            Ok(Err(error)) => Err(error),
+            Err(_) if !self.alive() => return Probe::TransportClosed,
+            Err(_) => return Probe::TimedOut,
+        };
+        match answer {
+            Ok(Closed {
                 exit_status: Some(0),
-                stdout,
+                stdout: Some(text),
                 ..
-            }) => stdout,
-            _ => None,
+            }) => Probe::Output(text),
+            Err(CommandError::Refused)
+            | Ok(Closed {
+                exit_status: Some(125 | 127),
+                ..
+            }) => Probe::Refused,
+            Ok(Closed { .. }) => Probe::Failed,
+            _ if !self.alive() => Probe::TransportClosed,
+            Ok(StillOpen)
+            | Err(CommandError::Other(SshError::Io {
+                kind: IoKind::Timeout,
+            })) => Probe::TimedOut,
+            Err(CommandError::Other(_)) => Probe::Failed,
         }
     }
 

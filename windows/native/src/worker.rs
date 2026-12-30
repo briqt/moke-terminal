@@ -566,6 +566,11 @@ impl View {
             }
         }
         if snapshot.stage.terminal() {
+            if snapshot.failure_key == "RemoteUnsupported"
+                && let Some(link) = &self.link
+            {
+                link.remember_server(&self.shell.as_ref().unwrap().session).await;
+            }
             self.status.changed = true;
             if self.login.is_some() {
                 self.show_previous();

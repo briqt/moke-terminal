@@ -19,7 +19,7 @@ use tokio::sync::{Mutex, Notify};
 use tokio::time::{Instant, sleep, timeout, timeout_at};
 
 use crate::runtime::SshExecutor;
-use crate::script::{INLINE, READY, Script};
+use crate::script::{INLINE, Script};
 use crate::{IoKind, SshError, session::Stop};
 
 const MAX_READ: usize = 1024 * 1024;
@@ -539,7 +539,9 @@ impl Drop for Stream {
 impl Pump {
     /// Do not publish an established terminal until both requests succeeded.
     /// Retain any output that raced ahead of the acknowledgement.
-    async fn expect_success(&mut self, scripted: bool) -> Result<(), SshError> {
+    async fn expect_success(&mut self, marker: Option<&str>) -> Result<(), SshError> {
+        let scripted = marker.is_some();
+        let marker = marker.unwrap_or_default().as_bytes();
         let mut replies = if scripted { 2 } else { 1 };
         let mut ready = !scripted;
         let mut prefix = Vec::new();
@@ -550,11 +552,11 @@ impl Pump {
                 Some(ChannelMsg::Data { data }) if !ready => {
                     // The marker may span packets or arrive ahead of SUCCESS.
                     prefix.extend_from_slice(&data);
-                    if let Some(at) = prefix.windows(READY.len()).position(|s| s == READY) {
-                        prefix.drain(at..at + READY.len());
+                    if let Some(at) = prefix.windows(marker.len()).position(|s| s == marker) {
+                        prefix.drain(at..at + marker.len());
                         ready = true;
                     }
-                    let keep = if ready { 0 } else { READY.len() - 1 };
+                    let keep = if ready { 0 } else { marker.len() - 1 };
                     let n = prefix.len().saturating_sub(keep);
                     if n > 0 {
                         self.inbox.push(&prefix[..n]).await?;
@@ -737,7 +739,11 @@ impl ShellChannel {
             // SUCCESS alone can also mean a forced command or a gateway menu.
             // Until the receiver has disabled echo, send no terminal input.
             if !matches!(
-                timeout(Duration::from_secs(5), pump.expect_success(true)).await,
+                timeout(
+                    Duration::from_secs(5),
+                    pump.expect_success(script.ready.as_deref())
+                )
+                .await,
                 Ok(Ok(()))
             ) {
                 return Ok(None);
@@ -745,12 +751,12 @@ impl ShellChannel {
             stream.start(pump, true);
             stream.write(&script.input).await?;
         } else {
-            pump.expect_success(false).await?;
+            pump.expect_success(None).await?;
             match command {
                 Some(command) => stream.writer.exec(true, command).await?,
                 None => stream.writer.request_shell(true).await?,
             }
-            pump.expect_success(false).await?;
+            pump.expect_success(None).await?;
             stream.start(pump, true);
         }
         Ok(Some(Self {

@@ -51,6 +51,37 @@ impl Output {
     }
 }
 
+// Preserve explicit channel denials until the capability probe has had
+// a chance to distinguish them from an interrupted command.
+pub(crate) enum CommandError {
+    Refused,
+    Other(SshError),
+}
+
+impl From<SshError> for CommandError {
+    fn from(error: SshError) -> Self {
+        Self::Other(error)
+    }
+}
+
+impl From<russh::Error> for CommandError {
+    fn from(error: russh::Error) -> Self {
+        match error {
+            russh::Error::ChannelOpenFailure(_) => Self::Refused,
+            other => Self::Other(other.into()),
+        }
+    }
+}
+
+impl From<CommandError> for SshError {
+    fn from(error: CommandError) -> Self {
+        match error {
+            CommandError::Refused => Self::protocol("exec request refused"),
+            CommandError::Other(error) => error,
+        }
+    }
+}
+
 pub struct ExecChannel {
     executor: SshExecutor,
     channel: Mutex<Option<Channel<client::Msg>>>,
@@ -78,7 +109,9 @@ impl ExecChannel {
         limit: Duration,
         read_stderr: bool,
     ) -> Result<ExecOutcome, SshError> {
-        self.run_command(command, limit, read_stderr, false).await
+        self.run_command(command, limit, read_stderr, false)
+            .await
+            .map_err(Into::into)
     }
 
     /// An internal shell program with no input of its own.
@@ -88,16 +121,18 @@ impl ExecChannel {
         limit: Duration,
         read_stderr: bool,
     ) -> Result<ExecOutcome, SshError> {
-        self.run_command(command, limit, read_stderr, true).await
+        self.run_command(command, limit, read_stderr, true)
+            .await
+            .map_err(Into::into)
     }
 
-    async fn run_command(
+    pub(crate) async fn run_command(
         &self,
         command: &str,
         limit: Duration,
         read_stderr: bool,
         script: bool,
-    ) -> Result<ExecOutcome, SshError> {
+    ) -> Result<ExecOutcome, CommandError> {
         Ok(self
             .run_with(
                 command,
@@ -127,6 +162,7 @@ impl ExecChannel {
             parse(status, out.sensitive(), err.sensitive())
         })
         .await
+        .map_err(Into::into)
     }
 
     async fn run_with<T>(
@@ -137,17 +173,17 @@ impl ExecChannel {
         read_stderr: bool,
         sensitive: bool,
         finish: impl FnOnce(Option<u32>, Output, Output) -> T,
-    ) -> Result<Option<T>, SshError> {
+    ) -> Result<Option<T>, CommandError> {
         if self.closed.stopped() || self.connection.stopped() {
-            return Err(SshError::Cancelled);
+            return Err(SshError::Cancelled.into());
         }
         let Some(mut channel) = self.channel.lock().unwrap().take() else {
-            return Err(SshError::protocol("command channel already used"));
+            return Err(SshError::protocol("command channel already used").into());
         };
         let result = tokio::select! {
             biased;
-            _ = self.connection.cancelled() => Err(SshError::Cancelled),
-            _ = self.closed.cancelled() => Err(SshError::Cancelled),
+            _ = self.connection.cancelled() => Err(SshError::Cancelled.into()),
+            _ = self.closed.cancelled() => Err(SshError::Cancelled.into()),
             outcome = timeout(limit, collect(&mut channel, command, script, read_stderr, sensitive)) => {
                 outcome.map_or(Ok(None), |r| r.map(|(status, out, err)| Some(finish(status, out, err))))
             }
@@ -189,7 +225,7 @@ async fn collect(
     script: bool,
     read_stderr: bool,
     sensitive: bool,
-) -> Result<(Option<u32>, Output, Output), SshError> {
+) -> Result<(Option<u32>, Output, Output), CommandError> {
     if !script || command.len() <= INLINE {
         channel.exec(true, command).await?;
         return receive(channel, read_stderr, sensitive).await;
@@ -218,7 +254,7 @@ async fn receive(
     channel: &mut Channel<client::Msg>,
     read_stderr: bool,
     sensitive: bool,
-) -> Result<(Option<u32>, Output, Output), SshError> {
+) -> Result<(Option<u32>, Output, Output), CommandError> {
     // The bounded sensitive buffers never leave a former allocation behind.
     let buffer = || Zeroizing::new(Vec::with_capacity(if sensitive { OUTPUT_LIMIT } else { 0 }));
     let mut stdout = Output(Some(buffer()));
@@ -229,7 +265,7 @@ async fn receive(
             ChannelMsg::Data { data } => stdout.append(&data),
             ChannelMsg::ExtendedData { data, ext: 1 } => stderr.append(&data),
             ChannelMsg::ExitStatus { exit_status } => status = Some(exit_status),
-            ChannelMsg::Failure => return Err(SshError::protocol("exec request refused")),
+            ChannelMsg::Failure => return Err(CommandError::Refused),
             ChannelMsg::Close => {
                 return Ok((status, stdout, stderr));
             }
@@ -239,7 +275,8 @@ async fn receive(
     // Only an explicit channel close proves that all the output was received.
     Err(SshError::Io {
         kind: IoKind::Reset,
-    })
+    }
+    .into())
 }
 
 #[cfg(test)]

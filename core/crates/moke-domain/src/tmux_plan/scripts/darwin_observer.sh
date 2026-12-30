@@ -3,7 +3,7 @@ case "$nonce" in ''|*[!a-f0-9]*) exit 64;; esac
 [ "${#nonce}" -eq 32 ] || exit 64
 owned=0; record_identity=; record_value=
 cleanup() {
-    result=$?; trap - 0 HUP TERM
+    result=$?; trap - 0; trap '' HUP TERM
     if [ "$owned" -eq 1 ] && moke_owner_base && moke_owner_identity && [ "$moke_record_dir_id" = "$record_identity" ]; then
         for leaf in record record.new; do
             if [ -f "$moke_record_dir/$leaf" ] && [ ! -L "$moke_record_dir/$leaf" ] &&
