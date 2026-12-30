@@ -671,12 +671,12 @@ impl Window {
         if self.closing.get() {
             return false;
         }
-        let Some((row, group)) = self
+        let Some(group) = self
             .panes
             .borrow()
             .iter()
             .find(|p| p.view == view)
-            .map(|p| (p.row.clone(), p.group.clone()))
+            .map(|p| p.group.clone())
         else {
             return false;
         };
@@ -693,9 +693,7 @@ impl Window {
             self.bind(view);
         }
         self.unfold(group.as_deref());
-        if !self.controls.form.is_visible() {
-            self.list.select_row(Some(&row));
-        }
+        self.select_current();
         true
     }
     pub fn cycle(self: &Rc<Self>, back: bool) {
@@ -801,11 +799,8 @@ impl Window {
         let prompt = pane.prompt.clone();
         let control = pane.control.clone();
         let state = pane.session.clone();
-        let row = pane.row.clone();
         drop(panes);
-        if !row.is_selected() {
-            self.list.select_row(Some(&row));
-        }
+        self.select_current();
         let pending = control.as_ref().is_some_and(|o| o.command.is_some());
         let changed = state["oldFingerprint"].is_string();
         let picker = self.remote_panel(&state, prompt.is_some() || pending || changed);

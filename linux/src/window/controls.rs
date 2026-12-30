@@ -637,7 +637,7 @@ impl Window {
         self.watch();
         self.title.set_title(tr("Hosts", "主机"));
         self.title.set_subtitle("");
-        self.list.unselect_all();
+        self.select_current();
         if self.listing.get().is_none() && self.saving.get().is_none() {
             c.notice.set_visible(false);
             c.connect.set_sensitive(false);

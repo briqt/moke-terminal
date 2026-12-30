@@ -123,6 +123,29 @@ impl Window {
                 }
             }
         ));
+        // The focus of the keyboard selects what it comes to, also when a menu gives it back.
+        self.list.connect_row_selected(glib::clone!(
+            #[weak(rename_to=ui)]
+            self,
+            move |_, _| ui.select_current()
+        ));
+    }
+
+    /// Only the session on show is selected, and none while a page is in its place.
+    pub(super) fn select_current(&self) {
+        // Whoever changes the list selects again at the end.
+        let Ok(panes) = self.panes.try_borrow() else {
+            return;
+        };
+        let current = self.focus.get().view;
+        let row = panes
+            .iter()
+            .find(|p| p.view == current && !self.controls.form.is_visible())
+            .map(|p| p.row.clone().upcast::<gtk::ListBoxRow>());
+        drop(panes);
+        if self.list.selected_row() != row {
+            self.list.select_row(row.as_ref());
+        }
     }
 
     fn press_line(self: &Rc<Self>, row: &gtk::ListBoxRow) {
@@ -294,17 +317,7 @@ impl Window {
             }
             self.list.insert(line, i);
         }
-        let current = self.focus.get().view;
-        let row = panes
-            .iter()
-            .find(|p| p.view == current)
-            .map(|p| p.row.clone());
         drop((panes, headings, others, folded, sections));
-        let row = row
-            .filter(|_| !self.controls.form.is_visible())
-            .map(|row| row.upcast::<gtk::ListBoxRow>());
-        if self.list.selected_row() != row {
-            self.list.select_row(row.as_ref());
-        }
+        self.select_current();
     }
 }

@@ -48,20 +48,52 @@ impl Menu {
         let pop = self.popover();
         pop.set_parent(anchor);
         pop.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
-        // GtkModelButton can close its popover before dispatching the
-        // action. Keep the action group reachable through that dispatch.
-        pop.connect_closed(|p| {
-            let Some(anchor) = p.parent() else { return };
-            let menu = p.clone();
+        let before = anchor.root().and_then(|root| root.focus());
+        pop.connect_closed(move |pop| {
+            let Some(anchor) = pop.parent() else { return };
+            let (pop, before) = (pop.clone(), before.clone());
+            // GTK runs what was chosen only after this, through the actions of the menu. It also
+            // gives the keyboard to the anchor, which need not have had it.
             glib::idle_add_local_once(move || {
-                // The action itself may replace the card before this turn.
-                if menu.parent().as_ref() == Some(&anchor) {
-                    menu.unparent();
+                // The action itself may have replaced the card of the anchor.
+                if pop.parent().as_ref() != Some(&anchor) {
+                    return;
+                }
+                pop.unparent();
+                if let Some(before) = before.filter(|w| anchor.has_focus() && w.is_mapped()) {
+                    before.grab_focus();
                 }
             });
         });
-        pop.popup();
+        released(anchor.upcast_ref(), move || pop.popup());
     }
+}
+
+/// Runs it when the button that was pressed on a widget is up again. GTK marks the widget as pressed
+/// until its window hears of the release, and on X11 an open menu can take that event away.
+fn released(widget: &gtk::Widget, run: impl FnOnce() + 'static) {
+    let pressed = widget.state_flags().contains(gtk::StateFlags::ACTIVE);
+    let Some(root) = widget.root().filter(|_| pressed) else {
+        return run();
+    };
+    let run = Cell::new(Some(run));
+    let wait = gtk::EventControllerLegacy::new();
+    wait.set_propagation_phase(gtk::PropagationPhase::Capture);
+    wait.connect_event(move |wait, event| {
+        if event.event_type() == gdk::EventType::ButtonRelease
+            && let Some(run) = run.take()
+        {
+            let wait = wait.clone();
+            glib::idle_add_local_once(move || {
+                if let Some(root) = wait.widget() {
+                    root.remove_controller(&wait);
+                }
+                run();
+            });
+        }
+        Propagation::Proceed
+    });
+    root.add_controller(wait);
 }
 
 pub(super) fn shortcuts(widget: &impl IsA<gtk::Widget>, open: impl Fn() + 'static) {
