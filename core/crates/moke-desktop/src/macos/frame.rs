@@ -133,7 +133,9 @@ unsafe extern "C" fn moke_frame(app: *const App, out: *mut Screen) -> *mut Stora
                 continue;
             }
             for cell in &mut cells[start + usize::from(mark.start)..start + usize::from(mark.end)] {
-                if cell.highlight != 1 && (mark.kind == 1 || mark.kind > cell.highlight) {
+                if mark.kind == 4 {
+                    cell.flags |= 0x100;
+                } else if cell.highlight != 1 && (mark.kind == 1 || mark.kind > cell.highlight) {
                     cell.highlight = mark.kind;
                 }
             }

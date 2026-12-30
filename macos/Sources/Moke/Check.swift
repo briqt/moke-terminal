@@ -288,6 +288,18 @@ import Network
         board.writeObjects([link])
         try require(TerminalView.pasteText(from: board, remote: true) == "https://example.com/" && !TerminalView.holdsFile(board),
                     "link for a remote session")
+        command("clear; printf 'https://example.org/a\\nhttp://localhost:8000/\\n'")
+        try wait("two links") { text.hasPrefix("https://example.org/a") && text.contains("localhost:8000/") }
+        func hover(_ modifiers: UInt8) {
+            guard let shown = input.shown else { return }
+            host.pointer(focus, shown.frame.serial, MokePointer(col: 3, row: 0, lines: 0, action: 6,
+                                                               button: 0, clicks: 0, modifiers: modifiers))
+        }
+        hover(16)
+        try wait("link underline") { input.shown.map { ($0.frame.cells?[3].flags ?? 0) & 0x700 != 0 } == true }
+        try capture(workspace, directory.appendingPathComponent("links.png"))
+        hover(0)
+        try wait("release modifier") { input.shown.map { ($0.frame.cells?[3].flags ?? 0) & 0x700 == 0 } == true }
         let area = input.frame
         let before = input.shown?.frame
         let inspect = workspace.inspect

@@ -41,6 +41,8 @@ struct GridMetrics {
     var remote = false
     var autoCopy = false
     var sendText: ((String, Bool) -> Void)?
+    weak var linkHost: Host?
+    var hovering = false
     var sendPointer: ((UInt64, MokePointer) -> Void)?
     var copyText: (() -> Void)?
     var selectText: (() -> Void)?
@@ -336,13 +338,14 @@ extension TerminalView {
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let tracking { removeTrackingArea(tracking) }
-        let area = NSTrackingArea(rect: .zero, options: [.activeInKeyWindow, .mouseMoved, .inVisibleRect],
+        let area = NSTrackingArea(rect: .zero, options: [.activeInKeyWindow, .mouseMoved, .mouseEnteredAndExited, .inVisibleRect],
                                   owner: self, userInfo: nil)
         tracking = area
         addTrackingArea(area)
     }
 
     private func losePointer() {
+        hover(nil)
         if drag != 0, let f = shown?.frame {
             sendPointer?(f.serial, MokePointer(col:0,row:0,lines:0,action:4,button:drag,clicks:0,modifiers:0))
         }
@@ -363,23 +366,20 @@ extension TerminalView {
         }
         if action == 1 && button != drag { return }
         let point = convert(event.locationInWindow, from: nil)
-        let scale = window?.backingScaleFactor ?? 1
-        let x = floor((point.x - grid.inset) / grid.width)
-        let y = point.y - grid.inset
-        let row: Int32
-        if y < 0 { row = -1 }
-        else if y >= CGFloat(f.terminal_rows) * grid.height { row = Int32(f.rows) }
-        else { row = Int32(floor((y + CGFloat(f.crop) / scale) / grid.height)) }
+        let (col,row) = cell(at:point,in:f)
         let count: UInt8 = action == 0 ? UInt8(clamping: event.clickCount) : 0
-        let col = Int32(min(CGFloat(f.cols), max(-1, x)))
+        let command: UInt8 = event.modifierFlags.contains(.command) ? 16 : 0
         sendPointer?(f.serial, MokePointer(col:col,row:row,lines:lines,action:action,button:button,
-                                           clicks:count,modifiers:modifiers(event.modifierFlags)))
+                                           clicks:count,modifiers:modifiers(event.modifierFlags) | command))
     }
 
     override func mouseDown(with event: NSEvent) { pointer(event, action:0, button:1) }
     override func mouseDragged(with event: NSEvent) { pointer(event, action:1, button:1) }
     override func mouseUp(with event: NSEvent) { pointer(event, action:2, button:1) }
-    override func mouseMoved(with event: NSEvent) { pointer(event, action:1, button:0) }
+    override func flagsChanged(with event: NSEvent) { hover(event); super.flagsChanged(with:event) }
+    override func mouseExited(with event: NSEvent) { hover(nil) }
+    override func mouseEntered(with event: NSEvent) { hover(event) }
+    override func mouseMoved(with event: NSEvent) { hover(event); pointer(event, action:1, button:0) }
     override func otherMouseDown(with event: NSEvent) {
         if event.buttonNumber == 2 { pointer(event, action:0, button:2) }
     }
@@ -417,7 +417,7 @@ extension TerminalView {
 
     override func rightMouseDown(with event: NSEvent) {
         guard quickRightClick, !event.modifierFlags.contains(.shift) else {
-            super.rightMouseDown(with: event)
+            showMenu(event)
             return
         }
         guard writable, window?.makeFirstResponder(self) == true else { return }

@@ -18,7 +18,7 @@ pub struct Highlight {
     pub row: u16,
     pub start: u16,
     pub end: u16,
-    /// Selection, match, focused match.
+    /// Selection, match, focused match, link underline.
     pub kind: u8,
 }
 
@@ -32,7 +32,7 @@ pub(super) struct Drawn {
     sample: u64,
     generation: i64,
     epoch: u64,
-    grid: Grid,
+    pub(super) grid: Grid,
     selection: Option<Identity>,
 }
 
@@ -72,7 +72,8 @@ const STEP: Duration = Duration::from_millis(50);
 
 #[derive(Default)]
 pub(super) struct Mouse {
-    shown: Option<Drawn>,
+    pub(super) shown: Option<Drawn>,
+    hover: pointer::links::Hover,
     motion: Motion,
     gesture: u64,
     held: Option<VtHeld>,
@@ -149,7 +150,7 @@ impl Mouse {
             self.cropped = 0;
         }
         let selection = self.identity();
-        let highlights = if selection.is_some() {
+        let mut highlights: Vec<_> = if selection.is_some() {
             frozen
                 .selected_cells()
                 .map(|s| Highlight {
@@ -162,6 +163,25 @@ impl Mouse {
         } else {
             Vec::new()
         };
+        if self.shown.as_ref().is_some_and(|s| {
+            s.stamp.text_version == stamp.text_version
+                && s.stamp.layout_epoch == stamp.layout_epoch
+                && s.stamp.screen_epoch == stamp.screen_epoch
+                && s.grid.first == frame.first
+                && s.grid.shift == stamp.shift
+                && s.sample == sample
+        }) {
+            highlights.extend(self.hover.spans.iter().filter_map(|span| {
+                Some(Highlight {
+                    row: (span.row - frame.first).try_into().ok()?,
+                    start: span.start,
+                    end: span.end,
+                    kind: 4,
+                })
+            }));
+        } else {
+            self.hover.spans = Default::default();
+        }
         let grid = Grid::new(stamp.binding, stamp.frame_id, &frame, crop);
         let drawn = Drawn {
             serial,
@@ -244,7 +264,7 @@ impl Mouse {
 }
 
 impl Pane {
-    fn matches_screen(&self, screen: &Drawn, focus: Focus) -> bool {
+    pub(super) fn matches_screen(&self, screen: &Drawn, focus: Focus) -> bool {
         screen.focus == focus
             && self.attempt == focus.attempt
             && self.view == focus.view
@@ -285,6 +305,10 @@ impl Pane {
             events.notify(self.view, "selectionReady", value);
         }
         let last = screen.grid.rows - 1;
+        if let Some(cell) = mouse.hover.point {
+            let hit = screen.grid.link(&self.session, cell).await;
+            self.dirty |= mouse.hover.update(hit);
+        }
         mouse.shown = Some(screen);
         if let Some(edge) = mouse.edge.as_mut()
             && std::mem::take(&mut edge.extend)
@@ -433,6 +457,14 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         }
         self.target(f)?;
         let p = self.panes.get_mut(&f.view).ok_or("stale")?;
+        if p.mouse.hover.consume(event.action, event.button) {
+            return Ok(());
+        }
+        if event.action == PointerAction::Hover && event.modifiers == 0 {
+            p.mouse.hover.point = None;
+            p.dirty |= p.mouse.hover.update(None);
+            return Ok(());
+        }
         let screen = p.mouse.shown.as_ref().ok_or("stale")?;
         if p.transfer.is_some() || !p.matches_screen(screen, f) || screen.serial != serial {
             if matches!(event.action, PointerAction::Up | PointerAction::Lost) {
@@ -441,6 +473,29 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             return Err("stale");
         }
         let grid = screen.grid;
+        let cell = (event.col, event.row);
+        if event.action == PointerAction::Hover {
+            if p.mouse.hover.point != Some(cell) {
+                p.mouse.hover.point = Some(cell);
+                p.dirty |= p.mouse.hover.update(grid.link(&p.session, cell).await);
+            }
+            return Ok(());
+        }
+        if event.action == PointerAction::Down
+            && event.button == 1
+            && event.modifiers == if cfg!(target_os = "macos") { 16 } else { 4 }
+        {
+            let hit = grid.link(&p.session, cell).await;
+            if !p.matches_screen(screen, f) {
+                return Err("stale");
+            }
+            if let Some(url) = p.mouse.hover.press(hit) {
+                let mut value = screen.event();
+                value["url"] = url.into();
+                self.shared.events.notify(f.view, "openLink", value);
+                return Ok(());
+            }
+        }
         let pane = p
             .link()
             .and_then(|link| link.mouse_pane(screen.sample, std::time::Instant::now()));

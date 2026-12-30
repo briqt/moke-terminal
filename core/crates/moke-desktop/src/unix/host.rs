@@ -6,6 +6,7 @@
 //! a server can hold up runs beside the loop of the window, never in it.
 mod choices;
 mod find;
+mod links;
 mod mouse;
 mod open;
 mod operations;
@@ -803,6 +804,7 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
                     .await?;
                 Ok(Reply::Now(None))
             }
+            Op::Link | Op::CopyLink => self.link_command(&c).await.map(Reply::Now),
             Op::SelectAll | Op::Copy | Op::CopyDone => self.copy_command(&c).await.map(Reply::Now),
             Op::Foreground => self.foreground(&c).map(|()| Reply::Later),
             Op::Close => self.close_tab(c).await,

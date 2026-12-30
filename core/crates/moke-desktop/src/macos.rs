@@ -374,6 +374,7 @@ extern "C" fn moke_pointer(app: *const App, focus: Focus, serial: u64, event: Po
             3 => Wheel,
             4 => Lost,
             5 => Smooth,
+            6 => Hover,
             _ => return INVALID,
         };
         h.pointer(

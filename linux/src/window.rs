@@ -8,6 +8,7 @@ mod hint;
 mod hosts;
 mod keys;
 mod launcher;
+mod links;
 mod marks;
 mod operations;
 mod pointer;
@@ -133,6 +134,7 @@ pub struct Window {
     sidebar: sidebar::Sidebar,
     sight: sight::Sight,
     screen: Terminal,
+    links: links::Links,
     mouse: pointer::PointerState,
     find: find::Find,
     settings: settings::Settings,
@@ -280,6 +282,7 @@ impl Window {
             window,
             split,
             screen,
+            links: Default::default(),
             mouse: Default::default(),
             find: find::Find::new(),
             settings: settings::Settings::new(),
@@ -801,6 +804,13 @@ impl Window {
             self.find_result(view, data);
             return;
         }
+        if kind == "openLink" {
+            if let Some(f) = self.screen.focus()
+                && view == f.view && f.question == 0 && data["binding"] == f.binding
+                && data["attempt"] == f.attempt && let Some(url) = data["url"].as_str()
+            { self.open_url(url); }
+            return;
+        }
         if kind == "selectionReady" {
             let f = self.focus.get();
             if view == f.view
@@ -957,6 +967,7 @@ impl Window {
             || self.hosts_shells_result(id, &event)
             || self.setting_result(id, &event)
             || self.remote_result(id, &event)
+            || self.link_reply(id, &event)
             || self.copied(id, &event)
         {
             return;

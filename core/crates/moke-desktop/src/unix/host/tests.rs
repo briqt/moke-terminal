@@ -1723,3 +1723,37 @@ fn a_duplicate_starts_in_the_same_directory_and_undo_keeps_the_original_process(
     assert_eq!(p.call(json!({"op":"undo","view":1}))["code"], "expired");
     p.quit();
 }
+
+#[test]
+fn link_menu_requires_the_drawn_target_and_never_opens_loopback() {
+    let mut p = Probe::new("link");
+    let f = p.shell(1);
+    p.answers(f, "prompt");
+    p.enter(
+        f,
+        r"printf '\033[2J\033[Hhttps://example.org/a\nhttp://localhost:8000/\n'; exec cat",
+    );
+    p.until("links", |p| {
+        p.shown.1.starts_with("https://example.org/a") && p.shown.1.contains("localhost:8000/")
+    });
+    let mut args = json!({"op":"link","view":1,"attempt":f.attempt,"binding":f.binding,"serial":p.drawn.0,"x":4,"y":0});
+    assert_eq!(
+        p.call(args.clone())["data"]["link"],
+        json!({"url":"https://example.org/a","opens":true})
+    );
+    args["y"] = 1.into();
+    args["serial"] = p.drawn.0.into();
+    let target = "http://localhost:8000/";
+    let reply = p.call(args.clone());
+    assert_eq!(reply["data"]["link"],json!({"url":target,"opens":false}),"{reply}");
+    args["serial"] = p.drawn.0.into();
+    args["op"] = "copyLink".into();
+    args["url"] = target.into();
+    assert_eq!(p.call(args.clone())["data"]["text"], target);
+    args["url"] = "https://example.org/a".into();
+    assert_eq!(p.call(args.clone())["code"], "stale");
+    args["url"] = target.into();
+    p.show(1);
+    assert_eq!(p.call(args)["code"], "stale");
+    p.quit();
+}

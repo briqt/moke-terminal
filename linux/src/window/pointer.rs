@@ -41,7 +41,7 @@ impl Window {
                             .current_event_state()
                             .contains(gdk::ModifierType::SHIFT_MASK)
                     {
-                        ui.menu(f, x, y);
+                        ui.request_menu(f, x, y);
                     } else if ui.screen.selection().is_some()
                         && !ui.screen.asked()
                         && !ui.settings.enabled("copyOnSelect")
@@ -95,6 +95,9 @@ impl Window {
             #[weak(rename_to=ui)]
             self,
             move |motion, x, y| {
+                ui.links.inside.set(true);
+                ui.mouse.position.set((x, y));
+                ui.hover(motion.current_event_state());
                 let pressed = ui.mouse.pressed.get();
                 if pressed.is_none() && !ui.screen.tracks_motion() {
                     ui.mouse.position.set((x, y));
@@ -112,7 +115,48 @@ impl Window {
                 }
             }
         ));
+        motion.connect_enter(glib::clone!(
+            #[weak(rename_to=ui)]
+            self,
+            move |motion, x, y| {
+                ui.links.inside.set(true);
+                ui.mouse.position.set((x, y));
+                ui.hover(motion.current_event_state());
+            }
+        ));
+        motion.connect_leave(glib::clone!(
+            #[weak(rename_to=ui)]
+            self,
+            move |_| {
+                ui.links.inside.set(false);
+                ui.hover(gdk::ModifierType::empty());
+            }
+        ));
         self.screen.add_controller(motion);
+        let modifiers = gtk::EventControllerKey::new();
+        modifiers.set_propagation_phase(gtk::PropagationPhase::Capture);
+        modifiers.connect_key_pressed(glib::clone!(
+            #[weak(rename_to=ui)]
+            self,
+            #[upgrade_or]
+            Propagation::Proceed,
+            move |_, key, _, state| {
+                if matches!(key, gdk::Key::Control_L | gdk::Key::Control_R) {
+                    ui.hover(state | gdk::ModifierType::CONTROL_MASK);
+                }
+                Propagation::Proceed
+            }
+        ));
+        modifiers.connect_key_released(glib::clone!(
+            #[weak(rename_to=ui)]
+            self,
+            move |_, key, _, _| {
+                if matches!(key, gdk::Key::Control_L | gdk::Key::Control_R) {
+                    ui.hover(gdk::ModifierType::empty());
+                }
+            }
+        ));
+        self.window.add_controller(modifiers);
         let wheel = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
         wheel.connect_scroll(glib::clone!(
             #[weak(rename_to=ui)]
@@ -168,6 +212,7 @@ impl Window {
             focus,
             f64::from(self.screen.width()) / 2.,
             f64::from(self.screen.height()) / 2.,
+            &Value::Null,
         );
     }
     pub(super) fn point(
@@ -183,10 +228,7 @@ impl Window {
             return;
         };
         self.mouse.position.set(position);
-        let grid = self.screen.grid();
-        let col = ((position.0 - f64::from(PAD)) / f64::from(grid.width)).floor() as i32;
-        let row = ((position.1 - f64::from(PAD) + self.screen.crop()) / f64::from(grid.height))
-            .floor() as i32;
+        let (col, row) = self.link_at(position.0, position.1);
         let event = Pointer {
             action,
             col,
@@ -202,7 +244,26 @@ impl Window {
         }
     }
 
+    fn hover(&self, state: gdk::ModifierType) {
+        let enabled = self.links.inside.get() && state.contains(gdk::ModifierType::CONTROL_MASK);
+        if self.links.hovering.replace(enabled) || enabled {
+            self.point(
+                Action::Hover,
+                self.mouse.position.get(),
+                0,
+                0,
+                if enabled {
+                    state
+                } else {
+                    gdk::ModifierType::empty()
+                },
+                0,
+            );
+        }
+    }
+
     pub(super) fn cancel_pointer(&self) {
+        self.hover(gdk::ModifierType::empty());
         if let Some((f, button)) = self.mouse.pressed.take()
             && self.screen.focus() == Some(f)
         {
@@ -334,11 +395,12 @@ impl Window {
             self.request(json!({"op":"selectAll","view":f.view,"binding":f.binding,"attempt":f.attempt,"question":f.question,"serial":serial}));
         }
     }
-    fn menu(self: &Rc<Self>, focus: Focus, x: f64, y: f64) {
+    pub(super) fn menu(self: &Rc<Self>, focus: Focus, x: f64, y: f64, link: &Value) {
         let pop = gtk::Popover::new();
         pop.set_parent(&self.screen);
         pop.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
         let items = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        self.link_items(&pop, &items, focus, (x, y), link);
         for (label, action) in [
             (tr("Copy", "复制"), 0),
             (tr("Paste", "粘贴"), 1),

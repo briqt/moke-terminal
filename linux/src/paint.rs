@@ -137,14 +137,21 @@ impl Grid {
             let cols = usize::from(frame.size.cols);
             marks.resize(cols * frame.rows.len(), 0u8);
             for highlight in &image.highlights {
-                if highlight.kind != 1 && (query.is_none() || query != image.find_query) {
+                if matches!(highlight.kind, 2 | 3) && (query.is_none() || query != image.find_query)
+                {
                     continue;
                 }
                 let offset = usize::from(highlight.row) * cols;
                 if let Some(range) = marks.get_mut(
                     offset + usize::from(highlight.start)..offset + usize::from(highlight.end),
                 ) {
-                    range.fill(highlight.kind);
+                    if highlight.kind == 4 {
+                        for mark in range {
+                            *mark |= 4;
+                        }
+                    } else {
+                        range.fill(highlight.kind);
+                    }
                 }
             }
         }
@@ -206,7 +213,7 @@ impl Grid {
                 let (foreground, background, flags) = paint(style);
                 let (mut fg, mut bg) = (channels(foreground), channels(background));
                 let highlight = mark(cell.col);
-                match highlight {
+                match highlight & 3 {
                     1 => {
                         fg = [255; 3];
                         bg = [36, 94, 160];
@@ -330,7 +337,7 @@ impl Grid {
                     }
                     out.restore();
                 }
-                if flags & 0x700 != 0 {
+                if flags & 0x700 != 0 || highlight & 4 != 0 {
                     rect(
                         if style.underline == -1 {
                             ink

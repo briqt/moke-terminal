@@ -3,6 +3,7 @@
 
 //! Desktop gestures belong to the screen on which the press occurred.
 //! Platform hosts supply cell coordinates, wheel units and clipboard access.
+pub mod links;
 use moke_domain::mouse::{self, LeftButton, MousePane, MouseScreen, Wheel};
 use moke_kernel::{
     selection::{
@@ -26,6 +27,8 @@ pub enum PointerAction {
     Lost,
     /// Continuous scrolling in 120ths of a terminal row.
     Smooth,
+    /// Re-evaluate the link at the pointer without forwarding motion.
+    Hover,
 }
 
 #[derive(Clone, Copy, Debug)]

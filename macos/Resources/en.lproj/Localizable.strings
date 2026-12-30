@@ -245,3 +245,5 @@
 "renameRemote" = "Rename Remote Session";
 "closeTab" = "Close Session";
 "undoNamed" = "Undo Close — %@";
+"openLink" = "Open link";
+"copyLink" = "Copy link";

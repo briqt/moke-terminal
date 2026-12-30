@@ -289,6 +289,7 @@ import CMoke
         let target = focus
         next.sendKey = { [weak host] in host?.key(target, $0, $1, $2) }
         next.sendText = { [weak host] in host?.text(target, $0, paste: $1) }
+        next.linkHost = host
         next.sendPointer = { [weak self] serial, event in
             guard let self, self.binding == target.binding else { return }
             if event.action == 0 { self.copyTicket = nil }
@@ -373,6 +374,9 @@ import CMoke
                   value.number("query") == terminal.findQuery else { return }
             if value["closed"] as? Bool == true { hideFind(send:false) }
             else { bar.update(value) }
+            return
+        case "openLink":
+            if current === row { terminal.openLink(value) }
             return
         case "selectionReady":
             if copyOnSelection, current === row, let f = terminal.shown?.frame,
