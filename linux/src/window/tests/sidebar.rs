@@ -4,7 +4,7 @@
 //! What the list of sessions tells while the user looks at another one.
 use super::*;
 
-fn window(dir: &Path) -> Rc<Window> {
+pub(super) fn window(dir: &Path) -> Rc<Window> {
     crate::fonts::register();
     adw::init().unwrap();
     gtk::Settings::default()
@@ -18,7 +18,7 @@ fn window(dir: &Path) -> Rc<Window> {
 }
 
 /// Opens another shell unless it is the first, and has it run a command.
-fn shell(ui: &Rc<Window>, first: bool, command: &str) -> u64 {
+pub(super) fn shell(ui: &Rc<Window>, first: bool, command: &str) -> u64 {
     if !first {
         ui.open_pane(None);
     }

@@ -65,35 +65,23 @@ impl Menu {
                 }
             });
         });
-        released(anchor.upcast_ref(), move || pop.popup());
+        pop.popup();
     }
 }
 
-/// Runs it when the button that was pressed on a widget is up again. GTK marks the widget as pressed
-/// until its window hears of the release, and on X11 an open menu can take that event away.
-fn released(widget: &gtk::Widget, run: impl FnOnce() + 'static) {
-    let pressed = widget.state_flags().contains(gtk::StateFlags::ACTIVE);
-    let Some(root) = widget.root().filter(|_| pressed) else {
-        return run();
-    };
-    let run = Cell::new(Some(run));
-    let wait = gtk::EventControllerLegacy::new();
-    wait.set_propagation_phase(gtk::PropagationPhase::Capture);
-    wait.connect_event(move |wait, event| {
-        if event.event_type() == gdk::EventType::ButtonRelease
-            && let Some(run) = run.take()
-        {
-            let wait = wait.clone();
-            glib::idle_add_local_once(move || {
-                if let Some(root) = wait.widget() {
-                    root.remove_controller(&wait);
-                }
-                run();
-            });
+/// Opens a menu where the right button is let go, if that is still on the widget. A menu that opens
+/// while the button is down takes the release away from the window on X11, and GTK goes on showing
+/// the widget as pressed. A click that is broken off, or whose widget has gone, never ends here.
+pub(super) fn clicks(widget: &impl IsA<gtk::Widget>, open: impl Fn(f64, f64) + 'static) {
+    let click = gtk::GestureClick::builder()
+        .button(gdk::BUTTON_SECONDARY)
+        .build();
+    click.connect_released(move |click, _, x, y| {
+        if click.widget().is_some_and(|w| w.contains(x, y)) {
+            open(x, y);
         }
-        Propagation::Proceed
     });
-    root.add_controller(wait);
+    widget.add_controller(click);
 }
 
 pub(super) fn shortcuts(widget: &impl IsA<gtk::Widget>, open: impl Fn() + 'static) {

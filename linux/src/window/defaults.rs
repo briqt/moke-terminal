@@ -92,19 +92,14 @@ impl Window {
                 move || menu.show(&widget, 0., f64::from(widget.height()))
             ),
         );
-        let gesture = gtk::GestureClick::builder()
-            .button(3)
-            .propagation_phase(gtk::PropagationPhase::Capture)
-            .build();
-        gesture.connect_pressed(glib::clone!(
-            #[weak]
-            widget,
-            move |gesture, _, x, y| {
-                gesture.set_state(gtk::EventSequenceState::Claimed);
-                menu.show(&widget, x, y);
-            }
-        ));
-        widget.add_controller(gesture);
+        context::clicks(
+            &widget,
+            glib::clone!(
+                #[weak]
+                widget,
+                move |x, y| menu.show(&widget, x, y)
+            ),
+        );
     }
 
     pub(super) fn launch_notice(self: &Rc<Self>, view: u64, kind: &str, data: &Value) -> bool {

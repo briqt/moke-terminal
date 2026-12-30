@@ -99,24 +99,22 @@ impl Window {
             }
         ));
         row.add_controller(click);
-        let context = gtk::GestureClick::new();
-        context.set_button(gdk::BUTTON_SECONDARY);
-        context.connect_pressed(glib::clone!(
-            #[weak(rename_to=ui)]
-            self,
-            #[weak]
+        context::clicks(
             row,
-            #[weak]
-            editor,
-            move |gesture, _, x, y| {
-                if gtk::prelude::WidgetExt::is_visible(&editor) {
-                    return;
+            glib::clone!(
+                #[weak(rename_to=ui)]
+                self,
+                #[weak]
+                row,
+                #[weak]
+                editor,
+                move |x, y| {
+                    if !gtk::prelude::WidgetExt::is_visible(&editor) {
+                        ui.row_menu(view, &row, x, y);
+                    }
                 }
-                gesture.set_state(gtk::EventSequenceState::Claimed);
-                ui.row_menu(view, &row, x, y);
-            }
-        ));
-        row.add_controller(context);
+            ),
+        );
         context::shortcuts(
             row,
             glib::clone!(

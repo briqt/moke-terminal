@@ -16,6 +16,8 @@ struct CopyRequest {
 #[derive(Default)]
 pub(super) struct PointerState {
     pressed: Cell<Option<(Focus, u8)>>,
+    /// The right button is down to open the menu.
+    menu: Cell<Option<Focus>>,
     position: Cell<(f64, f64)>,
     fraction: Cell<f64>,
     transfer: Cell<Option<CopyRequest>>,
@@ -47,7 +49,8 @@ impl Window {
                             .current_event_state()
                             .contains(gdk::ModifierType::SHIFT_MASK)
                     {
-                        ui.request_menu(f, x, y);
+                        // As in `context::clicks`, it opens when the button is let go.
+                        ui.mouse.menu.set(Some(f));
                     } else if ui.screen.selection().is_some()
                         && !ui.screen.asked()
                         && !ui.settings.enabled("copyOnSelect")
@@ -76,6 +79,12 @@ impl Window {
             #[weak(rename_to=ui)]
             self,
             move |click, _, x, y| {
+                if let Some(f) = ui.mouse.menu.take()
+                    && ui.screen.focus() == Some(f)
+                    && ui.screen.contains(x, y)
+                {
+                    ui.request_menu(f, x, y);
+                }
                 if let Some((f, button)) = ui.mouse.pressed.take()
                     && ui.screen.focus() == Some(f)
                 {
@@ -270,6 +279,7 @@ impl Window {
 
     pub(super) fn cancel_pointer(&self) {
         self.hover(gdk::ModifierType::empty());
+        self.mouse.menu.set(None);
         if let Some((f, button)) = self.mouse.pressed.take()
             && self.screen.focus() == Some(f)
         {

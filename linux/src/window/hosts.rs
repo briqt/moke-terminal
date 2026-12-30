@@ -1332,19 +1332,17 @@ impl Window {
             );
             card.append(&more);
         }
-        let right = gtk::GestureClick::builder().button(3).build();
         let menu_item = item.clone();
-        right.connect_pressed(glib::clone!(
-            #[weak(rename_to=ui)]
-            self,
-            #[weak]
-            card,
-            move |gesture, _, x, y| {
-                gesture.set_state(gtk::EventSequenceState::Claimed);
-                ui.host_card_menu(&menu_item).show(&card, x, y);
-            }
-        ));
-        card.add_controller(right);
+        context::clicks(
+            &card,
+            glib::clone!(
+                #[weak(rename_to=ui)]
+                self,
+                #[weak]
+                card,
+                move |x, y| ui.host_card_menu(&menu_item).show(&card, x, y)
+            ),
+        );
 
         let watched = item.clone();
         self.controls.hosts.rendered.borrow_mut().push(Card {
