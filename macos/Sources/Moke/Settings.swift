@@ -412,16 +412,13 @@ import UniformTypeIdentifiers
             links.addArrangedSubview(button)
         }
         let notice = NSPopUpButton()
-        for (key, file) in [("prefs.projectLicense", "LICENSE"), ("prefs.fonts", "fonts.txt"),
-                            ("prefs.engine", "terminal.txt"), ("prefs.rust", "rust.txt")] {
-            notice.addItem(withTitle: label(key))
-            notice.lastItem?.representedObject = file
-        }
+        notice.isEnabled = false
         let open = HostButton(label("prefs.open")) { [weak self, weak notice] in
             guard let file = notice?.selectedItem?.representedObject as? String,
                   let title = notice?.titleOfSelectedItem else { return }
             self?.license(file, title: title)
         }
+        open.isEnabled = false
         let reports = HostButton(label("prefs.reports")) { [weak self] in self?.reports() }
         let header = NSStackView(views: [app, links])
         header.orientation = .vertical
@@ -429,6 +426,36 @@ import UniformTypeIdentifiers
         display(Pane.about.title, [header, NSBox.separator(),
                                     row("prefs.licenses", NSStackView(views: [notice, open])),
                                     row("prefs.diagnostics", reports)])
+        let ticket = generation
+        Task { [weak self, weak notice, weak open] in
+            let files = await Task.detached(priority: .utility) { Self.licenseFiles() }.value
+            guard let self, generation == ticket, let notice, let open else { return }
+            guard !files.isEmpty else { message("prefs.licenseError"); return }
+            let titles = ["LICENSE": "prefs.projectLicense", "fonts.txt": "prefs.fonts",
+                          "network.txt": "prefs.network", "terminal.txt": "prefs.engine",
+                          "rust.txt": "prefs.rust"]
+            for file in files {
+                let title = titles[file].map(label) ?? file
+                let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+                item.representedObject = file
+                notice.menu?.addItem(item)
+            }
+            notice.selectItem(at: 0)
+            notice.isEnabled = true
+            open.isEnabled = true
+        }
+    }
+
+    nonisolated private static func licenseFiles() -> [String] {
+        guard let folder = Bundle.main.resourceURL?.appendingPathComponent("licenses"),
+              let files = try? FileManager.default.contentsOfDirectory(
+                at: folder, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey],
+                options: .skipsHiddenFiles) else { return [] }
+        return files.compactMap { file -> String? in
+            guard let info = try? file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+                  info.isRegularFile == true, info.isSymbolicLink != true else { return nil }
+            return file.lastPathComponent
+        }.sorted()
     }
 
     private func reader(_ text: String, title: String) -> NSScrollView {

@@ -185,6 +185,7 @@
 "prefs.projectLicense" = "GPL-3.0-or-later";
 "prefs.fonts" = "字体";
 "prefs.engine" = "终端引擎";
+"prefs.network" = "内置网络";
 "prefs.rust" = "Rust 组件";
 "prefs.open" = "查看";
 "prefs.licenseError" = "无法读取许可证。";

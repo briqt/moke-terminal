@@ -185,6 +185,7 @@
 "prefs.projectLicense" = "GPL-3.0-or-later";
 "prefs.fonts" = "Fonts";
 "prefs.engine" = "Terminal Engine";
+"prefs.network" = "Built-in Networking";
 "prefs.rust" = "Rust Components";
 "prefs.open" = "View";
 "prefs.licenseError" = "Couldn’t read the license.";

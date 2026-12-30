@@ -8,6 +8,9 @@ use std::{ffi::c_void, io, ptr::null};
 type Ref = *const c_void;
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
+    // Opaque callback tables. Only their addresses are passed to Core Foundation.
+    static kCFTypeDictionaryKeyCallBacks: c_void;
+    static kCFTypeDictionaryValueCallBacks: c_void;
     fn CFNumberCreate(allocator: Ref, kind: isize, value: Ref) -> Ref;
     fn CFDictionaryCreate(
         allocator: Ref,
@@ -66,7 +69,7 @@ pub(in crate::network) fn check(pid: u32) -> io::Result<()> {
     }
     let rule = format!("cdhash H\"{digest}\"");
     // SAFETY: the PID is a 32-bit integer (kCFNumberSInt32Type). The
-    // dictionary borrows both objects until the guest lookup has finished.
+    // type callbacks compare and retain Core Foundation keys and values.
     // The UTF-8 string copies the bytes. Out pointers are read only on success.
     unsafe {
         let number = Owned::new(CFNumberCreate(null(), 3, (&raw const pid).cast()))?;
@@ -75,8 +78,8 @@ pub(in crate::network) fn check(pid: u32) -> io::Result<()> {
             &raw const kSecGuestAttributePid,
             &number.0,
             1,
-            null(),
-            null(),
+            &raw const kCFTypeDictionaryKeyCallBacks,
+            &raw const kCFTypeDictionaryValueCallBacks,
         ))?;
         let text = Owned::new(CFStringCreateWithBytes(
             null(),

@@ -18,19 +18,27 @@ static DIGEST: Option<&str> = option_env!("MOKE_NETBRIDGE_SHA256");
 
 pub(crate) fn executable() -> io::Result<PathBuf> {
     let app = std::env::current_exe()?;
-    let bin = app.parent().ok_or(io::ErrorKind::NotFound)?;
     #[cfg(target_os = "macos")]
-    let path = bin
-        .parent()
-        .ok_or(io::ErrorKind::NotFound)?
-        .join("Helpers/moke-netbridge");
+    let path = bundle_helper(&app)?;
     #[cfg(target_os = "linux")]
     let path = if cfg!(debug_assertions) {
-        bin.join("moke-netbridge")
+        app.parent()
+            .ok_or(io::ErrorKind::NotFound)?
+            .join("moke-netbridge")
     } else {
         PathBuf::from("/usr/libexec/moke-terminal/moke-netbridge")
     };
     Ok(path)
+}
+
+#[cfg(target_os = "macos")]
+fn bundle_helper(program: &Path) -> io::Result<PathBuf> {
+    let app = fs::canonicalize(program)?;
+    let contents = app
+        .parent()
+        .and_then(Path::parent)
+        .ok_or(io::ErrorKind::NotFound)?;
+    Ok(contents.join("Helpers/moke-netbridge"))
 }
 
 fn verified(path: &Path, digest: &str) -> io::Result<File> {
@@ -123,4 +131,23 @@ fn helper_rejects_a_link_changed_bytes_and_a_replaced_file() {
     assert!(verified(&path, &hash).is_err());
     assert!(helper.confirm(&path).is_err());
     fs::remove_dir_all(dir).unwrap();
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_link_to_the_app_binary_uses_the_real_bundle() {
+    use std::os::unix::fs::symlink;
+    let dir = std::env::temp_dir().join(crate::new_id().unwrap());
+    let contents = dir.join("Example.app/Contents");
+    fs::create_dir_all(contents.join("MacOS")).unwrap();
+    fs::write(contents.join("MacOS/Example"), b"").unwrap();
+    let link = dir.join("launch");
+    symlink("Example.app/Contents/MacOS/Example", &link).unwrap();
+    let result = bundle_helper(&link);
+    let expected = contents
+        .canonicalize()
+        .unwrap()
+        .join("Helpers/moke-netbridge");
+    fs::remove_dir_all(dir).unwrap();
+    assert_eq!(result.unwrap(), expected);
 }
