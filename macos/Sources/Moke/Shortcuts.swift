@@ -38,7 +38,7 @@ extension Workspace {
     }
 
     @objc func focusSessions() {
-        guard canOperate, hostsPage == nil, !asking else { return }
+        guard canOperate, hostsPage == nil, card == nil else { return }
         if side.isCollapsed { toggleSidebar() }
         sidebar.focusSessions()
     }
@@ -69,7 +69,7 @@ extension Workspace {
             return true
         }
         if mods.isEmpty && event.keyCode == 97 && window.firstResponder !== terminal &&
-            hostsPage == nil && !asking && findBar == nil {
+            hostsPage == nil && card == nil && findBar == nil {
             window.makeFirstResponder(terminal)
             return true
         }
@@ -78,7 +78,7 @@ extension Workspace {
             menu.popUp(positioning:nil,at:NSPoint(x:terminal.bounds.midX,y:terminal.bounds.midY),in:terminal)
             return true
         }
-        guard !asking, hostsPage == nil, mods == .command || mods == [.command,.option],
+        guard card == nil, hostsPage == nil, mods == .command || mods == [.command,.option],
               let index = numberIndex(event) else { return false }
         if mods.contains(.option) {
             let shells = launcher.local
