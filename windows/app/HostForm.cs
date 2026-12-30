@@ -140,12 +140,21 @@ public sealed partial class MainWindow
                 multiplexer.SelectedIndex = initial?.Tmux == true ? 1 : 0;
                 fields.Children.Add(multiplexer);
             }
+            // Protocol and authentication choices can hide a whole group of fields.
+            void ClearHiddenWarning()
+            {
+                for (FrameworkElement? item = warningFocus; item != null && item != fields; item = item.Parent as FrameworkElement)
+                {
+                    if (item.Visibility != Visibility.Collapsed) continue;
+                    issue.Visibility = Visibility.Collapsed;
+                    warningFocus = null;
+                    break;
+                }
+            }
             void LayoutFields()
             {
                 bool small = surface.ActualWidth < NarrowFormWidth;
                 bool single = !transport.Telnet && small;
-                if (transport.Telnet && (warningFocus == user || warningFocus == transport.Forwards))
-                    issue.Visibility = Visibility.Collapsed;
                 bool warning = issue.Parent == userIssue && issue.Visibility == Visibility.Visible;
                 int rows = 1 + (warning ? 1 : 0) + (single ? 1 : 0);
                 while (endpoint.RowDefinitions.Count < rows)
@@ -163,7 +172,8 @@ public sealed partial class MainWindow
             }
             layoutEndpoint = LayoutFields;
             surface.SizeChanged += (_, _) => LayoutFields();
-            var editor = EditLogin(fields, credentials, original, initial, multiplexer, transport, address, editedPassword);
+            var editor = EditLogin(fields, credentials, original, initial, multiplexer, transport, address,
+                editedPassword, ClearHiddenWarning);
             login = editor.Apply;
             loginField = editor.InvalidField;
             password = editor.Password;
@@ -184,7 +194,11 @@ public sealed partial class MainWindow
                 string? keyName = editor.Snapshot(values, latest?.KeyId);
                 return ReviewHost(original, values, latest, cancel, keyName);
             };
-            transport.Bind(fields, user, port, credentials, multiplexer, editor.Startup, editor.Jump, LayoutFields);
+            transport.Bind(fields, user, port, credentials, multiplexer, editor.Startup, editor.Jump, () =>
+            {
+                ClearHiddenWarning();
+                LayoutFields();
+            });
         }
         fields.Children.Add(issue);
         var connect = new Button { Content = Strings.SaveConnect, Style = StyleFor("AccentButtonStyle") };

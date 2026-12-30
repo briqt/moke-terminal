@@ -33,7 +33,7 @@ public sealed partial class MainWindow
         Func<JsonObject, string?, string?> Snapshot, TextBox Startup,
         ComboBox Jump, Func<string, Control?> InvalidField) EditLogin(StackPanel page, StackPanel credentials,
         RemoteHost? original, RemoteHost? initial, ComboBox? multiplexer, TransportFields transport, TextBox address,
-        string? editedPassword)
+        string? editedPassword, Action clearHiddenWarning)
     {
         string[] modes = ["password", "key", "agent"];
         var auth = Choices(Strings.Authentication, modes.Select(Strings.AuthName).ToArray());
@@ -209,6 +209,7 @@ public sealed partial class MainWindow
         {
             secret.Visibility = auth.SelectedIndex == 0 ? Visibility.Visible : Visibility.Collapsed;
             keys.Visibility = auth.SelectedIndex == 1 ? Visibility.Visible : Visibility.Collapsed;
+            clearHiddenWarning();
             if (auth.SelectedIndex == 1) LoadKeys();
         }
         auth.SelectionChanged += (_, _) => UpdateAuth();
