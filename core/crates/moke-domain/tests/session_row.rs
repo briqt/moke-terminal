@@ -43,7 +43,9 @@ fn session_row_titles_and_idle_detail() {
     for (user, osc, path, title, detail) in [
         ("", "", r"C:\USERS\Dev\", "pwsh", r"C:\USERS\Dev\"),
         ("", "", r"C:\Users\Dev\api", "api", r"C:\Users\Dev\api"),
-        ("", "", "", "pwsh", "pwsh"),
+        ("", "", "", "pwsh", ""),
+        ("", "pwsh", "", "pwsh", ""),
+        ("", "Editor", "", "Editor", "pwsh"),
         ("dev", "dev@pc: ~", "", "pwsh", "~"),
         ("dev", "dev@pc: ~/api", "", "api", "~/api"),
         ("", "Editor", r"C:\Users\Dev", "Editor", r"C:\Users\Dev"),
@@ -58,6 +60,13 @@ fn session_row_titles_and_idle_detail() {
         });
         assert_eq!((local.title.as_str(), local.idle.as_str()), (title, detail));
     }
+    let shell = session_row(SessionRowInput {
+        label: "bash",
+        ungrouped: true,
+        ..Default::default()
+    });
+    assert_eq!(shell.before, "bash · ");
+    assert!(shell.idle.is_empty() && shell.idle_includes_label);
     for (mosh, telnet, suffix) in [(true, false, " · mosh"), (false, true, " · Telnet")] {
         let row = session_row(SessionRowInput {
             mosh,

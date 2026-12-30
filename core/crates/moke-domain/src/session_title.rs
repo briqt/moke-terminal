@@ -552,7 +552,7 @@ pub fn session_row_with_prefix(input: SessionRowInput<'_>, custom_prefix: &str) 
         _ => format!("{prefix}{SEPARATOR}{main}"),
     };
     let show_path = !directory.is_empty() && title != directory && !(title == "~" && path == "~");
-    let idle = if show_path {
+    let mut idle = if show_path {
         directory.to_owned()
     } else if address.is_empty() {
         label.to_owned()
@@ -561,6 +561,11 @@ pub fn session_row_with_prefix(input: SessionRowInput<'_>, custom_prefix: &str) 
     } else {
         format!("{user}@{address}")
     };
+    // Suppress the idle label before numbering copies. Keep the prefix for status messages.
+    let idle_includes_label = idle == label || (!show_path && address == label);
+    if input.address.is_empty() && input.directory.is_empty() && idle == title {
+        idle.clear();
+    }
     let before = if input.ungrouped && !label.is_empty() {
         format!("{label}{SEPARATOR}")
     } else {
@@ -577,7 +582,7 @@ pub fn session_row_with_prefix(input: SessionRowInput<'_>, custom_prefix: &str) 
         title,
         automatic_prefix: session.to_owned(),
         automatic_title: automatic.to_owned(),
-        idle_includes_label: idle == label || (!show_path && address == label),
+        idle_includes_label,
         before,
         idle,
         after,
