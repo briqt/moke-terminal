@@ -177,6 +177,7 @@ impl Panel {
     }
 
     fn clear(&self) {
+        self.dialog.set_focus(gtk::Widget::NONE);
         self.page.set(self.page.get() + 1);
         self.attempt.set(0);
         self.opened.set(None);
