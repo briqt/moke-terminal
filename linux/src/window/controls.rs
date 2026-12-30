@@ -515,6 +515,7 @@ impl Window {
         main.set_content(Some(&self.toast));
         self.split.set_content(Some(&main));
         self.window.set_content(Some(&self.split));
+        context::keep_menus_clear(&self.window);
 
         let keys = gtk::EventControllerKey::new();
         keys.set_propagation_phase(gtk::PropagationPhase::Capture);

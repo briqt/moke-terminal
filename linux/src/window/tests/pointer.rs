@@ -274,6 +274,131 @@ fn a_menu_opens_where_the_click_ends() {
     until("stopped", || ui.host.drained());
 }
 
+fn count(ui: &Window, fits: impl Fn(&gtk::Widget) -> bool) -> usize {
+    let mut count = 0;
+    walk(ui.window.upcast_ref(), &mut |w| {
+        count += usize::from(w.is_mapped() && fits(w));
+    });
+    count
+}
+
+/// How many menus are open, and whether GTK tells what the widget under the pointer is for.
+fn above(ui: &Window) -> (usize, usize) {
+    (
+        count(ui, |w| w.is::<gtk::Popover>()),
+        count(ui, |w| w.css_name() == "tooltip"),
+    )
+}
+
+/// What a widget is for is told over everything, also over a menu that was opened from it.
+#[test]
+#[ignore = "requires an isolated Wayland session"]
+fn nothing_covers_an_open_menu() {
+    let dir = PathBuf::from(env::var_os("MOKE_TEST_HOME").unwrap());
+    fs::create_dir(dir.join(".ssh")).unwrap();
+    fs::write(
+        dir.join(".ssh/config"),
+        "Host sample\n  IdentityFile none\n",
+    )
+    .unwrap();
+    let ui = sidebar::window(&dir);
+    sidebar::shell(&ui, true, "");
+    full(&ui);
+    let mut mouse = Mouse::new();
+    let rest = |time: u64| {
+        let over = Rc::new(Cell::new(false));
+        let flag = over.clone();
+        glib::timeout_add_local_once(Duration::from_millis(time), move || flag.set(true));
+        until("some time", || over.get());
+    };
+    // GTK tells nothing while a button is down. A hand holds it for a moment.
+    let click = |mouse: &mut Mouse, button: u32| {
+        mouse.button(button, true);
+        rest(150);
+        mouse.button(button, false);
+    };
+    let told = |text: &str| {
+        let mut found = None;
+        walk(ui.window.upcast_ref(), &mut |w| {
+            if w.is_mapped() && w.tooltip_text().is_some_and(|t| t.starts_with(text)) {
+                found = Some(w.clone());
+            }
+        });
+        found.unwrap_or_else(|| panic!("nothing is told of {text}"))
+    };
+    let close = || {
+        walk(ui.window.upcast_ref(), &mut |w| {
+            if let Some(menu) = w.downcast_ref::<gtk::Popover>().filter(|m| m.is_mapped()) {
+                menu.popdown();
+            }
+        });
+        until("closed", || above(&ui).0 == 0);
+    };
+    let hosts = told(tr("Hosts", "主机"));
+    let beside = |mouse: &mut Mouse| {
+        let (x, y) = middle(&hosts);
+        for step in 0..4 {
+            mouse.go(&ui, (x + step, y));
+        }
+        rest(1000);
+    };
+    beside(&mut mouse);
+    assert_eq!(above(&ui), (0, 1), "told of a button");
+    // The pointer can still go to the button from every menu.
+    let clear = |mouse: &mut Mouse, button: u32, on: &gtk::Widget, what: &str| {
+        arrive(&ui, mouse, on);
+        click(mouse, button);
+        until(what, || above(&ui).0 == 1);
+        beside(mouse);
+        assert_eq!(above(&ui), (1, 0), "{what}");
+        close();
+    };
+    let row = ui.panes.borrow()[0].row.clone();
+    clear(&mut mouse, RIGHT, row.upcast_ref(), "of a session");
+    clear(&mut mouse, RIGHT, ui.screen.upcast_ref(), "of the terminal");
+    let main = told(tr("Main menu", "主菜单"));
+    clear(&mut mouse, LEFT, &main, "of the window");
+    let more = told(tr("Choose a shell or host", "选择 Shell 或主机"));
+    clear(&mut mouse, LEFT, &more, "of shells and hosts");
+
+    ui.show_form();
+    until("both lists", || {
+        ui.listing.get().is_none() && ui.controls.hosts.shells_listing.get().is_none()
+    });
+    // The page finds its place.
+    rest(500);
+    clear(
+        &mut mouse,
+        LEFT,
+        ui.controls.hosts.files.upcast_ref(),
+        "of files",
+    );
+    ui.open_editor(None);
+    rest(500);
+    let protocol = ui.controls.protocol.upcast_ref();
+    clear(&mut mouse, LEFT, protocol, "of the form");
+    ui.cancel_editor();
+    rest(500);
+    // At rest where a menu was opened.
+    let card = told("test@sample");
+    arrive(&ui, &mut mouse, &card);
+    rest(1000);
+    assert_eq!(above(&ui), (0, 1), "told of a card");
+    click(&mut mouse, RIGHT);
+    until("of a card", || above(&ui).0 == 1);
+    rest(2000);
+    capture(&ui, &dir, "menu-of-a-card.png");
+    assert_eq!(above(&ui), (1, 0), "of a card");
+    beside(&mut mouse);
+    assert_eq!(above(&ui), (1, 0), "beside the menu of a card");
+    close();
+    arrive(&ui, &mut mouse, &card);
+    rest(1000);
+    assert_eq!(above(&ui), (0, 1), "told again");
+    ui.shutdown();
+    until("stopped", || ui.host.drained());
+}
+
 /// The next click elsewhere has nothing to do with one that never ended.
 #[test]
 #[ignore = "requires an isolated Wayland session"]

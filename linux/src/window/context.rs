@@ -69,6 +69,46 @@ impl Menu {
     }
 }
 
+/// GTK goes on telling what the widget under the pointer is for while a menu is open, and covers the
+/// menu with it. A menu that opens has the keyboard, so nothing else in the window is under the pointer
+/// as long as that is in one.
+pub(super) fn keep_menus_clear(window: &adw::ApplicationWindow) {
+    fn menu(window: &adw::ApplicationWindow) -> Option<gtk::Widget> {
+        let mut at = gtk::prelude::GtkWindowExt::focus(window);
+        while let Some(widget) = at {
+            if widget.is::<gtk::Popover>() && widget.is_mapped() {
+                return Some(widget);
+            }
+            at = widget.parent();
+        }
+        None
+    }
+    fn update(window: &adw::ApplicationWindow) {
+        let (Some(content), menu) = (window.content(), menu(window)) else {
+            return;
+        };
+        if content.can_target() == menu.is_none() {
+            return;
+        }
+        content.set_can_target(menu.is_none());
+        let Some(menu) = menu else { return };
+        // The keyboard only leaves a menu that is closed with the next frame.
+        let id = Rc::new(Cell::new(None));
+        let own = id.clone();
+        id.set(Some(menu.connect_unmap(glib::clone!(
+            #[weak]
+            window,
+            move |menu| {
+                if let Some(id) = own.take() {
+                    menu.disconnect(id);
+                }
+                update(&window);
+            }
+        ))));
+    }
+    window.connect_focus_widget_notify(update);
+}
+
 /// Opens a menu where the right button is let go, if that is still on the widget. A menu that opens
 /// while the button is down takes the release away from the window on X11, and GTK goes on showing
 /// the widget as pressed. A click that is broken off, or whose widget has gone, never ends here.
