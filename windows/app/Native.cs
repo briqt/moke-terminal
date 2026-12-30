@@ -128,6 +128,38 @@ internal static unsafe partial class Native
     [LibraryImport("user32")] internal static partial int GetSystemMetricsForDpi(int index, uint dpi);
     [LibraryImport("user32")] internal static partial int IsChild(nint parent, nint child);
     [LibraryImport("user32")] internal static partial uint GetDpiForWindow(nint window);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Rect { public int Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MonitorInfo
+    {
+        public uint Size;
+        public Rect Monitor, Work;
+        public uint Flags;
+    }
+
+    [LibraryImport("user32")] private static partial nint MonitorFromRect(in Rect rect, uint flags);
+    [LibraryImport("user32")] private static partial nint MonitorFromWindow(nint window, uint flags);
+    [LibraryImport("user32")] private static partial int GetMonitorInfoW(nint monitor, ref MonitorInfo info);
+
+    // rcWork uses the same virtual desktop coordinates as the saved outer frame.
+    internal static (int X, int Y, int Width, int Height) WorkArea(nint window,
+        (int X, int Y, int Width, int Height)? saved)
+    {
+        const uint nearest = 2; // MONITOR_DEFAULTTONEAREST
+        var monitor = saved is { } r
+            ? MonitorFromRect(new Rect
+            {
+                Left = r.X, Top = r.Y, Right = checked(r.X + r.Width), Bottom = checked(r.Y + r.Height)
+            }, nearest)
+            : MonitorFromWindow(window, nearest);
+        var info = new MonitorInfo { Size = (uint)sizeof(MonitorInfo) };
+        if (GetMonitorInfoW(monitor, ref info) == 0) throw new InvalidOperationException();
+        var work = info.Work;
+        return (work.Left, work.Top, work.Right - work.Left, work.Bottom - work.Top);
+    }
+
     [LibraryImport("user32")] internal static partial nint GetFocus();
     [LibraryImport("user32")] internal static partial int IsZoomed(nint window);
     [LibraryImport("user32")] internal static partial int ShowWindow(nint window, int command);

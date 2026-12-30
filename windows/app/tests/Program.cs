@@ -120,21 +120,48 @@ internal static unsafe class Program
 
     private static void CheckWindowPlacement()
     {
-        foreach (var (screen, workHeight, width, height) in new[]
+        foreach (var (screen, workHeight, width, height, dpi) in new[]
         {
-            (1366, 720, 1342, 709), (1600, 852, 1568, 831), (1366, 720, 1253, 632), (1920, 1032, 1872, 913)
+            (1366, 720, 1342, 709, 120u), (1600, 852, 1568, 831, 144u),
+            (1366, 720, 1253, 632, 96u), (1920, 1032, 1872, 913, 144u)
         })
         {
-            var first = WindowLayout.Placement((0, 0), (0, 0, screen, workHeight), width, height, null);
+            var first = WindowLayout.Placement((0, 0, screen, workHeight), width, height, null, dpi);
             if (first != ((screen - width) / 2, (workHeight - height) / 2, width, height))
                 throw new Exception("Initial window is not centered in the work area");
         }
-        // A left-hand monitor with a docked toolbar and a taskbar above.
-        var work = (48, 32, 1552, 868);
-        if (WindowLayout.Placement((-1600, 0), work, 900, 600, (-1450, 80)) != (-1450, 80, 900, 600) ||
-            WindowLayout.Placement((-1600, 0), work, 1900, 1080, (2200, -200)) != (-1552, 32, 1552, 868) ||
-            WindowLayout.Placement((0, 0), work, 1000, 700, (-1800, 680)) != (48, 200, 1000, 700))
-            throw new Exception("Restored window lost its work area");
+
+        var left = (-1552, 32, 1552, 868);
+        var right = (1920, 40, 1920, 1040);
+        if (WindowLayout.Placement(left, 900, 600, null, 96) != (-1226, 166, 900, 600) ||
+            WindowLayout.Placement(right, 900, 600, null, 96) != (2430, 260, 900, 600) ||
+            WindowLayout.Placement(left, 900, 600, (-1450, 80), 96) != (-1450, 80, 900, 600) ||
+            WindowLayout.Placement(left, 1900, 1080, (2200, -200), 96) != (-1552, 32, 1552, 868) ||
+            WindowLayout.Placement(right, 1000, 700, (-1800, 680), 96) != (1920, 380, 1000, 700) ||
+            WindowLayout.Placement(right, 400, 300, (3600, 880), 144) != (3180, 540, 660, 540) ||
+            WindowLayout.Placement((-320, 0, 320, 240), 100, 100, null, 144) != (-320, 0, 320, 240))
+            throw new Exception("Window lost its work area");
+
+        foreach (var (start, destination, frame) in new[]
+        {
+            (96u, 144u, (2030, 100, 900, 600)), (192u, 96u, (3200, 600, 600, 450))
+        })
+        {
+            var saved = frame;
+            for (int i = 0; i < 3; ++i)
+            {
+                int moves = 0;
+                WindowLayout.Restore(right, saved, start, rect =>
+                {
+                    // Only the first move crosses monitors and scales the frame.
+                    saved = ++moves == 1
+                        ? (rect.X, rect.Y, (int)(rect.Width * destination / start), (int)(rect.Height * destination / start))
+                        : rect;
+                    return destination;
+                });
+                if (moves != 2 || saved != frame) throw new Exception("Window drifted after a DPI change");
+            }
+        }
     }
 
     private static void CheckAddHost()
