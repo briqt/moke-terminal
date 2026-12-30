@@ -1891,6 +1891,33 @@ fn hosts_parity() {
     c.save.emit_clicked();
     assert_eq!(c.invalid.text(), message("jumpMissing"));
 
+    // 8. A session that is closed or comes back leaves an open page alone. The cards count it.
+    ui.open_target(None, None);
+    until("second shell", || {
+        ui.panes.borrow().len() == 2 && ui.screen.context().is_some()
+    });
+    let second = ui.focus.get().view;
+    ui.show_form();
+    let counted = |n: usize| {
+        let mut texts = Vec::new();
+        all_labels(c.hosts.sections.upcast_ref(), &mut texts);
+        let (en, zh) = (format!("{n} session"), format!("{n} 个会话"));
+        texts.iter().any(|t| t.starts_with(&en) || t.contains(&zh))
+    };
+    until("two sessions", || counted(2));
+    ui.unconfirmed_close(second, json!({"op":"close","view":second}));
+    until("closed behind the page", || ui.panes.borrow().len() == 1);
+    assert!(c.form.is_visible() && counted(1) && ui.focus.get().view != second);
+    ui.open_editor(None);
+    c.name.set_text("Kept");
+    ui.request(json!({"op":"undo","view":second})).unwrap();
+    until("back behind the form", || ui.panes.borrow().len() == 2);
+    assert!(c.hosts.editing_page() && c.name.text() == "Kept");
+    ui.show_browse_page();
+    assert!(counted(2));
+    c.hosts.back.emit_clicked();
+    until("the session that was left", || ui.screen.context().is_some());
+
     ui.shutdown();
     until("shutdown", || ui.host.drained());
 }

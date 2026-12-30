@@ -540,6 +540,21 @@ impl Window {
     }
 
     fn select(self: &Rc<Self>, view: u64) -> bool {
+        if !self.turn_to(view) {
+            return false;
+        }
+        self.controls.remote.browse.set(false);
+        self.cancel_form();
+        if self.split.is_collapsed() {
+            self.split.set_show_sidebar(false);
+        }
+        self.refresh();
+        self.focus_input();
+        true
+    }
+
+    /// Makes it the current session, also behind an open page of hosts.
+    fn turn_to(&self, view: u64) -> bool {
         if self.closing.get() {
             return false;
         }
@@ -583,14 +598,7 @@ impl Window {
             self.screen.clear();
             self.focus.set(focus);
         }
-        self.controls.remote.browse.set(false);
-        self.cancel_form();
         self.list.select_row(Some(&row));
-        if self.split.is_collapsed() {
-            self.split.set_show_sidebar(false);
-        }
-        self.refresh();
-        self.focus_input();
         true
     }
     pub fn cycle(self: &Rc<Self>, back: bool) {
@@ -631,7 +639,11 @@ impl Window {
             self.end_paste();
             self.screen.clear();
             if let Some(next) = next {
-                self.select(next);
+                if self.controls.form.is_visible() {
+                    self.turn_to(next);
+                } else {
+                    self.select(next);
+                }
             } else {
                 self.shutdown();
             }

@@ -77,7 +77,9 @@ impl Window {
                     let row = pane.row.clone();
                     self.panes.borrow_mut().insert(at, pane);
                     self.list.insert(&row, at as i32);
-                    self.select(view);
+                    if !self.controls.form.is_visible() {
+                        self.select(view);
+                    }
                 }
             }
             _ => return false,
