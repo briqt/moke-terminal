@@ -4,6 +4,7 @@
 //! The caller owns one UI-thread handle. All slices are borrowed for the
 //! call, except the image, whose storage lives until moke_release.
 mod frame;
+mod picture;
 use crate::{
     protocol::*,
     unix::{

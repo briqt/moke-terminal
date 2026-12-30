@@ -40,6 +40,14 @@ fn leaf(value: &OsStr) -> io::Result<CString> {
 
 impl Directory {
     pub(super) fn open(path: &Path) -> io::Result<Self> {
+        Self::child(path, false)
+    }
+
+    pub(super) fn temporary(path: &Path) -> io::Result<Self> {
+        Self::child(path, true)
+    }
+
+    fn child(path: &Path, temporary: bool) -> io::Result<Self> {
         if !path.is_absolute() || path.components().any(|p| p == Component::ParentDir) {
             return Err(io::ErrorKind::InvalidInput.into());
         }
@@ -51,7 +59,8 @@ impl Directory {
         let meta = parent.metadata()?;
         // SAFETY: the supplied parent stays open and name is a single leaf.
         unsafe {
-            if meta.uid() != libc::geteuid() || meta.mode() & 0o022 != 0 {
+            let sticky = temporary && meta.uid() == 0 && meta.mode() & 0o1000 != 0;
+            if !sticky && (meta.uid() != libc::geteuid() || meta.mode() & 0o022 != 0) {
                 return Err(io::ErrorKind::PermissionDenied.into());
             }
             if libc::mkdirat(parent.as_raw_fd(), name.as_ptr(), 0o700) < 0 {

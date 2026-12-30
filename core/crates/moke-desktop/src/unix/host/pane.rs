@@ -61,6 +61,7 @@ pub(super) struct Pane {
     pub wait: Option<crate::remote::sessions::desktop::Attachment>,
     pub proof: Option<crate::remote::sessions::CloseProof>,
     pub picker: Option<(u64, Arc<Link>)>,
+    pub paste_shell: Option<crate::local_shell::PasteShell>,
     pub transfer: Option<paste::Transfer>,
     /// What was typed while a paste was on its way.
     pub early: Vec<Work>,
@@ -92,10 +93,14 @@ impl Pane {
         let seed = seed(format!("local-{attempt}"), w.size, w.colors().0.table());
         let mut remote = None;
         let mut started = None;
+        let mut paste_shell = None;
         let mut shell = None;
         let (id, name, session) = if let Found::Shell(launch) = found {
             let name = launch.name.clone();
             shell = Some(launch.shell.clone());
+            let program = &launch.program.program;
+            let id = crate::local_shell::ShellId::Unix(program.to_string_lossy().into_owned());
+            paste_shell = Some(id.paste_shell(program));
             let (membership, connector, receipt) = launch.link_observed();
             started = Some(receipt);
             let id = seed.id.clone();
@@ -223,6 +228,7 @@ impl Pane {
             wait: None,
             proof: None,
             picker: None,
+            paste_shell,
             transfer: None,
             early: vec![],
             again,

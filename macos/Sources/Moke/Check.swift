@@ -271,23 +271,23 @@ import Network
         try require(TerminalView.pasteText(from: board) == nil, "empty string")
         board.clearContents()
         board.setData(Data([1, 2]), forType: .png)
-        try require(TerminalView.pasteText(from: board) == nil, "non-text clipboard")
+        guard case .picture = TerminalOffer.read(board) else { throw Failure.failed("picture") }
         // As the Finder writes a copied file, and a browser a link.
         let file = NSPasteboardItem()
         file.setString(home.appendingPathComponent("notes.txt").absoluteString, forType: .fileURL)
         file.setString("notes.txt", forType: .string)
         board.clearContents()
         board.writeObjects([file])
-        try require(TerminalView.pasteText(from: board, remote: true) == nil, "local file for a remote session")
-        try require(TerminalView.pasteText(from: board) == "notes.txt", "local file for a local session")
+        guard case .files(let paths) = TerminalOffer.read(board),
+              paths == [home.appendingPathComponent("notes.txt").path] else { throw Failure.failed("file list") }
         try require(TerminalView.holdsFile(board), "a file is not a key")
         let link = NSPasteboardItem()
         link.setString("https://example.com/", forType: .URL)
         link.setString("https://example.com/", forType: .string)
         board.clearContents()
         board.writeObjects([link])
-        try require(TerminalView.pasteText(from: board, remote: true) == "https://example.com/" && !TerminalView.holdsFile(board),
-                    "link for a remote session")
+        guard case .text("https://example.com/") = TerminalOffer.read(board),
+              !TerminalView.holdsFile(board) else { throw Failure.failed("link as text") }
         command("clear; printf 'https://example.org/a\\nhttp://localhost:8000/\\n'")
         try wait("two links") { text.hasPrefix("https://example.org/a") && text.contains("localhost:8000/") }
         func hover(_ modifiers: UInt8) {
@@ -300,6 +300,14 @@ import Network
         try capture(workspace, directory.appendingPathComponent("links.png"))
         hover(0)
         try wait("release modifier") { input.shown.map { ($0.frame.cells?[3].flags ?? 0) & 0x700 == 0 } == true }
+        command("clear; printf 'local %s\\n' paste")
+        try wait("input for a picture") { text.contains("local paste") }
+        input.sendText?("test -s ",false)
+        input.receive(.picture(try Data(contentsOf: directory.appendingPathComponent("local.png"))))
+        try wait("picture path") { text.contains(".png") }
+        try capture(workspace, directory.appendingPathComponent("picture.png"))
+        command("&& echo image''accepted")
+        try wait("saved picture") { text.contains("imageaccepted") }
         let area = input.frame
         let before = input.shown?.frame
         let inspect = workspace.inspect

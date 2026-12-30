@@ -281,13 +281,26 @@ import CMoke
         terminal = next
         updateInput()
         next.telnetMenu = { [weak self] menu in self?.addTelnetMenu(menu) }
-        next.remote = current?.hostID != nil
         next.frame = content.view.bounds
         next.autoresizingMask = [.width, .height]
         content.view.addSubview(next, positioned: .below, relativeTo: nil)
         feedback.bind(next)
         showStatus()
         let target = focus
+        next.sendAttachment = { [weak self] offer in
+            guard let self, binding == target.binding else { return }
+            switch offer {
+            case .files(let paths):
+                host.send(["op":"dropFiles","view":target.view,"attempt":target.attempt,
+                           "binding":target.binding,"paths":paths]) { [weak self] reply in
+                    guard let self, binding == target.binding, !reply.ok,
+                          !["stale","busy","cancelled"].contains(reply.string("code")) else { return }
+                    notice(hostError(reply.string("code"),defaultKey:"operation"))
+                }
+            case .picture(let data): host.picture(target,data)
+            case .text: break
+            }
+        }
         next.sendKey = { [weak host] in host?.key(target, $0, $1, $2) }
         next.sendText = { [weak host] in host?.text(target, $0, paste: $1) }
         next.linkHost = host

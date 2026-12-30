@@ -3,6 +3,7 @@
 
 mod clipboard;
 mod colors;
+pub(crate) mod content;
 mod controls;
 mod find;
 mod hint;
@@ -320,6 +321,7 @@ impl Window {
         owner.screen.install(&owner);
         owner.install_pointer();
         owner.install_sight();
+        owner.install_drop();
         owner.watch_clipboard();
         owner.window.connect_is_active_notify(glib::clone!(
             #[weak]
@@ -416,13 +418,6 @@ impl Window {
     fn issue(&self, command: &[u8]) -> Option<u64> {
         let id = self.next();
         self.submitted(self.host.command(id, command)).then_some(id)
-    }
-
-    pub(crate) fn remote_session(&self, focus: Focus) -> bool {
-        self.panes
-            .borrow()
-            .iter()
-            .any(|p| p.view == focus.view && p.group.is_some())
     }
 
     pub fn text(&self, f: Focus, text: &str, paste: bool) {

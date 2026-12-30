@@ -38,8 +38,9 @@ struct GridMetrics {
     }
     var quickRightClick = false
     var telnetMenu: ((NSMenu) -> Void)?
-    var remote = false
     var autoCopy = false
+    var sendAttachment: ((TerminalOffer) -> Void)?
+    var reading: UUID?
     var sendText: ((String, Bool) -> Void)?
     weak var linkHost: Host?
     var hovering = false
@@ -89,6 +90,7 @@ struct GridMetrics {
         enableSetNeedsDisplay = true
         colorPixelFormat = .bgra8Unorm
         layer?.addSublayer(preeditLayer)
+        registerForDraggedTypes([.fileURL,.png,.tiff])
     }
     required init(coder: NSCoder) { fatalError() }
     override var acceptsFirstResponder: Bool { true }
@@ -98,6 +100,8 @@ struct GridMetrics {
     func retire() {
         acceptsInput = false
         active = false
+        reading = nil
+        sendAttachment = nil
         shown = nil
         sendPointer = nil
         copyText = nil
@@ -140,6 +144,7 @@ struct GridMetrics {
     private var writable: Bool { active && acceptsInput && !discarding }
 
     override func keyDown(with event: NSEvent) {
+        reading = nil
         guard writable else { return }
         let flags = event.modifierFlags
         if flags.contains(.command) { super.keyDown(with: event); return }
@@ -272,20 +277,11 @@ struct GridMetrics {
     static func holdsFile(_ board: NSPasteboard) -> Bool {
         board.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
     }
-    /// The name or the path of a file on this computer means nothing on another one.
-    static func pasteText(from board: NSPasteboard, remote: Bool = false) -> String? {
-        if remote && holdsFile(board) { return nil }
-        guard let text = board.string(forType: .string), !text.isEmpty else { return nil }
+    static func pasteText(from board: NSPasteboard) -> String? {
+        guard !holdsFile(board), let text = board.string(forType: .string), !text.isEmpty else { return nil }
         return text
     }
-    @objc func paste(_ sender: Any?) {
-        clipboardAction?()
-        guard writable, window?.isKeyWindow == true, window?.firstResponder === self,
-              let text = Self.pasteText(from: .general, remote: remote),
-              writable, window?.isKeyWindow == true, window?.firstResponder === self else { return }
-        discardComposition()
-        sendText?(text, true)
-    }
+    @objc func paste(_ sender: Any?) { if writable { readClipboard() } }
     func didPresent(_ screen: Screen) {
         guard active, screen === image, shown !== screen else { return }
         shown = screen

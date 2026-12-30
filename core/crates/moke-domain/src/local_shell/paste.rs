@@ -13,6 +13,7 @@ pub enum PasteShell {
     Wsl(String),
     Cygwin,
     Posix,
+    Fish,
     Nu,
     Unknown,
 }
@@ -51,6 +52,7 @@ impl ShellId {
                     "powershell" | "pwsh" => P::PowerShell,
                     "cmd" => P::Cmd,
                     "nu" => P::Nu,
+                    "fish" if matches!(self, Self::Unix(_)) => P::Fish,
                     "wsl" => P::Wsl(String::new()),
                     "sh" | "bash" | "dash" | "zsh" | "ksh" | "git-bash" => {
                         if matches!(self, Self::Unix(_)) {
@@ -67,6 +69,78 @@ impl ShellId {
 }
 
 impl PasteShell {
+    fn append_argument(
+        &self,
+        out: &mut String,
+        spelling: &str,
+        unix: bool,
+    ) -> Result<(), PathError> {
+        if !((unix || matches!(self, Self::Posix)) && spelling.contains('\\'))
+            && spelling
+                .chars()
+                .all(|c| c.is_alphanumeric() || "._-:/\\".contains(c))
+        {
+            out.push_str(spelling);
+        } else {
+            match self {
+                Self::Cmd => {
+                    out.push('"');
+                    // Keep trailing slashes outside the quotes so the
+                    // receiving program cannot consume the closing quote.
+                    let body = spelling.trim_end_matches('\\');
+                    out.push_str(body);
+                    out.push('"');
+                    out.push_str(&spelling[body.len()..]);
+                }
+                Self::GitBash | Self::Wsl(_) | Self::Cygwin | Self::Posix => {
+                    out.push('\'');
+                    out.push_str(&spelling.replace('\'', "'\\''"));
+                    out.push('\'');
+                }
+                Self::Fish => {
+                    out.push('\'');
+                    out.push_str(&spelling.replace('\\', "\\\\").replace('\'', "\\'"));
+                    out.push('\'');
+                }
+                Self::Unknown => return Err(PathError::UnknownShell),
+                Self::Nu => {
+                    out.push('"');
+                    out.push_str(&spelling.replace('\\', "\\\\").replace('"', "\\\""));
+                    out.push('"');
+                }
+                Self::PowerShell => {
+                    out.push('\'');
+                    for c in spelling.chars() {
+                        // Smart single quotes are delimiters too.
+                        if matches!(c, '\'' | '\u{2018}'..='\u{201b}') {
+                            out.push(c);
+                        }
+                        out.push(c);
+                    }
+                    out.push('\'');
+                }
+            }
+        }
+        out.push(' ');
+        Ok(())
+    }
+
+    /// Unix permits both quote characters and backslashes in one component.
+    /// Keep them as data, and refuse a batch containing a control or a relative name.
+    pub fn unix_paths(&self, paths: &[String]) -> Result<String, PathError> {
+        let mut out = String::new();
+        for path in paths {
+            if !path.starts_with('/')
+                || path.contains(['\u{2028}', '\u{2029}'])
+                || path.chars().any(char::is_control)
+            {
+                return Err(PathError::Invalid);
+            }
+            self.append_argument(&mut out, path, true)?;
+        }
+        (!out.is_empty()).then_some(out).ok_or(PathError::Invalid)
+    }
+
     /// File arguments for an interactive command line. A trailing space
     /// separates repeated pastes. Never submit or split a partial batch.
     pub fn pasted_paths(&self, paths: &[String]) -> Result<String, PathError> {
@@ -120,48 +194,7 @@ impl PasteShell {
                 Self::GitBash | Self::Cygwin => native.replace('\\', "/"),
                 _ => native,
             };
-            if !(matches!(self, Self::Posix) && spelling.contains('\\'))
-                && spelling
-                    .chars()
-                    .all(|c| c.is_alphanumeric() || "._-:/\\".contains(c))
-            {
-                out.push_str(&spelling);
-            } else {
-                match self {
-                    Self::Cmd => {
-                        out.push('"');
-                        // Keep trailing slashes outside the quotes so the
-                        // receiving program cannot consume the closing quote.
-                        let body = spelling.trim_end_matches('\\');
-                        out.push_str(body);
-                        out.push('"');
-                        out.push_str(&spelling[body.len()..]);
-                    }
-                    Self::GitBash | Self::Wsl(_) | Self::Cygwin | Self::Posix => {
-                        out.push('\'');
-                        out.push_str(&spelling.replace('\'', "'\\''"));
-                        out.push('\'');
-                    }
-                    Self::Unknown => return Err(PathError::UnknownShell),
-                    Self::Nu => {
-                        out.push('"');
-                        out.push_str(&spelling.replace('\\', "\\\\"));
-                        out.push('"');
-                    }
-                    Self::PowerShell => {
-                        out.push('\'');
-                        for c in spelling.chars() {
-                            // Smart single quotes are delimiters too.
-                            if matches!(c, '\'' | '\u{2018}'..='\u{201b}') {
-                                out.push(c);
-                            }
-                            out.push(c);
-                        }
-                        out.push('\'');
-                    }
-                }
-            }
-            out.push(' ');
+            self.append_argument(&mut out, &spelling, false)?;
         }
         (!out.is_empty()).then_some(out).ok_or(PathError::Invalid)
     }
@@ -170,6 +203,21 @@ impl PasteShell {
 #[cfg(test)]
 mod tests {
     use super::PasteShell::*;
+
+    #[test]
+    fn unix_arguments_remain_literal() {
+        let paths = ["/tmp/中文".into(), r#"/a b/$x'"\"#.into()];
+        assert_eq!(
+            Posix.unix_paths(&paths).unwrap(),
+            r#"/tmp/中文 '/a b/$x'\''"\' "#
+        );
+        assert_eq!(
+            Fish.unix_paths(&paths).unwrap(),
+            r#"/tmp/中文 '/a b/$x\'"\\' "#
+        );
+        assert!(Posix.unix_paths(&["/a".into(), "/a\nb".into()]).is_err());
+        assert!(Posix.unix_paths(&["relative".into()]).is_err());
+    }
     #[test]
     fn shell_file_arguments_quote_the_entire_batch_without_a_return() {
         let wsl = Wsl("Distro".into());

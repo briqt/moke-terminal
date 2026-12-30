@@ -5,6 +5,7 @@
 pub mod crash;
 pub(crate) mod directory;
 mod discover;
+mod images;
 pub mod preferences;
 pub mod storage;
 pub use discover::discover;

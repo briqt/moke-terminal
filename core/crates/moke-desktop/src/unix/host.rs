@@ -6,6 +6,7 @@
 //! a server can hold up runs beside the loop of the window, never in it.
 mod choices;
 mod clipboard;
+mod content;
 mod find;
 mod links;
 mod mouse;
@@ -176,13 +177,14 @@ enum Work {
     Presented(u64, u64),
     Key(Focus, VtInput),
     Text(Focus, InputText, Option<Flag>),
+    Picture(Focus, content::Picture),
     Update(u64, u64, Option<Box<Snapshot>>, oneshot::Sender<()>),
     Chosen(u64, Result<crate::remote::sessions::Answer>),
     /// What a request for a session looked up, by its view and number.
     Found(u64, u64, Result<open::Found>),
     /// The settings after a request read or changed them.
     Settings(u64, Value),
-    Prepared(Focus, Flag, Result<Paste>),
+    Prepared(Focus, Flag, Result<(Paste,Option<super::images::Pending>)>),
     Pasted(Focus, Flag, Result<()>),
     Check,
 }
@@ -503,6 +505,8 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
     }
 
     async fn run(&mut self, mut rx: mpsc::Receiver<Work>) {
+        let home=self.isolated_home.clone();
+        tokio::task::spawn_blocking(move || super::images::clean(home));
         let desktop = self.desktop;
         if desktop.port.tmux_start().await.is_err() {
             return;
@@ -693,6 +697,10 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
                 }
                 let _ = ack.send(());
             }
+            Work::Picture(f,encode) => {
+                if let Err(code)=self.attachment(f,content::Attachment::Picture(encode)).await
+                    && !matches!(code,"stale"|"busy"|"cancelled") { events.notify(f.view,"error",json!(code)); }
+            }
             Work::Key(..) | Work::Text(..) => self.typed(work).await,
         }
     }
@@ -808,6 +816,7 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
                     .await?;
                 Ok(Reply::Now(None))
             }
+            Op::DropFiles => self.drop_files(c).await,
             Op::Link | Op::CopyLink => self.link_command(&c).await.map(Reply::Now),
             Op::SelectAll | Op::Copy | Op::CopyDone => self.copy_command(&c).await.map(Reply::Now),
             Op::Foreground => self.foreground(&c).map(|()| Reply::Later),

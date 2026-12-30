@@ -1792,3 +1792,26 @@ fn clipboard_writes_belong_to_the_foreground_activation_and_pane() {
     assert_eq!(p.copies[1]["sequence"], 11);
     p.quit();
 }
+
+#[test]
+fn file_paste_is_one_literal_argument_with_no_submit_and_no_retargeting() {
+    let mut p = Probe::new("paths");
+    let f = p.shell(1);
+    p.answers(f, "started");
+    let name = "中文 $x 'quoted' &.txt";
+    let path = p.home.join(name);
+    let submit = json!({"op":"dropFiles","view":f.view,"attempt":f.attempt,"binding":f.binding,"paths":[&path]});
+    assert_eq!(p.host.text(f, "printf '%s' ", false), OK);
+    assert_eq!(p.call(submit.clone())["status"], "ok");
+    p.enter(f, "> receipt; echo all''done");
+    p.until("suffix followed the pasted argument", |p| {
+        p.shown.1.contains("alldone")
+    });
+    assert_eq!(
+        std::fs::read_to_string(p.home.join("receipt")).unwrap(),
+        path.to_str().unwrap()
+    );
+    p.show(1);
+    assert_eq!(p.call(submit)["code"], "stale");
+    p.quit();
+}

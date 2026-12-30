@@ -67,6 +67,8 @@ int32_t moke_appearance(Moke *, uint8_t dark, uint8_t system_high);
 int32_t moke_front(Moke *, uint8_t front);
 int32_t moke_surface(Moke *, MokeFocus, MokeSize);
 int32_t moke_text(Moke *, MokeFocus, const uint8_t *, size_t, uint8_t paste);
+// Takes ownership even on failure. Encode is called at most once on a worker.
+int32_t moke_picture(Moke *, MokeFocus, uintptr_t, intptr_t (*encode)(uintptr_t, const uint8_t **), void (*release)(uintptr_t));
 int32_t moke_pointer(Moke *, MokeFocus, uint64_t serial, MokePointer);
 int32_t moke_key(Moke *, MokeFocus, uint16_t code, uint32_t scalar, uint8_t modifiers);
 // One retained image until release. Confirm only after drawing this binding.

@@ -117,6 +117,11 @@ private final class Endpoint {
             }
         } else { check(result) }
     }
+    func picture(_ focus: MokeFocus, _ data: Data) {
+        guard let handle else { return }
+        let token = UInt(bitPattern:Unmanaged.passRetained(Picture(data)).toOpaque())
+        check(moke_picture(handle,focus,token,encodePicture,releasePicture))
+    }
     func activity(_ window: UInt64, _ sequence: UInt64) {
         if let handle { check(moke_activity(handle, window, sequence)) }
     }

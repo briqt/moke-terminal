@@ -24,7 +24,7 @@ import AppKit
     func received(_ data: Payload, host: Host, window: NSWindow, terminal: TerminalView) {
         let board = NSPasteboard.general
         guard visible, window.isKeyWindow, window.occlusionState.contains(.visible),
-              terminal.acceptsInput, !terminal.hiddenInput,
+              terminal.acceptsInput, !terminal.hiddenInput, terminal.reading == nil,
               data.number("window") == era, data.number("sequence") == sequence,
               let frame = terminal.shown?.frame,
               frame.binding == data.number("binding"), frame.attempt == data.number("attempt"),

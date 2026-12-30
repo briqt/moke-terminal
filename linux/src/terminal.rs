@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use crate::{input, paint::Grid, window::Window};
-use gtk::{gdk, gio, glib, prelude::*, subclass::prelude::*};
+use gtk::{gio, glib, prelude::*, subclass::prelude::*};
 use moke_desktop::unix::host::{Focus, Image};
 use std::{
     cell::{Cell, OnceCell, RefCell},
@@ -253,14 +253,6 @@ impl Terminal {
             }
             _ => return,
         };
-        let remote = self.owner().is_some_and(|w| w.remote_session(focus));
-        let formats = clipboard.formats();
-        if remote
-            && (formats.contain_mime_type("x-special/gnome-copied-files")
-                || formats.contain_mime_type("application/vnd.portal.filetransfer"))
-        {
-            return;
-        }
         self.discard();
         self.sync_im();
         let Some(context) = self.context() else {
@@ -276,7 +268,7 @@ impl Terminal {
         let view = self.downgrade();
         let source = clipboard.clone();
         let request = cancel.clone();
-        let finish = move |text: Option<glib::GString>| {
+        let finish = move |offer: Option<crate::window::content::Offer>| {
             source.disconnect(changed);
             let Some(view) = view.upgrade() else {
                 return;
@@ -289,47 +281,13 @@ impl Terminal {
                 && view.focus() == Some(focus)
                 && view.context().as_ref() == Some(&context)
                 && (primary.is_none() || primary == view.presented())
-                && let Some(text) = text
+                && let Some(offer) = offer
                 && let Some(window) = view.owner()
             {
-                window.text(focus, &text, true);
+                window.receive_offer(focus, offer);
             }
         };
-        // File managers may also advertise local paths as plain text.
-        // Inspect the typed offer before allowing its text onto a remote PTY.
-        if remote
-            && (formats.contains_type(gdk::FileList::static_type())
-                || formats.contain_mime_type("text/uri-list"))
-        {
-            let board = clipboard.clone();
-            let request = cancel.clone();
-            clipboard.read_value_async(
-                gdk::FileList::static_type(),
-                glib::Priority::DEFAULT,
-                Some(&cancel),
-                move |value| {
-                    let urls = value
-                        .ok()
-                        .and_then(|v| v.get::<gdk::FileList>().ok())
-                        .is_some_and(|list| {
-                            let files = list.files();
-                            !files.is_empty()
-                                && files
-                                    .iter()
-                                    .all(|f| !f.is_native() && !f.has_uri_scheme("file"))
-                        });
-                    if urls && !request.is_cancelled() {
-                        board.read_text_async(Some(&request), move |result| {
-                            finish(result.ok().flatten())
-                        });
-                    } else {
-                        finish(None);
-                    }
-                },
-            );
-        } else {
-            clipboard.read_text_async(Some(&cancel), move |result| finish(result.ok().flatten()));
-        }
+        crate::window::content::read(&clipboard,&cancel,finish);
     }
 
     fn discard(&self) {

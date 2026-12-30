@@ -3,7 +3,8 @@
 
 //! A paste goes at the pace of the program that reads it. The window goes on meanwhile, and what
 //! is typed into the same pane waits for its end.
-use super::*;
+use super::{content::Content, *};
+use crate::unix::images;
 
 pub(super) struct Transfer {
     focus: Focus,
@@ -12,6 +13,7 @@ pub(super) struct Transfer {
     opened: Flag,
     /// Prepared text that waits for the user, by the number of the question.
     asked: Option<(u64, Paste)>,
+    image: Option<images::Pending>,
 }
 
 /// Whoever presses this wants a paste to stop.
@@ -80,7 +82,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         }
         let result = match work {
             Work::Text(_, text, Some(cancel)) if focus.question == 0 => {
-                self.paste(focus, text, cancel)
+                self.paste(focus, Content::Text(text), cancel)
             }
             Work::Text(_, text, cancel) => {
                 if cancel.is_some_and(|cancel| cancel.load(Ordering::Acquire)) {
@@ -109,7 +111,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         Ok(())
     }
 
-    fn paste(&mut self, f: Focus, mut text: InputText, cancel: Flag) -> Result<()> {
+    pub(super) fn paste(&mut self, f: Focus, content: Content, cancel: Flag) -> Result<()> {
         if cancel.load(Ordering::Acquire) {
             return Err("cancelled");
         }
@@ -118,11 +120,12 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         let (tx, flag) = (self.tx.clone(), cancel.clone());
         tokio::spawn(async move {
             let prepared = async {
+                let (mut text, image) = content.prepare(flag.clone()).await?;
                 let revision = session.turn(|d| d.encoding_revision()).await;
                 let revision = revision.map_err(|_| "closed")?;
                 let text = std::mem::take(&mut *text);
                 let prepared = session.prepare_paste(text, revision, context).await;
-                prepared.map_err(|_| "stale")
+                prepared.map(|paste| (paste, image)).map_err(|_| "stale")
             }
             .await;
             let _ = tx.send(Work::Prepared(f, flag, prepared)).await;
@@ -132,11 +135,17 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             cancel,
             opened: Flag::default(),
             asked: None,
+            image: None,
         });
         Ok(())
     }
 
-    pub(super) async fn prepared(&mut self, f: Focus, cancel: Flag, paste: Result<Paste>) {
+    pub(super) async fn prepared(
+        &mut self,
+        f: Focus,
+        cancel: Flag,
+        paste: Result<(Paste, Option<images::Pending>)>,
+    ) {
         let Some(t) = self
             .panes
             .get_mut(&f.view)
@@ -147,7 +156,8 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         let result = match paste {
             Err(code) => Err(code),
             Ok(_) if cancel.load(Ordering::Acquire) => Err("cancelled"),
-            Ok(paste) => {
+            Ok((paste, image)) => {
+                t.image = image;
                 if let Some(preview) = paste.preview() {
                     self.token += 1;
                     t.asked = Some((self.token, paste));
@@ -188,13 +198,24 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         sent
     }
 
-    fn send_paste(&self, f: Focus, paste: Paste) -> Result<()> {
-        let t = self.target(f)?.transfer.as_ref().ok_or("stale")?;
+    fn send_paste(&mut self, f: Focus, paste: Paste) -> Result<()> {
+        self.target(f)?;
+        let t = self
+            .panes
+            .get_mut(&f.view)
+            .and_then(|p| p.transfer.as_mut())
+            .ok_or("stale")?;
+        let image = t.image.take();
         let (cancel, opened) = (t.cancel.clone(), t.opened.clone());
         let tx = self.tx.clone();
         tokio::spawn(async move {
             let revoked = Flag::default();
             let sent = crate::transfer::send(paste, cancel.clone(), revoked, opened).await;
+            if sent.is_ok()
+                && let Some(image) = image
+            {
+                image.retain();
+            }
             let _ = tx.send(Work::Pasted(f, cancel, sent)).await;
         });
         Ok(())
@@ -261,6 +282,7 @@ mod tests {
                 cancel: Flag::default(),
                 opened: Flag::default(),
                 asked: Some((7, paste)),
+                image: None,
             });
             w.active = focus;
             w.refresh().await;
