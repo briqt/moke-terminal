@@ -113,7 +113,6 @@
 "unusedOptions" = "未采用的设置";
 "showConfig" = "显示隐藏的主机（%ld）";
 "hideConfig" = "隐藏主机（%ld）";
-"mainConfig" = "用户配置";
 "systemConfig" = "系统配置";
 "tmuxOption" = "tmux";
 "multiplexer" = "终端复用";

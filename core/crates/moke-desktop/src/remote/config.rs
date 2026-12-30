@@ -524,16 +524,15 @@ fn describe(
             Err((jump, key)) => ("local", key.to_owned(), jump),
         },
     };
-    let label = if let SshConfigSource::Included(label) = group {
-        label.as_str()
-    } else {
-        ""
-    };
-    let mut card = json!({"source":"config","id":id,"revision":revision,"name":name,"group":label,
+    let system = matches!(group, SshConfigSource::System);
+    let file = snapshot.roots.display(&row.file);
+    // Its heading is the path of its file, whatever else is listed. The apps name the system's.
+    let heading = if system { "" } else { file.as_str() };
+    let mut card = json!({"source":"config","id":id,"revision":revision,"name":name,"group":heading,
         "address":p.address,"port":p.port,"user":p.username,
-        "file":snapshot.roots.display(&row.file),"line":row.line,"aliases":row.names[1..],
+        "file":file,"line":row.line,"aliases":row.names[1..],
         "mode":mode,"reason":why,"unused":row.unused,"route":route,
-        "system":matches!(group,SshConfigSource::System),"hidden":hidden});
+        "system":system,"hidden":hidden});
     if let Some(path) = &snapshot.system_failure {
         card["reasonFile"] = path.as_str().into();
     }

@@ -1064,18 +1064,11 @@ impl Window {
                 {
                     end += 1;
                 }
-                let group = first["group"].as_str().unwrap_or_default();
-                let file = first["file"].as_str().unwrap_or_default();
-                let label = if !group.is_empty() {
-                    group.to_owned()
-                } else if first["system"] == true {
-                    tr("System configuration", "系统配置").to_owned()
-                } else if !file.is_empty() {
-                    file.to_owned()
-                } else {
-                    tr("User configuration", "用户配置").to_owned()
+                let label = match first["system"] == true {
+                    true => tr("System configuration", "系统配置"),
+                    false => first["group"].as_str().unwrap_or_default(),
                 };
-                grouped.push((label, entries[i..end].to_vec()));
+                grouped.push((label.to_owned(), entries[i..end].to_vec()));
                 i = end;
             }
         } else {

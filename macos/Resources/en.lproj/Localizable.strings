@@ -113,7 +113,6 @@
 "unusedOptions" = "Unused settings";
 "showConfig" = "Show Hidden (%ld)";
 "hideConfig" = "Hide Again (%ld)";
-"mainConfig" = "User configuration";
 "systemConfig" = "System configuration";
 "tmuxOption" = "tmux";
 "multiplexer" = "Terminal multiplexer";

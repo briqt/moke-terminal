@@ -619,3 +619,33 @@ fn an_imported_host_leads_where_its_card_did_and_takes_its_place() {
         .unwrap()
     });
 }
+
+#[test]
+fn an_entry_is_headed_by_the_path_of_its_file_however_many_it_holds() {
+    let p = Profile::new();
+    let text = "Include conf.d/*.conf\nHost web\n HostName 10.0.0.1\n";
+    fs::write(p.ssh.join("config"), text).unwrap();
+    fs::create_dir(p.ssh.join("conf.d")).unwrap();
+    let two = "Host one\n HostName 10.0.0.2\nHost two\n HostName 10.0.0.3\n";
+    fs::write(p.ssh.join("conf.d/10-a.conf"), two).unwrap();
+    fs::write(p.ssh.join("conf.d/b.conf"), "Host three\n HostName 10.0.0.4\n").unwrap();
+    fs::write(p.system.join("ssh_config"), "Host site\n HostName 10.0.0.5\n").unwrap();
+    let desktop = p.writable();
+    desktop.handle().block_on(async {
+        let list = desktop.catalog.list();
+        let list = tokio::time::timeout(Duration::from_secs(10), list);
+        let list = list.await.unwrap().unwrap();
+        let mut found: Vec<_> = list["config"].as_array().unwrap().iter().collect();
+        found.sort_by_key(|card| card["address"].as_str());
+        let heads = found.iter().map(|c| (c["group"].as_str().unwrap(), c["system"] == true));
+        let want = [
+            ("~/.ssh/config", false),
+            ("~/.ssh/conf.d/10-a.conf", false),
+            ("~/.ssh/conf.d/10-a.conf", false),
+            ("~/.ssh/conf.d/b.conf", false),
+            ("", true),
+        ];
+        assert_eq!(heads.collect::<Vec<_>>(), want);
+        desktop.catalog.finish().await;
+    });
+}

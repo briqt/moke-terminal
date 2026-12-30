@@ -684,10 +684,8 @@ private func formatLastConnection(_ millis: UInt64) -> String {
                 var end = start + 1
                 while end < visible.endIndex && visible[end].string("file") == source.string("file") &&
                       visible[end].string("group") == source.string("group") { end += 1 }
-                let name = source.string("group")
-                let fallback = source["system"] as? Bool == true ? label("systemConfig") : label("mainConfig")
-                let file = source.string("file")
-                append(name.isEmpty ? (file.isEmpty ? fallback : file) : name, visible[start..<end].map { .host($0) })
+                let title = source["system"] as? Bool == true ? label("systemConfig") : source.string("group")
+                append(title, visible[start..<end].map { .host($0) })
                 start = end
             }
         }
