@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Some servers close the entire connection on a long string in an exec request.
-//! Keep generated scripts in channel data. Leave user commands to the login shell.
+//! On those connections only, carry long generated scripts in channel data.
 
 use crate::SshError;
 use aws_lc_rs::rand::{SecureRandom, SystemRandom};

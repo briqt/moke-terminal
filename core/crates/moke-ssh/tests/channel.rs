@@ -83,6 +83,7 @@ impl AsyncHooks for Peer {
 
 #[derive(Default)]
 struct Server {
+    commands: Option<tokio::sync::mpsc::UnboundedSender<Vec<u8>>>,
     echo: Option<ChannelId>,
     controls: Option<Arc<Credits>>,
     /// Whether the opens for commands never get a reply.
@@ -187,6 +188,17 @@ impl server::Handler for Server {
         data: &[u8],
         session: &mut server::Session,
     ) -> Result<(), Self::Error> {
+        if let Some(commands) = &self.commands {
+            commands.send(data.to_vec()).unwrap();
+            // Reply immediately, without a receiver or any readiness token.
+            if data.starts_with(b"exec sh -c ") {
+                return session.channel_failure(id);
+            }
+            session.channel_success(id)?;
+            session.data(id, b"yes".as_slice())?;
+            session.exit_status_request(id, 0)?;
+            return session.close(id);
+        }
         match data {
             b"exit" => {
                 session.data(id, b"early".as_slice())?;
@@ -266,6 +278,9 @@ impl server::Handler for Server {
         data: &[u8],
         session: &mut server::Session,
     ) -> Result<(), Self::Error> {
+        if self.commands.is_some() {
+            return Ok(());
+        }
         const SFTP_INIT: &[u8] = &[0, 0, 0, 5, 1, 0, 0, 0, 3];
         match data {
             _ if self.menu == Some(id) => Ok(()),
@@ -370,11 +385,7 @@ fn the_server_that_comes_with_windows_is_known_by_its_name() {
         ("SSH-2.0-OpenSSH_9.5", false),
         ("SSH-2.0-OpenSSH_for_WindowsLike_9.5", false),
     ] {
-        let config = server::Config {
-            server_id: russh::SshId::Standard(name.into()),
-            ..Arc::into_inner(peer_config()).unwrap()
-        };
-        with_config(Arc::new(config), Server::default(), async |session| {
+        with_config(identified_as(name), Server::default(), async |session| {
             assert_eq!(session.console_host(), console, "{name}");
             session.close();
         });
@@ -566,27 +577,83 @@ fn a_terminal_starts_whatever_the_server_does_with_the_probe() {
     }
 }
 
+fn identified_as(id: &'static str) -> Arc<server::Config> {
+    Arc::new(server::Config {
+        server_id: russh::SshId::Standard(id.into()),
+        ..Arc::into_inner(peer_config()).unwrap()
+    })
+}
+
+#[test]
+fn only_short_command_servers_get_a_script_receiver() {
+    for (id, bounded) in [
+        ("SSH-2.0-standard", false),
+        ("SSH-2.0-dropbear", true),
+        ("SSH-2.0-dropbear_2022.83", true),
+    ] {
+        let (tx, mut requests) = tokio::sync::mpsc::unbounded_channel();
+        let server = Server {
+            commands: Some(tx),
+            // Only a refused receiver has a fifth channel for a login shell.
+            grants: Some(if bounded { 5 } else { 4 }),
+            ..Default::default()
+        };
+        with_config(identified_as(id), server, async |session| {
+            let script = "printf '中文'\n".repeat(1200);
+            let limit = Duration::from_secs(2);
+            let channel = session.open_exec().await.unwrap();
+            channel.run_script(&script, limit, false).await.unwrap();
+            let (held, ()) = session.open_exec_holding(()).await.unwrap();
+            let result = held
+                .run_sensitive(&script, limit, |_, out, _| out == Some("yes"))
+                .await;
+            assert_eq!(result, Ok(Some(true)));
+            let terminal = session.open_probed_shell(&script, |reply| {
+                assert_eq!(reply, Probe::Output("yes".into()));
+                (PTY, Some(script.clone()))
+            });
+            let shell = timeout(limit, terminal).await.unwrap().unwrap();
+            assert_eq!(shell.script_refused(), bounded);
+            // Two commands, the probe, and the initial terminal program.
+            for _ in 0..4 {
+                let request = requests.try_recv().unwrap();
+                if bounded {
+                    assert!(request.len() <= 1024);
+                } else {
+                    assert!(request == script.as_bytes(), "rewrote the script on {id}");
+                }
+            }
+            assert!(requests.try_recv().is_err());
+            session.close();
+        });
+    }
+}
+
 #[test]
 fn a_refused_terminal_receiver_leaves_a_login_shell() {
-    with_session(async |session| {
-        let shell = session
-            .open_probed_shell("probe", |answer| {
-                assert_eq!(answer, Probe::Output("yes".into()));
-                (PTY, Some("x".repeat(32000)))
-            })
-            .await
-            .unwrap();
-        assert!(shell.script_refused());
-        assert_eq!(
-            shell.read(32).await.unwrap(),
-            ChannelRead::Data(b"login".to_vec())
-        );
-        shell.write(b"first").await.unwrap();
-        assert_eq!(
-            shell.read(32).await.unwrap(),
-            ChannelRead::Data(b"first".to_vec())
-        );
-    });
+    with_config(
+        identified_as("SSH-2.0-dropbear"),
+        Server::default(),
+        async |session| {
+            let shell = session
+                .open_probed_shell("probe", |answer| {
+                    assert_eq!(answer, Probe::Output("yes".into()));
+                    (PTY, Some("x".repeat(32000)))
+                })
+                .await
+                .unwrap();
+            assert!(shell.script_refused());
+            assert_eq!(
+                shell.read(32).await.unwrap(),
+                ChannelRead::Data(b"login".to_vec())
+            );
+            shell.write(b"first").await.unwrap();
+            assert_eq!(
+                shell.read(32).await.unwrap(),
+                ChannelRead::Data(b"first".to_vec())
+            );
+        },
+    );
 }
 
 #[test]

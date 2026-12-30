@@ -165,18 +165,23 @@ fn terminal_command(
     result: TmuxCapability,
     token: &str,
     original: Option<&str>,
+    short_exec: bool,
 ) -> (Option<String>, Option<String>) {
     match result {
         TmuxCapability::Supported => {
-            if let Some(wrapper) = tmux_plan::launch(token, original) {
-                return (Some(token.to_owned()), Some(format!("exec {wrapper}")));
+            if let Some(mut wrapper) = tmux_plan::launch(token, original) {
+                // Replace the extra receiver shell so the observer keeps its PID.
+                if short_exec {
+                    wrapper.insert_str(0, "exec ");
+                }
+                return (Some(token.to_owned()), Some(wrapper));
             }
         }
         TmuxCapability::Unsupported => return (None, None),
         TmuxCapability::Failure => {}
     }
     // A slow probe says nothing about the requested attachment. It is
-    // still an internal script and uses the same bounded terminal request.
+    // still an internal script and follows the same transport rules.
     (None, original.map(str::to_owned))
 }
 
@@ -229,7 +234,12 @@ async fn connect_shell(
             let (result, found) = probe_result(&answer);
             capability = Some(result);
             system = found;
-            let (owner, script) = terminal_command(result, token, original.as_deref());
+            let (owner, script) = terminal_command(
+                result,
+                token,
+                original.as_deref(),
+                route.requires_short_exec(),
+            );
             nonce = owner;
             (window(), script)
         };
@@ -284,6 +294,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_a_receiver_shell_needs_to_be_replaced_by_the_observer() {
+        let token = "0123456789abcdef0123456789abcdef";
+        let script = tmux_plan::launch(token, None).unwrap();
+        for (short, expected) in [(true, format!("exec {script}")), (false, script)] {
+            let (_, command) = terminal_command(TmuxCapability::Supported, token, None, short);
+            assert_eq!(command, Some(expected));
+        }
+    }
+
+    #[test]
     fn a_slow_probe_keeps_the_attachment_without_claiming_an_observer() {
         let token = "0123456789abcdef0123456789abcdef";
         let attach = tmux_plan::restore("work", None, None, false).unwrap();
@@ -296,7 +316,7 @@ mod tests {
             let (capability, _) = probe_result(&answer);
             assert_eq!(capability, TmuxCapability::Failure);
             assert_eq!(
-                terminal_command(capability, token, Some(&attach)),
+                terminal_command(capability, token, Some(&attach), true),
                 (None, Some(attach.clone()))
             );
         }
@@ -308,7 +328,7 @@ mod tests {
             let (capability, _) = probe_result(&answer);
             assert_eq!(capability, TmuxCapability::Unsupported);
             assert_eq!(
-                terminal_command(capability, token, Some(&attach)),
+                terminal_command(capability, token, Some(&attach), true),
                 (None, None)
             );
         }

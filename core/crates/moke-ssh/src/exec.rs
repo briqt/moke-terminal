@@ -87,6 +87,7 @@ pub struct ExecChannel {
     channel: Mutex<Option<Channel<client::Msg>>>,
     connection: Stop,
     closed: Stop,
+    short_exec: bool,
 }
 
 impl ExecChannel {
@@ -94,12 +95,14 @@ impl ExecChannel {
         executor: SshExecutor,
         channel: Channel<client::Msg>,
         connection: Stop,
+        short_exec: bool,
     ) -> Self {
         Self {
             executor,
             channel: Mutex::new(Some(channel)),
             connection,
             closed: Stop::new(),
+            short_exec,
         }
     }
 
@@ -180,11 +183,12 @@ impl ExecChannel {
         let Some(mut channel) = self.channel.lock().unwrap().take() else {
             return Err(SshError::protocol("command channel already used").into());
         };
+        let stream_script = script && self.short_exec;
         let result = tokio::select! {
             biased;
             _ = self.connection.cancelled() => Err(SshError::Cancelled.into()),
             _ = self.closed.cancelled() => Err(SshError::Cancelled.into()),
-            outcome = timeout(limit, collect(&mut channel, command, script, read_stderr, sensitive)) => {
+            outcome = timeout(limit, collect(&mut channel, command, stream_script, read_stderr, sensitive)) => {
                 outcome.map_or(Ok(None), |r| r.map(|(status, out, err)| Some(finish(status, out, err))))
             }
         };

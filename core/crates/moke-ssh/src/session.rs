@@ -462,7 +462,13 @@ impl SshConnect {
                 None,
             )
         };
+        // Only the final peer interprets exec requests, even through a jump.
+        let short_exec = target
+            .server
+            .get()
+            .is_some_and(|id| id.starts_with(b"SSH-2.0-dropbear"));
         Ok(SshSession {
+            short_exec,
             executor,
             disconnected: self.disconnected.clone(),
             route,
@@ -653,6 +659,7 @@ pub enum Probe {
 }
 
 pub struct SshSession {
+    short_exec: bool,
     executor: SshExecutor,
     disconnected: Stop,
     route: Route,
@@ -713,6 +720,11 @@ impl SshSession {
         self.target.kex.get().map(String::as_str)
     }
 
+    /// Whether long internal scripts require a separate stdin receiver.
+    pub fn requires_short_exec(&self) -> bool {
+        self.short_exec
+    }
+
     /// Whether the final endpoint is the server that comes with Windows. It
     /// runs every terminal inside a console host of its own.
     pub fn console_host(&self) -> bool {
@@ -740,11 +752,12 @@ impl SshSession {
         let stop = self.route.target.clone();
         let handle = self.target.handle.clone();
         let executor = self.executor.clone();
+        let short_exec = self.short_exec;
         let task = self.executor.spawn(async move {
             tokio::select! {
                 biased;
                 _ = stop.cancelled() => Err(SshError::Cancelled.into()),
-                channel = handle.channel_open_session() => Ok(ExecChannel::new(executor, channel?, stop)),
+                channel = handle.channel_open_session() => Ok(ExecChannel::new(executor, channel?, stop, short_exec)),
             }
         });
         timeout(HANDSHAKE_TIMEOUT, task)
@@ -763,13 +776,14 @@ impl SshSession {
         let stop = self.route.target.clone();
         let handle = self.target.handle.clone();
         let executor = self.executor.clone();
+        let short_exec = self.short_exec;
         let task = self.executor.spawn(async move {
             let channel = tokio::select! {
                 biased;
                 _ = stop.cancelled() => Err(SshError::Cancelled),
                 channel = handle.channel_open_session() => channel.map_err(SshError::from),
             };
-            Ok((ExecChannel::new(executor, channel?, stop), hold))
+            Ok((ExecChannel::new(executor, channel?, stop, short_exec), hold))
         });
         timeout(HANDSHAKE_TIMEOUT, task)
             .await?
@@ -798,12 +812,7 @@ impl SshSession {
     ) -> Result<crate::ShellChannel, SshError> {
         let asked = Instant::now();
         let end = asked + HANDSHAKE_TIMEOUT;
-        let late = self
-            .target
-            .server
-            .get()
-            .is_some_and(|id| id.starts_with(b"SSH-2.0-dropbear"));
-        let reserved = if late {
+        let reserved = if self.short_exec {
             None
         } else {
             Some(self.terminal_channel(end).await?)
@@ -811,7 +820,7 @@ impl SshSession {
         let probing = Instant::now();
         // With no reserved channel there is no round trip to sample.
         // Use the SSH handshake, excluding time spent on authentication.
-        let limit = if late {
+        let limit = if self.short_exec {
             probe_limit(self.target.handshake).max(Duration::from_secs(5))
         } else {
             probe_limit(probing - asked)
@@ -830,7 +839,7 @@ impl SshSession {
             None => self.terminal_channel(end).await?,
         };
         if let Some(shell) = self
-            .start_shell(end, channel, pty, command.as_deref(), true)
+            .start_shell(end, channel, pty, command.as_deref(), self.short_exec)
             .await?
         {
             return Ok(shell);
