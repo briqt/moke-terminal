@@ -210,7 +210,7 @@ fn remote_uploads_discard_queued_return() {
     use crate::{
         attachment::Attachment,
         image::Image,
-        worker::tests::{FILES, command_view},
+        worker::tests::{FILES, shown},
     };
     use moke_desktop::transfer::Delivery;
 
@@ -218,7 +218,9 @@ fn remote_uploads_discard_queued_return() {
     let card = json!({"address":"example.org","user":"dev","tmux":false});
     with_host(card, async |desktop, host| {
         tokio::time::timeout(Duration::from_secs(15), async {
-            let mut view = command_view(&kernel).await;
+            // A console session identifies a Windows server and refuses uploads.
+            let mut view =
+                shown(async |size| Shell::sample(&kernel, 1, size, b"ready".to_vec()).await).await;
             view.shell.as_mut().unwrap().local = None;
             view.stage = "ready";
             view.login = Some(Login::new(

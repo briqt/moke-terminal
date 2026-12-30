@@ -81,7 +81,7 @@ pub(super) async fn command_view(kernel: &Kernel) -> View {
     shown(async |size| Shell::open(kernel, 1, size, program, "shell".into()).await).await
 }
 
-async fn shown(open: impl AsyncFnOnce(moke_vt::Size) -> Result<Shell>) -> View {
+pub(super) async fn shown(open: impl AsyncFnOnce(moke_vt::Size) -> Result<Shell>) -> View {
     let size = Size {
         width: 960,
         height: 580,
