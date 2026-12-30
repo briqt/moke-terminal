@@ -98,6 +98,7 @@ fn binding(link: &Link, session: TmuxSessionRef) -> TmuxBinding {
 
 /// The link shows `target`, whose pane has a title and a directory. That was read with another
 /// list if it is `late`.
+#[cfg(unix)]
 pub(crate) fn attached(link: &Link, target: TmuxSessionRef, late: bool) {
     observe(link, &target, 4);
     let mut v = (*link.state().unwrap()).clone();

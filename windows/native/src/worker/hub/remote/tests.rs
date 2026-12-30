@@ -6,7 +6,7 @@ use super::*;
 use moke_desktop::{
     control::Desktop,
     remote::Catalog,
-    window::{Open, Pane, Remote},
+    window::{Open, Pane, Remote, Window},
     windows::storage::Storage,
 };
 
@@ -112,6 +112,27 @@ fn a_restored_tab_is_numbered_the_same_before_and_after_it_connects() {
                 assert_eq!(titles(&mut hub), want, "{id} connected");
             }
         });
+    }
+}
+
+#[test]
+fn a_restored_tab_is_titled_by_its_remote_session_before_it_connects() {
+    for (name, title) in [("tools", "tools"), ("", "Cedar")] {
+        let remote = json!({"mode":"attached","route":"a".repeat(64),"targetKey":"key","jumpKey":null,
+            "id":"$4","name":name,"created":10,"server":{"pid":40,"started":10,"path":"/tmp/server",
+            "boot":"00000000-0000-0000-0000-000000000001","ticks":17,"device":3,"inode":4}});
+        let open = json!({"host":{"source":"saved","id":"a"},"remote":remote});
+        let raw = json!({"v":1,"active":0,"tabs":[{"pinned":false,"focus":0,"zoom":null,
+            "root":{"pane":{"title":"","dir":"","open":open}}}]});
+        let mut saved = Window::decode(raw.to_string().as_bytes()).unwrap();
+        let mut hub = hub();
+        let i = hub.ensure(1);
+        let v = &mut hub.views[i];
+        v.item = json!({"source":"saved","id":"a","name":"Cedar","address":"192.0.2.1"});
+        v.phase = "failed";
+        v.stage = "disconnected";
+        v.restore = saved.tabs.pop();
+        assert_eq!(titles(&mut hub), [title]);
     }
 }
 

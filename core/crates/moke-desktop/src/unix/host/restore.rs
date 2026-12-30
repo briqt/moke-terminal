@@ -49,8 +49,8 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         for tab in tabs {
             self.high += 1;
             let id = self.high;
-            let mut row =
-                json!({"view":id,"title":tab.pane.title,"start":tab.action==Action::Start});
+            let mut row = json!({"view":id,"title":tab.pane.title,"start":tab.action==Action::Start,
+                "label":tab.pane.label(tab.card.as_ref())});
             let reference = match &tab.pane.open {
                 Open::Shell(shell) => {
                     row["shell"] = shell.clone().into();

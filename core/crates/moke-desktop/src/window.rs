@@ -6,7 +6,10 @@
 mod record;
 mod start;
 use crate::remote::{Host, sessions::Link};
-use moke_domain::{TmuxIntent, TmuxSessionRef, TmuxWireServer, tmux_target_stamp, tmux_valid_ref};
+use moke_domain::{
+    SessionRowInput, TmuxIntent, TmuxSessionRef, TmuxWireServer, session_row, tmux_target_stamp,
+    tmux_valid_ref,
+};
 use moke_ssh::HostKeys;
 pub use record::{Fence, Recorder};
 use serde_json::{Value, json};
@@ -191,6 +194,32 @@ fn route(host: &Host) -> String {
     format!("{:x}", Sha256::digest(proof.to_string()))
 }
 
+impl Pane {
+    /// The name of the remote session it was in, empty if there was none or it isn't known.
+    pub fn session_name(&self) -> &str {
+        match &self.open {
+            Open::Host(Remote {
+                destination: Destination::Attached(attached),
+                ..
+            }) => session_name(&attached.session),
+            _ => "",
+        }
+    }
+
+    /// What a row is titled before its host is connected again. Empty if nothing names it.
+    pub fn label(&self, card: Option<&Value>) -> String {
+        let field = |key: &str| card.and_then(|c| c[key].as_str()).unwrap_or_default();
+        let named = SessionRowInput {
+            custom: &self.title,
+            remote_session: self.session_name(),
+            label: field("name"),
+            address: field("address"),
+            ..Default::default()
+        };
+        session_row(named).title
+    }
+}
+
 impl Remote {
     pub fn capture(link: &Link) -> Self {
         let host = &link.host;
@@ -210,11 +239,8 @@ impl Remote {
             };
             match (bound.or(intended), link.verified_keys()) {
                 (Some(session), Some(keys)) if tmux_valid_ref(session) => {
-                    let mut session = session.clone();
-                    // The name is display-only and may change while the window is closed.
-                    session.name.clone_from(&session.id);
                     Destination::Attached(Box::new(Attachment {
-                        session,
+                        session: session.clone(),
                         keys: keys.clone(),
                     }))
                 }
@@ -246,18 +272,30 @@ impl Remote {
     }
 }
 
+/// The name of a remote session, empty if only its number is known. A record from before names were
+/// kept has none.
+pub fn session_name(session: &TmuxSessionRef) -> &str {
+    if session.name == session.id {
+        ""
+    } else {
+        &session.name
+    }
+}
+
 impl Attachment {
     fn value(&self) -> Value {
         let t = &self.session;
         let s = &t.server;
+        // The name is for the user alone. It may change while the window is closed, so the session
+        // is found again by its number and its age.
         json!({"mode":"attached","targetKey":self.keys.target,"jumpKey":self.keys.jump,
-        "id":t.id,"created":t.created,"server":{"pid":s.pid,"started":s.started,
+        "id":t.id,"name":session_name(t),"created":t.created,"server":{"pid":s.pid,"started":s.started,
         "path":s.socket_path,"boot":s.boot_id,"ticks":s.started_ticks,"device":s.socket_device,"inode":s.socket_inode}})
     }
     fn decode(remote: &Value) -> Read<Self> {
         let s = &remote["server"];
         let id = required(&remote["id"])?;
-        let session = TmuxSessionRef {
+        let mut session = TmuxSessionRef {
             server: TmuxWireServer {
                 pid: number(&s["pid"])?,
                 started: number(&s["started"])?,
@@ -267,10 +305,13 @@ impl Attachment {
                 socket_device: number(&s["device"])?,
                 socket_inode: number(&s["inode"])?,
             },
-            name: id.clone(),
+            name: remote["name"].as_str().unwrap_or_default().to_owned(),
             id,
             created: number(&remote["created"])?,
         };
+        if !tmux_valid_ref(&session) {
+            session.name.clone_from(&session.id);
+        }
         if !tmux_valid_ref(&session) {
             return Err(Invalid::Corrupt);
         }

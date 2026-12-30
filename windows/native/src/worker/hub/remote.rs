@@ -413,6 +413,8 @@ impl Hub {
                 v.remote_list = list;
                 undecided = p.destination == Choice::Undecided;
                 pane = p.pane.as_ref();
+            } else if let Some(tab) = &v.restore {
+                v.remote_name.push_str(tab.session_name());
             }
             let text = v.row_text(pane);
             // Rows are numbered within their section, connected or not. One that still asks for the

@@ -39,16 +39,15 @@ impl Window {
             self.sequence.set(self.sequence.get().max(view));
             let card = entry.get("host");
             self.add_row(view, card);
-            let name = entry["title"]
-                .as_str()
-                .filter(|s| !s.is_empty())
-                .or_else(|| card.and_then(|h| h["name"].as_str().filter(|s| !s.is_empty())))
-                .or_else(|| card.and_then(|h| h["address"].as_str()))
-                .unwrap_or(if card.is_some() {
-                    tr("Unavailable host", "主机不可用")
-                } else {
-                    "Shell"
-                });
+            let name =
+                entry["label"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(if card.is_some() {
+                        tr("Unavailable host", "主机不可用")
+                    } else {
+                        "Shell"
+                    });
             let open = entry["start"] == true;
             let mut panes = self.panes.borrow_mut();
             let p = panes.iter_mut().find(|p| p.view == view).unwrap();

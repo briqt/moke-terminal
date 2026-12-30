@@ -22,10 +22,10 @@ fn window_round_trip_keeps_order_and_drops_non_layout_fields() {
 }
 
 #[test]
-fn attached_sessions_round_trip_the_object_but_never_the_name() {
+fn a_restored_tab_is_titled_by_its_session_and_never_by_the_number() {
     let t = TmuxSessionRef {
         id: "$4".into(),
-        name: "old name".into(),
+        name: "build box".into(),
         created: 10,
         server: TmuxWireServer {
             pid: 40,
@@ -44,13 +44,43 @@ fn attached_sessions_round_trip_the_object_but_never_the_name() {
             jump: None,
         },
     };
-    let raw = a.value();
-    assert!(!raw.to_string().contains(&t.name));
-    let saved = Attachment::decode(&raw).unwrap();
-    assert!(moke_domain::tmux_same_object(&saved.session, &t));
-    let mut replacement = t;
+    let tab = |remote: Value, own: &str| {
+        let open = json!({"host":{"source":"saved","id":"a"},"remote":remote});
+        let raw = json!({"v":1,"active":0,"tabs":[{"pinned":false,"focus":0,"zoom":null,
+            "root":{"pane":{"title":own,"dir":"","open":open}}}]});
+        let window = Window::decode(raw.to_string().as_bytes()).unwrap();
+        assert!(window == Window::decode(&window.encode().unwrap()).unwrap());
+        window.tabs.into_iter().next().unwrap()
+    };
+    let mut raw = a.value();
+    raw["route"] = "a".repeat(64).into();
+    let card = json!({"name":"Cedar","address":"192.0.2.1"});
+    for (name, own, title) in [
+        (json!("build box"), "", "build box"),
+        (json!("build box"), "Review", "build box · Review"),
+        // Written before names were kept, or not a name at all.
+        (Value::Null, "", "Cedar"),
+        (json!("$4"), "", "Cedar"),
+        (json!("a\nb"), "", "Cedar"),
+        (json!(7), "Review", "Review"),
+    ] {
+        raw["name"] = name;
+        let pane = tab(raw.clone(), own);
+        assert_eq!(pane.label(Some(&card)), title, "{raw}");
+        let Open::Host(Remote {
+            destination: Destination::Attached(saved),
+            ..
+        }) = pane.open
+        else {
+            panic!("not attached");
+        };
+        assert!(moke_domain::tmux_same_object(&saved.session, &t));
+    }
+    raw.as_object_mut().unwrap().remove("name");
+    assert_eq!(tab(raw, "").label(None), "");
+    let mut replacement = t.clone();
     replacement.created += 1;
-    assert!(!moke_domain::tmux_same_object(&saved.session, &replacement));
+    assert!(!moke_domain::tmux_same_object(&t, &replacement));
 }
 
 #[test]

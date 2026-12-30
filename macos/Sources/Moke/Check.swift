@@ -896,6 +896,15 @@ import Network
         }
         host.shutdown()
         try wait("close remote") { state.stopped }
+        guard let next = Host(isolatedHome: home.path, testKey:key) else { throw Failure.failed("third profile") }
+        let end = WindowCheck()
+        let reopened = Workspace(host:next) { [end] in end.stopped = true }
+        reopened.startWindow()
+        try wait("reopened window") { reopened.current != nil }
+        // Connected or not, the number of the session is nothing to show.
+        try require(reopened.current?.sessionTitle == "work", "titled by the remote session")
+        next.shutdown()
+        try wait("close again") { end.stopped }
         log("Restored selection survives disconnect and reconnect")
     }
 
