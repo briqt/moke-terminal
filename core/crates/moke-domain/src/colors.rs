@@ -183,6 +183,35 @@ mod tests {
         assert_eq!(palette("xterm", "paper").bg, 0);
     }
 
+    /// Status lines of multiplexers and monitors print black on a color. The
+    /// same colors must stay legible as text.
+    #[test]
+    fn default_colors_carry_text_and_black_text() {
+        let luminance = |rgb: u32| {
+            let part = |shift: u32, weight: f64| {
+                let c = f64::from((rgb >> shift) & 0xff) / 255.;
+                weight
+                    * if c <= 0.04045 {
+                        c / 12.92
+                    } else {
+                        ((c + 0.055) / 1.055).powf(2.4)
+                    }
+            };
+            part(16, 0.2126) + part(8, 0.7152) + part(0, 0.0722) + 0.05
+        };
+        let ratio = |a, b| {
+            let (a, b) = (luminance(a), luminance(b));
+            a.max(b) / a.min(b)
+        };
+        for id in ["default", "default_light"] {
+            let p = palette(id, "ink");
+            for &color in p.ansi[1..7].iter().chain(&p.ansi[9..15]) {
+                assert!(ratio(color, p.bg) >= 4.5, "{id} {color:06x} as text");
+                assert!(ratio(p.ansi[0], color) >= 3.5, "{id} black on {color:06x}");
+            }
+        }
+    }
+
     #[test]
     fn neutral_cursor_follows_background_brightness() {
         let mut p = palette("default", "");
