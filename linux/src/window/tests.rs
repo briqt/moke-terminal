@@ -225,7 +225,7 @@ fn desktop_session() {
     enter(&ui, r#"printf '%s %s\n' 'SSH' '已连接'"#);
     until("SSH output", || screen.output().contains("SSH 已连接"));
     assert!(!screen.output().contains("stale"));
-    remote_clipboard(&ui);
+    remote_clipboard(&ui, &dir);
     capture(&ui, &dir, "ssh.png");
     let dimensions = || (screen.width(), screen.height(), ui.size.get());
     let connected = dimensions();
@@ -1061,9 +1061,10 @@ fn settings_and_directory(ui: &Rc<Window>, dir: &Path) {
     });
 }
 
-fn remote_clipboard(ui: &Window) {
+fn remote_clipboard(ui: &Window, dir: &Path) {
     let screen = &ui.screen;
-    let path = "file:///tmp/first.png";
+    let uri = gio::File::for_path(dir.join("missing.png")).uri();
+    let path = uri.as_str();
     let file = gdk::ContentProvider::for_bytes(
         "text/uri-list",
         &glib::Bytes::from_owned(format!("{path}\r\n").into_bytes()),
@@ -1074,7 +1075,18 @@ fn remote_clipboard(ui: &Window) {
         .set_content(Some(&gdk::ContentProvider::new_union(&[file, plain])))
         .unwrap();
     screen.paste(None);
-    until("remote file offer", || !screen.reading_clipboard());
+    // The missing file must be handled as a file, never as its URI.
+    // Its failure belongs to this action, before the next notice is tested.
+    let missing = || {
+        ui.messages
+            .borrow()
+            .iter()
+            .filter_map(|m| m.upgrade())
+            .find(|t| t.title().as_deref() == Some(message("upload.source")))
+    };
+    until("missing upload source", || missing().is_some());
+    missing().unwrap().dismiss();
+    until("dismissed file notice", || missing().is_none());
     board.set_text("text-only");
     screen.paste(None);
     until("remote text", || screen.output().contains("text-only"));

@@ -30,7 +30,7 @@ cleanup() {
 trap cleanup EXIT
 
 # A name that matches nothing would pass.
-scenarios=(desktop_session multiplex_session session_rows terminal_keys terminal_symbols)
+scenarios=(desktop_session multiplex_session upload_clipboard session_rows terminal_keys terminal_symbols)
 "$tests" --list --ignored --format terse >"$work/tests"
 for name in "${scenarios[@]/#/window::tests::}" storage::tests::isolated_keyring; do
   [[ $(grep -cxF "$name: test" "$work/tests") == 1 ]] || { echo "Expected one test named $name" >&2; exit 1; }
@@ -44,7 +44,8 @@ ssh-keygen -q -t ed25519 -N '' -f "$work/host"
 ssh-keygen -lf "$work/host.pub" | awk '{printf "%s", $2}' >"$work/fingerprint"
 sudo install -d /run/sshd
 sudo /usr/sbin/sshd -f /dev/null -h "$work/host" -p "$port" -o ListenAddress=127.0.0.1 -o AllowUsers="$account" \
-  -o PidFile="$work/sshd.pid" -o PasswordAuthentication=yes -o DisableForwarding=yes -o PrintMotd=no
+  -o PidFile="$work/sshd.pid" -o PasswordAuthentication=yes -o DisableForwarding=yes -o PrintMotd=no \
+  -o "Subsystem=sftp internal-sftp"
 
 # Run inside a session bus of its own.
 session() {

@@ -259,11 +259,13 @@ fn window_visibility_survives_focus_moving_to_a_dialog() {
 fn activation_round_trip_retires_background_clipboard_even_with_sidebar_focus() {
     use moke_vt::engine::Mutation;
     use windows::Win32::Foundation::HWND;
-    let kernel = Kernel::new();
-    kernel.handle().block_on(async {
-        tokio::time::timeout(std::time::Duration::from_secs(15), async {
-            let mut view = super::tests::command_view(&kernel).await;
-            for keyboard in [false, true] {
+    // A fresh binding starts with the same input and clipboard epochs.
+    // They diverge on activation, so each focus case starts its own session.
+    for keyboard in [false, true] {
+        let kernel = Kernel::new();
+        kernel.handle().block_on(async {
+            tokio::time::timeout(std::time::Duration::from_secs(15), async {
+                let mut view = super::tests::command_view(&kernel).await;
                 view.focus = keyboard;
                 let foreground = || HWND(1 as _);
                 view.sync_window(foreground).await.unwrap();
@@ -298,10 +300,10 @@ fn activation_round_trip_retires_background_clipboard_even_with_sidebar_focus() 
                 super::tests::COPIED.with(|t| t.replace("unchanged".into()));
                 view.program_copy(osc52::sample(&events)).await;
                 super::tests::COPIED.with(|t| assert_eq!(t.borrow().as_str(), "unchanged"));
-            }
-            view.close(&kernel).await;
-        })
-        .await
-        .unwrap();
-    });
+                view.close(&kernel).await;
+            })
+            .await
+            .unwrap();
+        });
+    }
 }
