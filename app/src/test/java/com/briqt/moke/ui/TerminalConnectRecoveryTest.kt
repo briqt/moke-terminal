@@ -185,6 +185,7 @@ class TerminalConnectRecoveryTest {
             NetworkRecovery(RecoveryKind.EDIT_NETWORK, network) to R.string.action_edit_network,
             NetworkRecovery(RecoveryKind.EDIT_HOST, targetHostId = "jump-1") to R.string.action_edit_jump_host,
             NetworkRecovery(RecoveryKind.USE_SSH) to R.string.action_use_ssh,
+            NetworkRecovery(RecoveryKind.USE_SHELL) to R.string.tmux_plain_shell,
         )
         for ((recovery, expectedLabelRes) in cases) {
             ts.recovery.value = recovery

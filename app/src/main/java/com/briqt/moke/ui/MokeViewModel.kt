@@ -807,25 +807,28 @@ class MokeViewModel(app: Application) : AndroidViewModel(app) {
     suspend fun tmuxNew(source: TermSession, name: String): SessionResult<String> = sessions.choose(source, null, name, TerminalAlerts.visibleSessionId, false, false)
 
     /** [useSsh]: open this time over SSH because the server has no mosh-server; saved host settings stay as they are. */
-    suspend fun reconnectSession(source: TermSession, useSsh: Boolean = false, missing: Boolean = false): String {
+    suspend fun reconnectSession(
+        source: TermSession, useSsh: Boolean = false, missing: Boolean = false, plain: Boolean = false,
+    ): String {
         val epoch = sessions.nextTmuxChoice(source.host.id)
         return storeMutex.withLock {
             val saved = sessions.storedRouteOf(source.host.id)
             val route = saved.route
             val ok = route as? Route.Ok
             if (sessions.get(source.id) !== source) return@withLock ""
+            if (plain && source.recovery.value?.kind != RecoveryKind.USE_SHELL) return@withLock ""
             if (missing && (ok == null || !sessions.routeMatches(source, saved))) return@withLock ""
             if (ok != null && !sessions.routeMatches(source, saved)) return@withLock openSessionLocked(ok.host, epoch)
             touchHost(source.host)
             val destination = source.destination.value
             val pending = missing || destination == Destination.Undecided
             val intent = when {
-                pending -> TmuxIntent.None
+                plain || pending -> TmuxIntent.None
                 source.refusedTarget != null -> TmuxIntent.Open(source.refusedTarget)
                 destination == Destination.Shell && source.tmuxIntent == TmuxIntent.None -> TmuxIntent.None
                 else -> source.tmux.reconnectIntent()
             }
-            val picker = pending || destination is Destination.Remote && intent !is TmuxIntent.Open
+            val picker = !plain && (pending || destination is Destination.Remote && intent !is TmuxIntent.Open)
             val host = ok?.host ?: source.host
             val refused = refusalOf(source.host.id, route)
             if (sessions.get(source.id) !== source || missing && !source.tmuxState.value.restoreMissing) return@withLock ""
@@ -839,7 +842,7 @@ class MokeViewModel(app: Application) : AndroidViewModel(app) {
                 network = if (ok != null) ok.network else source.network,
                 refusal = refused?.connectFailureText(getApplication()),
                 tmuxIntent = if (picker) TmuxIntent.None else intent,
-                rememberEpoch = epoch, observeTmux = picker || host.tmuxEnabled || intent != TmuxIntent.None,
+                rememberEpoch = epoch, observeTmux = !plain && (picker || host.tmuxEnabled || intent != TmuxIntent.None),
                 sshInsteadOfMosh = useSsh || source.sshInsteadOfMosh,
             ).also {
                 it.recovery.value = refused?.networkRecovery()

@@ -242,6 +242,40 @@ fn admission_and_late_selection_do_not_change_the_target() {
 }
 
 #[test]
+fn an_unsupported_observer_offers_only_a_plain_shell() {
+    use crate::session::list::{Member, Sections};
+    with_sessions(async |sessions| {
+        let link = sessions.first(host(true)).await.unwrap();
+        let mut state = sessions
+            .port
+            .tmux_snapshot(link.scope.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        state.phase = TmuxPhase::Error;
+        state.problem = Some(TmuxProblem::PlatformUnsupported);
+        *link.observed.lock().unwrap() = Some(Arc::new(state));
+        let member = Member {
+            view: 1,
+            host: "saved".into(),
+            projection: Some(link.project(true, true)),
+            ..Default::default()
+        };
+        let (lists, _) = Sections::default().arrange(&[member], 1, true);
+        assert_eq!(lists[0]["state"], "unsupported");
+        assert_eq!(lists[0]["shell"], true);
+        assert_eq!(lists[0]["canCreate"], false);
+        let plain = sessions
+            .open_link(host(true), Some(&link), Some("remoteUnsupported"))
+            .await
+            .unwrap();
+        assert!(plain.options().unwrap().observer.is_none());
+        assert_eq!(plain.ready_stage(), "ready");
+        assert!(sessions.first(host(true)).await.unwrap().pending());
+    });
+}
+
+#[test]
 fn reconnect_requires_the_same_object_and_a_verified_binding() {
     with_sessions(async |sessions| {
         let target = object();

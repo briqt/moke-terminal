@@ -268,7 +268,8 @@ public sealed partial class MainWindow
             else if (login.Command == 0)
             {
                 (string, Action) next = staleConfig ? (Strings.Hosts, ShowHosts) :
-                    (login.Target.Lookup == null ? Strings.Reconnect : Strings.Retry, Restart);
+                    (login.Error == "remoteUnsupported" ? Strings.PlainShell :
+                        login.Target.Lookup == null ? Strings.Reconnect : Strings.Retry, Restart);
                 if (!cleared && pane.Detail.Length != 0) NotifyDetails(row, message, pane.Detail, next);
                 else NotifySession(row, message, next, (Strings.ClosePane, () => RequestClose(row)));
             }

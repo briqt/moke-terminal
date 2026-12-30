@@ -144,6 +144,8 @@ impl Hint {
         self.ssh.set_visible(ended && mosh);
         self.action.set_label(if changed {
             tr("Verify fingerprint", "核实指纹")
+        } else if session["reason"] == "remoteUnsupported" {
+            tr("Use a plain shell", "使用普通 Shell")
         } else if remote {
             tr("Reconnect", "重新连接")
         } else {

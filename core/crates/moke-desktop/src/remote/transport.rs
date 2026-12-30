@@ -219,6 +219,9 @@ impl Login {
     }
 
     pub fn open_failure(&self, key: &str, error: Option<&moke_ssh::SshError>) -> &'static str {
+        if key == "RemoteUnsupported" {
+            return "remoteUnsupported";
+        }
         if self.host.uses_mosh() {
             if moke_domain::mosh_ssh_retry(key) {
                 return if key == "Unanswered" {

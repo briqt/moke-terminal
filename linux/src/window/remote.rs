@@ -309,6 +309,7 @@ impl Window {
             Some("known") if items.is_empty() => tr("No remote sessions", "暂无远端会话"),
             Some("known") => "",
             Some("checking" | "connecting") | None => tr("Checking…", "正在检查…"),
+            Some("unsupported") => message("remoteUnsupported"),
             Some("notInstalled") => message("manage.notInstalled"),
             _ => message("manage.read"),
         };

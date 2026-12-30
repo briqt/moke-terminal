@@ -64,7 +64,7 @@ internal fun FilesPage(
                             vm.refreshNetworkReads()
                             if (nav.screen === page) files.refresh()
                         }
-                        RecoveryKind.USE_SSH -> Unit
+                        RecoveryKind.USE_SSH, RecoveryKind.USE_SHELL -> Unit
                     } }
                 } finally { recovering = false }
             }
@@ -178,7 +178,7 @@ internal fun DocumentPage(app: AppPages, page: Screen.FileViewer) {
             when (recovery.kind) {
                 RecoveryKind.LOGIN_NETWORK, RecoveryKind.VIEW_NETWORK, RecoveryKind.EDIT_NETWORK -> app.editNetwork(recovery, back)
                 RecoveryKind.EDIT_HOST -> files.state.value.host?.let { app.editHost(app.recoveryHost(it, recovery), back) }
-                RecoveryKind.RETRY, RecoveryKind.USE_SSH -> Unit
+                RecoveryKind.RETRY, RecoveryKind.USE_SSH, RecoveryKind.USE_SHELL -> Unit
             }
         }
     }

@@ -153,6 +153,11 @@ fn lists(members: &[Member], all: &[ListedSession], active: u64, management: boo
             Landing::Undecided { index } => members[index as usize].view,
             _ => 0,
         };
+        let status = if state == ListingState::Unreadable && p.unsupported {
+            "unsupported"
+        } else {
+            state_name(state)
+        };
         let can_create = manage && p.can_create;
         let default_name = match can_create {
             true => p.default_name(&all[n].row.display_name),
@@ -160,8 +165,8 @@ fn lists(members: &[Member], all: &[ListedSession], active: u64, management: boo
         };
         json!({
             "canCreate":can_create, "defaultName":default_name, "landing":creation,
-            "ownToken":own_token, "state":state_name(state), "generation":p.generation,
-            "busy":p.busy, "shell":p.shell && !all[n].changed, "ended":p.ended, "items":items,
+            "ownToken":own_token, "state":status, "generation":p.generation,
+            "busy":p.busy, "shell":p.shell && !all[n].changed, "ended":p.ended && !p.unsupported, "items":items,
         })
     };
     members.iter().enumerate().map(list).collect()

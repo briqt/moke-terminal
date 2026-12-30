@@ -94,6 +94,7 @@ impl sessions::Sessions {
         &self,
         host: Host,
         previous: Option<&sessions::Link>,
+        previous_error: Option<&str>,
     ) -> Result<Arc<sessions::Link>> {
         match previous {
             Some(old) => {
@@ -105,6 +106,20 @@ impl sessions::Sessions {
                     && let Some(fresh) = self.fresh_if_changed(&host, server).await?
                 {
                     return Ok(fresh);
+                }
+                if previous_error == Some("remoteUnsupported") {
+                    if old.changed() || old.host.target != host.target || !old.enabled {
+                        return Err("conflict");
+                    }
+                    return self
+                        .register(
+                            host,
+                            moke_domain::TmuxIntent::None,
+                            old.verified_keys().cloned(),
+                            None,
+                            true,
+                        )
+                        .await;
                 }
                 self.restart(host, old).await
             }

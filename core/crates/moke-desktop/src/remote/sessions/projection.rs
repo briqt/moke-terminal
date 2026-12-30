@@ -58,6 +58,7 @@ pub struct Projection {
     pub pane: Option<moke_domain::TmuxWirePane>,
     pub busy: bool,
     pub shell: bool,
+    pub unsupported: bool,
     pub ended: bool,
     pub rows: Vec<TmuxWireSession>,
     pub can_create: bool,
@@ -172,6 +173,9 @@ impl Link {
             self.confirmed.store(true, Ordering::Release);
             return Ok(true);
         }
+        if v.problem == Some(TmuxProblem::PlatformUnsupported) && allows_shell(&v) {
+            return Ok(true);
+        }
         if v.restore_missing && v.last_binding.is_none() && v.verified().is_some() {
             self.missing.store(true, Ordering::Release);
             return Ok(true);
@@ -276,6 +280,7 @@ impl Link {
             rows: rows.unwrap_or_default(),
             busy: v.is_some_and(|v| v.busy),
             shell: pending && ready && v.is_some_and(allows_shell),
+            unsupported: v.is_some_and(|v| v.problem == Some(TmuxProblem::PlatformUnsupported)),
             ended: self.missing.load(Ordering::Acquire),
             // A remembered name cannot identify the replacement of an object
             // the server has already confirmed is gone.

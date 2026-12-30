@@ -85,7 +85,13 @@ impl Link {
         self.enabled
             && !self.confirmed.load(Ordering::Acquire)
             && !self.plain.load(Ordering::Acquire)
-            && (self.intent == TmuxIntent::None || self.missing.load(Ordering::Acquire))
+            && (self.intent == TmuxIntent::None
+                || self.missing.load(Ordering::Acquire)
+                || self.state().is_some_and(|v| {
+                    v.problem == Some(TmuxProblem::PlatformUnsupported)
+                        && v.last_binding.is_none()
+                        && !v.target_changed
+                }))
     }
     /// Monotonic on a change of pane or binding, even on a return to the same pane.
     pub fn pane_sample(&self) -> u64 {
@@ -150,7 +156,7 @@ impl Link {
         };
         Ok(SshOptions {
             startup,
-            observer: if self.enabled {
+            observer: if self.enabled && (!self.plain_shell() || self.host.uses_mosh()) {
                 Some(crate::new_id().map_err(|_| "start")?)
             } else {
                 None

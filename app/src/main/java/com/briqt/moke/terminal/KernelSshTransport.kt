@@ -9,6 +9,7 @@ import com.briqt.moke.data.HostSummary
 import com.briqt.moke.data.NetworkSummary
 import com.briqt.moke.localized
 import com.briqt.moke.net.NetworkRecovery
+import com.briqt.moke.net.RecoveryKind
 import kotlinx.coroutines.CoroutineScope
 
 internal fun Context.sshDisconnectText(reason: String?): String {
@@ -58,12 +59,17 @@ internal class KernelSshTransport(
             "TimedOut" to R.string.tailscale_ssh_auth_timed_out,
             "Rejected" to R.string.tailscale_ssh_auth_rejected,
             "OtherServer" to R.string.session_other_server,
+            "RemoteUnsupported" to R.string.tmux_detection_unsupported,
         ).mapValues { TerminalStatusText.connectFailed(app, app.localized(it.value)) }
         return TerminalText(connecting, TerminalStatusText.connectFailed(app, app.localized(R.string.session_connect_failed)), errors, app.sshDisconnectText(null),
             TerminalStatusText.sessionEnded(app, 0), TerminalStatusText.sessionEnded(app, 1),
             com.briqt.moke.LocaleManager.localizedContext(app).getString(R.string.startup_command_exited)
                 .replace("%1\$s", "{command}").replace("%2\$d", "{code}"))
     }
+
+    override fun recovery(snapshot: TerminalProjection, failure: Throwable?): NetworkRecovery? =
+        if (snapshot.failureKey == "RemoteUnsupported") NetworkRecovery(RecoveryKind.USE_SHELL)
+        else super.recovery(snapshot, failure)
 
     override fun onReady(snapshot: TerminalProjection) {
         tmuxNonce = snapshot.nonce

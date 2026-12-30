@@ -40,6 +40,7 @@ struct RemoteList {
         switch state {
         case "known": return items.isEmpty ? label("noRemote") : ""
         case "offline": return label("remoteOffline")
+        case "unsupported": return hostError("remoteUnsupported")
         case "notInstalled": return hostError("manage.notInstalled")
         case "checking", "connecting": return label("remoteChecking")
         default: return hostError("manage.read")

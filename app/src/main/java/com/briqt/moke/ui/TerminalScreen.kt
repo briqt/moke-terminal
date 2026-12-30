@@ -241,7 +241,7 @@ fun TerminalScreen(
             RecoveryKind.LOGIN_NETWORK, RecoveryKind.VIEW_NETWORK, RecoveryKind.EDIT_NETWORK -> recovery.network?.let(onLoginNetwork)
             RecoveryKind.EDIT_HOST -> onEditHost()
             RecoveryKind.RETRY -> onReconnect()
-            RecoveryKind.USE_SSH -> Unit
+            RecoveryKind.USE_SSH, RecoveryKind.USE_SHELL -> Unit
         }
     },
 ) {

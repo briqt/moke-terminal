@@ -1,6 +1,7 @@
 package com.briqt.moke.terminal
 
 import android.content.Context
+import com.briqt.moke.core.uniffi.Destination
 import com.briqt.moke.core.uniffi.TmuxAction
 import com.briqt.moke.core.uniffi.TmuxCapability
 import com.briqt.moke.core.uniffi.TmuxInput
@@ -33,6 +34,13 @@ internal class RustTmuxSession(
         private set
     private fun update(next: TmuxUiState) {
         if (next.snapshot?.generation != view.value.snapshot?.generation) readAt = System.nanoTime()
+        // A login shell is waiting instead of an attachment. A transient
+        // observation failure never releases a previously attached session.
+        val destination = session.destination.value
+        if (destination is Destination.Remote && next.lastBinding == null && !next.targetChanged &&
+            (next.presence as? TmuxPresence.Unknown)?.reason == TmuxUnknownReason.UNSUPPORTED) {
+            session.destination.compareAndSet(destination, Destination.Undecided)
+        }
         view.value = next
         settled.value = next.settled()
     }

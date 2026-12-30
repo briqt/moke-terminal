@@ -53,11 +53,11 @@ internal fun TerminalPage(app: AppPages, page: Screen.Terminal, ts: TermSession,
     }
     // Leaving the terminal counts as moving on: a pending upload no longer types its paths.
     DisposableEffect(page.sessionId) { onDispose { ts.noteUserInput() } }
-    val reconnectWith = { useSsh: Boolean ->
+    fun reconnectWith(useSsh: Boolean, plain: Boolean = false) {
         app.launchSessionRequest("session:${ts.id}", page, context) {
             vm.refreshNetworkReads()
             if (nav.screen !== page || vm.sessions.get(ts.id) !== ts) return@launchSessionRequest null
-            vm.reconnectSession(ts, useSsh)
+            vm.reconnectSession(ts, useSsh, plain = plain)
         }
     }
     // 连接失败 → 改配置：失败的会话只有一行报错，关掉它，编辑的是主机的**最新**配置（ts.host 是打开那一刻的快照）。
@@ -136,6 +136,7 @@ internal fun TerminalPage(app: AppPages, page: Screen.Terminal, ts: TermSession,
                 RecoveryKind.EDIT_HOST -> edit(app.recoveryHost(ts.host, recovery))
                 RecoveryKind.RETRY -> reconnectWith(false)
                 RecoveryKind.USE_SSH -> reconnectWith(true)
+                RecoveryKind.USE_SHELL -> reconnectWith(false, plain = true)
             }
         },
         onFontSize = { vm.setFontSize(it) },

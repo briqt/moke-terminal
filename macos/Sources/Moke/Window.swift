@@ -841,7 +841,7 @@ import CMoke
             actions.append(retry)
         } else if row.reason != "manual" {
             let stale = row.fromConfig && row.reason == "conflict"
-            let again = row.hostID == nil ? "restart" : "reconnect"
+            let again = row.hostID == nil ? "restart" : row.reason == "remoteUnsupported" ? "plainShell" : "reconnect"
             let retry = NSButton(title: label(stale ? "hosts" : again), target: self,
                                  action: stale ? #selector(connect) : #selector(reconnect))
             if ["moshMissing", "moshNoReply"].contains(row.reason) {

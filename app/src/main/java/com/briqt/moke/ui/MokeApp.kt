@@ -445,7 +445,7 @@ private fun AppDialogs(app: AppPages) {
         when (recovery.kind) {
             RecoveryKind.LOGIN_NETWORK, RecoveryKind.VIEW_NETWORK, RecoveryKind.EDIT_NETWORK -> nav.ask { app.editNetwork(recovery, landing(nav.screen)) }
             RecoveryKind.EDIT_HOST -> nav.ask { app.editHost(app.recoveryHost(host, recovery), landing(nav.screen)) }
-            RecoveryKind.RETRY, RecoveryKind.USE_SSH -> Unit
+            RecoveryKind.RETRY, RecoveryKind.USE_SSH, RecoveryKind.USE_SHELL -> Unit
         }
     }
     if (!asked) sshAuthRequests.firstOrNull()?.let { request -> key(request.id) { TailscaleSshDialog(request) } }

@@ -729,6 +729,11 @@ const TEXTS: &[Entry] = &[
         "tmux isn't installed.",
     ),
     Entry(
+        &["remoteUnsupported"],
+        "服务器不支持远端会话。",
+        "The server doesn’t support remote sessions.",
+    ),
+    Entry(
         &["manage.read"],
         "无法读取远端会话。",
         "Couldn't read remote sessions.",

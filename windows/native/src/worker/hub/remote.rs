@@ -180,7 +180,8 @@ impl Hub {
                 {
                     kernel.sessions.restore(host.clone(), remote).await
                 } else {
-                    kernel.sessions.open_link(host.clone(), old).await
+                    let reason = v.previous.as_ref().map(|p| p.reason);
+                    kernel.sessions.open_link(host.clone(), old, reason).await
                 };
                 link.map(|l| (host, l))
             }
