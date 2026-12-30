@@ -198,7 +198,12 @@ public sealed partial class MainWindow
         Heading.Margin = new Thickness(left + Tools.Width + 14, 0, right + 44, captionGap);
         SessionTitle.MaxWidth = Math.Max(32, (width - left - Tools.Width - right - 46) * 0.65);
         ScheduleCaptionHits();
-        if (before != compact) UpdateUndo();
+        if (before != compact)
+        {
+            UpdateUndo();
+            // One that was opened behind the closed list is in place after the next layout.
+            if (!compact) DispatcherQueue.TryEnqueue(RevealCurrent);
+        }
         UpdateStrip();
         UpdateBadge();
         Resize();

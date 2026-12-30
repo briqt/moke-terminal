@@ -405,9 +405,17 @@ public sealed partial class MainWindow : Window
         if (!opening && row.Remote is { Deferred: true }) StartConnection(row);
         folded.Remove(row.GroupId);
         UpdateHeader();
-        row.StartBringIntoView();
+        RevealCurrent();
         if (!opening) FocusTerminal();
         return true;
+    }
+
+    // The list goes to the session on show, and then stays where the user scrolls it.
+    private void RevealCurrent()
+    {
+        // A row that was just added has no place before that.
+        Rows.UpdateLayout();
+        current?.StartBringIntoView();
     }
 
     private void UpdateHeading()
