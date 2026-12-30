@@ -17,8 +17,8 @@ uint8_t moke_below(int32_t cursor, int32_t last, int32_t height, int32_t top, in
 // Whether a failure is worth telling: 0 nowhere, 1 in place, 2 over the page.
 uint8_t moke_notice(const char *place, const char *code, uint8_t attached);
 int32_t moke_message(const uint8_t *code, size_t len, int32_t chinese, uint16_t *out, size_t units);
-// Returns the replacement port when toggling Telnet, or zero to keep the input.
 int32_t moke_route_below(double available, double address, double route, double gap);
+// Returns the replacement port when toggling Telnet, or zero to keep the input.
 int32_t moke_switched_port(const uint8_t *port, size_t len, int32_t was_telnet, int32_t telnet);
 // One SSH import list per panel, used on the UI thread. The UTF-8 JSON
 // result is borrowed until the next edit or release. No private key data.
