@@ -53,6 +53,32 @@ pub fn mosh_wait(health: Option<MoshHealth>) -> Option<(&'static str, u64)> {
 }
 
 impl Desktop {
+    /// Recheck a suspended route before any more mosh traffic. A network
+    /// change alone only needs a fresh path, without restarting the session.
+    pub async fn transport_event<'a>(
+        &self,
+        resumed: bool,
+        sessions: impl Iterator<Item = (&'a Arc<Login>, &'a Session)>,
+    ) -> Result<()> {
+        static EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let epoch = if resumed {
+            self.port.resume().await.map_err(|_| "closed")?;
+            Some(EPOCH.fetch_add(1, Ordering::Relaxed))
+        } else {
+            None
+        };
+        for (login, session) in sessions {
+            if login.host.uses_mosh() {
+                if let Some(epoch) = epoch {
+                    login.resumed(session, epoch);
+                } else {
+                    session.path_changed();
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Reserve the serial immediately following a mosh attempt for its
     /// resource guard. The control reader owns that root until Terminal.
     pub async fn open_remote(

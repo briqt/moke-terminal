@@ -12,6 +12,7 @@ mod pane;
 mod paste;
 mod profile;
 mod rows;
+mod transport;
 mod work;
 use super::{Foreground, Launch};
 pub use crate::pointer::{Pointer, PointerAction};
@@ -664,6 +665,7 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
     async fn execute(&mut self, c: Command) -> Result<Reply> {
         let view = c.view;
         match c.op {
+            Op::TransportEvent => self.transport_event(&c).await,
             Op::Open | Op::Restart => self.begin(c).map(|()| Reply::Later),
             Op::Rename => {
                 let p = self.panes.get_mut(&view).ok_or("missing")?;

@@ -11,6 +11,7 @@ mod pointer;
 mod remote;
 mod reports;
 mod rows;
+mod transport;
 mod settings;
 #[cfg(test)]
 mod tests;
@@ -121,6 +122,7 @@ pub struct Window {
     settings: settings::Settings,
     toast: adw::ToastOverlay,
     messages: RefCell<Vec<glib::WeakRef<adw::Toast>>>,
+    transport: RefCell<Option<transport::Watch>>,
     controls: controls::Controls,
     panes: RefCell<Vec<Pane>>,
     size: Cell<Option<Size>>,
@@ -280,8 +282,10 @@ impl Window {
             clearing: Cell::default(),
             closing: Cell::default(),
             confirming: Cell::default(),
+            transport: RefCell::default(),
             pasting: RefCell::default(),
         });
+        owner.watch_transport();
         owner.install_colors();
         owner.setup();
         owner.screen.install(&owner);
@@ -1023,6 +1027,7 @@ impl Window {
         if self.closing.replace(true) {
             return;
         }
+        self.transport.take();
         self.controls.password.set_text("");
         self.controls.change.set_text("");
         gtk::prelude::GtkWindowExt::set_focus(&self.window, gtk::Widget::NONE);

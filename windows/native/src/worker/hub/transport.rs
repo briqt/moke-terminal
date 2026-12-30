@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use super::*;
-use std::sync::atomic::AtomicU64;
 
 impl Hub {
     pub(super) fn login_control(&self, job: Job) -> Result<()> {
@@ -48,23 +47,13 @@ impl Hub {
             view.item["telnetBackspace"] = job.args["telnetBackspace"].clone();
             view.status.changed = true;
         } else {
-            static EPOCH: AtomicU64 = AtomicU64::new(1);
-            let resumed = job.args["kind"] == "resume";
-            let epoch = EPOCH.fetch_add(1, Ordering::Relaxed);
-            if resumed {
-                kernel.port.resume().await.map_err(|_| "closed")?;
-            }
-            for view in &self.views {
-                let Some(login) = view.login.as_ref().filter(|l| l.host.uses_mosh()) else {
-                    continue;
-                };
-                let Some(shell) = &view.shell else { continue };
-                if resumed {
-                    login.resumed(&shell.session, epoch);
-                } else {
-                    shell.session.path_changed();
-                }
-            }
+            let sessions = self
+                .views
+                .iter()
+                .filter_map(|view| Some((view.login.as_ref()?, &view.shell.as_ref()?.session)));
+            kernel
+                .transport_event(job.args["kind"] == "resume", sessions)
+                .await?;
         }
         Ok(())
     }

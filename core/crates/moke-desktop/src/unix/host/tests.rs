@@ -1461,3 +1461,13 @@ fn a_question_that_nobody_shows_does_not_hold_the_keyboard() {
         p.shown.1.contains("one") && p.shown.1.contains("two")
     });
 }
+
+#[test]
+fn network_changes_and_resume_are_window_events_without_a_focused_pane() {
+    let mut p = Probe::new("network");
+    for kind in ["path", "resume"] {
+        let result = p.call(json!({"op":"transportEvent","kind":kind}));
+        assert_eq!(result["status"], "ok", "{result}");
+    }
+    p.quit();
+}

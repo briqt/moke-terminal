@@ -15,6 +15,7 @@ import CMoke
 @MainActor final class Workspace: NSObject, NSWindowDelegate, NSToolbarDelegate {
     let window: NSWindow
     let host: Host
+    private let transport: TransportWatch
     let sidebar = Sidebar()
     let split = NSSplitViewController()
     let content = NSViewController()
@@ -59,6 +60,7 @@ import CMoke
 
     init(host: Host, stopped: @escaping () -> Void) {
         self.host = host
+        transport = TransportWatch(host)
         self.stopped = stopped
         side = NSSplitViewItem(sidebarWithViewController: sidebar)
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1233, height: 564),
@@ -852,6 +854,7 @@ import CMoke
     }
     private var inspection: UUID?
     private func retire() {
+        transport.stop()
         closing = true
         feedback.removeFromSuperview()
         remotePopup?.close()
