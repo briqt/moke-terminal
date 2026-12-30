@@ -11,6 +11,7 @@ enum { MOKE_OK = 0, MOKE_EMPTY = 1, MOKE_MORE = 2, MOKE_BUSY = -4 };
 // pairs: [{name,dark,light}], more: [{name,id}].
 const char *moke_schemes(void);
 // Returns the length in UTF-16 units. Zero means no message for that code.
+size_t moke_detail(const uint8_t *row, size_t len, uint64_t elapsed, int32_t chinese, uint16_t *out, size_t units);
 int32_t moke_message(const uint8_t *code, size_t len, int32_t chinese, uint16_t *out, size_t units);
 // Returns the replacement port when toggling Telnet, or zero to keep the input.
 int32_t moke_switched_port(const uint8_t *port, size_t len, int32_t was_telnet, int32_t telnet);
@@ -56,6 +57,7 @@ int32_t moke_command(Moke *, uint64_t id, const uint8_t *, size_t);
 int32_t moke_cancel(Moke *, uint64_t id);
 int32_t moke_poll(Moke *, uint8_t *, size_t capacity, size_t *bytes);
 int32_t moke_appearance(Moke *, uint8_t dark, uint8_t system_high);
+int32_t moke_front(Moke *, uint8_t front);
 int32_t moke_surface(Moke *, MokeFocus, MokeSize);
 int32_t moke_text(Moke *, MokeFocus, const uint8_t *, size_t, uint8_t paste);
 int32_t moke_pointer(Moke *, MokeFocus, uint64_t serial, MokePointer);

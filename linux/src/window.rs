@@ -8,6 +8,7 @@ mod hint;
 mod hosts;
 mod keys;
 mod launcher;
+mod marks;
 mod operations;
 mod pointer;
 mod remote;
@@ -58,8 +59,11 @@ struct Pane {
     row: adw::ActionRow,
     editor: gtk::Entry,
     edit_attempt: Cell<Option<u64>>,
+    mark: marks::Mark,
     session: Value,
     control: Option<transport::Offer>,
+    /// When that was told.
+    told: Cell<std::time::Instant>,
     prompt: Option<Value>,
     trust: Option<Trust>,
     opening: u64,
@@ -304,6 +308,7 @@ impl Window {
             owner,
             move |window| {
                 owner.screen.sync_im();
+                owner.host.front(window.is_active());
                 if window.is_active() {
                     owner.reload_sources();
                 } else {
@@ -343,6 +348,8 @@ impl Window {
             },
         )
         .attach(None);
+        marks::install_style();
+        owner.host.front(owner.window.is_active());
         owner.window.present();
         owner.screen.grab_focus();
         Ok(owner)
@@ -497,6 +504,7 @@ impl Window {
             .title_lines(1)
             .subtitle_lines(1)
             .activatable(true)
+            .css_classes(["session"])
             .build();
         let close = gtk::Button::builder()
             .icon_name("window-close-symbolic")
@@ -510,6 +518,8 @@ impl Window {
             move |_| ui.check_close(view)
         ));
         let editor = self.title_editor(view, &row, &close);
+        let mark = marks::Mark::new();
+        row.add_suffix(&mark.place);
         row.add_suffix(&close);
         let index = {
             let mut panes = self.panes.borrow_mut();
@@ -525,7 +535,9 @@ impl Window {
                     row: row.clone(),
                     editor,
                     edit_attempt: Cell::default(),
+                    mark,
                     session: Value::Null,
+                    told: Cell::new(std::time::Instant::now()),
                     prompt: None,
                     trust: None,
                     control: None,
@@ -628,6 +640,7 @@ impl Window {
             )
         };
         self.list.remove(&pane.row);
+        self.show_news();
         if let Some((id, target, _)) = self.checking.get()
             && target == view
         {
@@ -834,6 +847,7 @@ impl Window {
                     }
                 }
                 p.session = data.clone();
+                p.told.set(std::time::Instant::now());
                 p.display();
                 if data["stage"] == "disconnected" {
                     p.control = None;
@@ -916,6 +930,7 @@ impl Window {
         }
         drop(panes);
         self.update_host_cards();
+        self.show_news();
         if self.focus.get().view == view {
             self.refresh();
         }

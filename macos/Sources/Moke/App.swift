@@ -123,6 +123,7 @@ import AppKit
         let windows = section("window")
         add(windows,"minimize",#selector(NSWindow.performMiniaturize(_:)),"m")
         add(windows,"next",#selector(Workspace.nextSession),"\t",owner,.control)
+        add(windows,"nextWaiting",#selector(Workspace.nextWaiting),"j",owner,[.command,.shift])
         NSApp.windowsMenu = windows
         return main
     }

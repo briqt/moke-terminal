@@ -120,6 +120,9 @@ private final class Endpoint {
     func surface(_ focus: MokeFocus, _ size: MokeSize) {
         if let handle { check(moke_surface(handle, focus, size)) }
     }
+    func front(_ front: Bool) {
+        if let handle { check(moke_front(handle, front ? 1 : 0)) }
+    }
     func pointer(_ focus: MokeFocus, _ serial: UInt64, _ event: MokePointer) {
         if let handle { check(moke_pointer(handle, focus, serial, event)) }
     }

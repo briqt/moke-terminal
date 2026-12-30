@@ -104,6 +104,7 @@ import CMoke
         refreshAppearance()
         closed.install(self)
         sidebar.sessionMenu = { [weak self] row, anchor in self?.sessionMenu(row, anchor: anchor) }
+        host.front(window.isMainWindow)
         sidebar.otherSessions = { [weak self] row, anchor in self?.showOthers(row, anchor) }
         sidebar.showHosts = { [weak self] in self?.connect() }
         sidebar.rename = { [weak self] row in self?.editTitle(row) }
@@ -307,6 +308,7 @@ import CMoke
         window.title = hostsPage != nil ? label("hosts") : current?.sessionTitle ?? label("app")
         sessionTitle.stringValue = window.title
         sidebar.update(rows, current: current, showingHosts: hostsPage != nil)
+        showNews()
         hostsPage?.update(rows)
     }
     private func display(_ screen: Screen) {
@@ -379,7 +381,7 @@ import CMoke
             if row.hostID == nil && !value.string("shell").isEmpty { row.shellID = value.string("shell") }
             row.userTitle = value.string("userTitle")
             row.automaticTitle = value.string("automaticTitle")
-            row.idle = value.string("idle")
+            row.state = value
             var rebind = changed || row.question != value.number("question") ||
                 row.paneSample != value.number("paneSample")
             row.failureDetail = value.string("failureDetail")
@@ -544,6 +546,7 @@ import CMoke
         side.isCollapsed.toggle()
         closed.layout()
         if !narrow { prefersSidebar = !side.isCollapsed }
+        showNews()
     }
     func windowDidResize(_ note: Notification) { updateSidebarWidth(); feedback.position() }
     private func updateSidebarWidth() {
@@ -554,6 +557,7 @@ import CMoke
             narrow = compact
             side.isCollapsed = narrow || !prefersSidebar
             closed.layout()
+            showNews()
         }
     }
     func windowDidResignKey(_ note: Notification) {

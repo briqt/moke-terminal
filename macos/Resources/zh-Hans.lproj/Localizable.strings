@@ -38,6 +38,9 @@
 "all" = "全选";
 "minimize" = "最小化";
 "next" = "下一个会话";
+"nextWaiting" = "下一个需要处理的会话";
+"oneWaits" = "1 个会话需要处理";
+"someWait" = "%ld 个会话需要处理";
 "hosts" = "主机";
 "verifyNote" = "信任此主机前，请核实主机指纹。";
 "reconnect" = "重新连接";

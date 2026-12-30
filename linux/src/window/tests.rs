@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Run inside an isolated Wayland session with a disposable loopback server.
+mod sidebar;
+
 use super::*;
 use std::{
     env, fs,

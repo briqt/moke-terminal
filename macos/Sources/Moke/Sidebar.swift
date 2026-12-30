@@ -13,9 +13,11 @@ func label(_ key: String) -> String { NSLocalizedString(key, comment: "") }
     var title: String
     var userTitle = ""
     var automaticTitle = ""
-    var idle = ""
     var phase = "starting"
     var stage = "connecting"
+    /// All that was last told of the session, and when.
+    var state = Payload() { didSet { told = .now } }
+    private(set) var told = ContinuousClock.now
     var attempt: UInt64 = 0
     var question: UInt64 = 0
     var warnings = [String]()
@@ -122,13 +124,12 @@ func label(_ key: String) -> String { NSLocalizedString(key, comment: "") }
     var detail: String {
         if prompt != nil { return label("waitingLogin") }
         if !remoteError.isEmpty { return remoteError }
-        if selecting { return group }
-        if stage == "ready" && !idle.isEmpty { return idle }
+        func whole(_ words: String) -> String { state.string("detailBefore") + words + state.string("detailAfter") }
+        if stage == "ready" || selecting { return whole(news) }
         switch phase {
-        case "ended": return label(hostID == nil ? "ended" : "disconnected")
+        case "ended": return whole(label(hostID == nil ? "ended" : "disconnected"))
         case "failed" where hostID == nil && reason.isEmpty: return label("ended")
         case "failed": return reason == "clearedPin" ? label("clearedPin") : hostError(reason)
-        case "ready": return hostID == nil ? label("shell") : "SSH"
         default: return label(prompt == nil ? "connecting" : "login")
         }
     }
@@ -158,7 +159,47 @@ func label(_ key: String) -> String { NSLocalizedString(key, comment: "") }
             return context?(item)
         }
     }
+    private final class Cell: NSTableCellView {
+        private let title = NSTextField(labelWithString: "")
+        private let detail = NSTextField(labelWithString: "")
+        private let mark = MarkView()
+        init() {
+            super.init(frame: .zero)
+            title.lineBreakMode = .byTruncatingTail
+            detail.lineBreakMode = .byTruncatingHead
+            detail.font = .systemFont(ofSize: 11)
+            detail.textColor = .secondaryLabelColor
+            for item in [title, detail, mark] {
+                item.translatesAutoresizingMaskIntoConstraints = false
+                addSubview(item)
+            }
+            for text in [title, detail] {
+                text.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+                NSLayoutConstraint.activate([
+                    text.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
+                    text.trailingAnchor.constraint(lessThanOrEqualTo: mark.leadingAnchor, constant: -4)
+                ])
+            }
+            NSLayoutConstraint.activate([
+                title.bottomAnchor.constraint(equalTo: centerYAnchor, constant: 1),
+                detail.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 2),
+                mark.centerYAnchor.constraint(equalTo: centerYAnchor),
+                mark.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4)
+            ])
+        }
+        required init?(coder: NSCoder) { fatalError() }
+        func show(_ row: SessionRow) {
+            let kind = row.mark
+            title.stringValue = row.sessionTitle
+            title.font = .systemFont(ofSize: 13, weight: kind != .none && row.state["bold"] as? Bool == true ? .semibold : .regular)
+            title.textColor = row.stage == "disconnected" ? .secondaryLabelColor : .labelColor
+            detail.stringValue = row.detail
+            mark.mark = kind
+        }
+    }
     private let outline = Sessions()
+    private var shape = [[ObjectIdentifier]]()
+    private var clock: Timer?
     var rename: ((SessionRow) -> Void)?
     var sessionMenu: ((SessionRow, NSView) -> NSMenu?)?
     @objc private func doubleClick() {
@@ -217,7 +258,7 @@ func label(_ key: String) -> String { NSLocalizedString(key, comment: "") }
         updating = true
         defer { updating = false }
         hosts.state = showingHosts ? .on : .off
-        let previous = groups
+        let previous = groups, before = shape
         groups = []
         for row in rows {
             if let group = groups.first(where: { $0.hostID == row.hostID }) { group.rows.append(row) }
@@ -227,7 +268,11 @@ func label(_ key: String) -> String { NSLocalizedString(key, comment: "") }
                 groups.append(group)
             }
         }
-        outline.reloadData()
+        shape = groups.map { group in
+            [ObjectIdentifier(group)] + group.rows.map(ObjectIdentifier.init) + [group.source].compactMap { $0.map(ObjectIdentifier.init) }
+        }
+        if shape == before { refresh() } else { outline.reloadData() }
+        keepTime()
         for group in groups where !previous.contains(group) || group.rows.contains(where: { $0 === current }) {
             outline.expandItem(group)
         }
@@ -239,6 +284,37 @@ func label(_ key: String) -> String { NSLocalizedString(key, comment: "") }
                 outline.scrollRowToVisible(index)
             }
         }
+    }
+
+    /// The words and marks of what is there already. Nothing that moves starts anew.
+    private func refresh(_ fits: (SessionRow) -> Bool = { _ in true }) {
+        for index in 0..<outline.numberOfRows {
+            guard let view = outline.view(atColumn: 0, row: index, makeIfNecessary: false) else { continue }
+            switch outline.item(atRow: index) {
+            case let row as SessionRow: if fits(row) { (view as? Cell)?.show(row) }
+            case let group as Group: (view as? NSTextField)?.stringValue = group.rows.first?.group ?? ""
+            case let other as Other: (view as? HostButton).map { show(other, in: $0) }
+            default: break
+            }
+        }
+    }
+    private func keepTime() {
+        guard groups.contains(where: { $0.rows.contains(where: \.ticks) }) else {
+            clock?.invalidate()
+            clock = nil
+            return
+        }
+        guard clock == nil else { return }
+        clock = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refresh(\.ticks) }
+        }
+    }
+    private func show(_ other: Other, in button: HostButton) {
+        let source = other.source
+        let count = source.otherSource ? source.remote.countLabel :
+            label(source.stage == "disconnected" ? "remoteOffline" : "remoteChecking")
+        button.title = label("otherSessions") + "  " + count
+        button.isEnabled = source.otherSource
     }
 
     /// Where the list of other remote sessions of a host opens.
@@ -276,32 +352,21 @@ func label(_ key: String) -> String { NSLocalizedString(key, comment: "") }
         }
         if let other = item as? Other {
             let source = other.source
-            let count = source.otherSource ? source.remote.countLabel :
-                label(source.stage == "disconnected" ? "remoteOffline" : "remoteChecking")
-            let button = HostButton(label("otherSessions") + "  " + count)
+            let button = HostButton("")
+            show(other, in: button)
             button.isBordered = false
             button.alignment = .left
             button.lineBreakMode = .byTruncatingTail
             button.font = .systemFont(ofSize: 12)
-            button.isEnabled = source.otherSource
             button.invoke = { [weak self, weak button] in
                 if let button { self?.otherSessions?(source,button) }
             }
             return button
         }
         guard let row = item as? SessionRow else { return nil }
-        let title = NSTextField(labelWithString: row.sessionTitle)
-        let detail = NSTextField(labelWithString: row.detail)
-        title.lineBreakMode = .byTruncatingTail
-        detail.lineBreakMode = .byTruncatingHead
-        detail.font = .systemFont(ofSize: 11)
-        detail.textColor = .secondaryLabelColor
-        let stack = NSStackView(views: [title, detail])
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 2
-        stack.edgeInsets = NSEdgeInsets(top: 4, left: 6, bottom: 4, right: 4)
-        return stack
+        let cell = Cell()
+        cell.show(row)
+        return cell
     }
     func outlineViewSelectionDidChange(_ note: Notification) {
         if !updating, let row = outline.item(atRow: outline.selectedRow) as? SessionRow { choose?(row) }

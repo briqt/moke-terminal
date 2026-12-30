@@ -481,6 +481,7 @@ import Network
         try capture(workspace, directory.appendingPathComponent("renamed.png"))
         workspace.rename(six[5], title: "")
         try wait("automatic title") { six[5].sessionTitle == savedTitle }
+        try checkMarks(workspace, six, directory)
         for row in six[2...] {
             workspace.select(row)
             workspace.closeCurrent()
@@ -622,6 +623,63 @@ import Network
         workspace.respond(true)
         try wait("last close succeeds") { !workspace.rows.contains(row) }
         log("Remote close, undo, second close and return passed")
+    }
+
+    /// What the list tells of sessions that nobody looks at.
+    private static func checkMarks(_ workspace: Workspace, _ rows: [SessionRow], _ directory: URL) throws {
+        let note = Notification(name: NSWindow.didBecomeMainNotification)
+        workspace.windowDidBecomeMain(note)
+        func run(_ row: SessionRow, _ command: String) throws {
+            workspace.select(row)
+            try wait("ready for a command") { workspace.terminal.image != nil && workspace.terminal.acceptsInput }
+            workspace.terminal.sendText?(command, false)
+            workspace.terminal.sendKey?(36, 13, 0)
+            // What the terminal shows of the command itself is no news.
+            let start = ContinuousClock.now
+            try wait("echo") { ContinuousClock.now - start > .milliseconds(300) }
+        }
+        func report(_ state: String) -> String { "printf '\\033]7501;state=\(state):app=build:msg=TmV4dA\\007'; read -r reply" }
+        try run(rows[0], "sleep 2; printf '\\007'")
+        try run(rows[1], report("working"))
+        try run(rows[2], "sleep 1; " + report("error"))
+        try run(rows[3], "sleep 1")
+        try run(rows[4], "sleep 90")
+        workspace.select(rows[5])
+        try wait("bell") { rows[0].mark == .attention && !rows[0].detail.isEmpty }
+        try wait("in progress") { rows[1].mark == .progress && rows[1].detail == "Next" }
+        try wait("failed") { rows[2].mark == .failed }
+        try wait("command ended") { rows[3].mark == .unread }
+        try wait("running") { rows[4].mark == .none && rows[4].detail.hasPrefix("sleep · ") }
+        let before = rows[4].detail
+        try wait("time goes on") { rows[4].detail != before }
+        try capture(workspace, directory.appendingPathComponent("marks.png"))
+        let appearance = workspace.window.appearance
+        workspace.window.appearance = NSAppearance(named: .darkAqua)
+        try capture(workspace, directory.appendingPathComponent("marks-dark.png"))
+        workspace.window.appearance = appearance
+        workspace.toggleSidebar()
+        let button = workspace.window.toolbar?.items.first { $0.itemIdentifier.rawValue == "sidebar" }
+        try require(button?.toolTip == label("oneWaits"), "told while the list is hidden")
+        try capture(workspace, directory.appendingPathComponent("marks-hidden.png"))
+        workspace.nextWaiting()
+        try require(workspace.current === rows[0], "goes to the one that waits")
+        try wait("seen") { rows[0].mark == .none && button?.toolTip == label("sidebar") }
+        workspace.toggleSidebar()
+        // The window is still there to see, but the user is somewhere else.
+        try run(rows[3], "sleep 1")
+        workspace.windowDidResignMain(note)
+        try wait("ended while away") { rows[3].mark == .unread }
+        workspace.windowDidBecomeMain(note)
+        try wait("back") { rows[3].mark == .none }
+        for row in [rows[1], rows[2]] {
+            try run(row, "")
+            try wait("at the prompt") { row.mark == .none && row.state.string("program").isEmpty }
+        }
+        workspace.select(rows[4])
+        try wait("ready to stop it") { workspace.terminal.image != nil && workspace.terminal.acceptsInput }
+        workspace.terminal.sendKey?(8, 99, 4)
+        try wait("stopped") { rows[4].state.string("program").isEmpty }
+        log("Marks of sessions, hidden list, next one that waits and a window behind passed")
     }
 
     private static func editPassword(_ workspace: Workspace) throws -> (NSSecureTextField, NSText) {

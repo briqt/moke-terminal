@@ -38,6 +38,9 @@
 "all" = "Select All";
 "minimize" = "Minimize";
 "next" = "Next Session";
+"nextWaiting" = "Next Session That Needs Attention";
+"oneWaits" = "1 session needs attention";
+"someWait" = "%ld sessions need attention";
 "hosts" = "Hosts";
 "verifyNote" = "Check the fingerprint before trusting this host.";
 "reconnect" = "Reconnect";

@@ -6,6 +6,7 @@ use gtk::Orientation::{Horizontal, Vertical};
 
 pub(super) struct Controls {
     pub hosts: hosts::Hosts,
+    pub news: marks::News,
     pub keys: keys::Keys,
     pub remote: remote::Remote,
     pub form: gtk::Box,
@@ -249,6 +250,7 @@ impl Controls {
         ask.append(&remember);
         Self {
             hosts,
+            news: marks::News::new(),
             form,
             group,
             protocol,
@@ -323,7 +325,7 @@ impl Window {
         self.install_settings(&bar);
         self.install_remote(&bar);
         bar.set_title_widget(Some(&self.title));
-        let menu = gtk::Button::from_icon_name("sidebar-show-symbolic");
+        let menu = self.controls.news.button.clone();
         menu.set_tooltip_text(Some(tr("Show sessions", "显示会话")));
         menu.connect_clicked(glib::clone!(
             #[weak(rename_to=ui)]
@@ -590,6 +592,8 @@ impl Window {
                         .is_some_and(|w| w == ui.find.entry || w.is_ancestor(&ui.find.entry))
                 {
                     ui.find_step(mods.contains(M::SHIFT_MASK));
+                } else if command && key.to_lower() == Key::j {
+                    ui.next_waiting();
                 } else if command && key.to_lower() == Key::t {
                     ui.open_pane(None);
                 } else if command && key.to_lower() == Key::w {

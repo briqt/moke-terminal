@@ -5,31 +5,49 @@ use super::*;
 
 impl Pane {
     pub(super) fn display(&self) {
+        let session = &self.session;
+        let stage = session["stage"].as_str().unwrap_or_default();
+        // One that never got to be a session has no mark of its own.
+        let mark = match (stage, session["mark"].as_str()) {
+            ("ready" | "selecting" | "disconnected", Some(mark)) => mark,
+            ("disconnected", None) if self.group.is_none() => "ended",
+            ("disconnected", None) => "disconnected",
+            _ => "",
+        };
+        self.mark.show(mark);
+        for (class, on) in [
+            ("news", session["bold"] == true && !mark.is_empty()),
+            ("over", stage == "disconnected"),
+        ] {
+            if on {
+                self.row.add_css_class(class);
+            } else {
+                self.row.remove_css_class(class);
+            }
+        }
         if gtk::prelude::WidgetExt::is_visible(&self.editor) {
             return;
         }
-        let stage = self.session["stage"].as_str();
-        let subtitle = match stage {
-            Some("ready") => self.session["idle"]
-                .as_str()
-                .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| {
-                    if self.group.is_none() {
-                        tr("Running", "运行中")
-                    } else {
-                        tr("Connected", "已连接")
-                    }
-                }),
-            Some("disconnected") if self.group.is_none() => tr("Ended", "已结束"),
-            Some("disconnected") => tr("Disconnected", "已断开"),
-            Some("asking") => tr("Sign in", "登录"),
-            _ => tr("Connecting…", "连接中…"),
+        let words = match stage {
+            "ready" | "selecting" => {
+                let elapsed = self.told.get().elapsed().as_secs();
+                moke_desktop::session::status::detail(session, elapsed, chinese())
+            }
+            "disconnected" if self.group.is_none() => tr("Ended", "已结束").into(),
+            "disconnected" => tr("Disconnected", "已断开").into(),
+            "asking" => tr("Sign in", "登录").into(),
+            _ => tr("Connecting…", "连接中…").into(),
         };
-        self.row.set_subtitle(subtitle);
-        if stage == Some("selecting") {
-            self.row
-                .set_title(tr("Choose a remote session", "选择远端会话"));
-        } else if let Some(title) = self.session["title"].as_str().filter(|s| !s.is_empty()) {
+        let part = |key: &str| session[key].as_str().unwrap_or_default();
+        let subtitle = format!("{}{words}{}", part("detailBefore"), part("detailAfter"));
+        if self.row.subtitle().as_deref() != Some(&*subtitle) {
+            self.row.set_subtitle(&subtitle);
+        }
+        let title = match part("title") {
+            _ if stage == "selecting" => tr("Choose a remote session", "选择远端会话"),
+            title => title,
+        };
+        if !title.is_empty() && self.row.title() != title {
             self.row.set_title(title);
         }
     }
