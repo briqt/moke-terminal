@@ -792,7 +792,7 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
             }
             Work::Loaded(f, cancel, result) => self.loaded(f, cancel, result).await,
             Work::Read(..) | Work::Drop(..) | Work::Key(..) | Work::Text(..) => {
-                self.typed(work).await
+                let _ = self.typed(work).await;
             }
         }
     }

@@ -88,7 +88,8 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             })
             .collect::<Result<Vec<_>>>()?;
         self.target(focus)?;
-        self.typed(Work::Drop(focus, Attachment::Files(paths)))
+        let _ = self
+            .typed(Work::Drop(focus, Attachment::Files(paths)))
             .await;
         Ok(Reply::Now(None))
     }

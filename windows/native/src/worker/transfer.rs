@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use super::*;
-use moke_desktop::transfer::Delivery;
+use moke_desktop::transfer::{Delivery, queued_start};
 use moke_desktop::{paste::Target, remote::upload::Goal};
 use moke_kernel::session::InputPlace;
 use std::sync::atomic::AtomicU64;
@@ -295,6 +295,22 @@ impl View {
         )
     }
 
+    /// Only a completed operation can release deferred input. Explicit stops
+    /// and binding changes go straight to finish_transfer and discard it.
+    pub(super) async fn resume_transfer(&mut self, kernel: &Kernel, delivery: Result<Delivery>) {
+        let paste = self.pasting();
+        self.finish_transfer(delivery).await;
+        let pending = std::mem::take(&mut self.early);
+        if !paste && matches!(delivery, Err("closed" | "cancelled")) {
+            return;
+        }
+        for msg in pending {
+            if let Err(code) = self.action(kernel, msg).await {
+                self.error(code);
+            }
+        }
+    }
+
     pub(super) async fn finish_transfer(&mut self, delivery: Result<Delivery>) {
         let Some(t) = self.transfer.take() else {
             return;
@@ -308,14 +324,21 @@ impl View {
                 json!({"token":t.token,"closed":true}),
             );
         }
-        let mut result = delivery.map(|outcome| outcome.filter_queued(&mut self.early));
+        let mut result = delivery.map(|_| ());
         if t.selection.is_none() {
             result = moke_desktop::transfer::finish(&t.original, t.cancel, t.bracket, result).await;
-        }
-        if t.selection.is_none()
-            && (result.is_err() || self.shell.as_ref().is_some_and(Shell::answer_submitted))
-        {
-            self.early.clear();
+            if !self.can_paste()
+                || self.input() != t.destination
+                || self
+                    .shell
+                    .as_ref()
+                    .is_none_or(|s| s.answer_submitted() || s.encoding_revision != t.revision)
+            {
+                self.early.clear();
+            } else {
+                let skip = queued_start(result.and(delivery), &self.early, begins_paste);
+                self.early.drain(..skip);
+            }
         }
         if result.is_ok()
             && !t.keep_selection

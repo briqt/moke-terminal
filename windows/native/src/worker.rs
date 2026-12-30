@@ -466,6 +466,7 @@ impl View {
                 .as_ref()
                 .is_some_and(|t| t.revision != snapshot.update.encoding_revision))
         {
+            self.early.clear();
             self.finish_transfer(Err("cancelled")).await;
         }
         if self.login.is_some() {
@@ -631,6 +632,7 @@ impl View {
                 self.consumed.remove(&k.vk);
             }
             if interrupt {
+                self.early.clear();
                 self.finish_transfer(Err("cancelled")).await;
                 return Ok(());
             }
@@ -809,6 +811,9 @@ impl View {
             }
             Message::Activation => self.sync_visibility().await?,
             Message::Focus(binding) => {
+                if binding.is_none() && self.pasting() {
+                    self.early.clear();
+                }
                 if self.window == 0 {
                     if self.pasting() {
                         self.finish_transfer(Err("cancelled")).await;

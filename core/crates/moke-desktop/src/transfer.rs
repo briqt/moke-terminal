@@ -14,12 +14,19 @@ pub enum Delivery {
     Upload,
 }
 
-impl Delivery {
-    /// An upload can finish much later, or never insert a path. In particular,
-    /// do not submit a partial command with an Enter queued during the read.
-    pub fn filter_queued<T>(self, queued: &mut Vec<T>) {
-        if self == Self::Upload {
-            queued.clear();
+/// Keys following a failed paste or an upload could submit a partial
+/// command. The next independent paste starts a new sequence of input.
+/// Call only while the original input target is still valid.
+pub fn queued_start<T>(
+    outcome: Result<Delivery>,
+    queued: &[T],
+    starts_paste: impl Fn(&T) -> bool,
+) -> usize {
+    match outcome {
+        Ok(Delivery::Inline) => 0,
+        Err("closed" | "stale") => queued.len(),
+        Ok(Delivery::Upload) | Err(_) => {
+            queued.iter().position(starts_paste).unwrap_or(queued.len())
         }
     }
 }

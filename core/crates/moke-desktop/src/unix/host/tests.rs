@@ -1844,6 +1844,52 @@ fn file_paste_is_one_literal_argument_with_no_submit_and_no_retargeting() {
 }
 
 #[test]
+fn losing_focus_discards_even_an_independent_paste_in_the_queue() {
+    let mut p = Probe::new("blur");
+    let f = p.shell(1);
+    p.host.activity(1, 1, false);
+    p.answers(f, "ready");
+    assert_eq!(p.host.begin_read(f, 1), OK);
+    assert_eq!(p.host.text(f, "echo lost; ", true), OK);
+    p.call(json!({"op":"foreground"}));
+    p.host.activity(0, 1, false);
+    p.call(json!({"op":"foreground"}));
+    p.host.activity(2, 1, false);
+    p.host.finish_read(1, Err("paste.clipboard"));
+    p.until("clipboard failure", |p| {
+        p.failed.iter().any(|e| e == "paste.clipboard")
+    });
+    p.answers(f, "back");
+    assert!(!p.shown.1.contains("lost"));
+    p.quit();
+}
+
+#[test]
+fn an_empty_read_keeps_later_pastes_and_drops_in_order() {
+    let mut p = Probe::new("retry");
+    let f = p.shell(1);
+    p.answers(f, "ready");
+    assert_eq!(p.host.text(f, "printf '%s' ", false), OK);
+    assert_eq!(p.host.begin_read(f, 1), OK);
+    p.enter(f, "discard > orphan");
+    assert_eq!(p.host.begin_read(f, 2), OK);
+    assert_eq!(p.host.text(f, " second ", true), OK);
+    // The drop reply fences the queue before either provider completes.
+    let drop = json!({"op":"dropFiles","view":f.view,"attempt":f.attempt,
+        "binding":f.binding,"paths":["/third file"]});
+    assert_eq!(p.call(drop)["status"], "ok");
+    p.enter(f, " > receipt; echo retry''done");
+    p.host
+        .finish_read(2, Ok(ClipboardData::Text("first".to_owned().into())));
+    p.host.finish_read(1, Err("no_text"));
+    p.until("second paste and drop", |p| p.shown.1.contains("retrydone"));
+    assert!(!p.home.join("orphan").exists());
+    let receipt = std::fs::read_to_string(p.home.join("receipt")).unwrap();
+    assert_eq!(receipt, "firstsecond/third file");
+    p.quit();
+}
+
+#[test]
 fn delayed_clipboard_reads_keep_mixed_input_in_order_and_discard_an_orphaned_return() {
     let mut p = Probe::new("deferred");
     let f = p.shell(1);
@@ -1880,6 +1926,9 @@ fn delayed_clipboard_reads_keep_mixed_input_in_order_and_discard_an_orphaned_ret
         assert_eq!(p.host.text(f, "touch orphan", false), OK);
         assert_eq!(p.host.begin_read(f, i), OK);
         p.enter(f, "");
+        assert_eq!(p.host.begin_read(f, i + 10), OK);
+        p.host
+            .finish_read(i + 10, Ok(ClipboardData::Text(format!("next{i}").into())));
         if i == 11 {
             p.host.finish_read(i, Err("paste.clipboard"));
         }
@@ -1891,6 +1940,9 @@ fn delayed_clipboard_reads_keep_mixed_input_in_order_and_discard_an_orphaned_ret
         p.until("clipboard failure", |p| p.failed.iter().any(|e| e == error));
         p.host
             .finish_read(i, Ok(ClipboardData::Text("late".to_owned().into())));
+        p.until("next clipboard", |p| {
+            p.shown.1.contains(&format!("orphannext{i}"))
+        });
         assert_eq!(
             p.host.key(
                 f,

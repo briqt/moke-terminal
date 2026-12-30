@@ -54,6 +54,11 @@ impl Pane {
         if !activity.enabled || self.window_epoch == Some(activity.window) {
             return;
         }
+        // A quick switch away and back can skip the inactive notification.
+        // Never resume input queued under an earlier activation.
+        if self.window_epoch.is_some_and(|epoch| epoch != 0) {
+            self.early.clear();
+        }
         if self
             .session
             .turn(move |d| d.window_activation(activity.window != 0))

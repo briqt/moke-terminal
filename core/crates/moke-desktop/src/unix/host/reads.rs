@@ -80,7 +80,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             return;
         }
         p.transfer = None;
-        let mut early = std::mem::take(&mut p.early);
+        let early = std::mem::take(&mut p.early);
         if cancel.load(Ordering::Acquire) || self.target(f).is_err() {
             return;
         }
@@ -101,15 +101,12 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                 self.attachment(f, Attachment::Picture(encode)).await
             }
         };
-        if let Err(e) = sent.map(|delivery| delivery.filter_queued(&mut early)) {
-            if !matches!(e, "cancelled" | "no_text" | "stale") {
-                self.shared.events.notify(f.view, "error", json!(e));
-            }
-            return;
+        if let Err(e) = sent
+            && !matches!(e, "cancelled" | "no_text" | "stale")
+        {
+            self.shared.events.notify(f.view, "error", json!(e));
         }
-        for work in early {
-            self.typed(work).await;
-        }
+        self.replay(sent, early).await;
     }
 }
 
@@ -117,6 +114,92 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
 mod tests {
     use super::*;
     use crate::unix::host::choices::tests::{alone, open};
+
+    #[test]
+    fn a_failed_read_does_not_submit_a_login_answer_or_lose_the_next_paste() {
+        use moke_kernel::{control::OperationId, session::Membership};
+        use moke_ssh::{
+            Hop,
+            hooks::{AsyncHooks, Question},
+        };
+
+        alone(async |w| {
+            tokio::time::timeout(WAIT, async {
+                open(w, 1).await;
+                let port = &w.desktop.port;
+                let owner = OperationId {
+                    instance: port.instance(),
+                    serial: 2,
+                };
+                let seed = crate::session::seed("login".into(), w.size, w.colors().0.table());
+                let (ready, shown) = oneshot::channel();
+                let (send, heard) = oneshot::channel();
+                let connector: moke_kernel::session::Connector = Box::new(move |opening| {
+                    Box::pin(async move {
+                        shown.await.unwrap();
+                        let question = Question {
+                            lead: String::new(),
+                            prompt: "Code".into(),
+                            echo: false,
+                        };
+                        let answer = opening.platform.ask_user(Hop::Target, question).await;
+                        let _ = send.send(answer);
+                        Err(moke_ssh::SshError::Cancelled.into())
+                    })
+                });
+                port.open_session(owner, seed, Membership::Absent, connector)
+                    .await
+                    .unwrap();
+                let pane = w.panes.get_mut(&1).unwrap();
+                let original = std::mem::replace(
+                    &mut pane.session,
+                    port.session(owner).await.unwrap().unwrap(),
+                );
+                pane.show(true, 1, w.size).await;
+                ready.send(()).unwrap();
+                let mut through = 0;
+                loop {
+                    let snap = pane.session.next(through).await.unwrap();
+                    if snap.stage == Stage::Asking {
+                        pane.stage = snap.stage;
+                        pane.question = snap.question;
+                        break;
+                    }
+                    through = snap.through;
+                }
+                let f = Focus {
+                    view: 1,
+                    binding: 1,
+                    attempt: pane.attempt,
+                    question: pane.question,
+                };
+                w.active = f;
+                let flag = Flag::default();
+                pane.transfer = Some(paste::Transfer::new(f, flag.clone()));
+                pane.early.push(Work::Key(
+                    f,
+                    VtInput::Physical {
+                        key: "ENTER".into(),
+                        modifiers: 0,
+                    },
+                ));
+                pane.early.push(Work::Text(
+                    f,
+                    "next\nextra".to_owned().into(),
+                    Some(Flag::default()),
+                ));
+                w.loaded(f, flag, Ok(ClipboardData::Files(vec![]))).await;
+                let answer = tokio::time::timeout(Duration::from_secs(2), heard)
+                    .await
+                    .expect("lost the answer");
+                assert_eq!(answer.unwrap().unwrap().as_str(), "next");
+                w.panes.get_mut(&1).unwrap().session = original;
+                port.dispose(owner).await.unwrap();
+            })
+            .await
+            .unwrap();
+        });
+    }
 
     fn queued_return(data: ClipboardData) {
         alone(async |w| {
@@ -166,16 +249,31 @@ mod tests {
                 key: "ENTER".into(),
                 modifiers: 0,
             };
+            assert_eq!(client.key(f, enter.clone()), OK);
+            assert_eq!(client.begin_read(f, 2), OK);
             assert_eq!(client.key(f, enter), OK);
-            w.handle(rx.try_recv().unwrap()).await;
-            w.handle(rx.try_recv().unwrap()).await;
-            assert_eq!(w.panes[&1].early.len(), 1);
-            client.finish_read(1, Ok(data));
-            let loaded = tokio::time::timeout(WAIT, rx.recv())
-                .await
-                .unwrap()
-                .unwrap();
-            w.handle(loaded).await;
+            for _ in 0..4 {
+                w.handle(rx.try_recv().unwrap()).await;
+            }
+            assert_eq!(w.panes[&1].early.len(), 3);
+            client.finish_read(2, Ok(data));
+            client.finish_read(1, Err("cancelled"));
+            w.handle(
+                tokio::time::timeout(WAIT, rx.recv())
+                    .await
+                    .unwrap()
+                    .unwrap(),
+            )
+            .await;
+            assert!(w.panes[&1].transfer.is_some(), "lost the upload");
+            assert_eq!(session.place().await, Some(before));
+            w.handle(
+                tokio::time::timeout(WAIT, rx.recv())
+                    .await
+                    .unwrap()
+                    .unwrap(),
+            )
+            .await;
             assert!(w.uploads.contains_key(&1));
             assert!(w.panes[&1].early.is_empty());
             assert_eq!(session.place().await, Some(before));

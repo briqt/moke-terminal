@@ -274,14 +274,7 @@ impl Hub {
                                 Err(code)=>{changed=true;v.phase="failed";v.reason="start";v.error(code);v.close(kernel).await;}
                             }
                         }
-                        Ready::Transfer(i,result)=>{
-                            let v=&mut self.views[i];
-                            v.finish_transfer(result).await;
-                            let deferred=std::mem::take(&mut v.early);
-                            if !matches!(result,Err("closed"|"cancelled")){
-                                for msg in deferred{if let Err(e)=v.action(kernel,msg).await{v.error(e)}}
-                            }
-                        }
+                        Ready::Transfer(i,result)=>self.views[i].resume_transfer(kernel,result).await,
                     }
                 }
                 _=tokio::time::sleep_until(wake.unwrap_or_else(Instant::now)),if wake.is_some()=>{changed=false;}

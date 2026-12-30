@@ -558,6 +558,52 @@ fn paste_requires_the_original_decision_and_never_rereads_the_clipboard() {
 }
 
 #[test]
+fn clipboard_failure_preserves_the_next_paste_but_not_an_orphaned_enter() {
+    let kernel = Kernel::new();
+    kernel.handle().block_on(async {
+        tokio::time::timeout(Duration::from_secs(15), async {
+            let mut view = command_view(&kernel).await;
+            let stroke = |vk, scan: u32, modifiers| {
+                let key = Key {
+                    message: 256,
+                    vk,
+                    scan_flags: scan << 16 | 1,
+                    modifiers,
+                };
+                Message::Key(input::Keys::default().claim(key, false).unwrap())
+            };
+            for error in ["no_text", "clipboard", "cancelled"] {
+                view.start_transfer(Action::Paste(1), 0, Default::default())
+                    .await
+                    .unwrap();
+                view.action(&kernel, stroke(13, 28, 0)).await.unwrap();
+                view.action(&kernel, stroke(86, 47, 9)).await.unwrap();
+                view.action(&kernel, Message::Text("tail".to_owned().into()))
+                    .await
+                    .unwrap();
+                view.resume_transfer(&kernel, Err(error)).await;
+                assert!(view.pasting(), "{error}");
+                assert!(matches!(&view.early[..], [Message::Text(s)] if s.as_str() == "tail"));
+                view.finish_transfer(Err("closed")).await;
+            }
+            view.start_transfer(Action::Paste(1), 0, Default::default())
+                .await
+                .unwrap();
+            view.action(&kernel, stroke(86, 47, 9)).await.unwrap();
+            view.action(&kernel, Message::Focus(None)).await.unwrap();
+            view.action(&kernel, Message::Focus(Some(Default::default())))
+                .await
+                .unwrap();
+            view.resume_transfer(&kernel, Err("cancelled")).await;
+            assert!(!view.pasting() && view.early.is_empty());
+            view.close(&kernel).await;
+        })
+        .await
+        .unwrap();
+    });
+}
+
+#[test]
 fn inactive_direct_pastes_and_cancelled_cleanup_do_not_raise_errors() {
     let kernel = Kernel::new();
     kernel.handle().block_on(async {

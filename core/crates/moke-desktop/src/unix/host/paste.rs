@@ -4,6 +4,7 @@
 //! A paste goes at the pace of the program that reads it. The window goes on meanwhile, and what
 //! is typed into the same pane waits for its end.
 use super::{content::Content, *};
+use crate::transfer::{Delivery, queued_start};
 use crate::unix::images;
 
 pub(super) struct Transfer {
@@ -61,15 +62,31 @@ impl Pane {
     }
 }
 
+fn begins_paste(work: &Work) -> bool {
+    matches!(
+        work,
+        Work::Text(_, _, Some(_)) | Work::Drop(..) | Work::Read(..)
+    )
+}
+
 impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
+    pub(super) async fn replay(&mut self, mut outcome: Result<Delivery>, early: Vec<Work>) {
+        let mut pending = early.into_iter();
+        // A drop can start an upload immediately, without another clipboard read.
+        while let Some(work) = pending.nth(queued_start(outcome, pending.as_slice(), begins_paste))
+        {
+            outcome = self.typed(work).await;
+        }
+    }
+
     /// A key or text for the program or for the question that a server asks.
-    pub(super) async fn typed(&mut self, work: Work) {
+    pub(super) async fn typed(&mut self, work: Work) -> Result<Delivery> {
         let (focus, interrupt) = match &work {
             Work::Key(focus, key) => (*focus, interrupts(key)),
             Work::Text(focus, ..) | Work::Read(focus, ..) | Work::Drop(focus, ..) => {
                 (*focus, false)
             }
-            _ => return,
+            _ => return Err("invalid"),
         };
         let events = &self.shared.events;
         if let Some(p) = self.panes.get_mut(&focus.view)
@@ -80,11 +97,8 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             // answer and goes no further. Another paste takes its place.
             if p.asks() {
                 p.stop_paste(events).await;
-                if !matches!(
-                    work,
-                    Work::Text(_, _, Some(_)) | Work::Drop(..) | Work::Read(..)
-                ) {
-                    return;
+                if !begins_paste(&work) {
+                    return Err("cancelled");
                 }
             } else if interrupt || t.cancel.load(Ordering::Acquire) {
                 p.stop_paste(events).await;
@@ -92,34 +106,40 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             if p.transfer.is_some() {
                 if p.early.len() < EARLY {
                     p.early.push(work);
-                } else {
-                    events.notify(focus.view, "error", json!("busy"));
+                    return Ok(Delivery::Inline);
                 }
-                return;
+                events.notify(focus.view, "error", json!("busy"));
+                return Err("busy");
             }
         }
         let result = match work {
-            Work::Text(_, text, Some(cancel)) if focus.question == 0 => {
-                self.paste(focus, Content::Text(text), cancel)
-            }
+            Work::Text(_, text, Some(cancel)) if focus.question == 0 => self
+                .paste(focus, Content::Text(text), cancel)
+                .map(|()| Delivery::Inline),
             Work::Text(_, text, cancel) => {
                 if cancel.is_some_and(|cancel| cancel.load(Ordering::Acquire)) {
-                    return;
+                    return Err("cancelled");
                 }
-                self.write(focus, None, Some(text)).await
+                self.write(focus, None, Some(text))
+                    .await
+                    .map(|()| Delivery::Inline)
             }
-            Work::Key(_, key) => self.write(focus, Some(key), None).await,
-            Work::Read(_, cancel, receiver, until) => {
-                self.await_clipboard(focus, cancel, receiver, until)
-            }
-            Work::Drop(_, attachment) => self.attachment(focus, attachment).await.map(|_| ()),
-            _ => return,
+            Work::Key(_, key) => self
+                .write(focus, Some(key), None)
+                .await
+                .map(|()| Delivery::Inline),
+            Work::Read(_, cancel, receiver, until) => self
+                .await_clipboard(focus, cancel, receiver, until)
+                .map(|()| Delivery::Inline),
+            Work::Drop(_, attachment) => self.attachment(focus, attachment).await,
+            _ => return Err("invalid"),
         };
         if let Err(code) = result
             && !matches!(code, "cancelled" | "no_text")
         {
             self.shared.events.notify(focus.view, "error", json!(code));
         }
+        result
     }
 
     pub(super) async fn write(
@@ -246,19 +266,17 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         }
         let t = p.transfer.take().unwrap();
         let early = std::mem::take(&mut p.early);
-        match crate::transfer::finish(&p.session, t.cancel, t.opened, sent).await {
+        let interrupted = t.cancel.load(Ordering::Acquire);
+        let result = crate::transfer::finish(&p.session, t.cancel, t.opened, sent).await;
+        match result {
             Ok(()) => self.deselect(f).await,
-            // What was typed behind it was meant for a terminal that has the text. A return
-            // would run whatever stands there instead.
-            Err(code) => {
-                if !matches!(code, "closed" | "cancelled") {
-                    self.shared.events.notify(f.view, "error", json!(code));
-                }
-                return;
+            Err(code) if !matches!(code, "closed" | "cancelled") => {
+                self.shared.events.notify(f.view, "error", json!(code));
             }
+            _ => (),
         }
-        for work in early {
-            Box::pin(self.typed(work)).await;
+        if !interrupted && self.target(f).is_ok() {
+            Box::pin(self.replay(result.map(|()| Delivery::Inline), early)).await;
         }
     }
 }
