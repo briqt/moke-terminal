@@ -230,9 +230,9 @@ import Network
         guard let original = workspace.current else { throw Failure.failed("initial view") }
         let input = workspace.terminal
         try wait("local shell menu") { !workspace.launcher.local.isEmpty }
-        let local = workspace.launcher.local[0]
-        try require(workspace.launcher.menu().items.first?.title == local.string("name"), "shell menu order")
-        try require(workspace.launcher.shellMenu(local).items.count == 2, "default and clean launch")
+        let firstShell = workspace.launcher.local[0]
+        try require(workspace.launcher.menu().items.first?.title == firstShell.string("name"), "shell menu order")
+        try require(workspace.launcher.shellMenu(firstShell).items.count == 2, "default and clean launch")
         try checkKeys(input)
         let originalCols = input.shown?.frame.cols ?? 0
         settings.changeFont(by: 2)
