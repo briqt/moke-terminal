@@ -539,6 +539,8 @@ import Network
                     let focus = workspace.window.firstResponder as? NSButton
                     try require(focus?.title == label("cancel") && focus?.keyEquivalent == "\r",
                                 "Return must not trust a host")
+                    let trust = find(NSButton.self, in: workspace.content.view) { $0.title == label("trust") }
+                    try require(trust?.keyEquivalent == "" && trust?.bezelColor == nil, "ordinary trust button")
                 }
                 var answer: Payload = ["op":"answer","view":target.id,"attempt":prompt.number("attempt"),"ask":prompt.number("ask")]
                 if kind == "trust" { answer["accept"] = true } else { answer["value"] = password }

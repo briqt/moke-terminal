@@ -593,6 +593,8 @@ impl Window {
                     && matches!(key, Key::Tab | Key::ISO_Left_Tab)
                 {
                     ui.cycle(mods.contains(M::SHIFT_MASK));
+                } else if key == Key::Escape && ui.controls.ask.is_visible() {
+                    ui.cancel_login();
                 } else if key == Key::Escape && ui.controls.remote.panel.is_visible() {
                     ui.close(ui.focus.get().view);
                 } else if key == Key::Escape && ui.controls.form.is_visible() {
@@ -1167,6 +1169,11 @@ impl Window {
                     q["algorithm"].as_str().unwrap_or_default(),
                     q["fingerprint"].as_str().unwrap_or_default()
                 ));
+            }
+            if trust {
+                c.answer.remove_css_class("suggested-action");
+            } else {
+                c.answer.add_css_class("suggested-action");
             }
             c.answer.set_sensitive(true);
             c.answer.set_label(if trust {

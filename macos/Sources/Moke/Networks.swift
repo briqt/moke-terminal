@@ -469,7 +469,7 @@ private func networkText(_ key: String) -> String {
         }
         if !logout, let count = row["hosts"] as? Int { text += "\n" + label("netAffected") + "  " + String(count) }
         alert.informativeText = text
-        alert.addButton(withTitle: label("cancel"))
+        alert.addButton(withTitle: label("cancel")).keyEquivalent = "\u{1b}"
         alert.addButton(withTitle: verb).hasDestructiveAction = true
         let token = page
         alert.beginSheetModal(for: panel) { [weak self] result in

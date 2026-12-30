@@ -615,7 +615,7 @@ import UniformTypeIdentifiers
         let confirm = NSAlert()
         confirm.messageText = label("prefs.confirmDelete")
         confirm.informativeText = label("prefs.cannotUndo")
-        confirm.addButton(withTitle: label("cancel"))
+        confirm.addButton(withTitle: label("cancel")).keyEquivalent = "\u{1b}"
         confirm.addButton(withTitle: label("delete")).hasDestructiveAction = true
         let ticket = generation
         confirm.beginSheetModal(for: window) { [weak self] choice in

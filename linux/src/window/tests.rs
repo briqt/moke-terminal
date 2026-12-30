@@ -184,11 +184,13 @@ fn desktop_session() {
     });
     assert!(c.detail.text().contains(fingerprint.trim()));
     assert!(c.cancel_login.has_focus());
+    assert!(!c.answer.has_css_class("suggested-action"));
     capture(&ui, &dir, "fingerprint.png");
     c.answer.emit_clicked();
     until("password", || {
         c.password.is_visible() && c.answer.is_sensitive()
     });
+    assert!(c.answer.has_css_class("suggested-action"));
     cancel_login(&ui);
     ui.show_form();
     until("saved host", || {
@@ -634,8 +636,14 @@ fn exit_during_close_check(ui: &Rc<Window>) {
 fn cancel_login(ui: &Rc<Window>) {
     let view = ui.focus.get().view;
     ui.controls.password.set_text("not submitted");
-    ui.close(view);
-    assert!(ui.controls.password.text().is_empty());
+    assert!(
+        std::process::Command::new("wtype")
+            .args(["-k", "Escape"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    until("Escape clears the password", || ui.controls.password.text().is_empty());
     until("cancelled login", || {
         ui.focus.get().view != view && ui.screen.context().is_some()
     });

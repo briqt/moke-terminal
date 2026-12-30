@@ -387,7 +387,8 @@ public sealed partial class MainWindow
                     Content = Strings.RememberPassword, IsChecked = row.Remote?.SavesAgain(question) == true
                 });
         }
-        var accept = new Button { Content = question.Trust ? Strings.Trust : Strings.SignIn, Style = StyleFor("AccentButtonStyle") };
+        var accept = new Button { Content = question.Trust ? Strings.Trust : Strings.SignIn };
+        if (!question.Trust) accept.Style = StyleFor("AccentButtonStyle");
         var cancel = new Button { Content = Strings.Cancel };
         accept.Click += (_, _) => Reply(true);
         cancel.Click += (_, _) => Reply(false);
