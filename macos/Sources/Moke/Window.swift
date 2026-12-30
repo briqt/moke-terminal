@@ -1093,7 +1093,8 @@ import CMoke
         if let index = toolbar.items.firstIndex(where: { $0.itemIdentifier == hosts }) {
             if !side.isCollapsed { toolbar.removeItem(at: index) }
         } else if side.isCollapsed {
-            toolbar.insertItem(withItemIdentifier: hosts, at: 2)
+            let divider = toolbar.items.firstIndex { $0.itemIdentifier == .sidebarTrackingSeparator }
+            toolbar.insertItem(withItemIdentifier: hosts, at: divider ?? toolbar.items.count)
         }
     }
 
