@@ -54,13 +54,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                 let found = guarded(async move {
                     if crate::remote::remote_default(&source).is_some() {
                         match catalog.resolve_default(&source).await {
-                            Ok(host) => {
-                                if host.target.network.is_some() {
-                                    network::ensure(&networks, access).await?;
-                                    networks.check_host(&host.target).await?;
-                                }
-                                return Ok(Found::Host(Box::new(host)));
-                            }
+                            Ok(host) => return Found::remote(host, &networks, access).await,
                             Err("missing") => (),
                             Err(code) => return Err(code),
                         }

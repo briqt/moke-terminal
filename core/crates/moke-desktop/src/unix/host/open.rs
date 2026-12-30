@@ -27,6 +27,22 @@ pub(super) enum Found {
     Staged(Arc<Link>),
 }
 
+impl Found {
+    /// All routes, including a default and the first selection of a restored
+    /// tab, use the same lazy network binding. Recheck revocation at delivery.
+    pub(super) async fn remote(
+        host: remote::Host,
+        networks: &crate::network::Networks,
+        data: Access,
+    ) -> Result<Self> {
+        if host.target.network.is_some() {
+            network::ensure(networks, data).await?;
+            networks.check_host(&host.target).await?;
+        }
+        Ok(Self::Host(Box::new(host)))
+    }
+}
+
 /// Why no pane came of it. A login that got as far as an attempt can be asked about later.
 pub(super) struct Refused {
     pub code: &'static str,
@@ -121,11 +137,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                     } else {
                         catalog.opening(&reference, old.as_ref(), fallback).await?
                     };
-                    if host.target.network.is_some() {
-                        network::ensure(&networks, data).await?;
-                        networks.check_host(&host.target).await?;
-                    }
-                    Ok(Found::Host(Box::new(host)))
+                    Found::remote(host, &networks, data).await
                 })
                 .await;
                 let _ = tx.send(Work::Found(view, id, found)).await;

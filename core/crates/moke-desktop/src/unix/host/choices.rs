@@ -512,6 +512,86 @@ pub(super) mod tests {
         }
     }
 
+    #[test]
+    fn default_host_opens_its_network_and_rejects_late_revocation() {
+        cold_network(Op::Open);
+    }
+
+    #[test]
+    fn restored_tab_opens_its_network_and_rejects_late_revocation() {
+        cold_network(Op::Restart);
+    }
+
+    fn cold_network(op: Op) {
+        use crate::window::{Open, Pane as Tab, Remote};
+        let _binding = crate::network::TEST_BINDING.lock().unwrap();
+        alone(async |w| {
+            let d = w.desktop;
+            let cancel = AtomicBool::new(false);
+            let proxy = json!({"kind":"PROXY","name":"relay","proxyHost":"relay.invalid",
+                "proxyPort":1080,"proxyType":"SOCKS5","username":""});
+            let saved = d
+                .catalog
+                .save_network(&d.network, &proxy, Default::default(), &cancel)
+                .await
+                .unwrap();
+            let card = d
+                .catalog
+                .save(
+                    &json!({"user":"guest","address":"peer.invalid",
+                "networkId":saved["id"],"tmux":false}),
+                    &cancel,
+                )
+                .await
+                .unwrap();
+            w.data = Access::new(|| Some(ProfileData::Temporary(temporary())));
+            if op == Op::Restart {
+                let host = d.catalog.resolve(&card).await.unwrap();
+                let link = d.sessions.first(host).await.unwrap();
+                let tab = Tab {
+                    open: Open::Host(Remote::capture(&link)),
+                    title: String::new(),
+                    dir: String::new(),
+                };
+                d.sessions.close(&link).await;
+                w.layout.kept.insert(1, tab);
+                w.failed.insert(1, card.clone());
+                w.high = 1;
+            } else {
+                w.options.data["defaultShell"] = json!({"host":card["id"]});
+            }
+            assert!(matches!(d.networks.active(), Err("NOT_INITIALIZED")));
+            let (tx, mut rx) = mpsc::channel(2);
+            w.tx = tx;
+            w.begin(command(w.shared, 1, op, 1, json!({"view":1})))
+                .unwrap();
+            let result = tokio::time::timeout(LIMIT, rx.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            let found = match &result {
+                Work::Default(_, _, _, found) | Work::Found(_, _, found) => found,
+                _ => panic!("expected a lookup"),
+            };
+            let Found::Host(host) = found.as_ref().unwrap() else {
+                panic!("expected a remote host")
+            };
+            assert_eq!(host.restoring, op == Op::Restart);
+            assert_eq!(host.card["id"], card["id"]);
+            assert!(d.networks.active().is_ok());
+            // The catalog changes between the successful lookup and its delivery.
+            let list = d.catalog.network_list().await.unwrap();
+            d.catalog
+                .retire_network(&list["items"][0], false, &cancel)
+                .await
+                .unwrap();
+            assert!(d.networks.revoked(host));
+            w.handle(result).await;
+            assert_eq!(answer(w.shared, 1).unwrap()["code"], "ROUTE_CHANGED");
+            assert!(w.panes.is_empty());
+        });
+    }
+
     /// A shell in `view`, as it stands before anything was typed.
     pub async fn open(w: &mut Window<'_, Bell>, view: u64) {
         let launch = w.launch(&json!({})).await.unwrap();
