@@ -12,12 +12,15 @@ If macOS reports damaged or malicious software, stop and discard the download. A
 
 To update, quit the app and replace it in **Applications**. macOS may ask for permission again. To uninstall, quit the app and move it to the Trash. Removing the app leaves any saved data and keychain items in place.
 
+When you first connect to a host or proxy on the local network, macOS may ask for permission. You can change the decision in **System Settings → Privacy & Security → Local Network**.
+
 ## Build
 
-Run the following from the repository root on an Apple silicon Mac with the Command Line Tools, Swift 6, Python 3, Bash 4 or later, and the Rust toolchain specified in `core/rust-toolchain.toml`. Include the Rust standard library documentation for license generation.
+Run the following from the repository root on an Apple silicon Mac with the Command Line Tools, Swift 6, Python 3, Bash 4 or later, Go as specified in `netbridge/go.mod`, and the Rust toolchain specified in `core/rust-toolchain.toml`. Include the Rust standard library documentation for license generation.
 
 ```bash
 python3 scripts/vt/native.py fetch
+(cd netbridge && go mod download && go mod verify)
 bash macos/build.sh debug
 ```
 

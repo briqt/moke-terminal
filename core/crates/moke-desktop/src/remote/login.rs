@@ -796,6 +796,11 @@ impl Login {
             let mut fields = json!({"attempt":self.attempt,"ask":id.generation,
                 "kind":kind,"jump":jump,
                 "address":e.address,"port":e.port,"user":e.username});
+            if (jump || self.host.target.jump.is_none())
+                && let Some(name) = self.host.card["networkName"].as_str()
+            {
+                fields["networkName"] = name.into();
+            }
             if let Some(c) = &s.control {
                 fields["command"] = c.command.into();
             }

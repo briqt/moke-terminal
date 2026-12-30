@@ -203,9 +203,9 @@ impl Catalog {
         let entries = entries.unwrap_or_default();
         entries.iter().map(|n| route_network(&n.record)).collect()
     }
-    pub(super) async fn route_for(&self, id: &str) -> Result<(Vec<RouteNetwork>, u64)> {
+    pub(super) async fn route_for(&self, id: &str) -> Result<(Vec<RouteNetwork>, u64, Option<String>)> {
         if id.trim().is_empty() {
-            return Ok((vec![], 0));
+            return Ok((vec![], 0, None));
         }
         let (entries, epochs) = self.networks().await.map_err(|_| "networkRead")?;
         let mut matches = entries.iter().filter(|n| n.record.id == id);
@@ -216,6 +216,7 @@ impl Catalog {
         Ok((
             vec![route_network(&entry.record)],
             epochs.get(id).copied().unwrap_or_default(),
+            Some(entry.record.name.clone()),
         ))
     }
     pub async fn network_list(&self) -> Result<Value> {

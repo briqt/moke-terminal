@@ -7,6 +7,10 @@ private func networkText(_ key: String) -> String {
     sharedText("network." + key) ?? hostError("operation")
 }
 
+@MainActor private final class NetworkClip: NSClipView {
+    override var isFlipped: Bool { true }
+}
+
 @MainActor private final class Choice: NSPopUpButton {
     var changed: () -> Void = {}
     init(_ items: [String], _ current: Int = 0) {
@@ -49,6 +53,7 @@ private func networkText(_ key: String) -> String {
 
     override func loadView() {
         let scroll = NSScrollView()
+        scroll.contentView = NetworkClip()
         scroll.hasVerticalScroller = true
         scroll.drawsBackground = false
         content.orientation = .vertical
@@ -140,7 +145,11 @@ private func networkText(_ key: String) -> String {
     private func send(_ request: Payload, write: Bool = false, then: @escaping (Payload) -> Void) {
         guard !writing else { return }
         let token = page
-        if write { writing = true; done.isEnabled = false }
+        if write {
+            writing = true
+            done.isEnabled = false
+            note.isHidden = true
+        }
         let reply: (Payload) -> Void = { [weak self] result in
             guard let self, page == token, parentPanel?.sheetParent != nil else { return }
             if write { writing = false; done.isEnabled = true }
@@ -328,11 +337,15 @@ private func networkText(_ key: String) -> String {
             let passRow = field("password",password)
             let ca = NSTextView()
             ca.isRichText = false
+            ca.isVerticallyResizable = true
+            ca.autoresizingMask = [.width]
+            ca.textContainer?.widthTracksTextView = true
             ca.isAutomaticQuoteSubstitutionEnabled = false
             ca.string = row.string("extraCaPem")
             ca.setAccessibilityLabel(label("netCA"))
             let scroll = NSScrollView()
-            scroll.hasVerticalScroller = true
+            scroll.contentView = NetworkClip()
+        scroll.hasVerticalScroller = true
             scroll.documentView = ca
             scroll.heightAnchor.constraint(equalToConstant: 72).isActive = true
             let caRow = grid.addRow(with: [NSTextField(labelWithString: label("netCA")),scroll])
@@ -358,6 +371,7 @@ private func networkText(_ key: String) -> String {
                  "extraCaPem":selected == 3 ? ca.string.replacingOccurrences(of:"\r\n",with:"\n") : ""]
             }
         }
+        grid.column(at: 0).width = 126
         grid.column(at: 0).xPlacement = .trailing
         grid.column(at: 1).xPlacement = .fill
         add(grid)

@@ -395,8 +395,13 @@ impl Catalog {
     ) -> Result<Host> {
         let (rows, lineage) = self.hosts(guard).await?;
         let row = find(&rows, reference["id"].as_str().ok_or("invalid")?)?;
-        let (target, epoch) = self.validate_refs(guard, row, &rows, reference).await?;
-        let fields = card(row, &rows);
+        let (target, epoch, name) = self.validate_refs(guard, row, &rows, reference).await?;
+        let mut fields = card(row, &rows);
+        // The displayed name belongs to the route we resolved, even if that
+        // network is renamed while the user checks a fingerprint.
+        if let Some(name) = name {
+            fields["networkName"] = name.into();
+        }
         if previous.is_none() {
             selected(&rows, reference)?;
         }
@@ -436,7 +441,7 @@ impl Catalog {
         row: &Row,
         rows: &[Row],
         args: &Value,
-    ) -> Result<(EffectiveTarget, u64)> {
+    ) -> Result<(EffectiveTarget, u64, Option<String>)> {
         let via = check_jump(row, rows)?;
         let mut profiles = vec![route_host(&row.record)];
         if via.is_some() {
@@ -474,7 +479,7 @@ impl Catalog {
             vec![]
         };
         let effective = profiles.last().ok_or("missing")?;
-        let (networks, epoch) = self.route_for(&effective.network_id).await?;
+        let (networks, epoch, name) = self.route_for(&effective.network_id).await?;
         let target = match resolve_host_route(
             &row.record.id,
             Ready,
@@ -496,7 +501,7 @@ impl Catalog {
             RouteDecision::InvalidNetwork { .. } => return Err("CONTROL_CHANGED"),
             _ => return Err("unsupported"),
         };
-        Ok((target, epoch))
+        Ok((target, epoch, name))
     }
 }
 

@@ -650,7 +650,9 @@ import CMoke
             let canSave = !trust && !passphrase && !row.fromConfig
             let retry = prompt["again"] as? Bool == true ? "\n" + hostError("passwordRejected") : ""
             password.placeholderString = label(passphrase ? "passphrase" : "password")
+            let network = prompt.string("networkName")
             let detail = (prompt["jump"] as? Bool == true ? label("jumpHost") + " · " : "") + prompt.endpointWithPort
+                + (network.isEmpty ? "" : " · " + network)
             panel(trust ? label("verify") : label(passphrase ? "passphrase" : "login"),
                   detail: trust ? detail + "\n" + prompt.string("algorithm") + "\n" + prompt.string("fingerprint") + "\n" + label("verifyNote") : detail + retry,
                   fields: trust ? [] : [password], accessory: canSave ? save : nil, confirm: label(trust ? "trust" : "connect"),

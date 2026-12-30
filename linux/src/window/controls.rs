@@ -1087,8 +1087,9 @@ impl Window {
             } else {
                 String::new()
             };
+            let network = q["networkName"].as_str().map(|n| format!(" · {n}")).unwrap_or_default();
             c.identity
-                .set_text(&format!("{hop}{user}@{host} · {}", q["port"]));
+                .set_text(&format!("{hop}{user}@{host} · {}{network}", q["port"]));
             let trust = q["kind"] == "trust";
             if q["kind"] == "password" {
                 let saved = self

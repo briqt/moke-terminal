@@ -249,10 +249,10 @@
 "copyLink" = "Copy Link";
 
 "networks" = "Network";
-"netAddProxy" = "Add proxy";
+"netAddProxy" = "Add Proxy";
 "netAddTail" = "Add Tailscale";
 "netProxy" = "Proxies";
-"netEditProxy" = "Edit proxy";
+"netEditProxy" = "Edit Proxy";
 "netEditTail" = "Edit Tailscale";
 "netType" = "Proxy type";
 "netHost" = "Proxy address";
@@ -267,16 +267,16 @@
 "netBrowser" = "Browser";
 "netKey" = "Auth key";
 "netOnce" = "Used for this login only";
-"netLogin" = "Save and log in";
-"netCancel" = "Cancel login";
-"netReopen" = "Open authorization page";
-"netLogout" = "Log out";
-"netDelete" = "Delete network";
-"netChoose" = "Choose device";
+"netLogin" = "Save and Log In";
+"netCancel" = "Cancel Login";
+"netReopen" = "Open Authorization Page";
+"netLogout" = "Log Out";
+"netDelete" = "Delete Network";
+"netChoose" = "Choose Device";
 "netNoDevices" = "No devices found";
 "netOnline" = "Online";
 "netOffline" = "Offline";
-"netManage" = "Manage networks";
+"netManage" = "Manage Networks";
 "netMissing" = "Network unavailable";
 "netVia" = "Uses the jump host’s network";
 "netName" = "Name";
