@@ -142,14 +142,23 @@ fn draw(kind: Kind, area: &gtk::DrawingArea, cr: &gtk::cairo::Context, width: i3
     let _ = cr.fill();
 }
 
-/// What the rows of sessions add to the style of the system.
+/// What the rows of sessions, and the strips that float above the terminal, add to the style of
+/// the system. Nothing of the text below may show through a strip.
 pub(super) fn install_style() {
     let provider = gtk::CssProvider::new();
     provider.load_from_string(
         "row.host, row.others { min-height: 28px; }
          row.host:not(:first-child) { margin-top: 8px; }
          row.session.news label.title { font-weight: bold; }
-         row.session.over label.title { opacity: 0.6; }",
+         row.session.over label.title { opacity: 0.6; }
+         .toolbar.above-terminal {
+             padding: 12px;
+             color: @popover_fg_color;
+             background-color: @popover_bg_color;
+             border: 1px solid @borders;
+             border-radius: 15px;
+             box-shadow: 0 2px 8px 2px alpha(black, 0.13);
+         }",
     );
     if let Some(display) = gdk::Display::default() {
         let priority = gtk::STYLE_PROVIDER_PRIORITY_APPLICATION;

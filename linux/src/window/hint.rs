@@ -28,7 +28,7 @@ impl Hint {
             .margin_bottom(MARGIN)
             .margin_start(12)
             .margin_end(12)
-            .css_classes(["osd", "toolbar"])
+            .css_classes(["toolbar", "above-terminal"])
             .visible(false)
             .build();
         let text = gtk::Label::builder()

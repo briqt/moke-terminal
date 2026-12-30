@@ -27,7 +27,7 @@ impl UploadBar {
             .margin_bottom(12)
             .margin_start(12)
             .margin_end(12)
-            .css_classes(["osd", "toolbar"])
+            .css_classes(["toolbar", "above-terminal"])
             .visible(false)
             .build();
         Self {
