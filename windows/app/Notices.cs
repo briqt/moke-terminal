@@ -60,7 +60,7 @@ public sealed partial class MainWindow
     // The opposite theme gives the strip and its buttons their colors.
     // High contrast has only one.
     private void InvertStrip() =>
-        Strip.RequestedTheme = Root.ActualTheme == ElementTheme.Light ? ElementTheme.Dark : ElementTheme.Light;
+        InterruptedUpload.RequestedTheme = Strip.RequestedTheme = Root.ActualTheme == ElementTheme.Light ? ElementTheme.Dark : ElementTheme.Light;
 
     private bool Alive(SessionRow row) => !row.Hidden && sessions.Contains(row);
 
@@ -150,7 +150,9 @@ public sealed partial class MainWindow
     private void UpdateStrip()
     {
         notices.RemoveAll(n => n.Row is { } row && !Alive(row));
+        UpdateInterruptedUpload();
         var next = notices.Where(n => !expandOnce && (n.Row == null || (n.Row == current && !offTerminal)))
+            .Where(n => n.Key != "upload.failed" || n.Row?.Remote?.Stage == "ready")
             .Where(n => n.Kind != NoticeKind.Undo || !settings)
             // The newest of a kind, and the kinds in their order.
             .Reverse().MinBy(n => n.Kind);

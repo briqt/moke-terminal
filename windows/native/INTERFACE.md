@@ -369,8 +369,9 @@ newer token replaces an older one.
   something was typed or composed, a full screen program started or ended,
   another pane was entered or another view or none was bound meanwhile. Offer
   `insert`.
-- `failed`: `code` names the reason, worded as `upload.code`. Offer `confirm`
-  to send them again. Nothing is sent again by itself, also after a reconnect.
+- `failed`: `code` names the reason, worded as `upload.code`. Offer `close`
+  while disconnected and also `confirm` once the session is ready again.
+  A reconnect never resends a batch by itself.
 - `closed`: remove whatever is shown.
 
 A stopped or failed batch removes the files it wrote. Those a lost connection

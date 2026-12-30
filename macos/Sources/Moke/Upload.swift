@@ -11,7 +11,10 @@ import CMoke
     private let files = NSStackView()
     private var buttons = [HostButton]()
 
-    init(_ data: Payload, decide: @escaping (String) -> Void) {
+    private let disconnected: Bool
+
+    init(_ data: Payload, disconnected: Bool, decide: @escaping (String) -> Void) {
+        self.disconnected = disconnected
         super.init(frame:.zero)
         wantsLayer = true
         layer?.cornerRadius = 10
@@ -42,7 +45,8 @@ import CMoke
             scroll.documentView = files
             addSubview(scroll)
         }
-        for (text,action) in [("dismiss","close"), ("button",data.string("action"))] where !action.isEmpty {
+        let primary = disconnected ? "" : data.string("action")
+        for (text,action) in [("dismiss","close"), ("button",primary)] where !action.isEmpty {
             let button = HostButton(data.string(text)) { decide(action) }
             buttons.append(button)
             addSubview(button)
@@ -59,7 +63,9 @@ import CMoke
         title.toolTip = title.stringValue
         let list = files.arrangedSubviews.isEmpty ? 0 : min(146, min(area.bounds.height / 3, files.fittingSize.height + 4))
         let total = height + list + 62
-        frame = NSRect(x:floor((area.bounds.width-width)/2), y:12, width:width, height:total)
+        // Leave both edges available for the session's reconnect controls.
+        let y = disconnected ? floor((area.bounds.height-total)/2) : 12
+        frame = NSRect(x:floor((area.bounds.width-width)/2), y:y, width:width, height:total)
         title.frame = NSRect(x:14, y:total-height-12, width:inside, height:height)
         if list > 0 {
             scroll.frame = NSRect(x:14,y:44,width:inside,height:list)
@@ -75,12 +81,13 @@ import CMoke
 }
 
 extension Workspace {
-    func updateUpload(_ target: MokeFocus) {
+    func updateUpload(_ target: MokeFocus, disconnected: Bool) {
         uploadPanel?.removeFromSuperview()
         uploadPanel = nil
-        guard let row = current, row.stage == "ready", terminal.acceptsInput, !terminal.hiddenInput,
-              let data = row.upload, let area = terminal.superview else { return }
-        let panel = UploadPanel(data) { [weak self, weak row, weak terminal] action in
+        guard let row = current, let data = row.upload, let area = terminal.superview,
+              (terminal.acceptsFiles && !terminal.hiddenInput) ||
+              (disconnected && data.string("state") == "failed") else { return }
+        let panel = UploadPanel(data, disconnected: disconnected) { [weak self, weak row, weak terminal] action in
             guard let self, let row, current === row, self.terminal === terminal,
                   row.upload?.number("token") == data.number("token") else { return }
             host.send(["op":"upload", "view":row.id, "binding":target.binding, "attempt":target.attempt,

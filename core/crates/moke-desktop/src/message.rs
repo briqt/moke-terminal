@@ -553,8 +553,8 @@ const TEXTS: &[Entry] = &[
     ),
     Entry(
         &["upload.disconnected"],
-        "连接已断开，未上传。",
-        "Disconnected. Nothing was uploaded.",
+        "连接已断开，未完成上传。",
+        "Disconnected. The upload did not finish.",
     ),
     Entry(&["upload.failed"], "上传失败。", "Upload failed."),
     Entry(

@@ -433,9 +433,6 @@ import Network
         if args.count == 6, let row = workspace.current {
             let sample = home.appendingPathComponent("中文 file.txt")
             try Data("contents".utf8).write(to:sample)
-            func offer() {
-                workspace.terminal.receive(.files([sample.path]))
-            }
             // If Return overtakes the path, the shell sees an incomplete
             // test command and the following "&&" cannot succeed.
             func deferred(_ offer: TerminalOffer) throws {
@@ -451,10 +448,14 @@ import Network
                 button.invoke()
             }
             let shape = workspace.terminal.frame
-            offer()
+            workspace.windowDidResignKey(Notification(name:NSWindow.didResignKeyNotification))
+            workspace.terminal.receive(.files([sample.path]))
             try wait("file preview") { row.upload?.string("state") == "asking" }
+            try require(!workspace.terminal.acceptsInput && workspace.uploadPanel != nil, "inactive file preview")
             try require(shape == workspace.terminal.frame && workspace.window.firstResponder === workspace.terminal, "stable grid and responder")
             try capture(workspace,directory.appendingPathComponent("upload.png"))
+            workspace.windowDidBecomeKey(Notification(name:NSWindow.didBecomeKeyNotification))
+            host.activity(2,0)
             try action("dismiss")
             try wait("cancel preview") { row.upload == nil }
             workspace.terminal.sendText?("test -s ",false)
@@ -489,6 +490,15 @@ import Network
             try wait("disconnected") { row.stage == "disconnected" }
             try require(workspace.terminal.frame == bounds, "end actions leave grid in place")
             try capture(workspace, directory.appendingPathComponent("ended.png"))
+            // Deliver a failed upload after the terminal has already disconnected.
+            let failed: Payload = ["token":101,"state":"failed","code":"disconnected",
+                                   "title":hostError("upload.disconnected"),"button":"Retry","action":"confirm","dismiss":label("close")]
+            host.event?(["event":"upload","view":row.id,"value":failed])
+            func uploadButtons() -> [String] {
+                workspace.uploadPanel?.subviews.compactMap { ($0 as? HostButton)?.title } ?? []
+            }
+            try require(uploadButtons() == [label("close")], "disconnected upload has no retry")
+            try capture(workspace, directory.appendingPathComponent("interrupted.png"))
             workspace.reconnect()
             try wait("new prompt") { row.attempt > old && row.prompt?.string("kind") == "password" }
             guard let prompt = row.prompt else { throw Failure.failed("restart prompt") }
@@ -498,6 +508,8 @@ import Network
             try require(stale?.string("code") == "stale", "old attempt rejected")
             host.send(["op":"answer","view":row.id,"attempt":row.attempt,"ask":prompt.number("ask"),"value":fixturePassword,"save":true])
             try wait("restart") { row.stage == "ready" && workspace.terminal.image != nil }
+            try require(uploadButtons() == [label("close"),"Retry"], "retry after reconnect")
+            host.event?(["event":"upload","view":row.id,"value":["state":"closed"] as Payload])
             command("printf 'restarted %s\\n' ok")
             try wait("new connection") { text.contains("restarted ok") }
             var card: Payload?

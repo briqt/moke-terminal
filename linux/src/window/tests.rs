@@ -2067,14 +2067,17 @@ fn upload_clipboard() {
     });
     assert!(!screen.output().contains(path.to_str().unwrap()));
     capture(&ui, &dir, "inserted.png");
-    ui.key(
-        ui.focus.get(),
-        VtInput::Character {
-            scalar: 117,
-            physical: true,
-            modifiers: 4,
-        },
-    );
+    let clear_line = || {
+        ui.key(
+            ui.focus.get(),
+            VtInput::Character {
+                scalar: 117,
+                physical: true,
+                modifiers: 4,
+            },
+        );
+    };
+    clear_line();
     until("clear", || !screen.output().contains("/tmp/moke-terminal-"));
     let texture = gdk::Texture::from_file(&gio::File::for_path(dir.join("upload.png"))).unwrap();
     screen.preedit("text");
@@ -2096,5 +2099,30 @@ fn upload_clipboard() {
         screen.output().contains(".png") && !bar.is_visible()
     });
     assert!(!screen.output().contains(dir.to_str().unwrap()));
+
+    // A failed upload can arrive before the disconnect snapshot.
+    let failed = json!({"state":"failed","token":101,"code":"disconnected",
+        "title":message("upload.disconnected"),"dismiss":tr("Close","关闭"),"button":tr("Retry","重试"),"action":"confirm"});
+    ui.upload_event(ui.focus.get().view, &failed);
+    let buttons = || bar.last_child().unwrap().observe_children().n_items();
+    assert_eq!(buttons(), 2);
+    clear_line();
+    enter(&ui, "exit");
+    until("disconnected", || c.hint.action.is_visible());
+    assert!(bar.is_visible());
+    assert_eq!(buttons(), 1);
+    capture(&ui, &dir, "interrupted.png");
+    c.hint.action.emit_clicked();
+    until("new login", || {
+        c.password.is_visible() && c.answer.is_sensitive()
+    });
+    assert!(!bar.is_visible());
+    c.password.set_text(&secret);
+    c.answer.emit_clicked();
+    until("retry available", || {
+        screen.context().is_some() && bar.is_visible()
+    });
+    assert_eq!(buttons(), 2);
+    capture(&ui, &dir, "retry.png");
     ui.shutdown();
 }

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 using System.Text.Json;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml;
 
@@ -23,7 +24,8 @@ public sealed partial class MainWindow
             pendingPaste = null;
             HidePaste();
         }
-        if (state is "closed" or "asking") Withdraw("upload", row);
+        if (state != "failed") Withdraw("upload.failed", row);
+        if (state is "closed" or "asking" or "failed") Withdraw("upload", row);
         var files = value.Field("files").ValueKind == JsonValueKind.Array ? value.Field("files").EnumerateArray().ToArray() : [];
         void Decide(string action) => DecideUpload(row.Id, token, action);
         switch (state)
@@ -42,10 +44,30 @@ public sealed partial class MainWindow
                     close: () => Decide("close"), actions: (Strings.InsertPath(files.Length), () => Decide("insert")));
                 break;
             case "failed":
-                Notify(NoticeKind.Offer, "upload", Strings.Notice("upload", value.Str("code")), row,
+                Notify(NoticeKind.Offer, "upload.failed", Strings.Notice("upload", value.Str("code")), row,
                     close: () => Decide("close"), actions: (Strings.Retry, () => Decide("confirm")));
                 break;
         }
+    }
+
+    // The reconnect notice owns the strip while the connection is down.
+    // Keep the upload visible separately until it can be retried there.
+    private Notice? interrupted;
+    private void UpdateInterruptedUpload()
+    {
+        var failure = !offTerminal && !expandOnce && current?.Remote?.Stage == "disconnected"
+            ? notices.Find(n => n.Row == current && n.Key == "upload.failed") : null;
+        if (failure == interrupted) return;
+        interrupted = failure;
+        InterruptedUpload.Children.Clear();
+        InterruptedUpload.Visibility = failure == null ? Visibility.Collapsed : Visibility.Visible;
+        if (failure == null) return;
+        InterruptedUpload.Children.Add(Announced(new TextBlock { Text = failure.Text, Style = StyleFor("StripText") },
+            AutomationLiveSetting.Assertive));
+        var close = new Button { Content = Strings.Close, Style = StyleFor("StripButton"), AllowFocusOnInteraction = false };
+        close.Click += (_, _) => failure.Close?.Invoke();
+        Grid.SetColumn(close, 1);
+        InterruptedUpload.Children.Add(close);
     }
 
     private void AskUpload(SessionRow row, ulong token, JsonElement[] files, long total)

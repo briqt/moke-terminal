@@ -6,7 +6,7 @@ use super::*;
 pub(super) struct UploadBar {
     pub body: gtk::Box,
     states: RefCell<std::collections::HashMap<u64, Value>>,
-    displayed: Cell<Option<Focus>>,
+    displayed: Cell<Option<(Focus, bool)>>,
 }
 
 impl UploadBar {
@@ -45,22 +45,39 @@ impl Window {
 
     pub(super) fn show_upload(self: &Rc<Self>) {
         let bar = &self.uploads;
-        let Some(f) = self.screen.focus().filter(|f| f.question == 0) else {
+        let f = self.focus.get();
+        let ready = f.question == 0 && self.screen.focus() == Some(f);
+        let disconnected = !ready
+            && self
+                .panes
+                .borrow()
+                .iter()
+                .any(|pane| pane.view == f.view && pane.session["stage"] == "disconnected");
+        if !ready && !disconnected {
             bar.body.set_visible(false);
             bar.displayed.set(None);
             return;
-        };
-        if bar.displayed.replace(Some(f)) == Some(f) {
+        }
+        if bar.displayed.replace(Some((f, ready))) == Some((f, ready)) {
             return;
         }
         while let Some(child) = bar.body.first_child() {
             bar.body.remove(&child);
         }
         let states = bar.states.borrow();
-        let Some(data) = states.get(&f.view) else {
+        let Some(data) = states
+            .get(&f.view)
+            .filter(|s| ready || s["state"] == "failed")
+        else {
             bar.body.set_visible(false);
             return;
         };
+        // The reconnect controls can occupy either edge.
+        bar.body.set_valign(if ready {
+            gtk::Align::End
+        } else {
+            gtk::Align::Center
+        });
         let title = data["title"].as_str().unwrap_or("");
         let heading = gtk::Label::builder()
             .label(title)
@@ -104,7 +121,7 @@ impl Window {
             ("dismiss", "close"),
             ("button", data["action"].as_str().unwrap_or("")),
         ] {
-            if action.is_empty() {
+            if action.is_empty() || (!ready && action != "close") {
                 continue;
             }
             let button = gtk::Button::with_label(data[label].as_str().unwrap_or_default());
@@ -114,7 +131,7 @@ impl Window {
             }
             let action = action.to_owned();
             button.connect_clicked(glib::clone!(#[weak(rename_to=ui)] self, move |_|{
-                if ui.screen.focus()==Some(f){
+                if ui.focus.get() == f && (action == "close" || ui.screen.focus() == Some(f)) {
                     ui.request(json!({"op":"upload","view":f.view,"attempt":f.attempt,"binding":f.binding,
                         "token":token,"action":action}));
                 }

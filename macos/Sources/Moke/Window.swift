@@ -337,7 +337,7 @@ import CMoke
         let available = current?.control?.command == nil && hostsPage == nil && !closing && !checking && card == nil
         terminal.acceptsFiles = available && stage == "ready"
         terminal.acceptsInput = available && !inactive && (stage == "ready" || stage == "asking")
-        updateUpload(focus)
+        updateUpload(focus, disconnected: available && stage == "disconnected")
     }
     /// Behind the one it was opened from, until the host says where it stands.
     private func place(_ row: SessionRow) {
@@ -400,7 +400,7 @@ import CMoke
             return
         case "upload":
             row.upload = value.string("state") == "closed" ? nil : value
-            if current === row { updateUpload(focus) }
+            if current === row { enableInput() }
             return
         case "programCopy":
             if current === row && copyTicket == nil {
