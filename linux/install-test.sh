@@ -49,10 +49,9 @@ case "$1" in
         su -s /bin/bash terminal-test -c 'cd "$HOME" && dbus-run-session -- bash /tmp/install-test.sh launch'
         if [[ $2 == deb ]]; then dpkg -r moke-terminal; else rpm -e moke-terminal; fi
         test -s "$path"
-        for file in /usr/bin/moke-terminal /usr/libexec/moke-terminal/moke-netbridge "/usr/share/applications/$app.desktop" \
-                    "${icons[@]}" "${fonts[@]}"; do
-            [[ ! -e $file ]]
-        done
+        # Nor may a folder of its own stay behind.
+        left=$(find /usr \( -name 'moke-*' -o -name "$app*" \))
+        [[ -z $left ]] || { echo "Left after removal: $left" >&2; exit 1; }
         ;;
     launch)
         [[ $EUID != 0 ]]

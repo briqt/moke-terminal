@@ -38,4 +38,5 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/com.mokelabs.terminal
 %{_datadir}/icons/hicolor/scalable/apps/com.mokelabs.terminal.svg
 %{_datadir}/moke-terminal/
 %{_mandir}/man1/moke-terminal.1*
+%dir %{_datadir}/licenses/%{name}
 %license %{_datadir}/licenses/%{name}/copyright
