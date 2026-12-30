@@ -8,6 +8,22 @@ use moke_kernel::{
 };
 use std::sync::{Arc, atomic::AtomicBool};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Delivery {
+    Inline,
+    Upload,
+}
+
+impl Delivery {
+    /// An upload can finish much later, or never insert a path. In particular,
+    /// do not submit a partial command with an Enter queued during the read.
+    pub fn filter_queued<T>(self, queued: &mut Vec<T>) {
+        if self == Self::Upload {
+            queued.clear();
+        }
+    }
+}
+
 /// Keep the bracket owner with the original session on every exit path.
 pub async fn send(
     paste: Paste,

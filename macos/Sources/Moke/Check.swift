@@ -436,6 +436,14 @@ import Network
             func offer() {
                 workspace.terminal.receive(.files([sample.path]))
             }
+            // If Return overtakes the path, the shell sees an incomplete
+            // test command and the following "&&" cannot succeed.
+            func deferred(_ offer: TerminalOffer) throws {
+                guard let target = workspace.terminal.readTarget, let ticket = host.beginRead(target)
+                else { throw Failure.failed("begin remote paste") }
+                workspace.terminal.sendKey?(36,13,0)
+                host.finishRead(target,ticket,offer)
+            }
             func action(_ name: String) throws {
                 guard let panel = workspace.uploadPanel, let upload = row.upload,
                       let button = panel.subviews.compactMap({$0 as? HostButton}).first(where: { $0.title == upload.string(name) })
@@ -450,7 +458,7 @@ import Network
             try action("dismiss")
             try wait("cancel preview") { row.upload == nil }
             workspace.terminal.sendText?("test -s ",false)
-            offer()
+            try deferred(.files([sample.path]))
             try wait("confirm file") { row.upload?.string("state") == "asking" }
             try action("button")
             try wait("uploaded file") { row.upload == nil }
@@ -458,7 +466,7 @@ import Network
             try wait("inserted remote file") { text.contains("fileok") }
             workspace.terminal.sendText?("test -s ",false)
             workspace.terminal.composing?(true)
-            workspace.terminal.receive(.picture(try Data(contentsOf:directory.appendingPathComponent("local.png"))))
+            try deferred(.picture(try Data(contentsOf:directory.appendingPathComponent("local.png"))))
             try wait("manual insertion") { row.upload?.string("state") == "sent" }
             try capture(workspace,directory.appendingPathComponent("sent.png"))
             workspace.terminal.composing?(false)

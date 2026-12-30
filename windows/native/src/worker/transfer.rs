@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use super::*;
+use moke_desktop::transfer::Delivery;
 use moke_desktop::{paste::Target, remote::upload::Goal};
 use moke_kernel::session::InputPlace;
 use std::sync::atomic::AtomicU64;
@@ -32,7 +33,7 @@ pub(super) struct Transfer {
     selection: Option<(Mark, Mark)>,
     bracket: Arc<AtomicBool>,
     original: moke_kernel::session::Session,
-    pub(super) task: Pin<Box<dyn Future<Output = Result<()>>>>,
+    pub(super) task: Pin<Box<dyn Future<Output = Result<Delivery>>>>,
 }
 
 impl View {
@@ -201,7 +202,7 @@ impl View {
                 }
             };
             if selection.is_some() {
-                return Ok(());
+                return Ok(Delivery::Inline);
             }
             let (value, image) = match prepared {
                 Prepared::Text { text, image } => (text, image),
@@ -210,7 +211,7 @@ impl View {
                         return Err("cancelled");
                     }
                     let (uploads, goal) = upload.ok_or("stale")?;
-                    return attachment.upload(&uploads, goal);
+                    return attachment.upload(&uploads, goal).map(|()| Delivery::Upload);
                 }
             };
             if value.is_empty() || revoked.load(Ordering::Acquire) || flag.load(Ordering::Acquire) {
@@ -220,7 +221,7 @@ impl View {
                 .prepare(value, flag.clone(), revoked.clone(), opening)
                 .await?
             else {
-                return Ok(());
+                return Ok(Delivery::Inline);
             };
             if let Some(preview) = paste.preview() {
                 if revoked.load(Ordering::Acquire) || flag.load(Ordering::Acquire) {
@@ -245,7 +246,7 @@ impl View {
             if let Some(file) = image {
                 file.retain();
             }
-            Ok(())
+            Ok(Delivery::Inline)
         });
         self.transfer = Some(Transfer {
             keep_selection,
@@ -293,7 +294,7 @@ impl View {
         )
     }
 
-    pub(super) async fn finish_transfer(&mut self, mut result: Result<()>) {
+    pub(super) async fn finish_transfer(&mut self, delivery: Result<Delivery>) {
         let Some(t) = self.transfer.take() else {
             return;
         };
@@ -306,6 +307,7 @@ impl View {
                 json!({"token":t.token,"closed":true}),
             );
         }
+        let mut result = delivery.map(|outcome| outcome.filter_queued(&mut self.early));
         if t.selection.is_none() {
             result = moke_desktop::transfer::finish(&t.original, t.cancel, t.bracket, result).await;
         }
@@ -345,7 +347,7 @@ impl View {
     }
 }
 #[cfg(test)]
-pub(super) async fn next(transfer: &mut Option<Transfer>) -> Result<()> {
+pub(super) async fn next(transfer: &mut Option<Transfer>) -> Result<Delivery> {
     match transfer {
         Some(t) if t.cancel.load(Ordering::Acquire) => Err("cancelled"),
         Some(t) => t.task.as_mut().await,

@@ -204,3 +204,60 @@ fn a_connection_waits_until_the_look_of_the_window_is_known() {
         .unwrap()
     });
 }
+
+#[test]
+fn remote_uploads_discard_queued_return() {
+    use crate::{
+        attachment::Attachment,
+        image::Image,
+        worker::tests::{FILES, command_view},
+    };
+    use moke_desktop::transfer::Delivery;
+
+    let kernel = Kernel::new();
+    let card = json!({"address":"example.org","user":"dev","tmux":false});
+    with_host(card, async |desktop, host| {
+        tokio::time::timeout(Duration::from_secs(15), async {
+            let mut view = command_view(&kernel).await;
+            view.shell.as_mut().unwrap().local = None;
+            view.stage = "ready";
+            view.login = Some(Login::new(
+                desktop.port.clone(),
+                host,
+                1,
+                desktop.catalog.clone(),
+                Default::default(),
+                |_, _| (),
+            ));
+            for attachment in [
+                Attachment::Files(vec![
+                    std::env::current_exe().unwrap().to_str().unwrap().into(),
+                ]),
+                Attachment::Image(Image::Png(vec![1])),
+            ] {
+                view.uploads = Some(Uploads::new(&kernel, Arc::new(|_| {})));
+                FILES.set(Some(attachment));
+                view.start_transfer(Action::Paste(1), 0, Default::default())
+                    .await
+                    .unwrap();
+                let enter = Key {
+                    message: 0x100,
+                    vk: 13,
+                    scan_flags: 1,
+                    modifiers: 0,
+                };
+                let stroke = input::Keys::default().claim(enter, false).unwrap();
+                view.action(&kernel, Message::Key(stroke)).await.unwrap();
+                assert_eq!(view.early.len(), 1);
+                let result = transfer::next(&mut view.transfer).await;
+                assert_eq!(result, Ok(Delivery::Upload));
+                view.finish_transfer(result).await;
+                assert!(view.early.is_empty());
+                view.uploads.take().unwrap().stop();
+            }
+            view.close(&kernel).await;
+        })
+        .await
+        .unwrap();
+    });
+}

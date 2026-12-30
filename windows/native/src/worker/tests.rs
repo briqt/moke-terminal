@@ -2,12 +2,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use super::*;
+use moke_desktop::transfer::Delivery;
 use std::{cell::RefCell, time::Duration};
 
 // Do not read or replace the interactive user's clipboard.
 thread_local! {
     pub(super) static COPIED: RefCell<String> = const {RefCell::new(String::new())};
-    static FILES: RefCell<Option<crate::attachment::Attachment>> = const {RefCell::new(None)};
+    pub(super) static FILES: RefCell<Option<crate::attachment::Attachment>> = const {RefCell::new(None)};
 }
 pub(super) async fn exchange(
     _: usize,
@@ -273,7 +274,7 @@ fn drag_copy_clears_selection_and_paste_reaches_shell() {
                     .unwrap();
                 }
                 let result = transfer::next(&mut view.transfer).await;
-                assert_eq!(result, Ok(()));
+                assert_eq!(result, Ok(Delivery::Inline));
                 view.finish_transfer(result).await;
                 assert!(!view.shared.selected.load(Ordering::Acquire));
                 assert_eq!(
@@ -480,7 +481,7 @@ fn paste_requires_the_original_decision_and_never_rereads_the_clipboard() {
             assert!(view.early.is_empty());
             assert_eq!(view.decide_paste(token, true).await, Err("stale"));
             let result = transfer::next(&mut view.transfer).await;
-            assert_eq!(result, Ok(()));
+            assert_eq!(result, Ok(Delivery::Inline));
             view.finish_transfer(result).await;
             wait_for_line(&mut view, "LAST").await;
             let rows: Vec<_> = view
@@ -753,7 +754,7 @@ fn dropped_files_and_clipboard_files_share_the_local_paste_path() {
                     .await
                     .unwrap();
                 let result = transfer::next(&mut v.transfer).await;
-                assert_eq!(result, Ok(()));
+                assert_eq!(result, Ok(Delivery::Inline));
                 v.finish_transfer(result).await;
             }
             // Only this explicit return should submit the whole line.

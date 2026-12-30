@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::local_shell::PathError;
+use crate::transfer::Delivery;
 use crate::unix::images;
 use std::path::Path;
 
@@ -92,13 +93,13 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         Ok(Reply::Now(None))
     }
 
-    pub(super) async fn attachment(&mut self, f: Focus, item: Attachment) -> Result<()> {
+    pub(super) async fn attachment(&mut self, f: Focus, item: Attachment) -> Result<Delivery> {
         let pane = self.target(f)?;
         if pane.transfer.is_some() {
             return Err("busy");
         }
         if pane.remote.is_some() {
-            return self.offer_upload(f, item).await;
+            return self.offer_upload(f, item).await.map(|()| Delivery::Upload);
         }
         let local = pane.paste_shell.clone().ok_or("stale")?;
         let cancel = self.shared.paste(f);
@@ -107,5 +108,6 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             Content::Local(local, item, self.isolated_home.clone()),
             cancel,
         )
+        .map(|()| Delivery::Inline)
     }
 }

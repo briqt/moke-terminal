@@ -112,7 +112,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             Work::Read(_, cancel, receiver, until) => {
                 self.await_clipboard(focus, cancel, receiver, until)
             }
-            Work::Drop(_, attachment) => self.attachment(focus, attachment).await,
+            Work::Drop(_, attachment) => self.attachment(focus, attachment).await.map(|_| ()),
             _ => return,
         };
         if let Err(code) = result

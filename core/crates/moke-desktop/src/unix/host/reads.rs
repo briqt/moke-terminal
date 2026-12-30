@@ -2,10 +2,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Reserve a position in the pane's normal input queue before asking a
-//! clipboard provider. Success releases later input in order. Failure drops
-//! it, including an Enter that might otherwise submit a partial command.
+//! clipboard provider. Only inline delivery releases later input in order.
+//! An orphaned Enter might otherwise submit a partial command.
 use super::content::{Attachment, Content};
 use super::*;
+use crate::transfer::Delivery;
 
 pub enum ClipboardData {
     Text(InputText),
@@ -79,7 +80,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             return;
         }
         p.transfer = None;
-        let early = std::mem::take(&mut p.early);
+        let mut early = std::mem::take(&mut p.early);
         if cancel.load(Ordering::Acquire) || self.target(f).is_err() {
             return;
         }
@@ -87,17 +88,20 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             Err(e) => Err(e),
             Ok(ClipboardData::Text(text)) if text.is_empty() => Err("no_text"),
             Ok(ClipboardData::Text(text)) if text.len() > 1024 * 1024 => Err("paste.too_large"),
-            Ok(ClipboardData::Text(text)) if f.question != 0 => {
-                self.write(f, None, Some(text)).await
-            }
-            Ok(ClipboardData::Text(text)) => self.paste(f, Content::Text(text), cancel),
+            Ok(ClipboardData::Text(text)) if f.question != 0 => self
+                .write(f, None, Some(text))
+                .await
+                .map(|()| Delivery::Inline),
+            Ok(ClipboardData::Text(text)) => self
+                .paste(f, Content::Text(text), cancel)
+                .map(|()| Delivery::Inline),
             Ok(_) if f.question != 0 => Err("no_text"),
             Ok(ClipboardData::Files(paths)) => self.attachment(f, Attachment::Files(paths)).await,
             Ok(ClipboardData::Picture(encode)) => {
                 self.attachment(f, Attachment::Picture(encode)).await
             }
         };
-        if let Err(e) = sent {
+        if let Err(e) = sent.map(|delivery| delivery.filter_queued(&mut early)) {
             if !matches!(e, "cancelled" | "no_text" | "stale") {
                 self.shared.events.notify(f.view, "error", json!(e));
             }
@@ -106,5 +110,89 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         for work in early {
             self.typed(work).await;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::unix::host::choices::tests::{alone, open};
+
+    fn queued_return(data: ClipboardData) {
+        alone(async |w| {
+            // A local PTY with a saved login exercises the remote input route
+            // without needing a server or a system clipboard.
+            open(w, 1).await;
+            let d = w.desktop;
+            let saved = json!({"address":"example.org","user":"dev","tmux":false});
+            let card = d
+                .catalog
+                .save(&saved, &AtomicBool::new(false))
+                .await
+                .unwrap();
+            let host = d.catalog.resolve(&card).await.unwrap();
+            let link = d.sessions.first(host.clone()).await.unwrap();
+            let pane = w.panes.get_mut(&1).unwrap();
+            let f = Focus {
+                view: 1,
+                binding: 1,
+                attempt: pane.attempt,
+                question: 0,
+            };
+            let login = Login::new(
+                d.port.clone(),
+                host,
+                f.attempt,
+                d.catalog.clone(),
+                Flag::default(),
+                |_, _| {},
+            );
+            pane.remote = Some((login, link));
+            w.active = f;
+            pane.show(true, f.binding, w.size).await;
+            pane.publish(&w.shared.events);
+            while w.shared.events.poll(&mut [0; 4096], &mut 0) == OK {}
+            let session = w.target(f).unwrap().session.clone();
+            let before = session.place().await.unwrap();
+            let (tx, mut rx) = mpsc::channel(8);
+            w.tx = tx.clone();
+            let client = Host {
+                tx,
+                shared: w.shared.clone(),
+                worker: None,
+            };
+            assert_eq!(client.begin_read(f, 1), OK);
+            let enter = VtInput::Physical {
+                key: "ENTER".into(),
+                modifiers: 0,
+            };
+            assert_eq!(client.key(f, enter), OK);
+            w.handle(rx.try_recv().unwrap()).await;
+            w.handle(rx.try_recv().unwrap()).await;
+            assert_eq!(w.panes[&1].early.len(), 1);
+            client.finish_read(1, Ok(data));
+            let loaded = tokio::time::timeout(WAIT, rx.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            w.handle(loaded).await;
+            assert!(w.uploads.contains_key(&1));
+            assert!(w.panes[&1].early.is_empty());
+            assert_eq!(session.place().await, Some(before));
+        });
+    }
+
+    #[test]
+    fn remote_files_discard_queued_return() {
+        queued_return(ClipboardData::Files(vec![
+            std::env::current_exe().unwrap().to_str().unwrap().into(),
+        ]));
+    }
+
+    #[test]
+    fn remote_image_discards_queued_return() {
+        queued_return(ClipboardData::Picture(Box::new(|| {
+            Ok(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01".to_vec())
+        })));
     }
 }

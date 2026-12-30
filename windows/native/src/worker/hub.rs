@@ -55,7 +55,7 @@ pub(super) struct Hub {
 #[allow(clippy::large_enum_variant)]
 enum Ready {
     Snapshot(usize, Result<Snapshot>),
-    Transfer(usize, Result<()>),
+    Transfer(usize, Result<moke_desktop::transfer::Delivery>),
     Sample(usize, (u64, crate::shell::Foreground)),
 }
 
