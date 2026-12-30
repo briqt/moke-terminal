@@ -189,6 +189,36 @@ extern "C" fn moke_appearance(app: *const App, dark: u8, high: u8) -> i32 {
 }
 
 #[unsafe(no_mangle)]
+extern "C" fn moke_front(app: *const App, front: u8) -> i32 {
+    enter(app, |h| h.front(front != 0))
+}
+
+/// The second line of a row. Takes no host and runs on any thread.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn moke_detail(
+    row: *const u8,
+    len: usize,
+    elapsed: u64,
+    chinese: i32,
+    out: *mut u16,
+    units: usize,
+) -> usize {
+    catch_unwind(AssertUnwindSafe(|| {
+        if row.is_null() || out.is_null() {
+            return 0;
+        }
+        let (row, out) = unsafe {
+            (
+                slice::from_raw_parts(row, len),
+                slice::from_raw_parts_mut(out, units),
+            )
+        };
+        crate::session::status::copy_detail(row, elapsed, chinese != 0, out)
+    }))
+    .unwrap_or(0)
+}
+
+#[unsafe(no_mangle)]
 extern "C" fn moke_surface(app: *const App, focus: Focus, g: Grid) -> i32 {
     enter(app, |h| {
         h.surface(

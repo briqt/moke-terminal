@@ -262,7 +262,7 @@ An explicit close never sends exit. A natural exit after input sends exit
 instead of leaving the session visible. Discard late events for removed views.
 
 ```json
-{"event":"session","view":2,"value":{"shell":"cmd","name":"Command Prompt","icon":"window_console_20_regular","clean":false,"title":"api (2)","userTitle":"","automaticTitle":"api","directory":"D:/api","phase":"ready","reason":"","detailCode":null,"mark":"none","bold":false,"detail":"directory","program":"","message":"","percent":null,"seconds":0,"exitCode":null}}
+{"event":"session","view":2,"value":{"shell":"cmd","name":"Command Prompt","icon":"window_console_20_regular","clean":false,"title":"api (2)","userTitle":"","automaticTitle":"api","directory":"D:/api","phase":"ready","reason":"","detailCode":null,"mark":"none","bold":false,"detail":"directory","program":"","message":"","percent":null,"seconds":0}}
 {"event":"fallback","view":2,"value":{"missing":"PowerShell","opened":"Windows PowerShell"}}
 {"event":"fallback","view":3,"value":{"host":true,"opened":"PowerShell"}}
 {"event":"storage","view":0,"value":"tooBroad"}
@@ -271,12 +271,9 @@ instead of leaving the session visible. Discard late events for removed views.
 mark is none, progress, attention, unread, failed, disconnected or ended.
 detail is directory, running, fullScreen, working, blocked, permission, answer,
 login, bell, notification, done, finished, failed, output, disconnected or ended.
-Show message first if nonempty. Otherwise working uses percent if present,
-then program. running uses program and seconds, fullScreen just program,
-done uses seconds, failed uses exitCode when present. For output or no status,
-use `idle` (display text only, defaulting to `directory`). Wrap the second line
-with `detailBefore` and `detailAfter` when present. Never use a title or idle
-text to launch a shell, navigate, or transfer a file.
+`moke_detail` words the second line from the whole value and the seconds since
+its event. Wrap that with `detailBefore` and `detailAfter`. Never use a title or
+idle text to launch a shell, navigate, or transfer a file.
 Storage warnings are tooBroad, unverified, recovered, read, write or
 layoutWrite. Failed writes also return status error with code write.
 

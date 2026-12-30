@@ -8,7 +8,10 @@ use super::{
 use crate::{
     control::Inbox,
     remote::{Login, sessions::Link},
-    session::seed,
+    session::{
+        seed,
+        status::{End, Status},
+    },
     unix::{Process, Started},
 };
 use moke_kernel::{
@@ -24,6 +27,10 @@ pub(super) struct Pane {
     pub name: String,
     pub shell: Option<String>,
     pub row: rows::Row,
+    pub status: Status,
+    /// Whether the window is in front, and whether the row went by that already.
+    pub attended: bool,
+    pub noticed: bool,
     /// Why it was never usable. A session that worked before it ended has none.
     pub reason: Option<&'static str>,
     id: String,
@@ -38,7 +45,6 @@ pub(super) struct Pane {
     monitor: tokio::task::JoinHandle<()>,
     pub context: Context,
     pub stage: Stage,
-    waiting: Option<(&'static str, u64)>,
     pub question: u64,
     pub dirty: bool,
     pub mouse: mouse::Mouse,
@@ -186,6 +192,9 @@ impl Pane {
             name,
             shell,
             row: Default::default(),
+            status: Default::default(),
+            attended: true,
+            noticed: false,
             reason: None,
             session,
             inbox,
@@ -196,7 +205,6 @@ impl Pane {
             opening: Some((command, cancel)),
             control_request: None,
             stage: Stage::Connecting,
-            waiting: None,
             context: Context::default(),
             size: w.size,
             dirty: false,
@@ -241,19 +249,30 @@ impl Pane {
             }
             _ => ("starting", "connecting"),
         };
-        let mut body = json!({"source":self.remote.as_ref().map_or("local",|(l,_)|l.host.card["source"].as_str().unwrap_or("saved")),
-            "name":self.name,"title":self.row.text.title,"idle":self.row.text.idle,"userTitle":self.row.custom,"automaticTitle":self.row.text.automatic_title,
-            "phase":phase,"stage":stage,"reason":self.reason.unwrap_or(""),"attempt":self.attempt,
-            "question":self.question,"paneSample":0});
+        let end = match &self.remote {
+            _ if !self.stage.terminal() => None,
+            Some(_) => Some(End::Disconnected),
+            None => Some(End::Ended),
+        };
+        let mut body = self
+            .status
+            .row(&self.row.text, &self.row.custom, end, self.seen());
+        body["source"] = match &self.remote {
+            Some((login, _)) => login.host.card["source"].clone(),
+            None => "local".into(),
+        };
+        body["name"] = self.name.clone().into();
+        body["phase"] = phase.into();
+        body["stage"] = stage.into();
+        body["reason"] = self.reason.unwrap_or("").into();
+        body["attempt"] = self.attempt.into();
+        body["question"] = self.question.into();
+        body["paneSample"] = 0.into();
         if let Some((login, link)) = &self.remote {
             if login.host.target.host.telnet {
                 login.describe_telnet(&mut body);
             } else if login.host.uses_mosh() {
                 body["protocol"] = "mosh".into();
-            }
-            if let Some((state, age)) = self.waiting {
-                body["moshWait"] = state.into();
-                body["moshSeconds"] = age.into();
             }
             if self.stage.terminal()
                 && let Some(detail) = login.detail()
@@ -280,8 +299,9 @@ impl Pane {
             body["rollbackFrom"] = self.rolled_back.into();
         }
         if body != self.last {
-            events.notify(self.view, "session", body.clone());
-            self.last = body;
+            self.last.clone_from(&body);
+            body["seconds"] = self.status.seconds().into();
+            events.notify(self.view, "session", body);
         }
     }
     pub fn update<W: Wake>(&mut self, events: &Events<W>, snap: Option<&Snapshot>) {
@@ -289,10 +309,6 @@ impl Pane {
             return;
         }
         self.collect_process();
-        if let Some(s) = snap {
-            self.row.observe(s);
-        }
-        self.waiting = crate::remote::mosh_wait(snap.and_then(|s| s.mosh));
         self.stage = snap.map_or(Stage::Failed, |s| s.stage);
         self.question = snap.map_or(0, |s| s.question);
         self.dirty |= snap.is_some();

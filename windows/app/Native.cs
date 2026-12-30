@@ -64,6 +64,26 @@ internal static unsafe partial class Native
         return length is > 0 and <= 512 ? new string(text, 0, length) : null;
     }
     [LibraryImport(Dll)]
+    private static partial nuint moke_detail(byte* row, nuint length, ulong elapsed, int chinese, char* text, nuint units);
+
+    // The second line of a session, so many seconds after its last event.
+    internal static string Detail(JsonElement row, long elapsed, bool chinese)
+    {
+        // Nothing has been told of a new session yet.
+        if (row.ValueKind == JsonValueKind.Undefined) return "";
+        byte[] data = System.Text.Encoding.UTF8.GetBytes(row.GetRawText());
+        var buffer = new char[512];
+        while (true)
+        {
+            int length;
+            fixed (byte* bytes = data)
+            fixed (char* text = buffer)
+                length = checked((int)moke_detail(bytes, (nuint)data.Length, (ulong)Math.Max(0, elapsed), chinese ? 1 : 0, text, (nuint)buffer.Length));
+            if (length <= buffer.Length) return new string(buffer, 0, length);
+            buffer = new char[length];
+        }
+    }
+    [LibraryImport(Dll)]
     private static partial int moke_update(byte* question, nuint length, byte* answer, nuint capacity, out nuint size);
 
     // Undefined if the question makes no sense.

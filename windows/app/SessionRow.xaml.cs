@@ -212,7 +212,7 @@ public sealed partial class SessionRow : UserControl
             : Remote?.Stage switch
         {
             // Which host it is matters most while the remote session is still to be chosen.
-            null or "ready" or "selecting" => Strings.Detail(State, (int)((Environment.TickCount64 - updated) / 1000)),
+            null or "ready" or "selecting" => Strings.Detail(State, (Environment.TickCount64 - updated) / 1000),
             "disconnected" => Strings.Disconnected,
             var stage => Strings.LoginStage(stage)
         };

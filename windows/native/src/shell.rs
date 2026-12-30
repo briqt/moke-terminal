@@ -37,20 +37,7 @@ use windows::Win32::{
 };
 use windows_core::{BOOL, HRESULT};
 
-#[derive(Clone, Default, PartialEq, Eq, Debug)]
-pub struct Foreground {
-    pub program: String,
-    pub directory: Option<String>,
-    pub unknown: bool,
-}
-impl Foreground {
-    pub fn unknown() -> Self {
-        Self {
-            unknown: true,
-            ..Self::default()
-        }
-    }
-}
+pub use moke_desktop::session::status::Foreground;
 
 #[derive(Debug)]
 struct Child {

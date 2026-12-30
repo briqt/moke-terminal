@@ -900,7 +900,7 @@ async fn serve(
             d.generated(bytes, Source::Login);
         }
         d.expire_predictions();
-        if d.status.settle(d.context.visible, d.now()) {
+        if d.status.settle(d.looked_at(), d.now()) {
             d.dirty();
         }
         if std::mem::take(&mut d.unsettled) {

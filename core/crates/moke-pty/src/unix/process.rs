@@ -97,6 +97,47 @@ pub(super) fn directory(pid: u32) -> Option<std::path::PathBuf> {
     path.is_absolute().then_some(path)
 }
 
+/// The name of a process group is that of its first process. In a pipeline that one may have
+/// ended before the others, which are children of the shell as well.
+pub(super) fn name(group: i32, shell: u32) -> Option<String> {
+    program(group).or_else(|| members(group, shell).into_iter().find_map(program))
+}
+
+#[cfg(target_os = "linux")]
+fn program(pid: i32) -> Option<String> {
+    let name = std::fs::read_to_string(format!("/proc/{pid}/comm")).ok()?;
+    let name = name.trim_end_matches('\n');
+    (!name.is_empty()).then(|| name.to_owned())
+}
+
+#[cfg(target_os = "linux")]
+fn members(group: i32, shell: u32) -> Vec<i32> {
+    let children = std::fs::read_to_string(format!("/proc/{shell}/task/{shell}/children"));
+    let children = children.unwrap_or_default();
+    let pids = children.split_whitespace().filter_map(|pid| pid.parse().ok());
+    // SAFETY: only asks for the group of a process, which may have ended.
+    pids.filter(|pid| unsafe { libc::getpgid(*pid) } == group).collect()
+}
+
+#[cfg(target_os = "macos")]
+fn program(pid: i32) -> Option<String> {
+    let mut name = [0u8; 64];
+    // SAFETY: the kernel writes at most as many bytes as there are.
+    let n = unsafe { libc::proc_name(pid, name.as_mut_ptr().cast(), name.len() as u32) };
+    let name = name.get(..usize::try_from(n).ok()?)?;
+    (!name.is_empty()).then(|| String::from_utf8_lossy(name).into_owned())
+}
+
+#[cfg(target_os = "macos")]
+fn members(group: i32, _: u32) -> Vec<i32> {
+    let mut pids = [0i32; 32];
+    let size = size_of_val(&pids) as libc::c_int;
+    // SAFETY: the kernel writes at most size bytes and says how many processes that are.
+    let n = unsafe { libc::proc_listpgrppids(group, pids.as_mut_ptr().cast(), size) };
+    let n = usize::try_from(n).unwrap_or_default().min(pids.len());
+    pids[..n].iter().copied().filter(|pid| *pid > 0).collect()
+}
+
 pub(super) fn foreground(fd: RawFd) -> i32 {
     // SAFETY: the PTY master belongs to the device worker.
     unsafe { libc::tcgetpgrp(fd) }

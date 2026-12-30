@@ -186,12 +186,12 @@ internal static unsafe class Program
             using var doc = JsonDocument.Parse(json);
             return Strings.Detail(doc.RootElement, 0);
         }
-        if (Detail("""{"detail":"blocked","message":"Continue?"}""") != "Continue?" ||
+        // A session that nothing is known of yet.
+        if (Strings.Detail(default, 0) != "" ||
+            Detail("""{"detail":"blocked","message":"Continue?"}""") != "Continue?" ||
             Detail("""{"detail":"working","program":"build","percent":0}""") != "0%" ||
             Detail("""{"detail":"working","program":"build","percent":null}""") != "build" ||
-            Detail("""{"detail":"output","directory":"D:/src"}""") != "D:/src" ||
-            !Detail("""{"detail":"failed","exitCode":4294967295}""").Contains("4294967295") ||
-            Detail("""{"detail":"failed","exitCode":null}""").Contains('0'))
+            Detail($$"""{"detail":"output","directory":"{{new string('/', 900)}}"}""").Length != 900)
             throw new Exception("Session detail mismatch");
     }
 

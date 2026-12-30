@@ -58,7 +58,7 @@ impl Hub {
             let v = &mut self.views[i];
             let pane = initial.pane;
             v.custom.clone_from(&pane.title);
-            v.directory.clone_from(&pane.dir);
+            v.status.directory.clone_from(&pane.dir);
             v.phase = "failed";
             let mut row =
                 json!({"view":id,"title":pane.title,"start":initial.action==Launch::Start});
@@ -127,7 +127,7 @@ impl Hub {
                     v.link.as_deref(),
                     v.item["id"].as_str(),
                     &v.custom,
-                    &v.directory,
+                    &v.status.directory,
                 ) else {
                     return;
                 };

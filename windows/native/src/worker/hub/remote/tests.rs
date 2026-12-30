@@ -27,7 +27,7 @@ fn local(hub: &mut Hub, id: u64, shell: &str, directory: &str) {
     let i = hub.ensure(id);
     let v = &mut hub.views[i];
     v.item = json!({"id":shell,"name":shell});
-    v.directory = directory.into();
+    v.status.directory = directory.into();
     v.phase = "ready";
 }
 

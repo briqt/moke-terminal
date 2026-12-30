@@ -52,6 +52,28 @@ async fn controlling_terminal_resizes_edits_utf8_and_drains_the_final_write() {
 }
 
 #[tokio::test]
+async fn the_program_in_front_has_a_name_even_if_the_first_of_a_pipeline_has_ended() {
+    timeout(LIMIT, async {
+        let program = script("set -m; printf READY; read -r line; true | sleep 1; printf AGAIN; read -r line");
+        let (control, mut output, mut input) = spawn(&program, SIZE).unwrap();
+        through(&mut output, "READY").await;
+        let process = control.process();
+        assert_eq!(process.program().await.as_deref(), Some(""));
+        input.write(b"\r").await.unwrap();
+        while process.program().await.as_deref() != Some("sleep") {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(process.program().await.as_deref(), Some("sleep"));
+        through(&mut output, "AGAIN").await;
+        assert_eq!(process.program().await.as_deref(), Some(""));
+        control.close();
+        control.exited().await;
+        assert_eq!(process.program().await, None);
+    }).await.unwrap()
+}
+
+#[tokio::test]
 async fn closing_bypasses_blocked_io_and_reaps_a_child_ignoring_hangup() {
     timeout(LIMIT, async {
         let program = script("trap '' HUP; printf READY; while :; do printf '0123456789'; done");

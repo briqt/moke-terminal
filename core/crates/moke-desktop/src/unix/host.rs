@@ -161,7 +161,9 @@ struct Command {
 enum Work {
     Command(Command),
     Appearance(bool, bool),
-    Directory(u64, u64, Option<String>),
+    /// Whether the window is the one that the user looks at.
+    Front(bool),
+    Sampled(u64, u64, crate::session::status::Foreground),
     Surface(Focus, Size),
     Pointer(Focus, u64, Pointer),
     DragTick,
@@ -326,6 +328,10 @@ impl<W: Wake + Send + Sync + 'static> Host<W> {
     pub fn appearance(&self, dark: bool, system_high: bool) -> i32 {
         self.post(Work::Appearance(dark, system_high))
     }
+    /// What happens in a session on show is news as well while the window is not in front.
+    pub fn front(&self, front: bool) -> i32 {
+        self.post(Work::Front(front))
+    }
     pub fn surface(&self, focus: Focus, size: Size) -> i32 {
         if focus.view != 0
             && (focus.view >= PREVIEW
@@ -426,6 +432,7 @@ struct Window<'a, W> {
     /// the window reports it. No session starts before that, as its program can ask for the
     /// colors at once.
     look: Option<(bool, bool)>,
+    front: bool,
     /// What is ready to open and waits for the look.
     prepared: Vec<(u64, u64, Result<open::Found>)>,
     shared: &'a Arc<Shared<W>>,
@@ -460,6 +467,7 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
             starting: HashMap::new(),
             desktop,
             look: None,
+            front: true,
             prepared: vec![],
             marks: Default::default(),
             home: String::new(),
@@ -638,9 +646,15 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
                     Err(code) => events.complete(id, Err(code)),
                 }
             }
-            Work::Directory(view, attempt, path) => {
+            Work::Front(front) => {
+                self.front = front;
+                for p in self.panes.values_mut() {
+                    p.attend(front).await;
+                }
+            }
+            Work::Sampled(view, attempt, found) => {
                 if let Some(p) = self.panes.get_mut(&view).filter(|p| p.attempt == attempt) {
-                    p.row.directory(path);
+                    p.sampled(&self.tx, found);
                 }
             }
             Work::Update(view, attempt, snap, ack) => {
@@ -663,7 +677,10 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
                         });
                     }
                     if let Some(s) = snap.as_ref() {
-                        p.inspect_directory(&self.tx, s);
+                        let (remote, seen) = (p.remote.is_some(), p.seen());
+                        if p.status.observe(s, remote, seen) || opened {
+                            p.inspect(&self.tx);
+                        }
                     }
                 }
                 let _ = ack.send(());
@@ -693,7 +710,7 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
                 if c.args.get("attempt").is_some_and(|a| *a != p.attempt) {
                     return Err("stale");
                 }
-                p.row.rename(&c.args)?;
+                p.rename(&c.args)?;
                 self.labels();
                 Ok(Reply::Now(None))
             }

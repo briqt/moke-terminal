@@ -59,7 +59,7 @@ impl Stamp {
     pub fn current(self, v: &View) -> bool {
         self.view == v.id
             && self.owner == v.shell.as_ref().map(|s| s.op.serial)
-            && self.epoch == v.status.epoch
+            && self.epoch == v.look.epoch
     }
 }
 pub(super) struct Target {
@@ -74,7 +74,7 @@ impl Target {
             stamp: Stamp {
                 view: v.id,
                 owner: v.shell.as_ref().map(|s| s.op.serial),
-                epoch: v.status.epoch,
+                epoch: v.look.epoch,
             },
             control: v.shell.as_ref().and_then(|s| s.control.clone()),
             kind: v.item["kind"].as_str().unwrap_or("").into(),
@@ -141,8 +141,8 @@ pub(super) async fn next(work: &mut Vec<Batch>) -> (Batch, Vec<Foreground>) {
 }
 impl View {
     pub(super) fn start_probe(&mut self) {
-        self.status.due = None;
-        if self.status.probe.is_some() {
+        self.look.due = None;
+        if self.look.probe.is_some() {
             self.changed_io();
             return;
         }
@@ -152,7 +152,7 @@ impl View {
         let target = Target::new(self);
         let epoch = target.stamp.epoch;
         let mut task = bounded(move |_| target.inspect(true));
-        self.status.probe = Some(Box::pin(async move {
+        self.look.probe = Some(Box::pin(async move {
             (
                 epoch,
                 task.as_mut().await.unwrap_or_else(Foreground::unknown),
@@ -162,24 +162,24 @@ impl View {
     pub(super) fn report_directory(&mut self, path: String) {
         // A newer prompt supersedes both periodic observations and any
         // earlier prompt awaiting its check for a foreground child.
-        self.status.invalidate();
-        self.status.reported = Some(path);
+        self.look.invalidate();
+        self.look.reported = Some(path);
         self.start_probe();
     }
     pub(super) async fn sampled(&mut self, kernel: &Kernel, epoch: u64, result: Foreground) {
-        if epoch != self.status.epoch {
+        if epoch != self.look.epoch {
             return;
         }
-        self.status.probe = None;
+        self.look.probe = None;
         let running = !result.program.is_empty();
-        if let Some(path) = self.status.reported.take()
+        if let Some(path) = self.look.reported.take()
             && !running
             && !result.unknown
         {
-            self.directory = path;
+            self.status.directory = path;
             self.status.changed = true;
         }
-        self.apply_sample(result);
+        self.status.sample(result, self.on_show);
         if let Some(k) = self.shift_enter.take() {
             self.consumed.insert(k.vk);
             let input = if running {
@@ -209,7 +209,7 @@ mod tests {
             let mut v = View::new(Shared::new(Wake(0)), draw, Default::default());
             let stale = Target::new(&v).stamp;
             v.report_directory("new".into());
-            let epoch = v.status.epoch;
+            let epoch = v.look.epoch;
             v.sampled(&kernel, epoch, Foreground::default()).await;
             assert!(!stale.current(&v));
             v.sampled(
@@ -222,7 +222,7 @@ mod tests {
                 },
             )
             .await;
-            assert_eq!(v.visible_directory(), "new");
+            assert_eq!(v.status.place(), "new");
         });
     }
     #[test]

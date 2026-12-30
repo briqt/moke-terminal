@@ -202,7 +202,8 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             self.clear_screen();
             pane.show(true, self.active.binding, self.size).await;
         }
-        pane.row.dirty = true;
+        pane.attend(self.front).await;
+        pane.status.changed = true;
         if let Some(mut previous) = previous {
             pane.row.custom.clone_from(&previous.row.custom);
             if self.active.view == view {
@@ -290,7 +291,8 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
     async fn back(&mut self, mut previous: Pane, pane: &Pane) {
         let view = previous.view;
         previous.row.custom.clone_from(&pane.row.custom);
-        previous.row.dirty = true;
+        previous.status.changed = true;
+        previous.attend(self.front).await;
         if self.active.view == view {
             self.clear_screen();
             previous.show(true, self.active.binding, self.size).await;

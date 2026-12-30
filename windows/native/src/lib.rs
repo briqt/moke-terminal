@@ -672,6 +672,32 @@ pub unsafe extern "C" fn moke_message(
     }))
     .unwrap_or(0)
 }
+/// Copy the second line of a row, so many seconds after its session event. Returns its length in
+/// UTF-16 units; if that is more than there is room for, nothing is copied. Zero if the row is not
+/// valid. Takes no host and runs on any thread.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn moke_detail(
+    row: *const u8,
+    len: usize,
+    elapsed: u64,
+    chinese: i32,
+    out: *mut u16,
+    units: usize,
+) -> usize {
+    catch_unwind(AssertUnwindSafe(|| {
+        if row.is_null() || out.is_null() {
+            return 0;
+        }
+        let (row, out) = unsafe {
+            (
+                slice::from_raw_parts(row, len),
+                slice::from_raw_parts_mut(out, units),
+            )
+        };
+        moke_desktop::session::status::copy_detail(row, elapsed, chinese != 0, out)
+    }))
+    .unwrap_or(0)
+}
 /// Where a failure is shown: 0 nowhere, 1 in place, 2 over the page.
 /// Takes no host and runs on any thread.
 #[unsafe(no_mangle)]

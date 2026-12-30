@@ -22,6 +22,7 @@ mod osc52;
 mod probe;
 mod recent;
 mod status;
+use moke_desktop::session::status::Status;
 #[cfg(test)]
 pub(crate) mod tests;
 mod transfer;
@@ -115,12 +116,10 @@ struct Previous {
     reason: &'static str,
     detail_code: Option<i32>,
     item: Value,
-    directory: String,
     home: String,
-    title: String,
     cropped: i32,
     typed: bool,
-    status: status::Status,
+    status: Status,
 }
 struct View {
     restore: Option<moke_desktop::window::Pane>,
@@ -152,12 +151,12 @@ struct View {
     remote_name: String,
     destination: &'static str,
     item: Value,
-    directory: String,
     home: String,
     custom: String,
     // The group and title that this row is numbered by.
     numbered: Option<(String, String)>,
-    status: status::Status,
+    look: status::Look,
+    status: Status,
     detail_code: Option<i32>,
     last: Value,
     mouse: u32,
@@ -174,10 +173,12 @@ struct View {
     frame: Option<Arc<Frame>>,
     /// The colors which that picture was taken with.
     taken: Arc<Colors>,
-    title: String,
     typed: bool,
     focus: bool,
+    /// The terminal is in the window in front, where the user looks.
     on_show: bool,
+    /// It can be seen, in whatever window is in front.
+    in_sight: bool,
     window_lease: Arc<AtomicBool>,
     preedit: String,
     anchor: Option<Mark>,
@@ -244,10 +245,10 @@ impl View {
             remote_list: Value::Null,
             remote_name: String::new(),
             destination: "",
-            directory: String::new(),
             home: String::new(),
             custom: String::new(),
             numbered: None,
+            look: Default::default(),
             status: Default::default(),
             detail_code: None,
             last: Value::Null,
@@ -262,10 +263,10 @@ impl View {
             early: Vec::new(),
             shift_enter: None,
             frame: None,
-            title: String::new(),
             typed: false,
             focus: false,
             on_show: false,
+            in_sight: false,
             preedit: String::new(),
             anchor: None,
             end: None,
@@ -297,13 +298,12 @@ impl View {
             reason: self.reason,
             detail_code: self.detail_code,
             item: self.item.clone(),
-            directory: self.directory.clone(),
             home: self.home.clone(),
-            title: self.title.clone(),
             cropped: self.cropped,
             typed: self.typed,
-            status: std::mem::take(&mut self.status),
+            status: self.status.take(),
         }));
+        self.look = Default::default();
     }
     /// The picture from before a retry stays when that fails.
     fn show_previous(&mut self) {
@@ -333,12 +333,11 @@ impl View {
         self.reason = old.reason;
         self.detail_code = old.detail_code;
         self.item = old.item;
-        self.directory = old.directory;
         self.home = old.home;
-        self.title = old.title;
         self.cropped = old.cropped;
         self.typed = old.typed;
         self.status = old.status;
+        self.look = Default::default();
         self.status.changed = true;
         self.last = Value::Null;
         self.paint();
@@ -433,8 +432,8 @@ impl View {
         };
         self.finish_transfer(Err(reason)).await;
         self.updates = None;
-        self.status.invalidate();
-        self.status.reported = None;
+        self.look.invalidate();
+        self.look.reported = None;
         self.shift_enter = None;
         self.early.clear();
         self.finish_open(Err(reason));
@@ -1025,7 +1024,7 @@ impl View {
             && self.shell.is_some()
         {
             self.shift_enter = Some(k);
-            self.status.invalidate();
+            self.look.invalidate();
             self.start_probe();
             return Ok(());
         }

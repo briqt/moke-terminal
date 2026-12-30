@@ -54,6 +54,7 @@ enum Request {
     Write(Vec<u8>, oneshot::Sender<io::Result<()>>),
     Resize(Size, oneshot::Sender<io::Result<()>>),
     Foreground(oneshot::Sender<Foreground>),
+    Program(oneshot::Sender<Option<String>>),
     Directory(oneshot::Sender<Option<std::path::PathBuf>>),
 }
 
@@ -161,14 +162,17 @@ impl Process {
 
     /// Ask the worker while it still owns the child, before the PID can be reused.
     pub async fn directory(&self) -> Option<std::path::PathBuf> {
+        self.ask(Request::Directory).await
+    }
+    /// The name of the program in front, empty if that is the child itself.
+    pub async fn program(&self) -> Option<String> {
+        self.ask(Request::Program).await
+    }
+    async fn ask<T>(&self, request: impl FnOnce(oneshot::Sender<Option<T>>) -> Request) -> Option<T> {
         let inner = self.device.upgrade()?;
-        tokio::time::timeout(
-            std::time::Duration::from_millis(300),
-            inner.queue.call(Request::Directory),
-        )
-        .await
-        .ok()?
-        .ok()?
+        let answer = inner.queue.call(request);
+        let answer = tokio::time::timeout(std::time::Duration::from_millis(300), answer);
+        answer.await.ok()?.ok()?
     }
 
     /// Published only after wait has collected the child.
@@ -330,6 +334,13 @@ impl Worker {
                             ..=0 => Foreground::Unknown,
                             id if id == child.id() as i32 => Foreground::Idle,
                             _ => Foreground::Running,
+                        });
+                    }
+                    Request::Program(reply) => {
+                        let _ = reply.send(match process::foreground(fd) {
+                            ..=0 => None,
+                            id if id == child.id() as i32 => Some(String::new()),
+                            group => process::name(group, child.id()),
                         });
                     }
                     Request::Resize(size, reply) => {

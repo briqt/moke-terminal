@@ -146,38 +146,5 @@ internal static partial class Strings
         }
     }
 
-    internal static string Detail(JsonElement state, int elapsed)
-    {
-        if (state.Str("source") == "saved" && state.Str("stage") is "connecting" or "trust" or "login" or "asking" or "opening")
-            return LoginStage(state.Str("stage"));
-        if (state.Str("message") is { Length: > 0 } text) return text;
-        var program = state.Str("program");
-        var seconds = (long)state.Int("seconds") + elapsed;
-        string duration = seconds < 60 ? (Zh ? $"{seconds} 秒" : $"{seconds} s") :
-            seconds < 3600 ? (Zh ? $"{seconds / 60} 分钟" : $"{seconds / 60} min") :
-            Zh ? $"{seconds / 3600} 小时" : $"{seconds / 3600} h";
-        string detail = state.Str("detail") switch
-        {
-            "running" => $"{program} · {duration}",
-            "fullScreen" => program,
-            "working" when state.Field("percent").ValueKind == JsonValueKind.Number => $"{state.Int("percent")}%",
-            "working" => program,
-            "blocked" => Zh ? "需要处理" : "Needs attention",
-            "permission" => Zh ? "等待授权" : "Waiting for permission",
-            "answer" => Zh ? "等待回答" : "Waiting for an answer",
-            "login" => Zh ? "等待登录" : "Waiting for login",
-            "bell" => Zh ? "响铃" : "Bell",
-            "notification" => Zh ? "通知" : "Notification",
-            "done" => Zh ? $"已完成 · {duration}前" : $"Done · {duration} ago",
-            "finished" => Zh ? "命令已结束" : "Command finished",
-            "failed" when state.Field("exitCode").ValueKind == JsonValueKind.Number =>
-                Zh ? $"失败 · 退出码 {state.Field("exitCode")}" : $"Failed · exit code {state.Field("exitCode")}",
-            "failed" => Zh ? "失败" : "Failed",
-            "disconnected" => Zh ? "已断开" : "Disconnected",
-            "ended" => Zh ? "已结束" : "Ended",
-            _ => ""
-        };
-        if (detail.Length != 0) return detail;
-        return state.Str("idle") is { Length: > 0 } idle ? idle : state.Str("directory");
-    }
+    internal static string Detail(JsonElement state, long elapsed) => Native.Detail(state, elapsed, Zh);
 }

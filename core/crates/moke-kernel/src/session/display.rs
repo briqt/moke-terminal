@@ -210,6 +210,7 @@ pub struct Display {
     pub(crate) size: Size,
     pub(crate) queue: Writes,
     pub(crate) context: Context,
+    pub(super) attended: bool,
     pub(super) place: Arc<Mutex<InputPlace>>,
     pub(crate) token: u64,
     pub(crate) nonce: Option<String>,
@@ -286,6 +287,7 @@ impl Display {
             update,
             changed,
             context: Context::default(),
+            attended: true,
             console: false,
             place: Arc::default(),
             token: 0,
@@ -639,7 +641,7 @@ impl Display {
             let _ = receipt.send(InputResult::Stale);
         }
         self.context = context;
-        self.focus.seen(context.visible, self.now());
+        self.focus.seen(self.looked_at(), self.now());
         if visibility {
             self.publish_view();
         }
@@ -650,6 +652,17 @@ impl Display {
             self.feed(vec![])?;
         }
         Ok(())
+    }
+    /// Whether the window of a terminal on show is the one in front. Until told otherwise it is.
+    /// Only the program and what counts as news hear of it: the terminal is on show as before.
+    pub fn attend(&mut self, attended: bool) {
+        if self.attended != attended {
+            self.attended = attended;
+            self.focus.seen(self.looked_at(), self.now());
+        }
+    }
+    pub(super) fn looked_at(&self) -> bool {
+        self.context.visible && self.attended
     }
     pub fn control(&mut self, m: Mutation) -> moke_vt::Result<()> {
         match m {

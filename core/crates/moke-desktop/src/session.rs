@@ -3,6 +3,8 @@
 
 //! What every terminal session of a desktop app has in common.
 
+pub mod status;
+
 use moke_domain::{EffectiveTarget, RouteAuth, RouteEndpoint, RouteHost};
 use moke_kernel::session::Seed;
 use moke_vt::{Palette, Size};

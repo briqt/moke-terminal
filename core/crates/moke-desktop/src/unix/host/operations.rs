@@ -85,7 +85,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                 self.hidden.insert(view, operations::deadline());
                 self.cancel_choices(false).await;
                 for other in self.panes.values_mut() {
-                    other.row.dirty = true;
+                    other.status.changed = true;
                 }
                 events.notify(view, "hidden", Value::Null);
                 return Ok(Reply::Now(Some(json!({"undo":true}))));
@@ -103,7 +103,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         let p = self.panes.get_mut(&view).ok_or("expired")?;
         self.hidden.remove(&view);
         self.shared.events.notify(view, "reopened", Value::Null);
-        p.row.dirty = true;
+        p.status.changed = true;
         p.last = Value::Null;
         p.publish(&self.shared.events);
         if let Some((login, _)) = &p.remote

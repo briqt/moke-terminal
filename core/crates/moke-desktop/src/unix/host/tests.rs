@@ -892,6 +892,74 @@ fn rows_take_their_words_from_the_shared_rule() {
 }
 
 #[test]
+fn a_row_tells_what_goes_on_while_nobody_looks() {
+    let mut p = Probe::new("marks");
+    let shows = |mark: &'static str, detail: &'static str| {
+        move |p: &Probe| p.rows[&1]["mark"] == mark && p.rows[&1]["detail"] == detail
+    };
+    let first = p.shell(1);
+    p.answers(first, "work");
+    p.enter(first, "sleep 1");
+    // For a moment it is still a copy of the shell.
+    p.until("runs", |p| {
+        p.rows[&1]["detail"] == "running" && p.rows[&1]["program"] == "sleep"
+    });
+    p.shell(2);
+    p.until("ended", shows("unread", "finished"));
+    let first = p.show(1);
+    p.until("looked at", shows("none", "directory"));
+
+    // The window is still there to see, but the user is somewhere else.
+    let done = "\\033]7501;state=done:app=build:msg=T0s\\007";
+    let gone = "\\033]7501;state=clear\\007";
+    p.enter(first, "sleep 1; printf '\\007'");
+    assert_eq!(p.host.front(false), OK);
+    p.until("bell", shows("attention", "bell"));
+    assert!(p.shown.1.contains("sleep 1; printf"));
+    assert_eq!(p.host.front(true), OK);
+    p.until("heard", shows("none", "directory"));
+    p.enter(
+        first,
+        &format!("sleep 1; printf '{done}'; read -r x; printf '{gone}'"),
+    );
+    assert_eq!(p.host.front(false), OK);
+    p.until("done", shows("unread", "done"));
+    let row = p.rows[&1].clone();
+    assert_eq!(
+        (&row["program"], &row["message"]),
+        (&json!("build"), &json!("OK"))
+    );
+    std::thread::sleep(Duration::from_millis(1200));
+    p.call(json!({"op":"shells"}));
+    assert_eq!(p.rows[&1]["mark"], "unread", "it stays while nobody looks");
+    assert_eq!(p.host.front(true), OK);
+    p.until("read", |p| p.rows[&1]["mark"] == "none");
+    p.enter(first, "");
+    p.until("at the prompt", shows("none", "directory"));
+
+    // One that was killed takes back nothing. What it needed is over all the same, whatever
+    // else is written there.
+    let needs = "printf '\\033]7501;state=blocked:app=build\\007'";
+    p.enter(
+        first,
+        &format!("(sleep 4; echo la''te) & sh -c \"{needs}; sleep 2; kill -9 \\$\\$\""),
+    );
+    p.until("needs the user", shows("attention", "blocked"));
+    p.until("killed", shows("none", "directory"));
+    p.until("written later", |p| p.shown.1.contains("late"));
+    std::thread::sleep(Duration::from_millis(400));
+    p.call(json!({"op":"shells"}));
+    assert_eq!(p.rows[&1]["mark"], "none", "still over");
+
+    // A program tells what it does in its title. That of a shell at its prompt says less.
+    p.enter(first, "printf '\\033]0;Index tests\\007'; sleep 1");
+    p.until("title", |p| p.rows[&1]["title"] == "Index tests");
+    p.until("own words again", |p| p.rows[&1]["title"] != "Index tests");
+    p.enter(first, "exit");
+    p.until("over", shows("ended", "ended"));
+}
+
+#[test]
 fn a_host_that_refuses_is_told_apart_from_one_that_hung_up() {
     let mut p = Probe::new("refused");
     let refusing = std::net::TcpListener::bind("127.0.0.1:0").unwrap();

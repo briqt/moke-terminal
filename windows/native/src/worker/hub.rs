@@ -101,7 +101,7 @@ async fn next(views: &mut [View], cursor: usize) -> Ready {
                     return Poll::Ready(Ready::Transfer(i, result));
                 }
             }
-            if let Some(task) = v.status.probe.as_mut()
+            if let Some(task) = v.look.probe.as_mut()
                 && let Poll::Ready(sample) = task.as_mut().poll(cx)
             {
                 return Poll::Ready(Ready::Sample(i, sample));
@@ -238,7 +238,7 @@ impl Hub {
                     [
                         v.expires,
                         v.dirty.then_some(v.frame_due),
-                        v.status.due,
+                        v.look.due,
                         v.attachment.as_ref().map(Attachment::wake),
                     ]
                 })
@@ -373,7 +373,7 @@ impl Hub {
             if let Some(link) = v.link.as_ref().filter(|l| l.enabled) {
                 link.visibility(
                     &kernel.port,
-                    (v.on_show || v.phase == "attaching") && v.expires.is_none() && !v.removed,
+                    (v.in_sight || v.phase == "attaching") && v.expires.is_none() && !v.removed,
                     v.stage == "selecting",
                 )
                 .await;
@@ -440,7 +440,7 @@ impl Hub {
                 self.active = 0;
                 self.draw.send_replace(None);
             }
-            if v.status.due.is_some_and(|at| now >= at) {
+            if v.look.due.is_some_and(|at| now >= at) {
                 v.start_probe();
             }
             changed |= v.status.changed || v.removed;
@@ -802,7 +802,7 @@ impl Hub {
                     if let Some(field) = operations::open_from(&mut job.args, origin)?
                         && let Some(source) = source
                     {
-                        job.args[field] = json!(source.visible_directory());
+                        job.args[field] = json!(source.status.place());
                         if source.shell.is_some() {
                             target = Some(probe::Target::new(source));
                         }
@@ -815,7 +815,7 @@ impl Hub {
                         return Err("busy");
                     }
                     job.args["shell"] = v.item["id"].clone();
-                    job.args["directory"] = json!(v.directory);
+                    job.args["directory"] = json!(v.status.directory);
                     job.args["restored"] = v.restore.is_some().into();
                     i
                 } else {
@@ -841,12 +841,12 @@ impl Hub {
                 }
                 if op == Op::Restart {
                     v.select(false);
-                    v.title.clear();
                     v.early.clear();
                     v.cropped = 0;
                     v.mouse = 0;
                 }
-                v.status = Default::default();
+                v.look = Default::default();
+                v.status.restart();
                 v.detail_code = None;
                 v.opening = Some((id, job.cancel.clone()));
                 v.phase = "starting";
@@ -1041,7 +1041,7 @@ impl Hub {
                     .first()
                     .filter(|_| source.current(v))
                     .and_then(|s| s.directory.as_deref())
-                    .unwrap_or_else(|| v.visible_directory());
+                    .unwrap_or_else(|| v.status.place());
                 job.args[field] = json!(directory);
             }
             if self.jobs.send(job).is_err() {
@@ -1178,7 +1178,7 @@ impl Hub {
         v.restore = None;
         v.item = item;
         v.home = home;
-        v.directory = launch
+        v.status.directory = launch
             .options
             .program
             .directory
