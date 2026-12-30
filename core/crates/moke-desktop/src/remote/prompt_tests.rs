@@ -387,6 +387,17 @@ fn clear_only_the_record_shown_for_the_rejected_hop() {
             // Forgetting an already absent key is idempotent.
             pinned.clear_fingerprint(3, true, "a", &flag).await.unwrap();
             assert!(outer.change().is_none());
+            // Once a later attempt was refused, neither the hop nor the record is told.
+            assert!(pinned.on_jump());
+            pinned.forget();
+            assert!(!pinned.on_jump());
+            let forgotten = changed(false).await;
+            forgotten.forget();
+            assert!(forgotten.change().is_none());
+            assert_eq!(
+                forgotten.clear_fingerprint(1, false, "b", &flag).await,
+                Err("stale")
+            );
             let (bytes, _) = cat.read(Block::Trust).await.unwrap();
             assert_eq!(parse(bytes.as_ref()).unwrap(), json!({"inner:22":"b"}));
             inner.clear_fingerprint(1, false, "b", &flag).await.unwrap();

@@ -262,7 +262,7 @@ import Network
 
     private static func exercise() throws {
         let args = CommandLine.arguments
-        try require(args.count == 3 || args.count == 6, "output directory, optional port, user and fingerprint")
+        try require([3, 6, 7].contains(args.count), "output directory, optional port, user, fingerprint and that of another key")
         let directory = URL(fileURLWithPath: args[2], isDirectory: true)
         let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: false,
@@ -530,7 +530,7 @@ import Network
         try checkFingerprintNotice(workspace, original)
         log("Isolated SSH cards, unavailable routes and replacement notification passed")
         var fixturePassword = ""
-        if args.count == 6 {
+        if args.count > 3 {
             guard let port = UInt16(args[3]), isatty(STDIN_FILENO) == 0, let password = readLine() else {
                 throw Failure.failed("fixture")
             }
@@ -566,7 +566,7 @@ import Network
         try require(!text.contains("leak"), "late commit")
         try capture(workspace, directory.appendingPathComponent("second.png"))
         var remoteCard: Payload?
-        if args.count == 6, let row = workspace.current {
+        if args.count > 3, let row = workspace.current {
             let sample = home.appendingPathComponent("中文 file.txt")
             try Data("contents".utf8).write(to:sample)
             // If Return overtakes the path, the shell sees an incomplete
@@ -678,6 +678,10 @@ import Network
             log("Same pane, stale answer rejection, encrypted password reuse and clear passed")
             guard let card else { throw Failure.failed("saved host") }
             remoteCard = try checkRemote(workspace, card, fixturePassword, directory)
+            if args.count == 7, let port = UInt16(args[3]) {
+                workspace.select(original)
+                try checkChangedKey(workspace, port, args[4], fixturePassword, Array(args[5...6]), directory)
+            }
         }
         workspace.select(original)
         try wait("return to original") { workspace.terminal.image != nil }
@@ -726,6 +730,7 @@ import Network
         try checkMarks(workspace, six, directory)
         try checkFollowing(workspace, six)
         try checkOthers(workspace, directory)
+        try checkFailures(workspace, directory)
         try checkSections(workspace, directory)
         for row in local[1...] where workspace.rows.count > 2 {
             workspace.select(row)
@@ -909,6 +914,69 @@ import Network
         try wait("last close succeeds") { !workspace.rows.contains(row) }
         log("Remote close, undo, second close and return passed")
         return saved.data
+    }
+
+    /// The server takes its other key as soon as a file with that name is there, and then removes it.
+    private static func checkChangedKey(_ workspace: Workspace, _ port: UInt16, _ user: String, _ password: String,
+                                        _ keys: [String], _ directory: URL) throws {
+        guard let before = workspace.current else { throw Failure.failed("session before") }
+        let host = workspace.host
+        func saved(_ body: Payload) throws -> Payload {
+            var reply: Payload?
+            host.send(body) { reply = $0 }
+            try wait("saved") { reply != nil }
+            guard let reply, reply.ok else { throw Failure.failed("host with two keys") }
+            return reply.data
+        }
+        var card = try saved(["op":"saveHost", "address":"localhost", "port":Int(port), "user":user, "tmux":false, "password":password])
+        workspace.open(card)
+        guard let row = workspace.current else { throw Failure.failed("session with two keys") }
+        func signIn(_ key: String) throws {
+            try wait("question about \(key)") { row.prompt?.string("kind") == "trust" }
+            guard let prompt = row.prompt, prompt.string("fingerprint") == key else { throw Failure.failed("another key than \(key)") }
+            host.send(["op":"answer", "view":row.id, "attempt":prompt.number("attempt"), "ask":prompt.number("ask"), "accept":true])
+            try wait("signed in") { row.stage == "ready" && workspace.terminal.image != nil }
+        }
+        /// Another key from the next connection on, which is refused.
+        func change(from old: String, to new: String) throws {
+            workspace.terminal.sendText?("touch other-key; while [ -e other-key ]; do sleep 0.1; done; exit", false)
+            workspace.terminal.sendKey?(36, 13, 0)
+            try wait("signed out") { row.stage == "disconnected" }
+            workspace.reconnect()
+            try wait("refused") { row.stage == "disconnected" && row.openID == nil }
+            try require(row.reason == "changed" && (row.oldFingerprint, row.newFingerprint) == (old, new) &&
+                        workspace.feedback.text == hostError("session.changed"), "\(row.reason): \(workspace.feedback.text)")
+        }
+        func press(_ key: String, in view: NSView?) throws {
+            guard let view, let button = find(NSButton.self, in: view, { $0.title == label(key) && $0.isEnabled }) else { throw Failure.failed(key) }
+            button.performClick(nil)
+        }
+        try signIn(keys[0])
+        try change(from: keys[0], to: keys[1])
+        try capture(workspace, directory.appendingPathComponent("key-changed.png"))
+        try press("clearPin", in: workspace.feedback)
+        try require(find(NSTextField.self, in: workspace.card ?? NSView()) { $0.stringValue.contains(keys[0]) && $0.stringValue.contains(keys[1]) } != nil,
+                    "both keys to compare")
+        try capture(workspace, directory.appendingPathComponent("key-compare.png"))
+        try press("clear", in: workspace.card)
+        try wait("cleared") { row.reason == "clearedPin" && workspace.card == nil }
+        workspace.reconnect()
+        try signIn(keys[1])
+        try change(from: keys[1], to: keys[0])
+        // Once the host is gone, no attempt begins, and the key says nothing about that.
+        card["op"] = "deleteHost"
+        _ = try saved(card)
+        workspace.reconnect()
+        try wait("only that it is gone") {
+            workspace.feedback.text == sharedText("session.missing") && row.oldFingerprint.isEmpty &&
+                find(NSButton.self, in: workspace.feedback) { $0.title == label("clearPin") } == nil
+        }
+        try capture(workspace, directory.appendingPathComponent("key-changed-gone.png"))
+        workspace.closeCurrent()
+        try wait("closed") { !workspace.rows.contains(row) }
+        workspace.select(before)
+        try wait("session as before") { workspace.terminal.image != nil }
+        log("A changed host key is refused, compared, cleared and trusted again")
     }
 
     private static func checkRestoredRemote(_ home: URL, _ key: Data) throws {
@@ -1111,6 +1179,61 @@ import Network
         try wait("terminal again") { workspace.terminal.image != nil }
     }
 
+    /// What an attempt found out is told before the answer that it failed, and stays. One that
+    /// never began has only its reason to tell.
+    private static func checkFailures(_ workspace: Workspace, _ directory: URL) throws {
+        guard let shell = workspace.current else { throw Failure.failed("shell") }
+        let host = workspace.host
+        func saved(_ body: Payload) throws -> Payload {
+            var reply: Payload?
+            host.send(body) { reply = $0 }
+            try wait("saved") { reply != nil }
+            guard let reply, reply.ok else { throw Failure.failed("host to connect to") }
+            return reply.data
+        }
+        func ways() -> [String] { workspace.feedback.subviews.compactMap { ($0 as? NSButton)?.title } }
+        func address(_ name: String) -> Payload {
+            ["op":"saveHost", "address":"127.0.0.1", "port":1, "user":"u", "name":name, "tmux":false]
+        }
+        let hop = try saved(address("hop"))
+        let card = try saved(address("here").merging(["jumpHostId":hop.string("id")]) { $1 })
+        workspace.open(card)
+        guard let row = workspace.current else { throw Failure.failed("session of a host") }
+        try wait("no server") { row.stage == "disconnected" && row.openID == nil }
+        func told(_ reason: String) -> Bool {
+            workspace.feedback.text == row.hopName + " · " + hostError("session." + reason) && row.hopName.contains("u@127.0.0.1")
+        }
+        try require(told("jumpRefused") && !row.failureDetail.isEmpty && ways() == [label("failureDetails"), label("reconnect")],
+                    "refused by the jump host: \(workspace.feedback.text) \(ways())")
+        try capture(workspace, directory.appendingPathComponent("failed-jump.png"))
+        let state = row.state
+        for var gone in [card, hop] {
+            gone["op"] = "deleteHost"
+            _ = try saved(gone)
+        }
+        row.oldFingerprint = "old"
+        row.newFingerprint = "new"
+        workspace.reconnect()
+        try wait("only why") {
+            workspace.feedback.text == sharedText("session.missing") && ways() == [label("close"), label("hosts")]
+        }
+        try require(row.failureDetail.isEmpty && !row.jump && row.oldFingerprint.isEmpty, "nothing of the attempt before")
+        // No server changes its key here, so what is told of that is made up, in the order it comes in.
+        workspace.reconnect()
+        guard let id = row.openID else { throw Failure.failed("another attempt") }
+        let changed: Payload = ["attempt":row.attempt + 1, "reason":"changed", "oldFingerprint":"old", "newFingerprint":"new"]
+        host.deliver(["event":"session", "view":row.id, "value":state.merging(changed) { $1 }])
+        host.deliver(["id":id, "status":"error", "code":"changed"])
+        try require(row.openID == nil && told("changed") && !row.failureDetail.isEmpty &&
+                    ways() == ["close", "clearPin", "reconnect"].map { label($0) }, "changed key: \(workspace.feedback.text) \(ways())")
+        try capture(workspace, directory.appendingPathComponent("failed-changed.png"))
+        workspace.closeCurrent()
+        try wait("closed") { !workspace.rows.contains(row) }
+        workspace.select(shell)
+        try wait("terminal again") { workspace.terminal.image != nil }
+        log("What a failed attempt found out is told, and nothing about one that never began")
+    }
+
     /// Sessions stand with their host, whatever its address, and can be folded away.
     private static func checkSections(_ workspace: Workspace, _ directory: URL) throws {
         let local = workspace.rows.filter { $0.hostID == nil }
@@ -1125,14 +1248,7 @@ import Network
             try wait("no such host") { row.stage == "disconnected" && row.openID == nil }
             opened.append(row)
         }
-        // The host is not there, so the way on is to the hosts. What an attempt before that found
-        // out about its jump host and its key says nothing about it.
-        opened[1].jump = true
-        opened[1].oldFingerprint = "old"
-        opened[1].newFingerprint = "new"
-        opened[1].failureDetail = "detail"
-        workspace.reconnect()
-        try wait("asked again") { opened[1].stage == "disconnected" && opened[1].openID == nil }
+        // The host is not there, so the way on is to the hosts.
         try require(workspace.feedback.text == sharedText("session.missing"), "why it can't be opened: \(workspace.feedback.text)")
         let ways = workspace.feedback.subviews.compactMap { $0 as? NSButton }
         try require(ways.map(\.title) == [label("close"), label("hosts")], "ways on without a host")

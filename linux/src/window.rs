@@ -1211,10 +1211,6 @@ impl Window {
                 }
                 p.session["stage"] = "disconnected".into();
                 p.session["reason"] = code.into();
-                // What the attempt before found out says nothing about this.
-                for field in ["jump", "oldFingerprint", "newFingerprint", "failureDetail"] {
-                    p.session[field] = Value::Null;
-                }
                 p.prompt = None;
                 p.failure = Some(self.session_error(code, p.config));
                 p.display();

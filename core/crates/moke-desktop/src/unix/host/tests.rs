@@ -1069,6 +1069,36 @@ fn a_host_that_refuses_is_told_apart_from_one_that_hung_up() {
     }
 }
 
+/// What an attempt found out goes with it. One that never began has only its reason to tell.
+#[test]
+fn a_session_that_is_not_tried_again_says_only_why() {
+    let mut p = Probe::new("untried");
+    let refusing = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = refusing.local_addr().unwrap().port();
+    drop(refusing);
+    let host = json!({"op":"saveHost","user":"u","address":"127.0.0.1","port":port,"tmux":false});
+    let mut card = p.call(host)["data"].take();
+    let reply = p.call(json!({"op":"open","view":1,"host":card}));
+    assert_eq!(reply["code"], "hostRefused", "{reply}");
+    assert!(p.rows[&1]["failureDetail"].is_string(), "{:?}", p.rows);
+    let attempt = p.rows[&1]["attempt"].clone();
+    card["op"] = "deleteHost".into();
+    assert_eq!(p.call(card)["status"], "ok");
+    for _ in 0..2 {
+        p.rows.clear();
+        let reply = p.call(json!({"op":"restart","view":1}));
+        assert_eq!(reply["code"], "missing", "{reply}");
+        p.until("told again", |p| p.rows.contains_key(&1));
+        let row = &p.rows[&1];
+        assert_eq!(
+            (&row["attempt"], &row["stage"], &row["reason"]),
+            (&attempt, &json!("disconnected"), &json!("missing"))
+        );
+        assert_eq!(row["phase"], "failed");
+        assert!(row["failureDetail"].is_null(), "{row}");
+    }
+}
+
 #[test]
 fn a_frame_shows_the_echo_that_is_expected() {
     use moke_kernel::{control::OperationId, session::Local};

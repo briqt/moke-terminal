@@ -231,7 +231,9 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
     ) {
         let code = refused.code;
         let events = &self.shared.events;
+        let another = self.starting.contains_key(&view) || self.chosen_for(view);
         if let Some(pane) = self.panes.get_mut(&view) {
+            let over = pane.stage.terminal() && pane.opening.is_none() && !another;
             if op == Op::Restart
                 && let Some(remote) = refused.login
             {
@@ -242,6 +244,11 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                     self.desktop.sessions.close(&link).await;
                 }
                 pane.publish(events);
+            } else if op == Op::Restart && over {
+                // The window listens to the attempt before again once it knows that there is no other.
+                events.complete_open(view, id, Err(code));
+                pane.untried(code);
+                return pane.publish(events);
             }
         } else if op == Op::Open && code == "cancelled" {
             events.notify(view, "exit", Value::Null);

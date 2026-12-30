@@ -3,7 +3,7 @@
 
 use moke_desktop::{control, remote::Catalog, windows::storage::Storage};
 
-pub struct Desktop(control::Desktop);
+pub struct Desktop(pub(crate) control::Desktop);
 
 impl Desktop {
     pub fn shutdown(self, deadline: tokio::time::Instant) {

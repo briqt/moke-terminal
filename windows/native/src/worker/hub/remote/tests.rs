@@ -32,16 +32,16 @@ fn local(hub: &mut Hub, id: u64, shell: &str, directory: &str) {
 }
 
 /// Saves one host in a profile of its own and resolves it.
-fn with_host(card: Value, run: impl AsyncFnOnce(&Desktop, moke_desktop::remote::Host)) {
+fn with_host(card: Value, run: impl AsyncFnOnce(&Kernel, moke_desktop::remote::Host)) {
     static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let own = NEXT.fetch_add(1, Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!("moke-rows-{}-{own}", std::process::id()));
     std::fs::create_dir(&dir).unwrap();
     let profile = dir.clone();
-    let desktop = Desktop::new(Catalog::open, move || {
+    let desktop = Kernel(Desktop::new(Catalog::open, move || {
         let store = Storage::open_profile(&profile).ok()?;
         Some(Box::new(move |call, claim| store.answer(call, claim).reply))
-    });
+    }));
     desktop.handle().block_on(async {
         desktop.port.tmux_start().await.unwrap();
         let catalog = &desktop.catalog;
@@ -250,6 +250,63 @@ fn a_connection_waits_until_the_look_of_the_window_is_known() {
         })
         .await
         .unwrap()
+    });
+}
+
+/// What an attempt found out goes with it. One that never began has only its reason to tell.
+#[test]
+fn a_session_that_is_not_tried_again_says_only_why() {
+    let refusing = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = refusing.local_addr().unwrap().port();
+    drop(refusing);
+    let card = json!({"address":"127.0.0.1","port":port,"user":"dev","tmux":false});
+    with_host(card, async |kernel, host| {
+        let mut hub = hub();
+        let shared = hub.shared.clone();
+        let (tx, rx) = mpsc::unbounded_channel();
+        let ask = |id: u64, op, args| {
+            let flag = shared.events.accept(id).unwrap();
+            assert!(tx.send(Message::Command(1, id, op, flag, args)).is_ok());
+        };
+        // The answer, and what is told of the session after it.
+        let answered = async |id: u64| {
+            let mut answer = None;
+            loop {
+                for mut event in crate::tests::drain(&shared.events) {
+                    if event["id"] == id {
+                        answer = Some(event["code"].take());
+                    } else if event["event"] == "session"
+                        && event["value"]["phase"] == "failed"
+                        && let Some(answer) = answer.take()
+                    {
+                        return (answer, event["value"].take());
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        };
+        let drive = async {
+            assert!(tx.send(Message::Appearance(Look::Light)).is_ok());
+            ask(1, Op::Open, json!({"host":host.card.clone()}));
+            let (code, first) = answered(1).await;
+            assert_eq!(code, "hostRefused");
+            assert!(first["failureDetail"].is_string(), "{first}");
+            let flag = AtomicBool::new(false);
+            kernel.catalog.delete(&host.card, &flag).await.unwrap();
+            ask(2, Op::Restart, json!({}));
+            let (code, told) = answered(2).await;
+            assert_eq!(
+                (&code, &told["reason"], &told["attempt"]),
+                (&json!("missing"), &json!("missing"), &first["attempt"])
+            );
+            assert!(told["failureDetail"].is_null(), "{told}");
+            assert!(tx.send(Message::Shutdown).is_ok());
+        };
+        tokio::time::timeout(Duration::from_secs(20), async {
+            tokio::join!(hub.run(kernel, rx), drive)
+        })
+        .await
+        .unwrap();
     });
 }
 

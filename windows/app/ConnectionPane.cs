@@ -254,8 +254,7 @@ public sealed partial class MainWindow
                 if (current == row && !row.Hidden && host.Phase == ClosePhase.Ready &&
                     login.Command == 0 && login.Stage == "disconnected") StartConnection(row);
             }
-            // What the attempt before found out says nothing about a host that is gone.
-            if (!stale && !cleared && login.Command == 0 &&
+            if (!cleared && login.Command == 0 &&
                 pane.OldKey.Length != 0 && pane.NewKey.Length != 0)
                 OfferFingerprintClear(row, login, message, Restart);
             else if (login.Command == 0 && login.Error is "moshMissing" or "moshNoReply")
@@ -273,7 +272,7 @@ public sealed partial class MainWindow
                 (string, Action) next = stale ? (Strings.Hosts, ShowHosts) :
                     (login.Error == "remoteUnsupported" ? Strings.PlainShell :
                         login.Target.Lookup == null ? Strings.Reconnect : Strings.Retry, Restart);
-                if (!stale && !cleared && pane.Detail.Length != 0) NotifyDetails(row, message, pane.Detail, next);
+                if (!cleared && pane.Detail.Length != 0) NotifyDetails(row, message, pane.Detail, next);
                 else NotifySession(row, message, next, (Strings.ClosePane, () => RequestClose(row)));
             }
             else NotifySession(row, message);

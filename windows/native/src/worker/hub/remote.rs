@@ -191,6 +191,9 @@ impl Hub {
             Ok(pair) => pair,
             Err(code) => {
                 if v.restore_previous() || v.item.get("default").is_some() {
+                    if let Some(login) = &v.login {
+                        login.forget();
+                    }
                     v.stage = "disconnected";
                     v.phase = "failed";
                     v.reason = code;

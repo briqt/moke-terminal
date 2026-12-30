@@ -518,14 +518,22 @@ internal sealed class Connection(RemoteHost target)
             return; // Only a ready session snapshot enables ordinary input.
         }
         Stage = "disconnected";
-        if (result.Str("status") == "cancelled") Error = "cancelled";
-        else if (result.Str("code") is { Length: > 0 } code) Error = code;
+        if (result.Str("status") == "cancelled") { Error = "cancelled"; return; }
+        if (Attempt == previous)
+        {
+            // Nothing has been told of another attempt. What was found out before says nothing about this.
+            ClearedFingerprint = 0;
+            FingerprintNotice = default;
+        }
+        if (result.Str("code") is { Length: > 0 } code) Error = code;
         else if (Error.Length == 0) Error = "connect";
     }
 
     private bool SelectAttempt(ulong attempt)
     {
-        if (attempt == 0 || attempt == previous) return false;
+        // Nothing is heard of the attempt before while another one is asked for. If that never begins, the one before
+        // is told again, without what it found out. Whoever gives up is told that instead.
+        if (attempt == 0 || attempt == previous && (Attempt != previous || Command != 0 || Error == "cancelled")) return false;
         if (attempt == Attempt) return true;
         if (choosingFrom == Attempt)
         {

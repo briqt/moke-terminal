@@ -195,10 +195,14 @@ private final class Endpoint {
                 stopped?()
                 return
             }
-            if let complete = completions.removeValue(forKey: value.number("id")) { complete(value) }
-            else if value["event"] != nil { event?(value) }
+            deliver(value)
         }
         if let screen = Screen(handle) { receive?(screen) }
+    }
+
+    func deliver(_ value: Payload) {
+        if let complete = completions.removeValue(forKey: value.number("id")) { complete(value) }
+        else if value["event"] != nil { event?(value) }
     }
 }
 

@@ -702,6 +702,14 @@ impl Login {
             .map(|c| (c.saved.clone(), c.presented.clone()))
     }
 
+    /// What this attempt found out says nothing about a later one that never began.
+    pub fn forget(&self) {
+        let mut state = self.state.lock().unwrap();
+        state.change = None;
+        state.detail = None;
+        state.jump = false;
+    }
+
     /// Only the rejected handshake identifies the record. The UI echoes
     /// the displayed value, never a storage key or a replacement fingerprint.
     pub async fn clear_fingerprint(

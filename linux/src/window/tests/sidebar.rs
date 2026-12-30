@@ -162,6 +162,95 @@ fn session_out_of_sight() {
     until("stopped", || ui.host.drained());
 }
 
+/// What an attempt found out is told before the answer that it failed, and stays. One that never
+/// began has only its reason to tell.
+fn failures(ui: &Rc<Window>, dir: &Path) {
+    let home = ui.focus.get().view;
+    let hint = &ui.controls.hint;
+    let details = &ui.controls.details;
+    let action = || hint.action.label().unwrap();
+    let save = |name: &str, jump: &Value| {
+        let address = std::net::Ipv4Addr::LOCALHOST.to_string();
+        let host = json!({"op":"saveHost","name":name,"address":address,"port":1,"user":"u","jumpHostId":jump});
+        ui.request(host).unwrap();
+        ui.request_hosts_data();
+        let find = || {
+            let cards = ui.controls.cards.borrow();
+            cards.iter().find(|c| c["name"] == name).cloned()
+        };
+        until("saved", || find().is_some());
+        find().unwrap()
+    };
+    let hop = save("hop", &json!(""));
+    let card = save("here", &hop["id"]);
+    ui.open_pane(Some(card.clone()));
+    let view = ui.focus.get().view;
+    let told = |code: &str| {
+        let panes = ui.panes.borrow();
+        let p = panes.iter().find(|p| p.view == view).unwrap();
+        let hop = json!({"address":std::net::Ipv4Addr::LOCALHOST.to_string(),"port":1,"user":"u"});
+        p.opening == 0 && hint.text.text() == concerning(&hop, message(code))
+    };
+    until("refused by the jump host", || told("jumpRefused"));
+    assert!(details.is_visible());
+    assert_eq!(action(), tr("Reconnect", "重新连接"));
+    capture(ui, dir, "failed-jump.png");
+    let mut state = ui
+        .panes
+        .borrow()
+        .iter()
+        .find(|p| p.view == view)
+        .unwrap()
+        .session
+        .clone();
+    for mut gone in [card, hop] {
+        gone["op"] = "deleteHost".into();
+        ui.request(gone).unwrap();
+    }
+    {
+        let mut panes = ui.panes.borrow_mut();
+        let p = panes.iter_mut().find(|p| p.view == view).unwrap();
+        p.session["oldFingerprint"] = "old".into();
+        p.session["newFingerprint"] = "new".into();
+    }
+    ui.restart(false);
+    until("only why", || {
+        hint.text.text() == message("session.missing") && !details.is_visible()
+    });
+    assert_eq!(action(), tr("Hosts", "主机"));
+    // No server changes its key here, so what is told of that is made up, in the order it comes in.
+    let id = ui.next();
+    ui.panes
+        .borrow_mut()
+        .iter_mut()
+        .find(|p| p.view == view)
+        .unwrap()
+        .opening = id;
+    state["attempt"] = (state["attempt"].as_u64().unwrap() + 1).into();
+    for (field, value) in [
+        ("reason", "changed"),
+        ("oldFingerprint", "old"),
+        ("newFingerprint", "new"),
+    ] {
+        state[field] = value.into();
+    }
+    ui.receive(json!({"event":"session","view":view,"value":state}));
+    ui.receive(json!({"id":id,"status":"error","code":"changed"}));
+    assert_eq!(hint.text.text(), message("changed"));
+    assert_eq!(action(), tr("Verify fingerprint", "核实指纹"));
+    assert!(details.is_visible());
+    let panes = ui.panes.borrow();
+    let jump = panes.iter().find(|p| p.view == view).unwrap().session["jump"].clone();
+    drop(panes);
+    assert_eq!(jump, true, "the dialog names the hop");
+    capture(ui, dir, "failed-changed.png");
+    ui.close(view);
+    until("closed", || {
+        ui.panes.borrow().iter().all(|p| p.view != view)
+    });
+    ui.select(home);
+}
+
 #[test]
 #[ignore = "requires an isolated Wayland session"]
 fn session_sections() {
@@ -183,32 +272,11 @@ fn session_sections() {
         });
         view
     };
+    failures(&ui, &dir);
     let (one, two) = (host("one"), host("two"));
-    // The host is not there, so the way on is to the hosts. What an attempt before that found out
-    // about its jump host and its key says nothing about it.
+    // The host is not there, so the way on is to the hosts.
     let hint = &ui.controls.hint;
     until("no way to connect", || hint.action.is_visible());
-    let settled = |view: u64| {
-        let panes = ui.panes.borrow();
-        let p = panes.iter().find(|p| p.view == view).unwrap();
-        p.opening == 0 && p.session["stage"] == "disconnected"
-    };
-    until("told", || settled(two));
-    {
-        let mut panes = ui.panes.borrow_mut();
-        let p = panes.iter_mut().find(|p| p.view == two).unwrap();
-        p.session["host"]["jump"] = json!({"address":"hop.invalid","user":"u","port":22});
-        for (field, value) in [
-            ("jump", json!(true)),
-            ("oldFingerprint", json!("old")),
-            ("newFingerprint", json!("new")),
-            ("failureDetail", json!("detail")),
-        ] {
-            p.session[field] = value;
-        }
-    }
-    ui.restart(false);
-    until("asked again", || settled(two));
     assert_eq!(hint.text.text(), message("session.missing"));
     assert!(!ui.controls.details.is_visible());
     assert_eq!(hint.action.label().unwrap(), tr("Hosts", "主机"));

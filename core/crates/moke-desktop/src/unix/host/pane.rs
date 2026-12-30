@@ -512,6 +512,15 @@ impl Pane {
         std::mem::replace(&mut self.remote, remote)
     }
 
+    /// Another attempt never began. Why is all that there is to tell now.
+    pub fn untried(&mut self, code: &'static str) {
+        if let Some((login, _)) = &self.remote {
+            login.forget();
+            self.reason = Some(code);
+            self.last = Value::Null;
+        }
+    }
+
     /// Stops where it is and stays as it looks.
     pub fn abandon(&mut self, code: &'static str) {
         self.monitor.abort();
