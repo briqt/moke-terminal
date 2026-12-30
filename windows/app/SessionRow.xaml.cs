@@ -164,8 +164,11 @@ public sealed partial class SessionRow : UserControl
         RefreshState();
     }
 
-    internal void ShowEndpoint(bool show)
+    internal void UpdateEndpoint(List<RemoteHost> saved, List<RemoteHost> configuration,
+        IEnumerable<RemoteHost> sessions)
     {
+        if (Remote is not { Target.Lookup: null } login) return;
+        bool show = login.Target.NeedsEndpoint(saved, configuration, showEndpoint, sessions);
         if (showEndpoint == show) return;
         showEndpoint = show;
         RefreshState();

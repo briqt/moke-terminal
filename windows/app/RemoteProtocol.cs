@@ -135,10 +135,14 @@ internal sealed record RemoteHost(string Id, string Revision, string Name, strin
             (h.User, h.Address, h.Port) == (User, Address, Port) &&
             (h.JumpId == "") == (JumpId == "") && h.Jump?.Target == Jump?.Target);
 
-    // Removing a saved host leaves the session title alone. A different destination
-    // under the same ID still needs the original endpoint in the sidebar.
-    internal bool NeedsEndpoint(List<RemoteHost> saved, List<RemoteHost> configuration) =>
-        (Config || saved.Exists(h => h.Id == Id)) && !ListedIn(saved, configuration);
+    internal bool NeedsEndpoint(List<RemoteHost> saved, List<RemoteHost> configuration,
+        bool shown, IEnumerable<RemoteHost> sessions)
+    {
+        if (Config || saved.Exists(h => h.Id == Id)) return !ListedIn(saved, configuration);
+        // Deletion must not hide a known mismatch, including when the last
+        // directory change was missed but both destinations are still open.
+        return shown || sessions.Any(h => h.Source == Source && h.Id == Id && !SameEndpoint(h));
+    }
 
     internal JsonObject Reference() => Lookup is { } choice
         ? new() { ["source"] = Source, ["id"] = Id, ["name"] = Label, ["default"] = choice.Patch() }
