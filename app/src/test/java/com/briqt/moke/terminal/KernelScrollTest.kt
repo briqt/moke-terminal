@@ -616,12 +616,17 @@ class KernelScrollTest {
                 setTextSize(16)
                 isFocusableInTouchMode = true
                 activity.setContentView(this, FrameLayout.LayoutParams(600, 400))
+                until("the window") { isAttachedToWindow }
                 window.windowFocusChanged(true)
                 layout(0, 0, 600, 400)
                 attachSession(session.session)
                 viewTreeObserver.addOnPreDrawListener { shown.seen }
             }
-            until("the last line") { shown.draw(); screen.visibleText(0).contains("line 400") && settled() }
+            // A press on a row of another grid selects nothing.
+            until("the last line") {
+                shown.draw()
+                screen.isGridDrawn() && screen.visibleText(0).contains("line 400") && settled()
+            }
             ShadowToast.reset()
             shown.test()
         } finally {
