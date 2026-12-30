@@ -138,6 +138,7 @@ fn external(options: &BTreeMap<Keyword, Vec<String>>, jumps: bool) -> Option<Key
             "CanonicalizeHostname"
             | "BatchMode"
             | "CheckHostIP"
+            | "GSSAPIAuthentication"
             | "VerifyHostKeyDNS"
             | "ProxyUseFdpass" => first == "no",
             "ProxyCommand" => jumps || first == "none",
@@ -887,6 +888,78 @@ Match final host outside
         let dir = read(&files, vec![], &[]);
         assert_eq!(host(&dir, "a").names, ["a"]);
         assert_eq!(host(&dir, "b").names, ["b"]);
+    }
+
+    /// ssh goes by the file it started from, wherever the ones are that this includes.
+    #[test]
+    fn a_file_of_the_system_that_the_user_includes_speaks_for_the_user() {
+        let corp = r"C:\Site\ssh\corp.conf";
+        let system = [
+            file(r"C:\Site\ssh\ssh_config", "Include corp.conf\n"),
+            file(corp, "GSSAPIAuthentication yes\nCiphers aes256-ctr\n"),
+        ];
+        let read = |text: String| read(&[file("config", &text)], system.to_vec(), &[]);
+        let included = read(format!("Host app\n Include {corp}\nHost other\n"));
+        let app = host(&included, "app");
+        assert!(matches!(&app.usage, SshConfigUse::Local(p)
+            if p.reason == SshConfigReason::Setting { name: "GSSAPIAuthentication".into() }));
+        assert_eq!(app.unused, ["Ciphers"]);
+        let other = host(&included, "other");
+        assert_eq!(other.usage, SshConfigUse::Evaluated);
+        assert!(other.unused.is_empty());
+        // The first one counts, also across files.
+        let dir = read(format!(
+            "Host app\n GSSAPIAuthentication no\n Include {corp}\n"
+        ));
+        assert_eq!(host(&dir, "app").usage, SshConfigUse::Evaluated);
+        let dir = read(format!(
+            "Host app\n Include {corp}\n GSSAPIAuthentication no\n"
+        ));
+        assert!(matches!(host(&dir, "app").usage, SshConfigUse::Local(_)));
+    }
+
+    /// The other ways to log in are the same with and without a ticket.
+    #[test]
+    fn kerberos_only_counts_where_the_user_asks_for_it() {
+        let user = |text: &str| vec![file("config", text)];
+        let system = |text: &str| vec![file(r"C:\Site\ssh\ssh_config", text)];
+        let asked = SshConfigReason::Setting {
+            name: "GSSAPIAuthentication".into(),
+        };
+        let local = |jump: &str| {
+            SshConfigUse::Local(SshConfigProblem {
+                jump: jump.into(),
+                reason: asked.clone(),
+            })
+        };
+        let files = user(
+            "Host box\nHost off\n GSSAPIAuthentication no\nHost own\n GSSAPIAuthentication yes\n\
+             Host far\n ProxyJump box\nHost behind\n ProxyJump own\n",
+        );
+        for text in [
+            "",
+            "Host *\n SendEnv LANG\n GSSAPIAuthentication yes\n GSSAPIDelegateCredentials yes\n",
+            "Match final all\n GSSAPIAuthentication yes\n",
+            // Whether this applies is not known here, and does not matter.
+            "Match exec check\n GSSAPIAuthentication yes\n",
+        ] {
+            let dir = read(&files, system(text), &[]);
+            for name in ["box", "off", "far"] {
+                let host = host(&dir, name);
+                assert_eq!(host.usage, SshConfigUse::Evaluated, "{name}: {text}");
+                assert!(host.unused.is_empty(), "{name}: {text}");
+            }
+            assert_eq!(host(&dir, "own").usage, local(""), "{text}");
+            assert_eq!(host(&dir, "behind").usage, local("own"), "{text}");
+        }
+        // Other rules of the system are as good as those of the user.
+        let refused = system("Match final all\n HostbasedAuthentication yes\n");
+        let dir = read(&files, refused, &[]);
+        assert!(matches!(host(&dir, "box").usage, SshConfigUse::Local(_)));
+        // What the user says for all hosts does count, also where the system says it, too.
+        let all = user("Host box\nMatch all\n GSSAPIAuthentication yes\n");
+        let dir = read(&all, system("GSSAPIAuthentication yes\n"), &[]);
+        assert_eq!(host(&dir, "box").usage, local(""));
     }
 
     #[test]

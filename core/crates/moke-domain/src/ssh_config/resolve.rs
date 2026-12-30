@@ -210,6 +210,9 @@ struct Reader<'a> {
     context: &'a SshConfigContext,
     /// Files from this one on belong to the system.
     users: usize,
+    /// Whether the file that ssh started from is one of these. What a file of the user includes
+    /// speaks for the user, wherever it is.
+    system: bool,
     purpose: Purpose,
     out: Resolved,
 }
@@ -232,6 +235,7 @@ pub(super) fn resolve(
         program,
         context,
         users,
+        system: false,
         purpose,
         out: Resolved {
             name: name.to_owned(),
@@ -273,6 +277,7 @@ impl Reader<'_> {
             i += 1;
             match &step.op {
                 Op::File => {
+                    self.system = step.file >= self.users;
                     ignored = None;
                     (active, limit) = (Active::Yes, Active::Yes);
                 }
@@ -315,7 +320,7 @@ impl Reader<'_> {
                     {
                         ignored = Some(value.to_ascii_lowercase());
                     }
-                    self.set(step, active, keyword, value)
+                    self.set(active, keyword, value)
                 }
                 Op::Unknown(keyword) => {
                     if active != Active::No
@@ -330,7 +335,7 @@ impl Reader<'_> {
                     if active == Active::Yes && !self.out.taken(keyword) {
                         self.out.options.insert(keyword, values.clone());
                     }
-                    self.set(step, active, keyword, &values.join(" "))
+                    self.set(active, keyword, &values.join(" "))
                 }
                 Op::Bad(keyword) => {
                     if self.program.directory && active != Active::No
@@ -343,8 +348,13 @@ impl Reader<'_> {
         }
     }
 
-    fn set(&mut self, step: &Step, active: Active, keyword: Keyword, value: &str) {
+    fn set(&mut self, active: Active, keyword: Keyword, value: &str) {
         if self.program.directory && active == Active::No {
+            return;
+        }
+        // Distributions turn this on for everybody. Without a ticket ssh goes on with the other
+        // ways to log in, which are the ones there are here.
+        if self.program.directory && self.system && keyword == "GSSAPIAuthentication" {
             return;
         }
         if let Active::Open(condition) = active {
@@ -359,7 +369,7 @@ impl Reader<'_> {
             }
             return;
         }
-        if (step.file < self.users || self.program.directory && keyword == "LocalForward")
+        if (!self.system || self.program.directory && keyword == "LocalForward")
             && !self.out.set.contains(&keyword)
         {
             self.out.set.push(keyword);
