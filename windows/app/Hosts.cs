@@ -30,14 +30,14 @@ public sealed partial class MainWindow
         HostsLabel.Text = HostsTitle.Text = Strings.Hosts;
         AddHostLabel.Text = Strings.AddHost;
         NetworkButton.Content = Strings.Net("menu_network");
-        NetworkButton.Click += (_, _) => ShowNetworks();
+        NetworkButton.Click += (_, _) => { if (!editingHost) ShowNetworks(); };
         Describe(AddHost, Strings.AddHost);
         HostSearch.PlaceholderText = Strings.SearchHosts;
         AutomationProperties.SetName(HostSearch, Strings.SearchHosts);
         AutomationProperties.SetName(HostsButton, Strings.Hosts);
         AutomationProperties.SetAcceleratorKey(HostsButton, "Ctrl+Shift+H");
         HostsButton.Click += (_, _) => ShowHosts();
-        AddHost.Click += (_, _) => EditHost(null);
+        AddHost.Click += (_, _) => { if (!editingHost) EditHost(null); };
         var importFile = new MenuFlyoutItem { Text = Strings.ImportFile };
         importFile.Click += (_, _) => ImportFromFile();
         AddHost.Flyout = new MenuFlyout { Items = { importFile } };

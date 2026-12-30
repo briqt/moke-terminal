@@ -44,7 +44,6 @@ public sealed partial class MainWindow
         page.RowDefinitions.Add(new RowDefinition());
         page.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         Grid.SetRow(foot, 1);
-        HostList.IsEnabled = false;
         HostList.Visibility = Visibility.Collapsed;
         HostEditor.Visibility = Visibility.Visible;
         editPage = fields;

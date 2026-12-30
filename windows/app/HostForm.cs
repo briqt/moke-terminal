@@ -39,7 +39,8 @@ public sealed partial class MainWindow
         HostEditor.Content = null;
         HostEditor.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
         HostEditor.Visibility = Visibility.Collapsed;
-        HostList.IsEnabled = true;
+        // Collapsing the list already blocks input. Disabling it during a click
+        // can leave the split button in its disabled visual state on return.
         HostList.Visibility = Visibility.Visible;
         if (!browsing) return;
         DrawCards();
@@ -423,7 +424,6 @@ public sealed partial class MainWindow
 
         bool entering = !delete && HostList.Visibility == Visibility.Visible;
         hostForm = !delete;
-        HostList.IsEnabled = false;
         HostList.Visibility = Visibility.Collapsed;
         HostEditor.Visibility = Visibility.Visible;
         editPage = fields;
