@@ -122,6 +122,9 @@ private final class Endpoint {
         let token = UInt(bitPattern:Unmanaged.passRetained(Picture(data)).toOpaque())
         check(moke_picture(handle,focus,token,encodePicture,releasePicture))
     }
+    func composing(_ focus: MokeFocus, _ on: Bool) {
+        if let handle { check(moke_composing(handle,focus,on ? 1 : 0)) }
+    }
     func activity(_ window: UInt64, _ sequence: UInt64) {
         if let handle { check(moke_activity(handle, window, sequence)) }
     }

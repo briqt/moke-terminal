@@ -1983,3 +1983,118 @@ fn hosts_parity() {
     ui.shutdown();
     until("shutdown", || ui.host.drained());
 }
+
+#[test]
+#[ignore = "requires a disposable account, compositor and SSH server"]
+fn upload_clipboard() {
+    let dir = PathBuf::from(env::var_os("MOKE_TEST_HOME").unwrap());
+    let user = env::var("MOKE_TEST_USER").unwrap();
+    let secret = fs::read_to_string(dir.join("password")).unwrap();
+    let fingerprint = fs::read_to_string(dir.join("fingerprint")).unwrap();
+    let port = env::var("MOKE_TEST_PORT").unwrap().parse::<u16>().unwrap();
+    crate::fonts::register();
+    adw::init().unwrap();
+    gtk::Settings::default()
+        .unwrap()
+        .set_gtk_enable_animations(false);
+    let app = adw::Application::builder()
+        .flags(gio::ApplicationFlags::NON_UNIQUE)
+        .build();
+    app.register(gio::Cancellable::NONE).unwrap();
+    let ui = Window::open(&app, Some(dir.clone())).unwrap();
+    let screen = &ui.screen;
+    until("shell", || screen.context().is_some());
+    ui.show_form();
+    let c = &ui.controls;
+    c.address
+        .set_text(&std::net::Ipv4Addr::LOCALHOST.to_string());
+    c.user.set_text(&user);
+    c.port.set_value(port.into());
+    until("connect", || c.connect.is_sensitive());
+    c.connect.emit_clicked();
+    until("fingerprint", || {
+        c.question.get().is_some() && c.detail.is_visible()
+    });
+    assert!(c.detail.text().contains(fingerprint.trim()));
+    c.answer.emit_clicked();
+    until("password", || {
+        c.password.is_visible() && c.answer.is_sensitive()
+    });
+    c.password.set_text(&secret);
+    c.answer.emit_clicked();
+    until("remote prompt", || {
+        screen.context().is_some() && !screen.output().trim().is_empty()
+    });
+    let shape = (screen.width(), screen.height());
+    let path = dir.join("中文 sample.txt");
+    fs::write(&path, "sample").unwrap();
+    let offer = || {
+        let files = gdk::FileList::from_array(&[gio::File::for_path(&path)]);
+        let files = gdk::ContentProvider::for_value(&files.to_value());
+        let text = gdk::ContentProvider::for_value(&path.to_str().unwrap().to_value());
+        screen
+            .clipboard()
+            .set_content(Some(&gdk::ContentProvider::new_union(&[files, text])))
+            .unwrap();
+        screen.paste(None);
+    };
+    let bar = &ui.uploads.body;
+    let decide = |primary| {
+        let buttons = bar.last_child().unwrap();
+        let button = if primary {
+            buttons.last_child()
+        } else {
+            buttons.first_child()
+        };
+        button
+            .unwrap()
+            .downcast::<gtk::Button>()
+            .unwrap()
+            .emit_clicked();
+    };
+    offer();
+    until("upload preview", || bar.is_visible());
+    capture(&ui, &dir, "upload.png");
+    assert_eq!(shape, (screen.width(), screen.height()));
+    assert!(screen.has_focus() && !screen.output().contains(path.to_str().unwrap()));
+    decide(false);
+    until("cancel", || !bar.is_visible());
+    offer();
+    until("confirm", || bar.is_visible());
+    decide(true);
+    until("remote path", || {
+        screen.output().contains("/tmp/moke-terminal-")
+    });
+    assert!(!screen.output().contains(path.to_str().unwrap()));
+    capture(&ui, &dir, "inserted.png");
+    ui.key(
+        ui.focus.get(),
+        VtInput::Character {
+            scalar: 117,
+            physical: true,
+            modifiers: 4,
+        },
+    );
+    until("clear", || !screen.output().contains("/tmp/moke-terminal-"));
+    let texture = gdk::Texture::from_file(&gio::File::for_path(dir.join("upload.png"))).unwrap();
+    screen.preedit("text");
+    assert!(ui.receive_offer(ui.focus.get(), content::Offer::Picture(texture)));
+    until("manual insertion", || {
+        bar.is_visible()
+            && bar
+                .first_child()
+                .unwrap()
+                .downcast::<gtk::Label>()
+                .unwrap()
+                .text()
+                .contains(tr("Uploaded", "已上传"))
+    });
+    capture(&ui, &dir, "manual.png");
+    screen.preedit("");
+    decide(true);
+    until("remote picture", || {
+        screen.output().contains(".png") && !bar.is_visible()
+    });
+    assert!(!screen.output().contains(dir.to_str().unwrap()));
+    ui.shutdown();
+}

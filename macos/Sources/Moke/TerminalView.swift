@@ -39,6 +39,7 @@ struct GridMetrics {
     var quickRightClick = false
     var telnetMenu: ((NSMenu) -> Void)?
     var autoCopy = false
+    var composing: ((Bool) -> Void)?
     var sendAttachment: ((TerminalOffer) -> Void)?
     var reading: UUID?
     var sendText: ((String, Bool) -> Void)?
@@ -208,12 +209,14 @@ struct GridMetrics {
         let value = NSMutableAttributedString(attributedString: marked)
         value.replaceCharacters(in: r, with: text)
         marked = value
+        composing?(marked.length != 0)
         let start = r.location + min(max(0, selectedRange.location), text.length)
         selection = NSRange(location: start, length: min(max(0, selectedRange.length), marked.length - start))
         needsDisplay = true
         inputContext?.invalidateCharacterCoordinates()
     }
     func unmarkText() {
+        if hasMarkedText() { composing?(false) }
         marked = NSAttributedString(string: "")
         selection = NSRange(location: 0, length: 0)
         needsDisplay = true

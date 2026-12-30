@@ -36,6 +36,7 @@ import CMoke
     private var confirmClose = true
     private var halfPoints = 21
     private var transparent = true
+    var uploadPanel: UploadPanel?
     private let programCopy = ProgramCopy()
     private var copyTicket: UUID?
     private var nextView: UInt64 = 0
@@ -302,6 +303,7 @@ import CMoke
             }
         }
         next.sendKey = { [weak host] in host?.key(target, $0, $1, $2) }
+        next.composing = { [weak host] in host?.composing(target,$0) }
         next.sendText = { [weak host] in host?.text(target, $0, paste: $1) }
         next.linkHost = host
         next.clipboardAction = { [weak self] in
@@ -332,6 +334,7 @@ import CMoke
     private func enableInput() {
         let stage = current?.stage
         terminal.acceptsInput = current?.control?.command == nil && hostsPage == nil && !inactive && !closing && !checking && card == nil && (stage == "ready" || stage == "asking")
+        updateUpload(focus)
     }
     /// Behind the one it was opened from, until the host says where it stands.
     private func place(_ row: SessionRow) {
@@ -391,6 +394,10 @@ import CMoke
                   value.number("query") == terminal.findQuery else { return }
             if value["closed"] as? Bool == true { hideFind(send:false) }
             else { bar.update(value) }
+            return
+        case "upload":
+            row.upload = value.string("state") == "closed" ? nil : value
+            if current === row { updateUpload(focus) }
             return
         case "programCopy":
             if current === row && copyTicket == nil {
@@ -596,7 +603,7 @@ import CMoke
         side.isCollapsed.toggle()
         if !narrow { prefersSidebar = !side.isCollapsed }
     }
-    func windowDidResize(_ note: Notification) { updateSidebarWidth(); feedback.position() }
+    func windowDidResize(_ note: Notification) { updateSidebarWidth(); feedback.position(); uploadPanel?.position() }
     private func updateSidebarWidth() {
         if !side.isCollapsed { sidebarWidth = max(200, sidebar.view.bounds.width) }
         let width = sidebarWidth

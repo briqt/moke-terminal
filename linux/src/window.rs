@@ -24,6 +24,7 @@ mod telnet;
 #[cfg(test)]
 mod tests;
 mod transport;
+mod uploads;
 
 use crate::{
     paint::PAD,
@@ -136,6 +137,7 @@ pub struct Window {
     sidebar: sidebar::Sidebar,
     sight: sight::Sight,
     screen: Terminal,
+    uploads: uploads::UploadBar,
     clipboard: clipboard::Clipboard,
     links: links::Links,
     mouse: pointer::PointerState,
@@ -285,6 +287,7 @@ impl Window {
             window,
             split,
             screen,
+            uploads: uploads::UploadBar::new(),
             clipboard: Default::default(),
             links: Default::default(),
             mouse: Default::default(),
@@ -706,6 +709,7 @@ impl Window {
         let picker = self.remote_panel(&state, prompt.is_some() || pending);
         let typing = ready && !pending && !picker && prompt.is_none() && !self.closing.get();
         self.screen.accept(typing.then_some(f));
+        self.show_upload();
         if self.find.bar.is_visible() && (!typing || f.question != 0) {
             // What is typed next must not end up there.
             self.close_find(true);
@@ -796,6 +800,7 @@ impl Window {
             return;
         }
         if kind == "exit" {
+            self.upload_event(view, &json!({"state":"closed"}));
             self.remove(view);
             self.update_host_cards();
             return;
@@ -804,12 +809,24 @@ impl Window {
             self.find_result(view, data);
             return;
         }
-        if kind == "programCopy" { self.program_copy(view,data); return; }
+        if kind == "upload" {
+            self.upload_event(view, data);
+            return;
+        }
+        if kind == "programCopy" {
+            self.program_copy(view, data);
+            return;
+        }
         if kind == "openLink" {
             if let Some(f) = self.screen.focus()
-                && view == f.view && f.question == 0 && data["binding"] == f.binding
-                && data["attempt"] == f.attempt && let Some(url) = data["url"].as_str()
-            { self.open_url(url); }
+                && view == f.view
+                && f.question == 0
+                && data["binding"] == f.binding
+                && data["attempt"] == f.attempt
+                && let Some(url) = data["url"].as_str()
+            {
+                self.open_url(url);
+            }
             return;
         }
         if kind == "selectionReady" {

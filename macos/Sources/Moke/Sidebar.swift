@@ -47,6 +47,7 @@ func label(_ key: String) -> String { NSLocalizedString(key, comment: "") }
         }
         return target?.endpointWithPort
     }
+    var upload: Payload?
     var prompt: Payload?
     var telnet: TelnetMenu?
     var control: ControlOffer?

@@ -492,6 +492,7 @@ impl Window {
         content.append(&overlay);
         c.hint.bar.append(&c.details);
         overlay.add_overlay(&c.hint.bar);
+        overlay.add_overlay(&self.uploads.body);
         let main = adw::ToolbarView::new();
         main.add_top_bar(&bar);
         self.toast.set_child(Some(&content));

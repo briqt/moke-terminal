@@ -213,6 +213,12 @@ impl Terminal {
         !self.imp().preedit.borrow().is_empty()
     }
     pub fn preedit(&self, text: &str) {
+        if let Some(owner) = self.owner()
+            && let Some(f) = self.focus()
+            && f.question == 0
+        {
+            owner.host.composing(f, !text.is_empty());
+        }
         self.imp().preedit.replace(text.to_owned());
         self.cursor();
         self.queue_draw();
@@ -243,7 +249,9 @@ impl Terminal {
         if !self.has_focus() {
             return;
         }
-        if let Some(owner) = self.owner() { owner.clipboard_changed(); }
+        if let Some(owner) = self.owner() {
+            owner.clipboard_changed();
+        }
         let clipboard = match primary {
             None => self.clipboard(),
             Some(_)
@@ -287,7 +295,7 @@ impl Terminal {
                 window.receive_offer(focus, offer);
             }
         };
-        crate::window::content::read(&clipboard,&cancel,finish);
+        crate::window::content::read(&clipboard, &cancel, finish);
     }
 
     fn discard(&self) {

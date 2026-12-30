@@ -61,6 +61,7 @@ pub(super) struct Pane {
     pub wait: Option<crate::remote::sessions::desktop::Attachment>,
     pub proof: Option<crate::remote::sessions::CloseProof>,
     pub picker: Option<(u64, Arc<Link>)>,
+    pub composing: bool,
     pub paste_shell: Option<crate::local_shell::PasteShell>,
     pub transfer: Option<paste::Transfer>,
     /// What was typed while a paste was on its way.
@@ -228,6 +229,7 @@ impl Pane {
             wait: None,
             proof: None,
             picker: None,
+            composing: false,
             paste_shell,
             transfer: None,
             early: vec![],

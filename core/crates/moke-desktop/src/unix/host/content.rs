@@ -96,7 +96,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             return Err("busy");
         }
         if pane.remote.is_some() {
-            return Err("unsupported");
+            return self.offer_upload(f,item).await;
         }
         let local = pane.paste_shell.clone().ok_or("stale")?;
         let cancel = self.shared.paste(f);

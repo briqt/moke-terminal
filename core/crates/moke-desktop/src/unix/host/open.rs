@@ -196,6 +196,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
 
     /// Puts a pane in its place. One that has ended is kept behind it until it can be used.
     pub(super) async fn install(&mut self, mut pane: Pane) {
+        self.check_upload_target(&pane);
         let view = pane.view;
         self.failed.remove(&view);
         let previous = self.panes.remove(&view);

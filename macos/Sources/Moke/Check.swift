@@ -419,6 +419,43 @@ import Network
         try require(!text.contains("leak"), "late commit")
         try capture(workspace, directory.appendingPathComponent("second.png"))
         if args.count == 6, let row = workspace.current {
+            let sample = home.appendingPathComponent("中文 file.txt")
+            try Data("contents".utf8).write(to:sample)
+            func offer() {
+                workspace.terminal.receive(.files([sample.path]))
+            }
+            func action(_ name: String) throws {
+                guard let panel = workspace.uploadPanel, let upload = row.upload,
+                      let button = panel.subviews.compactMap({$0 as? HostButton}).first(where: { $0.title == upload.string(name) })
+                else { throw Failure.failed("upload action") }
+                button.invoke()
+            }
+            let shape = workspace.terminal.frame
+            offer()
+            try wait("file preview") { row.upload?.string("state") == "asking" }
+            try require(shape == workspace.terminal.frame && workspace.window.firstResponder === workspace.terminal, "stable grid and responder")
+            try capture(workspace,directory.appendingPathComponent("upload.png"))
+            try action("dismiss")
+            try wait("cancel preview") { row.upload == nil }
+            workspace.terminal.sendText?("test -s ",false)
+            offer()
+            try wait("confirm file") { row.upload?.string("state") == "asking" }
+            try action("button")
+            try wait("uploaded file") { row.upload == nil }
+            command("&& echo file''ok")
+            try wait("inserted remote file") { text.contains("fileok") }
+            workspace.terminal.sendText?("test -s ",false)
+            workspace.terminal.composing?(true)
+            workspace.terminal.receive(.picture(try Data(contentsOf:directory.appendingPathComponent("local.png"))))
+            try wait("manual insertion") { row.upload?.string("state") == "sent" }
+            try capture(workspace,directory.appendingPathComponent("sent.png"))
+            workspace.terminal.composing?(false)
+            try action("button")
+            try wait("manual insertion complete") { row.upload == nil }
+            command("&& echo picture''ok")
+            try wait("inserted remote picture") { text.contains("pictureok") }
+            try require(!text.contains(home.path), "local path sent")
+            log("Confirmed remote file and manual picture insertion passed")
             let old = row.attempt
             let bounds = workspace.terminal.frame
             host.event?(["event":"trustNotSaved","view":row.id,"value":["attempt":old+1,"jump":false] as Payload])

@@ -18,6 +18,7 @@ mod profile;
 mod rows;
 mod sections;
 mod transport;
+mod uploads;
 mod work;
 use super::{Foreground, Launch};
 pub use crate::pointer::{Pointer, PointerAction};
@@ -178,13 +179,14 @@ enum Work {
     Key(Focus, VtInput),
     Text(Focus, InputText, Option<Flag>),
     Picture(Focus, content::Picture),
+    Composing(Focus, bool),
     Update(u64, u64, Option<Box<Snapshot>>, oneshot::Sender<()>),
     Chosen(u64, Result<crate::remote::sessions::Answer>),
     /// What a request for a session looked up, by its view and number.
     Found(u64, u64, Result<open::Found>),
     /// The settings after a request read or changed them.
     Settings(u64, Value),
-    Prepared(Focus, Flag, Result<(Paste,Option<super::images::Pending>)>),
+    Prepared(Focus, Flag, Result<(Paste, Option<super::images::Pending>)>),
     Pasted(Focus, Flag, Result<()>),
     Check,
 }
@@ -455,6 +457,7 @@ struct Window<'a, W> {
     active: Focus,
     size: Size,
     panes: HashMap<u64, Pane>,
+    uploads: HashMap<u64, uploads::Slot>,
     issued: u64,
     /// The serial of the picture on its way, and what can be done with it once it is shown.
     pending: Option<(u64, Option<Drawn>)>,
@@ -498,6 +501,7 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
                 cell_height: 18,
             },
             panes: HashMap::new(),
+            uploads: HashMap::new(),
             issued: 0,
             pending: None,
             token: 0,
@@ -505,7 +509,7 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
     }
 
     async fn run(&mut self, mut rx: mpsc::Receiver<Work>) {
-        let home=self.isolated_home.clone();
+        let home = self.isolated_home.clone();
         tokio::task::spawn_blocking(move || super::images::clean(home));
         let desktop = self.desktop;
         if desktop.port.tmux_start().await.is_err() {
@@ -596,6 +600,11 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
                         return;
                     }
                     if let Some(p) = self.panes.get_mut(&self.active.view) {
+                        if focus.view != self.active.view && (focus.view != 0 || p.context.visible)
+                        {
+                            p.session.moved_on();
+                        }
+                        p.composing = false;
                         p.stop_paste(events).await;
                         p.close_find(self.active.binding, events).await;
                         p.show(false, self.active.binding, self.size).await;
@@ -697,9 +706,24 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
                 }
                 let _ = ack.send(());
             }
-            Work::Picture(f,encode) => {
-                if let Err(code)=self.attachment(f,content::Attachment::Picture(encode)).await
-                    && !matches!(code,"stale"|"busy"|"cancelled") { events.notify(f.view,"error",json!(code)); }
+            Work::Composing(f, on) => {
+                if self.target(f).is_ok()
+                    && let Some(p) = self.panes.get_mut(&f.view)
+                {
+                    p.composing = on;
+                    if on {
+                        p.session.moved_on();
+                    }
+                }
+            }
+            Work::Picture(f, encode) => {
+                if let Err(code) = self
+                    .attachment(f, content::Attachment::Picture(encode))
+                    .await
+                    && !matches!(code, "stale" | "busy" | "cancelled")
+                {
+                    events.notify(f.view, "error", json!(code));
+                }
             }
             Work::Key(..) | Work::Text(..) => self.typed(work).await,
         }
@@ -817,6 +841,7 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
                 Ok(Reply::Now(None))
             }
             Op::DropFiles => self.drop_files(c).await,
+            Op::Upload => self.upload_command(&c).await,
             Op::Link | Op::CopyLink => self.link_command(&c).await.map(Reply::Now),
             Op::SelectAll | Op::Copy | Op::CopyDone => self.copy_command(&c).await.map(Reply::Now),
             Op::Foreground => self.foreground(&c).map(|()| Reply::Later),
@@ -946,6 +971,9 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
     /// Takes a view away. False if there is none. The command is answered when nothing is left.
     async fn remove(&mut self, view: u64, why: &str, command: Option<u64>) -> bool {
         self.hidden.remove(&view);
+        if let Some(slot) = self.uploads.remove(&view) {
+            crate::remote::upload::Uploads::finish(&[slot.uploads]).await;
+        }
         let starting = self.starting.remove(&view);
         let failed = self.failed.remove(&view).is_some();
         let mut pane = self.panes.remove(&view);
@@ -987,6 +1015,8 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
         for s in self.starting.values() {
             s.cancel.store(true, Ordering::Release);
         }
+        let uploads: Vec<_> = self.uploads.drain().map(|(_, slot)| slot.uploads).collect();
+        crate::remote::upload::Uploads::finish(&uploads).await;
         let panes: Vec<_> = self.panes.drain().map(|(_, pane)| pane).collect();
         for mut pane in panes {
             pane.stop_paste(&self.shared.events).await;
