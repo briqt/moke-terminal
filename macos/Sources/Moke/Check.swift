@@ -1312,6 +1312,20 @@ import Network
         workspace.window.setContentSize(NSSize(width: 1233, height: 740))
         workspace.windowDidResize(Notification(name: NSWindow.didResizeNotification))
 
+        // Stop the pending read so the previous snapshot is the only list on screen.
+        page.edit(nil)
+        page.reload()
+        page.suspendRequests()
+        let preview = all(page, as: NSBox.self)
+        try require(!preview.isEmpty && preview.allSatisfy { all($0, as: NSButton.self).isEmpty },
+                    "no actions on preview cards")
+        try require(!all(page, as: HostButton.self).contains { $0.title == label("importHosts") },
+                    "no import from a preview")
+        page.resumeRequests()
+        try wait("live host actions") {
+            page.cards != nil && all(page, as: HostButton.self).contains { $0.menu != nil }
+        }
+
         // Protocol switching & port linkage via shared moke_switched_port.
         page.edit(nil)
         guard let editor = page.editorView else { throw Failure.failed("editor view") }

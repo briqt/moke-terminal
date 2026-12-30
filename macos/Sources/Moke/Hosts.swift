@@ -131,7 +131,6 @@ private func formatLastConnection(_ millis: UInt64) -> String {
 
     init(_ target: CardTarget, page: HostsView) {
         self.target = target
-        self.page = page
         super.init(frame: .zero)
         boxType = .custom
         titlePosition = .noTitle
@@ -209,7 +208,25 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         line.distribution = .fill
         line.spacing = gap
         line.translatesAutoresizingMaskIntoConstraints = false
-        open.invoke = { [weak page] in
+        guard let box = contentView else { return }
+        box.addSubview(line)
+        let margin: CGFloat = entry == nil ? 12 : 36
+        NSLayoutConstraint.activate([
+            icon.widthAnchor.constraint(equalToConstant: 24),
+            line.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 12),
+            line.centerYAnchor.constraint(equalTo: box.centerYAnchor),
+            line.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -margin),
+            titleLine.widthAnchor.constraint(equalTo: lines.widthAnchor),
+            addressLine.widthAnchor.constraint(equalTo: lines.widthAnchor),
+            detail.widthAnchor.constraint(lessThanOrEqualTo: lines.widthAnchor),
+            hint.widthAnchor.constraint(lessThanOrEqualTo: lines.widthAnchor)
+        ])
+    }
+
+    func installActions(on page: HostsView) {
+        guard let box = contentView else { return }
+        self.page = page
+        open.invoke = { [weak page, target] in
             switch target {
             case .shell(let shell): page?.connectShell(shell)
             case .host(let card): page?.connect(card)
@@ -220,8 +237,6 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         if let entry, !entry.aliases.isEmpty { descriptions.append(entry.aliases.joined(separator: ", ")) }
         open.toolTip = descriptions.joined(separator: "\n")
         open.translatesAutoresizingMaskIntoConstraints = false
-        guard let box = contentView else { return }
-        box.addSubview(line)
         box.addSubview(open)
         if let entry, !entry.fromConfig || entry.string("mode") == "native" {
             let choices = NSMenu()
@@ -232,16 +247,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         } else if case .shell(let shell) = target, !shell.id.isEmpty {
             open.menu = page.launcher?.shellMenu(["id":shell.id,"name":shell.name,"clean":shell.clean])
         }
-        let margin: CGFloat = entry == nil ? 12 : 36
         NSLayoutConstraint.activate([
-            icon.widthAnchor.constraint(equalToConstant: 24),
-            line.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 12),
-            line.centerYAnchor.constraint(equalTo: box.centerYAnchor),
-            line.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -margin),
-            titleLine.widthAnchor.constraint(equalTo: lines.widthAnchor),
-            addressLine.widthAnchor.constraint(equalTo: lines.widthAnchor),
-            detail.widthAnchor.constraint(lessThanOrEqualTo: lines.widthAnchor),
-            hint.widthAnchor.constraint(lessThanOrEqualTo: lines.widthAnchor),
             open.leadingAnchor.constraint(equalTo: box.leadingAnchor), open.trailingAnchor.constraint(equalTo: box.trailingAnchor),
             open.topAnchor.constraint(equalTo: box.topAnchor), open.bottomAnchor.constraint(equalTo: box.bottomAnchor)
         ])
@@ -304,8 +310,8 @@ private func formatLastConnection(_ millis: UInt64) -> String {
     }
     @objc private func importHost() { if let entry { page?.importHosts(only: entry.string("name")) } }
     @objc private func showDetails() { if let entry { page?.describe(entry) } }
-    @objc private func edit() { if let entry, page?.cards != nil { page?.edit(entry) } }
-    @objc private func remove() { if let entry, page?.cards != nil { page?.confirmDelete(entry) } }
+    @objc private func edit() { if let entry { page?.edit(entry) } }
+    @objc private func remove() { if let entry { page?.confirmDelete(entry) } }
 
     func status(_ rows: [SessionRow]) {
         switch target {
@@ -531,7 +537,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         reset("hosts")
         // Show the previous list during the transition. Only the new reply
         // makes its cards actionable again.
-        if returning { populate() }
+        if returning { populate(preview: true) }
         else { status.stringValue = label("loading") }
         cards = nil
         configured = []
@@ -548,6 +554,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
             NetworkSheet(host).present(on: window, finished: { [weak self] in self?.refreshSource() })
         }
         let files = HostButton("")
+        files.isEnabled = false
         files.image = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: label("importFile"))
         files.toolTip = label("importFile")
         files.sizeToFit()
@@ -581,6 +588,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         }
         send(["op":"hosts"]) { [weak self] reply in
             guard let self else { return }
+            files.isEnabled = true
             guard reply.ok, let saved = reply.data["hosts"] as? [Payload], saved.allSatisfy(\.isSavedHost) else {
                 if returning { clearList() }
                 status.stringValue = hostError(reply.string("code"), defaultKey: "read")
@@ -616,7 +624,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         }
         groups.removeAll()
     }
-    private func populate() {
+    private func populate(preview: Bool = false) {
         guard let cards else { return }
         clearList()
         let needle = search.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -661,25 +669,8 @@ private func formatLastConnection(_ millis: UInt64) -> String {
             configStart = groups.count
             document.addSubview(configTitle)
             document.addSubview(configHelp)
-            if !configError.isEmpty {
-                configHelp.stringValue = hostError("config." + configError, defaultKey: "config.read")
-                configAction.title = label("retry")
-                configAction.invoke = { [weak self] in self?.reload() }
-                document.addSubview(configAction)
-            } else {
-                importButton.invoke = { [weak self] in self?.importHosts() }
-                document.addSubview(importButton)
-                configHelp.stringValue = label("configReadOnly")
-                if hidden > 0 && needle.isEmpty {
-                    configAction.title = String(format: label(showHidden ? "hideConfig" : "showConfig"), hidden)
-                    configAction.invoke = { [weak self] in
-                        self?.showHidden.toggle()
-                        self?.populate()
-                    }
-                    document.addSubview(configAction)
-                }
-            }
-            configAction.sizeToFit()
+            configHelp.stringValue = configError.isEmpty ? label("configReadOnly") :
+                hostError("config." + configError, defaultKey: "config.read")
             // Preserve the source order, including noncontiguous file groups.
             var start = visible.startIndex
             while start < visible.endIndex {
@@ -698,6 +689,29 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         else if !shellsLoaded { status.stringValue = label("loading") }
         else { status.stringValue = label(needle.isEmpty ? "noHosts" : "noMatch") }
         needsLayout = true
+        // A returning editor may render the old rows, but only a live
+        // catalog gets buttons, menus and import actions.
+        guard !preview else { return }
+        for group in groups { group.items.forEach { $0.installActions(on: self) } }
+        if configStart != nil {
+            if !configError.isEmpty {
+                configAction.title = label("retry")
+                configAction.invoke = { [weak self] in self?.reload() }
+                document.addSubview(configAction)
+            } else {
+                importButton.invoke = { [weak self] in self?.importHosts() }
+                document.addSubview(importButton)
+                if hidden > 0 && needle.isEmpty {
+                    configAction.title = String(format: label(showHidden ? "hideConfig" : "showConfig"), hidden)
+                    configAction.invoke = { [weak self] in
+                        self?.showHidden.toggle()
+                        self?.populate()
+                    }
+                    document.addSubview(configAction)
+                }
+            }
+            configAction.sizeToFit()
+        }
     }
 
     fileprivate func connectShell(_ shell: LocalShell) {
