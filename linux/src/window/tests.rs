@@ -24,6 +24,20 @@ pub(super) fn until(step: &str, mut done: impl FnMut() -> bool) {
     timeout.remove();
 }
 
+fn find_widget<T: IsA<gtk::Widget>>(root: &gtk::Widget, wanted: &dyn Fn(&T) -> bool) -> Option<T> {
+    if let Some(found) = root.downcast_ref::<T>().filter(|w| wanted(w)) {
+        return Some(found.clone());
+    }
+    let mut child = root.first_child();
+    while let Some(widget) = child {
+        if let Some(found) = find_widget(&widget, wanted) {
+            return Some(found);
+        }
+        child = widget.next_sibling();
+    }
+    None
+}
+
 fn labelled(root: &gtk::Widget, text: &str) -> Option<gtk::Label> {
     let own = root.downcast_ref::<gtk::Label>();
     if let Some(label) = own.filter(|label| label.text() == text) {
@@ -198,7 +212,7 @@ fn desktop_session() {
     c.address
         .set_text(&std::net::Ipv4Addr::LOCALHOST.to_string());
     c.user.set_text(&user);
-    c.port.set_value(port.into());
+    c.port.set_text(&port.to_string());
     assert_eq!(c.user.text(), user.as_str());
     c.connect.emit_clicked();
     until("fingerprint", || {
@@ -401,19 +415,6 @@ fn key_actions(ui: &Rc<Window>, dir: &Path) {
 
 /// Nothing of a file that was copied is a key, not even its name.
 fn key_from_a_copied_file(ui: &Rc<Window>, dir: &Path) {
-    fn find<T: IsA<gtk::Widget>>(root: &gtk::Widget, wanted: &dyn Fn(&T) -> bool) -> Option<T> {
-        if let Some(found) = root.downcast_ref::<T>().filter(|w| wanted(w)) {
-            return Some(found.clone());
-        }
-        let mut child = root.first_child();
-        while let Some(widget) = child {
-            if let Some(found) = find(&widget, wanted) {
-                return Some(found);
-            }
-            child = widget.next_sibling();
-        }
-        None
-    }
     let files = gdk::FileList::from_array(&[gio::File::for_path("/tmp/id_ed25519")]);
     let copied = gdk::ContentProvider::for_value(&files.to_value());
     ui.screen.clipboard().set_content(Some(&copied)).unwrap();
@@ -422,11 +423,11 @@ fn key_from_a_copied_file(ui: &Rc<Window>, dir: &Path) {
     let dialog = ui.window.visible_dialog().unwrap();
     let dialog = dialog.downcast::<adw::AlertDialog>().unwrap();
     let content = dialog.extra_child().unwrap();
-    let source = find::<adw::ComboRow>(&content, &|_| true).unwrap();
+    let source = find_widget::<adw::ComboRow>(&content, &|_| true).unwrap();
     source.set_selected(1);
     let label = tr("Paste private key", "粘贴私钥");
     let paste = |b: &gtk::Button| b.label().is_some_and(|text| text == label);
-    let paste = find::<gtk::Button>(&content, &paste).unwrap();
+    let paste = find_widget::<gtk::Button>(&content, &paste).unwrap();
     paste.emit_clicked();
     assert!(!dialog.body().is_empty());
     dialog.set_default_response(Some("save"));
@@ -757,8 +758,7 @@ fn multiplex_session() {
     c.address
         .set_text(&std::net::Ipv4Addr::LOCALHOST.to_string());
     c.user.set_text(&env::var("MOKE_TEST_USER").unwrap());
-    c.port
-        .set_value(env::var("MOKE_TEST_PORT").unwrap().parse().unwrap());
+    c.port.set_text(&env::var("MOKE_TEST_PORT").unwrap());
     r.enable.set_active(true);
     c.connect.emit_clicked();
     until("fingerprint", || {
@@ -1817,6 +1817,69 @@ fn control_offer_returns_focus_to_the_terminal() {
     until("shutdown", || !ui.window.is_visible());
 }
 
+/// The port of a proxy stays as it was typed, too, and is only saved if there is one like that.
+fn proxy_port(ui: &Rc<Window>, dir: &Path) {
+    ui.show_networks(None);
+    let dialog = ui.window.visible_dialog().unwrap().upcast::<gtk::Widget>();
+    let button = |name: &str| {
+        let mut found = None;
+        until(name, || {
+            found = find_widget::<gtk::Button>(&dialog, &|b| {
+                b.is_mapped() && b.label().is_some_and(|l| l == name)
+            });
+            found.as_ref().is_some_and(|b| b.is_sensitive())
+        });
+        found.unwrap()
+    };
+    let text = |name: &str| {
+        let row = find_widget::<adw::PreferencesRow>(&dialog, &|r| r.title() == name);
+        row.unwrap().dynamic_cast::<gtk::Editable>().unwrap()
+    };
+    button(tr("Add proxy", "添加代理")).emit_clicked();
+    let save = button(tr("Save", "保存"));
+    let title = tr("Proxy type", "代理类型");
+    let kind = find_widget::<adw::ComboRow>(&dialog, &|r| r.title() == title).unwrap();
+    let port = text(tr("Port", "端口"));
+    text(tr("Name", "名称")).set_text("Office");
+    text(tr("Proxy address", "代理地址")).set_text("proxy.invalid");
+    // The usual port follows the kind, and another one stays.
+    for (choice, usual) in [(2, "8080"), (3, "443"), (0, "1080")] {
+        kind.set_selected(choice);
+        assert_eq!(port.text(), usual);
+    }
+    for wrong in ["abc", "70000"] {
+        port.set_text(wrong);
+        kind.set_selected(2);
+        save.emit_clicked();
+        button(tr("Save", "保存"));
+        assert!(save.is_mapped() && port.text() == wrong, "{}", port.text());
+        until("told why", || {
+            find_widget::<gtk::Label>(&dialog, &|l| l.text() == message("network.port")).is_some()
+        });
+    }
+    capture(ui, dir, "proxy-port.png");
+    port.set_text("3128");
+    save.emit_clicked();
+    button(tr("Add proxy", "添加代理"));
+    let name = |l: &gtk::Label| l.text() == "Office";
+    let row = find_widget::<gtk::Label>(&dialog, &name).unwrap();
+    let row = row.ancestor(adw::ActionRow::static_type()).unwrap();
+    row.downcast::<adw::ActionRow>().unwrap().emit_activate();
+    button(tr("Save", "保存"));
+    assert_eq!(text(tr("Port", "端口")).text(), "3128");
+    button(tr("Delete network", "删除网络")).emit_clicked();
+    let sure = || {
+        ui.window
+            .visible_dialog()
+            .and_downcast::<adw::AlertDialog>()
+    };
+    until("sure", || sure().is_some());
+    respond(ui, &sure().unwrap(), "confirm");
+    button(tr("Add proxy", "添加代理"));
+    ui.window.visible_dialog().unwrap().close();
+    until("closed", || ui.window.visible_dialog().is_none());
+}
+
 #[test]
 #[ignore = "requires an isolated Wayland session"]
 fn hosts_parity() {
@@ -1843,22 +1906,6 @@ fn hosts_parity() {
     });
     let c = &ui.controls;
 
-    fn find_widget<T: IsA<gtk::Widget>>(
-        root: &gtk::Widget,
-        wanted: &dyn Fn(&T) -> bool,
-    ) -> Option<T> {
-        if let Some(found) = root.downcast_ref::<T>().filter(|w| wanted(w)) {
-            return Some(found.clone());
-        }
-        let mut child = root.first_child();
-        while let Some(widget) = child {
-            if let Some(found) = find_widget(&widget, wanted) {
-                return Some(found);
-            }
-            child = widget.next_sibling();
-        }
-        None
-    }
     fn all_labels(root: &gtk::Widget, out: &mut Vec<String>) {
         if let Some(l) = root.downcast_ref::<gtk::Label>()
             && l.is_visible()
@@ -1935,7 +1982,7 @@ fn hosts_parity() {
     c.group.set_text("Production");
     c.address.set_text("bastion.invalid");
     c.user.set_text("ops");
-    c.port.set_value(22.);
+    c.port.set_text("22");
     c.change.set_text("initial-secret");
     c.startup_command.set_text("exec bash -l");
     c.login_command.buffer().set_text("echo hello\npwd");
@@ -1960,6 +2007,19 @@ fn hosts_parity() {
         field.set_text(&right);
         assert!(!c.invalid.is_visible());
     }
+    // A port stays as it was typed, and is only saved if there is one like that.
+    for wrong in ["abc", "70000", "0", "-1", "2 2", ""] {
+        c.port.set_text(wrong);
+        c.save.emit_clicked();
+        assert!(ui.saving.get().is_none() && c.hosts.editing_page());
+        assert_eq!(
+            (c.port.text().as_str(), c.invalid.text().as_str()),
+            (wrong, message("port"))
+        );
+        assert!(c.invalid.is_visible());
+        c.port.set_text("22");
+        assert!(!c.invalid.is_visible());
+    }
     // It also goes with its field, but not while that is still there.
     c.user.set_text("");
     c.save.emit_clicked();
@@ -1976,6 +2036,7 @@ fn hosts_parity() {
     c.keys.auth.set_selected(0);
     c.change.set_text("initial-secret");
     c.address.set_text("bastion.invalid");
+    c.port.set_text(" 22 ");
     c.save.emit_clicked();
     until("saved prod bastion", || {
         !c.hosts.editing_page() && c.cards.borrow().iter().any(|h| h["name"] == "Prod Bastion")
@@ -1988,6 +2049,7 @@ fn hosts_parity() {
         .find(|h| h["name"] == "Prod Bastion")
         .unwrap()
         .clone();
+    assert_eq!(prod["port"], 22);
     assert_eq!(prod["group"], "Production");
     assert_eq!(prod["passwordSaved"], true);
     assert!(prod.get("password").is_none());
@@ -2050,11 +2112,13 @@ fn hosts_parity() {
     ui.cancel_editor();
     assert!(!c.hosts.editing_page() && ui.window.visible_dialog().is_none());
 
+    proxy_port(&ui, &dir);
+
     // 3. Create Telnet host: verify port linkage 22->23->22, custom port preserved, SSH fields hidden.
     c.hosts.add.emit_clicked();
-    assert_eq!(c.port.value() as u16, 22);
+    assert_eq!(c.port.text(), "22");
     c.protocol.set_selected(2);
-    assert_eq!(c.port.value() as u16, 23);
+    assert_eq!(c.port.text(), "23");
     assert!(!c.user.is_visible());
     assert!(!c.keys.auth.is_visible());
     assert!(!c.remote.enable.is_visible());
@@ -2065,11 +2129,11 @@ fn hosts_parity() {
     assert!(c.telnet_backspace.is_visible());
     assert!(c.keys.jump.is_visible());
     c.protocol.set_selected(0);
-    assert_eq!(c.port.value() as u16, 22);
-    c.port.set_value(2200.);
+    assert_eq!(c.port.text(), "22");
+    c.port.set_text("2200");
     c.protocol.set_selected(2);
-    assert_eq!(c.port.value() as u16, 2200);
-    c.port.set_value(23.);
+    assert_eq!(c.port.text(), "2200");
+    c.port.set_text("23");
     c.name.set_text("Core Switch");
     c.group.set_text("Lab");
     c.address.set_text("switch.invalid");
@@ -2125,7 +2189,7 @@ fn hosts_parity() {
     c.protocol.set_selected(1);
     c.address.set_text("app.invalid");
     c.user.set_text("deploy");
-    c.port.set_value(2222.);
+    c.port.set_text("2222");
     c.keys.jump.set_selected(1);
     assert!(c.mosh_jump_hint.is_visible());
     c.remote.enable.set_active(true);
@@ -2568,7 +2632,7 @@ fn upload_clipboard() {
     c.address
         .set_text(&std::net::Ipv4Addr::LOCALHOST.to_string());
     c.user.set_text(&user);
-    c.port.set_value(port.into());
+    c.port.set_text(&port.to_string());
     until("connect", || c.connect.is_sensitive());
     c.connect.emit_clicked();
     until("fingerprint", || {

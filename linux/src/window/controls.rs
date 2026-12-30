@@ -38,7 +38,7 @@ pub(super) struct Controls {
     pub editing: RefCell<Option<Value>>,
     pub cards: RefCell<Vec<Value>>,
     pub configured: RefCell<Vec<Value>>,
-    pub port: adw::SpinRow,
+    pub port: adw::EntryRow,
     pub connect: gtk::Button,
     notice: gtk::Label,
     pub invalid: gtk::Label,
@@ -94,9 +94,12 @@ impl Controls {
             .title(tr("Username", "用户名"))
             .input_purpose(gtk::InputPurpose::Terminal)
             .build();
-        let port = adw::SpinRow::with_range(1., 65535., 1.);
-        port.set_title(tr("Port", "端口"));
-        port.set_value(22.);
+        // A row that counts would turn anything that is typed into some port.
+        let port = adw::EntryRow::builder()
+            .title(tr("Port", "端口"))
+            .input_purpose(gtk::InputPurpose::Digits)
+            .text("22")
+            .build();
         let fields = gtk::ListBox::builder()
             .selection_mode(gtk::SelectionMode::None)
             .css_classes(["boxed-list"])
@@ -436,7 +439,7 @@ impl Window {
             self,
             move |sw| ui.controls.startup_command.set_sensitive(!sw.is_active())
         ));
-        for watched in [&c.user, &c.address] {
+        for watched in [&c.user, &c.address, &c.port] {
             watched.connect_changed(glib::clone!(
                 #[weak(rename_to=ui)]
                 self,
@@ -444,11 +447,6 @@ impl Window {
             ));
         }
         self.watch_fields();
-        c.port.connect_value_notify(glib::clone!(
-            #[weak(rename_to=ui)]
-            self,
-            move |_| ui.update_password_editor()
-        ));
         c.details.connect_clicked(glib::clone!(
             #[weak(rename_to=ui)]
             self,
@@ -890,16 +888,9 @@ impl Window {
         let telnet = c.protocol.selected() == 2;
         let was_telnet = c.was_telnet.replace(telnet);
         if switched {
-            c.port.update();
-            let raw = c.port.text();
-            let trimmed = raw.trim();
-            let text = if trimmed.is_empty() {
-                (c.port.value() as u16).to_string()
-            } else {
-                trimmed.to_owned()
-            };
-            if let Some(next) = moke_desktop::switched_host_port(&text, was_telnet, telnet) {
-                c.port.set_value(next.into());
+            let port = c.port.text();
+            if let Some(next) = moke_desktop::switched_host_port(port.trim(), was_telnet, telnet) {
+                c.port.set_text(&next.to_string());
             }
         }
         c.user.set_visible(!telnet);
@@ -932,7 +923,7 @@ impl Window {
                 h["passwordSaved"] == true
                     && h["user"].as_str().unwrap_or_default() == c.user.text().trim()
                     && h["address"].as_str().unwrap_or_default() == c.address.text().trim()
-                    && h["port"].as_u64() == Some(c.port.value() as u64)
+                    && h["port"].to_string() == c.port.text().trim()
                     && (c.keys.has_jump()
                         || h["networkId"].as_str().unwrap_or_default() == c.network.id())
                     && h["jumpHostId"].as_str().unwrap_or_default() == c.keys.selected_jump_id()
@@ -990,11 +981,10 @@ impl Window {
         c.address
             .set_text(item["address"].as_str().unwrap_or_default());
         c.user.set_text(item["user"].as_str().unwrap_or_default());
-        c.port.set_value(
-            item["port"]
-                .as_f64()
-                .unwrap_or(if telnet { 23. } else { 22. }),
-        );
+        let port = item["port"]
+            .as_u64()
+            .unwrap_or(if telnet { 23 } else { 22 });
+        c.port.set_text(&port.to_string());
         let was_key = c.keys.auth.selected() == 1;
         c.keys.edit(item, &c.cards.borrow());
         self.edit_network(item);
@@ -1111,13 +1101,11 @@ impl Window {
             c.user.grab_focus();
             return;
         }
-        c.port.update();
-        let port = c.port.value() as u16;
-        if port == 0 {
+        let Some(port) = moke_desktop::form_port(&c.port.text(), 1) else {
             self.host_error("port");
             c.port.grab_focus();
             return;
-        }
+        };
         let charset = if c.telnet_charset.selected() == 1 {
             "GB18030"
         } else {

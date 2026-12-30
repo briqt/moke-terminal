@@ -537,7 +537,7 @@ impl Panel {
         password: &adw::PasswordEntryRow,
     ) -> Draft {
         let types = ["SOCKS5", "SOCKS4", "HTTP", "HTTPS"];
-        let ports = [1080., 1080., 8080., 443.];
+        let ports = ["1080", "1080", "8080", "443"];
         let initial = types
             .iter()
             .position(|v| *v == row["proxyType"])
@@ -548,10 +548,13 @@ impl Panel {
             tr("Proxy address", "代理地址"),
             text(&row["proxyHost"]),
         );
-        let port = adw::SpinRow::with_range(1., 65535., 1.);
-        port.set_title(tr("Port", "端口"));
-        port.set_value(row["proxyPort"].as_f64().unwrap_or(ports[initial]));
-        fields.add(&port);
+        let own = row["proxyPort"].as_u64().map(|n| n.to_string());
+        let port = entry(
+            fields,
+            tr("Port", "端口"),
+            own.as_deref().unwrap_or(ports[initial]),
+        );
+        port.set_input_purpose(gtk::InputPurpose::Digits);
         let user = entry(fields, tr("Username", "用户名"), text(&row["username"]));
         let keep = adw::SwitchRow::builder()
             .title(tr("Keep saved password", "保留已保存的密码"))
@@ -596,8 +599,8 @@ impl Panel {
             move |_: &Panel| {
                 let i = kind.selected() as usize;
                 let prior = old.replace(i);
-                if prior != i && port.value() == ports[prior] {
-                    port.set_value(ports[i]);
+                if prior != i && port.text().trim() == ports[prior] {
+                    port.set_text(ports[i]);
                 }
                 user.set_title(if i == 1 {
                     tr("User ID", "用户 ID")
@@ -633,7 +636,8 @@ impl Panel {
             let i = kind.selected() as usize;
             let buffer = pem.buffer();
             let (start, end) = buffer.bounds();
-            json!({"proxyType":types[i],"proxyHost":address.text().as_str(),"proxyPort":port.value() as u16,
+            json!({"proxyType":types[i],"proxyHost":address.text().as_str(),
+                "proxyPort":moke_desktop::form_port(&port.text(), 1),
                 "username":user.text().as_str(),"keepPassword":i!=1 && keep.is_active(),
                 "extraCaPem":buffer.text(&start,&end,false).as_str()})
         })
