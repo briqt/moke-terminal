@@ -174,8 +174,10 @@ impl Window {
         let finished = p.control.is_none() && p.prompt.is_none();
         drop(panes);
         if current {
+            // Only from a button that goes. The user can be anywhere else by now.
+            let held = self.controls.hint.bar.focus_child().is_some();
             self.refresh();
-            if finished && self.screen.focus().is_some() && !self.controls.form.is_visible() {
+            if finished && held {
                 self.focus_input();
             }
         }

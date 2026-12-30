@@ -67,6 +67,9 @@ import CMoke
 
     private func render() {
         expiry?.cancel()
+        // A button that goes would take the keyboard with it.
+        let held = (window?.firstResponder as? NSView)?.isDescendant(of: self) == true
+        defer { if held, let terminal { terminal.window?.makeFirstResponder(terminal) } }
         let value: String
         var buttons: [NSButton] = []
         if let end {

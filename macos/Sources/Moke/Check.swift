@@ -366,6 +366,7 @@ import Network
         try wait("the store in the end") { stored && listed }
         log("Typing went on in \(took) while the store was held")
         try checkHostsAndEditor(workspace, directory)
+        try checkControlOffer(workspace, original)
         workspace.select(original)
         log("Isolated SSH cards, unavailable routes and replacement notification passed")
         var fixturePassword = ""
@@ -774,6 +775,35 @@ import Network
     }
 
     /// Hosts page local shells, protocol/Telnet/forward/login form fields, and save conflict comparison.
+    /// The offer to sign in again waits behind the hosts page. Once it is gone, the terminal has the keyboard.
+    private static func checkControlOffer(_ workspace: Workspace, _ row: SessionRow) throws {
+        let notice = workspace.feedback
+        func offer() {
+            workspace.host.event?(["event":"controlRequired", "view":row.id,
+                                   "value":["attempt":row.attempt, "challenge":false] as Payload])
+        }
+        func button(_ key: String) throws -> HostButton {
+            guard let found = find(HostButton.self, in: notice, { $0.title == label(key) }) else { throw Failure.failed(key) }
+            return found
+        }
+        workspace.connect()
+        offer()
+        try require(row.control != nil && notice.superview == nil, "no offer over the hosts page")
+        workspace.select(row)
+        try require(notice.text == label("controlLogin") && workspace.window.firstResponder === workspace.terminal,
+                    "offer on return, keyboard in the terminal")
+        try button("close").performClick(nil)
+        try require(notice.superview == nil && workspace.window.firstResponder === workspace.terminal, "offer closed")
+        // The keyboard can also have been on the button.
+        offer()
+        let close = try button("close")
+        try require(workspace.window.makeFirstResponder(close), "button reached")
+        close.performClick(nil)
+        try require(notice.superview == nil && workspace.window.firstResponder === workspace.terminal,
+                    "terminal after a button that is gone")
+        row.resetControl()
+    }
+
     private static func checkHostsAndEditor(_ workspace: Workspace, _ directory: URL) throws {
         let host = workspace.host
         func call(_ body: Payload) throws -> Payload {

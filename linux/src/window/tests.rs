@@ -1433,12 +1433,36 @@ fn control_offer_returns_focus_to_the_terminal() {
     assert!(ui.screen.has_focus());
 
     // A saved credential can complete without a prompt.
-    ui.receive(offer);
-    let id = ui.next();
-    ui.panes.borrow_mut()[0].control.as_mut().unwrap().command = Some(id);
-    ui.refresh();
-    assert!(hint.login.grab_focus());
+    let start = || {
+        ui.receive(offer.clone());
+        let id = ui.next();
+        ui.panes.borrow_mut()[0].control.as_mut().unwrap().command = Some(id);
+        ui.refresh();
+        assert!(hint.login.grab_focus());
+        id
+    };
+    let id = start();
     ui.completed(id, json!({"status":"ok"}));
+    assert!(ui.screen.has_focus());
+
+    // Whoever went on elsewhere meanwhile stays there.
+    until("title", || ui.panes.borrow()[0].session["title"].is_string());
+    let id = start();
+    assert!(ui.edit_title(view));
+    let editor = ui.panes.borrow()[0].editor.clone();
+    editor.set_text("Notes");
+    ui.completed(id, json!({"status":"ok"}));
+    assert!(gtk::prelude::WidgetExt::is_visible(&editor) && editor.text() == "Notes");
+
+    let id = start();
+    ui.show_form();
+    ui.open_editor(None);
+    let c = &ui.controls;
+    assert!(c.name.grab_focus());
+    ui.completed(id, json!({"status":"ok"}));
+    assert!(c.name.focus_child().is_some() && !hint.bar.is_visible());
+    ui.show_browse_page();
+    ui.select(view);
     assert!(ui.screen.has_focus());
     ui.shutdown();
     until("shutdown", || !ui.window.is_visible());
