@@ -240,18 +240,22 @@ impl Panel {
         buttons.append(&cancel);
         buttons.append(&submit);
         content.append(&scroll);
-        content.append(&include);
+        let keys = gtk::Box::new(Vertical, 2);
+        keys.append(&include);
+        paths.set_yalign(0.);
         let key_scroll = gtk::ScrolledWindow::builder()
+            .margin_start(24)
             .max_content_height(92)
             .propagate_natural_height(true)
             .hscrollbar_policy(gtk::PolicyType::Never)
             .child(&paths)
             .build();
         paths
-            .bind_property("visible", &key_scroll, "visible")
+            .bind_property("visible", &keys, "visible")
             .sync_create()
             .build();
-        content.append(&key_scroll);
+        keys.append(&key_scroll);
+        content.append(&keys);
         content.append(&message);
         content.append(&buttons);
         shell.set_content(Some(&content));
@@ -634,8 +638,8 @@ impl Panel {
         self.include
             .set_active(items(&state["agreed"]).next().is_some());
         self.paths.set_text(&format!(
-            "{}  {}",
-            files.join(" · "),
+            "{}\n{}",
+            files.join("\n"),
             tr(
                 "Private keys are stored encrypted on this device.",
                 "私钥将加密保存在本机。"
