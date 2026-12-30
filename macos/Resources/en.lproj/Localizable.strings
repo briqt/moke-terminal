@@ -319,6 +319,8 @@
 "openNamed" = "New %@";
 "makeDefault" = "Set as Default";
 "openClean" = "Start Without Profiles";
+"hostMissingNamed" = "Default host %@ not found. Opened %@.";
+"shellMissingNamed" = "Shell %@ not found. Opened %@.";
 "hostMissing" = "Default host not found. Opened %@.";
 "shellMissing" = "Default shell not found. Opened %@.";
 "changeDefault" = "Change Default";

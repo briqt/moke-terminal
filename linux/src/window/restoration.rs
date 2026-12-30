@@ -55,7 +55,7 @@ impl Window {
             p.deferred = card.is_some() && !open;
             p.session = json!({"title":name,"userTitle":entry["title"],"stage":"disconnected","phase":"failed","attempt":0,"host":card});
             if entry["manual"] == true {
-                p.failure = Some(tr("Start this shell manually.", "请手动启动此 Shell。"));
+                p.failure = Some(message("manual"));
             }
             p.display();
             if open {

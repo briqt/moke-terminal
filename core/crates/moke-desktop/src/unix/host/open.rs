@@ -170,6 +170,11 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                     .await;
             }
         };
+        if let Found::Host(host) = &found {
+            self.shared
+                .events
+                .notify(view, "resolvedHost", host.card.clone());
+        }
         if s.op == Op::Open
             && let Found::Host(host) = &found
             && host.card["tmux"] == true
@@ -190,15 +195,12 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             && let crate::window::Open::Shell(id) = &mut saved.open
             && *id != shell.shell
         {
+            self.shared.events.notify(
+                view,
+                "fallback",
+                json!({"name":shell.name,"remote":false,"missing":defaults::shell_name(id)}),
+            );
             id.clone_from(&shell.shell);
-            self.shared
-                .events
-                .notify(view, "fallback", json!({"name":shell.name,"remote":false}));
-        }
-        if let Found::Host(host) = &found {
-            self.shared
-                .events
-                .notify(view, "resolvedHost", host.card.clone());
         }
         let again = s.op == Op::Restart;
         match Pane::open(self, view, (id, s.cancel), found, again).await {

@@ -315,6 +315,13 @@ import CMoke
         bind()
         updateSidebar()
         showState(row)
+        showFallback(row)
+    }
+
+    private func showFallback(_ row: SessionRow) {
+        guard row.stage == "ready", let text = row.fallback else { return }
+        row.fallback = nil
+        feedback.show(text, action: HostButton(label("changeDefault")) { [weak self] in self?.launcher.changeDefault?() })
     }
 
     private func bind() {
@@ -442,7 +449,10 @@ import CMoke
         case "resolvedHost":
             row.resolve(value)
         case "fallback":
-            row.fallback = String(format: label(value["remote"] as? Bool == true ? "hostMissing" : "shellMissing"), value.string("name"))
+            let key = value["remote"] as? Bool == true ? "hostMissing" : "shellMissing"
+            let missing = value.string("missing")
+            row.fallback = missing.isEmpty ? String(format: label(key), value.string("name")) :
+                String(format: label(key + "Named"), missing, value.string("name"))
         case "find":
             guard current === row, let bar = findBar, terminal.findQuery != 0,
                   value.number("query") == terminal.findQuery else { return }
@@ -535,10 +545,7 @@ import CMoke
                 if row.stage != "ready" { hideFind() }
                 if (changed || (selecting && !row.selecting && card is RemotePicker)) && !checking { dismiss() }
                 if rebind { bind() }
-                if row.stage == "ready", let fallback = row.fallback {
-                    row.fallback = nil
-                    feedback.show(fallback, action: HostButton(label("changeDefault")) { [weak self] in self?.launcher.changeDefault?() })
-                }
+                showFallback(row)
                 enableInput()
                 if !checking && (row.stage == "disconnected" || (changed && row.prompt != nil) ||
                     (row.selecting && row.prompt == nil && (card == nil || card is RemotePicker))) {
@@ -805,7 +812,7 @@ import CMoke
             let clear = NSButton(title: label("clearPin"), target: self, action: #selector(confirmClear))
             clear.isEnabled = !row.clearing
             actions.append(clear)
-        } else {
+        } else if row.reason != "manual" {
             let stale = row.fromConfig && row.reason == "conflict"
             let again = row.hostID == nil ? "restart" : "reconnect"
             let retry = NSButton(title: label(stale ? "hosts" : again), target: self,

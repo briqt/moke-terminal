@@ -185,6 +185,15 @@ import Network
                 try require(try key(18,"&",[.command,.option]), "numbered shell")
                 try wait("third tab") { window.rows.count == 3 && window.current?.stage == "ready" && window.terminal.image != nil }
                 try capture(window, directory.appendingPathComponent("shortcut.png"))
+                let first = window.rows[0]
+                window.host.event?(["event":"fallback","view":first.id,
+                    "value":["name":"sh","remote":false,"missing":"old-shell"] as Payload])
+                window.select(first)
+                try require(window.feedback.text.contains("old-shell") && first.fallback == nil, "background shell notice")
+                try wait("background shell frame") { window.terminal.image != nil }
+                try capture(window, directory.appendingPathComponent("missing-shell.png"))
+                let manual = window.restoredRow(["view":42, "manual":true])
+                try require(manual.detail == sharedText("manual"), "manual entry")
             } else {
                 window.sessionWillEnd()
                 window.resumeSession()
@@ -708,6 +717,19 @@ import Network
         if let remoteCard {
             workspace.open(remoteCard)
             try wait("leave a pending selection") { workspace.current?.selecting == true && workspace.current?.remote.state == "known" }
+            guard let pending = workspace.current else { throw Failure.failed("pending session") }
+            // The selection is not the last tab, so closing a transient tab cannot select it by accident.
+            workspace.open(nil, local:true)
+            try wait("intervening shell") { workspace.current?.stage == "ready" && workspace.terminal.image != nil }
+            let state = WindowCheck()
+            let patch: Payload = ["defaultShell":remoteCard.defaultTarget, "defaultHostName":remoteCard.hostName]
+            host.send(["op":"set","patch":patch]) { [state] in state.applied = $0.ok }
+            try wait("default saved") { state.applied }
+            let count = workspace.rows.count
+            workspace.newShell()
+            try wait("default reuses picker") {
+                workspace.rows.count == count && workspace.current === pending && workspace.card is RemotePicker
+            }
             workspace.requestClose()
             try wait("unknown asks") { workspace.awaitingConfirmation }
             workspace.respond(true)

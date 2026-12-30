@@ -46,6 +46,7 @@ impl Window {
             false,
             move |_, _, _, _, tooltip| {
                 let data = ui.settings.values.borrow();
+                let automatic = ui.settings.automatic_shell();
                 let name = data["defaultHostName"]
                     .as_str()
                     .filter(|s| !s.is_empty() && !data["defaultShell"].is_null())
@@ -53,7 +54,8 @@ impl Window {
                         data["defaultShell"]
                             .as_str()
                             .and_then(|s| s.rsplit('/').next())
-                    });
+                    })
+                    .or(automatic.as_deref());
                 let text = name.map_or_else(
                     || tr("New session", "新建会话").to_owned(),
                     |n| tr("New {}", "新建 {}").replace("{}", n),
@@ -153,6 +155,9 @@ impl Window {
             return true;
         }
         let data = &reply["data"];
+        if group == 0 {
+            self.settings.remember_shells(data);
+        }
         let section = p.sections[group].clone();
         let actions = p.actions.clone();
         let popup = p.popup.clone();
@@ -161,6 +166,11 @@ impl Window {
             let key = match &target {
                 Target::Shell(id) => json!(id),
                 Target::Host(card) => defaults::target(card),
+            };
+            let title = if data["default"] == key {
+                format!("{label} · {}", tr("Default", "默认"))
+            } else {
+                label.to_owned()
             };
             let name = format!("item-{group}-{}", section.n_items());
             let action = gio::SimpleAction::new(&name, None);
@@ -185,7 +195,7 @@ impl Window {
             entry.set_attribute_value("custom", Some(&name.to_variant()));
             section.append_item(&entry);
             let button = gtk::Button::builder()
-                .label(label)
+                .label(title)
                 .action_name(format!("launcher.{name}"))
                 .css_classes(["flat"])
                 .build();
@@ -211,22 +221,13 @@ impl Window {
                     .find(|s| s["id"] == id)
                     && let Some(name) = shell["name"].as_str()
                 {
-                    let label = if data["default"] == id {
-                        format!("{} · {}", name, tr("Default", "默认"))
-                    } else {
-                        name.to_owned()
-                    };
-                    add(&label, Target::Shell(id.to_owned()), shell["clean"] == true);
+                    add(name, Target::Shell(id.to_owned()), shell["clean"] == true);
                 }
             }
         } else {
             for target in data["menu"].as_array().into_iter().flatten() {
                 if let Some(card) = selected_host(data, target) {
-                    let mut title = defaults::label(&card);
-                    if data["default"] == *target {
-                        title.push_str(tr(" · Default", " · 默认"));
-                    }
-                    add(&title, Target::Host(card), false);
+                    add(&defaults::label(&card), Target::Host(card), false);
                 }
             }
         }

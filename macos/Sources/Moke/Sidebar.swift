@@ -94,7 +94,8 @@ func label(_ key: String) -> String { NSLocalizedString(key, bundle: .moke, comm
         guard target == nil || (attempt == 0 && target?.string("address").isEmpty == true) else { return }
         target = card
         hostID = card.string("id")
-        group = card.hostName
+        group = card.hostName.isEmpty ? label("unavailableHost") : card.hostName
+        if attempt == 0 && userTitle.isEmpty { title = group }
         tmux = card["tmux"] as? Bool == true
         gateway = card["jump"] as? Payload
     }

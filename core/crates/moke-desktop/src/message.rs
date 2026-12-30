@@ -347,6 +347,11 @@ const NETWORK_STATES: &[Entry] = &[
 ];
 
 const TEXTS: &[Entry] = &[
+    Entry(
+        &["manual"],
+        "请手动打开此启动项。",
+        "Open this entry manually.",
+    ),
     // Reaching the host.
     // Without evidence of the cause, no cause is given.
     Entry(&["connect", "protocol"], "连接失败。", "Connection failed."),

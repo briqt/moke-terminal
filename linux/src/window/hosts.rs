@@ -379,6 +379,7 @@ impl Window {
         h.shells_loaded.set(true);
         if reply["status"] == "ok" {
             let data = &reply["data"];
+            self.settings.remember_shells(data);
             h.default_shell
                 .replace(data["default"].as_str().unwrap_or_default().to_owned());
             h.shells
@@ -1074,11 +1075,7 @@ impl Window {
             #[weak(rename_to=ui)]
             self,
             move |_| {
-                if shell_id.is_empty() {
-                    ui.open_pane(None);
-                } else {
-                    ui.open_target(None, Some(&shell_id));
-                }
+                ui.open_target(None, Some(&shell_id));
             }
         ));
         card.append(&button);

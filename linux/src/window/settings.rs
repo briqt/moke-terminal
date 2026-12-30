@@ -156,13 +156,10 @@ impl Settings {
             row.set_active(self.enabled(key));
         }
         let id = &data["defaultShell"];
-        let selected = self
-            .shells
-            .borrow()
-            .iter()
-            .position(|s| s == id)
-            .map_or(gtk::INVALID_LIST_POSITION, |n| n as u32);
-        self.shell.set_selected(selected);
+        let ids = self.shells.borrow();
+        // A missing default is displayed after the choices, outside the set of writable IDs.
+        let selected = ids.iter().position(|s| s == id).unwrap_or(ids.len());
+        self.shell.set_selected(selected as u32);
         self.updating.set(false);
     }
 
@@ -172,15 +169,27 @@ impl Settings {
             .map(str::to_owned)
     }
 
+    pub(super) fn automatic_shell(&self) -> Option<String> {
+        let data = self.catalog.borrow();
+        data["items"]
+            .as_array()?
+            .iter()
+            .find(|s| s["id"] == data["automatic"])?["name"]
+            .as_str()
+            .map(str::to_owned)
+    }
+
+    pub(super) fn remember_shells(&self, data: &Value) {
+        self.catalog.replace(data.clone());
+        self.show_shells();
+    }
+
     fn show_shells(&self) {
         let data = self.catalog.borrow();
         let Some(items) = data["items"].as_array() else {
             return;
         };
-        let auto = items
-            .iter()
-            .find(|s| s["id"] == data["automatic"])
-            .and_then(|s| s["name"].as_str());
+        let auto = self.automatic_shell();
         let names = gtk::StringList::new(&[]);
         let label = tr("Automatic", "自动");
         names.append(&auto.map_or_else(|| label.to_owned(), |s| format!("{label} ({s})")));
@@ -203,6 +212,41 @@ impl Settings {
             ids.push(defaults::target(host));
         }
         self.updating.set(true);
+        let values = self.values.borrow();
+        let target = &values["defaultShell"];
+        if !ids.contains(target) {
+            let name = target["sshConfig"]
+                .as_str()
+                .or_else(|| values["defaultHostName"].as_str().filter(|s| !s.is_empty()))
+                .or_else(|| target.as_str()?.strip_prefix("unix:")?.rsplit('/').next());
+            let missing = tr("Not found", "未找到");
+            names.append(
+                &name.map_or_else(|| missing.to_owned(), |name| format!("{name} · {missing}")),
+            );
+            let count = ids.len() as u32;
+            let factory = gtk::SignalListItemFactory::new();
+            factory.connect_bind(move |_, item| {
+                let Some(row) = item.downcast_ref::<gtk::ListItem>() else {
+                    return;
+                };
+                let Some(text) = row.item().and_downcast::<gtk::StringObject>() else {
+                    return;
+                };
+                let enabled = row.position() < count;
+                let label = gtk::Label::builder()
+                    .label(text.string())
+                    .xalign(0.)
+                    .ellipsize(gtk::pango::EllipsizeMode::End)
+                    .sensitive(enabled)
+                    .build();
+                row.set_selectable(enabled);
+                row.set_activatable(enabled);
+                row.set_child(Some(&label));
+            });
+            self.shell.set_list_factory(Some(&factory));
+        } else {
+            self.shell.set_list_factory(gtk::ListItemFactory::NONE);
+        }
         self.shells.replace(ids);
         self.shell.set_model(Some(&names));
         self.shell.set_sensitive(true);
@@ -338,6 +382,12 @@ impl Window {
                 if ok {
                     let default_changed = s.values.borrow()["defaultShell"] != data["defaultShell"];
                     s.values.replace(data.clone());
+                    if default_changed {
+                        s.show_shells();
+                        if kind == Request::Save {
+                            self.preference(Request::Shells, json!({"op":"shells"}));
+                        }
+                    }
                     if default_changed
                         && self.controls.form.is_visible()
                         && !self.controls.hosts.editing_page()
@@ -363,8 +413,7 @@ impl Window {
                 }
             }
             Request::Shells if ok => {
-                s.catalog.replace(data.clone());
-                s.show_shells();
+                s.remember_shells(data);
             }
             Request::Hosts => {
                 s.hosts.replace(if ok { data.clone() } else { Value::Null });

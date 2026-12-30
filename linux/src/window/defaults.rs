@@ -117,25 +117,42 @@ impl Window {
         match kind {
             "resolvedHost" => {
                 if let Some(p) = self.panes.borrow_mut().iter_mut().find(|p| p.view == view) {
+                    let name = data["name"]
+                        .as_str()
+                        .filter(|n| !n.is_empty())
+                        .or_else(|| data["address"].as_str())
+                        .unwrap_or(tr("Unavailable host", "主机不可用"));
                     p.group = Some(data["id"].as_str().unwrap_or_default().to_owned());
-                    p.address = data["address"].as_str().unwrap_or_default().to_owned();
+                    p.address = data["address"].as_str().unwrap_or(name).to_owned();
+                    if p.session["attempt"].as_u64().unwrap_or_default() == 0
+                        && p.session["userTitle"].as_str().is_none_or(str::is_empty)
+                    {
+                        p.session["title"] = name.into();
+                        p.row.set_title(name);
+                    }
                 }
                 self.arrange();
             }
             "fallback" => {
-                let text = if data["remote"] == true {
-                    tr(
-                        "Default host not found. Opened {}.",
-                        "未找到默认主机，已打开 {}。",
-                    )
+                let missing = data["missing"].as_str().unwrap_or_default();
+                let opened = data["name"].as_str().unwrap_or_default();
+                let kind = if data["remote"] == true {
+                    tr("Default host", "默认主机")
                 } else {
-                    tr(
-                        "Default shell not found. Opened {}.",
-                        "未找到默认 Shell，已打开 {}。",
-                    )
+                    tr("Shell", " Shell")
+                };
+                let subject = if missing.is_empty() {
+                    kind.to_owned()
+                } else {
+                    format!("{kind} {missing}")
+                };
+                let text = if chinese() {
+                    format!("未找到{subject}，已打开 {opened}。")
+                } else {
+                    format!("{subject} not found. Opened {opened}.")
                 };
                 let toast = adw::Toast::builder()
-                    .title(text.replace("{}", data["name"].as_str().unwrap_or_default()))
+                    .title(text)
                     .use_markup(false)
                     .button_label(tr("Change default", "更改默认"))
                     .build();

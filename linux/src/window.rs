@@ -536,7 +536,9 @@ impl Window {
                 card.clone()
             };
         }
-        if let Some(id) = shell {
+        if shell == Some("") {
+            command["local"] = true.into();
+        } else if let Some(id) = shell {
             command["shell"] = id.into();
             command["clean"] = clean.into();
         }

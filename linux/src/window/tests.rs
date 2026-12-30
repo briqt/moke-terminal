@@ -2184,6 +2184,66 @@ fn hosts_parity() {
         ui.focus.get().view != 0 && ui.screen.focus().is_some()
     });
 
+    // An unsupported default is still a remote tab. An explicit local card
+    // must not try that default, even before the shell list arrives.
+    ui.patch(json!({"defaultShell":{"sshConfig":"far"},"defaultHostName":"original"}));
+    until("remote default", || ui.settings.ready());
+    ui.open_pane(None);
+    until("unsupported configuration", || {
+        ui.controls.hint.action.is_visible()
+    });
+    let remote = ui.focus.get().view;
+    assert!(
+        ui.panes
+            .borrow()
+            .iter()
+            .any(|p| p.view == remote && p.group.is_some() && p.row.title() == "far")
+    );
+    assert_eq!(
+        ui.controls.hint.action.label().as_deref(),
+        Some(tr("Reconnect", "重新连接"))
+    );
+    capture(&ui, &dir, "unavailable.png");
+    ui.open_target(None, Some(""));
+    until("explicit local shell", || ui.screen.context().is_some());
+    assert_ne!(ui.focus.get().view, remote);
+
+    ui.patch(json!({"defaultShell":{"host":"removed"},"defaultHostName":"Build"}));
+    until("saved default", || ui.settings.ready());
+    ui.show_settings();
+    until("missing default", || {
+        ui.settings.ready() && ui.settings.dialog.is_mapped()
+    });
+    let choice = find_widget::<adw::ComboRow>(ui.settings.dialog.upcast_ref(), &|row| {
+        row.title() == tr("Open by default", "默认打开")
+    })
+    .unwrap();
+    let item = choice
+        .selected_item()
+        .and_downcast::<gtk::StringObject>()
+        .unwrap();
+    assert!(item.string().contains("Build"));
+    until("default control visible", || {
+        let Some(rect) = choice.compute_bounds(&ui.window) else {
+            return false;
+        };
+        ui.window
+            .pick(
+                rect.center().x().into(),
+                rect.center().y().into(),
+                gtk::PickFlags::DEFAULT,
+            )
+            .is_some_and(|w| w == choice || w.is_ancestor(&choice))
+    });
+    capture(&ui, &dir, "missing-default.png");
+    ui.settings.dialog.close();
+    until("settings closed", || ui.window.visible_dialog().is_none());
+    let local = ui.focus.get().view;
+    ui.open_pane(None);
+    until("missing host opens local shell", || {
+        ui.focus.get().view != local && ui.screen.context().is_some()
+    });
+    capture(&ui, &dir, "fallback.png");
     ui.shutdown();
     until("shutdown", || ui.host.drained());
 }

@@ -203,7 +203,7 @@ enum Work {
     Chosen(u64, Result<crate::remote::sessions::Answer>),
     /// What a request for a session looked up, by its view and number.
     Found(u64, u64, Result<open::Found>),
-    Default(u64, u64, Value, Result<open::Found>),
+    Default(u64, u64, defaults::DefaultTarget, Result<open::Found>),
     /// The settings after a request read or changed them.
     Settings(u64, Value),
     Prepared(Focus, Flag, Result<(Paste, Option<super::images::Pending>)>),

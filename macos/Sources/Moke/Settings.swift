@@ -417,19 +417,24 @@ import UniformTypeIdentifiers
             if let match = shell.itemArray.first(where: { ($0.representedObject as? NSDictionary)?.isEqual(to: target) == true }) {
                 shell.select(match)
             } else {
-                shell.addItem(withTitle: data.string("defaultHostName").isEmpty ? label("prefs.missing") : data.string("defaultHostName"))
-                shell.lastItem?.isEnabled = false
-                shell.select(shell.lastItem)
+                missingDefault(target["sshConfig"] as? String ?? data.string("defaultHostName"))
             }
         } else if let i = items.firstIndex(where: { $0.string("id") == selected }) {
             shell.selectItem(at: i + 1)
         } else if !selected.isEmpty && catalog != nil {
-            shell.addItem(withTitle: label("prefs.missing"))
-            shell.lastItem?.isEnabled = false
-            shell.selectItem(at: shell.numberOfItems - 1)
+            let name = data.string("defaultHostName")
+            missingDefault(name.isEmpty && selected.hasPrefix("unix:") ? (selected as NSString).lastPathComponent : name)
         }
         shell.isEnabled = !stored.isEmpty && catalog != nil
         shell.toolTip = shell.titleOfSelectedItem
+    }
+
+    private func missingDefault(_ name: String) {
+        let missing = label("prefs.missing")
+        let item = NSMenuItem(title: name.isEmpty ? missing : name + " · " + missing, action:nil, keyEquivalent:"")
+        item.isEnabled = false
+        shell.menu?.addItem(item)
+        shell.select(item)
     }
 
     private func about() {
