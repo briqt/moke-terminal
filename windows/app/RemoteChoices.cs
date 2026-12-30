@@ -127,10 +127,6 @@ public sealed partial class MainWindow
             Body.SizeChanged += (_, _) => ArrangeActions();
             actions.SizeChanged += (_, _) => ArrangeActions();
             AutomationProperties.SetName(nameField, Strings.RemoteName);
-            nameField.TextChanging += (_, _) =>
-            {
-                if (window.rejectedName?.Source == Source) window.ClearRejectedName();
-            };
             nameField.TextCompositionStarted += (_, _) => composing = true;
             nameField.TextCompositionEnded += (_, _) => composing = false;
             nameField.KeyDown += (_, e) =>
@@ -165,7 +161,6 @@ public sealed partial class MainWindow
                 Error(Strings.StaleSessions);
                 return;
             }
-            window.ClearRejectedName();
             renaming = original;
             Error("");
             nameField.Header = original == null ? Strings.NewRemote : Strings.RenameRemote;

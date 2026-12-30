@@ -179,26 +179,28 @@ public sealed partial class MainWindow
         }
     }
 
-    private (SessionRow Source, RejectedName Name, long Epoch)? rejectedName;
-
-    private void ClearRejectedName()
+    // A name that was not sent goes on where it was entered, with the reason beside it.
+    private void ReviseName(RemoteChoices entered, RejectedName draft, string message)
     {
-        rejectedName = null;
-        Withdraw("remoteName");
-    }
-
-    private void OfferRejectedName(SessionRow source, RejectedName draft, string message)
-    {
-        ClearRejectedName();
-        rejectedName = (source, draft, navigationEpoch);
-        void Continue()
+        var source = entered.Source;
+        if (browser == entered && remoteMenu is { } leaving)
         {
-            if (rejectedName is not { } saved || !ReferenceEquals(saved.Name, draft) || saved.Source != source ||
-                saved.Epoch != navigationEpoch || !draft.Matches(source.Remote!) || modal || offTerminal) return;
-            if (chooser?.Source == source) chooser.EditName(draft.Item, draft.Text);
-            else BrowseRemotes(source.GroupId, compact || folded.Contains(source.GroupId) ? Toggle : source, source, draft: draft);
+            leaving.Closed += (_, _) => Root.DispatcherQueue.TryEnqueue(() => ReviseName(entered, draft, message));
+            return;
         }
-        Notify(NoticeKind.Session, "remoteName", message, close: ClearRejectedName, actions: (Strings.ContinueEditing, Continue));
+        if (host.Closing) return;
+        if (!modal && !offTerminal && !source.Hidden && sessions.Contains(source) && draft.Matches(source.Remote!))
+        {
+            RemoteChoices? Shown() => chooser?.Source == source ? chooser : browser?.Source == source ? browser : null;
+            if (Shown() is { } open) open.EditName(draft.Item, draft.Text);
+            else BrowseRemotes(source.GroupId, compact || folded.Contains(source.GroupId) ? Toggle : source, source, draft: draft);
+            if (Shown() is { Editing: true } editor)
+            {
+                editor.Error(message);
+                return;
+            }
+        }
+        Report("manage", "review", attached: false, message: Strings.RemoteChange(draft.Item == null, draft.Text) + "\n" + message);
     }
 
     private void ChooseRemote(RemoteChoices choices, RemoteCatalog catalog, RemoteItem? item, string? entered = null)
@@ -299,14 +301,13 @@ public sealed partial class MainWindow
             }
             UpdateHeader();
             if (draft != null)
-                OfferRejectedName(source, draft, result.Str("code") == "stale" ? Strings.ReviewName : Strings.ManageError(result.Str("code")));
+                ReviseName(choices, draft, result.Str("code") == "stale" ? Strings.ReviewName : Strings.ManageError(result.Str("code")));
         }
         if (!host.SendTracked(op, target.Id, args, Complete, out ulong id))
         {
             if (fresh) Remove(target, false);
             return;
         }
-        ClearRejectedName();
         openingRemote[source.GroupId] = item?.Token ?? "";
         choices.Error("");
         login.BeginSelection(id, name == null ? null : new ManagementLogin(id, before, create, name));
