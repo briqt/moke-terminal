@@ -1230,6 +1230,8 @@ impl Window {
                     ui.confirming.set(false);
                     if response == "close" {
                         ui.close(view);
+                    } else if !ui.controls.form.is_visible() {
+                        ui.focus_input();
                     }
                 }
             ),

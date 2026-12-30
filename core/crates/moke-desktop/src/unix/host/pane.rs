@@ -30,6 +30,8 @@ pub(super) struct Pane {
     pub session: Session,
     inbox: Inbox,
     pub opening: Option<(u64, Flag)>,
+    /// The reauthentication request, including the interval before it enters the login.
+    pub control_request: Option<(u64, Weak<AtomicBool>)>,
     pub remote: Option<(Arc<Login>, Arc<Link>)>,
     started: Option<Started>,
     pub process: Option<Process>,
@@ -192,6 +194,7 @@ impl Pane {
             process: None,
             monitor,
             opening: Some((command, cancel)),
+            control_request: None,
             stage: Stage::Connecting,
             waiting: None,
             context: Context::default(),

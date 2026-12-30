@@ -22,6 +22,14 @@ import AppKit
     private weak var side: NSSplitViewItem?
 
     func layout() {
+        if let (_, row) = saved.last {
+            let text = String(format: label("undoNamed"), row.sessionTitle)
+            for control in [button, compact] {
+                control.title = text
+                control.toolTip = text
+                control.cell?.lineBreakMode = .byTruncatingMiddle
+            }
+        }
         button.isHidden = saved.isEmpty
         compact.isHidden = saved.isEmpty || side?.isCollapsed != true
     }
@@ -29,10 +37,13 @@ import AppKit
     func install(_ workspace: Workspace) {
         side = workspace.side
         (workspace.sidebar.view as? NSStackView)?.addArrangedSubview(button)
+        button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        button.widthAnchor.constraint(lessThanOrEqualTo: workspace.sidebar.view.widthAnchor, constant: -12).isActive = true
         compact.translatesAutoresizingMaskIntoConstraints = false
         let view = workspace.content.view
         view.addSubview(compact)
         NSLayoutConstraint.activate([
+            compact.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -12),
             compact.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 12),
             compact.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -12)
         ])
@@ -84,10 +95,7 @@ extension Workspace {
             }
         }
         menu.addItem(.separator())
-        item("closeTab") { workspace, source in
-            workspace.select(source)
-            if workspace.current === source { workspace.closeCurrent() }
-        }
+        item("closeTab") { $0.closeSession($1) }
         return menu
     }
 }

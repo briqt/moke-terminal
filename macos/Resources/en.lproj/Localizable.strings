@@ -240,3 +240,4 @@
 "hostSessions" = "Remote Sessions on This Host…";
 "renameRemote" = "Rename Remote Session";
 "closeTab" = "Close Session";
+"undoNamed" = "Undo Close — %@";

@@ -498,6 +498,14 @@ fn a_password_goes_with_the_control_login_that_asked_for_it() {
         dial.accepted().await;
         dial.login.control_login_needed(&SshError::AuthFailed);
         assert_eq!(dial.events.recv().await.unwrap().0, "controlRequired");
+        #[cfg(unix)]
+        {
+            dial.login.repeat_control_notice();
+            let (event, notice) = dial.events.try_recv().unwrap();
+            assert_eq!(event, "controlRequired");
+            assert_eq!(notice["attempt"], 1);
+            assert_eq!(notice["challenge"], false);
+        }
         // Cancelled after the answer.
         dial.login.begin_control(7, Default::default()).unwrap();
         dial.route(false).await;

@@ -26,7 +26,7 @@ pub(super) struct Remote {
     pub browse: Cell<bool>,
     shown: RefCell<Option<(Focus, Value)>>,
     pending: RefCell<std::collections::HashMap<u64, Pending>>,
-    close: Cell<Option<(u64, u64, u64)>>,
+    close: Cell<Option<(u64, u64, u64, bool)>>,
 }
 
 impl Remote {
@@ -414,7 +414,7 @@ impl Window {
 
     pub(super) fn remote_result(self: &Rc<Self>, id: u64, event: &Value) -> bool {
         let remote = &self.controls.remote;
-        if let Some((n, view, attempt)) = remote.close.get()
+        if let Some((n, view, attempt, force)) = remote.close.get()
             && n == id
         {
             remote.close.set(None);
@@ -433,7 +433,11 @@ impl Window {
             };
             let cmd = json!({"op":"close","view":view,"attempt":attempt,"closeToken":token});
             if data["action"] == "close" {
-                self.request(cmd);
+                if force {
+                    self.request(cmd);
+                } else {
+                    self.unconfirmed_close(view, cmd);
+                }
                 return true;
             }
             let body = if data["unknown"] == true {
@@ -564,7 +568,7 @@ impl Window {
         true
     }
 
-    pub(super) fn check_remote_close(&self, view: u64) -> bool {
+    pub(super) fn check_remote_close(&self, view: u64, force: bool) -> bool {
         let remote = &self.controls.remote;
         if let Some(cmd) = remote
             .pending
@@ -588,8 +592,8 @@ impl Window {
         if state["tmux"] != true || state["destination"] == "pending" {
             return false;
         }
-        if remote.close.get().is_none() && let Some(id)=self.request(json!({"op":"remoteCloseCheck","view":view,"attempt":state["attempt"],"confirmClose":self.should_confirm()})) {
-            remote.close.set(Some((id,view,state["attempt"].as_u64().unwrap_or_default())));
+        if remote.close.get().is_none() && let Some(id)=self.request(json!({"op":"remoteCloseCheck","view":view,"attempt":state["attempt"],"confirmClose":force || self.should_confirm()})) {
+            remote.close.set(Some((id,view,state["attempt"].as_u64().unwrap_or_default(),force)));
         }
         true
     }

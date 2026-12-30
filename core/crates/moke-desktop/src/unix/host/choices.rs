@@ -32,8 +32,8 @@ pub(super) struct Choice {
 }
 
 impl Choice {
-    fn current(&self, panes: &HashMap<u64, Pane>) -> bool {
-        let source = panes.get(&self.source);
+    fn current<W>(&self, window: &Window<'_, W>) -> bool {
+        let source = window.visible_pane(self.source);
         !self.request.cancelled()
             && !self.request.source().changed()
             && source.is_some_and(|p| {
@@ -42,7 +42,7 @@ impl Choice {
                     && (p.stage == Stage::Ready
                         || self.request.writing() && p.stage == Stage::Ended)
             })
-            && self.original == panes.get(&self.command.view).map(|p| p.attempt)
+            && self.original == window.visible_pane(self.command.view).map(|p| p.attempt)
     }
 }
 
@@ -61,7 +61,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
     pub(super) fn management(&self, view: u64, attempt: u64) -> Option<&Arc<Login>> {
         self.choices
             .values()
-            .filter(|c| c.command.view == view && c.current(&self.panes))
+            .filter(|c| c.command.view == view && c.current(self))
             .filter_map(|c| c.login.as_ref())
             .find(|login| login.attempt == attempt)
     }
@@ -79,8 +79,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             c.view
         };
         let p = self
-            .panes
-            .get(&source)
+            .visible_pane(source)
             .filter(|p| p.selectable() && c.args["attempt"] == p.attempt)
             .ok_or("stale")?;
         let link = p.link().ok_or("stale")?.clone();
@@ -93,7 +92,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             return Err("busy");
         }
         // A pane that is about to follow this one was already chosen in it.
-        if self.panes.values().any(|p| {
+        if self.visible_panes().any(|p| {
             let picked = p.picker.as_ref().filter(|_| p.opening.is_some());
             picked.is_some_and(|(view, l)| *view == source && Arc::ptr_eq(l, &link))
         }) {
@@ -123,8 +122,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                 original = None;
             } else {
                 let prior = self
-                    .panes
-                    .get(&suggested)
+                    .visible_pane(suggested)
                     .filter(|p| p.view == c.view && p.attempt == expected && p.opening.is_none())
                     .filter(|p| !self.starting.contains_key(&p.view))
                     .ok_or("stale")?;
@@ -204,7 +202,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         let stale = self
             .choices
             .iter()
-            .filter(|(_, c)| all || !c.current(&self.panes))
+            .filter(|(_, c)| all || !c.current(self))
             .map(|(id, _)| *id)
             .collect::<Vec<_>>();
         for id in stale {
@@ -235,7 +233,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             self.desktop.finish_login(login.attempt)
         }
         let view = c.command.view;
-        let valid = c.current(&self.panes);
+        let valid = c.current(self);
         let reply = match result {
             Ok(Answer::Staged(link)) => {
                 let compatible = self.panes.get(&view).is_none_or(|pane| {
@@ -282,8 +280,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             }
             Ok(Answer::Reuse(link)) if valid => {
                 let reuse = self
-                    .panes
-                    .values()
+                    .visible_panes()
                     .find(|p| p.selectable() && p.link().is_some_and(|l| Arc::ptr_eq(l, &link)))
                     .map(|p| p.view);
                 match (reuse, c.target.as_ref()) {
@@ -322,7 +319,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
 
     pub(super) async fn sync_remote(&mut self) {
         self.cancel_choices(false).await;
-        let mut views = self.panes.keys().copied().collect::<Vec<_>>();
+        let mut views = self.visible_panes().map(|p| p.view).collect::<Vec<_>>();
         views.sort_unstable();
         let mut projections = Vec::new();
         let mut all = Vec::new();
@@ -437,6 +434,13 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             remote.push(id);
             projections.push(Some(projection));
         }
+        // Removing a connection from the order would close it before Undo expires.
+        ids.extend(
+            self.hidden
+                .keys()
+                .filter_map(|id| self.panes.get(id)?.link())
+                .map(|l| l.scope.connection_id.clone()),
+        );
         self.desktop.sessions.order(ids).await;
         let lists = desktop::lists(&remote, &all, &projections, self.active.view, true);
         for ((id, list), projection) in remote.into_iter().zip(lists).zip(projections) {
@@ -624,6 +628,10 @@ pub(super) mod tests {
                 login: None,
             };
             w.choices.insert(3, choice);
+            w.hidden.insert(1, crate::operations::deadline());
+            assert!(!w.choices[&3].current(w));
+            assert!(w.visible_panes().all(|p| p.view != 1));
+            w.hidden.remove(&1);
             let restart = |id| command(&shared, id, Op::Restart, 2, json!({}));
             assert_eq!(w.begin(restart(4)).err(), Some("busy"));
             w.choices.clear();

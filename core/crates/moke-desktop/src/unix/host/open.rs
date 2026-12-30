@@ -143,9 +143,8 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         if s.op == Op::Open
             && let Found::Host(host) = &found
             && host.card["tmux"] == true
-            && let Some(existing) = self.panes.values().find(|p| {
-                !self.hidden.contains_key(&p.view)
-                    && !p.cancelled()
+            && let Some(existing) = self.visible_panes().find(|p| {
+                !p.cancelled()
                     && p.link()
                         .is_some_and(|l| l.pending() && !l.changed() && l.host.same_route(host))
             })
@@ -308,7 +307,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         let version = env!("CARGO_PKG_VERSION");
         let files = self.options.files.clone();
         let known = self.options.data.clone();
-        let source = args["after"].as_u64().and_then(|id| self.panes.get(&id));
+        let source = args["after"].as_u64().and_then(|id| self.visible_pane(id));
         let source = source
             .filter(|p| {
                 p.stage == Stage::Ready

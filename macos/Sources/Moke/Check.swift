@@ -515,8 +515,12 @@ import Network
         try capture(workspace, directory.appendingPathComponent("undo.png"))
         workspace.closed.button.performClick(nil)
         try wait("undo restores session") { workspace.current === duplicate && workspace.current?.attempt == firstAttempt }
-        workspace.closeCurrent()
-        try wait("close copy") { workspace.current !== duplicate }
+        workspace.select(original)
+        workspace.connect()
+        let page = workspace.hostsPage
+        if let duplicate { workspace.closeSession(duplicate) }
+        try wait("close background copy") { !workspace.rows.contains { $0 === duplicate } }
+        try require(workspace.current === original && page != nil && page === workspace.hostsPage, "keep the host editor")
         workspace.select(original)
         try checkExitDuringClose(workspace) { text.contains("closing running") }
         workspace.select(original)
@@ -595,7 +599,17 @@ import Network
         try wait("question before it is disconnected") { workspace.awaitingConfirmation }
         workspace.respond(true)
         try wait("disconnected session leaves") { !workspace.rows.contains(row) }
-        log("Remote session created with a name that was refused first")
+        let attempt = row.attempt
+        try wait("session behind it") { workspace.terminal.image != nil }
+        try capture(workspace, directory.appendingPathComponent("remote-undo.png"))
+        workspace.closed.button.performClick(nil)
+        try wait("restored remote session") { workspace.current === row && row.stage == "ready" }
+        try require(!row.disconnecting && row.attempt == attempt, "same remote tab remains closable")
+        workspace.closeCurrent()
+        try wait("second disconnect") { workspace.awaitingConfirmation }
+        workspace.respond(true)
+        try wait("second close succeeds") { !workspace.rows.contains(row) }
+        log("Remote close, undo and second close passed")
     }
 
     private static func editPassword(_ workspace: Workspace) throws -> (NSSecureTextField, NSText) {

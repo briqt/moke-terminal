@@ -1061,6 +1061,8 @@ fn session_rows() {
     until("row menu", || menu.is_mapped());
     menu.child()
         .unwrap()
+        .first_child()
+        .unwrap()
         .downcast::<gtk::Button>()
         .unwrap()
         .emit_clicked();
@@ -1100,6 +1102,39 @@ fn session_rows() {
                 .is_some_and(|s| s.ends_with("/sources"))
     });
     capture(&ui, &dir, "directory-title.png");
+    // A fresh inspection after losing the guarantee of undo can still find an idle shell.
+    ui.inspect_close(last, true);
+    until("idle after inspection", || {
+        ui.panes.borrow().len() == 4 || ui.confirming.get()
+    });
+    assert!(!ui.confirming.get());
+    let view = ui.focus.get().view;
+    until("active terminal", || ui.screen.context().is_some());
+    enter(&ui, "sh -c 'echo running-\"\"now; exec cat'");
+    until("program in foreground", || {
+        ui.screen.output().contains("running-now")
+    });
+    ui.inspect_close(view, true);
+    until("running asks", || {
+        ui.confirming.get() || ui.panes.borrow().len() < 4
+    });
+    assert!(ui.confirming.get());
+    until("dialog presented", || {
+        ui.window.visible_dialog().is_some_and(|d| d.is_mapped())
+    });
+    let question = ui
+        .window
+        .visible_dialog()
+        .unwrap()
+        .downcast::<adw::AlertDialog>()
+        .unwrap();
+    let cancel = reachable(&ui, &question);
+    capture(&ui, &dir, "confirm.png");
+    cancel.emit_clicked();
+    until("close cancelled", || {
+        !ui.confirming.get() && ui.screen.context().is_some()
+    });
+    assert_eq!(ui.focus.get().view, view);
     ui.shutdown();
     until("stopped", || ui.host.drained());
 }

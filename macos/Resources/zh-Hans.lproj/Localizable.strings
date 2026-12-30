@@ -240,3 +240,4 @@
 "hostSessions" = "此主机的远端会话…";
 "renameRemote" = "重命名远端会话";
 "closeTab" = "关闭会话";
+"undoNamed" = "撤销关闭 · %@";

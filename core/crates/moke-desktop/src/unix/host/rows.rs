@@ -129,11 +129,13 @@ impl Pane {
 
 impl<W: Wake> Window<'_, W> {
     pub(super) fn labels(&mut self) {
-        if !self.panes.values().any(|p| p.row.dirty) {
+        if !self.visible_panes().any(|p| p.row.dirty) {
             return;
         }
         let mut rows = Vec::new();
-        for p in self.panes.values_mut() {
+        let visible: Vec<_> = self.visible_panes().map(|p| p.view).collect();
+        for id in &visible {
+            let p = self.panes.get_mut(id).unwrap();
             let (text, section) = p.label(&self.home);
             p.row.dirty = false;
             p.row.text = text;
@@ -150,8 +152,8 @@ impl<W: Wake> Window<'_, W> {
         for (id, _, numbered) in rows {
             self.panes.get_mut(&id).unwrap().row.text.title = numbered.title;
         }
-        for p in self.panes.values_mut() {
-            p.publish(&self.shared.events);
+        for id in &visible {
+            self.panes.get_mut(id).unwrap().publish(&self.shared.events);
         }
     }
 }

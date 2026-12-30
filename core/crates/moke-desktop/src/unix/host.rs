@@ -613,6 +613,7 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
             }
             Work::Command(c) => {
                 let (id, op, view) = (c.id, c.op, c.view);
+                let control = (op == Op::ControlLogin).then(|| Arc::downgrade(&c.cancel));
                 let reference = c.args.get("host").cloned().unwrap_or_default();
                 let result = if c.cancel.load(Ordering::Acquire) {
                     Err("cancelled")
@@ -620,7 +621,13 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
                     self.execute(c).await
                 };
                 match result {
-                    Ok(Reply::Later) => (),
+                    Ok(Reply::Later) => {
+                        if let Some(cancel) = control
+                            && let Some(p) = self.panes.get_mut(&view)
+                        {
+                            p.control_request = Some((id, cancel));
+                        }
+                    }
                     Ok(Reply::Now(data)) => events.complete(id, Ok(data)),
                     Err(code) if matches!(op, Op::Open | Op::Restart) => {
                         self.refused(view, id, op, reference, code.into()).await;

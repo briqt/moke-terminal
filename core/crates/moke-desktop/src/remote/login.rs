@@ -112,6 +112,7 @@ struct State {
     needs_credential: bool,
     form_answered: bool,
     control_needed: bool,
+    control_challenge: bool,
     // A coding override belongs to this connection, never to the saved host.
     telnet: Option<moke_kernel::session::TelnetCoding>,
     control: Option<ControlLogin>,
@@ -492,6 +493,7 @@ impl Login {
         }
         if challenge || !state.control_needed {
             state.control_needed = !challenge;
+            state.control_challenge = challenge;
             (self.notify)(
                 "controlRequired",
                 json!({"attempt":self.attempt,"challenge":challenge}),
@@ -530,6 +532,18 @@ impl Login {
         } else {
             body["telnetCharset"] = self.host.card["telnetCharset"].clone();
             body["telnetBackspace"] = self.host.card["telnetBackspace"].clone();
+        }
+    }
+
+    /// The row can have been absent when the need for a login was first reported.
+    #[cfg(unix)]
+    pub(crate) fn repeat_control_notice(&self) {
+        let state = self.state.lock().unwrap();
+        if state.control_needed || state.control_challenge {
+            (self.notify)(
+                "controlRequired",
+                json!({"attempt":self.attempt,"challenge":state.control_challenge}),
+            );
         }
     }
 
@@ -603,6 +617,7 @@ impl Login {
         state.next_round();
         if result.is_ok() {
             state.control_needed = false;
+            state.control_challenge = false;
         } else {
             state.saving = None;
         }

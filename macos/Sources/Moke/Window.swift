@@ -479,6 +479,8 @@ import CMoke
             paste = answer
         case "exit", "hidden":
             if message.string("event") == "hidden", let index = rows.firstIndex(of: row) {
+                row.disconnecting = false
+                if row.prompt?["command"] != nil { row.prompt = nil }
                 closed.hide(row, at: index)
             }
             if let picker = remotePopup?.contentViewController?.view as? RemotePicker, picker.source === row { remotePopup?.close() }
@@ -849,23 +851,31 @@ import CMoke
     func windowShouldClose(_ sender: NSWindow) -> Bool { requestClose(); return false }
     @objc func closeCurrent() {
         if let hostsPage { hostsPage.back?() }
-        else if let row = current, row.tmux {
+        else if let row = current { closeSession(row) }
+    }
+
+    func closeSession(_ row: SessionRow, force: Bool = false) {
+        guard canOperate, rows.contains(row), !row.disconnecting else { return }
+        if row.tmux {
             if let id = row.openID {
                 host.cancel(id)
                 if row.control?.command != id { return }
             }
-            if row.destination == "pending" || row.attempt == 0 { closePending(row) }
-            else { disconnect(row) }
-        } else { requestClose(one: rows.count > 1) }
+            if row.destination == "pending" || row.attempt == 0 {
+                if force { requestClose(target: row, force: true) }
+                else { sendClose(row, requireUndo: rows.count > 1) }
+            } else { disconnect(row, force: force) }
+        } else { requestClose(target: row, force: force) }
     }
+
     var cancelledQuit: (() -> Void)?
-    func requestClose(one: Bool = false) {
+    func requestClose(target row: SessionRow? = nil, force: Bool = false) {
         guard !closing, !checking else { return }
         remotePopup?.close()
         hostsPage?.suspendRequests()
         checking = true
         terminal.acceptsInput = false
-        let row = one ? current : nil
+        let attempt = row?.attempt
         var command: Payload = ["op":"foreground"]
         if let row { command["view"] = row.id }
         let ticket = UUID()
@@ -875,23 +885,29 @@ import CMoke
             self.inspection = nil
             let running = reply.data.number("running") > 0
             let unknown = !reply.ok || reply.data.number("unknown") > 0
-            let close = { [weak self] in
+            let close: (Bool) -> Void = { [weak self] guarded in
                 guard let self else { return }
                 if let row {
                     self.checking = false
                     self.dismiss()
-                    self.host.send(["op":"close","view":row.id])
+                    self.hostsPage?.resumeRequests()
+                    guard self.rows.contains(row), row.attempt == attempt else { return }
+                    self.sendClose(row, requireUndo: guarded)
                 } else { self.finish() }
             }
-            if (one && self.rows.count > 1 && !self.confirmClose) || (!running && !unknown) { close(); return }
-            self.panel(label(one ? "closeSession" : "closeWindow"),
+            let reversible = row != nil && self.rows.count > 1
+            if (!force && reversible && !self.confirmClose) || (!running && !unknown) {
+                close(reversible && !force)
+                return
+            }
+            self.panel(label(row != nil ? "closeSession" : "closeWindow"),
                        detail: label(running ? "running" : "unknown"), confirm: label("close"),
-                       destructive: true, accept: close, reject: { [weak self] in
+                       destructive: true, accept: { close(false) }, reject: { [weak self] in
                 guard let self else { return }
                 self.checking = false
                 self.dismiss()
                 self.hostsPage?.resumeRequests()
-                if let row = self.current { self.showState(row) }
+                if self.hostsPage == nil, let row = self.current { self.showState(row) }
                 self.cancelledQuit?()
             })
         }
@@ -1155,70 +1171,69 @@ extension Workspace {
         return picker.review(name, for: token, was: was, hostError("manage." + (code == "stale" ? "review" : code)))
     }
 
-    private func closePending(_ row: SessionRow) {
-        guard !checking, !closing, !row.disconnecting, row === current else { return }
+    private func sendClose(_ row: SessionRow, requireUndo: Bool, token: String? = nil) {
+        guard !row.disconnecting, rows.contains(row) else { return }
+        let attempt = row.attempt
         row.disconnecting = true
-        let finished: (Payload) -> Void = { [weak self, weak row] reply in
-            guard let self, let row, self.rows.contains(row), !self.closing else { return }
+        if current === row { terminal.acceptsInput = false }
+        var command: Payload = ["op":"close", "view":row.id, "requireUndo":requireUndo, "attempt":attempt]
+        if let token { command["closeToken"] = token }
+        let done: (Payload) -> Void = { [weak self, weak row] result in
+            guard let self, let row else { return }
             row.disconnecting = false
-            if !reply.ok && self.current === row && !self.checking {
-                self.remoteCloseError(row)
-            }
+            guard !result.ok, self.rows.contains(row), !self.closing else { return }
+            self.enableInput()
+            if requireUndo && result.string("code") == "last" && row.attempt == attempt {
+                self.closeSession(row, force: true)
+            } else { self.remoteCloseError(row) }
         }
-        if host.send(["op":"close","view":row.id], completion: finished) == nil { finished([:]) }
+        if host.send(command, completion:done) == nil { done([:]) }
     }
 
     private func remoteCloseError(_ row: SessionRow) {
-        dismiss()
-        showState(row)
+        if current === row && hostsPage == nil { dismiss(); showState(row) }
         notice(hostError("manage.stale"))
     }
 
-    private func disconnect(_ row: SessionRow) {
-        guard !checking, !closing, !row.disconnecting else { return }
+    private func disconnect(_ row: SessionRow, force: Bool) {
+        guard canOperate, !row.disconnecting else { return }
         checking = true
         terminal.acceptsInput = false
         let attempt = row.attempt
+        let guarded = !force && rows.count > 1
         let ticket = UUID()
         inspection = ticket
-        let decide: (Payload) -> Void = { [weak self, weak row] reply in
-            guard let self, let row, self.inspection == ticket, self.current === row else { return }
+        let decide: (Payload) -> Void = { [weak self] reply in
+            guard let self, self.inspection == ticket else { return }
             self.inspection = nil
             let token = reply.data.string("closeToken")
             let action = reply.data.string("action")
-            guard reply.ok, !token.isEmpty, row.attempt == attempt, ["ask","close"].contains(action) else {
+            guard reply.ok, !token.isEmpty, self.rows.contains(row), row.attempt == attempt, ["ask","close"].contains(action) else {
                 self.checking = false
+                self.enableInput()
                 self.remoteCloseError(row)
                 return
             }
-            let commit = { [weak self, weak row] in
-                guard let self, let row, self.current === row else { return }
+            let commit: (Bool) -> Void = { [weak self] needsUndo in
+                guard let self else { return }
                 self.checking = false
                 self.dismiss()
-                guard row.attempt == attempt else { self.remoteCloseError(row); return }
-                row.disconnecting = true
-                self.terminal.acceptsInput = false
-                let finished: (Payload) -> Void = { [weak self, weak row] result in
-                    guard let self, let row, self.rows.contains(row), !self.closing else { return }
-                    row.disconnecting = false
-                    if !result.ok && self.current === row && !self.checking { self.remoteCloseError(row) }
-                }
-                let command: Payload = ["op":"close","view":row.id,"attempt":attempt,"closeToken":token]
-                if self.host.send(command,completion:finished) == nil { finished([:]) }
+                guard row.attempt == attempt, self.rows.contains(row) else { self.remoteCloseError(row); return }
+                self.sendClose(row, requireUndo: needsUndo, token: token)
             }
-            if action == "close" { commit(); return }
+            if action == "close" { commit(guarded); return }
             let text = reply.data["unknown"] as? Bool == true ? label("remoteUncertain") :
                 [row.group, reply.data.string("name")].filter { !$0.isEmpty }.joined(separator:" · ") + "\n" +
                 label(row.destination == "remote" ? "disconnectRemote" : "disconnectPlain")
             self.panel(label("askDisconnect"),detail:text,confirm:label("disconnect"),
-                       destructive:true,accept:commit,reject:{ [weak self, weak row] in
-                guard let self, let row else { return }
+                       destructive:true,accept:{ commit(false) },reject:{ [weak self] in
+                guard let self else { return }
                 self.checking = false
                 self.dismiss()
-                self.showState(row)
+                if self.hostsPage == nil, let front = self.current { self.showState(front) }
             })
         }
-        let command: Payload = ["op":"remoteCloseCheck","view":row.id,"attempt":attempt,"confirmClose":confirmClose || rows.count <= 1]
+        let command: Payload = ["op":"remoteCloseCheck","view":row.id,"attempt":attempt,"confirmClose":confirmClose || !guarded]
         if host.send(command,completion:decide) == nil { decide([:]) }
         DispatchQueue.main.asyncAfter(deadline:.now() + 1.5) { decide([:]) }
     }

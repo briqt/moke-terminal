@@ -140,7 +140,7 @@ pub struct Window {
     listing: Cell<Option<u64>>,
     launcher: RefCell<Option<launcher::Launcher>>,
     profile: Option<Profile>,
-    checking: Cell<Option<(u64, u64)>>,
+    checking: Cell<Option<(u64, u64, bool)>>,
     clearing: Cell<Option<(u64, Focus)>>,
     closing: Cell<bool>,
     confirming: Cell<bool>,
@@ -620,7 +620,7 @@ impl Window {
             )
         };
         self.list.remove(&pane.row);
-        if let Some((id, target)) = self.checking.get()
+        if let Some((id, target, _)) = self.checking.get()
             && target == view
         {
             self.retire(id);
@@ -918,7 +918,8 @@ impl Window {
         if self.retired.borrow_mut().remove(&id) {
             return;
         }
-        if self.control_result(id, &event)
+        if self.close_result(id, &event)
+            || self.control_result(id, &event)
             || self.launcher_result(id, &event)
             || self.hosts_shells_result(id, &event)
             || self.setting_result(id, &event)
@@ -990,7 +991,7 @@ impl Window {
                     }
                 }
             }
-        } else if let Some((check, view)) = self.checking.get()
+        } else if let Some((check, view, _)) = self.checking.get()
             && check == id
         {
             self.finish_check(id, view, ok && event["data"]["state"] == "idle");
@@ -1045,14 +1046,17 @@ impl Window {
         self.panes.borrow().len() <= 1 || self.settings.enabled("confirmClose")
     }
     fn check_close(self: &Rc<Self>, view: u64) {
+        self.inspect_close(view, false);
+    }
+    fn inspect_close(self: &Rc<Self>, view: u64, force: bool) {
         if self.closing.get() || self.confirming.get() || self.checking.get().is_some() {
             return;
         }
-        if view != 0 && self.check_remote_close(view) {
+        if view != 0 && self.check_remote_close(view, force) {
             return;
         }
-        if view > 0 && !self.should_confirm() {
-            self.close(view);
+        if !force && view > 0 && !self.should_confirm() {
+            self.unconfirmed_close(view, json!({"op":"close","view":view}));
             return;
         }
         let mut command = json!({"op":"foreground"});
@@ -1064,7 +1068,7 @@ impl Window {
             self.confirm_close(view);
             return;
         }
-        self.checking.set(Some((id, view)));
+        self.checking.set(Some((id, view, force)));
         self.window.set_sensitive(false);
         glib::timeout_add_local_once(
             std::time::Duration::from_millis(1500),
@@ -1072,7 +1076,7 @@ impl Window {
                 #[weak(rename_to=ui)]
                 self,
                 move || {
-                    if ui.checking.get() == Some((id, view)) {
+                    if ui.checking.get() == Some((id, view, force)) {
                         ui.retire(id);
                         ui.finish_check(id, view, false);
                     }
@@ -1082,7 +1086,10 @@ impl Window {
     }
 
     fn finish_check(self: &Rc<Self>, id: u64, view: u64, idle: bool) {
-        if self.checking.get() != Some((id, view)) || self.closing.get() {
+        let Some((expected, target, force)) = self.checking.get() else {
+            return;
+        };
+        if (expected, target) != (id, view) || self.closing.get() {
             return;
         }
         self.checking.set(None);
@@ -1090,7 +1097,9 @@ impl Window {
         if view != 0 && !self.panes.borrow().iter().any(|p| p.view == view) {
             return;
         }
-        if idle {
+        if idle && !force && view > 0 && self.panes.borrow().len() > 1 {
+            self.unconfirmed_close(view, json!({"op":"close","view":view}));
+        } else if idle {
             self.close(view);
         } else {
             self.confirm_close(view);

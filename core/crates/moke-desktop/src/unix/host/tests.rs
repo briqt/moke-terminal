@@ -1043,6 +1043,10 @@ fn a_keyring_that_does_not_answer_holds_up_nothing_else() {
     let list = p.send(json!({"op":"hosts"}));
     let open = p.send(json!({"op":"open","view":2,"host":saved}));
     p.answers(first, "during");
+    // A second row still waiting for the keyring cannot protect the first.
+    let blocked = p.call(json!({"op":"close","view":1,"requireUndo":true}));
+    assert_eq!(blocked["code"], "last");
+    p.answers(first, "retained");
     let second = p.shell(3);
     p.answers(second, "another");
     let first = p.show(1);
@@ -1052,6 +1056,12 @@ fn a_keyring_that_does_not_answer_holds_up_nothing_else() {
     let second = p.show(3);
     p.answers(second, "still");
     assert!(!p.replies.contains_key(&list) && !p.replies.contains_key(&open));
+    let closing = p.call(json!({"op":"close","view":2,"requireUndo":true}));
+    assert_eq!(closing["data"]["undo"], false, "{closing}");
+    let failed = p.call(json!({"op":"open","view":4,"shell":"missing"}));
+    assert_eq!(failed["code"], "launch.missing");
+    let closing = p.call(json!({"op":"close","view":4,"requireUndo":true}));
+    assert_eq!(closing["data"]["undo"], false, "{closing}");
     let took = p.quit();
     assert!(took < Duration::from_secs(8), "{took:?}");
 }
