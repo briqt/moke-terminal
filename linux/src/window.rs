@@ -781,13 +781,16 @@ impl Window {
         };
         // A session can also turn out to be unusable after it opened.
         let reason = pane.session["reason"].as_str().filter(|s| !s.is_empty());
-        let failure = pane.failure.or(reason.map(message)).map(|text| {
-            if pane.session["jump"] == true {
-                concerning(&pane.session["host"]["jump"], text)
-            } else {
-                text.to_owned()
-            }
-        });
+        let failure = pane
+            .failure
+            .or_else(|| reason.map(|code| message(self.storage_error(code))))
+            .map(|text| {
+                if pane.session["jump"] == true {
+                    concerning(&pane.session["host"]["jump"], text)
+                } else {
+                    text.to_owned()
+                }
+            });
         let remote = pane.group.is_some();
         self.controls.details.set_visible(
             pane.session["stage"] == "disconnected"
@@ -1151,7 +1154,7 @@ impl Window {
                 if self.controls.hosts.editing_page()
                     && matches!(code, "conflict" | "missing" | "read" | "write")
                 {
-                    self.show_editor_conflict(code);
+                    self.show_editor_conflict(self.storage_error(code));
                 } else {
                     self.host_error(code);
                     if !self.controls.hosts.editing_page() {
@@ -1173,7 +1176,7 @@ impl Window {
                 if ok || matches!(event["status"].as_str(), Some("cancelled" | "closed")) {
                     return;
                 }
-                let description = message(code);
+                let description = message(self.storage_error(code));
                 p.session["stage"] = "disconnected".into();
                 p.prompt = None;
                 p.failure = Some(description);

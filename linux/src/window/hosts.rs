@@ -800,8 +800,8 @@ impl Window {
         if h.temporary.get() {
             let note = gtk::Label::builder()
                 .label(tr(
-                    "Hosts and fingerprints are kept until you quit.",
-                    "主机和指纹仅保留至应用退出。",
+                    "Saved hosts and fingerprints are discarded when you quit.",
+                    "已保存的主机和指纹在退出后不保留。",
                 ))
                 .wrap(true)
                 .xalign(0.)

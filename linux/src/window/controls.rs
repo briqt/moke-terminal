@@ -661,8 +661,8 @@ impl Window {
         let c = &self.controls;
         c.hosts.temporary.set(temporary);
         c.notice.set_text(tr(
-            "Hosts and fingerprints are kept until you quit.",
-            "主机和指纹仅保留至应用退出。",
+            "Saved hosts and fingerprints are discarded when you quit.",
+            "已保存的主机和指纹在退出后不保留。",
         ));
         c.notice.set_visible(temporary);
         c.connect.set_label(if temporary {
@@ -676,15 +676,17 @@ impl Window {
         invalid.set_text(message);
         invalid.set_visible(true);
     }
-    pub(super) fn host_error(&self, code: &str) {
-        let code = match (code, self.profile.as_ref().and_then(Profile::status)) {
+    pub(super) fn storage_error<'a>(&self, code: &'a str) -> &'a str {
+        match (code, self.profile.as_ref().and_then(Profile::status)) {
             ("read" | "write", Some(State::Denied)) => "keyring.denied",
             ("read" | "write", Some(State::Locked)) => "keyring.locked",
             ("read" | "write", Some(State::Missing | State::Invalid)) => "keyring.missing",
             ("read" | "write", Some(State::Unavailable)) => "keyring.unavailable",
             _ => code,
-        };
-        let text = message(code);
+        }
+    }
+    pub(super) fn host_error(&self, code: &str) {
+        let text = message(self.storage_error(code));
         if self.controls.hosts.editing_page() {
             self.form_error(text);
         } else {
@@ -700,7 +702,7 @@ impl Window {
         let Some(cards) = data["hosts"].as_array().filter(|_| event["status"] == "ok") else {
             let code = event["code"].as_str().unwrap_or("read");
             if c.hosts.editing_page() && c.conflict_refreshing.replace(false) {
-                self.show_editor_conflict(code);
+                self.show_editor_conflict(self.storage_error(code));
             } else {
                 self.host_error(code);
                 self.draw_host_cards();

@@ -34,6 +34,29 @@ pub enum State {
 #[derive(Clone, Default)]
 pub struct Profile(Arc<Mutex<Option<State>>>);
 
+// Opening a new profile can leave just its empty lock behind, for
+// example when unlocking the collection was cancelled. Unknown files,
+// symlinks and unreadable directories must not hide a saved profile.
+fn unused(path: &Path) -> io::Result<bool> {
+    let directory = match fs::symlink_metadata(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(true),
+        other => other?,
+    };
+    if !directory.is_dir() {
+        return Ok(false);
+    }
+    for entry in fs::read_dir(path)? {
+        let entry = entry?;
+        if entry.file_name() != "store.lock"
+            || !entry.file_type()?.is_file()
+            || entry.metadata()?.len() != 0
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 impl Profile {
     pub fn status(&self) -> Option<State> {
         *self.0.lock().unwrap_or_else(|e| e.into_inner())
@@ -54,12 +77,7 @@ impl Profile {
     }
 
     fn at(&self, path: &Path) -> Result<ProfileData, State> {
-        let new = match fs::symlink_metadata(path) {
-            Ok(_) => false,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => true,
-            Err(_) => return Err(State::Disk),
-        };
-        if new {
+        if unused(path).map_err(|_| State::Disk)? {
             let missing = wait(async {
                 match Service::encrypted().await {
                     Ok(_) => Ok(false),
@@ -67,9 +85,7 @@ impl Profile {
                     Err(e) => Err(e.into()),
                 }
             })?;
-            if missing
-                && fs::symlink_metadata(path).is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
-            {
+            if missing && unused(path).map_err(|_| State::Disk)? {
                 self.record(Some(State::Temporary));
                 return Ok(ProfileData::Temporary(temporary()));
             }
@@ -118,6 +134,8 @@ fn bus_error(error: &dbus::Error) -> Option<&zbus::fdo::Error> {
 
 fn absent(error: &dbus::Error) -> bool {
     matches!(bus_error(error), Some(zbus::fdo::Error::ServiceUnknown(_)))
+        || matches!(error, dbus::Error::ZBus(zbus::Error::Connection(e, _))
+            if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused))
 }
 
 impl From<dbus::Error> for State {
@@ -145,7 +163,10 @@ async fn key(create: bool) -> Result<Zeroizing<[u8; 32]>, State> {
         None => return Err(State::Missing),
     };
     if collection.is_locked().await? {
-        collection.unlock(None).await?;
+        match collection.unlock(None).await {
+            Err(dbus::Error::Dismissed) => return Err(State::Locked),
+            result => result?,
+        }
         if collection.is_locked().await? {
             return Err(State::Locked);
         }
@@ -327,6 +348,17 @@ mod tests {
         if env::var_os("MOKE_TEST_NO_SERVICE").is_some() {
             assert_eq!(status, Some(State::Temporary));
             assert!(!path.exists());
+            fs::create_dir_all(&path).unwrap();
+            fs::write(path.join("store.lock"), []).unwrap();
+            let (again, status) = command(&root, save.clone());
+            assert_eq!(again["status"], "ok");
+            assert_eq!(status, Some(State::Temporary));
+            assert!(!path.join("hosts.bin").exists());
+            fs::write(path.join("hosts.bin"), b"existing").unwrap();
+            let (old, status) = command(&root, save);
+            assert_eq!(old["status"], "error");
+            assert_ne!(status, Some(State::Temporary));
+            assert_eq!(fs::read(path.join("hosts.bin")).unwrap(), b"existing");
             return;
         }
         assert_eq!(status, None);
