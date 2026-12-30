@@ -902,11 +902,12 @@ internal static unsafe class Program
 
     public static void Main(string[] args)
     {
-        foreach (var (last, settings, editing, close) in new[] {
-            (true, false, true, false), (true, false, false, true),
-            (true, true, false, false), (false, false, false, false)
+        foreach (var (last, settings, hosts, editing, close) in new[] {
+            (true, false, true, false, false), (true, false, false, true, false),
+            (true, false, false, false, true), (true, true, false, false, false),
+            (false, false, false, false, false)
         })
-            if (WindowLayout.CloseOnExit(last, settings, editing) != close)
+            if (WindowLayout.CloseOnExit(last, settings, hosts, editing) != close)
                 throw new Exception("Unexpected window close on session exit");
         CheckImportKeys();
         CheckTerminalKeys();

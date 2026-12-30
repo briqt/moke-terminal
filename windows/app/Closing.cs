@@ -216,7 +216,7 @@ public sealed partial class MainWindow
         if (activeRow || current == null)
         {
             current = sessions.Skip(index).FirstOrDefault(r => !r.Hidden) ?? sessions.LastOrDefault(r => !r.Hidden);
-            if (WindowLayout.CloseOnExit(current == null, settings, editingHost)) { host.Shutdown(); return; }
+            if (WindowLayout.CloseOnExit(current == null, settings, browsing, editingHost)) { host.Shutdown(); return; }
             // Switching to a terminal hides the editor but keeps its draft.
             if (current == null && !settings && !browsing && editingHost) ShowHosts();
             else if (!modal && (!offTerminal || cancelled)) RestorePageFocus();
@@ -236,10 +236,9 @@ public sealed partial class MainWindow
         undoDeadline.Stop();
         long now = Environment.TickCount64;
         foreach (var entry in undo.Where(t => t.Until <= now && t.Row != restoring).ToArray())
-        {
+            // The worker can already have reopened this tab. Only its exit
+            // event retires the row, even if the UI timer happens to fire first.
             undo.Remove(entry);
-            Forget(entry.Row);
-        }
         SideUndo.Children.Clear();
         if (undo.Count == 0) { Withdraw("undo"); return; }
         var row = undo[^1].Row;
@@ -256,6 +255,17 @@ public sealed partial class MainWindow
         undoDeadline.Start();
     }
 
+    private void Reopened(SessionRow row)
+    {
+        if (!row.Hidden) return;
+        undo.RemoveAll(t => t.Row == row);
+        row.Hidden = false;
+        row.Visibility = Visibility.Visible;
+        current ??= row;
+        UpdateUndo();
+        UpdateHeader();
+    }
+
     private void Undo(SessionRow row)
     {
         if (restoring != null || host.Phase != ClosePhase.Ready) return;
@@ -265,23 +275,11 @@ public sealed partial class MainWindow
             restoring = null;
             if (result.Ok() && sessions.Contains(row))
             {
-                undo.RemoveAll(t => t.Row == row);
-                row.Hidden = false;
-                row.Visibility = Visibility.Visible;
-                if (settings)
-                {
-                    current ??= row;
-                    UpdateHeader();
-                }
-                else Switch(row);
+                if (!settings && !browsing) Switch(row);
             }
-            else
+            else if (row.Hidden)
             {
-                if (result.Str("code") == "expired")
-                {
-                    undo.RemoveAll(t => t.Row == row);
-                    if (sessions.Contains(row) && row.Hidden) Forget(row);
-                }
+                if (result.Str("code") == "expired") undo.RemoveAll(t => t.Row == row);
                 Report("undo", result.Str("code"));
                 RestorePageFocus();
             }

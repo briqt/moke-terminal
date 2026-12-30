@@ -2041,6 +2041,24 @@ fn hosts_parity() {
         ui.screen.context().is_some()
     });
 
+    // The last shell can exit while a host is being edited.
+    ui.close(second);
+    until("one shell", || ui.panes.borrow().len() == 1);
+    let last = ui.focus.get().view;
+    ui.show_form();
+    until("hosts again", || ui.listing.get().is_none());
+    ui.open_editor(None);
+    c.name.set_text("Unsaved");
+    ui.close(last);
+    until("last exit", || ui.panes.borrow().is_empty());
+    assert!(!ui.closing.get() && c.hosts.editing_page() && c.name.text() == "Unsaved");
+    assert_eq!(ui.focus.get().view, 0);
+    ui.show_browse_page();
+    c.hosts.back.emit_clicked();
+    until("replacement shell", || {
+        ui.focus.get().view != 0 && ui.screen.focus().is_some()
+    });
+
     ui.shutdown();
     until("shutdown", || ui.host.drained());
 }

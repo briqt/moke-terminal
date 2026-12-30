@@ -78,6 +78,8 @@ impl Window {
                     self.arrange();
                     if !self.controls.form.is_visible() {
                         self.select(view);
+                    } else if self.focus.get().view == 0 {
+                        self.turn_to(view);
                     }
                 }
             }

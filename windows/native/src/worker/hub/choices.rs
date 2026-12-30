@@ -401,11 +401,18 @@ impl Hub {
                 v.link.as_ref().is_some_and(|l| l.scope == link.scope)
                     && !v.removed
                     && v.phase == "ready"
-                    && v.expires.is_none()
                     && v.opening.is_none()
             })
             .ok_or("stale")?;
+        // The picker only lists visible tabs, but the connection may still be
+        // in the undo interval. Restore it only after verifying the selection.
+        if v.expires.is_some() {
+            operations::undo(v.expires)?;
+        }
         link.reuse(c.target.as_ref().ok_or("stale")?)?;
+        if v.expires.is_some() {
+            v.reopen();
+        }
         v.stage = "ready";
         v.status.changed = true;
         kernel.sessions.track(link, self.tmux_scroll).await;

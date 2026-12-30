@@ -316,6 +316,7 @@ public sealed partial class MainWindow : Window
                     : Strings.Missing(value.Str("missing"), value.Str("opened"));
                 UpdateHeader();
                 break;
+            case "reopened": Reopened(row); break;
             case "exit": Remove(row, false); break;
         }
     }

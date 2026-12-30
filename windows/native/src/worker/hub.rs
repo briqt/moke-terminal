@@ -88,6 +88,14 @@ async fn next(views: &mut [View], cursor: usize) -> Ready {
     .await
 }
 
+impl View {
+    fn reopen(&mut self) {
+        self.expires = None;
+        self.last = Value::Null;
+        self.shared.events.notify(self.id, "reopened", Value::Null);
+    }
+}
+
 impl Hub {
     pub fn new(shared: Arc<Shared>, draw: watch::Sender<Option<Scene>>) -> Self {
         let (jobs, answers) = preferences::start();
@@ -344,6 +352,7 @@ impl Hub {
             } else if expired(v) {
                 v.discard(kernel).await;
                 v.removed = true;
+                self.shared.events.notify(v.id, "exit", Value::Null);
             }
             v.sync_pane().await;
             v.sync_find().await;
@@ -953,8 +962,7 @@ impl Hub {
                 let i = self.index(view).ok_or("expired")?;
                 let v = &mut self.views[i];
                 operations::undo(v.expires)?;
-                v.expires = None;
-                v.last = Value::Null;
+                v.reopen();
             }
             Op::Rename => {
                 let i = self.index(view).ok_or("missing")?;

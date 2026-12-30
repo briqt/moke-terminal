@@ -660,6 +660,10 @@ impl Window {
                 } else {
                     self.select(next);
                 }
+            } else if self.controls.form.is_visible() {
+                self.focus.set(Focus::default());
+                self.controls.password.set_text("");
+                self.controls.question.set(None);
             } else {
                 self.shutdown();
             }

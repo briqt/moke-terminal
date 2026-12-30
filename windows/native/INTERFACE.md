@@ -173,9 +173,12 @@ and code last without changing any state. Repeat the last-session check.
 UI asks foreground before closing a running or unknown session when confirmClose
 is on, and always checks the last session. On window close query the global
 summary once, then call shutdown after confirmation. A close result with
-undo false on the last view or the last exit means close the window.
-The UI owns active view choice and the undo strip. A hidden view keeps its
-position until the deadline. No restart or open is needed on undo.
+undo false on the last view or the last exit closes the window unless the
+hosts page or settings are open. The UI owns active view choice and the undo
+strip. Expire the strip on its timer, but retain the hidden row until the
+worker sends exit or reopened. Both undo and selecting a still-live hidden
+tmux session send reopened before the command reply. Restore that row in
+place without starting another connection.
 
 ## Window restoration
 

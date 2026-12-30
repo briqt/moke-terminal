@@ -575,9 +575,7 @@ impl Window {
                     } else if !ui.controls.hosts.filter.text().is_empty() {
                         ui.controls.hosts.filter.set_text("");
                     } else {
-                        ui.cancel_form();
-                        ui.refresh();
-                        ui.focus_input();
+                        ui.back_to_terminal();
                     }
                 } else {
                     return Propagation::Proceed;

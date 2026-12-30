@@ -309,11 +309,7 @@ impl Window {
         h.back.connect_clicked(glib::clone!(
             #[weak(rename_to=ui)]
             self,
-            move |_| {
-                ui.cancel_form();
-                ui.refresh();
-                ui.focus_input();
-            }
+            move |_| ui.back_to_terminal()
         ));
         h.add.connect_clicked(glib::clone!(
             #[weak(rename_to=ui)]
@@ -394,6 +390,16 @@ impl Window {
             self.draw_host_cards();
         }
         true
+    }
+
+    pub(super) fn back_to_terminal(self: &Rc<Self>) {
+        if self.focus.get().view == 0 {
+            self.open_pane(None);
+        } else {
+            self.cancel_form();
+            self.refresh();
+            self.focus_input();
+        }
     }
 
     pub(super) fn show_browse_page(self: &Rc<Self>) {
