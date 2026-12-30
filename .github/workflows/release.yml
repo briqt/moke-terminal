@@ -18,11 +18,17 @@ jobs:
       actions: read
       checks: read
     runs-on: ubuntu-latest
+    outputs:
+      commit: ${{ steps.commit.outputs.commit }}
     steps:
       - &checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+
+      - name: Record the tagged commit
+        id: commit
+        run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Require successful main CI for the tagged commit
         env:
@@ -48,7 +54,8 @@ jobs:
                              .workflowRun.file.path == ".github/workflows/ci.yml"))
                 | max_by(.workflowRun.runNumber) // error("No main CI run for this commit")
                 | (.checkRuns.nodes | map(select(.conclusion == "SUCCESS").name)) as $passed
-                | (["windows", "reproducible"] - $passed) as $missing
+                | (["android", "windows-x64", "windows-arm64", "macos-arm64", "macos-15", "linux-x64", "linux-arm64",
+                    "reproducible"] - $passed) as $missing
                 | if ($missing | length) > 0 then error("Main CI missing or unsuccessful: " + ($missing | join(", ")))
                   elif .conclusion != "SUCCESS" then error("Main CI is not successful: " +
                     ([.checkRuns.nodes[] | select(.conclusion != "SUCCESS").name] | join(", ")))
@@ -59,6 +66,18 @@ jobs:
           mkdir notes
           python3 -I scripts/release-metadata.py "$GITHUB_REF_NAME" > notes/release-notes.md
           python3 -I scripts/release-metadata.py --json "$GITHUB_REF_NAME" > notes/release-notes.json
+
+      # Android installs an update only if its version code is higher.
+      - name: Compare the version code with the last release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          last=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq \
+            '[.[] | select(.draft == false and .tag_name != env.GITHUB_REF_NAME)] | max_by(.published_at).tag_name')
+          test -n "$last"
+          gh api "repos/$GITHUB_REPOSITORY/contents/app/build.gradle.kts?ref=refs/tags/$last" \
+            -H 'Accept: application/vnd.github.raw' > "$RUNNER_TEMP/last.gradle.kts"
+          python3 -I scripts/release-metadata.py --newer-than "$RUNNER_TEMP/last.gradle.kts"
 
       - name: Upload validated release notes
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -327,7 +346,16 @@ jobs:
 
   windows:
     needs: prepare
-    runs-on: windows-2025
+    name: windows-${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x64, runner: windows-2025 }
+          - { arch: arm64, runner: windows-11-arm }
+    runs-on: ${{ matrix.runner }}
+    env:
+      ARCH: ${{ matrix.arch }}
     timeout-minutes: 60
     steps:
       - run: git config --global core.autocrlf false
@@ -337,20 +365,65 @@ jobs:
         with:
           go-version-file: netbridge/go.mod
           cache: false
-      - name: Build unsigned Windows x64 installer
-        run: ./scripts/windows/build.ps1 -Tag $env:GITHUB_REF_NAME
+      - name: Build the unsigned Windows installer
+        run: ./scripts/windows/build.ps1 -Arch $env:ARCH -Tag $env:GITHUB_REF_NAME
       - name: Install, launch, reinstall and uninstall
-        run: ./scripts/windows/test-installer.ps1
-      - name: Upload unsigned x64 installer
+        run: ./scripts/windows/test-installer.ps1 -Arch $env:ARCH
+      - name: Upload the unsigned installer
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: windows-x64
-          path: build/windows/moke-terminal-${{ github.ref_name }}-windows-x64-setup.exe
+          name: windows-${{ matrix.arch }}
+          path: build/windows/moke-terminal-${{ github.ref_name }}-windows-${{ matrix.arch }}-setup.exe
           if-no-files-found: error
           retention-days: 3
 
+  # The packages are not signed with a certificate, and none of these jobs has a secret.
+  unix:
+    needs: prepare
+    name: ${{ matrix.platform }}-${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: macos, arch: arm64, runner: macos-26 }
+          - { platform: linux, arch: x64, runner: ubuntu-24.04 }
+          - { platform: linux, arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    env:
+      PLATFORM: ${{ matrix.platform }}
+      ARCH: ${{ matrix.arch }}
+    timeout-minutes: 60
+    steps:
+      - *checkout
+      - name: Set up the toolchain and the terminal engine
+        run: bash scripts/build-unix.sh "$PLATFORM" "$ARCH" setup
+      - name: Build, check and install the packages
+        run: bash scripts/build-unix.sh "$PLATFORM" "$ARCH" package "$GITHUB_REF_NAME"
+      - name: Upload the packages
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ matrix.platform }}-${{ matrix.arch }}
+          path: build/${{ matrix.platform }}/moke-terminal-${{ github.ref_name }}-${{ matrix.platform }}-${{ matrix.arch }}.*
+          if-no-files-found: error
+          retention-days: 3
+
+  macos-oldest:
+    needs: unix
+    name: macos-15
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - *checkout
+      - name: Download the package
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: macos-arm64
+          path: build/macos
+      - name: Install, launch, reinstall and remove
+        run: bash macos/test-install.sh "$GITHUB_REF_NAME" "$PWD/build/macos" "$PWD/build/pictures"
+
   publish:
-    needs: [prepare, core, rust, reproducible, go, android, windows]
+    needs: [prepare, core, rust, reproducible, go, android, windows, unix, macos-oldest]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -367,59 +440,46 @@ jobs:
             exit 1
           }
 
+      - *checkout
+
       - name: Download release notes
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-notes
           path: notes
 
-      - name: Download APK
+      - name: Download the packages of all platforms
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: android
-          path: android
+          pattern: '{android,windows-*,macos-*,linux-*}'
+          path: packages
 
-      - name: Download Windows installer
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: windows-x64
-          path: windows
-
-      - name: Collect release assets and compute checksums
+      # Nothing is published unless every package that the release page links is there.
+      - name: Collect the release and compute checksums
         run: |
-          apk="moke-terminal-$GITHUB_REF_NAME.apk"
-          setup="moke-terminal-$GITHUB_REF_NAME-windows-x64-setup.exe"
           test -s notes/release-notes.md
-          mkdir dist
-          mv "android/$apk" "windows/$setup" notes/release-notes.json dist/
-          cd dist
-          for asset in "$apk" "$setup" release-notes.json; do test -s "$asset"; done
-          sha256sum "$apk" "$setup" release-notes.json > SHA256SUMS.txt
+          python3 -I scripts/release-assets.py collect packages notes dist "$GITHUB_REF_NAME"
 
       - name: Attest release assets (SLSA)
         uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
         with:
           subject-path: dist/*
 
-      - name: Upload all release assets to a draft
-        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3
-        with:
-          name: Moke Terminal ${{ github.ref_name }}
-          draft: true
-          prerelease: ${{ contains(github.ref_name, '-') }}
-          generate_release_notes: false
-          fail_on_unmatched_files: true
-          files: dist/*
-          body_path: notes/release-notes.md
-
-      - name: Publish the completed release
-        shell: bash
+      # A release that is already public is never touched. The draft is published by its ID, after a last look at it.
+      # Both steps stop if the tag was moved or deleted since the build started.
+      - name: Upload the files to a draft
+        id: draft
         env:
           GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ needs.prepare.outputs.commit }}
         run: |
-          flags=(--prerelease=false --latest)
-          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
-            flags=(--prerelease --latest=false)
-          fi
-          gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
-            --tag "$GITHUB_REF_NAME" --verify-tag --draft=false "${flags[@]}"
+          id=$(python3 -I scripts/release-assets.py upload dist notes/release-notes.md "$GITHUB_REF_NAME" "$COMMIT")
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+
+      - name: Compare the draft with the files and publish it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ needs.prepare.outputs.commit }}
+          RELEASE_ID: ${{ steps.draft.outputs.id }}
+        run: |
+          python3 -I scripts/release-assets.py publish "$RELEASE_ID" dist notes/release-notes.md "$GITHUB_REF_NAME" "$COMMIT"

@@ -118,8 +118,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - *checkout
-      - name: Release page checks
-        run: python3 -I scripts/test-release-metadata.py
+      - name: Release page and file checks
+        run: |
+          python3 -I scripts/test-release-metadata.py
+          python3 -I scripts/test-release-assets.py
       - *sdk
       - *ndk
       - &rust

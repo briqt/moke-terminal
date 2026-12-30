@@ -146,6 +146,7 @@ python3 -I scripts/verify-core-layering.py
 bash scripts/test-verify-rust-core.sh
 bash scripts/test-verify-netbridge.sh
 python3 -I scripts/test-release-metadata.py
+python3 -I scripts/test-release-assets.py
 ```
 
 These are the checks for Android and the shared core; those for the desktop apps are in [windows/README.md](windows/README.md#checks), [macos/README.md](macos/README.md#build) and [linux/README.md](linux/README.md#checks). The unqualified Gradle tasks cover all modules. Rust tests link the host library built by `scripts/build-rust-core.sh`, so run that first. Clippy needs `rustup component add clippy`, run in `core/`. Go race tests require a host C compiler.
@@ -160,7 +161,16 @@ The Security Audit workflow checks Rust, Go and web viewer dependencies weekly a
 
 Run `python3 scripts/audit-vt.py` online to check upstream advisories for the native lock, including Zig packages and vendored C/C++. The security workflow runs the same check. Review new or changed advisories against the locked revisions and targets before updating `scripts/vt-advisories.json`. The feeds can be incomplete.
 
-The release workflow publishes a tag only if the CI run for that commit on `main` has succeeded. It reruns the Rust tests and checks the package name, release signing certificate, native libraries and fonts. It also downloads and verifies the v0.3.0 APK needed for migration. A Windows job builds and tests the unsigned x64 installer from the same tag. Each release publishes `moke-terminal-<tag>.apk`, `moke-terminal-<tag>-windows-x64-setup.exe`, `release-notes.json` and `SHA256SUMS.txt`, with a build provenance attestation.
+The release workflow publishes a tag only if the CI run for that commit on `main` has succeeded and `versionCode` is above that of the last release. It reruns the Rust tests and checks the package name, release signing certificate, native libraries and fonts. It also downloads and verifies the v0.3.0 APK needed for migration. The desktop jobs build and check their installers from the same tag, without access to any secret. The macOS app has an ad hoc signature, and the other desktop installers are unsigned. All files are first uploaded to a draft. It is published only if it has every one of them and the tag still names the commit that was built. A version that is already published is never changed:
+
+| Platform | Files, each beginning with `moke-terminal-<tag>` |
+|---|---|
+| Android | `.apk` |
+| Windows | `-windows-x64-setup.exe`, `-windows-arm64-setup.exe` |
+| macOS | `-macos-arm64.dmg` |
+| Linux | `-linux-x64.deb`, `-linux-arm64.deb`, `-linux-x64.rpm`, `-linux-arm64.rpm` |
+
+`release-notes.json` and `SHA256SUMS.txt` complete the release, and every file has a build provenance attestation.
 
 ## Code conventions
 
