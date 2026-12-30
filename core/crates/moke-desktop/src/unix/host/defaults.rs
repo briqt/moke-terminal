@@ -93,9 +93,10 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             Err(_) if target.is_object() => {
                 // This is display information only. A retry must resolve the original identity.
                 // An entry of the configuration goes by its alias as long as it isn't found.
+                let alias = target["sshConfig"].as_str().unwrap_or_default();
                 let (source, id) = match target["host"].as_str() {
-                    Some(id) => ("saved", id),
-                    None => ("config", target["sshConfig"].as_str().unwrap_or_default()),
+                    Some(id) => ("saved", id.to_owned()),
+                    None => ("config", format!("config-alias:{alias}")),
                 };
                 let mut card = json!({"source":source,"id":id,"name":name});
                 self.shared
