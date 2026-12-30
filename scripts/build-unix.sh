@@ -78,10 +78,18 @@ check() {
     [[ -n $(ls "$pictures") ]] || fail "The window left no pictures"
   else
     install_packages fonts-noto-cjk gsettings-desktop-schemas librsvg2-common sway wtype dbus-daemon libglib2.0-bin openssh-server tmux jq gnome-keyring
+    local target=arm64
+    if [[ $arch == x64 ]]; then target=amd64; fi
+    bash scripts/build-netbridge-host.sh linux "$target"
+    local helper="$PWD/build/netbridge/linux-$target/moke-netbridge"
+    MOKE_NETBRIDGE_SHA256=$(sha256sum "$helper" | cut -d ' ' -f 1)
+    export MOKE_NETBRIDGE_SHA256
     cargo clippy --locked --manifest-path linux/Cargo.toml --all-targets -- -D warnings
     cargo test --locked --manifest-path linux/Cargo.toml
     tests=$(cargo test --locked --manifest-path linux/Cargo.toml --bin moke-linux --no-run --message-format=json |
       jq -r 'select(.reason == "compiler-artifact" and .profile.test and .target.name == "moke-linux").executable')
+    [[ -x $tests ]] || fail "Missing Linux window tests"
+    install -m 755 "$helper" "$(dirname "$tests")/moke-netbridge"
     bash scripts/check-linux-window.sh "$tests" "$pictures"
   fi
 }

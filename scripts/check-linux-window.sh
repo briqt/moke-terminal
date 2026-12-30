@@ -32,7 +32,8 @@ trap cleanup EXIT
 # A name that matches nothing would pass.
 scenarios=(desktop_session multiplex_session upload_clipboard session_rows terminal_keys terminal_symbols)
 "$tests" --list --ignored --format terse >"$work/tests"
-for name in "${scenarios[@]/#/window::tests::}" storage::tests::isolated_keyring; do
+cases=("${scenarios[@]/#/window::tests::}" window::network::tests::deleting_the_network_of_the_last_session_keeps_the_result_visible)
+for name in "${cases[@]}" storage::tests::isolated_keyring; do
   [[ $(grep -cxF "$name: test" "$work/tests") == 1 ]] || { echo "Expected one test named $name" >&2; exit 1; }
 done
 
@@ -68,17 +69,22 @@ session() {
   wtype -s 240000 -k Shift_L &
   keyboard=$!
   timeout 15 bash -c 'until swaymsg -t get_inputs -r | grep -q keyboard; do sleep 0.1; done'
-  timeout 200 "$1" "window::tests::$2" --ignored --exact --test-threads=1
+  local command=("$1" "$2" --ignored --exact --test-threads=1)
+  if [[ $2 == window::network::* ]]; then
+    command=(python3 -I scripts/check-linux-network.py "${command[@]}")
+  fi
+  timeout 200 "${command[@]}"
 }
 export -f session
 
-for scenario in "${scenarios[@]}"; do
+for name in "${cases[@]}"; do
+  scenario=${name##*::}
   echo "::group::$scenario"
   home="$work/$scenario"
   mkdir "$home"
   cp "$work/password" "$work/fingerprint" "$home"
   MOKE_TEST_HOME=$home MOKE_TEST_USER=$account MOKE_TEST_PORT=$port \
-    dbus-run-session -- bash -euo pipefail -c 'session "$@"' session "$tests" "$scenario"
+    dbus-run-session -- bash -euo pipefail -c 'session "$@"' session "$tests" "$name"
   [[ -n $(find "$home" -maxdepth 1 -name '*.png') ]] || { echo "$scenario left no pictures" >&2; exit 1; }
   if [[ $scenario == desktop_session ]]; then
     timeout 15 bash -c "while pgrep -u $account >/dev/null; do sleep 0.1; done" || {
