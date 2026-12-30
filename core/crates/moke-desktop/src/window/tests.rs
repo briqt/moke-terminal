@@ -62,6 +62,8 @@ fn a_restored_tab_is_titled_by_its_session_and_never_by_the_number() {
         (Value::Null, "", "Cedar"),
         (json!("$4"), "", "Cedar"),
         (json!("a\nb"), "", "Cedar"),
+        (json!("a\u{202e}b"), "", "Cedar"),
+        (json!("a".repeat(5000)), "", "Cedar"),
         (json!(7), "Review", "Review"),
     ] {
         raw["name"] = name;

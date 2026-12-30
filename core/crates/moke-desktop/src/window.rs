@@ -7,8 +7,8 @@ mod record;
 mod start;
 use crate::remote::{Host, sessions::Link};
 use moke_domain::{
-    SessionRowInput, TmuxIntent, TmuxSessionRef, TmuxWireServer, session_row, tmux_target_stamp,
-    tmux_valid_ref,
+    SessionRowInput, TmuxIntent, TmuxSessionRef, TmuxWireServer, session_row, session_row_field,
+    tmux_target_stamp, tmux_valid_ref,
 };
 use moke_ssh::HostKeys;
 pub use record::{Fence, Recorder};
@@ -305,7 +305,8 @@ impl Attachment {
                 socket_device: number(&s["device"])?,
                 socket_inode: number(&s["inode"])?,
             },
-            name: remote["name"].as_str().unwrap_or_default().to_owned(),
+            // It is shown as it is, so it has to be fit for a row.
+            name: session_row_field(remote["name"].as_str().unwrap_or_default()).to_owned(),
             id,
             created: number(&remote["created"])?,
         };
