@@ -141,8 +141,14 @@ impl Hub {
         if *id != start.id || flag.load(Ordering::Acquire) {
             return;
         }
+        // A revocation can reach the window before the lookup returns,
+        // while this view has no login for the eviction pass to see.
+        let result = match start.result {
+            Ok(host) if kernel.networks.revoked(&host) => Err("ROUTE_CHANGED"),
+            other => other,
+        };
         if v.previous.is_none()
-            && let Ok(host) = &start.result
+            && let Ok(host) = &result
             && host.card["tmux"] == true
             && let Some(existing) = self.views.iter().find(|other| {
                 other.id != start.view
@@ -165,7 +171,7 @@ impl Hub {
             return;
         }
         let v = &mut self.views[i];
-        let resolved = match start.result {
+        let resolved = match result {
             Ok(host) => {
                 let old = v.previous.as_ref().and_then(|p| p.link.as_deref());
                 let link = if old.is_none()

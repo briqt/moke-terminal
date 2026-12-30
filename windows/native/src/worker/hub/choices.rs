@@ -96,6 +96,7 @@ impl Hub {
             || v.expires.is_some()
             || v.opening.is_some()
             || job.args["attempt"] != login.attempt
+            || kernel.networks.revoked(&link.host)
             || link.changed()
         {
             return Err("stale");
@@ -308,6 +309,7 @@ impl Hub {
                 if valid
                     && choice.candidate_live(self)
                     && !link.changed()
+                    && !kernel.networks.revoked(&link.host)
                     && self.may_replace(&choice)
                 {
                     let i = self.ensure(choice.landing);
@@ -336,7 +338,9 @@ impl Hub {
                 kernel.sessions.close(&link).await;
                 Err("stale")
             }
-            Ok(Outcome::Reuse(link)) if valid => self.reused(kernel, &choice, &link).await,
+            Ok(Outcome::Reuse(link)) if valid && !kernel.networks.revoked(&link.host) => {
+                self.reused(kernel, &choice, &link).await
+            }
             Ok(Outcome::Refreshed | Outcome::Updated) if valid => Ok(choice.source),
             Err(code) => Err(code),
             _ => Err("stale"),

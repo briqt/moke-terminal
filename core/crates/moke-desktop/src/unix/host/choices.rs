@@ -86,6 +86,9 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             .filter(|p| p.selectable() && c.args["attempt"] == p.attempt)
             .ok_or("stale")?;
         let link = p.link().ok_or("stale")?.clone();
+        if self.desktop.networks.revoked(&link.host) {
+            return Err("stale");
+        }
         if self.choices.values().any(|other| {
             (!other.request.refreshing() || c.op == Op::RemoteRefresh)
                 && [source, c.view]
@@ -286,7 +289,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                     Err("stale")
                 }
             }
-            Ok(Answer::Reuse(link)) if valid => {
+            Ok(Answer::Reuse(link)) if valid && !self.desktop.networks.revoked(&link.host) => {
                 let reuse = self
                     .panes
                     .values()
@@ -514,15 +517,26 @@ pub(super) mod tests {
 
     #[test]
     fn default_host_opens_its_network_and_rejects_late_revocation() {
-        cold_network(Op::Open);
+        cold_network(Entry::Default);
     }
 
     #[test]
     fn restored_tab_opens_its_network_and_rejects_late_revocation() {
-        cold_network(Op::Restart);
+        cold_network(Entry::Restore);
     }
 
-    fn cold_network(op: Op) {
+    #[test]
+    fn saved_form_opens_its_network_and_rejects_late_revocation() {
+        cold_network(Entry::Form);
+    }
+
+    enum Entry {
+        Default,
+        Restore,
+        Form,
+    }
+
+    fn cold_network(entry: Entry) {
         use crate::window::{Open, Pane as Tab, Remote};
         let _binding = crate::network::TEST_BINDING.lock().unwrap();
         alone(async |w| {
@@ -535,17 +549,20 @@ pub(super) mod tests {
                 .save_network(&d.network, &proxy, Default::default(), &cancel)
                 .await
                 .unwrap();
-            let card = d
-                .catalog
-                .save(
-                    &json!({"user":"guest","address":"peer.invalid",
-                "networkId":saved["id"],"tmux":false}),
-                    &cancel,
-                )
-                .await
-                .unwrap();
+            let mut fields = json!({"user":"guest","address":"peer.invalid","tmux":false});
+            let mut args = json!({"view":1});
+            if matches!(entry, Entry::Form) {
+                // Change a saved route before signing in to choose a session.
+                let prior = d.catalog.save(&fields, &cancel).await.unwrap();
+                for key in ["source", "id", "revision"] {
+                    fields[key] = prior[key].clone();
+                }
+                fields["tmux"] = true.into();
+            }
+            fields["networkId"] = saved["id"].clone();
+            let card = d.catalog.save(&fields, &cancel).await.unwrap();
             w.data = Access::new(|| Some(ProfileData::Temporary(temporary())));
-            if op == Op::Restart {
+            let op = if matches!(entry, Entry::Restore) {
                 let host = d.catalog.resolve(&card).await.unwrap();
                 let link = d.sessions.first(host).await.unwrap();
                 let tab = Tab {
@@ -557,14 +574,19 @@ pub(super) mod tests {
                 w.layout.kept.insert(1, tab);
                 w.failed.insert(1, card.clone());
                 w.high = 1;
+                Op::Restart
             } else {
-                w.options.data["defaultShell"] = json!({"host":card["id"]});
-            }
+                if matches!(entry, Entry::Form) {
+                    args["host"] = card.clone();
+                } else {
+                    w.options.data["defaultShell"] = json!({"host":card["id"]});
+                }
+                Op::Open
+            };
             assert!(matches!(d.networks.active(), Err("NOT_INITIALIZED")));
             let (tx, mut rx) = mpsc::channel(2);
             w.tx = tx;
-            w.begin(command(w.shared, 1, op, 1, json!({"view":1})))
-                .unwrap();
+            w.begin(command(w.shared, 1, op, 1, args)).unwrap();
             let result = tokio::time::timeout(LIMIT, rx.recv())
                 .await
                 .unwrap()
@@ -578,6 +600,8 @@ pub(super) mod tests {
             };
             assert_eq!(host.restoring, op == Op::Restart);
             assert_eq!(host.card["id"], card["id"]);
+            assert_eq!(host.card["networkId"], saved["id"]);
+            assert_eq!(host.card["tmux"], matches!(entry, Entry::Form));
             assert!(d.networks.active().is_ok());
             // The catalog changes between the successful lookup and its delivery.
             let list = d.catalog.network_list().await.unwrap();
@@ -587,8 +611,8 @@ pub(super) mod tests {
                 .unwrap();
             assert!(d.networks.revoked(host));
             w.handle(result).await;
+            assert!(w.panes.is_empty(), "installed a pane on a revoked network");
             assert_eq!(answer(w.shared, 1).unwrap()["code"], "ROUTE_CHANGED");
-            assert!(w.panes.is_empty());
         });
     }
 
