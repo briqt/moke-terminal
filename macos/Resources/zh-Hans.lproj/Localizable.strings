@@ -162,7 +162,7 @@
 "prefs.reset" = "还原";
 "prefs.sample" = "Moke  Aa  0O  1Il  {}  []  →  ~/";
 "prefs.preview" = "字号预览";
-"prefs.default" = "默认 Shell";
+"prefs.default" = "默认打开";
 "prefs.auto" = "自动";
 "prefs.automatic" = "自动（%@）";
 "prefs.missing" = "未找到";
@@ -314,3 +314,12 @@
 "discard" = "放弃";
 "routePassword" = "连接信息已更改，请重新输入密码。";
 "deletedHost" = "这台主机已被删除。";
+
+"chooseSession" = "选择 Shell 或主机";
+"openNamed" = "新建 %@";
+"makeDefault" = "设为默认";
+"openClean" = "不加载配置文件启动";
+"hostMissing" = "未找到默认主机，已打开 %@。";
+"shellMissing" = "未找到默认 Shell，已打开 %@。";
+"changeDefault" = "更改默认";
+"open" = "打开";

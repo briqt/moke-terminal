@@ -30,6 +30,19 @@ pub struct Launch {
 
 pub type Started = oneshot::Receiver<io::Result<Process>>;
 
+fn clean_options(id: &ShellId) -> Option<&'static [&'static str]> {
+    if !matches!(id, ShellId::Unix(_)) {
+        return None;
+    }
+    match id.intrinsic_name()? {
+        "zsh" => Some(&["-f"]),
+        "bash" => Some(&["--noprofile", "--norc"]),
+        "fish" => Some(&["--no-config"]),
+        "pwsh" => Some(&["-NoProfile"]),
+        _ => None,
+    }
+}
+
 impl Launch {
     /// Probe the account every time the automatic profile opens.
     pub fn automatic(version: &str, locale: &str) -> io::Result<Self> {
@@ -81,13 +94,11 @@ impl Launch {
                     .map(Into::into)
                     .collect()
             }
-            ShellId::Unix(_) if clean => match shell.id.intrinsic_name() {
-                Some("zsh") => vec!["-f".into()],
-                Some("bash") => vec!["--noprofile".into(), "--norc".into()],
-                Some("fish") => vec!["--no-config".into()],
-                Some("pwsh") => vec!["-NoProfile".into()],
-                _ => return Err(io::ErrorKind::Unsupported.into()),
-            },
+            ShellId::Unix(_) if clean => clean_options(&shell.id)
+                .ok_or(io::ErrorKind::Unsupported)?
+                .iter()
+                .map(OsString::from)
+                .collect(),
             ShellId::Unix(_) => vec![],
             _ => return Err(io::ErrorKind::Unsupported.into()),
         };

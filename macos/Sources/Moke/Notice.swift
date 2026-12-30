@@ -11,6 +11,7 @@ import CMoke
     private var expiry: Task<Void, Never>?
     private var hovering = false
     private var brief: String?
+    private var briefAction: NSButton?
     private var status: String?
     private var report: (() -> Void)?
     private var end: (String, [NSButton])?
@@ -40,7 +41,8 @@ import CMoke
         dismiss()
     }
 
-    func show(_ text: String) {
+    func show(_ text: String, action: NSButton? = nil) {
+        briefAction = action
         brief = text
         render()
     }
@@ -75,6 +77,7 @@ import CMoke
 
     func dismiss() {
         brief = nil
+        briefAction = nil
         render()
     }
 
@@ -94,6 +97,7 @@ import CMoke
                        HostButton(label("close")) { clear() }]
         } else if let text = brief ?? status {
             value = text
+            if let briefAction { buttons = [briefAction] }
         } else {
             hovering = false
             side = nil

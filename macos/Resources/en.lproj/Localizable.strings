@@ -162,7 +162,7 @@
 "prefs.reset" = "Reset";
 "prefs.sample" = "Aa  0O  1Il  {}  []  →  ~/";
 "prefs.preview" = "Font Preview";
-"prefs.default" = "Default Shell";
+"prefs.default" = "Open by Default";
 "prefs.auto" = "Automatic";
 "prefs.automatic" = "Automatic (%@)";
 "prefs.missing" = "Not Found";
@@ -314,3 +314,12 @@
 "discard" = "Discard";
 "routePassword" = "The connection changed. Enter the password again.";
 "deletedHost" = "This host was deleted.";
+
+"chooseSession" = "Choose a Shell or Host";
+"openNamed" = "New %@";
+"makeDefault" = "Set as Default";
+"openClean" = "Start Without Profiles";
+"hostMissing" = "Default host not found. Opened %@.";
+"shellMissing" = "Default shell not found. Opened %@.";
+"changeDefault" = "Change Default";
+"open" = "Open";

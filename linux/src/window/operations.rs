@@ -44,7 +44,7 @@ impl Window {
             if result["code"] == "last" {
                 self.inspect_close(view, true);
             } else {
-                self.error(message(error_code(result)));
+                self.report("disconnect", error_code(result), true);
             }
         }
         true
@@ -173,6 +173,7 @@ impl Window {
                         None,
                         None,
                         Some((v, s["attempt"].as_u64().unwrap_or_default())),
+                        false,
                     )
                 }),
             );

@@ -117,7 +117,13 @@ impl Files {
                     .and_then(|p| p.shell_preferences().ok())
                     .unwrap_or_default()
                     .default;
-                let menu = catalog.menu(&selected, &[]);
+                let mut menu = catalog.menu(&selected, &[]);
+                if let local_shell::Target::Local(id) = &selected
+                    && catalog.available(id).is_some()
+                    && !menu.contains(&selected)
+                {
+                    menu.insert(0, selected.clone());
+                }
                 let items: Vec<_> = catalog
                     .shells
                     .iter()
@@ -144,6 +150,7 @@ impl Files {
                             "name": s.name.as_deref().or_else(|| s.id.intrinsic_name()),
                             "hidden": s.hidden,
                             "command": command,
+                            "clean": crate::unix::clean_options(&s.id).is_some(),
                         })
                     })
                     .collect();

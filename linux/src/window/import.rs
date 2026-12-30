@@ -135,6 +135,9 @@ impl Window {
             }
         ));
         let options = gtk::Box::new(Vertical, 0);
+        if card["mode"] == "native" {
+            options.append(&self.default_host_button(&menu, card));
+        }
         options.append(&detail);
         options.append(&button);
         menu.set_child(Some(&options));

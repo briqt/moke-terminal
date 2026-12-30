@@ -88,6 +88,7 @@ struct LocalShell {
     let name: String
     let command: String
     let isDefault: Bool
+    let clean: Bool
 }
 
 private enum CardTarget {
@@ -208,6 +209,15 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         guard let box = contentView else { return }
         box.addSubview(line)
         box.addSubview(open)
+        if let entry, !entry.fromConfig || entry.string("mode") == "native" {
+            let choices = NSMenu()
+            choices.addItem(SessionAction(label("makeDefault")) { [weak page] in
+                page?.launcher?.setDefault?(entry.defaultTarget,entry.hostName)
+            })
+            open.menu = choices
+        } else if case .shell(let shell) = target, !shell.id.isEmpty {
+            open.menu = page.launcher?.shellMenu(["id":shell.id,"name":shell.name,"clean":shell.clean])
+        }
         let margin: CGFloat = entry == nil ? 12 : 36
         NSLayoutConstraint.activate([
             icon.widthAnchor.constraint(equalToConstant: 24),
@@ -221,7 +231,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
             open.topAnchor.constraint(equalTo: box.topAnchor), open.bottomAnchor.constraint(equalTo: box.bottomAnchor)
         ])
         if let entry, entry.fromConfig {
-            let menu = NSMenu()
+            let menu = open.menu ?? NSMenu()
             menu.addItem(withTitle: label("configDetails"), action: #selector(showDetails), keyEquivalent: "").target = self
             menu.addItem(withTitle: label("importHosts"), action: #selector(importHost), keyEquivalent: "").target = self
             open.menu = menu
@@ -237,7 +247,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
                 info.centerYAnchor.constraint(equalTo: box.centerYAnchor)
             ])
         } else if entry != nil {
-            let menu = NSMenu()
+            let menu = open.menu ?? NSMenu()
             for (key, action) in [("editHost", #selector(edit)), ("deleteHost", #selector(remove))] {
                 menu.addItem(withTitle: label(key), action: action, keyEquivalent: "").target = self
             }
@@ -332,6 +342,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
     private let configAction = HostButton("")
     private var showHidden = false
     private var readingDetails = false
+    weak var launcher: Launcher?
     var open: ((Payload?) -> Void)?
     var openShell: ((String) -> Void)?
     var back: (() -> Void)?
@@ -513,7 +524,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
                     let id = item.string("id")
                     let name = item.string("name")
                     guard !id.isEmpty, !name.isEmpty else { return nil }
-                    return LocalShell(id: id, name: name, command: item.string("command"), isDefault: id == defaultID)
+                    return LocalShell(id: id, name: name, command: item.string("command"), isDefault: id == defaultID, clean: item["clean"] as? Bool == true)
                 }
             }
             if self.form == nil && self.cards != nil { self.populate() }
@@ -563,7 +574,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
             groups.append((title,items))
         }
         let localItems: [LocalShell] = !shells.isEmpty ? shells :
-            (shellsLoaded ? [LocalShell(id: "", name: label("shell"), command: "", isDefault: true)] : [])
+            (shellsLoaded ? [LocalShell(id: "", name: label("shell"), command: "", isDefault: true, clean: false)] : [])
         let matchedShells = localItems.filter {
             needle.isEmpty || $0.name.localizedCaseInsensitiveContains(needle) ||
                 $0.command.localizedCaseInsensitiveContains(needle)

@@ -7,7 +7,7 @@ func label(_ key: String) -> String { NSLocalizedString(key, bundle: .moke, comm
 
 @MainActor final class SessionRow: NSObject {
     let id: UInt64
-    let hostID: String?
+    private(set) var hostID: String?
     var shellID: String
     var group: String
     var title: String
@@ -56,7 +56,7 @@ func label(_ key: String) -> String { NSLocalizedString(key, bundle: .moke, comm
     var failureDetail = ""
     var retained: Screen?
     var restarting = false
-    let target: Payload?
+    private(set) var target: Payload?
     var tmux = false
     var remote = RemoteList()
     var destination = ""
@@ -67,6 +67,7 @@ func label(_ key: String) -> String { NSLocalizedString(key, bundle: .moke, comm
     var managing = false
     var disconnecting = false
     var remoteError = ""
+    var fallback: String?
     func acceptsPrompt(_ question: Payload) -> Bool {
         if question["command"] != nil {
             if question["ownerAttempt"] == nil {
@@ -88,7 +89,15 @@ func label(_ key: String) -> String { NSLocalizedString(key, bundle: .moke, comm
         if selecting { return label("chooseRemote") }
         return title
     }
-    private let gateway: Payload?
+    func resolve(_ card: Payload) {
+        guard target == nil else { return }
+        target = card
+        hostID = card.string("id")
+        group = card.hostName
+        tmux = card["tmux"] as? Bool == true
+        gateway = card["jump"] as? Payload
+    }
+    private var gateway: Payload?
     var jump = false
     var clearing = false
     var oldFingerprint = ""

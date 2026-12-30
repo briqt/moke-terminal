@@ -9,6 +9,7 @@ enum Request {
     Load,
     Save,
     Shells,
+    Hosts,
     Notice,
     Reports,
     Delete,
@@ -22,6 +23,8 @@ pub(super) struct Settings {
     pub font: adw::SpinRow,
     shell: adw::ComboRow,
     shells: RefCell<Vec<Value>>,
+    catalog: RefCell<Value>,
+    hosts: RefCell<Value>,
     switches: Vec<(&'static str, adw::SwitchRow)>,
     pub(super) values: RefCell<Value>,
     updating: Cell<bool>,
@@ -58,7 +61,7 @@ impl Settings {
             .title(tr("Sessions", "会话"))
             .build();
         let shell = adw::ComboRow::builder()
-            .title(tr("Default shell", "默认 Shell"))
+            .title(tr("Open by default", "默认打开"))
             .sensitive(false)
             .build();
         sessions.add(&shell);
@@ -105,6 +108,8 @@ impl Settings {
             font,
             shell,
             shells: RefCell::default(),
+            catalog: RefCell::default(),
+            hosts: RefCell::default(),
             switches,
             values: RefCell::default(),
             updating: Cell::default(),
@@ -156,7 +161,8 @@ impl Settings {
         self.updating.set(false);
     }
 
-    fn show_shells(&self, data: &Value) {
+    fn show_shells(&self) {
+        let data = self.catalog.borrow();
         let Some(items) = data["items"].as_array() else {
             return;
         };
@@ -173,6 +179,17 @@ impl Settings {
                 names.append(name);
                 ids.push(item["id"].clone());
             }
+        }
+        let list = self.hosts.borrow();
+        for host in ["hosts", "config"]
+            .iter()
+            .flat_map(|k| list[*k].as_array().into_iter().flatten())
+        {
+            if host["source"] == "config" && host["mode"] != "native" {
+                continue;
+            }
+            names.append(&defaults::label(host));
+            ids.push(defaults::target(host));
         }
         self.updating.set(true);
         self.shells.replace(ids);
@@ -238,7 +255,12 @@ impl Window {
                     .get(row.selected() as usize)
                     .cloned();
                 if let Some(id) = selected {
-                    ui.patch(json!({"defaultShell":id}));
+                    let name = row
+                        .selected_item()
+                        .and_downcast::<gtk::StringObject>()
+                        .map(|s| s.string().to_string())
+                        .unwrap_or_default();
+                    ui.patch(json!({"defaultShell":id,"defaultHostName":name}));
                 }
             }
         ));
@@ -256,6 +278,7 @@ impl Window {
     pub(super) fn show_settings(&self) {
         self.preference(Request::Load, json!({"op":"settings"}));
         self.preference(Request::Shells, json!({"op":"shells"}));
+        self.preference(Request::Hosts, json!({"op":"hosts"}));
         self.settings.dialog.present(Some(&self.window));
     }
     fn preference(&self, kind: Request, cmd: Value) {
@@ -317,7 +340,14 @@ impl Window {
                     s.show_values();
                 }
             }
-            Request::Shells if ok => s.show_shells(data),
+            Request::Shells if ok => {
+                s.catalog.replace(data.clone());
+                s.show_shells();
+            }
+            Request::Hosts => {
+                s.hosts.replace(if ok { data.clone() } else { Value::Null });
+                s.show_shells();
+            }
             Request::Shells => s.shell.set_sensitive(false),
             Request::Notice => {
                 if ok && data["reportId"].is_string() {

@@ -38,6 +38,19 @@ impl Window {
             .icon_name("list-add-symbolic")
             .tooltip_text(tr("New session", "新建会话"))
             .build();
+        button.set_has_tooltip(true);
+        button.connect_query_tooltip(glib::clone!(
+            #[weak(rename_to=ui)] self,
+            #[upgrade_or] false,
+            move |_,_,_,_,tooltip| {
+                let data=ui.settings.values.borrow();
+                let name=data["defaultHostName"].as_str().filter(|s|!s.is_empty() && !data["defaultShell"].is_null())
+                    .or_else(||data["defaultShell"].as_str().and_then(|s|s.rsplit('/').next()));
+                let text=name.map_or_else(|| tr("New session","新建会话").to_owned(),|n|tr("New {}","新建 {}").replace("{}",n));
+                tooltip.set_text(Some(&text));
+                true
+            }
+        ));
         button.set_dropdown_tooltip(tr("Choose a shell or host", "选择 Shell 或主机"));
         button.connect_clicked(glib::clone!(
             #[weak(rename_to=ui)]
@@ -133,7 +146,11 @@ impl Window {
         let actions = p.actions.clone();
         let popup = p.popup.clone();
         drop(slot);
-        let add = |label: &str, target: Target| {
+        let add = |label: &str, target: Target, clean: bool| {
+            let key = match &target {
+                Target::Shell(id) => json!(id),
+                Target::Host(card) => defaults::target(card),
+            };
             let name = format!("item-{group}-{}", section.n_items());
             let action = gio::SimpleAction::new(&name, None);
             action.connect_activate(glib::clone!(
@@ -153,10 +170,21 @@ impl Window {
                 }
             ));
             actions.add_action(&action);
-            section.append(
-                Some(&label.replace('_', "__")),
-                Some(&format!("launcher.{name}")),
-            );
+            let entry = gio::MenuItem::new(None, None);
+            entry.set_attribute_value("custom", Some(&name.to_variant()));
+            section.append_item(&entry);
+            let button = gtk::Button::builder()
+                .label(label)
+                .action_name(format!("launcher.{name}"))
+                .css_classes(["flat"])
+                .build();
+            if let Some(text) = button.child().and_downcast::<gtk::Label>() {
+                text.set_xalign(0.);
+                text.set_ellipsize(gtk::pango::EllipsizeMode::End);
+                text.set_max_width_chars(40);
+            }
+            self.default_menu(&button, key, label.to_owned(), clean);
+            popup.add_child(&button, &name);
         };
         if group == 0 {
             for id in data["menu"]
@@ -177,24 +205,17 @@ impl Window {
                     } else {
                         name.to_owned()
                     };
-                    add(&label, Target::Shell(id.to_owned()));
+                    add(&label, Target::Shell(id.to_owned()), shell["clean"] == true);
                 }
             }
         } else {
             for target in data["menu"].as_array().into_iter().flatten() {
                 if let Some(card) = selected_host(data, target) {
-                    let label = card["name"]
-                        .as_str()
-                        .filter(|s| !s.is_empty())
-                        .map(|s| format!("{s} · "))
-                        .unwrap_or_default();
-                    let title = format!(
-                        "{label}{}@{} · {}",
-                        card["user"].as_str().unwrap_or_default(),
-                        card["address"].as_str().unwrap_or_default(),
-                        card["port"]
-                    );
-                    add(&title, Target::Host(card));
+                    let mut title = defaults::label(&card);
+                    if data["default"] == *target {
+                        title.push_str(tr(" · Default", " · 默认"));
+                    }
+                    add(&title, Target::Host(card), false);
                 }
             }
         }

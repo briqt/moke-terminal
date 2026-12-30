@@ -31,6 +31,7 @@ import UniformTypeIdentifiers
     private let contrast = NSSwitch()
     private lazy var contrastNote = hint(label("prefs.systemContrast"))
     private let shell = NSPopUpButton()
+    private var defaults = Payload()
     private let folder = NSPopUpButton()
     private let rightClick = NSPopUpButton()
     private let transparency = NSSwitch()
@@ -140,6 +141,13 @@ import UniformTypeIdentifiers
         switchPane(pane)
         load()
         super.showWindow(sender)
+    }
+
+    func showDefault() {
+        switchPane(.terminal)
+        load()
+        super.showWindow(nil)
+        window?.makeFirstResponder(shell)
     }
 
     func showAbout(reportID: String? = nil) {
@@ -277,11 +285,21 @@ import UniformTypeIdentifiers
             self.render()
             self.showSettingsError()
         }
+        host.send(["op":"hosts"]) { [weak self] reply in
+            guard let self, menuRequest == request else { return }
+            defaults = reply.ok ? reply.data : [:]
+            render()
+        }
         if host.send(["op": "shells", "refresh": true], completion: done) == nil { done([:]) }
     }
 
     // One write is in progress. Newer edits stay visible until the worker
     // commits their patch or returns an error and restores the last snapshot.
+    func chooseDefault(_ value: Any, name: String) {
+        guard !stored.isEmpty else { return }
+        queued["defaultHostName"] = name
+        edit("defaultShell", value)
+    }
     private func edit(_ key: String, _ value: Any) {
         guard !stored.isEmpty else { return }
         queued[key] = value
@@ -324,7 +342,7 @@ import UniformTypeIdentifiers
             render()
             flush()
         case contrast: edit("highContrast", contrast.state == .on)
-        case shell: edit("defaultShell", shell.selectedItem?.representedObject ?? NSNull())
+        case shell: chooseDefault(shell.selectedItem?.representedObject ?? NSNull(), name: shell.titleOfSelectedItem ?? "")
         case folder: edit("newTabAtHome", folder.indexOfSelectedItem == 1)
         case size: edit("font", size.integerValue)
         case ask: edit("confirmClose", ask.state == .on)
@@ -386,7 +404,22 @@ import UniformTypeIdentifiers
             option.representedObject = item.string("id")
             shell.menu?.addItem(option)
         }
-        if let i = items.firstIndex(where: { $0.string("id") == selected }) {
+        let hosts = defaults.launchable
+        if !hosts.isEmpty { shell.menu?.addItem(.separator()) }
+        for card in hosts {
+            let item = NSMenuItem(title: card.launchTitle, action: nil, keyEquivalent: "")
+            item.representedObject = card.defaultTarget
+            shell.menu?.addItem(item)
+        }
+        if let target = data["defaultShell"] as? Payload {
+            if let match = shell.itemArray.first(where: { ($0.representedObject as? NSDictionary)?.isEqual(to: target) == true }) {
+                shell.select(match)
+            } else {
+                shell.addItem(withTitle: data.string("defaultHostName").isEmpty ? label("prefs.missing") : data.string("defaultHostName"))
+                shell.lastItem?.isEnabled = false
+                shell.select(shell.lastItem)
+            }
+        } else if let i = items.firstIndex(where: { $0.string("id") == selected }) {
             shell.selectItem(at: i + 1)
         } else if !selected.isEmpty && catalog != nil {
             shell.addItem(withTitle: label("prefs.missing"))

@@ -18,6 +18,7 @@ import CMoke
     private let transport: TransportWatch
     let sidebar = Sidebar()
     let closed = ClosedTabs()
+    let launcher = Launcher()
     var canOperate: Bool { !closing && !checking }
     let split = NSSplitViewController()
     let content = NSViewController()
@@ -96,6 +97,7 @@ import CMoke
         sessionTitle.font = .systemFont(ofSize: 13, weight: .semibold)
         sessionTitle.lineBreakMode = .byTruncatingTail
         window.toolbarStyle = .unified
+        launcher.workspace = self
         let toolbar = NSToolbar(identifier: "sessions")
         toolbar.delegate = self
         toolbar.displayMode = .iconOnly
@@ -146,6 +148,7 @@ import CMoke
         confirmClose = data["confirmClose"] as? Bool != false
         transparent = data["transparent"] as? Bool != false
         halfPoints = Int(data.number("font"))
+        launcher.refresh()
         updateInput()
         refreshAppearance()
         updateSidebarWidth()
@@ -175,10 +178,10 @@ import CMoke
     }
 
     @objc func newShell() { open(nil) }
-    func open(_ target: Payload?, shell: String? = nil, duplicate: SessionRow? = nil) {
+    func open(_ target: Payload?, duplicate: SessionRow? = nil, shell: String? = nil, clean: Bool = false, local: Bool = false) {
         guard !closing, !checking else { return }
         if hostsPage?.deferLeaving(then: { [weak self] in
-            self?.open(target, shell: shell, duplicate: duplicate)
+            self?.open(target, duplicate: duplicate, shell: shell, clean: clean, local: local)
         }) == true { return }
         if let target, target.fromConfig && (!target.isConfigHost || target.string("mode") != "native") { return }
         nextView += 1
@@ -192,12 +195,13 @@ import CMoke
             command["sourceAttempt"] = duplicate.attempt
         } else {
             if let target { command["host"] = target.reference }
-            else if let shell, !shell.isEmpty { command["shell"] = shell }
+            else if let shell, !shell.isEmpty { command["shell"] = shell; command["clean"] = clean }
             if let previous {
                 command["after"] = previous.id
                 command["sourceAttempt"] = previous.attempt
             }
         }
+        if local { command["local"] = true }
         submit(command, row: row, previous: previous)
     }
 
@@ -381,7 +385,9 @@ import CMoke
         #if DEBUG
         defer { inspect?(message) }
         #endif
+        if message.string("event") == "recentChanged" { launcher.refresh(); return }
         if message.string("event") == "configChanged" {
+            launcher.refresh()
             if !inactive && !checking && !closing { hostsPage?.refreshSource() }
             return
         }
@@ -399,6 +405,11 @@ import CMoke
         guard !closing, let row = rows.first(where: { $0.id == view }) else { return }
         let value = message["value"] as? Payload ?? [:]
         switch message.string("event") {
+        case "resolvedHost":
+            row.resolve(value)
+            break
+        case "fallback":
+            row.fallback = String(format: label(value["remote"] as? Bool == true ? "hostMissing" : "shellMissing"), value.string("name"))
         case "find":
             guard current === row, let bar = findBar, terminal.findQuery != 0,
                   value.number("query") == terminal.findQuery else { return }
@@ -491,6 +502,10 @@ import CMoke
                 if row.stage != "ready" { hideFind() }
                 if (changed || (selecting && !row.selecting && card is RemotePicker)) && !checking { dismiss() }
                 if rebind { bind() }
+                if row.stage == "ready", let fallback = row.fallback {
+                    row.fallback = nil
+                    feedback.show(fallback, action: HostButton(label("changeDefault")) { [weak self] in self?.launcher.changeDefault?() })
+                }
                 enableInput()
                 if !checking && (row.stage == "disconnected" || (changed && row.prompt != nil) ||
                     (row.selecting && row.prompt == nil && (card == nil || card is RemotePicker))) {
@@ -818,15 +833,16 @@ import CMoke
         terminal.isHidden = true
         host.surface(MokeFocus(view: 0, binding: binding, attempt: 0, question: 0), MokeSize())
         let page = HostsView(host: host)
+        page.launcher = launcher
         page.frame = content.view.bounds
         page.autoresizingMask = [.width, .height]
         page.open = { [weak self, weak page] card in
             guard let self, let page, self.hostsPage === page else { return }
-            self.open(card)
+            self.open(card, local: card == nil)
         }
         page.openShell = { [weak self, weak page] shell in
             guard let self, let page, self.hostsPage === page else { return }
-            self.open(nil, shell: shell)
+            self.open(nil, shell: shell, local: true)
         }
         page.back = { [weak self, weak page] in
             guard let self, let page, self.hostsPage === page else { return }
@@ -1007,7 +1023,7 @@ import CMoke
     }
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.init("sidebar"), .init("new"), .init("ssh"), .sidebarTrackingSeparator, .init("current"), .flexibleSpace]
+        [.init("sidebar"), .init("new"), .init("chooseSession"), .init("ssh"), .sidebarTrackingSeparator, .init("current"), .flexibleSpace]
     }
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         toolbarDefaultItemIdentifiers(toolbar)
@@ -1023,6 +1039,7 @@ import CMoke
             item.label = label("sessions")
             return item
         case "sidebar": action = #selector(toggleSidebar); symbol = "sidebar.left"
+        case "chooseSession": return launcher.toolbarItem(identifier)
         case "new": action = #selector(newShell); symbol = "plus"
         case "ssh": action = #selector(connect); symbol = "server.rack"
         default: return nil

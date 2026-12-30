@@ -68,6 +68,7 @@ impl Settings {
             .collect::<Vec<_>>();
         let default = &self.shells.default;
         let listed = crate::remote::listed_default(list, default);
+        list["default"] = json!(listed);
         list["menu"] = json!(crate::local_shell::host_menu(
             listed.as_ref().unwrap_or(default),
             &targets

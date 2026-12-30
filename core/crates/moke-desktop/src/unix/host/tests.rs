@@ -720,10 +720,23 @@ impl Probe {
         name: &str,
         open: impl Fn() -> Option<crate::control::Store> + Send + Sync + 'static,
     ) -> Self {
+        Self::with_settings(name, open, false)
+    }
+    fn with_settings(
+        name: &str,
+        open: impl Fn() -> Option<crate::control::Store> + Send + Sync + 'static,
+        persistent: bool,
+    ) -> Self {
         let home = std::env::temp_dir().join(format!("moke-{name}-{}", crate::new_id().unwrap()));
         std::fs::create_dir_all(home.join("api")).unwrap();
         let (tx, rx) = channel::sync_channel(1);
-        let host = Host::with_store(Bell(tx), String::new(), Some(home.clone()), open).unwrap();
+        let profile = persistent.then(|| Profile {
+            settings: home.join("settings"),
+            crashes: home.join("crashes"),
+            build: None,
+        });
+        let host =
+            Host::with_profile(Bell(tx), String::new(), Some(home.clone()), profile, open).unwrap();
         assert_eq!(host.appearance(true, false), OK);
         Self {
             host,
@@ -2048,5 +2061,21 @@ fn the_desktop_raises_its_file_limit_but_the_shell_keeps_the_original() {
     let expected = format!("soft={}!", original.rlim_cur);
     assert!(p.shown.1.contains(&expected), "{}", p.shown.1);
     assert_eq!(limit().rlim_cur, raised.rlim_cur);
+    p.quit();
+}
+
+#[test]
+fn only_a_missing_default_host_falls_back_to_the_login_shell() {
+    let mut p = Probe::with_settings("defaults", || Some(temporary()), true);
+    let card = p.call(telnet(9))["data"].clone();
+    let patch = |id: Value| json!({"op":"set","patch":{"defaultShell":{"host":id}}});
+    assert_eq!(p.call(patch(card["id"].clone()))["status"], "ok");
+    let denied = p.call(json!({"op":"open","view":1}));
+    assert_eq!(denied["status"], "error", "{denied}");
+    assert_ne!(p.rows[&1]["source"], "local");
+    assert_eq!(p.call(patch(json!("deleted")))["status"], "ok");
+    let local = p.shell(2);
+    assert_eq!(p.rows[&2]["source"], "local");
+    p.answers(local, "fallback");
     p.quit();
 }

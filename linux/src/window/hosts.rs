@@ -1083,6 +1083,17 @@ impl Window {
         ));
         card.append(&button);
 
+        if !id.is_empty() {
+            let clean = self
+                .controls
+                .hosts
+                .shells
+                .borrow()
+                .iter()
+                .any(|s| s["id"] == id && s["clean"] == true);
+            self.default_menu(&card, json!(id), name.to_owned(), clean);
+        }
+
         let watch_id = id.to_owned();
         self.controls
             .hosts
@@ -1269,6 +1280,25 @@ impl Window {
         card
     }
 
+    pub(super) fn default_host_button(self: &Rc<Self>, popover: &gtk::Popover, item: &Value) -> gtk::Button {
+        let choose = gtk::Button::with_label(tr("Set as default", "设为默认"));
+        choose.add_css_class("flat");
+        let target = defaults::target(item);
+        let name = host_name(item).to_owned();
+        let popover = popover.clone();
+        choose.connect_clicked(glib::clone!(
+            #[weak(rename_to=ui)]
+            self,
+            #[weak]
+            popover,
+            move |_| {
+                popover.popdown();
+                ui.patch(json!({"defaultShell":target,"defaultHostName":name}));
+            }
+        ));
+        choose
+    }
+
     fn host_card_menu(self: &Rc<Self>, item: &Value) -> gtk::Popover {
         let menu_box = gtk::Box::new(Vertical, 4);
         let popover = gtk::Popover::builder()
@@ -1305,6 +1335,8 @@ impl Window {
                 ui.delete_host(delete_item.clone());
             }
         ));
+        let choose = self.default_host_button(&popover, item);
+        menu_box.append(&choose);
         menu_box.append(&edit_btn);
         menu_box.append(&delete_btn);
         popover

@@ -79,7 +79,13 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         }
         .unwrap_or_default();
         let (id, tx) = (c.id, self.tx.clone());
-        if reference.is_null() {
+        if c.op == Op::Open
+            && reference.is_null()
+            && c.args.get("shell").is_none()
+            && c.args["local"] != true
+        {
+            self.open_default(&c);
+        } else if reference.is_null() {
             // Behind a change of the settings that was asked for before.
             let mut args = c.args.clone();
             if c.op == Op::Restart
@@ -100,7 +106,11 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             let (reference, old) = (reference.clone(), old.cloned());
             tokio::spawn(async move {
                 let found = guarded(async move {
-                    let host = catalog.opening(&reference, old.as_ref(), fallback).await?;
+                    let host = if let Some(target) = reference.get("default") {
+                        catalog.resolve_default(target).await?
+                    } else {
+                        catalog.opening(&reference, old.as_ref(), fallback).await?
+                    };
                     if host.target.network.is_some() {
                         network::ensure(&networks, data).await?;
                         networks.check_host(&host.target).await?;
@@ -164,6 +174,11 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             self.shared.events.complete(id, Ok(Some(actual)));
             self.shared.events.notify(view, "exit", Value::Null);
             return;
+        }
+        if let Found::Host(host) = &found {
+            self.shared
+                .events
+                .notify(view, "resolvedHost", host.card.clone());
         }
         let again = s.op == Op::Restart;
         match Pane::open(self, view, (id, s.cancel), found, again).await {
@@ -322,9 +337,23 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         &self,
         args: &Value,
     ) -> impl Future<Output = Result<Launch>> + Send + use<W> {
+        let prepare = self.prepare_shell(args);
+        let prefs = self.options.files.clone();
+        let known = self.options.data.clone();
+        async move {
+            let data = blocking(move || prefs.settings()).await.unwrap_or(known);
+            prepare(data).await
+        }
+    }
+
+    pub(super) fn prepare_shell(
+        &self,
+        args: &Value,
+    ) -> impl FnOnce(Value) -> std::pin::Pin<Box<dyn Future<Output = Result<Launch>> + Send>>
+    + Send
+    + use<W> {
         let version = env!("CARGO_PKG_VERSION");
         let files = self.options.files.clone();
-        let known = self.options.data.clone();
         let source = args["after"].as_u64().and_then(|id| self.visible_pane(id));
         let source = source
             .filter(|p| {
@@ -334,59 +363,65 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             })
             .and_then(|p| p.process.clone());
         let duplicate = args["duplicate"].is_u64();
+        let clean = args["clean"] == true;
+        let local = args["local"] == true;
         let explicit = args.get("shell").map(|s| s.as_str().map(str::to_owned));
         let isolated = self.isolated_home.clone();
         let locale = self.locale.clone();
-        async move {
-            let explicit = explicit.map(|s| s.ok_or("invalid")).transpose()?;
-            let directory = match &source {
-                Some(process) => process.directory().await,
-                None => None,
-            };
-            blocking(move || {
-                let data = files.settings().unwrap_or(known);
-                let at_home = !duplicate && data["newTabAtHome"] == true;
-                let directory = directory.filter(|_| !at_home);
-                if let Some(home) = &isolated {
-                    let shell = profile::TEST_SHELL;
-                    if explicit.is_some_and(|id| id != format!("unix:{shell}")) {
-                        return Err("launch.missing");
+        move |data| {
+            Box::pin(async move {
+                let explicit = explicit.map(|s| s.ok_or("invalid")).transpose()?;
+                let directory = match &source {
+                    Some(process) => process.directory().await,
+                    None => None,
+                };
+                blocking(move || {
+                    let at_home = !duplicate && data["newTabAtHome"] == true;
+                    let directory = directory.filter(|_| !at_home);
+                    if let Some(home) = &isolated {
+                        let shell = profile::TEST_SHELL;
+                        if explicit.is_some_and(|id| id != format!("unix:{shell}")) {
+                            return Err("launch.missing");
+                        }
+                        #[cfg(target_os = "macos")]
+                        let switches = vec!["-f".into()];
+                        #[cfg(target_os = "linux")]
+                        let switches = vec!["--noprofile".into(), "--norc".into()];
+                        let root = home.canonicalize().ok();
+                        let cwd = directory
+                            .as_deref()
+                            .filter(|p| root.as_ref().is_some_and(|r| p.starts_with(r)))
+                            .unwrap_or(home);
+                        return Launch::isolated(home, cwd, shell.as_ref(), switches, version)
+                            .map_err(|_| "launch.start");
                     }
-                    #[cfg(target_os = "macos")]
-                    let switches = vec!["-f".into()];
-                    #[cfg(target_os = "linux")]
-                    let switches = vec!["--noprofile".into(), "--norc".into()];
-                    let root = home.canonicalize().ok();
-                    let cwd = directory
-                        .as_deref()
-                        .filter(|p| root.as_ref().is_some_and(|r| p.starts_with(r)))
-                        .unwrap_or(home);
-                    return Launch::isolated(home, cwd, shell.as_ref(), switches, version)
-                        .map_err(|_| "launch.start");
-                }
-                let catalog = files.shells(false)?;
-                let chosen = if let Some(id) = explicit {
-                    Some(default_id(Some(&catalog), &id).map_err(|_| "launch.missing")?)
-                } else {
-                    data["defaultShell"]
-                        .as_str()
-                        .and_then(|s| default_id(Some(&catalog), s).ok())
-                };
-                let id = chosen
-                    .as_ref()
-                    .or(catalog.automatic.as_ref())
-                    .ok_or("launch.start")?;
-                let shell = catalog.shells.iter().find(|s| &s.id == id);
-                let shell = shell.ok_or("launch.start")?;
-                let current = directory.as_deref().and_then(|p| p.to_str());
-                let start = if duplicate {
-                    Start::Split(current)
-                } else {
-                    Start::Tab { at_home, current }
-                };
-                Launch::selected(shell, start, false, version, &locale).map_err(|_| "launch.start")
+                    let catalog = files.shells(false)?;
+                    let chosen = if let Some(id) = explicit {
+                        Some(default_id(Some(&catalog), &id).map_err(|_| "launch.missing")?)
+                    } else if local {
+                        None
+                    } else {
+                        data["defaultShell"]
+                            .as_str()
+                            .and_then(|s| default_id(Some(&catalog), s).ok())
+                    };
+                    let id = chosen
+                        .as_ref()
+                        .or(catalog.automatic.as_ref())
+                        .ok_or("launch.start")?;
+                    let shell = catalog.shells.iter().find(|s| &s.id == id);
+                    let shell = shell.ok_or("launch.start")?;
+                    let current = directory.as_deref().and_then(|p| p.to_str());
+                    let start = if duplicate {
+                        Start::Split(current)
+                    } else {
+                        Start::Tab { at_home, current }
+                    };
+                    Launch::selected(shell, start, clean, version, &locale)
+                        .map_err(|_| "launch.start")
+                })
+                .await
             })
-            .await
         }
     }
 }

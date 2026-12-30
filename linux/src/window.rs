@@ -5,6 +5,7 @@ mod clipboard;
 mod colors;
 pub(crate) mod content;
 mod controls;
+mod defaults;
 mod editor;
 mod find;
 mod hint;
@@ -470,7 +471,7 @@ impl Window {
     }
 
     fn open_target(self: &Rc<Self>, card: Option<Value>, shell: Option<&str>) {
-        self.open_from(card, shell, None);
+        self.open_from(card, shell, None, false);
     }
 
     fn open_from(
@@ -478,6 +479,7 @@ impl Window {
         card: Option<Value>,
         shell: Option<&str>,
         duplicate: Option<(u64, u64)>,
+        clean: bool,
     ) {
         if self.closing.get() || self.checking.get().is_some() {
             return;
@@ -486,7 +488,7 @@ impl Window {
             let target = card.clone();
             let shell = shell.map(str::to_owned);
             if self.guard_editor(false, move |ui| {
-                ui.open_from(target.clone(), shell.as_deref(), duplicate)
+                ui.open_from(target.clone(), shell.as_deref(), duplicate, clean)
             }) {
                 return;
             }
@@ -505,6 +507,7 @@ impl Window {
         }
         if let Some(id) = shell {
             command["shell"] = id.into();
+            command["clean"] = clean.into();
         }
         if let Some((id, attempt)) = duplicate {
             command["duplicate"] = id.into();
@@ -820,7 +823,7 @@ impl Window {
             self.reload_sources();
             return;
         }
-        if self.undo_event(kind, view) {
+        if self.launch_notice(view, kind, data) || self.undo_event(kind, view) {
             self.update_host_cards();
             return;
         }

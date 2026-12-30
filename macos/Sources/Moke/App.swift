@@ -63,6 +63,8 @@ extension Bundle {
         }
         let settings = Settings(host: host) { [weak controller] in controller?.applySettings($0) }
         self.settings = settings
+        controller.launcher.changeDefault = { [weak settings] in settings?.showDefault() }
+        controller.launcher.setDefault = { [weak settings] in settings?.chooseDefault($0, name: $1) }
         NSApp.mainMenu = menu(controller)
         settings.load()
         settings.checkCrashNotice { [weak self, weak controller] id in

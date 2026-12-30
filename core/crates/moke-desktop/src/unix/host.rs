@@ -7,6 +7,7 @@
 mod choices;
 mod clipboard;
 mod content;
+mod defaults;
 mod find;
 mod links;
 mod mouse;
@@ -199,6 +200,7 @@ enum Work {
     Chosen(u64, Result<crate::remote::sessions::Answer>),
     /// What a request for a session looked up, by its view and number.
     Found(u64, u64, Result<open::Found>),
+    Default(u64, u64, Value, Result<open::Found>),
     /// The settings after a request read or changed them.
     Settings(u64, Value),
     Prepared(Focus, Flag, Result<(Paste, Option<super::images::Pending>)>),
@@ -612,6 +614,9 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
                 }
             }
             Work::Chosen(id, outcome) => self.chosen(id, outcome).await,
+            Work::Default(view, id, target, found) => {
+                self.default_ready(view, id, target, found).await
+            }
             Work::Found(view, id, found) => self.found(view, id, found).await,
             Work::Settings(id, data) => {
                 let old = self.colors();
@@ -719,12 +724,16 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
                         let card = login.host.card.clone();
                         let catalog = self.desktop.catalog.clone();
                         let files = self.options.files.clone();
+                        let shared = self.shared.clone();
                         tokio::spawn(async move {
                             if card["source"] != "config" {
                                 let _ = catalog.touch(&card).await;
                             } else if let Some(id) = card["id"].as_str().map(str::to_owned) {
-                                tokio::task::spawn_blocking(move || files.touch_config(&id));
+                                let _ =
+                                    tokio::task::spawn_blocking(move || files.touch_config(&id))
+                                        .await;
                             }
+                            shared.events.notify(0, "recentChanged", Value::Null);
                         });
                     }
                     if let Some(s) = snap.as_ref() {
