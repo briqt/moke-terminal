@@ -999,6 +999,16 @@ import Network
         workspace.sidebar.update(workspace.rows, workspace.sections, current: rows[5], showingHosts: false)
         try wait("the whole list") { workspace.window.layoutIfNeeded(); return list.frame.height == height }
         try require(shows(rows[5]), "still in view in a longer list")
+        // A list that gets shorter takes the view at its end along.
+        let gap = list.intercellSpacing.height
+        for wide in [true, false, true, false] {
+            list.intercellSpacing.height = wide ? gap + 10 : gap
+            workspace.window.layoutIfNeeded()
+            if wide {
+                workspace.sidebar.update(workspace.rows, workspace.sections, current: rows[5], showingHosts: false)
+                try require(shows(rows[5]), "still in view after a list that got shorter")
+            }
+        }
         // The wheel of a mouse.
         for _ in 0..<60 where !shows(rows[0]) {
             guard let turn = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: 3, wheel2: 0, wheel3: 0).flatMap(NSEvent.init(cgEvent:)) else { break }

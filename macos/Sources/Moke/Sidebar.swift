@@ -218,8 +218,8 @@ func label(_ key: String) -> String { NSLocalizedString(key, bundle: .moke, comm
     private weak var shown: SessionRow?
     /// The list keeps the session on show in view until the user scrolls it.
     private var follows = true
-    /// The part of the list that was in view last.
-    private var place = NSRect.zero
+    /// Where the part of the list that was in view last begins.
+    private var place = NSPoint.zero
     private var read = true
     private var clock: Timer?
     func focusSessions() { view.window?.makeFirstResponder(outline) }
@@ -238,9 +238,11 @@ func label(_ key: String) -> String { NSLocalizedString(key, bundle: .moke, comm
     @objc private func openHosts() { showHosts?() }
     /// The user scrolls it in many ways, and AppKit doesn't tell of all of them.
     @objc private func moved() {
-        let now = outline.enclosingScrollView?.contentView.bounds ?? .zero
-        if now.size == place.size && now.origin != place.origin { follows = false }
-        place = now
+        guard let clip = outline.enclosingScrollView?.contentView else { return }
+        // A list that gets shorter takes a view near its end along.
+        let kept = clip.constrainBoundsRect(NSRect(origin: place, size: clip.bounds.size)).origin
+        if clip.bounds.origin != kept { follows = false }
+        place = clip.bounds.origin
     }
     /// Brings the session on show into view.
     func seek() {
