@@ -292,6 +292,12 @@ fn current_session_in_view() {
     until("around to the first", || shows(first));
     ui.cycle(true);
     until("back to the last", || shows(last));
+    // Also in a frame in which the list was scrolled before that.
+    ui.cycle(false);
+    until("at the first", || shows(first));
+    place.set_value(20.);
+    ui.cycle(true);
+    until("from there to the last", || shows(last));
 
     let row = selected();
     let other = ui.list.row_at_index(2).unwrap();

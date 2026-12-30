@@ -153,6 +153,10 @@ impl Window {
             scroll.set_kinetic_scrolling(false);
             scroll.set_kinetic_scrolling(true);
         }
+        // What moved the list since the last frame came before this.
+        if let Some(place) = self.list.adjustment() {
+            self.sidebar.scrolled.set(place.value());
+        }
         self.list.queue_draw();
     }
 
