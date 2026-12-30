@@ -734,6 +734,17 @@ import Network
         try capture(workspace, directory.appendingPathComponent("close-running.png"))
         workspace.respond(false)
         try require(workspace.rows.count == 2, "cancel close")
+        // Each question is called like what was asked for.
+        for (question, answer) in [("confirmQuit", "quitNow"), ("closeWindow", "close")] {
+            if answer == "close" { _ = workspace.windowShouldClose(workspace.window) }
+            else { try require(workspace.terminationReply(nil, pending: false) == .terminateLater, "quit asks") }
+            try wait(question) { workspace.awaitingConfirmation }
+            guard let card = workspace.card else { throw Failure.failed(question) }
+            try require(find(NSTextField.self, in: card) { $0.stringValue == label(question) } != nil &&
+                        find(NSButton.self, in: card) { $0.title == label(answer) } != nil, "asks to \(question)")
+            try capture(workspace, directory.appendingPathComponent("\(question).png"))
+            workspace.respond(false)
+        }
         workspace.terminal.sendKey?(8, 99, 4)
         command("printf 'interrupt %s\\n' ok")
         try wait("interrupt") { text.contains("interrupt ok") }
@@ -849,6 +860,13 @@ import Network
         host.event?(current)
         create()
         try wait("first remote session") { row.stage == "ready" && row.remoteName == "work" && row.remote.items.count == 1 }
+        // What runs on a host says nothing about the shells of this computer.
+        _ = workspace.terminationReply(nil, pending: false)
+        try wait("quit with a remote session") { workspace.awaitingConfirmation }
+        let note = workspace.card.flatMap { find(NSTextField.self, in: $0) { $0.stringValue.contains(row.group) } }?.stringValue ?? ""
+        try require(note == closeNote(workspace.rows, ["local":["running":0, "unknown":0]]), "only connections end: \(note)")
+        try capture(workspace, directory.appendingPathComponent("remote-quit.png"))
+        workspace.respond(false)
         workspace.closeCurrent()
         try wait("question before it is disconnected") { workspace.awaitingConfirmation }
         let keeps = workspace.card.flatMap { find(NSTextField.self, in: $0) { $0.stringValue.contains("work") && $0.stringValue.contains(row.group) } }

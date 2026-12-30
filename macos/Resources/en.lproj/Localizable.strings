@@ -20,6 +20,8 @@
 "ended" = "Ended";
 "closeSession" = "Close this session?";
 "closeWindow" = "Close window?";
+"confirmQuit" = "Quit Moke Terminal?";
+"quitNow" = "Quit";
 "pasteTitle" = "Paste %llu lines of text?";
 "pasteLine" = "Paste 1 line of text?";
 "pasteNote" = "The current program will run the pasted text line by line.";

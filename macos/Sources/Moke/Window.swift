@@ -1047,11 +1047,13 @@ import CMoke
     }
 
     var cancelledQuit: (() -> Void)?
-    func requestClose(target row: SessionRow? = nil, force: Bool = false) {
+    /// Without a session it is about the window, and with that about the app. The question names what
+    /// was asked for.
+    func requestClose(target row: SessionRow? = nil, force: Bool = false, quitting: Bool = false) {
         if row == nil && endingSession { finish(); return }
         guard !closing, !checking else { return }
         if row == nil, hostsPage?.deferLeaving(cancelled: cancelledQuit, then: { [weak self] in
-            self?.requestClose(force: force)
+            self?.requestClose(force: force, quitting: quitting)
         }) == true { return }
         remotePopup?.close()
         hostsPage?.suspendRequests()
@@ -1083,8 +1085,8 @@ import CMoke
                 close(reversible && !force)
                 return
             }
-            self.panel(label(row != nil ? "closeSession" : "closeWindow"),
-                       detail: note, confirm: label("close"),
+            self.panel(label(row != nil ? "closeSession" : quitting ? "confirmQuit" : "closeWindow"),
+                       detail: note, confirm: label(quitting ? "quitNow" : "close"),
                        destructive: true, accept: { close(false) }, reject: { [weak self] in
                 guard let self else { return }
                 self.checking = false

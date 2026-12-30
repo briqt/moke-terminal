@@ -20,6 +20,8 @@
 "ended" = "已结束";
 "closeSession" = "关闭此会话？";
 "closeWindow" = "关闭窗口？";
+"confirmQuit" = "退出 Moke Terminal？";
+"quitNow" = "退出";
 "pasteTitle" = "粘贴 %llu 行文本？";
 "pasteLine" = "粘贴 1 行文本？";
 "pasteNote" = "当前程序会逐行执行粘贴的内容。";

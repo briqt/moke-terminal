@@ -176,7 +176,7 @@ extension Workspace {
             requestClose()
         } else if !pending {
             guard canRequestQuit else { return .terminateCancel }
-            requestClose()
+            requestClose(quitting: true)
         }
         // Repeated requests share the single reply sent when the host stops.
         return .terminateLater

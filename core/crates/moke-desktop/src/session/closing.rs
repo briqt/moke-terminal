@@ -125,12 +125,12 @@ pub fn note(question: &Value, chinese: bool) -> String {
         match (count("running"), field(local, "program"), chinese) {
             (0, ..) => (),
             (1, name, true) if !name.is_empty() => {
-                notes.push(format!("{name} 正在运行，关闭后将被终止。"));
+                notes.push(format!("{name} 正在运行，将被终止。"));
             }
             (1, name, false) if !name.is_empty() => {
                 notes.push(format!("{name} is running and will be terminated."));
             }
-            (n, _, true) => notes.push(format!("{n} 个会话中有程序正在运行，关闭后将被终止。")),
+            (n, _, true) => notes.push(format!("{n} 个会话中有程序正在运行，将被终止。")),
             (1, ..) => {
                 notes.push("A program is running in one session and will be terminated.".into());
             }
@@ -228,7 +228,7 @@ mod tests {
         let local = |local: Value| note(&json!({ "local": local }), true);
         assert_eq!(local(json!({"state":"idle","program":""})), "");
         assert_eq!(local(json!({"running":0,"unknown":0})), "");
-        let vim = "vim 正在运行，关闭后将被终止。";
+        let vim = "vim 正在运行，将被终止。";
         assert_eq!(local(json!({"state":"running","program":"vim"})), vim);
         let unknown = "无法确认是否有程序在运行。";
         assert_eq!(local(json!({"state":"unknown","program":""})), unknown);
