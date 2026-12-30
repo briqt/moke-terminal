@@ -158,21 +158,8 @@ Write-Host '::endgroup::'
 Write-Host '::group::Build the native host and collect notices'
 $channel = python -I -c "import tomllib; print(tomllib.load(open('core/rust-toolchain.toml', 'rb'))['toolchain']['channel'])"
 $env:RUSTUP_TOOLCHAIN = "$channel-$target"
-Get-VerifiedFile "https://static.rust-lang.org/dist/channel-rust-$channel.toml" `
-    "$out\rust.toml" '5b7037aed7436905b9c8ebc5af92554df9e045408a294a8f08f216ff7687d273'
 rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal --component rust-docs --no-self-update
-# rustup authenticates its downloads against its manifest. Compare the
-# component digests it used with those in the pinned release manifest.
-$sysroot = Split-Path (Split-Path (rustup which rustc))
-@'
-import sys, tomllib
-from pathlib import Path
-release, installed = [tomllib.loads(Path(p).read_text(encoding="utf-8")) for p in sys.argv[1:3]]
-for name in ("cargo", "rustc", "rust-std", "rust-docs"):
-    want, got = [m["pkg"][name]["target"][sys.argv[3]] for m in (release, installed)]
-    if any(want[key] != got[key] for key in ("hash", "xz_hash")):
-        sys.exit(f"Unexpected Rust component: {name}")
-'@ | python -I - "$out\rust.toml" "$sysroot\lib\rustlib\multirust-channel-manifest.toml" $target
+python -I scripts/check-rust-toolchain.py $target
 # Load the host's Hybrid CRT flags from windows/native/.cargo/config.toml.
 Push-Location windows/native
 try {

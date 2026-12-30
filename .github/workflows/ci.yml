@@ -428,6 +428,18 @@ jobs:
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
 
+      # Code and resources are only shrunk in this build. Without a keystore it has a throwaway debug signature.
+      - name: Build and check the release APK
+        run: |
+          ./gradlew assembleRelease --stacktrace --console=plain --dependency-verification strict
+          APK=app/build/outputs/apk/release/app-release.apk
+          for lib in libmoke_core.so libgojni.so libjnidispatch.so; do
+            unzip -l "$APK" | grep -q "lib/arm64-v8a/$lib" || { echo "$APK is missing $lib"; exit 1; }
+          done
+          bash scripts/verify-bundled-fonts.sh apk "$APK"
+          bash scripts/verify-elf-alignment.sh apk "$APK"
+          bash scripts/verify-core-distribution.sh apk "$APK" > build/release-checksums.txt
+
       # The migration test build shares app/build with the uploaded APK.
       - name: Lint the legacy edition
         run: ./gradlew -Pmoke.edition=legacy lintDebug --stacktrace --console=plain --dependency-verification strict
@@ -485,4 +497,85 @@ jobs:
           name: windows-${{ matrix.arch }}
           path: build/windows/*-windows-${{ matrix.arch }}-setup.exe
           if-no-files-found: error
+          retention-days: 3
+
+  # Every installer is also built and installed here, so that a release does not do it for the first time.
+  unix:
+    name: ${{ matrix.platform }}-${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: macos, arch: arm64, runner: macos-26 }
+          - { platform: linux, arch: x64, runner: ubuntu-24.04 }
+          - { platform: linux, arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    env:
+      PLATFORM: ${{ matrix.platform }}
+      ARCH: ${{ matrix.arch }}
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    timeout-minutes: 60
+    steps:
+      - *checkout
+      - name: Restore the terminal engine
+        id: native
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: build/ci-vt
+          key: ci-host-vt-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/vt/**') }}
+      - name: Set up the toolchain and the terminal engine
+        env:
+          VT_KEY: ${{ steps.native.outputs.cache-primary-key }}
+        run: bash scripts/build-unix.sh "$PLATFORM" "$ARCH" setup
+      - name: Save the terminal engine
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.native.outputs.cache-hit != 'true'
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: build/ci-vt
+          key: ${{ steps.native.outputs.cache-primary-key }}
+      - name: Run the tests and check the window without a screen
+        run: bash scripts/build-unix.sh "$PLATFORM" "$ARCH" check
+      - name: Build, check and install the packages
+        run: bash scripts/build-unix.sh "$PLATFORM" "$ARCH" package
+      - name: Upload pictures of the window
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ matrix.platform }}-${{ matrix.arch }}-pictures
+          path: build/pictures
+          if-no-files-found: ignore
+          retention-days: 3
+      - name: Upload unsigned packages
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ matrix.platform }}-${{ matrix.arch }}
+          path: build/${{ matrix.platform }}/moke-terminal-*-${{ matrix.platform }}-${{ matrix.arch }}.*
+          if-no-files-found: error
+          retention-days: 3
+
+  # The package from macos-arm64 on the oldest supported system. Runners are scarce, so pull requests do without.
+  macos-oldest:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: unix
+    name: macos-15
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - *checkout
+      - name: Download the package
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: macos-arm64
+          path: build/macos
+      - name: Install, launch, reinstall and remove
+        run: |
+          tag=v$(sed -nE 's/^ *versionName = "(.*)"$/\1/p' app/build.gradle.kts)
+          bash macos/test-install.sh "$tag" "$PWD/build/macos" "$PWD/build/pictures"
+      - name: Upload pictures of the window
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: macos-15-pictures
+          path: build/pictures
+          if-no-files-found: ignore
           retention-days: 3

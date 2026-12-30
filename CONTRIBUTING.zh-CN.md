@@ -19,12 +19,14 @@
 |---|---|
 | `app/` | Android 应用：Jetpack Compose 界面、会话宿主，以及文件、通知、Keystore 等系统能力（Kotlin） |
 | `terminal-view/` | 终端视图：绘制、手势与文字输入，改自 Termux（Java） |
-| `core/` | 共用 Rust 内核：Android 上编译为 `libmoke_core.so`，Windows 上链接进宿主库 |
+| `core/` | 共用 Rust 内核：Android 上编译为 `libmoke_core.so`，桌面平台上链接进应用 |
 | `netbridge/` | 内置网络：Tailscale 节点、代理与 mosh 的 UDP 中继（Go） |
 | `webviewer/` | 文件预览与文本编辑页面（JavaScript），构建产物已入库，位于 `app/src/main/assets/viewer/` |
 | `windows/app/` | Windows 应用：WinUI 3 界面（C#） |
 | `windows/native/` | Windows 宿主，编译为 `moke_win.dll`：终端绘制、文字输入、剪贴板，以及供应用调用的 [C 接口](windows/native/INTERFACE.md)（Rust） |
 | `windows/installer/` | Windows 安装程序脚本 |
+| `macos/` | macOS 应用：AppKit 界面（Swift）与打包脚本 |
+| `linux/` | Linux 应用：GTK 4 与 libadwaita 界面（Rust）与打包脚本 |
 | `scripts/` | 构建、校验与巡检脚本，Windows 的在 `scripts/windows/` |
 
 `core/crates/` 中的模块：
@@ -37,8 +39,8 @@
 | `moke-sync` | 备份加密与恢复规划 |
 | `moke-domain` | 主机、路由、tmux、文件传输、网络、存储记录与检查更新的规则 |
 | `moke-kernel` | 会话、端口转发、文件传输、存储与网络的运行时 |
-| `moke-pty` | 桌面平台的本机伪终端，目前支持 Windows |
-| `moke-desktop` | 桌面共用层：本机 Shell、主机、SSH 配置、设置与崩溃记录，目前支持 Windows |
+| `moke-pty` | 桌面平台的本机伪终端 |
+| `moke-desktop` | 桌面共用层：本机 Shell、主机、SSH 配置、设置与崩溃记录 |
 | `moke-ffi`、`moke-bindgen` | Kotlin 绑定及其生成器（UniFFI） |
 
 `scripts/verify-core-layering.py` 检查这些模块之间的依赖方向。
@@ -48,9 +50,9 @@
 | 平台 | 构建环境 | 文档 |
 |---|---|---|
 | Android | macOS 或 Linux | 下文[构建条件](#构建条件)至[Release 构建](#release-构建) |
-| Windows | Windows x64 | [windows/README.md](windows/README.md)（英文） |
-
-macOS 与 Linux 版正在开发，暂无构建说明。
+| Windows | Windows x64 或 arm64 | [windows/README.md](windows/README.md)（英文） |
+| macOS | Apple 芯片的 macOS | [macos/README.md](macos/README.md#build)（英文） |
+| Linux | Linux x64 或 arm64 | [linux/README.md](linux/README.md)（英文） |
 
 ## 构建条件
 
@@ -146,9 +148,9 @@ bash scripts/test-verify-netbridge.sh
 python3 -I scripts/test-release-metadata.py
 ```
 
-以上是 Android 与共用内核的检查，Windows 的检查见 [windows/README.md](windows/README.md#checks)。不带模块前缀的 Gradle 任务覆盖全部模块。Rust 测试链接 `scripts/build-rust-core.sh` 构建的宿主库，请先运行该脚本。Clippy 需在 `core/` 中执行 `rustup component add clippy` 安装。Go race 测试需要主机 C 编译器。
+以上是 Android 与共用内核的检查，桌面应用的检查见 [windows/README.md](windows/README.md#checks)、[macos/README.md](macos/README.md#build) 与 [linux/README.md](linux/README.md#checks)。不带模块前缀的 Gradle 任务覆盖全部模块。Rust 测试链接 `scripts/build-rust-core.sh` 构建的宿主库，请先运行该脚本。Clippy 需在 `core/` 中执行 `rustup component add clippy` 安装。Go race 测试需要主机 C 编译器。
 
-CI 并行构建 Rust 内核和 Go 内置网络，同时执行 Rust 测试、Clippy 与模块依赖方向检查。内置网络任务包含 Go race 测试。两项构建完成后，CI 组装 Debug APK，执行 JVM 测试与 Android Lint，再校验 APK 的随包字体、16 KB 对齐、内核库和声明文件。旧版应用另跑一次 Android Lint。Windows 任务构建应用与安装程序，执行 Rust 与 C# 测试，再安装、启动、覆盖安装并卸载。
+CI 并行构建 Rust 内核和 Go 内置网络，同时执行 Rust 测试、Clippy 与模块依赖方向检查。内置网络任务包含 Go race 测试。两项构建完成后，CI 组装 Debug APK，执行 JVM 测试与 Android Lint，再校验 APK 的随包字体、16 KB 对齐、内核库和声明文件。CI 还会以调试签名构建 Release APK 并执行同样的校验，旧版应用另跑一次 Android Lint。Windows 任务分 x64 与 arm64，构建应用与安装程序，执行 Rust 与 C# 测试，再安装、启动、覆盖安装并卸载。macOS 与 Linux 任务运行 `scripts/build-unix.sh`：测试桌面共用层与应用，在无屏幕环境下检查窗口，再构建、安装并启动安装包。Linux 安装包分 x64 与 arm64，在 Ubuntu、Debian 与 Fedora 上安装。推送到 `main` 时，还会在支持的最低版本 macOS 15 上安装 macOS 安装包。
 
 拉取请求只读取构建缓存，只有推送到 `main` 时才写入缓存。推送到 `main` 和发版时还会独立重建内核，逐字节比对 Android 内核库、Kotlin 绑定和声明文件。
 

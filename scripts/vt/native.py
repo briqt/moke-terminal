@@ -295,6 +295,7 @@ def build_native(output, host_only, cache_key, *, android_only=False):
     if cache_key and cache.exists():
         require(not cache.is_symlink() and not native.is_symlink(), cache)
         require(stamp.read_text() == native_digest(native, cache_key), "native cache")
+        require(host_only or (native / "android/libghostty-vt.a").is_file(), "native cache without Android")
         shutil.copytree(native, output)
         return
 
@@ -303,7 +304,7 @@ def build_native(output, host_only, cache_key, *, android_only=False):
         snapshot(work, False)
         authenticate(work)
         build(work, output, host_only, android_only=android_only)
-    if cache_key and not host_only:
+    if cache_key:
         shutil.copytree(output, native)
         stamp.write_text(native_digest(native, cache_key))
 

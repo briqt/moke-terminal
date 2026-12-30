@@ -35,3 +35,6 @@ app/libs/.rust-core-publish.*
 
 # webviewer 构建期前端依赖（产物入库至 app/src/main/assets/viewer/）
 webviewer/node_modules/
+
+# Python
+__pycache__/

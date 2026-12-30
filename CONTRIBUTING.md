@@ -19,12 +19,14 @@ Do not include passwords, private keys, tokens or other sensitive information in
 |---|---|
 | `app/` | Android app: Jetpack Compose interface, session hosting, and system services such as files, notifications and the Keystore (Kotlin) |
 | `terminal-view/` | Terminal view: drawing, gestures and text input; adapted from Termux (Java) |
-| `core/` | Shared Rust core: built into `libmoke_core.so` for Android and linked into the Windows host |
+| `core/` | Shared Rust core: built into `libmoke_core.so` for Android and linked into the desktop apps |
 | `netbridge/` | Built-in network: Tailscale nodes, proxies and the UDP relay for mosh (Go) |
 | `webviewer/` | File preview and text editor page (JavaScript); the built bundle is checked in under `app/src/main/assets/viewer/` |
 | `windows/app/` | Windows app: WinUI 3 interface (C#) |
 | `windows/native/` | Windows host, built into `moke_win.dll`: terminal drawing, text input, the clipboard and the [C interface](windows/native/INTERFACE.md) to the app (Rust) |
 | `windows/installer/` | Installer script for Windows |
+| `macos/` | macOS app: AppKit interface (Swift), with its packaging scripts |
+| `linux/` | Linux app: GTK 4 and libadwaita interface (Rust), with its packaging scripts |
 | `scripts/` | Build, verification and audit scripts; those for Windows are in `scripts/windows/` |
 
 Crates in `core/crates/`:
@@ -37,8 +39,8 @@ Crates in `core/crates/`:
 | `moke-sync` | Backup encryption and restore planning |
 | `moke-domain` | Rules for hosts, routes, tmux, file transfers, networks, stored records and update checks |
 | `moke-kernel` | Runtime for sessions, port forwarding, file transfers, storage and networks |
-| `moke-pty` | Local pseudoterminals for desktop platforms; Windows so far |
-| `moke-desktop` | Desktop layer: local shells, saved hosts, SSH config, settings and crash records; Windows so far |
+| `moke-pty` | Local pseudoterminals for desktop platforms |
+| `moke-desktop` | Desktop layer: local shells, saved hosts, SSH config, settings and crash records |
 | `moke-ffi`, `moke-bindgen` | Kotlin bindings and their generator (UniFFI) |
 
 `scripts/verify-core-layering.py` checks the dependency direction between these crates.
@@ -48,9 +50,9 @@ Crates in `core/crates/`:
 | Platform | Build host | Documentation |
 |---|---|---|
 | Android | macOS or Linux | [Build requirements](#build-requirements) below, through [Release build](#release-build) |
-| Windows | Windows x64 | [windows/README.md](windows/README.md) |
-
-The macOS and Linux apps are in development and have no build instructions yet.
+| Windows | Windows x64 or arm64 | [windows/README.md](windows/README.md) |
+| macOS | macOS on Apple silicon | [macos/README.md](macos/README.md#build) |
+| Linux | Linux x64 or arm64 | [linux/README.md](linux/README.md) |
 
 ## Build requirements
 
@@ -146,9 +148,9 @@ bash scripts/test-verify-netbridge.sh
 python3 -I scripts/test-release-metadata.py
 ```
 
-These are the checks for Android and the shared core; the Windows checks are in [windows/README.md](windows/README.md#checks). The unqualified Gradle tasks cover all modules. Rust tests link the host library built by `scripts/build-rust-core.sh`, so run that first. Clippy needs `rustup component add clippy`, run in `core/`. Go race tests require a host C compiler.
+These are the checks for Android and the shared core; those for the desktop apps are in [windows/README.md](windows/README.md#checks), [macos/README.md](macos/README.md#build) and [linux/README.md](linux/README.md#checks). The unqualified Gradle tasks cover all modules. Rust tests link the host library built by `scripts/build-rust-core.sh`, so run that first. Clippy needs `rustup component add clippy`, run in `core/`. Go race tests require a host C compiler.
 
-CI builds the Rust core and Go network bridge in parallel with Rust tests, Clippy and the crate layering check. The bridge job runs Go race tests. Once both builds finish, CI assembles the debug APK and runs JVM tests and Android Lint, then checks the APK's fonts, 16 KB alignment, packaged core and notices. CI also runs Android Lint on the legacy build. A Windows job builds the app and installer, runs the Rust and C# tests, then installs, starts, reinstalls and uninstalls the app.
+CI builds the Rust core and Go network bridge in parallel with Rust tests, Clippy and the crate layering check. The bridge job runs Go race tests. Once both builds finish, CI assembles the debug APK and runs JVM tests and Android Lint, then checks the APK's fonts, 16 KB alignment, packaged core and notices. CI also builds the release APK, with a debug signature, and checks it in the same way, and runs Android Lint on the legacy build. The Windows jobs, for x64 and arm64, build the app and installer, run the Rust and C# tests, then install, start, reinstall and uninstall the app. The macOS and Linux jobs run `scripts/build-unix.sh`: it tests the desktop layer and the app, checks the window without a screen, then builds, installs and starts the packages. Those for Linux, for x64 and arm64, are installed on Ubuntu, Debian and Fedora. Pushes to `main` also install the macOS package on macOS 15, the oldest supported version.
 
 Pull requests can read build caches. Only pushes to `main` populate them. Pushes to `main` and release builds also compare the Android core library, Kotlin bindings and notices against an independent rebuild.
 
