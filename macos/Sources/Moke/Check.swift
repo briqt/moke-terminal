@@ -515,9 +515,9 @@ import Network
         try wait("the store in the end") { stored && listed }
         log("Typing went on in \(took) while the store was held")
         try checkHostsAndEditor(workspace, directory)
-        try checkFingerprintNotice(workspace, original)
         try checkControlOffer(workspace, original)
         workspace.select(original)
+        try checkFingerprintNotice(workspace, original)
         log("Isolated SSH cards, unavailable routes and replacement notification passed")
         var fixturePassword = ""
         if args.count == 6 {
@@ -1228,12 +1228,18 @@ import Network
     }
 
     private static func checkFingerprintNotice(_ workspace: Workspace, _ row: SessionRow) throws {
-        // A running shell has no record to clear, so the host will reject the request.
-        workspace.host.event?(["event":"fingerprintChanged", "view":row.id,
-                               "value":["attempt":row.attempt, "oldFingerprint":"old", "newFingerprint":"new"] as Payload])
+        // A local shell has no record to clear. Hold its own snapshots until
+        // the simulated notice has been dismissed, then deliver them in order.
+        let host = workspace.host, deliver = host.event
+        var held = [Payload]()
+        host.event = { if $0.string("event") == "session" { held.append($0) } else { deliver?($0) } }
+        host.event?(["event":"fingerprintChanged", "view":row.id,
+                     "value":["attempt":row.attempt, "oldFingerprint":"old", "newFingerprint":"new"] as Payload])
         defer {
+            host.event = deliver
             row.oldFingerprint = ""
             row.newFingerprint = ""
+            held.forEach { deliver?($0) }
             workspace.select(row)
         }
         func button(_ key: String, in view: NSView?) throws -> NSButton {
