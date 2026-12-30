@@ -762,7 +762,7 @@ fn multiplex_session() {
     let line = |title: &str| {
         let list = list();
         let rows = (0..).map_while(|i| list.row_at_index(i));
-        let mut rows = rows.map(|row| row.downcast::<adw::ActionRow>().unwrap());
+        let mut rows = rows.filter_map(|row| row.downcast::<adw::ActionRow>().ok());
         rows.find(|row| row.title() == title)
     };
     let activate = |title: &str| line(title).unwrap().emit_by_name::<()>("activated", &[]);
@@ -782,8 +782,17 @@ fn multiplex_session() {
             .set_text(name);
         respond(&ui, &dialog, "apply");
     };
-    activate(tr("New remote session", "新建远端会话"));
-    apply("work");
+    // There is none yet, so it asks for nothing but a name, with one to begin with.
+    let first = r.browser.list.row_at_index(0).unwrap();
+    let first = first.downcast::<adw::EntryRow>().unwrap();
+    assert_eq!(
+        first.text(),
+        s["remoteList"]["defaultName"].as_str().unwrap()
+    );
+    until("ready for a name", || first.focus_child().is_some());
+    capture(&ui, &dir, "remote-first.png");
+    first.set_text("work");
+    first.emit_by_name::<()>("entry-activated", &[]);
     until("attached shell", || {
         login();
         ui.screen.context().is_some() && state()["destination"] == "remote"
@@ -851,13 +860,26 @@ fn multiplex_session() {
         state()["remoteName"] == "renamed" && ui.screen.context().is_some()
     });
     let attached = ui.focus.get().view;
-    beside();
+    // The menu of its row opens the same list, and it stays open.
+    let at = |p: &Pane| (p.view == attached).then(|| p.row.clone());
+    let row = ui.panes.borrow().iter().find_map(at).unwrap();
+    ui.row_menu(attached, &row, 40., 15.);
+    let menu = row.last_child().and_downcast::<gtk::Popover>().unwrap();
+    until("row menu", || menu.is_mapped());
+    let items = std::iter::successors(menu.child().unwrap().first_child(), |w| w.next_sibling());
+    let words = tr("Remote sessions on this host…", "此主机的远端会话…");
+    let mut items = items.filter_map(|w| w.downcast::<gtk::Button>().ok());
+    let item = items.find(|b| b.label().as_deref() == Some(words)).unwrap();
+    item.emit_clicked();
+    until("menu gone", || !menu.is_mapped());
     until("reuse session", || known() && line("renamed").is_some());
     activate("renamed");
     until("reused", || {
         ui.screen.context().is_some() && ui.focus.get().view == attached
     });
     assert_eq!(ui.panes.borrow().len(), 2);
+    // Until it is known that it was the one, there is no way back from closing it.
+    until("chosen", || r.idle());
     ui.check_close(attached);
     until("disconnect check", || ui.window.visible_dialog().is_some());
     let dialog = ui

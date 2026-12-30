@@ -1046,7 +1046,7 @@ impl Window {
                 c.hosts.filter.grab_focus();
             }
         } else if c.remote.panel.is_visible() {
-            c.remote.browser.list.grab_focus();
+            c.remote.browser.grab_focus();
         } else if c.ask.is_visible() {
             if c.password.is_visible() {
                 c.password.grab_focus();

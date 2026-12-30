@@ -29,6 +29,8 @@ pub(super) struct Browser {
     title: gtk::Label,
     search: gtk::SearchEntry,
     pub list: gtk::ListBox,
+    /// The name for the first remote session of a host.
+    first: RefCell<Option<adw::EntryRow>>,
     shown: RefCell<Option<(u64, Value, Value, Value)>>,
 }
 
@@ -80,8 +82,16 @@ impl Browser {
             title,
             search,
             list,
+            first: RefCell::default(),
             shown: RefCell::default(),
         }
+    }
+
+    pub fn grab_focus(&self) {
+        match self.first.borrow().as_ref() {
+            Some(name) => name.grab_focus(),
+            None => self.list.grab_focus(),
+        };
     }
 }
 
@@ -103,6 +113,10 @@ pub(super) struct Remote {
 }
 
 impl Remote {
+    #[cfg(test)]
+    pub fn idle(&self) -> bool {
+        self.pending.borrow().is_empty()
+    }
     pub fn new() -> Self {
         let browser = Browser::new();
         browser.title.add_css_class("title-2");
@@ -259,6 +273,13 @@ impl Window {
         let busy = list["busy"] == true;
         let known = list["state"] == "known";
         let items = list["items"].as_array().map_or(&[][..], |items| items);
+        // Without any to choose from, all that is needed is a name.
+        let typed = browser.first.take().map(|row| row.text());
+        let first = choice.session["stage"] == "selecting"
+            && known
+            && items.is_empty()
+            && list["ended"] != true
+            && list["canCreate"] == true;
         browser
             .search
             .set_visible(items.len() > FEW || !browser.search.text().is_empty());
@@ -272,7 +293,19 @@ impl Window {
             Some("notInstalled") => message("manage.notInstalled"),
             _ => message("manage.read"),
         };
-        if !text.is_empty() {
+        if first {
+            let fresh = typed.is_none();
+            let name = typed.unwrap_or_else(|| list["defaultName"].as_str().unwrap_or("").into());
+            let row = self.first_name(&choice, &name);
+            row.set_sensitive(!busy);
+            browser.list.append(&row);
+            // Return is enough, unless something is being typed elsewhere.
+            let typing = |w: gtk::Widget| w.is_mapped() && w.is::<gtk::Text>();
+            if fresh && !gtk::prelude::GtkWindowExt::focus(&self.window).is_some_and(typing) {
+                row.grab_focus();
+            }
+            browser.first.replace(Some(row));
+        } else if !text.is_empty() {
             let row = adw::ActionRow::builder().title(text).build();
             browser.list.append(&row);
         }
@@ -284,7 +317,7 @@ impl Window {
             (
                 tr("New remote session", "新建远端会话"),
                 "remoteCreate",
-                list["canCreate"] == true,
+                list["canCreate"] == true && !first,
             ),
             (
                 tr("Use a plain shell", "使用普通 Shell"),
@@ -315,6 +348,36 @@ impl Window {
             ));
             browser.list.append(&row);
         }
+    }
+
+    /// Asks for nothing but the name of a new session. Return makes it.
+    fn first_name(self: &Rc<Self>, choice: &Rc<Choice>, name: &str) -> adw::EntryRow {
+        let row = adw::EntryRow::builder()
+            .title(tr("Remote session name", "远端会话名"))
+            .text(name)
+            .build();
+        let create = gtk::Button::builder()
+            .label(tr("Create", "新建"))
+            .css_classes(["suggested-action"])
+            .valign(gtk::Align::Center)
+            .build();
+        row.add_suffix(&create);
+        let apply = glib::clone!(
+            #[weak(rename_to=ui)]
+            self,
+            #[strong]
+            choice,
+            #[weak]
+            row,
+            move || ui.remote_action(&choice, "remoteCreate", &Value::Null, Some(&row.text()))
+        );
+        create.connect_clicked(glib::clone!(
+            #[strong]
+            apply,
+            move |_| apply()
+        ));
+        row.connect_entry_activated(move |_| apply());
+        row
     }
 
     fn remote_row(
