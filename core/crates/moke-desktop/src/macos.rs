@@ -154,6 +154,13 @@ unsafe extern "C" fn moke_command(app: *const App, id: u64, bytes: *const u8, le
     })
 }
 #[unsafe(no_mangle)]
+extern "C" fn moke_activity(app: *const App, window: u64, sequence: u64) -> i32 {
+    enter(app, |h| {
+        h.activity(window, sequence);
+        OK
+    })
+}
+#[unsafe(no_mangle)]
 extern "C" fn moke_cancel(app: *const App, id: u64) -> i32 {
     enter(app, |h| h.cancel(id))
 }

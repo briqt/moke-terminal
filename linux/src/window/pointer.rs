@@ -22,6 +22,10 @@ pub(super) struct PointerState {
     primary: RefCell<Option<(gdk::ContentProvider, (u64, u64))>>,
 }
 
+impl PointerState {
+    pub(super) fn copying(&self) -> bool { self.transfer.get().is_some() }
+}
+
 impl Window {
     pub(super) fn install_pointer(self: &Rc<Self>) {
         let click = gtk::GestureClick::new();
@@ -301,6 +305,7 @@ impl Window {
         }
     }
     pub(crate) fn copy(&self, primary: bool) {
+        self.clipboard_changed();
         let (Some(focus), Some(serial), Some(selection)) = (
             self.screen.focus(),
             self.screen.presented(),

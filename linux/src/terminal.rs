@@ -131,7 +131,6 @@ impl Terminal {
             .as_ref()
             .is_some_and(|i| i.high_contrast == high && i.frame.colors == table)
     }
-    #[cfg(test)]
     pub fn reading_clipboard(&self) -> bool {
         self.imp().paste.borrow().is_some()
     }
@@ -244,6 +243,7 @@ impl Terminal {
         if !self.has_focus() {
             return;
         }
+        if let Some(owner) = self.owner() { owner.clipboard_changed(); }
         let clipboard = match primary {
             None => self.clipboard(),
             Some(_)

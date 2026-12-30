@@ -117,6 +117,9 @@ private final class Endpoint {
             }
         } else { check(result) }
     }
+    func activity(_ window: UInt64, _ sequence: UInt64) {
+        if let handle { check(moke_activity(handle, window, sequence)) }
+    }
     func surface(_ focus: MokeFocus, _ size: MokeSize) {
         if let handle { check(moke_surface(handle, focus, size)) }
     }

@@ -36,6 +36,7 @@ import CMoke
     private var confirmClose = true
     private var halfPoints = 21
     private var transparent = true
+    private let programCopy = ProgramCopy()
     private var copyTicket: UUID?
     private var nextView: UInt64 = 0
     private var binding: UInt64 = 0
@@ -290,6 +291,9 @@ import CMoke
         next.sendKey = { [weak host] in host?.key(target, $0, $1, $2) }
         next.sendText = { [weak host] in host?.text(target, $0, paste: $1) }
         next.linkHost = host
+        next.clipboardAction = { [weak self] in
+            if let self { self.programCopy.changed(self.host) }
+        }
         next.sendPointer = { [weak self] serial, event in
             guard let self, self.binding == target.binding else { return }
             if event.action == 0 { self.copyTicket = nil }
@@ -374,6 +378,11 @@ import CMoke
                   value.number("query") == terminal.findQuery else { return }
             if value["closed"] as? Bool == true { hideFind(send:false) }
             else { bar.update(value) }
+            return
+        case "programCopy":
+            if current === row && copyTicket == nil {
+                programCopy.received(value, host:host, window:window, terminal:terminal)
+            }
             return
         case "openLink":
             if current === row { terminal.openLink(value) }
@@ -586,15 +595,18 @@ import CMoke
     }
     func windowDidResignKey(_ note: Notification) {
         inactive = true
+        programCopy.visibility(window,host,active:false)
         copyTicket = nil
         terminal.acceptsInput = false
     }
     func windowDidBecomeKey(_ note: Notification) {
         inactive = false
+        programCopy.visibility(window,host,active:true)
         if !checking && !closing { hostsPage?.refreshSource() }
         if current != nil && hostsPage == nil && card == nil && !closing { bind() }
     }
     func windowDidChangeOcclusionState(_ note: Notification) {
+        programCopy.visibility(window,host,active:window.isKeyWindow)
         let shown = window.occlusionState.contains(.visible)
         // One that was never shown is not covered either.
         guard !closing, shown || window.isVisible || window.isMiniaturized || NSApp.isHidden else { return }
@@ -1282,6 +1294,7 @@ extension Workspace {
     func copySelection(to board: NSPasteboard, clear: Bool = true) {
         guard var request = selectedGrid(), request.number("selection") != 0,
               board.name != .general || window.isKeyWindow else { return }
+        if board.name == .general { programCopy.changed(host) }
         request["op"] = "copy"
         let ticket = UUID()
         copyTicket = ticket
@@ -1300,6 +1313,7 @@ extension Workspace {
             // Blank cells alone must not replace what was copied before.
             if !text.isEmpty {
                 board.clearContents()
+                defer { if board.name == .general { self.programCopy.changed(self.host) } }
                 guard board.setString(text, forType:.string) else {
                     self.report("copy", "clipboard")
                     return

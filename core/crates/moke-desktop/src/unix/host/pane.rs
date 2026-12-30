@@ -44,6 +44,7 @@ pub(super) struct Pane {
     pub process: Option<Process>,
     monitor: tokio::task::JoinHandle<()>,
     pub context: Context,
+    pub window_epoch: Option<u64>,
     pub stage: Stage,
     pub question: u64,
     pub dirty: bool,
@@ -206,6 +207,7 @@ impl Pane {
             control_request: None,
             stage: Stage::Connecting,
             context: Context::default(),
+            window_epoch: None,
             size: w.size,
             dirty: false,
             mouse: Default::default(),
@@ -348,9 +350,10 @@ impl Pane {
             ctx.visible = visible;
         }
         let resize = visible && self.size != size;
-        if self.context == ctx && !resize {
+        if self.context == ctx && !resize && visible {
             return;
         }
+        self.window_epoch = None;
         self.mouse.reset();
         let ok = self
             .session

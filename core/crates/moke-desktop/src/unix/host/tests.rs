@@ -707,6 +707,7 @@ struct Probe {
     drawn: (u64, bool),
     /// The questions about a paste, and the notices that they are over.
     asked: Vec<Value>,
+    copies: Vec<Value>,
     /// What went wrong without anyone having asked.
     failed: Vec<Value>,
 }
@@ -736,6 +737,7 @@ impl Probe {
             shown: Default::default(),
             drawn: (0, false),
             asked: vec![],
+            copies: vec![],
             failed: vec![],
         }
     }
@@ -773,6 +775,8 @@ impl Probe {
                     self.sections = sections.map(line).collect();
                 } else if event["event"] == "error" {
                     self.failed.push(event["code"].take());
+                } else if event["event"] == "programCopy" {
+                    self.copies.push(event["value"].take());
                 } else if event["event"] == "pasteConfirm" {
                     self.asked.push(event["value"].take());
                 } else if event["event"] == "exit" {
@@ -1517,6 +1521,7 @@ fn a_session_starts_once_the_look_of_the_window_is_known_and_hears_of_changes() 
         shown: Default::default(),
         drawn: (0, false),
         asked: vec![],
+        copies: vec![],
         failed: vec![],
     };
     let id = p.send(json!({"op":"open","view":1}));
@@ -1745,7 +1750,11 @@ fn link_menu_requires_the_drawn_target_and_never_opens_loopback() {
     args["serial"] = p.drawn.0.into();
     let target = "http://localhost:8000/";
     let reply = p.call(args.clone());
-    assert_eq!(reply["data"]["link"],json!({"url":target,"opens":false}),"{reply}");
+    assert_eq!(
+        reply["data"]["link"],
+        json!({"url":target,"opens":false}),
+        "{reply}"
+    );
     args["serial"] = p.drawn.0.into();
     args["op"] = "copyLink".into();
     args["url"] = target.into();
@@ -1755,5 +1764,31 @@ fn link_menu_requires_the_drawn_target_and_never_opens_loopback() {
     args["url"] = target.into();
     p.show(1);
     assert_eq!(p.call(args)["code"], "stale");
+    p.quit();
+}
+
+#[test]
+fn clipboard_writes_belong_to_the_foreground_activation_and_pane() {
+    let mut p = Probe::new("copy");
+    p.host.activity(1, 9);
+    let f = p.shell(1);
+    p.answers(f, "first");
+    p.enter(f, r"printf '\033]52;c;b25l\007'");
+    p.until("clipboard", |p| !p.copies.is_empty());
+    assert_eq!(p.copies[0]["text"], "one");
+    assert_eq!(p.copies[0]["window"], 1);
+    p.enter(f,r"printf 'start%s\033]52;c;dHdv' marker; read -r x; printf '\007\033]52;c;?\007end%s' marker");
+    p.until("split escape", |p| p.shown.1.contains("startmarker"));
+    p.host.activity(0, 10);
+    p.call(json!({"op":"foreground"}));
+    p.host.activity(2, 11);
+    p.call(json!({"op":"foreground"}));
+    p.enter(f, "");
+    p.until("new activation", |p| p.shown.1.contains("endmarker"));
+    p.enter(f, r"printf '\033]52;c;dGhyZWU=\007'");
+    p.until("second write", |p| p.copies.len() >= 2);
+    assert_eq!(p.copies[1]["text"], "three");
+    assert_eq!(p.copies[1]["window"], 2);
+    assert_eq!(p.copies[1]["sequence"], 11);
     p.quit();
 }

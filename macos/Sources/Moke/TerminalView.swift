@@ -44,6 +44,7 @@ struct GridMetrics {
     weak var linkHost: Host?
     var hovering = false
     var sendPointer: ((UInt64, MokePointer) -> Void)?
+    var clipboardAction: (() -> Void)?
     var copyText: (() -> Void)?
     var selectText: (() -> Void)?
     var showSearch: (() -> Void)?
@@ -278,6 +279,7 @@ struct GridMetrics {
         return text
     }
     @objc func paste(_ sender: Any?) {
+        clipboardAction?()
         guard writable, window?.isKeyWindow == true, window?.firstResponder === self,
               let text = Self.pasteText(from: .general, remote: remote),
               writable, window?.isKeyWindow == true, window?.firstResponder === self else { return }

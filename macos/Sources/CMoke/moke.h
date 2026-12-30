@@ -62,6 +62,7 @@ Moke *moke_create(uint32_t abi, void (*wake)(uintptr_t), uintptr_t context, cons
 int32_t moke_command(Moke *, uint64_t id, const uint8_t *, size_t);
 int32_t moke_cancel(Moke *, uint64_t id);
 int32_t moke_poll(Moke *, uint8_t *, size_t capacity, size_t *bytes);
+int32_t moke_activity(Moke *, uint64_t window, uint64_t sequence);
 int32_t moke_appearance(Moke *, uint8_t dark, uint8_t system_high);
 int32_t moke_front(Moke *, uint8_t front);
 int32_t moke_surface(Moke *, MokeFocus, MokeSize);

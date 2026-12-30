@@ -442,6 +442,7 @@ impl<W: Wake> Events<W> {
                 | "find"
                 | "sections"
                 | "configChanged"
+                | "programCopy"
                 | "pasteConfirm"
                 | "upload"
         )

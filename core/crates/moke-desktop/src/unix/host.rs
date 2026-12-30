@@ -5,6 +5,7 @@
 //! A binding is fresh even when switching back to the same connection. What a disk, a keyring or
 //! a server can hold up runs beside the loop of the window, never in it.
 mod choices;
+mod clipboard;
 mod find;
 mod links;
 mod mouse;
@@ -88,6 +89,7 @@ struct Shared<W> {
     until: watch::Sender<Option<Instant>>,
     image: Mutex<Option<Image>>,
     presented: Mutex<Option<(u64, u64)>>,
+    activity: Mutex<clipboard::Activity>,
     sending: Mutex<Vec<(Focus, Weak<AtomicBool>)>>,
 }
 
@@ -98,6 +100,7 @@ impl<W: Wake> Shared<W> {
             image: Mutex::default(),
             presented: Mutex::default(),
             sending: Mutex::default(),
+            activity: Mutex::default(),
             until: watch::channel(None).0,
         }
     }
@@ -681,6 +684,7 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
                         });
                     }
                     if let Some(s) = snap.as_ref() {
+                        p.program_copy(self.shared, self.active, s).await;
                         let (remote, seen) = (p.remote.is_some(), p.seen());
                         if p.status.observe(s, remote, seen) || opened {
                             p.inspect(&self.tx);
@@ -865,6 +869,7 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
         let Some(p) = self.panes.get_mut(&active.view) else {
             return;
         };
+        p.foreground_window(self.shared).await;
         if p.asks() && p.stage != Stage::Ready {
             p.stop_paste(&self.shared.events).await;
         }

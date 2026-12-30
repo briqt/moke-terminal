@@ -1,6 +1,7 @@
 // Copyright (C) 2026 briqt
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+mod clipboard;
 mod colors;
 mod controls;
 mod find;
@@ -134,6 +135,7 @@ pub struct Window {
     sidebar: sidebar::Sidebar,
     sight: sight::Sight,
     screen: Terminal,
+    clipboard: clipboard::Clipboard,
     links: links::Links,
     mouse: pointer::PointerState,
     find: find::Find,
@@ -282,6 +284,7 @@ impl Window {
             window,
             split,
             screen,
+            clipboard: Default::default(),
             links: Default::default(),
             mouse: Default::default(),
             find: find::Find::new(),
@@ -317,10 +320,12 @@ impl Window {
         owner.screen.install(&owner);
         owner.install_pointer();
         owner.install_sight();
+        owner.watch_clipboard();
         owner.window.connect_is_active_notify(glib::clone!(
             #[weak]
             owner,
             move |window| {
+                owner.clipboard_visibility();
                 owner.screen.sync_im();
                 owner.host.front(window.is_active());
                 if window.is_active() {
@@ -804,6 +809,7 @@ impl Window {
             self.find_result(view, data);
             return;
         }
+        if kind == "programCopy" { self.program_copy(view,data); return; }
         if kind == "openLink" {
             if let Some(f) = self.screen.focus()
                 && view == f.view && f.question == 0 && data["binding"] == f.binding
