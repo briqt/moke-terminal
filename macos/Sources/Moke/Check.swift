@@ -483,6 +483,7 @@ import Network
         try capture(workspace, directory.appendingPathComponent("renamed.png"))
         workspace.rename(last, title: "")
         try wait("automatic title") { last.sessionTitle == savedTitle }
+        try checkReports(workspace)
         try checkMarks(workspace, six, directory)
         try checkSections(workspace, directory)
         for row in local[1...] where workspace.rows.count > 2 {
@@ -683,6 +684,30 @@ import Network
         workspace.terminal.sendKey?(8, 99, 4)
         try wait("stopped") { rows[4].state.string("program").isEmpty }
         log("Marks of sessions, hidden list, next one that waits and a window behind passed")
+    }
+
+    /// What nobody needs to hear of is not told, and what costs something is told on every page.
+    private static func checkReports(_ workspace: Workspace) throws {
+        guard let row = workspace.current else { throw Failure.failed("session") }
+        for code in ["busy", "stale", "changed", "cancelled", "paste.no_text"] { workspace.report(terminal: code, about: row) }
+        workspace.report("copy", "changed")
+        try require(workspace.feedback.superview == nil, "nothing to tell")
+        workspace.report(terminal: "input", about: row)
+        try require(workspace.feedback.text == sharedText("terminal.input"), "in its own words")
+        workspace.feedback.dismiss()
+        workspace.connect()
+        workspace.report(terminal: "input", about: row)
+        workspace.report(terminal: "paste.clipboard", about: row)
+        workspace.report("manage", "closed", about: row)
+        try require(workspace.feedback.superview == nil, "not beside another page")
+        workspace.report("manage", "exists", about: row)
+        try require(workspace.feedback.superview != nil && workspace.feedback.text == sharedText("manage.exists"), "a remote session")
+        workspace.feedback.dismiss()
+        workspace.report("copy", "clipboard")
+        try require(workspace.feedback.superview != nil && workspace.feedback.text == sharedText("copy.clipboard"), "told there as well")
+        workspace.select(row)
+        try require(workspace.feedback.superview == nil, "gone with the page")
+        try wait("terminal again") { workspace.terminal.image != nil }
     }
 
     /// Sessions stand with their host, whatever its address, and can be folded away.

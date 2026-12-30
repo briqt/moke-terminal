@@ -49,6 +49,9 @@ struct Screen {
     find_query: u64,
     high_contrast: u8,
     alternate: u8,
+    /// The rows of `crate::notice::Watched`, less than zero without one.
+    cursor_row: i32,
+    last_row: i32,
 }
 
 fn paint_cells<const HIGH: bool>(frame: &moke_vt::Frame, cells: &mut [Cell], text: &mut Vec<u8>) {
@@ -137,6 +140,8 @@ unsafe extern "C" fn moke_frame(app: *const App, out: *mut Screen) -> *mut Stora
         }
         let (selection, revision) = image.selection.unwrap_or_default();
         let y = frame.cursor.row - frame.first;
+        let watched = crate::notice::Watched::new(&frame);
+        let row = |row: Option<u16>| row.map_or(-1, i32::from);
         let screen = Screen {
             view: image.view,
             binding: image.binding,
@@ -160,6 +165,8 @@ unsafe extern "C" fn moke_frame(app: *const App, out: *mut Screen) -> *mut Stora
             find_query: image.find_query.unwrap_or_default(),
             high_contrast: image.high_contrast.into(),
             alternate: frame.alternate.into(),
+            cursor_row: row(watched.cursor),
+            last_row: row(watched.last),
         };
         unsafe { out.write(screen) };
         Box::into_raw(Box::new(Storage { cells, text }))

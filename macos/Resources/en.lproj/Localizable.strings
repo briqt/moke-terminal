@@ -92,7 +92,6 @@
 "pickKey" = "Select a Key";
 "keyList" = "Saved Keys";
 "deleteKeyNote" = "Delete this key? This can't be undone.";
-"copyTextFailed" = "Couldn’t copy the selection.";
 "copyFailed" = "Couldn't copy the public key.";
 "clearPin" = "Clear Fingerprint…";
 "confirmClearPin" = "Clear the saved host fingerprint?";

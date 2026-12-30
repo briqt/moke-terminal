@@ -18,6 +18,8 @@ struct Pending {
     original: Focus,
     fresh: bool,
     refresh: bool,
+    /// Nobody asked for it, and the list tells what came of it.
+    quiet: bool,
 }
 
 /// The remote sessions of a host, either where a new session asks for one or beside the list.
@@ -161,7 +163,23 @@ impl Window {
         self.show_remotes();
         popup.popup();
         let attempt = self.session(view)["attempt"].clone();
-        self.request(json!({"op":"remoteRefresh","view":view,"attempt":attempt}));
+        let refresh = json!({"op":"remoteRefresh","view":view,"attempt":attempt});
+        if let Some(id) = self.request(refresh) {
+            let pending = Pending {
+                target: view,
+                draft: None,
+                from: view,
+                original: self.focus.get(),
+                fresh: false,
+                refresh: true,
+                quiet: true,
+            };
+            self.controls
+                .remote
+                .pending
+                .borrow_mut()
+                .insert(id, pending);
+        }
     }
 
     pub(super) fn close_remotes(&self) {
@@ -519,6 +537,7 @@ impl Window {
                     original: self.focus.get(),
                     fresh,
                     refresh,
+                    quiet: false,
                 },
             );
         } else if fresh {
@@ -569,7 +588,7 @@ impl Window {
             }
             let data = &event["data"];
             let Some(token) = data["closeToken"].as_str() else {
-                self.error(message(&format!("manage.{}", error_code(event))));
+                self.report("disconnect", error_code(event), true);
                 return true;
             };
             let cmd = json!({"op":"close","view":view,"attempt":attempt,"closeToken":token});
@@ -623,6 +642,7 @@ impl Window {
             original,
             fresh,
             refresh,
+            quiet,
         }) = pending
         else {
             return false;
@@ -659,12 +679,8 @@ impl Window {
             && let Some((source, item, name)) = draft
             && self.review_name(source, item, &name, error_code(event))
         {
-        } else if !ok && event["status"] != "cancelled" && event["code"] != "busy" {
-            let code = format!("manage.{}", error_code(event));
-            self.error(
-                moke_desktop::message::text(&code, chinese())
-                    .unwrap_or_else(|| message("manage.unknown")),
-            );
+        } else if !ok && !quiet {
+            self.report("manage", error_code(event), active);
         }
         self.refresh();
         true

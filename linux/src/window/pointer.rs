@@ -306,7 +306,7 @@ impl Window {
         let provider = gdk::ContentProvider::for_value(&text.to_value());
         if clipboard.set_content(Some(&provider)).is_err() {
             if !primary {
-                self.error(tr("Can't copy text.", "无法复制文本。"));
+                self.report("copy", "clipboard", true);
             }
         } else if primary {
             self.mouse
@@ -319,7 +319,7 @@ impl Window {
                     .set_content(Some(&provider))
                     .is_err()
             {
-                self.error(tr("Can't copy text.", "无法复制文本。"));
+                self.report("copy", "clipboard", true);
             }
         } else {
             self.request(json!({"op":"copyDone","view":focus.view,"binding":focus.binding,"attempt":focus.attempt,

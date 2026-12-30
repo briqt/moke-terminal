@@ -263,17 +263,18 @@ impl Window {
             self.settings.pending.borrow_mut().insert(id, kind);
         } else if kind == Request::Save {
             self.settings.show_values();
-            self.unsaved();
+            self.unsaved("write");
         }
     }
-    fn unsaved(&self) {
-        let message = tr("Settings weren't saved.", "设置未保存。");
-        if self.settings.dialog.is_mapped() {
+    fn unsaved(&self, code: &str) {
+        use moke_desktop::notice::{Route, route};
+        if !self.settings.dialog.is_mapped() {
+            self.report("settings", code, true);
+        } else if route("settings", code, true) != Route::Silent {
+            let message = message(&format!("settings.{code}"));
             self.settings
                 .dialog
                 .add_toast(adw::Toast::builder().title(message).timeout(5).build());
-        } else {
-            self.error(message);
         }
     }
     pub(super) fn patch(&self, patch: Value) {
@@ -308,9 +309,9 @@ impl Window {
                         self.screen.set_font(size as i32);
                     }
                 } else if kind == Request::Save {
-                    self.unsaved();
+                    self.unsaved(error_code(event));
                 } else {
-                    self.error(tr("Can't read settings.", "无法读取设置。"));
+                    self.report("settings", error_code(event), true);
                 }
                 if !s.pending.borrow().values().any(|r| *r == Request::Save) {
                     s.show_values();

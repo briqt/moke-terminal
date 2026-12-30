@@ -193,8 +193,10 @@ fn concerning(jump: &Value, text: &str) -> String {
     format!("{hop} {user}@{address} · {port}{}{text}", tr(": ", "："))
 }
 
+/// Why it failed. Something that was given up has no code of its own.
 fn error_code(event: &Value) -> &str {
-    event["code"].as_str().unwrap_or("unknown")
+    let code = event["code"].as_str().or(event["status"].as_str());
+    code.unwrap_or("unknown")
 }
 
 impl Window {
@@ -929,9 +931,9 @@ impl Window {
             {
                 p.prompt = None
             }
-            "error" if !matches!(event["code"].as_str(), Some("busy" | "stale" | "cancelled")) => {
+            "error" => {
                 drop(panes);
-                self.error(message(error_code(&event)));
+                self.report_session(view, error_code(&event));
                 return;
             }
             _ => return,
@@ -989,7 +991,7 @@ impl Window {
         {
             self.clearing.set(None);
             if !ok {
-                self.error(message(error_code(&event)));
+                self.report("login", error_code(&event), true);
                 return;
             }
             if let Some(pane) = self
@@ -1035,23 +1037,25 @@ impl Window {
             && check == id
         {
             self.finish_check(id, view, ok && event["data"]["state"] == "idle");
-        } else if !ok && event["status"] != "cancelled" && event["status"] != "closed" {
+        } else {
             let mut panes = self.panes.borrow_mut();
             let pane = panes.iter_mut().find(|p| p.opening == id);
             let code = error_code(&event);
-            if pane.is_none() && matches!(code, "busy" | "stale") {
-                return;
-            }
-            let description = message(code);
             if let Some(p) = pane {
+                p.opening = 0;
+                // One that was given up may have gone back to what was there before.
+                if ok || matches!(event["status"].as_str(), Some("cancelled" | "closed")) {
+                    return;
+                }
+                let description = message(code);
                 p.session["stage"] = "disconnected".into();
                 p.prompt = None;
                 p.failure = Some(description);
                 p.display();
                 drop(panes);
                 self.refresh();
-            } else {
-                self.error(description);
+            } else if !ok {
+                self.report("terminal", code, true);
             }
         }
     }

@@ -578,6 +578,11 @@ const TEXTS: &[Entry] = &[
         "The input didn't reach the terminal.",
     ),
     Entry(
+        &["terminal.title"],
+        "标题过长或包含不支持的字符。",
+        "The title is too long or has unsupported characters.",
+    ),
+    Entry(
         &["terminal.resize"],
         "无法调整终端大小。",
         "Couldn't resize the terminal.",

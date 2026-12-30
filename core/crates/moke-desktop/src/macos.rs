@@ -27,7 +27,7 @@ impl Wake for Signal {
     }
 }
 type App = Host<Signal>;
-const MAC_ABI: u32 = 7;
+const MAC_ABI: u32 = 8;
 #[repr(C)]
 #[derive(Default)]
 struct BuildInfo {
@@ -191,6 +191,44 @@ extern "C" fn moke_appearance(app: *const App, dark: u8, high: u8) -> i32 {
 #[unsafe(no_mangle)]
 extern "C" fn moke_front(app: *const App, front: u8) -> i32 {
     enter(app, |h| h.front(front != 0))
+}
+
+/// Whether a notice belongs at the bottom of its pane, see `notice::below`. The rows are those of
+/// the picture on show, and `was` is less than zero for a notice that was not shown yet.
+#[unsafe(no_mangle)]
+extern "C" fn moke_below(
+    cursor: i32,
+    last: i32,
+    height: i32,
+    top: i32,
+    cell: i32,
+    reach: i32,
+    was: i32,
+) -> u8 {
+    use crate::notice::{Rows, Watched, below};
+    let row = |row: i32| u16::try_from(row).ok();
+    let watched = Watched {
+        cursor: row(cursor),
+        last: row(last),
+    };
+    let rows = Rows { height, top, cell };
+    below(watched, rows, reach, (was >= 0).then_some(was == 1)).into()
+}
+
+/// Whether a failure is worth telling, see `notice::route`: 0 nowhere, 1 in place, 2 over the page.
+/// Takes no host and runs on any thread.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn moke_notice(place: *const c_char, code: *const c_char, attached: u8) -> u8 {
+    use crate::notice::{Route, route};
+    let read = |text: *const c_char| match text.is_null() {
+        true => "",
+        false => unsafe { CStr::from_ptr(text) }.to_str().unwrap_or("unknown"),
+    };
+    match route(read(place), read(code), attached != 0) {
+        Route::Silent => 0,
+        Route::InPlace => 1,
+        Route::Float => 2,
+    }
 }
 
 /// The second line of a row. Takes no host and runs on any thread.

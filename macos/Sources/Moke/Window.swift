@@ -42,8 +42,8 @@ import CMoke
     private var narrow = false
     private var sidebarWidth: CGFloat = 248
     private let sessionTitle = NSTextField(labelWithString: "")
-    private var closing = false
-    private var checking = false
+    private(set) var closing = false
+    private(set) var checking = false
     var canRequestQuit: Bool { !checking || closing }
     let feedback = Notice()
     private(set) var card: NSView?
@@ -112,7 +112,7 @@ import CMoke
         sidebar.choose = { [weak self] row in self?.select(row) }
         host.event = { [weak self] in self?.handle($0) }
         host.receive = { [weak self] in self?.display($0) }
-        host.failed = { [weak self] in if self?.hostsPage == nil { self?.notice(hostError("operation")) } }
+        host.failed = { [weak self] in self?.report("window", "host") }
         host.stopped = { [weak self] in
             guard let self else { return }
             self.retire()
@@ -468,7 +468,7 @@ import CMoke
             }
             guard row.matches(value) else {
                 if let id = row.openID { host.cancel(id) }
-                if current === row && !checking && hostsPage == nil { notice(hostError("conflict")) }
+                report("login", "conflict", about: row)
                 return
             }
             row.prompt = value
@@ -519,10 +519,7 @@ import CMoke
                 } else { finish() }
             }
         case "error":
-            let code = message.string("code")
-            if current === row && !["busy", "stale", "changed", "cancelled", "closed"].contains(code) {
-                notice(hostError("operation"))
-            }
+            report(terminal: message.string("code"), about: row)
         default: break
         }
         updateSidebar()
@@ -532,7 +529,7 @@ import CMoke
     func rename(_ row: SessionRow, title: String) {
         guard !closing, !checking, rows.contains(row), row.attempt > 0 else { return }
         host.send(["op":"rename", "view":row.id, "attempt":row.attempt, "title":title]) { [weak self] reply in
-            if !reply.ok && reply.string("code") != "stale" { self?.notice(hostError("operation")) }
+            if !reply.ok { self?.report("terminal", reply.string("code"), about: row) }
         }
     }
     private func editTitle(_ row: SessionRow) {
@@ -762,7 +759,7 @@ import CMoke
         remotePopup = nil
         hideFind()
         clearPanel()
-        feedback.removeFromSuperview()
+        feedback.leave()
         terminal.retire()
         terminal.isHidden = true
         host.surface(MokeFocus(view: 0, binding: binding, attempt: 0, question: 0), MokeSize())
@@ -786,11 +783,6 @@ import CMoke
         content.view.addSubview(page)
         updateSidebar()
         page.reload()
-    }
-
-    private func notice(_ text: String) {
-        guard !closing, !checking, hostsPage == nil else { return }
-        feedback.show(text)
     }
 
     /// Return confirms, except where that would end or delete something: there it cancels.
@@ -1150,18 +1142,17 @@ extension Workspace {
                 }
             } else if target.attempt != before && target.stage == "disconnected" {
                 self.connectionFailed(target,result.string("code"))
-            } else if result.string("status") != "cancelled", result.string("code") != "busy",
-                      let source, self.rows.contains(source) {
-                let key = result.string("code")
-                let text = management && result["notApplied"] as? Bool != true ?
-                    hostError("manage.unknown") : hostError("manage." + key, defaultKey: "manage.stale")
-                source.remoteError = text
-                if active && self.current === source {
-                    if let picker, self.card === picker { picker.showError(text) }
-                    else if source.selecting { self.showState(source); (self.card as? RemotePicker)?.showError(text) }
-                    else {
-                        self.notice(text)
-                    }
+            } else if let source, self.rows.contains(source) {
+                let cancelled = result.string("status") == "cancelled"
+                let unknown = management && result["notApplied"] as? Bool != true
+                let code = cancelled ? "cancelled" : result.string("code")
+                if moke_notice("manage", code, 1) != 0 {
+                    let text = unknown ? hostError("manage.unknown") : hostError("manage." + code, defaultKey: "manage.stale")
+                    source.remoteError = text
+                    let here = active && self.current === source
+                    if here, let picker, self.card === picker { picker.showError(text) }
+                    else if here, source.selecting { self.showState(source); (self.card as? RemotePicker)?.showError(text) }
+                    else { self.report("manage", code, about: source, text) }
                 }
             }
             if self.current === target && !self.checking && target.selecting && self.card == nil { self.showState(target) }
@@ -1206,14 +1197,14 @@ extension Workspace {
             self.enableInput()
             if requireUndo && result.string("code") == "last" && row.attempt == attempt {
                 self.closeSession(row, force: true)
-            } else { self.remoteCloseError(row) }
+            } else { self.remoteCloseError(row, result.string("code")) }
         }
         if host.send(command, completion:done) == nil { done([:]) }
     }
 
-    private func remoteCloseError(_ row: SessionRow) {
+    private func remoteCloseError(_ row: SessionRow, _ code: String = "") {
         if current === row && hostsPage == nil { dismiss(); showState(row) }
-        notice(hostError("manage.stale"))
+        report("disconnect", code.isEmpty ? "stale" : code)
     }
 
     private func disconnect(_ row: SessionRow, force: Bool) {
@@ -1232,7 +1223,7 @@ extension Workspace {
             guard reply.ok, !token.isEmpty, self.rows.contains(row), row.attempt == attempt, ["ask","close"].contains(action) else {
                 self.checking = false
                 self.enableInput()
-                self.remoteCloseError(row)
+                self.remoteCloseError(row, reply.string("code"))
                 return
             }
             let commit: (Bool) -> Void = { [weak self] needsUndo in
@@ -1293,7 +1284,7 @@ extension Workspace {
             if !text.isEmpty {
                 board.clearContents()
                 guard board.setString(text, forType:.string) else {
-                    self.notice(label("copyTextFailed"))
+                    self.report("copy", "clipboard")
                     return
                 }
             }

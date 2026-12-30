@@ -15,6 +15,8 @@ import CMoke
     private var report: (() -> Void)?
     private var end: (String, [NSButton])?
     private weak var terminal: TerminalView?
+    /// Whether it is at the bottom, once that is known.
+    private var side: Bool?
     var text: String { message.stringValue }
 
     init() {
@@ -32,6 +34,7 @@ import CMoke
 
     func bind(_ view: TerminalView) {
         terminal = view
+        side = nil
         status = nil
         end = nil
         dismiss()
@@ -60,6 +63,16 @@ import CMoke
         render()
     }
 
+    /// Another page comes in front. Nothing of the session is told there.
+    func leave() {
+        status = nil
+        end = nil
+        brief = nil
+        side = nil
+        expiry?.cancel()
+        removeFromSuperview()
+    }
+
     func dismiss() {
         brief = nil
         render()
@@ -83,6 +96,7 @@ import CMoke
             value = text
         } else {
             hovering = false
+            side = nil
             removeFromSuperview()
             return
         }
@@ -122,8 +136,9 @@ import CMoke
         let size = message.intrinsicContentSize
         let textWidth = (message.stringValue as NSString).size(withAttributes: [.font: message.font!]).width
         let width = max(0, min(area.bounds.width - 20, ceil(max(textWidth, size.width)) + buttons + 40))
-        let top = !avoidTop(f, terminal.grid, height + 10)
-        frame = NSRect(x: floor((area.bounds.width - width) / 2), y: top ? area.bounds.maxY - height - 10 : 10,
+        let low = atBottom(f, terminal.grid, area.bounds.height, height + 10)
+        side = f == nil ? side : low
+        frame = NSRect(x: floor((area.bounds.width - width) / 2), y: low ? 10 : area.bounds.maxY - height - 10,
                        width: width, height: height)
         message.frame = NSRect(x: 14, y: floor((height - size.height) / 2),
                                width: max(0, width - buttons - 28), height: size.height)
@@ -134,21 +149,13 @@ import CMoke
         }
     }
 
-    private func avoidTop(_ frame: MokeFrame?, _ grid: GridMetrics, _ bottom: CGFloat) -> Bool {
-        guard let f = frame, let cells = f.cells, let text = f.text else { return false }
-        let offset = grid.inset - CGFloat(f.crop) / (window?.backingScaleFactor ?? 1)
-        func covered(_ row: Int) -> Bool {
-            let y = offset + CGFloat(row) * grid.height
-            return y < bottom && y + grid.height > 10
-        }
-        if f.visible != 0 && covered(Int(f.y)) { return true }
-        for i in (0..<(Int(f.cols) * Int(f.rows))).reversed() {
-            let cell = cells[i]
-            if cell.length > 0 && (cell.length != 1 || text[Int(cell.offset)] != 32) {
-                return covered(i / Int(f.cols))
-            }
-        }
-        return false
+    /// Out of the way of the line that somebody follows. Once shown it stays, as far as it can.
+    private func atBottom(_ frame: MokeFrame?, _ grid: GridMetrics, _ height: CGFloat, _ reach: CGFloat) -> Bool {
+        guard let f = frame else { return false }
+        let scale = window?.backingScaleFactor ?? 1
+        func pixels(_ points: CGFloat) -> Int32 { Int32((points * scale).rounded()) }
+        let top = pixels(grid.inset) - Int32(f.crop), was: Int32 = side.map { $0 ? 1 : 0 } ?? -1
+        return moke_below(f.cursor_row, f.last_row, pixels(height), top, pixels(grid.height), pixels(reach), was) != 0
     }
 
     private func schedule() {
@@ -161,4 +168,23 @@ import CMoke
     }
     override func mouseEntered(with event: NSEvent) { hovering = true; expiry?.cancel() }
     override func mouseExited(with event: NSEvent) { hovering = false; schedule() }
+}
+
+extension Workspace {
+    /// The shared layer decides whether a failure is worth telling, and where. `row` is the session
+    /// that it belongs to, or nil for one that concerns the whole window.
+    func report(_ place: String, _ code: String, about row: SessionRow? = nil, _ text: String? = nil) {
+        let looking = !checking && hostsPage == nil && (row == nil || row === current)
+        // Nobody waits for a paste into a terminal they have left. What became of a remote session
+        // is told wherever they are.
+        let there = looking || !["paste", "drop", "manage"].contains(place) && (row.map(rows.contains) ?? true)
+        let route = moke_notice(place, code, there ? 1 : 0)
+        guard !closing, route == 2 || route == 1 && looking else { return }
+        feedback.show(text ?? sharedText(place + "." + code) ?? hostError("operation"))
+    }
+    /// The same for a code that can name its place itself, as in `upload.folder`.
+    func report(terminal code: String, about row: SessionRow) {
+        let parts = code.split(separator: ".", maxSplits: 1).map(String.init)
+        if parts.count == 2 { report(parts[0], parts[1], about: row) } else { report("terminal", code, about: row) }
+    }
 }

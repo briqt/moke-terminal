@@ -19,7 +19,7 @@ impl Pane {
     pub(super) fn rename(&mut self, args: &Value) -> Result<()> {
         let title = session_user_value(args["title"].as_str()).unwrap_or_default();
         if !title.is_empty() && !session_safe_text(&title, SESSION_TITLE_LIMIT) {
-            return Err("invalid");
+            return Err("title");
         }
         self.row.custom = title;
         self.status.changed = true;

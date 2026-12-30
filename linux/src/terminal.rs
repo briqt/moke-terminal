@@ -164,26 +164,18 @@ impl Terminal {
         let image = slot.as_ref()?;
         (!image.frame.alternate).then_some(i32::from(image.frame.size.rows))
     }
-    pub fn top_occupied(&self, top: i32, bottom: i32) -> bool {
+    /// Whether a strip that reaches so far belongs at the bottom, out of the way of the line that
+    /// somebody follows. `was` is its place while it is shown. None before there is a picture.
+    pub fn strip_below(&self, reach: i32, was: Option<bool>) -> Option<bool> {
+        use moke_desktop::notice::{Rows, Watched, below};
         let slot = self.imp().image.borrow();
-        let Some(image) = slot.as_ref() else {
-            return false;
+        let image = slot.as_ref()?;
+        let rows = Rows {
+            height: self.height(),
+            top: crate::paint::PAD - i32::from(image.crop) / self.scale_factor(),
+            cell: self.grid().height,
         };
-        let frame = &image.frame;
-        let h = self.grid().height;
-        let offset = crate::paint::PAD - i32::from(image.crop) / self.scale_factor();
-        let overlaps = |row: i32| {
-            let y = offset + row * h;
-            y < bottom && y + h > top
-        };
-        if frame.visible && overlaps(frame.cursor.row - frame.first) {
-            return true;
-        }
-        frame
-            .rows
-            .iter()
-            .rposition(|row| row.cells.iter().any(|c| !c.text.trim().is_empty()))
-            .is_some_and(|n| overlaps(n as i32))
+        Some(below(Watched::new(&image.frame), rows, reach, was))
     }
     fn cursor(&self) {
         if let Some(im) = self.context()

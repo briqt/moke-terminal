@@ -92,7 +92,6 @@
 "pickKey" = "选择密钥";
 "keyList" = "已保存的密钥";
 "deleteKeyNote" = "删除此密钥？此操作无法撤销。";
-"copyTextFailed" = "无法复制所选文本。";
 "copyFailed" = "无法复制公钥。";
 "clearPin" = "清除主机指纹…";
 "confirmClearPin" = "清除已保存的主机指纹？";

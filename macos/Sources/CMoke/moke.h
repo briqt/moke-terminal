@@ -4,7 +4,7 @@
 #include <stdint.h>
 #include <stddef.h>
 
-#define MOKE_ABI 7u
+#define MOKE_ABI 8u
 enum { MOKE_OK = 0, MOKE_EMPTY = 1, MOKE_MORE = 2, MOKE_BUSY = -4 };
 
 // Borrowed UTF-8 JSON for the lifetime of the library, or NULL on failure.
@@ -12,6 +12,10 @@ enum { MOKE_OK = 0, MOKE_EMPTY = 1, MOKE_MORE = 2, MOKE_BUSY = -4 };
 const char *moke_schemes(void);
 // Returns the length in UTF-16 units. Zero means no message for that code.
 size_t moke_detail(const uint8_t *row, size_t len, uint64_t elapsed, int32_t chinese, uint16_t *out, size_t units);
+// Whether a notice belongs at the bottom of its pane. was is less than zero while none is shown.
+uint8_t moke_below(int32_t cursor, int32_t last, int32_t height, int32_t top, int32_t cell, int32_t reach, int32_t was);
+// Whether a failure is worth telling: 0 nowhere, 1 in place, 2 over the page.
+uint8_t moke_notice(const char *place, const char *code, uint8_t attached);
 int32_t moke_message(const uint8_t *code, size_t len, int32_t chinese, uint16_t *out, size_t units);
 // Returns the replacement port when toggling Telnet, or zero to keep the input.
 int32_t moke_switched_port(const uint8_t *port, size_t len, int32_t was_telnet, int32_t telnet);
@@ -41,6 +45,8 @@ typedef struct {
     uint16_t crop, terminal_rows;
     uint64_t selection, revision, find_query;
     uint8_t high_contrast, alternate;
+    // The rows that somebody follows, less than zero without one.
+    int32_t cursor_row, last_row;
 } MokeFrame;
 
 typedef struct {

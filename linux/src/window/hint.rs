@@ -13,6 +13,8 @@ pub(super) struct Hint {
     pub action: gtk::Button,
     /// For a host whose mosh server does not answer.
     pub ssh: gtk::Button,
+    /// Of which session it was at the bottom or not.
+    below: Cell<Option<(u64, bool)>>,
 }
 
 impl Hint {
@@ -69,6 +71,7 @@ impl Hint {
             dismiss,
             action,
             ssh,
+            below: Cell::default(),
         }
     }
 
@@ -164,13 +167,20 @@ impl Hint {
 
 impl Window {
     pub(crate) fn place_hint(&self) {
-        let bar = &self.controls.hint.bar;
+        let hint = &self.controls.hint;
+        let bar = &hint.bar;
         if !bar.is_visible() {
+            hint.below.set(None);
             return;
         }
+        // Where it was says nothing about another session.
+        let view = self.focus.get().view;
+        let was = hint.below.get().filter(|(of, _)| *of == view);
         // Overlay measurement includes both outside margins.
         let height = bar.measure(gtk::Orientation::Vertical, -1).1;
-        let align = if self.screen.top_occupied(MARGIN, height - MARGIN) {
+        let below = self.screen.strip_below(height - MARGIN, was.map(|w| w.1));
+        hint.below.set(below.map(|below| (view, below)));
+        let align = if below == Some(true) {
             gtk::Align::End
         } else {
             gtk::Align::Start
@@ -181,6 +191,34 @@ impl Window {
             if let Some(overlay) = bar.parent() {
                 overlay.queue_allocate();
             }
+        }
+    }
+
+    /// The shared layer decides whether a failure is worth telling. `attached` tells whether what
+    /// it belongs to can still be seen.
+    pub(super) fn report(&self, place: &str, code: &str, attached: bool) {
+        use moke_desktop::notice::{Route, route};
+        if route(place, code, attached) == Route::Silent {
+            return;
+        }
+        let text = moke_desktop::message::text(&format!("{place}.{code}"), chinese());
+        // It may have been done there all the same.
+        let unknown = match place {
+            "manage" => "manage.unknown",
+            _ => "operation",
+        };
+        self.error(text.unwrap_or_else(|| message(unknown)));
+    }
+
+    /// The same for a session, whose code can name its place itself, as in `upload.folder`.
+    pub(super) fn report_session(&self, view: u64, code: &str) {
+        use moke_desktop::notice::{Route, route};
+        let (place, code) = code.split_once('.').unwrap_or(("terminal", code));
+        let looking = self.focus.get().view == view;
+        // Nobody waits for a paste into a terminal they have left.
+        let there = looking || !matches!(place, "paste" | "drop");
+        if looking || route(place, code, there) == Route::Float {
+            self.report(place, code, there);
         }
     }
 }

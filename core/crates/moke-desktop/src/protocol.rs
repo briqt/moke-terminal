@@ -418,7 +418,8 @@ impl<W: Wake> Events<W> {
             Ok(Some(data)) => json!({"id":id,"status":"ok","data":data}),
             Ok(None) => json!({"id":id,"status":"ok"}),
             Err(code @ ("cancelled" | "closed")) => json!({"id":id,"status":code}),
-            Err(code) if not_applied => {
+            // A server that finds the name taken leaves everything as it was.
+            Err(code) if not_applied || code == "exists" => {
                 json!({"id":id,"status":"error","code":code,"notApplied":true})
             }
             Err(code) => json!({"id":id,"status":"error","code":code}),

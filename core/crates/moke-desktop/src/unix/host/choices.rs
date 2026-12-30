@@ -700,6 +700,16 @@ pub(super) mod tests {
                 assert_eq!(answer["status"], "error");
                 assert_eq!(answer["notApplied"], told, "{answer}");
             }
+            // The server says so only of a name that it left alone. Anything else may have been done.
+            for (id, code, told) in [
+                (4, "exists", json!(true)),
+                (5, "unknown", Value::Null),
+            ] {
+                shared.events.accept(id).unwrap();
+                shared.events.complete(id, Err(code));
+                let answer = answer(&shared, id).unwrap();
+                assert_eq!(answer["notApplied"], told, "{answer}");
+            }
         });
     }
 

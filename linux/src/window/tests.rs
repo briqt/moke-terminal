@@ -1197,6 +1197,10 @@ fn hint_geometry(ui: &Rc<Window>, dir: &Path) {
     enter(ui, "");
     enter(ui, r#"printf '\033[2J\033[9;1H%s %s\n' lower text"#);
     until("lower lines", || screen.output().contains("lower text"));
+    // Nothing drives it away from there, so it does not jump.
+    draw(&settings, "hint-stays.png", gtk::Align::End);
+    hint.hide();
+    ui.place_hint();
     draw(&settings, "hint-above.png", gtk::Align::Start);
     draw(
         &json!({"stage":"connecting"}),
