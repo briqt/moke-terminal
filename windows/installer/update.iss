@@ -44,6 +44,18 @@ function StartProcess(Path, Arguments: String; ProcessAttrs, ThreadAttrs: Cardin
 function Attributes(Path: String): Cardinal;
   external 'GetFileAttributesW@kernel32.dll stdcall';
 
+#ifdef InterruptTests
+// This code exists only in a separate test installer. End this process without
+// running cleanup handlers, leaving exactly the files present at this point.
+procedure ExitForTest(Code: Cardinal);
+  external 'ExitProcess@kernel32.dll stdcall';
+
+procedure Interrupt(Point: String);
+begin
+  if ExpandConstant('{param:interrupt|}') = Point then ExitForTest(73);
+end;
+#endif
+
 function Updating: Boolean;
 var I: Integer;
 begin
@@ -163,8 +175,14 @@ begin
     end;
     // Remove the launch point first and restore it last, in either direction.
     if not RecordMove(Root + BinaryName, Backup + BinaryName) then exit;
+#ifdef InterruptTests
+    Interrupt('backup');
+#endif
     for I := 0 to Names.Count - 1 do if not ExchangeEntry(Names[I]) then exit;
     Result := RecordMove(Stage + BinaryName, Root + BinaryName);
+#ifdef InterruptTests
+    if Result then Interrupt('exchanged');
+#endif
   finally
     Names.Free;
   end;
@@ -174,8 +192,12 @@ function Revert: Boolean;
 var I: Integer;
 begin
   Result := False;
-  for I := GetArrayLength(Moves) - 1 downto 0 do
+  for I := GetArrayLength(Moves) - 1 downto 0 do begin
     if not MoveEntry(Moves[I].Destination, Moves[I].Source) then exit;
+#ifdef InterruptTests
+    Interrupt('rollback');
+#endif
+  end;
   Result := True;
 end;
 
@@ -222,11 +244,18 @@ begin
     exit;
   end;
   Swapped := False;
+#ifdef InterruptTests
+  Interrupt('consent');
+#endif
   Started := False;
   try
     Swapped := Exchange;
-    if Swapped and RegWriteStringValue(HKCU, Registration, 'DisplayVersion', '{#AppVersion}') then
+    if Swapped and RegWriteStringValue(HKCU, Registration, 'DisplayVersion', '{#AppVersion}') then begin
+#ifdef InterruptTests
+      Interrupt('registered');
+#endif
       Started := LaunchNew;
+    end;
   finally
     if Started then begin
       DelTree(Root + 'old', True, True, True);

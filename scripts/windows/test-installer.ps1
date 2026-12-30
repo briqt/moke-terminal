@@ -174,7 +174,7 @@ function Test-Window([bool]$Busy) {
     }
 }
 
-function Test-Update([string]$Case) {
+function Test-Update([string]$Case, [string]$InterruptSetup = "") {
     $ticket = [guid]::NewGuid().ToString('N')
     $name = "com.mokelabs.terminal.update.$ticket"
     $prepared = [Threading.EventWaitHandle]::new($false, 'ManualReset', "$name.prepared")
@@ -188,7 +188,12 @@ function Test-Update([string]$Case) {
         $before = (Get-FileHash $app).Hash
         Set-ItemProperty $key DisplayVersion '0.0.1'
         $arguments = "/update /ticket=$ticket /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /LOG=`"$log`""
-        $process = Start-Process $installer[0].FullName -PassThru -ArgumentList $arguments
+        $file = $installer[0].FullName
+        if ($InterruptSetup) {
+            $file = $InterruptSetup
+            $arguments += " /interrupt=$Case"
+        }
+        $process = Start-Process $file -PassThru -ArgumentList $arguments
         if (!$prepared.WaitOne(45000) -or $process.HasExited -or !(Test-Path "$dir\new\MokeTerminal.exe")) {
             throw 'Setup did not stage alongside the running version'
         }
@@ -198,7 +203,7 @@ function Test-Update([string]$Case) {
         } elseif ($Case -eq 'early') {
             # A harmless child that exits without a window or a ready signal.
             Copy-Item "$env:SystemRoot\System32\whoami.exe" "$dir\new\MokeTerminal.exe" -Force
-        } elseif ($Case -eq 'invalid') {
+        } elseif ($Case -in 'invalid','rollback') {
             [IO.File]::WriteAllBytes("$dir\new\MokeTerminal.exe", [byte[]](1,2,3))
         }
         if ($Case -eq 'noConsent') {
@@ -211,6 +216,22 @@ function Test-Update([string]$Case) {
         }
         $busy.Dispose()
         [void]$consent.Set()
+        if ($InterruptSetup) {
+            if (!$process.WaitForExit(60000) -or $process.ExitCode -ne 73 -or !(Test-Path "$dir\update.pending")) {
+                throw "Expected interruption at $Case"
+            }
+            # A normal repair must work even if the old launch point is missing.
+            Invoke-Setup $installer[0].FullName "repair-$Case"
+            if ((Test-Path "$dir\new") -or (Test-Path "$dir\old") -or (Test-Path "$dir\update.pending") -or
+                (Get-ItemProperty $key).DisplayVersion -cne $version) { throw "Repair failed at $Case" }
+            foreach ($payload in Get-ChildItem "$out\app" -File -Recurse) {
+                $installed = Join-Path $dir ($payload.FullName.Substring("$out\app\".Length))
+                if ((Get-FileHash $installed).Hash -ne (Get-FileHash $payload.FullName).Hash) {
+                    throw "Repair mismatch at $Case in $installed"
+                }
+            }
+            return
+        }
         if (!$process.WaitForExit(95000) -or $process.ExitCode) { throw "Update failed: $Case" }
         if ($locked) { $locked.Dispose() }
         $expected = if ($Case -eq 'success') { $version } else { '0.0.1' }
@@ -274,6 +295,15 @@ try {
         foreach ($case in 'noConsent','locked','invalid','early','success') {
             if (Test-Path "$dir\update.failed") { Remove-Item -LiteralPath "$dir\update.failed" }
             Test-Update $case
+        }
+        # Compile a second installer outside the artifact path. The shipping installer
+        # contains no test switches. Neither copy is run on a development computer.
+        $interrupt = New-Item -ItemType Directory -Path "$out\interrupt"
+        & "$out\inno\ISCC.exe" /Qp /DInterruptTests "/DAppVersion=$version" "/DAppArch=$Arch" `
+            "/DPayloadDir=$out\app" "/O$($interrupt.FullName)" /Finterrupt "$out\moke-terminal.iss"
+        if ($LASTEXITCODE) { throw 'Test installer compilation failed' }
+        foreach ($point in 'consent','backup','exchanged','registered','rollback') {
+            Test-Update $point "$out\interrupt\interrupt.exe"
         }
     }
 } catch {
