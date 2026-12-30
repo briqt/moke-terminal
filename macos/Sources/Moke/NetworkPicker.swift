@@ -3,12 +3,12 @@
 
 import AppKit
 
-@MainActor final class NetworkPicker: NSStackView {
+@MainActor final class NetworkPicker: NSGridView {
     private let host: Host
     private let select = NSPopUpButton()
     private let devices = HostButton(label("netChoose"))
     private let manage = HostButton(label("netManage"))
-    private let caption = NSTextField(labelWithString: label("networks"))
+    private let via = NSTextField(wrappingLabelWithString: label("netVia"))
     private weak var address: NSTextField?
     private var read = UUID()
     private var records = [Payload]()
@@ -24,9 +24,8 @@ import AppKit
         id = draft?.string("networkId") ?? ""
         self.address = address
         super.init(frame: .zero)
-        spacing = 8
-        caption.alignment = .right
-        caption.widthAnchor.constraint(greaterThanOrEqualToConstant: Credentials.labelWidth).isActive = true
+        via.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        via.textColor = .secondaryLabelColor
         select.setAccessibilityLabel(label("networks"))
         select.setContentHuggingPriority(.defaultLow, for: .horizontal)
         select.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -35,7 +34,15 @@ import AppKit
         select.action = #selector(change)
         devices.invoke = { [weak self] in self?.open(devices: true) }
         manage.invoke = { [weak self] in self?.open(devices: false) }
-        [caption, select, devices, manage].forEach(addArrangedSubview)
+        let value = NSStackView(views: [select, via])
+        let actions = NSStackView(views: [devices, manage])
+        addRow(with: [NSTextField(labelWithString: label("networks")), value])
+        addRow(with: [NSGridCell.emptyContentView, actions])
+        column(at: 0).width = Credentials.labelWidth
+        column(at: 0).xPlacement = .trailing
+        column(at: 1).xPlacement = .fill
+        cell(atColumnIndex: 1, rowIndex: 1).xPlacement = .leading
+        rowSpacing = 10
         reload()
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -56,8 +63,7 @@ import AppKit
         devices.isHidden = viaJump || !records.contains { $0.string("id") == id && $0.string("kind") == "TAILSCALE" }
         devices.isEnabled = !saving
         select.isHidden = viaJump
-        caption.stringValue = label(viaJump ? "netVia" : "networks")
-        caption.toolTip = caption.stringValue
+        via.isHidden = !viaJump
     }
 
     @objc private func change() {
