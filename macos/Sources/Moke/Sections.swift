@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import AppKit
+import CMoke
 
 /// The sessions of one host, or of this computer, as the list shows them.
 struct Section {
@@ -38,6 +39,14 @@ struct Section {
 }
 
 extension Workspace {
+    /// The session to show when this one goes. Every desktop app chooses alike.
+    func neighbor(of row: SessionRow) -> SessionRow? {
+        let list = rows.map { ["view":$0.id, "host":$0.hostID ?? "", "folded":sidebar.folds($0)] as Payload }
+        guard let data = try? JSONSerialization.data(withJSONObject: list) else { return nil }
+        let view = data.withUnsafeBytes { moke_neighbor($0.bindMemory(to: UInt8.self).baseAddress, data.count, row.id) }
+        return rows.first { $0.id == view }
+    }
+
     /// Where every session stands. One that the host has not placed yet stays behind the one it
     /// was opened from.
     func arrange(_ value: Any?) {

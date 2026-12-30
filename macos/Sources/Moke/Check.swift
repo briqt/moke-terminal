@@ -1096,10 +1096,18 @@ import Network
         try wait("shown again") { workspace.terminal.image != nil }
         try require(outline.isItemExpanded(group) && workspace.current === local[2], "going there shows it")
         try capture(workspace, directory.appendingPathComponent("sections.png"))
-        for row in opened + [added] {
+        workspace.select(local[local.count - 1])
+        workspace.newShell()
+        guard let tail = workspace.current else { throw Failure.failed("last shell") }
+        try wait("last of this computer") { tail.stage == "ready" && rows() == first[..<2] + [added.id] + first[2...] + [tail.id] + opened.map(\.id) }
+        // Whoever types on after closing one stays on the same computer while another session is open there.
+        outline.collapseItem(outline.parent(forItem: opened[0]))
+        let last = local[local.count - 1]
+        for (row, next) in [(added, local[2]), (tail, last), (opened[1], others.last ?? last), (opened[0], others.last ?? last)] {
             workspace.select(row)
             workspace.closeCurrent()
             try wait("close it again") { !workspace.rows.contains(row) }
+            try require(workspace.current === next, "\(next.sessionTitle) after \(row.sessionTitle), not \(workspace.current?.sessionTitle ?? "none")")
         }
         try wait("only this computer") { workspace.sections.map(\.host) == hosts && rows() == first }
         log("Sections by host, order of sessions and folding passed")
@@ -1163,7 +1171,7 @@ import Network
 
     private static func checkExitDuringClose(_ workspace: Workspace, running: () -> Bool) throws {
         let host = workspace.host
-        guard let previous = workspace.rows.last else { throw Failure.failed("remaining session") }
+        guard let previous = workspace.rows.last(where: { $0.hostID == nil }) else { throw Failure.failed("remaining session") }
         defer { workspace.cancelledQuit = nil }
         for confirming in [true, false] {
             workspace.newShell()

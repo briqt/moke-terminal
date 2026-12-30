@@ -373,6 +373,11 @@ func label(_ key: String) -> String { NSLocalizedString(key, bundle: .moke, comm
         button.isEnabled = section.opensOthers
     }
 
+    /// Whether the section of a session is folded away.
+    func folds(_ row: SessionRow) -> Bool {
+        groups.first { $0.rows.contains(row) }.map { !outline.isItemExpanded($0) } ?? false
+    }
+
     /// Where the list of other remote sessions of a host opens.
     func others(of row: SessionRow) -> NSView? {
         guard let group = groups.first(where: { $0.rows.contains(row) }), group.hasOthers else { return nil }

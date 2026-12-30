@@ -295,6 +295,18 @@ unsafe extern "C" fn moke_close_note(
     .unwrap_or(0)
 }
 
+/// The session to show when one goes, see `session::list`. Takes no host and runs on any thread.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn moke_neighbor(list: *const u8, len: usize, gone: u64) -> u64 {
+    catch_unwind(|| {
+        if list.is_null() {
+            return 0;
+        }
+        crate::session::list::neighbor_in(unsafe { slice::from_raw_parts(list, len) }, gone)
+    })
+    .unwrap_or(0)
+}
+
 #[unsafe(no_mangle)]
 extern "C" fn moke_surface(app: *const App, focus: Focus, g: Grid) -> i32 {
     enter(app, |h| {

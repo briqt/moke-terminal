@@ -4,6 +4,7 @@
 //! The list of sessions. Those of a host stand together under its name, and what else runs there
 //! can be opened from the last line.
 use super::*;
+use moke_desktop::session::list::{Place, neighbor};
 use std::collections::{HashMap, HashSet};
 
 /// The name of a host above its sessions. A press hides or shows them.
@@ -246,6 +247,20 @@ impl Window {
         let sections = self.sidebar.sections.borrow();
         let section = sections.iter().find(|s| s["host"] == host)?;
         section["remote"]["view"].as_u64()
+    }
+
+    /// The session to show when this one goes.
+    pub(super) fn neighbor(&self, view: u64) -> Option<u64> {
+        let (panes, folded) = (self.panes.borrow(), self.sidebar.folded.borrow());
+        let places = panes.iter().map(|p| {
+            let host = p.group.as_deref().unwrap_or_default();
+            Place {
+                view: p.view,
+                host,
+                folded: folded.contains(host),
+            }
+        });
+        neighbor(&places.collect::<Vec<_>>(), view)
     }
 
     /// Shows a session that is to be looked at, whatever was hidden.

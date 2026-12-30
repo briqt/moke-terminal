@@ -15,6 +15,9 @@ size_t moke_detail(const uint8_t *row, size_t len, uint64_t elapsed, int32_t chi
 // UTF-8 JSON {hosts:[{name,stage,destination,moshWait}], local, check}, see session/closing.rs.
 // The same length and copy rule. Zero if nothing is lost.
 size_t moke_close_note(const uint8_t *question, size_t len, int32_t chinese, uint16_t *out, size_t units);
+// The session to show when one goes, or zero if it is the only one. UTF-8 JSON
+// [{view,host,folded}] in the order of the list, with the one that goes.
+uint64_t moke_neighbor(const uint8_t *list, size_t len, uint64_t gone);
 // Whether a notice belongs at the bottom of its pane. was is less than zero while none is shown.
 uint8_t moke_below(int32_t cursor, int32_t last, int32_t height, int32_t top, int32_t cell, int32_t reach, int32_t was);
 // Whether a failure is worth telling: 0 nowhere, 1 in place, 2 over the page.

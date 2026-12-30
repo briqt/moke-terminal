@@ -296,6 +296,8 @@ login, bell, notification, done, finished, failed, output, disconnected or ended
 its event. Wrap that with `detailBefore` and `detailAfter`. Never use a title or
 idle text to launch a shell, navigate, or transfer a file.
 `moke_close_note` words the question before sessions close, by what ends with them.
+`moke_neighbor` names the session to show when one goes, from `[{view,host,folded}]`
+in the order of the list and with the one that goes. Zero means that it is the only one.
 Storage warnings are tooBroad, unverified, recovered, read, write or
 layoutWrite. Failed writes also return status error with code write.
 

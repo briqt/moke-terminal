@@ -90,6 +90,20 @@ internal static unsafe partial class Native
         }
     }
 
+    [LibraryImport(Dll)]
+    private static partial ulong moke_neighbor(byte* list, nuint length, ulong gone);
+
+    // The session to show when one goes, from the whole list in its order. Zero if it is the only one.
+    internal static ulong Neighbor(IEnumerable<(ulong View, string Host, bool Folded)> list, ulong gone)
+    {
+        var lines = new JsonArray([.. list.Select(l => (JsonNode)new JsonObject
+        {
+            ["view"] = l.View, ["host"] = l.Host, ["folded"] = l.Folded
+        })]);
+        byte[] data = System.Text.Encoding.UTF8.GetBytes(lines.ToJsonString());
+        fixed (byte* bytes = data) return moke_neighbor(bytes, (nuint)data.Length, gone);
+    }
+
     // The second line of a session, so many seconds after its last event.
     internal static string Detail(JsonElement row, long elapsed, bool chinese)
     {

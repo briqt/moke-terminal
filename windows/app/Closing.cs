@@ -200,8 +200,9 @@ public sealed partial class MainWindow
 
     private void Remove(SessionRow row, bool canUndo)
     {
-        int index = sessions.IndexOf(row);
-        if (index < 0) return;
+        if (!sessions.Contains(row)) return;
+        ulong next = Native.Neighbor(sessions.Where(r => !r.Hidden || r == row)
+            .Select(r => (r.Id, r.GroupId, folded.Contains(r.GroupId))), row.Id);
         bool cancelled = closeTarget == row;
         if (cancelled)
         {
@@ -222,7 +223,7 @@ public sealed partial class MainWindow
         if (!activeRow && (canUndo || cancelled)) RestorePageFocus();
         if (activeRow || current == null)
         {
-            current = sessions.Skip(index).FirstOrDefault(r => !r.Hidden) ?? sessions.LastOrDefault(r => !r.Hidden);
+            current = sessions.Find(r => r.Id == next);
             if (WindowLayout.CloseOnExit(current == null, settings, browsing, editingHost)) { host.Shutdown(); return; }
             // Switching to a terminal hides the editor but keeps its draft.
             if (current == null && !settings && !browsing && editingHost) ShowHosts();

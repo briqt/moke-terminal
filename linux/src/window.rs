@@ -736,15 +736,11 @@ impl Window {
     }
 
     fn detach(self: &Rc<Self>, view: u64) -> Option<(usize, Pane)> {
-        let (i, pane, next) = {
+        let next = self.neighbor(view);
+        let (i, pane) = {
             let mut panes = self.panes.borrow_mut();
             let i = panes.iter().position(|p| p.view == view)?;
-            let pane = panes.remove(i);
-            (
-                i,
-                pane,
-                panes.get(i).or_else(|| panes.last()).map(|p| p.view),
-            )
+            (i, panes.remove(i))
         };
         self.list.remove(&pane.row);
         self.arrange();

@@ -88,6 +88,45 @@ impl Sections {
     }
 }
 
+/// Where a session stands in the list of a window.
+pub struct Place<'a> {
+    pub view: u64,
+    /// The host by its identity, empty for this computer.
+    pub host: &'a str,
+    /// Its section is folded away.
+    pub folded: bool,
+}
+
+/// The session to show when one goes: the next of the same host or the one before it, so that
+/// whoever types on does not reach another machine. Without one there, it is the closest to be
+/// seen in the list. `list` has the session that goes as well. None if it is the only one.
+pub fn neighbor(list: &[Place], gone: u64) -> Option<u64> {
+    let mut lines: Vec<_> = list.iter().collect();
+    // A session that was opened just now can still stand between those of another host.
+    lines.sort_by_key(|line| list.iter().position(|first| first.host == line.host));
+    let at = lines.iter().position(|line| line.view == gone)?;
+    let (before, after) = (&lines[..at], &lines[at + 1..]);
+    let near = |fits: &dyn Fn(&Place) -> bool| {
+        let mut near = after.iter().chain(before.iter().rev());
+        near.find(|line| fits(line)).map(|line| line.view)
+    };
+    near(&|line| line.host == lines[at].host)
+        .or_else(|| near(&|line| !line.folded))
+        .or_else(|| near(&|_| true))
+}
+
+/// The same for an app that has its list in JSON, `[{view,host,folded}]`. Zero for none.
+#[cfg(any(windows, target_os = "macos"))]
+pub fn neighbor_in(list: &[u8], gone: u64) -> u64 {
+    let list: Vec<Value> = serde_json::from_slice(list).unwrap_or_default();
+    let places = list.iter().map(|line| Place {
+        view: line["view"].as_u64().unwrap_or_default(),
+        host: line["host"].as_str().unwrap_or_default(),
+        folded: line["folded"] == true,
+    });
+    neighbor(&places.collect::<Vec<_>>(), gone).unwrap_or(0)
+}
+
 fn listed(m: &Member) -> ListedSession {
     let projection = m.projection.as_ref();
     ListedSession {
@@ -182,6 +221,48 @@ mod tests {
             name: name.into(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn closing_a_session_stays_on_its_host_and_else_goes_to_the_closest_in_sight() {
+        // Folded sections in parentheses.
+        let next = |list: &str, gone| {
+            let places = list.split_whitespace().map(|line| {
+                let folded = line.starts_with('(');
+                let (host, view) = line.trim_matches(['(', ')']).split_once(':').unwrap();
+                let view = view.parse().unwrap();
+                Place { view, host, folded }
+            });
+            neighbor(&places.collect::<Vec<_>>(), gone)
+        };
+        let list = ":1 :2 :3 a:4 a:5 b:6";
+        assert_eq!(next(list, 1), Some(2));
+        assert_eq!(next(list, 2), Some(3));
+        // The last of this computer goes to the one above it, not to a host.
+        assert_eq!(next(list, 3), Some(2));
+        assert_eq!(next(list, 4), Some(5));
+        assert_eq!(next(list, 5), Some(4));
+        assert_eq!(next(list, 6), Some(5));
+        assert_eq!(next(":1 a:2 b:3", 2), Some(3));
+        // What is folded away is not beside it, unless it is of the same host or all there is.
+        assert_eq!(next(":1 a:2 (b:3) c:4", 2), Some(4));
+        assert_eq!(next(":1 (a:2) b:3", 3), Some(1));
+        assert_eq!(next(":1 (a:2) (a:3) b:4", 3), Some(2));
+        assert_eq!(next("(:1) a:2 (b:3)", 2), Some(3));
+        // Opened from the first shell and not placed by the host yet.
+        assert_eq!(next(":1 a:3 :2", 1), Some(2));
+        assert_eq!(next(":1 a:3 :2", 2), Some(1));
+        assert_eq!(next(":1 a:3 :2", 3), Some(2));
+        assert_eq!(next(":1", 1), None);
+        assert_eq!(next(":1", 2), None);
+    }
+
+    #[cfg(any(windows, target_os = "macos"))]
+    #[test]
+    fn a_list_in_json_reads_alike() {
+        let list = br#"[{"view":1,"host":"","folded":true},{"view":2,"host":"a","folded":false},{"view":3,"host":"b"}]"#;
+        assert_eq!([1, 2, 3].map(|gone| neighbor_in(list, gone)), [2, 3, 2]);
+        assert_eq!(neighbor_in(b"{}", 1), 0);
     }
 
     #[test]

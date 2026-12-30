@@ -221,10 +221,20 @@ fn session_sections() {
     assert_eq!(lines(), [0, first, third, second, 0, one, 0, two]);
     assert_eq!(ui.list.selected_row().unwrap().index(), 3);
     capture(&ui, &dir, "sections.png");
-    ui.close(one);
-    until("section gone", || {
-        lines() == [0, first, third, second, 0, two]
+    // The last session of this computer gives way to the one above it, not to a host.
+    ui.close(second);
+    until("still on this computer", || {
+        lines() == [0, first, third, 0, one, 0, two]
     });
+    assert_eq!(ui.focus.get().view, third);
+    // The next host in sight, not the one that is folded away.
+    press(3);
+    ui.select(two);
+    ui.close(two);
+    until("section gone", || lines() == [0, first, third, 0]);
+    assert_eq!(ui.focus.get().view, third);
+    ui.close(one);
+    until("only this computer", || lines() == [0, first, third]);
     ui.shutdown();
     until("stopped", || ui.host.drained());
 }

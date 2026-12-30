@@ -942,6 +942,12 @@ internal static unsafe class Program
         CheckTerminalKeys();
         CheckConfiguredJump();
         CheckCloseNote();
+        // The last session of this computer gives way to the one above it, and a folded host to one in sight.
+        (ulong, string, bool)[] list = [(1, "", false), (2, "", false), (3, "a", true), (4, "b", false)];
+        foreach (var (gone, next) in new (ulong, ulong)[] { (1, 2), (2, 1), (3, 4), (4, 2) })
+            if (Native.Neighbor(list, gone) is var found && found != next)
+                throw new Exception($"Session {found} instead of {next} after {gone}");
+        if (Native.Neighbor([(1, "", false)], 1) != 0) throw new Exception("A session after the only one");
         CheckSettingsKeys();
         Expect(WindowLayout.CaptionPixels(0, 1.25), 40);
         Expect(WindowLayout.CaptionPixels(49, 1.5), 49);

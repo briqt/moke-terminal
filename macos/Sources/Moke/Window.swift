@@ -628,12 +628,13 @@ import CMoke
                 closed.hide(row, at: index)
             }
             if let picker = remotePopup?.contentViewController?.view as? RemotePicker, picker.source === row { remotePopup?.close() }
+            let next = neighbor(of: row)
             rows.removeAll { $0 === row }
             if current === row {
                 current = nil
                 if hostsPage != nil {
-                    current = rows.last
-                } else if let next = rows.last {
+                    current = next
+                } else if let next {
                     // A pending inspection and its confirmation belong to
                     // the departed row. Neither may close its replacement.
                     let interrupted = checking
@@ -1313,10 +1314,11 @@ extension Workspace {
             let refused = result["notApplied"] as? Bool == true && target.attempt == before
             let actual = self.rows.first { $0.id == result.data.number("view") && $0.hostID == target.hostID }
             if fresh && target.attempt == 0 && (!result.ok || actual !== target) {
+                let next = self.neighbor(of: target)
                 self.rows.removeAll { $0 === target }
                 if self.current === target {
                     if let original, self.rows.contains(original) { self.select(original) }
-                    else if let next = self.rows.last { self.select(next) }
+                    else if let next { self.select(next) }
                     else { self.finish() }
                 }
             }
