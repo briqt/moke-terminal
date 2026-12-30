@@ -184,7 +184,8 @@ fn session_sections() {
         view
     };
     let (one, two) = (host("one"), host("two"));
-    // The host is not there, so the way on is to the hosts.
+    // The host is not there, so the way on is to the hosts. What an attempt before that found out
+    // about its jump host and its key says nothing about it.
     let hint = &ui.controls.hint;
     until("no way to connect", || hint.action.is_visible());
     let settled = |view: u64| {
@@ -209,6 +210,7 @@ fn session_sections() {
     ui.restart(false);
     until("asked again", || settled(two));
     assert_eq!(hint.text.text(), message("session.missing"));
+    assert!(!ui.controls.details.is_visible());
     assert_eq!(hint.action.label().unwrap(), tr("Hosts", "主机"));
     capture(&ui, &dir, "missing-host.png");
     hint.action.emit_clicked();
@@ -269,6 +271,15 @@ fn session_sections() {
     let name = tr("Unavailable host", "主机不可用");
     assert!(labelled(ui.list.upcast_ref(), name).is_some());
     ui.remove(99);
+    // An entry of the configuration can't be added in Hosts.
+    let mut entry = json!({"source":"config","id":"gone","revision":"r","mode":"native"});
+    entry["address"] = std::net::Ipv4Addr::LOCALHOST.to_string().into();
+    ui.open_pane(Some(entry));
+    until("no such entry", || {
+        hint.text.text() == message("session.config.missing")
+    });
+    assert_ne!(hint.text.text(), message("session.missing"));
+    assert_eq!(hint.action.label().unwrap(), tr("Hosts", "主机"));
     ui.shutdown();
     until("stopped", || ui.host.drained());
 }

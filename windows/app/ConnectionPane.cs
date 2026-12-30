@@ -246,7 +246,7 @@ public sealed partial class MainWindow
             // Trying again can't help. The host was deleted or leads elsewhere by now.
             bool stale = login.Target.Lookup == null && login.Error is "conflict" or "missing";
             string message = !stale ? LoginError(login, pane.Jump) :
-                login.Target.Config ? Strings.ConfigChanged : Strings.HostError("session." + login.Error);
+                Strings.HostError((login.Target.Config ? "session.config." : "session.") + login.Error);
             bool cleared = login.Attempt != 0 && login.ClearedFingerprint == login.Attempt;
             if (cleared) message = Strings.KeyCleared;
             void Restart()

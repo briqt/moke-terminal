@@ -197,6 +197,14 @@ import Network
                 try require(manual.detail == sharedText("manual"), "manual entry")
                 let gone = window.restoredRow(["view":43, "host":["source":"saved", "id":"gone", "name":""] as Payload])
                 try require(gone.group == label("unavailableHost") && gone.sessionTitle == gone.group, "deleted host has a name")
+                // An entry of the configuration can't be added in Hosts.
+                let entry = window.restoredRow(["view":44, "host":["source":"config", "id":"gone", "name":""] as Payload])
+                for reason in ["missing", "conflict"] {
+                    entry.reason = reason
+                    entry.deferred = false
+                    try require(entry.detail == sharedText("session.config.missing") && entry.detail != sharedText("session.missing"),
+                                "entry of the configuration: \(entry.detail)")
+                }
             } else {
                 window.sessionWillEnd()
                 window.resumeSession()

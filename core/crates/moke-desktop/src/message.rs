@@ -35,6 +35,11 @@ pub fn text(code: &str, chinese: bool) -> Option<&'static str> {
     // host catalog. Only use the bare code if it belongs to networking.
     let Entry(_, zh, en) = if let Some(reason) = code.strip_prefix("network.") {
         network(code).or_else(|| network(reason))
+    } else if let Some(reason) = code.strip_prefix("session.config.") {
+        // Most of what can go wrong is the same for an entry of the configuration.
+        find(code)
+            .or_else(|| find(&format!("session.{reason}")))
+            .or_else(|| find(reason))
     } else {
         find(code).or_else(|| code.split_once('.').and_then(|(_, code)| find(code)))
     }?;
@@ -936,6 +941,12 @@ const TEXTS: &[Entry] = &[
         "主机信息已变更。请从主机页重新打开。",
         "Host details changed. Open the host again from Hosts.",
     ),
+    // An entry of the configuration can't be added or edited in Hosts.
+    Entry(
+        &["session.config.missing", "session.config.conflict"],
+        "SSH 配置已变更。请在主机页确认后重新连接。",
+        "The SSH configuration changed. Check the host in Hosts before reconnecting.",
+    ),
     Entry(
         &["launch.busy"],
         "暂时无法打开会话，请重试。",
@@ -1109,6 +1120,12 @@ fn every_code_has_one_sentence_in_both_languages() {
     // A session has no list to refresh. The code of one can have a place itself.
     assert_ne!(text("session.missing", true), text("missing", true));
     assert_eq!(text("session.launch.start", true), text("launch.start", true));
+    let entry = text("session.config.missing", true);
+    assert_ne!(entry, text("session.missing", true));
+    assert_eq!(entry, text("session.config.conflict", true));
+    // The configuration itself can be busy as well, which is something else.
+    assert_eq!(text("session.config.busy", true), text("busy", true));
+    assert_ne!(text("session.config.busy", true), text("config.busy", true));
     assert_eq!(text("manage.other", true), None);
 }
 

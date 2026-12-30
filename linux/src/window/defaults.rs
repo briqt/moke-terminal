@@ -112,6 +112,7 @@ impl Window {
                         .or_else(|| data["address"].as_str())
                         .unwrap_or(tr("Unavailable host", "主机不可用"));
                     p.group = Some(data["id"].as_str().unwrap_or_default().to_owned());
+                    p.config = data["source"] == "config";
                     p.address = data["address"].as_str().unwrap_or(name).to_owned();
                     if p.session["attempt"].as_u64().unwrap_or_default() == 0
                         && p.session["userTitle"].as_str().is_none_or(str::is_empty)

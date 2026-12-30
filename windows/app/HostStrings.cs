@@ -36,8 +36,6 @@ internal static partial class Strings
         };
         return reason == "" ? message : $"{reason}  ·  {message}";
     }
-    internal static string ConfigChanged => Zh ? "SSH 配置已变更。请在主机页确认后重新连接。" :
-        "The SSH configuration changed. Check the host in Hosts before reconnecting.";
     internal static string SearchHosts => Zh ? "搜索主机" : "Search hosts";
     internal static string NoHosts => Zh ? "暂无主机" : "No hosts yet";
     internal static string NoMatch => Zh ? "无匹配的主机" : "No matching hosts";

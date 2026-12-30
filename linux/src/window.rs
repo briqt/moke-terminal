@@ -73,6 +73,8 @@ struct Pane {
     view: u64,
     /// The host by its identity. None on this computer.
     group: Option<String>,
+    /// It is an entry of the SSH configuration.
+    config: bool,
     address: String,
     row: adw::ActionRow,
     editor: gtk::Entry,
@@ -607,6 +609,7 @@ impl Window {
     fn add_row(self: &Rc<Self>, view: u64, card: Option<&Value>) {
         let field = |v: &&Value, key: &str| v[key].as_str().unwrap_or_default().to_owned();
         let group = card.as_ref().map(|v| field(v, "id"));
+        let config = card.is_some_and(|v| v["source"] == "config");
         let address = card.as_ref().map(|v| field(v, "address"));
         let label = card.as_ref().map_or_else(
             || tr("Local", "本机").into(),
@@ -645,6 +648,7 @@ impl Window {
             Pane {
                 view,
                 group,
+                config,
                 address: address.unwrap_or_default(),
                 row,
                 editor,
@@ -801,7 +805,7 @@ impl Window {
         let reason = pane.session["reason"].as_str().filter(|s| !s.is_empty());
         let failure = pane
             .failure
-            .or_else(|| reason.map(|code| self.session_error(code)))
+            .or_else(|| reason.map(|code| self.session_error(code, pane.config)))
             .map(|text| {
                 if pane.session["jump"] == true {
                     concerning(&pane.session["host"]["jump"], text)
@@ -1212,7 +1216,7 @@ impl Window {
                     p.session[field] = Value::Null;
                 }
                 p.prompt = None;
-                p.failure = Some(self.session_error(code));
+                p.failure = Some(self.session_error(code, p.config));
                 p.display();
                 drop(panes);
                 self.refresh();

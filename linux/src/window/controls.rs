@@ -741,8 +741,9 @@ impl Window {
         }
     }
     /// Why a session can't be opened.
-    pub(super) fn session_error(&self, code: &str) -> &'static str {
-        message(&format!("session.{}", self.storage_error(code)))
+    pub(super) fn session_error(&self, code: &str, config: bool) -> &'static str {
+        let place = if config { "session.config" } else { "session" };
+        message(&format!("{place}.{}", self.storage_error(code)))
     }
     pub(super) fn host_error(&self, code: &str) {
         let text = message(self.storage_error(code));
