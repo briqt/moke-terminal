@@ -764,6 +764,11 @@ impl Hub {
             | Op::Crashes
             | Op::CrashNotice
             | Op::DeleteCrash => {
+                if op == Op::Settings
+                    && let Some(lang) = job.args["language"].as_str()
+                {
+                    kernel.catalog.set_chinese(lang == "zh");
+                }
                 self.jobs.send(job).map_err(|_| "closed")?;
                 if op.is_preference_write() {
                     self.writes += 1;

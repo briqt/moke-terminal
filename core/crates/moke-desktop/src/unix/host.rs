@@ -290,6 +290,7 @@ impl<W: Wake + Send + Sync + 'static> Host<W> {
                         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                             let mut window = Window::new(&desktop, &shared, tx, options, data);
                             window.home = home;
+                            desktop.catalog.set_chinese(locale.starts_with("zh"));
                             window.locale = locale;
                             window.isolated_home = isolated_home;
                             runtime.block_on(async {
@@ -854,7 +855,7 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
                 let pane = self
                     .panes
                     .get(&view)
-                    .filter(|p| p.stage.terminal() && p.opening.is_none())
+                    .filter(|p| p.opening.is_none())
                     .filter(|_| !self.starting.contains_key(&view))
                     .ok_or("stale")?;
                 let (login, _) = pane.remote.as_ref().ok_or("stale")?;

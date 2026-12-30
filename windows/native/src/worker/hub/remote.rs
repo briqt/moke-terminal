@@ -23,8 +23,9 @@ impl Hub {
                     .index(job.view)
                     .map(|i| &self.views[i])
                     .filter(|v| {
-                        v.phase == "failed"
-                            && v.reason == "changed"
+                        v.login
+                            .as_ref()
+                            .is_some_and(|login| login.change().is_some())
                             && v.expires.is_none()
                             && v.opening.is_none()
                     })

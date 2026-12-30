@@ -199,7 +199,7 @@ struct Ledger {
 
 pub struct Sessions {
     port: Port,
-    catalog: Arc<Catalog>,
+    pub(super) catalog: Arc<Catalog>,
     data: Mutex<Ledger>,
     changed: watch::Sender<u64>,
     working: watch::Sender<()>,

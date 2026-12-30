@@ -641,9 +641,16 @@ and agentRefused. Failure after authentication can return opening.
 When a failed session reports changed with both oldFingerprint and
 newFingerprint, offer to clear the displayed pin after confirmation.
 Send `{"op":"clearFingerprint","view":4,"attempt":5,"jump":true,"saved":"…"}`.
+A second connection for a live terminal can report the same mismatch
+in a `fingerprintChanged` event. Its value contains `attempt`, `jump`,
+`oldFingerprint` and `newFingerprint`. Offer the same comparison on the
+matching attempt. The original terminal stays open.
 The rejected handshake supplies the exact storage key. Only a matching
 attempt, hop and saved fingerprint can clear it. A conflicting record is
 left untouched. Clearing never opens a connection or trusts a new key.
+On reconnect, retain the remote session destination only while both
+hops still match the saved pins. Otherwise start a fresh login and ask
+for the remote session again.
 A system-only mismatch has no application pin to clear. Agent failures
 also include agentEmpty for a successful lookup with no identities.
 

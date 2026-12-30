@@ -807,7 +807,8 @@ impl Window {
             self.list.select_row(Some(&row));
         }
         let pending = control.as_ref().is_some_and(|o| o.command.is_some());
-        let picker = self.remote_panel(&state, prompt.is_some() || pending);
+        let changed = state["oldFingerprint"].is_string();
+        let picker = self.remote_panel(&state, prompt.is_some() || pending || changed);
         let typing = ready && !pending && !picker && prompt.is_none() && !self.closing.get();
         self.screen.accept(typing.then_some(f));
         self.show_upload();
@@ -819,7 +820,12 @@ impl Window {
         let offer = control
             .as_ref()
             .filter(|o| !o.dismissed && state["phase"] == "ready");
-        if prompt.is_none()
+        if prompt.is_none() && changed {
+            self.controls
+                .hint
+                .update(&state, failure.as_deref(), remote);
+            self.place_hint();
+        } else if prompt.is_none()
             && let Some(offer) = offer
         {
             self.show_control(offer);
@@ -987,6 +993,13 @@ impl Window {
                 if data["stage"] == "disconnected" {
                     p.control = None;
                     p.prompt = None;
+                }
+            }
+            "fingerprintChanged"
+                if data["attempt"].is_u64() && data["attempt"] == p.session["attempt"] =>
+            {
+                for field in ["oldFingerprint", "newFingerprint", "jump"] {
+                    p.session[field] = data[field].clone();
                 }
             }
             "controlRequired"

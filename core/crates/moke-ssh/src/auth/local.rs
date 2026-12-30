@@ -177,7 +177,7 @@ impl Authentication {
         let mut latest = within(&mut left, handle.authenticate_none(peer.user)).await?;
         let mut action = next(&latest, methods, true);
         if action != Next::Key {
-            return finish(action, handle, peer, &mut left, false).await;
+            return finish(action, handle, peer, &mut left, false, false).await;
         }
         let certs = self.certificates(&ids, &report, open_file.as_ref()).await?;
         let (mut client, agents) = match ids.agent.identities(handle.agent_session_binding()).await
@@ -197,6 +197,7 @@ impl Authentication {
         };
         let paths = ids.files.as_ref().unwrap_or(&ids.defaults);
         let mut tried = HashSet::new();
+        let mut exhausted = false;
         let mut needs_input = false;
         let mut candidates = order(&ids, agents.len());
         if ids.identities_only && !ids.certificates.is_empty() {
@@ -255,9 +256,11 @@ impl Authentication {
                         FileKey {
                             public: None,
                             material: Material::Encrypted(bytes),
-                        } => match sign::unlock(self, peer, n, bytes).await {
+                        } => match sign::unlock(self, peer, &paths[n], bytes).await {
                             Ok(key) => (key.public_key().clone(), Material::Ready(key), Some(n)),
                             Err(failure) => {
+                                exhausted |=
+                                    matches!(failure, Failure::File(Problem::WrongPassphrase));
                                 needs_input |= failed(failure, Some(n), &report, &mut client)?;
                                 continue;
                             }
@@ -278,7 +281,10 @@ impl Authentication {
                     report(LocalEvent::File { index, problem });
                     continue;
                 }
-                (_, _, Some(index), material) => Source::File { index, material },
+                (_, _, Some(index), material) => Source::File {
+                    path: &paths[index],
+                    material,
+                },
                 (_, _, None, _) => continue,
             };
             tried.insert(fingerprint);
@@ -302,7 +308,10 @@ impl Authentication {
                         break;
                     }
                 }
-                Err(failure) => needs_input |= failed(failure, index, &report, &mut client)?,
+                Err(failure) => {
+                    exhausted |= matches!(failure, Failure::File(Problem::WrongPassphrase));
+                    needs_input |= failed(failure, index, &report, &mut client)?;
+                }
             }
         }
         check_active(&self.stop, &self.disconnected)?;
@@ -311,7 +320,7 @@ impl Authentication {
         if action == Next::Key && methods.is_some() {
             action = next(&latest, methods, false);
         }
-        finish(action, handle, peer, &mut left, needs_input).await
+        finish(action, handle, peer, &mut left, needs_input, exhausted).await
     }
 }
 
@@ -321,17 +330,24 @@ async fn finish<H: Handler>(
     peer: &Peer<'_>,
     left: &mut Duration,
     needs_input: bool,
+    exhausted: bool,
 ) -> Result<(), SshError> {
+    let methods = peer.hooks.configured_auth(peer.hop);
+    let text = methods.unwrap_or_default().text;
+    let mut turn = Turn::new(*left);
+    if exhausted {
+        turn.retry = text.wrong_passphrase;
+    }
     match action {
         Next::Done => Ok(()),
-        Next::Password => give_password(handle, peer, None, &mut Turn::new(*left)).await,
+        Next::Password => give_password(handle, peer, None, &mut turn).await,
         Next::Interactive => {
-            let untried = peer
-                .hooks
-                .configured_auth(peer.hop)
-                .is_some_and(|a| a.password);
-            loop {
-                let mut turn = Turn::new(*left);
+            let untried = methods.is_some_and(|a| a.password);
+            for attempt in 0..LOGIN_PROMPTS {
+                if attempt != 0 {
+                    turn = Turn::new(*left);
+                    turn.retry = text.denied;
+                }
                 let result = talk(handle, peer, None, untried, &mut turn).await;
                 if result != Err(SshError::AuthFailed)
                     || !turn.again.contains(&MethodKind::KeyboardInteractive)
@@ -340,6 +356,7 @@ async fn finish<H: Handler>(
                     return result;
                 }
             }
+            Err(SshError::AuthFailed)
         }
         Next::Key if needs_input => Err(SshError::AuthInput),
         Next::Key | Next::Stop => Err(SshError::AuthFailed),
@@ -353,6 +370,7 @@ fn failed(
     client: &mut Option<crate::agent::Client>,
 ) -> Result<bool, SshError> {
     match failure {
+        Failure::Skipped => return Ok(false),
         Failure::Fatal(e) => return Err(e),
         Failure::File(problem) => {
             report(LocalEvent::File {
@@ -475,6 +493,7 @@ mod tests {
             ..Default::default()
         };
         let all = ConfiguredAuth {
+            text: Default::default(),
             public_key: true,
             keyboard_interactive: true,
             password: true,

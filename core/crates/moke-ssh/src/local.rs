@@ -17,10 +17,31 @@ use std::{
 /// returned. Only an absent file may be reported as `NotFound`.
 pub type OpenFile = dyn Fn(&Path) -> std::io::Result<std::fs::File> + Send + Sync;
 
+/// Text supplied by the application for local questions. A server's own
+/// interactive prompts always pass through unchanged.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct LoginText {
+    pub password: &'static str,
+    pub passphrase: &'static str,
+    pub wrong_passphrase: &'static str,
+    pub denied: &'static str,
+}
+impl Default for LoginText {
+    fn default() -> Self {
+        Self {
+            password: "Password: ",
+            passphrase: "Passphrase for key",
+            wrong_passphrase: "Incorrect key passphrase.",
+            denied: "Permission denied, please try again.",
+        }
+    }
+}
+
 /// Permitted methods for a connection from a configuration file. A server
 /// must also offer each method. By default none are allowed.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct ConfiguredAuth {
+    pub text: LoginText,
     pub public_key: bool,
     pub keyboard_interactive: bool,
     pub password: bool,

@@ -488,6 +488,13 @@ import CMoke
                 copySelection(to:.general, clear:false)
             }
             return
+        case "fingerprintChanged":
+            guard row.attempt == value.number("attempt") else { return }
+            row.jump = value["jump"] as? Bool == true
+            row.oldFingerprint = value.string("oldFingerprint")
+            row.newFingerprint = value.string("newFingerprint")
+            if current === row { showStatus() }
+            return
         case "session":
             let attempt = value.number("attempt")
             let rollback = value.number("rollbackFrom") == row.attempt && row.attempt > 0 &&
@@ -790,13 +797,19 @@ import CMoke
         guard !closing, !checking, hostsPage == nil, let row = current,
               card == nil || card is RemotePicker else { return }
         if row.stage == "disconnected" { return }
+        if !row.oldFingerprint.isEmpty && !row.newFingerprint.isEmpty {
+            let verify = NSButton(title: label("clearPin"), target: self, action: #selector(confirmClear))
+            verify.isEnabled = !row.clearing
+            feedback.ended(hostError("changed"), actions: [verify])
+            return
+        }
         if controlNotice(row, refresh: { [weak self, weak row] in
             guard let self, let row, self.current === row else { return }
             self.enableInput()
             self.showStatus()
         }) { return }
         let status = !row.waiting.isEmpty ? row.waiting :
-            (row.hostID != nil && row.phase == "starting" && row.prompt == nil ? label("connecting") : nil)
+            (row.hostID != nil && row.phase == "starting" && row.prompt == nil && row.question == 0 ? label("connecting") : nil)
         feedback.connection(status)
         if row.phase == "ready", !row.warnings.isEmpty {
             feedback.show(row.warnings.joined(separator: "  ·  "))
@@ -807,7 +820,7 @@ import CMoke
     private func showDisconnect(_ row: SessionRow) {
         clearPanel()
         terminal.acceptsInput = false
-        let changed = row.reason == "changed" && !row.oldFingerprint.isEmpty && !row.newFingerprint.isEmpty
+        let changed = !row.oldFingerprint.isEmpty && !row.newFingerprint.isEmpty
         var actions = [NSButton(title: label("close"), target: self, action: #selector(closeCurrent))]
         if !row.failureDetail.isEmpty && !changed {
             actions = [HostButton(label("failureDetails")) { [weak self, weak row] in
@@ -822,6 +835,9 @@ import CMoke
             let clear = NSButton(title: label("clearPin"), target: self, action: #selector(confirmClear))
             clear.isEnabled = !row.clearing
             actions.append(clear)
+            let retry = NSButton(title: label("reconnect"), target: self, action: #selector(reconnect))
+            retry.isEnabled = row.openID == nil && !row.clearing
+            actions.append(retry)
         } else if row.reason != "manual" {
             let stale = row.fromConfig && row.reason == "conflict"
             let again = row.hostID == nil ? "restart" : "reconnect"
@@ -844,7 +860,7 @@ import CMoke
     }
 
     @objc private func confirmClear() {
-        guard let row = current, row.reason == "changed", !row.clearing,
+        guard let row = current, !row.clearing,
               !row.oldFingerprint.isEmpty, !row.newFingerprint.isEmpty, hostsPage == nil,
               !checking, !closing else { return }
         let attempt = row.attempt
@@ -860,18 +876,22 @@ import CMoke
               confirm: label("clear"), destructive: true, accept: { [weak self, weak row] in
             guard let self, let row, self.current === row, currentPin(), !row.clearing else { return }
             row.clearing = true
-            self.showDisconnect(row)
+            if row.stage == "disconnected" { self.showDisconnect(row) }
+            else { self.dismiss(); self.showStatus() }
             let result: (Payload) -> Void = { [weak self, weak row] reply in
                 guard let self, let row, currentPin(), self.rows.contains(row) else { return }
                 row.clearing = false
                 if reply.ok {
-                    row.reason = "clearedPin"
+                    if row.stage == "disconnected" { row.reason = "clearedPin" }
                     row.oldFingerprint = ""
                     row.newFingerprint = ""
                 }
                 self.updateSidebar()
                 guard self.current === row, self.hostsPage == nil, !self.checking, !self.closing else { return }
-                if reply.ok { self.showDisconnect(row) }
+                if reply.ok {
+                    if row.stage == "disconnected" { self.showDisconnect(row) }
+                    else { self.dismiss(); self.showState(row); self.showStatus() }
+                }
                 else {
                     self.panel(hostError("clearFailed"), detail: hostError(reply.string("code"), defaultKey: "conflict"),
                                confirm: label("ok"), accept: { [weak self, weak row] in

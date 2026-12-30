@@ -103,6 +103,7 @@ impl Directory {
 }
 
 pub struct Catalog {
+    chinese: AtomicBool,
     // Per-process change tokens, never the passwords or a persistent digest.
     rejected_passwords: std::sync::Mutex<std::collections::HashMap<String, u64>>,
     // How often this process has replaced or cleared the password of a host.
@@ -176,6 +177,9 @@ impl HostWrite {
 }
 
 impl Catalog {
+    pub fn set_chinese(&self, chinese: bool) {
+        self.chinese.store(chinese, Ordering::Relaxed);
+    }
     pub fn open(kernel: &Kernel) -> Arc<Self> {
         Self::start(kernel, None)
     }
@@ -196,6 +200,7 @@ impl Catalog {
             store: kernel.store.clone(),
             port: kernel.port.clone(),
             root,
+            chinese: AtomicBool::new(false),
             writes: Mutex::new(root.serial),
             uploads: Default::default(),
             conflict: Default::default(),
@@ -633,6 +638,7 @@ mod tests {
         // An unbound store rejects reads synchronously. If a refresh ever gets
         // through the held edit guard it therefore completes on the first poll.
         let catalog = Catalog {
+            chinese: AtomicBool::new(false),
             store: Storage::default(),
             port: Kernel::new().port.clone(),
             root: OperationId {

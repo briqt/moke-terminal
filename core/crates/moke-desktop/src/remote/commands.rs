@@ -16,6 +16,32 @@ impl Login {
     }
 }
 impl Catalog {
+    /// Reusing a tmux destination requires the same application pins on
+    /// both hops. A fresh login still performs normal host key verification.
+    pub(crate) async fn still_trusted(
+        &self,
+        host: &Host,
+        server: &moke_ssh::HostKeys,
+    ) -> Result<bool> {
+        if !server.complete(host.target.jump.is_some()) {
+            return Ok(false);
+        }
+        let (bytes, _) = self.read(Block::Trust).await?;
+        let pins = parse(bytes.as_ref()).map_err(|_| "read")?;
+        for (jump, expected) in [
+            (false, Some(server.target.as_str())),
+            (true, server.jump.as_deref()),
+        ] {
+            let Some(expected) = expected else { continue };
+            let key = moke_kernel::port::route_fingerprint_key(&host.target, jump, None)
+                .ok_or("conflict")?;
+            if pins[&key].as_str() != Some(expected) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     /// Each edit carries the original card, including its revision.
     pub async fn command(&self, op: Op, args: &Value, cancel: &AtomicBool) -> Result<Value> {
         match op {
@@ -57,7 +83,18 @@ impl sessions::Sessions {
         previous: Option<&sessions::Link>,
     ) -> Result<Arc<sessions::Link>> {
         match previous {
-            Some(old) => self.restart(host, old).await,
+            Some(old) => {
+                if old.enabled
+                    && !old.changed()
+                    && old.host.target == host.target
+                    && host.card["tmux"] == true
+                    && let Some(server) = old.verified_keys()
+                    && !self.catalog.still_trusted(&host, server).await?
+                {
+                    return self.first(host).await;
+                }
+                self.restart(host, old).await
+            }
             None => self.first(host).await,
         }
     }

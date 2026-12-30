@@ -68,6 +68,12 @@ pub struct Question {
 /// could repeat it, so nothing that any server of the connection chose to say
 /// is passed on from then on.
 pub enum Report<'a> {
+    /// A pinned connection stopped before authentication. This evidence
+    /// never authorizes the connection that presented the new key.
+    DifferentServer {
+        expected: &'a str,
+        presented: &'a str,
+    },
     /// The system's error for the address or the name.
     System(&'a std::io::Error),
     /// The jump host opened no connection to the target. By its reason code.
@@ -138,6 +144,26 @@ pub struct Expecting {
     pub hooks: Arc<dyn AsyncHooks>,
 }
 impl Expecting {
+    fn matches(&self, hop: Hop, presented: &str) -> bool {
+        if self.server.shown_by(hop, presented) {
+            return true;
+        }
+        let expected = match hop {
+            Hop::Jump => self.server.jump.as_deref(),
+            Hop::Target => Some(self.server.target.as_str()),
+        };
+        if let Some(expected) = expected.filter(|key| !key.is_empty() && !presented.is_empty()) {
+            self.hooks.report(
+                hop,
+                Report::DifferentServer {
+                    expected,
+                    presented,
+                },
+            );
+        }
+        false
+    }
+
     /// `hooks` for a route to `server`, or as they are for one to any server
     /// the host trusts.
     pub fn over(server: Option<HostKeys>, hooks: Arc<dyn AsyncHooks>) -> Arc<dyn AsyncHooks> {
@@ -158,7 +184,7 @@ impl AsyncHooks for Expecting {
         self.hooks.local_ssh(hop)
     }
     fn check_pin(&self, hop: Hop, fingerprint: &str) -> Result<(), SshError> {
-        if !self.server.shown_by(hop, fingerprint) {
+        if !self.matches(hop, fingerprint) {
             return Err(SshError::OtherHostKey);
         }
         self.hooks.check_pin(hop, fingerprint)
@@ -167,7 +193,7 @@ impl AsyncHooks for Expecting {
         self.hooks.before_local_auth(hop)
     }
     fn verify_host_key(&self, hop: Hop, key: HostKeyInfo) -> Hook<HostKeyVerdict> {
-        if !self.server.shown_by(hop, &key.fingerprint()) {
+        if !self.matches(hop, &key.fingerprint()) {
             return Box::pin(async { Err(SshError::OtherHostKey) });
         }
         self.hooks.verify_host_key(hop, key)

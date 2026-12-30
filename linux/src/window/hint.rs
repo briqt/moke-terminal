@@ -79,8 +79,8 @@ impl Hint {
         self.text.set_single_line_mode(true);
         self.login.set_visible(false);
         self.dismiss.set_visible(false);
-        let ended = session["stage"] == "disconnected";
         let changed = session["oldFingerprint"].is_string();
+        let ended = session["stage"] == "disconnected" || changed;
         let waiting = match session["moshWait"].as_str() {
             Some("first") => Some(
                 tr(

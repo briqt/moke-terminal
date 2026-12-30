@@ -366,6 +366,7 @@ internal sealed class Connection(RemoteHost target)
     /// <summary>The built-in network that a default host turned out to need is starting.</summary>
     internal bool AwaitingNetwork { get; private set; }
     internal ulong Command { get; private set; }
+    internal JsonElement FingerprintNotice { get; set; }
     internal ulong ClearedFingerprint { get; set; }
     internal ulong Attempt { get; private set; }
     internal LoginQuestion? Question { get; private set; }

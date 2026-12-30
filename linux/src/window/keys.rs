@@ -629,8 +629,14 @@ impl Window {
                 presented
             ))
             .build();
+        if state["stage"] == "disconnected" {
+            dialog.add_response("retry", tr("Reconnect", "重新连接"));
+        }
         dialog.set_extra_child(Some(&info));
         dialog.connect_response(None,glib::clone!(#[weak(rename_to=ui)] self,move |_,response|{
+            if response=="retry" && ui.focus.get()==focus && ui.clearing.get().is_none() {
+                ui.restart(false);
+            }
             if response=="clear" && ui.focus.get()==focus && ui.clearing.get().is_none() {
                 let id=ui.request(json!({"op":"clearFingerprint","view":focus.view,"attempt":focus.attempt,
                     "jump":state["jump"],"saved":state["oldFingerprint"]}));

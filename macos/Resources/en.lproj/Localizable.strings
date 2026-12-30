@@ -97,7 +97,7 @@
 "keyList" = "Saved Keys";
 "deleteKeyNote" = "Delete this key? This can't be undone.";
 "copyFailed" = "Couldn't copy the public key.";
-"clearPin" = "Clear Fingerprint…";
+"clearPin" = "Verify Fingerprint";
 "confirmClearPin" = "Clear the saved host fingerprint?";
 "clearNote" = "Clear this fingerprint only if you verified the change. Reconnect to check the new host key. This can't be undone.";
 "clear" = "Clear";

@@ -52,10 +52,15 @@ pub(crate) struct Peer<'a> {
     pub(crate) disclosed: &'a AtomicBool,
 }
 
+// OpenSSH's default NumberOfPasswordPrompts, per identity and method.
+const LOGIN_PROMPTS: u32 = 3;
+
 /// What a sign-in with a password or a conversation has left.
 struct Turn {
     /// The time for the server's replies.
     left: Duration,
+    /// A local explanation to show before the next prompt.
+    retry: &'static str,
     /// The methods for another password, once the server refused one and
     /// nothing else can have been wrong.
     again: MethodSet,
@@ -65,6 +70,7 @@ impl Turn {
     fn new(left: Duration) -> Self {
         Self {
             left,
+            retry: "",
             again: MethodSet::empty(),
         }
     }
@@ -418,7 +424,10 @@ async fn give_password<H: Handler>(
     {
         return Err(SshError::AuthFailed);
     }
-    let mut lead = "";
+    let config = peer.hooks.configured_auth(peer.hop);
+    let text = config.unwrap_or_default().text;
+    let mut lead = turn.retry;
+    let mut attempts = 0;
     loop {
         let typed;
         let password = if let Some(password) = saved {
@@ -426,10 +435,11 @@ async fn give_password<H: Handler>(
         } else {
             let question = Question {
                 lead: lead.into(),
-                prompt: "Password: ".into(),
+                prompt: text.password.into(),
                 echo: false,
             };
             typed = ask(peer, question).await?;
+            attempts += 1;
             turn.left = ANSWERED_TIMEOUT;
             &typed
         };
@@ -445,8 +455,10 @@ async fn give_password<H: Handler>(
         if result != Err(SshError::AuthFailed) || !again || !peer.hooks.retries() {
             return result;
         }
-        // As the OpenSSH client says it.
-        lead = "Permission denied, please try again.";
+        if config.is_some() && attempts >= LOGIN_PROMPTS {
+            return Err(SshError::AuthFailed);
+        }
+        lead = text.denied;
     }
 }
 
@@ -461,7 +473,16 @@ async fn talk<H: Handler>(
 ) -> Result<(), SshError> {
     let mut answered = false;
     let signed_in = async {
-        match converse(handle, peer, password, &mut answered, &mut turn.left).await? {
+        match converse(
+            handle,
+            peer,
+            password,
+            &mut answered,
+            &mut turn.left,
+            turn.retry,
+        )
+        .await?
+        {
             Talk::Accepted => Ok(()),
             Talk::Refused {
                 methods,
@@ -511,6 +532,7 @@ async fn converse<H: Handler>(
     password: Option<&Zeroizing<String>>,
     answered: &mut bool,
     left: &mut Duration,
+    retry: &str,
 ) -> Result<Talk, SshError> {
     let start = handle.authenticate_keyboard_interactive_start(peer.user, None);
     let mut request = within(left, start).await?;
@@ -553,6 +575,9 @@ async fn converse<H: Handler>(
         question_rounds += usize::from(!prompts.is_empty());
         if password_rounds > PASSWORD_ROUNDS || question_rounds > QUESTION_ROUNDS {
             return Err(SshError::AuthFailed);
+        }
+        if !asked && !retry.is_empty() && lead.trim().is_empty() {
+            lead = retry.to_owned();
         }
         let mut answers = Vec::with_capacity(prompts.len());
         for prompt in prompts {

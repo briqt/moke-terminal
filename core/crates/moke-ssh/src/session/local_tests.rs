@@ -44,6 +44,8 @@ fn endpoint(host: &str) -> Target {
 struct Events {
     lookups: Vec<(Hop, HostStatus)>,
     steps: Vec<&'static str>,
+    mismatches: Vec<(Hop, String, String)>,
+    questions: Vec<(String, String)>,
     problems: Vec<FileProblem>,
 }
 
@@ -89,6 +91,19 @@ impl Hooks {
     }
 }
 impl AsyncHooks for Hooks {
+    fn report(&self, hop: Hop, report: crate::hooks::Report<'_>) {
+        if let crate::hooks::Report::DifferentServer {
+            expected,
+            presented,
+        } = report
+        {
+            self.events
+                .lock()
+                .unwrap()
+                .mismatches
+                .push((hop, expected.into(), presented.into()));
+        }
+    }
     fn configured_auth(&self, _: Hop) -> Option<crate::local::ConfiguredAuth> {
         self.open_file
             .is_some()
@@ -180,6 +195,11 @@ impl AsyncHooks for Hooks {
     }
     fn ask_user(&self, _: Hop, q: Question) -> Hook<Zeroizing<String>> {
         assert!(!q.echo);
+        self.events
+            .lock()
+            .unwrap()
+            .questions
+            .push((q.lead, q.prompt));
         self.events.lock().unwrap().steps.push("ask");
         match self.answer {
             Some(answer) => Box::pin(async move { Ok(Zeroizing::new(answer.into())) }),
@@ -466,7 +486,14 @@ fn matching_local_record_cannot_override_a_pin() {
                 .err(),
             Some(SshError::OtherHostKey)
         );
-        assert!(hooks.events.lock().unwrap().steps.is_empty());
+        let events = hooks.events.lock().unwrap();
+        assert!(events.steps.is_empty());
+        let [(hop, expected, presented)] = events.mismatches.as_slice() else {
+            panic!("expected one rejected fingerprint");
+        };
+        assert_eq!(*hop, Hop::Target);
+        assert_eq!(expected, "other");
+        assert!(presented.starts_with("SHA256:"));
     })
 }
 
@@ -510,7 +537,27 @@ fn hops_have_separate_files_and_aliases() {
 }
 
 #[test]
-fn empty_answer_is_wrong_and_does_not_prevent_the_next_key() {
+fn retry_the_named_key_before_trying_another_method() {
+    run(async {
+        let dir = TestDir::new();
+        let key = dir.write("workstation", ENCRYPTED);
+        let mut hooks = Hooks::new();
+        hooks.answer = Some("mistyped");
+        hooks.files.push(key);
+        let hooks = Arc::new(hooks);
+        let result = login(&hooks.connect(), Hop::Target, Server::default(), None).await;
+        assert_eq!(result.err(), Some(SshError::AuthFailed));
+        let events = hooks.events.lock().unwrap();
+        assert_eq!(events.questions.len(), 3);
+        for (i, (lead, prompt)) in events.questions.iter().enumerate() {
+            assert!(prompt.contains("workstation"));
+            assert_eq!(lead.is_empty(), i == 0);
+        }
+    })
+}
+
+#[test]
+fn empty_answer_skips_the_key_without_retrying_it() {
     run(async {
         let dir = TestDir::new();
         let encrypted = dir.write("key", ENCRYPTED);
@@ -527,11 +574,9 @@ fn empty_answer_is_wrong_and_does_not_prevent_the_next_key() {
             }
             let hooks = Arc::new(hooks);
             let result = login(&hooks.connect(), Hop::Target, Server::default(), None).await;
+            assert_eq!(hooks.events.lock().unwrap().questions.len(), 1);
             assert_eq!(result.err(), (!retry).then_some(SshError::AuthFailed));
-            assert_eq!(
-                hooks.events.lock().unwrap().problems,
-                [FileProblem::WrongPassphrase]
-            );
+            assert!(hooks.events.lock().unwrap().problems.is_empty());
         }
     })
 }

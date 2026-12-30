@@ -393,7 +393,9 @@ impl AsyncHooks for User {
             Report::Closed(reason) => format!("closed {reason:?}"),
             Report::PasswordAccepted => "accepted".into(),
             Report::Protocol(reason) => reason.to_owned(),
-            Report::System(_) | Report::BeyondJump(_) => unreachable!(),
+            Report::System(_) | Report::BeyondJump(_) | Report::DifferentServer { .. } => {
+                unreachable!()
+            }
         });
     }
     fn configured_auth(&self, _: Hop) -> Option<ConfiguredAuth> {
@@ -680,6 +682,7 @@ fn a_configured_login_without_keys_only_uses_mutually_permitted_methods() {
     let play_with = |keyboard_interactive, password, settings| {
         let person = Arc::new(User {
             configured: Some(ConfiguredAuth {
+                text: Default::default(),
                 public_key: true,
                 keyboard_interactive,
                 password,
@@ -842,6 +845,7 @@ fn a_password_typed_in_the_terminal_is_asked_for_there_again() {
     let settings = |keyboard_interactive| {
         Arc::new(User {
             configured: Some(ConfiguredAuth {
+                text: Default::default(),
                 public_key: false,
                 keyboard_interactive,
                 password: !keyboard_interactive,
@@ -865,6 +869,31 @@ fn a_password_typed_in_the_terminal_is_asked_for_there_again() {
     let person = settings(true);
     let (result, _) = block_on(play(server, Some(&person)));
     assert_eq!((result, asked(&person).len()), (Ok(()), 2));
+    for interactive in [false, true] {
+        let user = Arc::new(User {
+            configured: Some(ConfiguredAuth {
+                keyboard_interactive: interactive,
+                password: !interactive,
+                ..Default::default()
+            }),
+            terminal: true,
+            passwords: Some(&[]),
+            ..user(Some(&["bad", "bad", "bad", "right"]))
+        });
+        let denied = Script {
+            password: REFUSED,
+            right: Some("right"),
+            ..script(vec![vec![hidden("Code: ", "right")]])
+        };
+        let (result, _) = block_on(play(denied, Some(&user)));
+        assert_eq!(result, Err(SshError::AuthFailed));
+        let questions = asked(&user);
+        assert_eq!(questions.len(), 3);
+        assert!(!questions[1].0.trim().is_empty());
+        if interactive {
+            assert_eq!(questions[1].1, "Code: ");
+        }
+    }
     // A conversation without any question would never end.
     let silent = Script {
         end: REFUSED,
@@ -947,6 +976,7 @@ fn a_password_counts_as_accepted_only_if_nothing_else_let_the_user_in() {
     // A password typed in the terminal is not the host's.
     let typed = User {
         configured: Some(ConfiguredAuth {
+            text: Default::default(),
             public_key: false,
             keyboard_interactive: false,
             password: true,

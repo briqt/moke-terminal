@@ -275,6 +275,32 @@ fn clear_only_the_record_shown_for_the_rejected_hop() {
                 .await
                 .unwrap();
             let host = cat.resolve(&card).await.unwrap();
+            let keys = moke_ssh::HostKeys {
+                target: "b".into(),
+                jump: Some("a".into()),
+            };
+            assert!(cat.still_trusted(&host, &keys).await.unwrap());
+            let pinned = Login::new(
+                d.port.clone(),
+                host.clone(),
+                3,
+                cat.clone(),
+                Default::default(),
+                |_, _| panic!("unexpected prompt"),
+            );
+            pinned.heard(
+                true,
+                moke_ssh::hooks::Report::DifferentServer {
+                    expected: "a",
+                    presented: "new",
+                },
+            );
+            assert_eq!(pinned.change(), Some(("a".into(), "new".into())));
+            assert!(pinned.on_jump());
+            assert_eq!(
+                pinned.clear_fingerprint(3, false, "a", &flag).await,
+                Err("stale")
+            );
             let changed = async |jump: bool| {
                 let login = Login::new(
                     d.port.clone(),
@@ -311,6 +337,9 @@ fn clear_only_the_record_shown_for_the_rejected_hop() {
                 );
             }
             outer.clear_fingerprint(1, true, "a", &flag).await.unwrap();
+            assert!(!cat.still_trusted(&host, &keys).await.unwrap());
+            // Forgetting an already absent key is idempotent.
+            pinned.clear_fingerprint(3, true, "a", &flag).await.unwrap();
             assert!(outer.change().is_none());
             let (bytes, _) = cat.read(Block::Trust).await.unwrap();
             assert_eq!(parse(bytes.as_ref()).unwrap(), json!({"inner:22":"b"}));

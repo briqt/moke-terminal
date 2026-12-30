@@ -183,14 +183,16 @@ public sealed partial class MainWindow
         var row = browsing ? null : current;
         var login = row?.Remote;
         var stage = login?.ControlPending == true ? "controlLogin" : login?.Management != null ? "managing" : login?.Stage;
+        var proof = login != null && login.FingerprintNotice.Number("attempt") == login.Attempt && login.Attempt != 0
+            ? login.FingerprintNotice : row?.State ?? default;
         var nextPane = login == null ? default :
             (row, login.Attempt, login.ServerQuestion, stage!, login.ActiveQuestion, login.Command != 0,
-                login.Cancelling, login.Error, row!.State.Str("failureDetail"), row.State.Str("oldFingerprint"),
-                row.State.Str("newFingerprint"), row.State.Flag("jump"),
+                login.Cancelling, login.Error, row!.State.Str("failureDetail"), proof.Str("oldFingerprint"),
+                proof.Str("newFingerprint"), proof.Flag("jump"),
                 row.State.Str("moshWait"), login.ControlRequired, login.ControlChallenge, login.ControlIssue,
                 dismissedControl == (row, navigationEpoch));
         string wait = login == null ? "" : Strings.MoshWait(row!.State.Str("moshWait"), row.State.Int("moshSeconds"));
-        if (login is { Choosing: true } && pane.Control == login.ControlRequired &&
+        if (login is { Choosing: true } && proof.Str("oldFingerprint") == "" && pane.Control == login.ControlRequired &&
             pane.Challenge == login.ControlChallenge && pane.Issue == login.ControlIssue && pane.Row == row && pane.Attempt == login.Attempt && chooser != null)
         {
             pane = nextPane;
@@ -229,6 +231,9 @@ public sealed partial class MainWindow
             NotifySession(row, Strings.LoginStage("connecting"),
                 (Strings.Cancel, () => { if (login.Command == command) CancelConnection(row); }));
         }
+        else if (login.Command == 0 && login.ClearedFingerprint != login.Attempt &&
+                 pane.OldKey.Length != 0 && pane.NewKey.Length != 0 && login.Stage != "disconnected")
+            OfferFingerprintClear(row, login, Strings.HostError("changed"), null);
         else if (login.Choosing)
         {
             chooser = new RemoteChoices(this, row, true);
@@ -247,7 +252,7 @@ public sealed partial class MainWindow
                 if (current == row && !row.Hidden && host.Phase == ClosePhase.Ready &&
                     login.Command == 0 && login.Stage == "disconnected") StartConnection(row);
             }
-            if (!cleared && login.Command == 0 && login.Error == "changed" &&
+            if (!cleared && login.Command == 0 &&
                 pane.OldKey.Length != 0 && pane.NewKey.Length != 0)
                 OfferFingerprintClear(row, login, message, Restart);
             else if (login.Command == 0 && login.Error is "moshMissing" or "moshNoReply")

@@ -14,11 +14,15 @@ use ssh_key::{HashAlg, Signature, encoding::Encode, private::KeypairData};
 use tokio::sync::oneshot;
 
 pub(super) enum Source<'a> {
-    File { index: usize, material: Material },
+    File {
+        path: &'a std::path::Path,
+        material: Material,
+    },
     Agent(&'a mut Client, &'a AgentIdentity),
 }
 
 pub(super) enum Failure {
+    Skipped,
     File(Problem),
     Refused,
     BrokenAgent,
@@ -36,35 +40,58 @@ impl From<russh::SendError> for Failure {
 pub(super) async fn unlock(
     auth: &Authentication,
     peer: &Peer<'_>,
-    index: usize,
+    path: &std::path::Path,
     bytes: Zeroizing<Vec<u8>>,
 ) -> Result<Box<PrivateKey>, Failure> {
     if !peer.hooks.asks() {
         return Err(Failure::File(Problem::PassphraseRequired));
     }
-    let question = Question {
-        lead: String::new(),
-        prompt: format!("Passphrase for key #{}: ", index + 1),
-        echo: false,
-    };
-    let answer = match ask(peer, question).await {
-        Ok(answer) => answer,
-        Err(SshError::AuthInput) => return Err(Failure::File(Problem::PassphraseRequired)),
-        Err(e) => return Err(Failure::Fatal(e)),
-    };
-    if answer.is_empty() {
-        return Err(Failure::File(Problem::WrongPassphrase));
+    let text = peer
+        .hooks
+        .configured_auth(peer.hop)
+        .unwrap_or_default()
+        .text;
+    let name = path.to_string_lossy().replace(
+        |c: char| c.is_control() || matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'),
+        "�",
+    );
+    let bytes = Arc::new(bytes);
+    for attempt in 0..LOGIN_PROMPTS {
+        let question = Question {
+            lead: if attempt == 0 {
+                String::new()
+            } else {
+                text.wrong_passphrase.into()
+            },
+            prompt: format!("{} '{}': ", text.passphrase, name),
+            echo: false,
+        };
+        let answer = match ask(peer, question).await {
+            Ok(answer) => answer,
+            Err(SshError::AuthInput) => return Err(Failure::File(Problem::PassphraseRequired)),
+            Err(e) => return Err(Failure::Fatal(e)),
+        };
+        if answer.is_empty() {
+            return Err(Failure::Skipped);
+        }
+        peer.hooks
+            .before_local_auth(peer.hop)
+            .await
+            .map_err(Failure::Fatal)?;
+        let bytes = bytes.clone();
+        match auth
+            .derive(true, move || {
+                Ok(files::decode(&bytes, Some(&answer)).map(Box::new))
+            })
+            .await
+            .map_err(Failure::Fatal)?
+        {
+            Ok(key) => return Ok(key),
+            Err(Problem::WrongPassphrase) => continue,
+            Err(problem) => return Err(Failure::File(problem)),
+        }
     }
-    peer.hooks
-        .before_local_auth(peer.hop)
-        .await
-        .map_err(Failure::Fatal)?;
-    auth.derive(true, move || {
-        Ok(files::decode(&bytes, Some(&answer)).map(Box::new))
-    })
-    .await
-    .map_err(Failure::Fatal)?
-    .map_err(Failure::File)
+    Err(Failure::File(Problem::WrongPassphrase))
 }
 
 struct LocalSigner<'a> {
@@ -140,8 +167,8 @@ impl LocalSigner<'_> {
             } => key,
             Source::File {
                 material: Material::Encrypted(bytes),
-                index,
-            } => unlock(self.auth, self.peer, index, bytes).await?,
+                path,
+            } => unlock(self.auth, self.peer, path, bytes).await?,
         };
         if key.algorithm().as_str().starts_with("sk-") {
             return Err(Failure::File(Problem::Unsupported));
@@ -226,7 +253,7 @@ pub(super) async fn offer<H: Handler>(
     tokio::select! {
         result = &mut reply => return result,
         _ = finished => (),
-        _ = tokio::time::sleep(ANSWER_TIMEOUT + ANSWERED_TIMEOUT) => return Err(timed_out()),
+        _ = tokio::time::sleep(ANSWER_TIMEOUT * LOGIN_PROMPTS + ANSWERED_TIMEOUT) => return Err(timed_out()),
     }
     let start = Instant::now();
     let result = timeout(*left, reply).await.map_err(|_| timed_out())?;

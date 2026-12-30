@@ -18,7 +18,7 @@ public sealed partial class MainWindow
 
     // The strip only says that the key differs. Comparing and clearing takes
     // the pane, like the question about a new key.
-    private void OfferFingerprintClear(SessionRow row, Connection login, string message, Action restart)
+    private void OfferFingerprintClear(SessionRow row, Connection login, string message, Action? restart)
     {
         var shown = pane;
         if (clearIssue is { } issue && issue.Row == row && issue.Attempt == shown.Attempt) message = issue.Text;
@@ -27,7 +27,7 @@ public sealed partial class MainWindow
         string target = $"{hop} {endpoint}";
         // The settings can cover the form, which then has to go on after them.
         bool Current() => pane == shown && current == row && !row.Hidden &&
-            login.Stage == "disconnected" && login.Command == 0 && host.Phase == ClosePhase.Ready;
+            login.Command == 0 && host.Phase == ClosePhase.Ready;
         bool Active() => Current() && !offTerminal;
 
         void Offer() => NotifySession(row, message, (Strings.CompareKeys, () => Compare()),
@@ -87,7 +87,8 @@ public sealed partial class MainWindow
             Form(Strings.CompareKeys, target,
                 [(Strings.PreviousKey, shown.OldKey), (Strings.NewKey, shown.NewKey)],
                 Strings.CheckKey, problem,
-                (Strings.Cancel, Close), (Strings.Reconnect, restart), (Strings.ClearSavedKey, Confirm));
+                restart == null ? [(Strings.Cancel, Close), (Strings.ClearSavedKey, Confirm)] :
+                    [(Strings.Cancel, Close), (Strings.Reconnect, restart), (Strings.ClearSavedKey, Confirm)]);
         }
 
         void Confirm() => Form(Strings.ClearSavedKey, Strings.ClearKeyConfirm(shown.Jump ? target : endpoint), [(Strings.PreviousKey, shown.OldKey)], "", "",

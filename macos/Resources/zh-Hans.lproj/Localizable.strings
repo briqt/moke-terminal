@@ -97,7 +97,7 @@
 "keyList" = "已保存的密钥";
 "deleteKeyNote" = "删除此密钥？此操作无法撤销。";
 "copyFailed" = "无法复制公钥。";
-"clearPin" = "清除主机指纹…";
+"clearPin" = "核实指纹";
 "confirmClearPin" = "清除已保存的主机指纹？";
 "clearNote" = "仅在确认主机密钥已更换后清除此指纹。重新连接时需核实新主机密钥。此操作无法撤销。";
 "clear" = "清除";

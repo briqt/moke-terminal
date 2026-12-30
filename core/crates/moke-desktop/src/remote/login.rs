@@ -181,7 +181,12 @@ impl Login {
         let owner = Arc::downgrade(self);
         let base = self.base.clone().with_reports(Arc::new(
             move |op: OperationId, hop: Hop, report: Report<'_>| {
-                if let Some(login) = owner.upgrade().filter(|l| l.attempt == op.serial) {
+                // A management operation uses another request ID on the
+                // terminal's own port. Its failed pin belongs to this route.
+                if let Some(login) = owner.upgrade()
+                    && (login.attempt == op.serial
+                        || matches!(report, Report::DifferentServer { .. }))
+                {
                     login.heard(hop == Hop::Jump, report);
                 }
             },
@@ -263,6 +268,16 @@ impl Login {
                 remember: hop.remember,
                 // Other orders and filters are left to the local client.
                 auth: ConfiguredAuth {
+                    text: if self.catalog.chinese.load(Ordering::Relaxed) {
+                        moke_ssh::local::LoginText {
+                            password: "密码：",
+                            passphrase: "私钥口令",
+                            wrong_passphrase: "私钥口令错误。",
+                            denied: "认证失败，请重试。",
+                        }
+                    } else {
+                        Default::default()
+                    },
                     public_key: true,
                     keyboard_interactive: true,
                     password: true,
@@ -384,6 +399,45 @@ impl Login {
     pub(super) fn heard(&self, jump: bool, report: Report<'_>) {
         let mut state = self.state.lock().unwrap();
         let (kind, text) = match report {
+            Report::DifferentServer {
+                expected,
+                presented,
+            } => {
+                if self.cleanup || self.cancelled() || state.change.is_some() {
+                    return;
+                }
+                let alias = self
+                    .host
+                    .config
+                    .as_ref()
+                    .and_then(|config| config.hop(jump))
+                    .and_then(|hop| hop.known_hosts.alias.as_deref());
+                let Some(key) = route_fingerprint_key(&self.host.target, jump, alias) else {
+                    return;
+                };
+                state.change = Some(ChangedKey {
+                    key,
+                    saved: expected.into(),
+                    presented: presented.into(),
+                    jump,
+                });
+                if state.authenticated {
+                    // A second connection can fail while the original
+                    // terminal is still usable. Do not tear it down.
+                    drop(state);
+                    (self.notify)(
+                        "fingerprintChanged",
+                        json!({
+                            "attempt":self.attempt, "jump":jump,
+                            "oldFingerprint":expected, "newFingerprint":presented
+                        }),
+                    );
+                } else {
+                    state.jump = jump;
+                    state.failure = Some("changed");
+                }
+                return;
+            }
             Report::PasswordAccepted => {
                 // A refused one is gone by the time the next one is given.
                 for keep in state.keep.iter_mut().filter(|k| k.jump == jump) {
@@ -629,7 +683,8 @@ impl Login {
     }
 
     pub fn on_jump(&self) -> bool {
-        self.state.lock().unwrap().jump
+        let state = self.state.lock().unwrap();
+        state.change.as_ref().map_or(state.jump, |c| c.jump)
     }
     fn hop(&self, jump: bool) -> Result<&moke_domain::RouteHost> {
         if jump {
@@ -657,19 +712,25 @@ impl Login {
         cancel: &AtomicBool,
     ) -> Result<()> {
         let mut guard = self.catalog.writes.lock().await;
-        let key = {
+        let (key, presented) = {
             let s = self.state.lock().unwrap();
             let change = s.change.as_ref().ok_or("stale")?;
             if self.attempt != attempt
                 || change.jump != jump
                 || change.saved != saved
-                || s.failure != Some("changed")
+                || (!s.authenticated && s.failure != Some("changed"))
             {
                 return Err("stale");
             }
-            change.key.clone()
+            (change.key.clone(), change.presented.clone())
         };
-        self.catalog.read(Block::Trust).await?;
+        let (bytes, _) = self.catalog.read(Block::Trust).await?;
+        let pins = parse(bytes.as_ref()).map_err(|_| "read")?;
+        if pins[&key].as_str() == Some(&presented) {
+            // Another tab has already checked and trusted this exact key.
+            self.state.lock().unwrap().change = None;
+            return Ok(());
+        }
         self.catalog
             .submit(
                 &mut guard,

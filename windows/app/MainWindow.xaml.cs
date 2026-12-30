@@ -267,6 +267,14 @@ public sealed partial class MainWindow : Window
         if (kind == "upload") { UploadEvent(row, value); return; }
         switch (kind)
         {
+            case "fingerprintChanged":
+                if (row.Remote is { } origin && origin.Attempt == value.Number("attempt"))
+                {
+                    origin.FingerprintNotice = value.Clone();
+                    origin.ClearedFingerprint = 0;
+                    UpdateHeader();
+                }
+                break;
             case "controlRequired":
                 if (row.Remote?.RequireControl(value.Number("attempt"), value.Flag("challenge")) == true) UpdateHeader();
                 break;
