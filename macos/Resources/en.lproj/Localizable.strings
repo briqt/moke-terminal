@@ -12,7 +12,7 @@
 "address" = "Host address";
 "port" = "Port";
 "connect" = "Connect";
-"login" = "Sign in";
+"login" = "Sign In";
 "password" = "Password";
 "verify" = "Verify Host Identity";
 "trust" = "Trust and Connect";

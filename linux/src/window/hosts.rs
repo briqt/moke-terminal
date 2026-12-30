@@ -14,6 +14,7 @@ pub(super) struct Hosts {
     pub back: gtk::Button,
     pub add: gtk::Button,
     header: gtk::Box,
+    pub files: gtk::MenuButton,
     pub editor_back: gtk::Button,
     pub editor_title: gtk::Label,
     pub filter: gtk::SearchEntry,
@@ -195,7 +196,14 @@ impl Hosts {
             .build();
         header.append(&title);
         header.append(&back);
-        header.append(&add);
+        let files = gtk::MenuButton::builder()
+            .icon_name("pan-down-symbolic")
+            .build();
+        let actions = gtk::Box::new(Horizontal, 0);
+        actions.add_css_class("linked");
+        actions.append(&add);
+        actions.append(&files);
+        header.append(&actions);
         let filter = gtk::SearchEntry::builder()
             .placeholder_text(tr("Search hosts", "搜索主机"))
             .hexpand(true)
@@ -258,6 +266,7 @@ impl Hosts {
             back,
             add,
             header,
+            files,
             editor_back,
             editor_title,
             filter,

@@ -68,18 +68,28 @@ fn word<'a>(value: &'a Value, key: &str) -> &'a str {
 
 impl Window {
     pub(super) fn install_imports(self: &Rc<Self>) {
+        let label = tr(
+            "Import SSH configuration from a file…",
+            "从文件导入 SSH 配置…",
+        );
         let file = gtk::Button::builder()
-            .icon_name("document-open-symbolic")
-            .tooltip_text(tr("Import SSH configuration from a file…", "从文件导入 SSH 配置…"))
+            .label(label)
+            .css_classes(["flat"])
             .build();
+        let menu = gtk::Popover::new();
+        menu.set_child(Some(&file));
+        self.controls.hosts.files.set_popover(Some(&menu));
+        self.controls.hosts.files.set_tooltip_text(Some(label));
         file.connect_clicked(glib::clone!(
             #[weak(rename_to=ui)]
             self,
-            move |_| ui.pick_import()
+            #[weak]
+            menu,
+            move |_| {
+                menu.popdown();
+                ui.pick_import();
+            }
         ));
-        if let Some(header) = self.controls.hosts.add.parent().and_downcast::<gtk::Box>() {
-            header.append(&file);
-        }
     }
 
     pub(super) fn import_menu(
@@ -109,7 +119,25 @@ impl Window {
                 ui.show_import(Some(name.clone()), Vec::new());
             }
         ));
-        menu.set_child(Some(&button));
+        let detail = gtk::Button::builder()
+            .label(tr("SSH host details", "SSH 主机详情"))
+            .css_classes(["flat"])
+            .build();
+        let entry = card.clone();
+        detail.connect_clicked(glib::clone!(
+            #[weak(rename_to=ui)]
+            self,
+            #[weak]
+            menu,
+            move |_| {
+                menu.popdown();
+                ui.show_config_details(&entry);
+            }
+        ));
+        let options = gtk::Box::new(Vertical, 0);
+        options.append(&detail);
+        options.append(&button);
+        menu.set_child(Some(&options));
         menu.connect_closed(|p| p.unparent());
         menu.popup();
     }
