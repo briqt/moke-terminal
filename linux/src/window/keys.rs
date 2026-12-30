@@ -336,6 +336,8 @@ impl Window {
         keys.records.replace(records);
         let _quiet = keys.choose.freeze_notify();
         keys.choose.set_model(Some(&labels));
+        // Without a choice the row turns itself off, and with it the button that adds the first key.
+        keys.choose.set_sensitive(true);
         keys.set_key(&id);
     }
     fn remove_key(self: &Rc<Self>) {

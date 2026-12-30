@@ -2113,6 +2113,13 @@ fn hosts_parity() {
     assert!(!c.hosts.editing_page() && ui.window.visible_dialog().is_none());
 
     proxy_port(&ui, &dir);
+    // The first key is added from the list that has none yet.
+    c.hosts.add.emit_clicked();
+    c.keys.auth.set_selected(1);
+    until("no keys", || c.keys.pending.get().is_none());
+    assert!(c.keys.records.borrow().is_empty() && c.keys.add.is_sensitive());
+    c.keys.auth.set_selected(0);
+    ui.show_browse_page();
 
     // 3. Create Telnet host: verify port linkage 22->23->22, custom port preserved, SSH fields hidden.
     c.hosts.add.emit_clicked();
