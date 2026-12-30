@@ -235,3 +235,8 @@
 "latestHost" = "Currently Saved Host";
 "loadSaved" = "Use Saved Details";
 "keepDraft" = "Keep Current Changes";
+"undoClose" = "Undo Close";
+"duplicateSession" = "Duplicate Session";
+"hostSessions" = "Remote Sessions on This Host…";
+"renameRemote" = "Rename Remote Session";
+"closeTab" = "Close Session";

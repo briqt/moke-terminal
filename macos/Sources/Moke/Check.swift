@@ -502,6 +502,22 @@ import Network
         log("Running asks, cancellation and Control-C passed")
         command("mkdir -p test-cwd && cd test-cwd && printf 'changed %s\\n' directory")
         try wait("new directory") { text.contains("changed directory") && original.sessionTitle == "test-cwd" }
+        let menu = workspace.sessionMenu(original, anchor: workspace.sidebar.view)
+        guard let copy = menu.items.first(where: { $0.title == label("duplicateSession") }) else {
+            throw Failure.failed("duplicate command")
+        }
+        menu.performActionForItem(at: menu.index(of: copy))
+        try wait("duplicate directory") { workspace.current !== original && workspace.current?.sessionTitle.hasPrefix("test-cwd") == true && workspace.current?.openID == nil }
+        let duplicate = workspace.current
+        let firstAttempt = duplicate?.attempt
+        workspace.closeCurrent()
+        try wait("closed duplicate") { workspace.current !== duplicate && !workspace.closed.button.isHidden && workspace.terminal.image != nil }
+        try capture(workspace, directory.appendingPathComponent("undo.png"))
+        workspace.closed.button.performClick(nil)
+        try wait("undo restores session") { workspace.current === duplicate && workspace.current?.attempt == firstAttempt }
+        workspace.closeCurrent()
+        try wait("close copy") { workspace.current !== duplicate }
+        workspace.select(original)
         try checkExitDuringClose(workspace) { text.contains("closing running") }
         workspace.select(original)
         try checkPasteQuestion(workspace, directory) { text }

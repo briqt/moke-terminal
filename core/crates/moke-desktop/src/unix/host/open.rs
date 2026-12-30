@@ -39,7 +39,7 @@ impl From<&'static str> for Refused {
 }
 
 impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
-    pub(super) fn begin(&mut self, c: Command) -> Result<()> {
+    pub(super) fn begin(&mut self, mut c: Command) -> Result<()> {
         let view = c.view;
         let mut old = None;
         if c.op == Op::Open {
@@ -48,7 +48,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             }
             self.high = view;
             if c.args.get("duplicate").is_some() {
-                return Err("unsupported");
+                self.copy_shell(&mut c.args)?;
             }
         } else if self.starting.contains_key(&view) || self.chosen_for(view) {
             return Err("busy");
@@ -144,7 +144,8 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             && let Found::Host(host) = &found
             && host.card["tmux"] == true
             && let Some(existing) = self.panes.values().find(|p| {
-                !p.cancelled()
+                !self.hidden.contains_key(&p.view)
+                    && !p.cancelled()
                     && p.link()
                         .is_some_and(|l| l.pending() && !l.changed() && l.host.same_route(host))
             })
@@ -315,6 +316,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                     && args.get("sourceAttempt").is_none_or(|a| *a == p.attempt)
             })
             .and_then(|p| p.process.clone());
+        let duplicate = args["duplicate"].is_u64();
         let explicit = args.get("shell").map(|s| s.as_str().map(str::to_owned));
         let isolated = self.isolated_home.clone();
         let locale = self.locale.clone();
@@ -326,7 +328,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             };
             blocking(move || {
                 let data = files.settings().unwrap_or(known);
-                let at_home = data["newTabAtHome"] == true;
+                let at_home = !duplicate && data["newTabAtHome"] == true;
                 let directory = directory.filter(|_| !at_home);
                 if let Some(home) = &isolated {
                     let shell = profile::TEST_SHELL;
@@ -359,9 +361,11 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                     .ok_or("launch.start")?;
                 let shell = catalog.shells.iter().find(|s| &s.id == id);
                 let shell = shell.ok_or("launch.start")?;
-                let start = Start::Tab {
-                    at_home,
-                    current: directory.as_deref().and_then(|p| p.to_str()),
+                let current = directory.as_deref().and_then(|p| p.to_str());
+                let start = if duplicate {
+                    Start::Split(current)
+                } else {
+                    Start::Tab { at_home, current }
                 };
                 Launch::selected(shell, start, false, version, &locale).map_err(|_| "launch.start")
             })

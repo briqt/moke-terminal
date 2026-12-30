@@ -235,3 +235,8 @@
 "latestHost" = "当前保存的主机";
 "loadSaved" = "使用已保存的内容";
 "keepDraft" = "保留当前修改";
+"undoClose" = "撤销关闭";
+"duplicateSession" = "复制会话";
+"hostSessions" = "此主机的远端会话…";
+"renameRemote" = "重命名远端会话";
+"closeTab" = "关闭会话";

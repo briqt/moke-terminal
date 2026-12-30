@@ -129,30 +129,6 @@ impl Window {
         editor
     }
 
-    pub(super) fn row_menu(self: &Rc<Self>, view: u64, row: &adw::ActionRow, x: f64, y: f64) {
-        let menu = gtk::Popover::new();
-        menu.set_parent(row);
-        menu.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
-        let rename = gtk::Button::with_label(tr("Edit title", "修改标题"));
-        rename.add_css_class("flat");
-        rename.set_sensitive(self.panes.borrow().iter().any(|p| {
-            p.view == view && p.session["title"].is_string() && p.session["stage"] != "selecting"
-        }));
-        rename.connect_clicked(glib::clone!(
-            #[weak(rename_to=ui)]
-            self,
-            #[weak]
-            menu,
-            move |_| {
-                menu.popdown();
-                ui.edit_title(view);
-            }
-        ));
-        menu.set_child(Some(&rename));
-        menu.connect_closed(|p| p.unparent());
-        menu.popup();
-    }
-
     pub(super) fn edit_title(&self, view: u64) -> bool {
         let panes = self.panes.borrow();
         let Some(pane) = panes.iter().find(|p| {

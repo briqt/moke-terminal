@@ -221,6 +221,33 @@ impl Window {
         true
     }
 
+    pub(super) fn browse_session(self: &Rc<Self>, view: u64, rename: Option<Value>) {
+        if !self.select(view) {
+            return;
+        }
+        self.controls.remote.browse.set(true);
+        self.refresh();
+        if let Some(item) = rename {
+            let Some(session) = self
+                .panes
+                .borrow()
+                .iter()
+                .find(|p| p.view == view)
+                .map(|p| p.session.clone())
+            else {
+                return;
+            };
+            self.remote_name(
+                Rc::new(Choice {
+                    source: self.focus.get(),
+                    session,
+                }),
+                Some(item),
+                None,
+            );
+        }
+    }
+
     /// Asks for a name, or goes on with one that was not sent for a reason.
     fn remote_name(
         self: &Rc<Self>,

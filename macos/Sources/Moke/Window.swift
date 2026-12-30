@@ -17,6 +17,8 @@ import CMoke
     let host: Host
     private let transport: TransportWatch
     let sidebar = Sidebar()
+    let closed = ClosedTabs()
+    var canOperate: Bool { !closing && !checking }
     let split = NSSplitViewController()
     let content = NSViewController()
     let side: NSSplitViewItem
@@ -100,6 +102,8 @@ import CMoke
             self, selector: #selector(refreshAppearance),
             name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
         refreshAppearance()
+        closed.install(self)
+        sidebar.sessionMenu = { [weak self] row, anchor in self?.sessionMenu(row, anchor: anchor) }
         sidebar.otherSessions = { [weak self] row, anchor in self?.showOthers(row, anchor) }
         sidebar.showHosts = { [weak self] in self?.connect() }
         sidebar.rename = { [weak self] row in self?.editTitle(row) }
@@ -155,17 +159,20 @@ import CMoke
     }
 
     @objc func newShell() { open(nil) }
-    func open(_ target: Payload?, shell: String? = nil) {
+    func open(_ target: Payload?, shell: String? = nil, duplicate: SessionRow? = nil) {
         guard !closing, !checking else { return }
         if let target, target.fromConfig && (!target.isConfigHost || target.string("mode") != "native") { return }
         nextView += 1
         let previous = current
-        let row = SessionRow(nextView, host: target, shell: shell)
+        let row = SessionRow(nextView, host: target, shell: shell ?? duplicate?.shellID)
         rows.append(row)
         select(row)
         var command: Payload = ["op":"open", "view":row.id]
         if let target { command["host"] = target.reference }
-        else {
+        else if let duplicate {
+            command["duplicate"] = duplicate.id
+            command["sourceAttempt"] = duplicate.attempt
+        } else {
             if let shell, !shell.isEmpty { command["shell"] = shell }
             if let previous, previous.hostID == nil {
                 command["after"] = previous.id
@@ -322,7 +329,14 @@ import CMoke
             if !inactive && !checking && !closing { hostsPage?.refreshSource() }
             return
         }
-        guard !closing, let row = rows.first(where: { $0.id == message.number("view") }) else { return }
+        let view = message.number("view")
+        if message.string("event") == "exit", closed.take(view) != nil { return }
+        if message.string("event") == "reopened", let (index, row) = closed.take(view) {
+            rows.insert(row, at: min(index, rows.count))
+            if !checking && hostsPage == nil { select(row) } else { updateSidebar() }
+            return
+        }
+        guard !closing, let row = rows.first(where: { $0.id == view }) else { return }
         let value = message["value"] as? Payload ?? [:]
         switch message.string("event") {
         case "find":
@@ -463,7 +477,10 @@ import CMoke
                   accept: { [weak self] in answer.give(true); self?.dismiss() },
                   reject: { [weak self] in self?.dismiss() })
             paste = answer
-        case "exit":
+        case "exit", "hidden":
+            if message.string("event") == "hidden", let index = rows.firstIndex(of: row) {
+                closed.hide(row, at: index)
+            }
             if let picker = remotePopup?.contentViewController?.view as? RemotePicker, picker.source === row { remotePopup?.close() }
             rows.removeAll { $0 === row }
             if current === row {
@@ -523,6 +540,7 @@ import CMoke
     @objc func toggleSidebar() {
         guard !checking else { return }
         side.isCollapsed.toggle()
+        closed.layout()
         if !narrow { prefersSidebar = !side.isCollapsed }
     }
     func windowDidResize(_ note: Notification) { updateSidebarWidth(); feedback.position() }
@@ -533,6 +551,7 @@ import CMoke
         if compact != narrow {
             narrow = compact
             side.isCollapsed = narrow || !prefersSidebar
+            closed.layout()
         }
     }
     func windowDidResignKey(_ note: Notification) {
@@ -979,7 +998,7 @@ extension Workspace {
         return picker
     }
 
-    private func showOthers(_ row: SessionRow, _ anchor: NSView) {
+    func showOthers(_ row: SessionRow, _ anchor: NSView, rename: Payload? = nil) {
         guard !checking, !closing, rows.contains(row), row.otherSource else { return }
         remotePopup?.close()
         let picker = remotePicker(row, inline: false)
@@ -991,7 +1010,7 @@ extension Workspace {
         popup.contentSize = NSSize(width: 430, height: 380)
         remotePopup = popup
         popup.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxX)
-        picker.showFocus()
+        if let rename { picker.beginEditing(rename) } else { picker.showFocus() }
     }
 
     private func chooseRemote(_ picker: RemotePicker, _ operation: RemoteAction, _ generation: UInt64) {

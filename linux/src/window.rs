@@ -8,6 +8,7 @@ mod hint;
 mod hosts;
 mod keys;
 mod launcher;
+mod operations;
 mod pointer;
 mod remote;
 mod reports;
@@ -130,6 +131,7 @@ pub struct Window {
     transport: RefCell<Option<transport::Watch>>,
     controls: controls::Controls,
     panes: RefCell<Vec<Pane>>,
+    closed: RefCell<operations::ClosedTabs>,
     size: Cell<Option<Size>>,
     focus: Cell<Focus>,
     sequence: Cell<u64>,
@@ -275,6 +277,7 @@ impl Window {
             messages: RefCell::default(),
             controls: controls::Controls::new(),
             panes: RefCell::default(),
+            closed: RefCell::default(),
             size: Cell::default(),
             focus: Cell::default(),
             sequence: Cell::default(),
@@ -436,6 +439,15 @@ impl Window {
     }
 
     fn open_target(self: &Rc<Self>, card: Option<Value>, shell: Option<&str>) {
+        self.open_from(card, shell, None);
+    }
+
+    fn open_from(
+        self: &Rc<Self>,
+        card: Option<Value>,
+        shell: Option<&str>,
+        duplicate: Option<(u64, u64)>,
+    ) {
         if self.closing.get() || self.checking.get().is_some() {
             return;
         }
@@ -454,7 +466,10 @@ impl Window {
         if let Some(id) = shell {
             command["shell"] = id.into();
         }
-        if card.is_none() && from.view != 0 {
+        if let Some((id, attempt)) = duplicate {
+            command["duplicate"] = id.into();
+            command["sourceAttempt"] = attempt.into();
+        } else if card.is_none() && from.view != 0 {
             command["after"] = from.view.into();
             command["sourceAttempt"] = from.attempt.into();
         }
@@ -590,13 +605,19 @@ impl Window {
         self.select(target);
     }
     fn remove(self: &Rc<Self>, view: u64) {
-        let (pane, next) = {
+        self.detach(view);
+    }
+
+    fn detach(self: &Rc<Self>, view: u64) -> Option<(usize, Pane)> {
+        let (i, pane, next) = {
             let mut panes = self.panes.borrow_mut();
-            let Some(i) = panes.iter().position(|p| p.view == view) else {
-                return;
-            };
+            let i = panes.iter().position(|p| p.view == view)?;
             let pane = panes.remove(i);
-            (pane, panes.get(i).or_else(|| panes.last()).map(|p| p.view))
+            (
+                i,
+                pane,
+                panes.get(i).or_else(|| panes.last()).map(|p| p.view),
+            )
         };
         self.list.remove(&pane.row);
         if let Some((id, target)) = self.checking.get()
@@ -615,6 +636,7 @@ impl Window {
                 self.shutdown();
             }
         }
+        Some((i, pane))
     }
     fn refresh(self: &Rc<Self>) {
         let mut f = self.focus.get();
@@ -737,6 +759,10 @@ impl Window {
         let kind = event["event"].as_str().unwrap_or_default();
         if kind == "configChanged" {
             self.reload_sources();
+            return;
+        }
+        if self.undo_event(kind, view) {
+            self.update_host_cards();
             return;
         }
         if kind == "exit" {

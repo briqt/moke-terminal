@@ -140,7 +140,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         }
         let panes = self.panes.values_mut();
         let asked: Vec<_> = panes
-            .filter(|p| view == 0 || p.view == view)
+            .filter(|p| !self.hidden.contains_key(&p.view) && (view == 0 || p.view == view))
             .map(|p| tokio::spawn(p.foreground()))
             .collect();
         let shared = self.shared.clone();

@@ -1,0 +1,93 @@
+// Copyright (C) 2026 briqt
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import AppKit
+
+@MainActor final class SessionAction: NSMenuItem {
+    private let run: () -> Void
+    init(_ title: String, run: @escaping () -> Void) {
+        self.run = run
+        super.init(title: title, action: #selector(invoke), keyEquivalent: "")
+        target = self
+    }
+    required init(coder: NSCoder) { fatalError() }
+    @objc private func invoke() { run() }
+}
+
+/// Only the host decides when the live session expires. Keep its row until then.
+@MainActor final class ClosedTabs {
+    private var saved: [(Int, SessionRow)] = []
+    let button = HostButton(label("undoClose"))
+    private let compact = HostButton(label("undoClose"))
+    private weak var side: NSSplitViewItem?
+
+    func layout() {
+        button.isHidden = saved.isEmpty
+        compact.isHidden = saved.isEmpty || side?.isCollapsed != true
+    }
+
+    func install(_ workspace: Workspace) {
+        side = workspace.side
+        (workspace.sidebar.view as? NSStackView)?.addArrangedSubview(button)
+        compact.translatesAutoresizingMaskIntoConstraints = false
+        let view = workspace.content.view
+        view.addSubview(compact)
+        NSLayoutConstraint.activate([
+            compact.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 12),
+            compact.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -12)
+        ])
+        layout()
+        button.invoke = { [weak self, weak workspace] in
+            guard let self, let workspace, let (_, row) = self.saved.last else { return }
+            workspace.host.send(["op":"undo", "view":row.id])
+        }
+        compact.invoke = button.invoke
+    }
+
+    func hide(_ row: SessionRow, at index: Int) {
+        saved.append((index, row))
+        layout()
+    }
+
+    func take(_ id: UInt64) -> (Int, SessionRow)? {
+        guard let index = saved.firstIndex(where: { $0.1.id == id }) else { return nil }
+        let entry = saved.remove(at: index)
+        layout()
+        return entry
+    }
+}
+
+extension Workspace {
+    func sessionMenu(_ row: SessionRow, anchor: NSView) -> NSMenu {
+        let menu = NSMenu()
+        let attempt = row.attempt
+        func item(_ text: String, _ action: @escaping (Workspace, SessionRow) -> Void) {
+            menu.addItem(SessionAction(label(text)) { [weak self, weak row] in
+                guard let self, let row, self.rows.contains(row), row.attempt == attempt,
+                      self.canOperate else { return }
+                action(self, row)
+            })
+        }
+        if !row.selecting { item("editTitle") { $0.sidebar.rename?($1) } }
+        if row.target == nil {
+            item("duplicateSession") { $0.open(nil, duplicate: $1) }
+        } else if row.otherSource {
+            menu.addItem(.separator())
+            item("hostSessions") { $0.showOthers($1, anchor) }
+            if let own = row.remote.item(row.remote.ownToken), own["canManage"] as? Bool == true {
+                item("renameRemote") { workspace, source in
+                    guard let current = source.remote.item(source.remote.ownToken),
+                          current.string("token") == own.string("token"),
+                          current.string("name") == own.string("name") else { return }
+                    workspace.showOthers(source, anchor, rename: current)
+                }
+            }
+        }
+        menu.addItem(.separator())
+        item("closeTab") { workspace, source in
+            workspace.select(source)
+            if workspace.current === source { workspace.closeCurrent() }
+        }
+        return menu
+    }
+}

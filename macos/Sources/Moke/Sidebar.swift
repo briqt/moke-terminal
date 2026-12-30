@@ -160,9 +160,7 @@ func label(_ key: String) -> String { NSLocalizedString(key, comment: "") }
     }
     private let outline = Sessions()
     var rename: ((SessionRow) -> Void)?
-    @objc private func editTitle(_ sender: NSMenuItem) {
-        if let row = sender.representedObject as? SessionRow { rename?(row) }
-    }
+    var sessionMenu: ((SessionRow, NSView) -> NSMenu?)?
     @objc private func doubleClick() {
         guard outline.clickedRow >= 0, let row = outline.item(atRow: outline.clickedRow) as? SessionRow else { return }
         rename?(row)
@@ -187,11 +185,8 @@ func label(_ key: String) -> String { NSLocalizedString(key, comment: "") }
         outline.target = self
         outline.doubleAction = #selector(doubleClick)
         outline.context = { [weak self] row in
-            let menu = NSMenu()
-            let edit = menu.addItem(withTitle: label("editTitle"), action: #selector(Sidebar.editTitle(_:)), keyEquivalent: "")
-            edit.target = self
-            edit.representedObject = row
-            return menu
+            guard let self else { return NSMenu() }
+            return sessionMenu?(row, outline) ?? NSMenu()
         }
         outline.backgroundColor = .clear
         outline.indentationPerLevel = 12

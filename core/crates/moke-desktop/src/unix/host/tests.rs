@@ -1047,8 +1047,8 @@ fn a_keyring_that_does_not_answer_holds_up_nothing_else() {
     p.answers(second, "another");
     let first = p.show(1);
     p.answers(first, "back");
-    assert_eq!(p.call(json!({"op":"close","view":1}))["status"], "ok");
-    assert_eq!(p.gone, [1]);
+    assert_eq!(p.call(json!({"op":"close","view":1}))["data"]["undo"], true);
+    assert_eq!(p.call(json!({"op":"undo","view":1}))["status"], "ok");
     let second = p.show(3);
     p.answers(second, "still");
     assert!(!p.replies.contains_key(&list) && !p.replies.contains_key(&open));
@@ -1545,4 +1545,38 @@ fn local_shells_report_command_and_session_shell_id() {
     let _focus = p.shell(1);
     assert_eq!(p.rows[&1]["source"], "local");
     assert_eq!(p.rows[&1]["shell"], id);
+}
+
+#[test]
+fn a_duplicate_starts_in_the_same_directory_and_undo_keeps_the_original_process() {
+    let mut p = Probe::new("undo");
+    let original = p.shell(1);
+    p.enter(original, "cd api && held=preserved && echo here''now");
+    p.until("changed directory", |p| p.shown.1.contains("herenow"));
+    let duplicated =
+        p.call(json!({"op":"open","view":2,"duplicate":1,"sourceAttempt":original.attempt}));
+    assert_eq!(duplicated["status"], "ok", "{duplicated}");
+    let copy = p.show(2);
+    p.enter(copy, "echo directory-$PWD");
+    p.until("copy in api", |p| {
+        p.shown.0 == 2 && p.shown.1.contains("/api")
+    });
+    let result = p.call(json!({"op":"close","view":1}));
+    assert_eq!(result["data"]["undo"], true);
+    assert_eq!(
+        p.call(json!({"op":"close","view":2,"requireUndo":true}))["code"],
+        "last"
+    );
+    assert_eq!(p.call(json!({"op":"undo","view":1}))["status"], "ok");
+    assert_eq!(p.call(json!({"op":"undo","view":1}))["code"], "expired");
+    let back = p.show(1);
+    assert_eq!(back.attempt, original.attempt);
+    p.enter(back, "echo same-$held");
+    p.until("original shell still running", |p| {
+        p.shown.1.contains("same-preserved")
+    });
+    assert_eq!(p.call(json!({"op":"close","view":1}))["data"]["undo"], true);
+    p.until("closed shell retired", |p| p.gone.contains(&1));
+    assert_eq!(p.call(json!({"op":"undo","view":1}))["code"], "expired");
+    p.quit();
 }

@@ -239,7 +239,7 @@ enum RemoteAction {
         if editing { editing = false; renaming = nil; error = ""; filter(); showFocus() }
         else { close?() }
     }
-    private func beginEditing(_ item: Payload?) {
+    func beginEditing(_ item: Payload?) {
         guard !pending, item?["canManage"] as? Bool == true || (item == nil && list.canCreate) else { return }
         renaming = item
         editing = true

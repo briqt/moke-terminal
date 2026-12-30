@@ -8,6 +8,7 @@ mod choices;
 mod find;
 mod mouse;
 mod open;
+mod operations;
 mod pane;
 mod paste;
 mod profile;
@@ -431,6 +432,7 @@ struct Window<'a, W> {
     tx: mpsc::Sender<Work>,
     locale: String,
     isolated_home: Option<PathBuf>,
+    hidden: HashMap<u64, Instant>,
     high: u64,
     attempt: u64,
     failed: HashMap<u64, Value>,
@@ -466,6 +468,7 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
             tx,
             locale: String::new(),
             isolated_home: None,
+            hidden: HashMap::new(),
             high: 0,
             attempt: 0,
             failed: HashMap::new(),
@@ -494,7 +497,10 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
         let mut directory = desktop.catalog.directory();
         while !self.shared.events.closing.load(Ordering::Acquire) {
             let waits = self.panes.values().filter_map(|p| p.wait.as_ref());
-            let wake = waits.map(|w| w.wake()).min();
+            let wake = waits
+                .map(|w| w.wake())
+                .chain(self.hidden.values().copied())
+                .min();
             let work = tokio::select! {
                 Ok(()) = remote.changed() => Work::Check,
                 Ok(()) = directory.changed() => {
@@ -563,6 +569,9 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
                 }
             }
             Work::Surface(focus, size) => {
+                if self.hidden.contains_key(&focus.view) {
+                    return;
+                }
                 if focus.view != self.active.view || focus.binding != self.active.binding {
                     if focus.view != 0 && focus.binding <= self.active.binding {
                         return;
@@ -664,6 +673,9 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
 
     async fn execute(&mut self, c: Command) -> Result<Reply> {
         let view = c.view;
+        if c.op != Op::Undo && self.hidden.contains_key(&view) {
+            return Err("closed");
+        }
         match c.op {
             Op::TelnetCoding => self.telnet_coding(&c),
             Op::ControlLogin => self.login_control(c),
@@ -766,23 +778,8 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
             }
             Op::SelectAll | Op::Copy | Op::CopyDone => self.copy_command(&c).await.map(Reply::Now),
             Op::Foreground => self.foreground(&c).map(|()| Reply::Later),
-            Op::Close => {
-                if let Some(p) = self.panes.get_mut(&view)
-                    && let Some(l) = p.link().filter(|l| l.enabled && !l.pending()).cloned()
-                {
-                    let token = c.args["closeToken"].as_str().ok_or("stale")?;
-                    if c.args["attempt"] != p.attempt
-                        || !p.proof.take().is_some_and(|proof| proof.accepts(token, &l))
-                    {
-                        return Err("stale");
-                    }
-                }
-                if self.remove(view, "closed", Some(c.id)).await {
-                    Ok(Reply::Later)
-                } else {
-                    Err("missing")
-                }
-            }
+            Op::Close => self.close_tab(c).await,
+            Op::Undo => self.undo_close(view),
             Op::PasteDecision => self.decide_paste(&c).await.map(|()| Reply::Now(None)),
             _ => Err("unsupported"),
         }
@@ -820,6 +817,7 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
 
     async fn refresh(&mut self) {
         while self.ending.try_join_next().is_some() {}
+        self.expire_tabs().await;
         self.give_up().await;
         let active = self.active;
         let sample = self.panes.get(&active.view).map(|p| p.context.sample);
@@ -902,6 +900,7 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
 
     /// Takes a view away. False if there is none. The command is answered when nothing is left.
     async fn remove(&mut self, view: u64, why: &str, command: Option<u64>) -> bool {
+        self.hidden.remove(&view);
         let starting = self.starting.remove(&view);
         let failed = self.failed.remove(&view).is_some();
         let mut pane = self.panes.remove(&view);

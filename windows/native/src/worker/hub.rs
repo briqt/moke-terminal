@@ -8,6 +8,7 @@ mod remote;
 mod transport;
 mod window;
 use crate::preferences::{self, Answer, Job, Reply};
+use moke_desktop::operations::{self, Source};
 use moke_desktop::remote::upload::Uploads;
 use std::{task::Poll, time::Duration};
 use tokio::time::Instant;
@@ -790,34 +791,21 @@ impl Hub {
                 let mut target = None;
                 if op == Op::Open {
                     let duplicate = job.args["duplicate"].as_u64();
-                    if let Some(source) = duplicate
+                    let source = duplicate
                         .or(after)
-                        .and_then(|v| self.index(v))
-                        .map(|i| &self.views[i])
+                        .and_then(|id| self.index(id))
+                        .map(|i| &self.views[i]);
+                    let origin = source.map(|v| Source {
+                        remote: v.login.is_some(),
+                        shell: v.item["id"].as_str(),
+                    });
+                    if let Some(field) = operations::open_from(&mut job.args, origin)?
+                        && let Some(source) = source
                     {
-                        if source.login.is_some() {
-                            if duplicate.is_some() {
-                                return Err("unsupported");
-                            }
-                        } else if duplicate.is_some() {
-                            if source.item["id"].as_str().is_none() {
-                                return Err("busy");
-                            }
-                            job.args["shell"] = source.item["id"].clone();
+                        job.args[field] = json!(source.visible_directory());
+                        if source.shell.is_some() {
+                            target = Some(probe::Target::new(source));
                         }
-                        if source.login.is_none() && job.args["directory"].is_null() {
-                            let field = if duplicate.is_some() {
-                                "directory"
-                            } else {
-                                "current"
-                            };
-                            job.args[field] = json!(source.visible_directory());
-                            if source.shell.is_some() {
-                                target = Some(probe::Target::new(source));
-                            }
-                        }
-                    } else if duplicate.is_some() {
-                        return Err("missing");
                     }
                 }
                 let i = if op == Op::Restart {
@@ -949,12 +937,7 @@ impl Hub {
                     .count()
                     > 1;
                 let v = &mut self.views[i];
-                if v.expires.is_some() {
-                    return Err("closed");
-                }
-                if !undo && job.args["requireUndo"] == true {
-                    return Err("last");
-                }
+                let undo = operations::can_defer(v.expires, undo, job.args["requireUndo"] == true)?;
                 v.window = 0;
                 if let Some(shell) = &v.shell {
                     shell.session.moved_on();
@@ -981,7 +964,7 @@ impl Hub {
                     v.stage = "disconnected";
                 }
                 if undo {
-                    v.expires = Some(Instant::now() + Duration::from_secs(5))
+                    v.expires = Some(operations::deadline())
                 } else {
                     v.discard(kernel).await;
                     v.removed = true;
@@ -991,9 +974,7 @@ impl Hub {
             Op::Undo => {
                 let i = self.index(view).ok_or("expired")?;
                 let v = &mut self.views[i];
-                if v.expires.is_none_or(|at| at <= Instant::now()) {
-                    return Err("expired");
-                }
+                operations::undo(v.expires)?;
                 v.expires = None;
                 v.last = Value::Null;
             }
