@@ -1100,6 +1100,10 @@ import Network
         let ways = workspace.feedback.subviews.compactMap { $0 as? NSButton }
         try require(ways.map(\.title) == [label("close"), label("hosts")], "ways on without a host")
         try capture(workspace, directory.appendingPathComponent("missing-host.png"))
+        for button in ways {
+            let clear = try contrast(button, in: workspace.feedback)
+            try require(clear >= 4.5, "\(button.title) can be read, \(clear)")
+        }
         ways[1].performClick(nil)
         try require(workspace.hostsPage != nil, "hosts from there")
         try wait("a section each") {
@@ -1369,6 +1373,24 @@ import Network
         try require(row.attempt == attempt + 1, "next attempt")
         try live("shell that ended at once")
         try wait("usable after all") { row.stage == "ready" && workspace.terminal.acceptsInput }
+    }
+
+    /// How well the words on a button stand out from it, from 1 to 21.
+    private static func contrast(_ button: NSButton, in view: NSView) throws -> CGFloat {
+        guard let picture = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { throw Failure.failed("button") }
+        view.cacheDisplay(in: view.bounds, to: picture)
+        let scale = CGFloat(picture.pixelsWide) / view.bounds.width, area = button.frame.insetBy(dx: 6, dy: 4)
+        var low: CGFloat = 1, high: CGFloat = 0
+        for x in Int(area.minX * scale)..<Int(area.maxX * scale) {
+            for y in Int((view.bounds.height - area.maxY) * scale)..<Int((view.bounds.height - area.minY) * scale) {
+                guard let color = picture.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                func linear(_ c: CGFloat) -> CGFloat { c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
+                let light = 0.2126 * linear(color.redComponent) + 0.7152 * linear(color.greenComponent) + 0.0722 * linear(color.blueComponent)
+                low = min(low, light)
+                high = max(high, light)
+            }
+        }
+        return (high + 0.05) / (low + 0.05)
     }
 
     private static func checkFingerprintNotice(_ workspace: Workspace, _ row: SessionRow) throws {

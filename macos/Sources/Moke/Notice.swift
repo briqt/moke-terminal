@@ -111,9 +111,17 @@ import CMoke
         for button in actions { button.removeFromSuperview() }
         actions = buttons
         for button in actions {
-            button.bezelStyle = .inline
-            button.controlSize = .regular
+            // An inline button of the system looks as if it couldn't be pressed. Its words are gray, and in a
+            // window behind others macOS 26 draws nothing around them.
+            button.isBordered = false
+            button.wantsLayer = true
+            button.attributedTitle = NSAttributedString(string: button.title, attributes: [
+                .font: NSFont.systemFont(ofSize: 11, weight: .bold),
+                .foregroundColor: button.isEnabled ? NSColor.labelColor : .disabledControlTextColor
+            ])
             button.sizeToFit()
+            button.setFrameSize(NSSize(width: ceil(button.frame.width) + 16, height: 20))
+            button.layer?.cornerRadius = 10
             addSubview(button)
         }
         if superview == nil { area.addSubview(self) }
@@ -133,6 +141,9 @@ import CMoke
         let name: NSAppearance.Name = dark ? .aqua : .darkAqua
         if appearance?.name != name { appearance = NSAppearance(named: name) }
         layer?.backgroundColor = NSColor(white: dark ? 0.95 : 0.13, alpha: 0.92).cgColor
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            for button in actions { button.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.18).cgColor }
+        }
         let detail = message.stringValue.contains("\n")
         message.maximumNumberOfLines = detail ? 2 : 1
         let height: CGFloat = detail ? 54 : 36
