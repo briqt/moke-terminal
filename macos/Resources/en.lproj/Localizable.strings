@@ -304,6 +304,7 @@
 "importNew" = "Save as New Host";
 "importKeys" = "Also import private keys";
 "importKeysNote" = "Private keys are stored encrypted on this device.";
+"importKeyFor" = "For %@";
 "importKeyPick" = "Import each private key or choose a saved key for the hosts shown.";
 "importChanged" = "Saved hosts or the SSH configuration changed. The list was updated. Check it before importing.";
 "importFinish" = "Done";

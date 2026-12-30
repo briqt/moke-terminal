@@ -304,6 +304,7 @@
 "importNew" = "另存为新主机";
 "importKeys" = "同时导入私钥";
 "importKeysNote" = "私钥将加密保存在本机。";
+"importKeyFor" = "用于 %@";
 "importKeyPick" = "为以下主机导入私钥，或选择已保存的密钥。";
 "importChanged" = "主机或 SSH 配置已变更，清单已更新。请确认后再导入。";
 "importFinish" = "完成";

@@ -35,7 +35,7 @@ private final class ImportDocument: NSStackView {
     private let rows = ImportDocument()
     private let scroll = NSScrollView()
     private let errorNote = NSTextField(wrappingLabelWithString: "")
-    private var fieldError: NSTextField?
+    private var fieldError: NSView?
     private weak var pathLabel: NSTextField?
     private let keys = NSButton(checkboxWithTitle: label("importKeys"), target: nil, action: nil)
     private let keyFiles = NSTextField(wrappingLabelWithString: "")
@@ -143,18 +143,22 @@ private final class ImportDocument: NSStackView {
         fieldError = nil
         errorNote.isHidden = true
         guard !message.isEmpty else { return }
-        guard let field, let index = rows.arrangedSubviews.firstIndex(of: field) else {
+        guard let field, let index = rows.arrangedSubviews.firstIndex(where: {
+            $0 === field || field.isDescendant(of: $0)
+        }) else {
             errorNote.stringValue = message
             errorNote.isHidden = false
             return
         }
         let note = line(message)
         note.textColor = .systemRed
-        rows.insertArrangedSubview(note, at: index + 1)
-        note.widthAnchor.constraint(equalTo: rows.widthAnchor).isActive = true
-        fieldError = note
+        let row = rows.arrangedSubviews[index]
+        let error: NSView = row === field ? note : keyRow(note)
+        rows.insertArrangedSubview(error, at: index + 1)
+        error.widthAnchor.constraint(equalTo: rows.widthAnchor).isActive = true
+        fieldError = error
         contentView?.layoutSubtreeIfNeeded()
-        rows.scrollToVisible(field.frame.union(note.frame))
+        rows.scrollToVisible(row.frame.union(error.frame))
     }
 
     private var disabled = [NSControl]()
@@ -166,6 +170,7 @@ private final class ImportDocument: NSStackView {
                 control.isEnabled = false
             }
             if let stack = view as? NSStackView { stack.arrangedSubviews.forEach(disable) }
+            if let grid = view as? NSGridView { grid.subviews.forEach(disable) }
         }
         if busy {
             [rows, cancel, submit, keys].forEach(disable)
@@ -384,6 +389,14 @@ private final class ImportDocument: NSStackView {
         warn(hostError(code, defaultKey: "keyRead"))
     }
 
+    private func keyRow(_ control: NSView, title: String? = nil) -> NSGridView {
+        let caption: NSView = title.map { NSTextField(labelWithString: label($0)) } ?? NSGridCell.emptyContentView
+        let grid = NSGridView(views: [[caption, control]])
+        HostFormLayout.align(grid)
+        if control is NSButton { grid.column(at: 1).xPlacement = .leading }
+        return grid
+    }
+
     private func nextKey() {
         pass.discardSecret()
         clear()
@@ -393,12 +406,13 @@ private final class ImportDocument: NSStackView {
         append(NSTextField(labelWithString: count))
         append(line(label("importKeyPick")))
         let path = file.string("path")
-        let location = line(path.isEmpty ? file.string("name") : path)
+        let names = (file["names"] as? [String] ?? []).joined(separator: " · ")
+        let source = path.isEmpty ? file.string("name") : path
+        let location = line(names.isEmpty ? source : source + "\n" + String(format: label("importKeyFor"), names))
         location.isSelectable = true
         location.lineBreakMode = .byCharWrapping
         pathLabel = location
         append(location)
-        append(line((file["names"] as? [String] ?? []).joined(separator: " · ")))
         if !summaries.isEmpty {
             saved.removeAllItems()
             for key in summaries {
@@ -413,23 +427,27 @@ private final class ImportDocument: NSStackView {
             append(NSStackView(views: [saved,use]))
         }
         if !path.isEmpty {
-            name.placeholderString = label("keyLabel")
-            name.setAccessibilityLabel(label("keyLabel"))
+            name.setAccessibilityLabel(label("hostName"))
             name.stringValue = file.string("name")
-            pass.placeholderString = label("passphrase")
             pass.setAccessibilityLabel(label("passphrase"))
             pass.target = self
             pass.action = #selector(readKey)
-            append(name)
-            append(pass)
-            append(HostButton(label("importHosts")) { [weak self] in self?.readKey() })
+            for field in [name, pass] {
+                field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+                field.cell?.isScrollable = true
+            }
+            append(keyRow(name, title: "hostName"))
+            append(keyRow(pass, title: "passphrase"))
+            let read = HostButton(label("importHosts")) { [weak self] in self?.readKey() }
+            append(keyRow(read))
         }
         if needed.count > 1 {
-            append(HostButton(label("importSkip")) { [weak self] in
+            let skip = HostButton(label("importSkip")) { [weak self] in
                 guard let self, pending == nil else { return }
                 needed.removeFirst()
                 nextKey()
-            })
+            }
+            append(keyRow(skip))
         }
         if agreed.remove(path) != nil { readKey() }
     }
