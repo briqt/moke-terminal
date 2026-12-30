@@ -119,7 +119,16 @@ struct NodeStore {
 impl Drop for NodeStore {
     fn drop(&mut self) {
         if matches!(self.nodes, Nodes::Temporary(_)) {
-            let _ = fs::remove_dir(&self.temp);
+            // A killed helper can leave its private working directories behind.
+            if let Ok(root) = OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+                .open(&self.temp)
+                && check(&root, true).is_ok()
+            {
+                let _ = cleanup(&root);
+                let _ = fs::remove_dir(&self.temp);
+            }
         }
     }
 }
@@ -188,6 +197,18 @@ fn cleanup(root: &File) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_temporary_profile_reclaims_empty_helper_directories() {
+        let data = Access::new(|| Some(ProfileData::Temporary(temporary())));
+        let options = data.options().unwrap();
+        let temp = options.temp.clone();
+        let dir = temp.join("moke-netbridge-123");
+        fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+        fs::create_dir(dir.join("ab12")).unwrap();
+        drop(options);
+        assert!(!temp.exists());
+    }
+
     #[test]
     fn nodes_exclude_other_writers_and_prove_the_key_even_without_a_catalog() {
         let root = std::env::temp_dir().join(crate::new_id().unwrap());

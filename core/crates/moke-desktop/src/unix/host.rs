@@ -459,6 +459,7 @@ struct Window<'a, W> {
     data: Access,
     /// Hosts and keys, and settings and reports, each in the order of the requests.
     directory: work::Line,
+    network_jobs: network::Jobs,
     settings: work::Line,
     /// Panes that are gone from the window and still end.
     ending: tokio::task::JoinSet<()>,
@@ -501,6 +502,7 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
     ) -> Self {
         Self {
             directory: work::Line::new(desktop.handle()),
+            network_jobs: network::Jobs::new(desktop.handle()),
             settings: work::Line::new(desktop.handle()),
             ending: Default::default(),
             starting: HashMap::new(),
@@ -1065,13 +1067,14 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
         let runtime = self.desktop.handle();
         let settings = std::mem::replace(&mut self.settings, work::Line::new(runtime));
         let directory = std::mem::replace(&mut self.directory, work::Line::new(runtime));
+        let network = std::mem::replace(&mut self.network_jobs, network::Jobs::new(runtime));
         let sessions = async {
             while self.ending.join_next().await.is_some() {}
             self.desktop.finish_guards().await;
             self.desktop.sessions.finish().await;
         };
         let hosts = async {
-            directory.finish().await;
+            tokio::join!(directory.finish(), network.finish());
             self.desktop.catalog.finish().await;
         };
         tokio::join!(sessions, hosts, settings.finish());

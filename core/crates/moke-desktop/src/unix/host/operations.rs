@@ -102,6 +102,12 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
     pub(super) fn undo_close(&mut self, view: u64) -> Result<Reply> {
         operations::undo(self.hidden.get(&view).copied())?;
         let p = self.panes.get_mut(&view).ok_or("expired")?;
+        if p.remote
+            .as_ref()
+            .is_some_and(|(login, _)| self.desktop.networks.revoked(&login.host))
+        {
+            return Err("expired");
+        }
         self.hidden.remove(&view);
         self.shared.events.notify(view, "reopened", Value::Null);
         p.status.changed = true;
