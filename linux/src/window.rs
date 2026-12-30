@@ -5,6 +5,7 @@ mod colors;
 mod controls;
 mod find;
 mod hint;
+mod hosts;
 mod keys;
 mod launcher;
 mod pointer;
@@ -740,6 +741,7 @@ impl Window {
         }
         if kind == "exit" {
             self.remove(view);
+            self.update_host_cards();
             return;
         }
         if kind == "find" {
@@ -875,6 +877,7 @@ impl Window {
             _ => return,
         }
         drop(panes);
+        self.update_host_cards();
         if self.focus.get().view == view {
             self.refresh();
         }
@@ -891,6 +894,7 @@ impl Window {
         }
         if self.control_result(id, &event)
             || self.launcher_result(id, &event)
+            || self.hosts_shells_result(id, &event)
             || self.setting_result(id, &event)
             || self.remote_result(id, &event)
             || self.copied(id, &event)
@@ -945,10 +949,13 @@ impl Window {
             if ok && connect {
                 self.open_pane(Some(event["data"].clone()));
             } else if ok {
-                self.edit_host(None);
-                self.show_form();
+                self.show_browse_page();
+                self.request_hosts_data();
             } else {
                 self.host_error(error_code(&event));
+                if !self.controls.hosts.editing_page() {
+                    self.draw_host_cards();
+                }
             }
         } else if let Some((check, view)) = self.checking.get()
             && check == id

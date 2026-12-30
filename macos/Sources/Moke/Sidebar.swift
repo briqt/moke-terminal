@@ -8,6 +8,7 @@ func label(_ key: String) -> String { NSLocalizedString(key, comment: "") }
 @MainActor final class SessionRow: NSObject {
     let id: UInt64
     let hostID: String?
+    var shellID: String
     var group: String
     var title: String
     var userTitle = ""
@@ -40,9 +41,9 @@ func label(_ key: String) -> String { NSLocalizedString(key, comment: "") }
         } else if attempt != self.attempt || restarting { return nil }
         if value["jump"] as? Bool == true {
             guard let gateway else { return nil }
-            return label("jumpHost") + " " + gateway.endpoint
+            return label("jumpHost") + " " + gateway.endpointWithPort
         }
-        return target?.endpoint
+        return target?.endpointWithPort
     }
     var prompt: Payload?
     var telnet: TelnetMenu?
@@ -89,9 +90,10 @@ func label(_ key: String) -> String { NSLocalizedString(key, comment: "") }
     var clearing = false
     var oldFingerprint = ""
     var newFingerprint = ""
-    init(_ id: UInt64, host: Payload?) {
+    init(_ id: UInt64, host: Payload?, shell: String? = nil) {
         self.id = id
         self.hostID = host?.string("id")
+        self.shellID = host == nil ? (shell ?? "") : ""
         self.target = host
         self.tmux = host?["tmux"] as? Bool == true
         self.gateway = host?["jump"] as? Payload
@@ -103,6 +105,10 @@ func label(_ key: String) -> String { NSLocalizedString(key, comment: "") }
         guard hostID == card?.string("id"), fromConfig == (card?.fromConfig == true) else { return false }
         return !fromConfig || target?.string("route") == card?.string("route")
     }
+    func representsShell(_ id: String) -> Bool {
+        guard hostID == nil else { return false }
+        return id.isEmpty || shellID == id
+    }
     func matches(_ prompt: Payload) -> Bool {
         let via = prompt["jump"] as? Bool == true
         guard let expected = via ? gateway : target else { return !via && target == nil }
@@ -110,8 +116,8 @@ func label(_ key: String) -> String { NSLocalizedString(key, comment: "") }
             expected.number("port") == prompt.number("port") && expected.string("user") == prompt.string("user")
     }
     var hopName: String {
-        if jump { return label("jumpHost") + " · " + (gateway?.endpoint ?? hostError("jumpMissing")) }
-        return target?.endpoint ?? title
+        if jump { return label("jumpHost") + " · " + (gateway?.endpointWithPort ?? hostError("jumpMissing")) }
+        return target?.endpointWithPort ?? title
     }
     var detail: String {
         if prompt != nil { return label("waitingLogin") }

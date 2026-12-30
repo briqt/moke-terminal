@@ -115,33 +115,62 @@ fn desktop_session() {
     ui.show_form();
     assert!(!screen.composing());
     let c = &ui.controls;
-    c.address
-        .set_text(&std::net::Ipv4Addr::LOCALHOST.to_string());
-    c.user.set_text(&user);
-    c.port.set_value(port.into());
-    until("host list", || c.connect.is_sensitive());
-    let row = |name: &str| {
-        let cards = c.configured.borrow();
-        let i = cards.iter().position(|h| h["name"] == name).unwrap();
-        let row = c.sources.row_at_index(i as i32).unwrap();
-        let row = row.downcast::<adw::ActionRow>().unwrap();
-        (row.is_activatable(), row.subtitle().unwrap())
+    until("host list", || {
+        c.hosts.add.is_sensitive() && c.hosts.shells_loaded.get()
+    });
+    fn labels(root: &gtk::Widget, out: &mut Vec<String>) {
+        if let Some(l) = root.downcast_ref::<gtk::Label>() {
+            out.push(l.text().to_string());
+        }
+        let mut child = root.first_child();
+        while let Some(w) = child {
+            labels(&w, out);
+            child = w.next_sibling();
+        }
+    }
+    let card_texts = || {
+        let mut out = Vec::new();
+        labels(c.hosts.sections.upcast_ref(), &mut out);
+        out
     };
-    assert!(row("sample").0);
-    let (opens, via) = row("via");
-    assert!(opens && via.contains("sample"), "{via}");
+    let texts = card_texts();
+    assert!(texts.iter().any(|t| t == tr("Local", "本机")), "{texts:?}");
+    assert!(
+        texts.iter().any(|t| t.contains("sample")),
+        "missing sample card: {texts:?}"
+    );
+    assert!(
+        texts.iter().any(|t| t == "via")
+            && texts
+                .iter()
+                .any(|t| t.contains(tr("Via", "经")) && t.contains("sample")),
+        "missing via card: {texts:?}"
+    );
     // Only ssh goes over two of them.
-    let (opens, far) = row("far");
-    assert!(!opens && far.contains(message("config.JumpChain")), "{far}");
+    assert!(
+        texts.iter().any(|t| t == "far")
+            && texts
+                .iter()
+                .any(|t| t.contains(message("config.JumpChain"))),
+        "missing blocked jump chain card: {texts:?}"
+    );
     fs::write(
         ssh.join("replacement"),
-        format!("Host changed\n  HostName localhost\n  Port {port}\n  User {user}\n  IdentityFile none\n"),
+        format!(
+            "Host changed\n  HostName localhost\n  Port {port}\n  User {user}\n  IdentityFile none\n"
+        ),
     )
     .unwrap();
     fs::rename(ssh.join("replacement"), &config).unwrap();
     until("configuration replacement", || {
         c.configured.borrow().iter().any(|h| h["name"] == "changed")
     });
+    c.hosts.add.emit_clicked();
+    assert!(c.hosts.editing_page());
+    c.address
+        .set_text(&std::net::Ipv4Addr::LOCALHOST.to_string());
+    c.user.set_text(&user);
+    c.port.set_value(port.into());
     assert_eq!(c.user.text(), user.as_str());
     c.connect.emit_clicked();
     until("fingerprint", || {
@@ -156,20 +185,23 @@ fn desktop_session() {
     cancel_login(&ui);
     ui.show_form();
     until("saved host", || {
-        c.connect.is_sensitive() && !c.cards.borrow().is_empty()
+        c.hosts.add.is_sensitive() && !c.cards.borrow().is_empty()
     });
     let saved = c.cards.borrow()[0].clone();
-    ui.edit_host(Some(saved));
+    ui.open_editor(Some(saved));
     c.name.set_text("Test");
     c.save.emit_clicked();
     until("host revision", || {
-        c.cards
-            .borrow()
-            .first()
-            .is_some_and(|h| h["name"] == "Test")
+        !c.hosts.editing_page()
+            && c.cards
+                .borrow()
+                .first()
+                .is_some_and(|h| h["name"] == "Test")
     });
     capture(&ui, &dir, "hosts.png");
+    ui.open_editor(None);
     key_actions(&ui, &dir);
+    ui.show_browse_page();
     let reference = c.cards.borrow()[0].clone();
     ui.open_pane(Some(reference));
     until("password after cancel", || {
@@ -664,7 +696,8 @@ fn multiplex_session() {
     ui.show_form();
     let c = &ui.controls;
     let r = &c.remote;
-    until("host form", || c.connect.is_sensitive());
+    until("host form", || c.hosts.add.is_sensitive());
+    c.hosts.add.emit_clicked();
     c.address
         .set_text(&std::net::Ipv4Addr::LOCALHOST.to_string());
     c.user.set_text(&env::var("MOKE_TEST_USER").unwrap());

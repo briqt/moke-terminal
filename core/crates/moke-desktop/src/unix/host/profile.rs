@@ -118,9 +118,35 @@ impl Files {
                     .unwrap_or_default()
                     .default;
                 let menu = catalog.menu(&selected, &[]);
-                let items:Vec<_>=catalog.shells.iter().filter(|s|s.program.is_some()).map(|s|
-                    json!({"id":identity(&s.id),"name":s.name.as_deref().or_else(||s.id.intrinsic_name()),"hidden":s.hidden})
-                ).collect();
+                let items: Vec<_> = catalog
+                    .shells
+                    .iter()
+                    .filter(|s| s.program.is_some())
+                    .map(|s| {
+                        let command = s
+                            .program
+                            .as_ref()
+                            .map(|p| {
+                                let path = p.to_string_lossy();
+                                match s
+                                    .raw_arguments
+                                    .as_deref()
+                                    .map(str::trim)
+                                    .filter(|a| !a.is_empty())
+                                {
+                                    Some(args) => format!("{path} {args}"),
+                                    None => path.into_owned(),
+                                }
+                            })
+                            .unwrap_or_default();
+                        json!({
+                            "id": identity(&s.id),
+                            "name": s.name.as_deref().or_else(|| s.id.intrinsic_name()),
+                            "hidden": s.hidden,
+                            "command": command,
+                        })
+                    })
+                    .collect();
                 let ids: Vec<_> = menu
                     .iter()
                     .filter_map(|t| match t {

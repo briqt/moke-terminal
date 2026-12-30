@@ -22,6 +22,7 @@ use tokio::sync::oneshot;
 
 pub struct Launch {
     pub name: String,
+    pub shell: String,
     program: Program,
     login: bool,
 }
@@ -38,6 +39,9 @@ impl Launch {
             .ok_or(io::ErrorKind::InvalidInput)?
             .to_string_lossy()
             .into_owned();
+        let id = crate::preferences::identity(&ShellId::Unix(
+            account.shell.to_string_lossy().into_owned(),
+        ));
         let program = Program {
             program: shell,
             directory: Some(account.home),
@@ -45,6 +49,7 @@ impl Launch {
         };
         Ok(Self::prepare(
             name,
+            id,
             program,
             &account.shell,
             version,
@@ -99,6 +104,7 @@ impl Launch {
         };
         Ok(Self::prepare(
             name,
+            crate::preferences::identity(&shell.id),
             program,
             &account.shell,
             version,
@@ -109,6 +115,7 @@ impl Launch {
 
     fn prepare(
         name: String,
+        shell_id: String,
         mut program: Program,
         shell: &Path,
         version: &str,
@@ -127,6 +134,7 @@ impl Launch {
         program.environment = environment.into_iter().collect();
         Self {
             name,
+            shell: shell_id,
             program,
             login,
         }
@@ -168,6 +176,9 @@ impl Launch {
         let environment = local_shell::unix_environment(env, program, directory, version, None);
         Ok(Self {
             name,
+            shell: crate::preferences::identity(&ShellId::Unix(
+                program.to_string_lossy().into_owned(),
+            )),
             login: true,
             program: Program {
                 program: program.into(),

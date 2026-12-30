@@ -80,7 +80,14 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         let (id, tx) = (c.id, self.tx.clone());
         if reference.is_null() {
             // Behind a change of the settings that was asked for before.
-            let launch = self.launch(&c.args);
+            let mut args = c.args.clone();
+            if c.op == Op::Restart
+                && args.get("shell").is_none()
+                && let Some(shell) = self.panes.get(&view).and_then(|p| p.shell.as_ref())
+            {
+                args["shell"] = shell.clone().into();
+            }
+            let launch = self.launch(&args);
             self.settings.push(async move {
                 let found = guarded(launch).await.map(Found::Shell);
                 let _ = tx.send(Work::Found(view, id, found)).await;

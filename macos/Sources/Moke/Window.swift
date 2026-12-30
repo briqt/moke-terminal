@@ -155,19 +155,22 @@ import CMoke
     }
 
     @objc func newShell() { open(nil) }
-    func open(_ target: Payload?) {
+    func open(_ target: Payload?, shell: String? = nil) {
         guard !closing, !checking else { return }
         if let target, target.fromConfig && (!target.isConfigHost || target.string("mode") != "native") { return }
         nextView += 1
         let previous = current
-        let row = SessionRow(nextView, host: target)
+        let row = SessionRow(nextView, host: target, shell: shell)
         rows.append(row)
         select(row)
         var command: Payload = ["op":"open", "view":row.id]
         if let target { command["host"] = target.reference }
-        else if let previous, previous.hostID == nil {
-            command["after"] = previous.id
-            command["sourceAttempt"] = previous.attempt
+        else {
+            if let shell, !shell.isEmpty { command["shell"] = shell }
+            if let previous, previous.hostID == nil {
+                command["after"] = previous.id
+                command["sourceAttempt"] = previous.attempt
+            }
         }
         submit(command, row: row, previous: previous)
     }
@@ -359,6 +362,7 @@ import CMoke
                 if row.prompt?.number("attempt") != attempt { row.prompt = nil }
             }
             if !value.string("title").isEmpty { row.title = value.string("title") }
+            if row.hostID == nil && !value.string("shell").isEmpty { row.shellID = value.string("shell") }
             row.userTitle = value.string("userTitle")
             row.automaticTitle = value.string("automaticTitle")
             row.idle = value.string("idle")
@@ -563,7 +567,7 @@ import CMoke
             let canSave = !trust && !passphrase && !row.fromConfig
             let retry = prompt["again"] as? Bool == true ? "\n" + hostError("passwordRejected") : ""
             password.placeholderString = label(passphrase ? "passphrase" : "password")
-            let detail = (prompt["jump"] as? Bool == true ? label("jumpHost") + " · " : "") + prompt.endpoint
+            let detail = (prompt["jump"] as? Bool == true ? label("jumpHost") + " · " : "") + prompt.endpointWithPort
             panel(trust ? label("verify") : label(passphrase ? "passphrase" : "login"),
                   detail: trust ? detail + "\n" + prompt.string("algorithm") + "\n" + prompt.string("fingerprint") + "\n" + label("verifyNote") : detail + retry,
                   fields: trust ? [] : [password], accessory: canSave ? save : nil, confirm: label(trust ? "trust" : "connect"),
@@ -726,6 +730,10 @@ import CMoke
         page.open = { [weak self, weak page] card in
             guard let self, let page, self.hostsPage === page else { return }
             self.open(card)
+        }
+        page.openShell = { [weak self, weak page] shell in
+            guard let self, let page, self.hostsPage === page else { return }
+            self.open(nil, shell: shell)
         }
         page.back = { [weak self, weak page] in
             guard let self, let page, self.hostsPage === page else { return }

@@ -22,6 +22,7 @@ pub(super) struct Pane {
     pub view: u64,
     pub attempt: u64,
     pub name: String,
+    pub shell: Option<String>,
     pub row: rows::Row,
     /// Why it was never usable. A session that worked before it ended has none.
     pub reason: Option<&'static str>,
@@ -82,8 +83,10 @@ impl Pane {
         let seed = seed(format!("local-{attempt}"), w.size, w.colors().0.table());
         let mut remote = None;
         let mut started = None;
+        let mut shell = None;
         let (id, name, session) = if let Found::Shell(launch) = found {
             let name = launch.name.clone();
+            shell = Some(launch.shell.clone());
             let (membership, connector, receipt) = launch.link_observed();
             started = Some(receipt);
             let id = seed.id.clone();
@@ -179,6 +182,7 @@ impl Pane {
             attempt,
             id,
             name,
+            shell,
             row: Default::default(),
             reason: None,
             session,
@@ -266,6 +270,8 @@ impl Pane {
                 body["oldFingerprint"] = saved.into();
                 body["newFingerprint"] = presented.into();
             }
+        } else if let Some(shell) = &self.shell {
+            body["shell"] = shell.clone().into();
         }
         if self.rolled_back != 0 {
             body["rollbackFrom"] = self.rolled_back.into();

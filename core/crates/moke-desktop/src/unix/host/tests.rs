@@ -1531,3 +1531,18 @@ fn telnet_menu_changes_live_bytes_but_reconnect_uses_the_saved_pair() {
     assert_eq!(p.rows[&1]["telnetBackspace"], "DEL");
     p.quit();
 }
+
+#[test]
+fn local_shells_report_command_and_session_shell_id() {
+    let mut p = Probe::new("shell-id");
+    let shells = p.call(json!({"op":"shells"}));
+    assert_eq!(shells["status"], "ok");
+    let items = shells["data"]["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1);
+    let id = items[0]["id"].as_str().unwrap().to_owned();
+    assert_eq!(items[0]["command"], profile::TEST_SHELL);
+    assert_eq!(shells["data"]["default"], id);
+    let _focus = p.shell(1);
+    assert_eq!(p.rows[&1]["source"], "local");
+    assert_eq!(p.rows[&1]["shell"], id);
+}

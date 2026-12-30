@@ -6,11 +6,17 @@ import CMoke
 
 extension Dictionary where Key == String, Value == Any {
     var hostName: String { string("name").isEmpty ? string("address") : string("name") }
-    var endpoint: String {
+    var isTelnet: Bool { string("protocol") == "telnet" }
+    private func formattedEndpoint(alwaysPort: Bool) -> String {
         let address = string("address")
         let host = address.contains(":") && !address.hasPrefix("[") ? "[\(address)]" : address
-        return "\(string("user"))@\(host):\(number("port"))"
+        let port = number("port")
+        let defaultPort: UInt64 = isTelnet ? 23 : 22
+        let base = isTelnet ? host : "\(string("user"))@\(host)"
+        return alwaysPort || (port != 0 && port != defaultPort) ? "\(base):\(port)" : base
     }
+    var endpoint: String { formattedEndpoint(alwaysPort: false) }
+    var endpointWithPort: String { formattedEndpoint(alwaysPort: true) }
     var reference: Payload { filter { ["source", "id", "revision"].contains($0.key) } }
     var fromConfig: Bool { string("source") == "config" }
     var aliases: [String] { self["aliases"] as? [String] ?? [] }
@@ -69,15 +75,49 @@ extension Dictionary where Key == String, Value == Any {
     @objc private func run() { invoke() }
 }
 
+struct LocalShell {
+    let id: String
+    let name: String
+    let command: String
+    let isDefault: Bool
+}
+
+private enum CardTarget {
+    case shell(LocalShell)
+    case host(Payload)
+}
+
+private func formatLastConnection(_ millis: UInt64) -> String {
+    guard millis > 0, millis <= 253_402_300_799_999 else { return "" }
+    let date = Date(timeIntervalSince1970: Double(millis) / 1000)
+    let calendar = Calendar.current
+    if date > Date() || calendar.isDateInToday(date) {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm"
+        return formatter.string(from: date)
+    }
+    if calendar.isDateInYesterday(date) {
+        let formatter = DateFormatter()
+        formatter.doesRelativeDateFormatting = true
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .none
+        return formatter.string(from: date)
+    }
+    let formatter = DateFormatter()
+    formatter.setLocalizedDateFormatFromTemplate("MMMd")
+    return formatter.string(from: date)
+}
+
 @MainActor private final class HostCard: NSBox {
     private let nameLabel = NSTextField(labelWithString: "")
     private let detail = NSTextField(labelWithString: "")
     private let activity = NSTextField(labelWithString: "")
-    private let entry: Payload?
+    private let hint = NSTextField(labelWithString: "")
+    private let target: CardTarget
     private weak var page: HostsView?
 
-    init(_ entry: Payload?, page: HostsView) {
-        self.entry = entry
+    init(_ target: CardTarget, page: HostsView) {
+        self.target = target
         self.page = page
         super.init(frame: .zero)
         boxType = .custom
@@ -87,22 +127,43 @@ extension Dictionary where Key == String, Value == Any {
         borderColor = .separatorColor
         borderWidth = 1
         cornerRadius = 8
-        nameLabel.stringValue = entry?.hostName ?? label("shell")
-        detail.stringValue = entry?.endpoint ?? label("defaultShell")
-        if let entry, entry.fromConfig, entry.string("mode") != "native" {
-            detail.stringValue = label(entry.string("mode") == "local" ? "localOnly" : "blocked")
-            if !entry.configReason.isEmpty { detail.stringValue += " · " + entry.configReason }
-        } else if let jump = entry?["jump"] as? Payload {
-            detail.stringValue += " · " + String(format: label("via"), jump.hostName)
-        } else if let entry, !entry.string("jumpHostId").isEmpty {
-            detail.stringValue += " · " + hostError("jumpMissing")
+        let entry: Payload?
+        switch target {
+        case .shell(let shell):
+            entry = nil
+            nameLabel.stringValue = shell.name
+            detail.stringValue = shell.command
+            hint.stringValue = shell.isDefault ? label("defaultShell") : ""
+        case .host(let card):
+            entry = card
+            nameLabel.stringValue = card.hostName
+            detail.stringValue = card.endpoint
+            var tags = [String]()
+            let proto = card.string("protocol")
+            if proto == "telnet" { tags.append("Telnet") }
+            else if proto == "mosh" { tags.append("mosh") }
+            if card.fromConfig, card.string("mode") != "native" {
+                detail.stringValue = label(card.string("mode") == "local" ? "localOnly" : "blocked")
+                if !card.configReason.isEmpty { detail.stringValue += " · " + card.configReason }
+            } else if let jump = card["jump"] as? Payload {
+                tags.append(String(format: label("via"), jump.hostName))
+            } else if !card.string("jumpHostId").isEmpty {
+                tags.append(hostError("jumpMissing"))
+            }
+            hint.stringValue = tags.joined(separator: " · ")
         }
         nameLabel.font = .systemFont(ofSize: 13, weight: .medium)
         detail.font = .systemFont(ofSize: 12)
         detail.textColor = .secondaryLabelColor
+        detail.isHidden = detail.stringValue.isEmpty
         activity.font = .systemFont(ofSize: 11)
         activity.textColor = .secondaryLabelColor
-        for item in [nameLabel,detail,activity] {
+        activity.alignment = .right
+        hint.font = .systemFont(ofSize: 11)
+        hint.textColor = .secondaryLabelColor
+        hint.alignment = .right
+        hint.isHidden = hint.stringValue.isEmpty
+        for item in [nameLabel, detail, activity, hint] {
             item.lineBreakMode = .byTruncatingTail
             item.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         }
@@ -113,15 +174,24 @@ extension Dictionary where Key == String, Value == Any {
         texts.orientation = .vertical
         texts.alignment = .leading
         texts.spacing = 3
+        let meta = NSStackView(views: [activity, hint])
+        meta.orientation = .vertical
+        meta.alignment = .trailing
+        meta.spacing = 3
         let spacer = NSView()
         spacer.setContentHuggingPriority(.init(1), for: .horizontal)
-        let line = NSStackView(views: [icon, texts, spacer, activity])
+        let line = NSStackView(views: [icon, texts, spacer, meta])
         line.spacing = 10
         line.translatesAutoresizingMaskIntoConstraints = false
-        let open = HostButton("") { [weak page] in page?.connect(entry) }
+        let open = HostButton("") { [weak page] in
+            switch target {
+            case .shell(let shell): page?.connectShell(shell)
+            case .host(let card): page?.connect(card)
+            }
+        }
         open.isBordered = false
-        open.setAccessibilityLabel([nameLabel.stringValue,detail.stringValue].joined(separator: ", "))
-        var descriptions = [detail.stringValue]
+        open.setAccessibilityLabel([nameLabel.stringValue, detail.stringValue, hint.stringValue].filter { !$0.isEmpty }.joined(separator: ", "))
+        var descriptions = [detail.stringValue, hint.stringValue].filter { !$0.isEmpty }
         if let entry, !entry.aliases.isEmpty { descriptions.append(entry.aliases.joined(separator: ", ")) }
         open.toolTip = descriptions.joined(separator: "\n")
         open.translatesAutoresizingMaskIntoConstraints = false
@@ -136,7 +206,7 @@ extension Dictionary where Key == String, Value == Any {
             line.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -margin),
             nameLabel.widthAnchor.constraint(lessThanOrEqualTo: texts.widthAnchor),
             detail.widthAnchor.constraint(lessThanOrEqualTo: texts.widthAnchor),
-            activity.widthAnchor.constraint(lessThanOrEqualTo: box.widthAnchor, multiplier: 0.32),
+            meta.widthAnchor.constraint(lessThanOrEqualTo: box.widthAnchor, multiplier: 0.36),
             open.leadingAnchor.constraint(equalTo: box.leadingAnchor), open.trailingAnchor.constraint(equalTo: box.trailingAnchor),
             open.topAnchor.constraint(equalTo: box.topAnchor), open.bottomAnchor.constraint(equalTo: box.bottomAnchor)
         ])
@@ -174,6 +244,10 @@ extension Dictionary where Key == String, Value == Any {
         }
     }
     required init?(coder: NSCoder) { fatalError() }
+    private var entry: Payload? {
+        if case .host(let card) = target { return card }
+        return nil
+    }
     @objc private func showMenu(_ sender: NSButton) {
         sender.menu?.popUp(positioning: nil, at: NSPoint(x: 0, y: 0), in: sender)
     }
@@ -182,12 +256,17 @@ extension Dictionary where Key == String, Value == Any {
     @objc private func remove() { if let entry { page?.confirmDelete(entry) } }
 
     func status(_ rows: [SessionRow]) {
-        let active = rows.filter { $0.represents(entry) && $0.stage != "disconnected" }
-        if active.contains(where: { $0.prompt != nil }) { activity.stringValue = label("waitingLogin") }
-        else if !active.isEmpty { activity.stringValue = String(format: label(active.count == 1 ? "oneSession" : "manySessions"), active.count) }
-        else if let millis = entry?.number("last"), millis > 0 {
-            activity.stringValue = RelativeDateTimeFormatter().localizedString(for: Date(timeIntervalSince1970: Double(millis) / 1000), relativeTo: Date())
-        } else { activity.stringValue = "" }
+        switch target {
+        case .shell(let shell):
+            let active = rows.filter { $0.representsShell(shell.id) && $0.stage != "disconnected" }
+            activity.stringValue = active.isEmpty ? "" :
+                String(format: label(active.count == 1 ? "oneSession" : "manySessions"), active.count)
+        case .host(let entry):
+            let active = rows.filter { $0.represents(entry) && $0.stage != "disconnected" }
+            if active.contains(where: { $0.prompt != nil }) { activity.stringValue = label("waitingLogin") }
+            else if !active.isEmpty { activity.stringValue = String(format: label(active.count == 1 ? "oneSession" : "manySessions"), active.count) }
+            else { activity.stringValue = formatLastConnection(entry.number("last")) }
+        }
         activity.isHidden = activity.stringValue.isEmpty
     }
 }
@@ -207,11 +286,15 @@ extension Dictionary where Key == String, Value == Any {
     private var sessions = [SessionRow]()
     private var pending: UInt64?
     private var ticket: UUID?
+    private var shellsPending: UInt64?
+    private var shellsTicket: UUID?
     private var interrupted = false
     private var credentials: Credentials?
     private var form: NSStackView?
     private var formWidth: NSLayoutConstraint?
     private var tools = [NSButton]()
+    private(set) var shells = [LocalShell]()
+    private var shellsLoaded = false
     private(set) var cards: [Payload]?
     private(set) var configured = [Payload]()
     private(set) var configError = ""
@@ -222,6 +305,7 @@ extension Dictionary where Key == String, Value == Any {
     private var showHidden = false
     private var readingDetails = false
     var open: ((Payload?) -> Void)?
+    var openShell: ((String) -> Void)?
     var back: (() -> Void)?
 
     init(host: Host) {
@@ -251,12 +335,13 @@ extension Dictionary where Key == String, Value == Any {
         credentials = nil
         abandonRequest()
         open = nil
+        openShell = nil
         back = nil
         removeFromSuperview()
     }
     func suspendRequests() {
         credentials?.retire()
-        interrupted = pending != nil
+        interrupted = pending != nil || shellsPending != nil
         abandonRequest()
     }
     func resumeRequests() {
@@ -268,6 +353,9 @@ extension Dictionary where Key == String, Value == Any {
         ticket = nil
         if let pending { host.cancel(pending) }
         pending = nil
+        shellsTicket = nil
+        if let shellsPending { host.cancel(shellsPending) }
+        shellsPending = nil
     }
     private func send(_ body: Payload, result: @escaping (Payload) -> Void) {
         abandonRequest()
@@ -315,6 +403,7 @@ extension Dictionary where Key == String, Value == Any {
         cards = nil
         configured = []
         configError = ""
+        shellsLoaded = false
         document.addSubview(search)
         let back = HostButton(label("back")) { [weak self] in self?.back?() }
         back.keyEquivalent = "\u{1b}"
@@ -325,6 +414,24 @@ extension Dictionary where Key == String, Value == Any {
         status.stringValue = label("loading")
         needsLayout = true
         window?.makeFirstResponder(search)
+        let shellToken = UUID()
+        shellsTicket = shellToken
+        shellsPending = host.send(["op": "shells"]) { [weak self] reply in
+            guard let self, self.superview != nil, self.shellsTicket == shellToken else { return }
+            self.shellsTicket = nil
+            self.shellsPending = nil
+            self.shellsLoaded = true
+            if reply.ok, let items = reply.data["items"] as? [Payload] {
+                let defaultID = reply.data.string("default")
+                self.shells = items.compactMap { item in
+                    let id = item.string("id")
+                    let name = item.string("name")
+                    guard !id.isEmpty, !name.isEmpty else { return nil }
+                    return LocalShell(id: id, name: name, command: item.string("command"), isDefault: id == defaultID)
+                }
+            }
+            if self.form == nil && self.cards != nil { self.populate() }
+        }
         send(["op":"hosts"]) { [weak self] reply in
             guard let self else { return }
             guard reply.ok, let saved = reply.data["hosts"] as? [Payload], saved.allSatisfy(\.isSavedHost) else {
@@ -358,7 +465,7 @@ extension Dictionary where Key == String, Value == Any {
         }
         groups.removeAll()
         let needle = search.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        func append(_ name: String, _ entries: [Payload?]) {
+        func append(_ name: String, _ entries: [CardTarget]) {
             let title = NSTextField(labelWithString: name)
             title.font = .systemFont(ofSize: 13, weight: .semibold)
             title.textColor = .secondaryLabelColor
@@ -368,7 +475,15 @@ extension Dictionary where Key == String, Value == Any {
             items.forEach { document.addSubview($0); $0.status(sessions) }
             groups.append((title,items))
         }
-        if needle.isEmpty || label("shell").localizedCaseInsensitiveContains(needle) { append(label("local"), [nil]) }
+        let localItems: [LocalShell] = !shells.isEmpty ? shells :
+            (shellsLoaded ? [LocalShell(id: "", name: label("shell"), command: "", isDefault: true)] : [])
+        let matchedShells = localItems.filter {
+            needle.isEmpty || $0.name.localizedCaseInsensitiveContains(needle) ||
+                $0.command.localizedCaseInsensitiveContains(needle)
+        }
+        if !matchedShells.isEmpty {
+            append(label("local"), matchedShells.map { .shell($0) })
+        }
         func matches(_ card: Payload) -> Bool {
             let fields = [card.hostName, card.endpoint, card.string("group"), card.string("file")] + card.aliases
             return needle.isEmpty || fields.contains { $0.localizedCaseInsensitiveContains(needle) }
@@ -378,7 +493,9 @@ extension Dictionary where Key == String, Value == Any {
         var seen = Set<String>()
         for card in saved {
             let group = card.string("group")
-            if seen.insert(group).inserted { append(group.isEmpty ? label("myHosts") : group, grouped[group] ?? []) }
+            if seen.insert(group).inserted {
+                append(group.isEmpty ? label("myHosts") : group, (grouped[group] ?? []).map { .host($0) })
+            }
         }
         configStart = nil
         [configTitle, configHelp, configAction].forEach { $0.removeFromSuperview() }
@@ -417,7 +534,7 @@ extension Dictionary where Key == String, Value == Any {
                 let name = source.string("group")
                 let fallback = source["system"] as? Bool == true ? label("systemConfig") : label("mainConfig")
                 let file = source.string("file")
-                append(name.isEmpty ? (file.isEmpty ? fallback : file) : name, visible[start..<end].map { $0 })
+                append(name.isEmpty ? (file.isEmpty ? fallback : file) : name, visible[start..<end].map { .host($0) })
                 start = end
             }
         }
@@ -425,6 +542,11 @@ extension Dictionary where Key == String, Value == Any {
         else if cards.isEmpty && needle.isEmpty { status.stringValue = label("noHosts") }
         else { status.stringValue = groups.isEmpty ? label("noMatch") : "" }
         needsLayout = true
+    }
+
+    fileprivate func connectShell(_ shell: LocalShell) {
+        guard ticket == nil else { return }
+        openShell?(shell.id)
     }
 
     fileprivate func connect(_ entry: Payload?) {

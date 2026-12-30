@@ -5,6 +5,7 @@ use super::*;
 use gtk::Orientation::{Horizontal, Vertical};
 
 pub(super) struct Controls {
+    pub hosts: hosts::Hosts,
     pub keys: keys::Keys,
     pub remote: remote::Remote,
     pub form: gtk::Box,
@@ -21,15 +22,10 @@ pub(super) struct Controls {
     pub editing: RefCell<Option<Value>>,
     pub cards: RefCell<Vec<Value>>,
     pub configured: RefCell<Vec<Value>>,
-    pub sources: gtk::ListBox,
-    filter: gtk::SearchEntry,
-    config_status: gtk::Label,
     pub port: adw::SpinRow,
     pub connect: gtk::Button,
-    saved: gtk::ListBox,
     notice: gtk::Label,
-    invalid: gtk::Label,
-    section: gtk::Box,
+    pub invalid: gtk::Label,
     pub ask: gtk::Box,
     pub question: Cell<Option<(u64, u64, u64)>>,
     pub detail: gtk::Label,
@@ -95,45 +91,28 @@ impl Controls {
         fields.append(&clear);
         let remote = remote::Remote::new();
         fields.append(&remote.enable);
-        let form = center();
-        form.append(
-            &gtk::Label::builder()
-                .label(tr("Connect via SSH", "SSH 连接"))
-                .css_classes(["title-2"])
-                .build(),
-        );
-        let saved = gtk::ListBox::builder()
-            .selection_mode(gtk::SelectionMode::None)
-            .css_classes(["boxed-list"])
+        let editor_body = gtk::Box::builder()
+            .orientation(Vertical)
+            .spacing(16)
             .build();
-        let sources = gtk::ListBox::builder()
-            .selection_mode(gtk::SelectionMode::None)
-            .css_classes(["boxed-list"])
-            .build();
-        let filter = gtk::SearchEntry::builder()
-            .placeholder_text(tr("Search hosts", "搜索主机"))
-            .visible(false)
-            .build();
-        let config_status = line();
-        config_status.set_xalign(0.);
-        config_status.add_css_class("heading");
-        let groups = gtk::Box::new(Vertical, 8);
-        groups.append(&saved);
-        groups.append(&config_status);
-        groups.append(&sources);
-        form.append(&filter);
-        let section = groups;
-        section.set_visible(false);
-        form.append(&section);
-        form.append(&fields);
+        editor_body.append(&fields);
         let notice = line();
         notice.add_css_class("dim-label");
         notice.set_visible(false);
-        form.append(&notice);
+        editor_body.append(&notice);
         let invalid = line();
         invalid.add_css_class("error");
         invalid.set_visible(false);
-        form.append(&invalid);
+        editor_body.append(&invalid);
+        let hosts = hosts::Hosts::new(editor_body);
+        let form = gtk::Box::builder()
+            .orientation(Vertical)
+            .hexpand(true)
+            .vexpand(true)
+            .visible(false)
+            .build();
+        form.append(&hosts.browse);
+        form.append(&hosts.editor);
         let ask = center();
         let identity = line();
         identity.add_css_class("title-3");
@@ -151,6 +130,7 @@ impl Controls {
         ask.append(&password);
         ask.append(&remember);
         Self {
+            hosts,
             form,
             remember,
             again,
@@ -161,25 +141,20 @@ impl Controls {
                 .visible(false)
                 .valign(gtk::Align::Center)
                 .build(),
-            saved,
             keys,
             remote,
             name,
             editing: RefCell::default(),
             cards: RefCell::default(),
             configured: RefCell::default(),
-            sources,
-            filter,
-            config_status,
             save: gtk::Button::with_label(tr("Save", "保存")),
             hint: hint::Hint::new(),
             notice,
             invalid,
-            section,
             address,
             user,
             port,
-            connect: button(tr("Connect", "连接")),
+            connect: button(tr("Save and connect", "保存并连接")),
             ask,
             identity,
             detail,
@@ -191,7 +166,7 @@ impl Controls {
 }
 
 /// Why an entry can't be opened here. A setting has no words but its own name.
-fn config_reason(card: &Value) -> String {
+pub(super) fn config_reason(card: &Value) -> String {
     let reason = card["reason"].as_str().unwrap_or_default();
     let text = moke_desktop::message::text(&format!("config.{reason}"), chinese());
     let text = text.unwrap_or(reason);
@@ -207,11 +182,7 @@ fn config_reason(card: &Value) -> String {
 impl Window {
     pub(super) fn setup(self: &Rc<Self>) {
         self.install_keys();
-        self.controls.filter.connect_search_changed(glib::clone!(
-            #[weak(rename_to=ui)]
-            self,
-            move |_| ui.filter_hosts()
-        ));
+        self.install_hosts();
         let side = adw::ToolbarView::new();
         let header = adw::HeaderBar::new();
         header.set_title_widget(Some(&adw::WindowTitle::new(tr("Sessions", "会话"), "")));
@@ -232,7 +203,7 @@ impl Window {
             let buttons = gtk::Box::new(Horizontal, 0);
             let add = self.launcher();
             let ssh = gtk::Button::from_icon_name("network-server-symbolic");
-            ssh.set_tooltip_text(Some(tr("Connect via SSH", "SSH 连接")));
+            ssh.set_tooltip_text(Some(tr("Hosts", "主机")));
             ssh.connect_clicked(glib::clone!(
                 #[weak(rename_to=ui)]
                 self,
@@ -309,7 +280,10 @@ impl Window {
         side.set_content(Some(&scroll));
         self.split.set_sidebar(Some(&side));
         let c = &self.controls;
-        for (box_, action, login) in [(&c.form, &c.connect, false), (&c.ask, &c.answer, true)] {
+        for (box_, action, login) in [
+            (&c.hosts.editor_body, &c.connect, false),
+            (&c.ask, &c.answer, true),
+        ] {
             let buttons = gtk::Box::builder()
                 .orientation(Horizontal)
                 .spacing(8)
@@ -323,9 +297,7 @@ impl Window {
                     if login {
                         ui.cancel_login();
                     } else {
-                        ui.cancel_form();
-                        ui.refresh();
-                        ui.focus_input();
+                        ui.leave_editor();
                     }
                 }
             ));
@@ -480,9 +452,15 @@ impl Window {
                         ui.close(ui.focus.get().view);
                     }
                 } else if key == Key::Escape && ui.controls.form.is_visible() {
-                    ui.cancel_form();
-                    ui.refresh();
-                    ui.focus_input();
+                    if ui.controls.hosts.editing_page() {
+                        ui.leave_editor();
+                    } else if !ui.controls.hosts.filter.text().is_empty() {
+                        ui.controls.hosts.filter.set_text("");
+                    } else {
+                        ui.cancel_form();
+                        ui.refresh();
+                        ui.focus_input();
+                    }
                 } else {
                     return Propagation::Proceed;
                 }
@@ -492,7 +470,7 @@ impl Window {
         self.window.add_controller(keys);
     }
 
-    pub(super) fn show_form(&self) {
+    pub(super) fn show_form(self: &Rc<Self>) {
         if self.split.is_collapsed() {
             self.split.set_show_sidebar(false);
         }
@@ -508,136 +486,31 @@ impl Window {
         self.controls.remote.button.set_visible(false);
         let c = &self.controls;
         c.invalid.set_visible(false);
+        c.hosts.editor.set_visible(false);
+        c.hosts.browse.set_visible(true);
         c.form.set_visible(true);
-        c.address.grab_focus();
         if self.listing.get().is_none() && self.saving.get().is_none() {
-            c.section.set_visible(false);
             c.notice.set_visible(false);
             c.connect.set_sensitive(false);
             c.save.set_sensitive(false);
-            self.listing.set(self.request(json!({"op":"hosts"})));
+            self.request_hosts_data();
         }
+        self.draw_host_cards();
+        c.hosts.filter.grab_focus();
     }
     pub(super) fn reload_sources(&self) {
-        if self.controls.form.is_visible() && self.saving.get().is_none() && !self.closing.get() {
-            if let Some(id) = self.listing.take() {
-                self.retire(id);
-            }
-            self.listing.set(self.request(json!({"op":"hosts"})));
+        if self.controls.form.is_visible()
+            && !self.controls.hosts.editing_page()
+            && self.saving.get().is_none()
+            && !self.closing.get()
+        {
+            self.request_hosts_data();
         }
-    }
-
-    fn filter_hosts(&self) {
-        let c = &self.controls;
-        let needle = c.filter.text().trim().to_lowercase();
-        for (list, cards) in [(&c.saved, &c.cards), (&c.sources, &c.configured)] {
-            for (i, card) in cards.borrow().iter().enumerate() {
-                let visible = if needle.is_empty() {
-                    card["hidden"] != true
-                } else {
-                    ["name", "group", "address", "user"]
-                        .into_iter()
-                        .map(|k| &card[k])
-                        .chain(card["aliases"].as_array().into_iter().flatten())
-                        .filter_map(Value::as_str)
-                        .any(|s| s.to_lowercase().contains(&needle))
-                };
-                if let Some(row) = list.row_at_index(i as i32) {
-                    row.set_visible(visible);
-                }
-            }
-        }
-    }
-
-    fn configured_hosts(self: &Rc<Self>, data: &Value) {
-        let c = &self.controls;
-        while let Some(row) = c.sources.row_at_index(0) {
-            c.sources.remove(&row);
-        }
-        let error = data["configError"].as_str();
-        let cards = data["config"]
-            .as_array()
-            .filter(|_| error.is_none())
-            .cloned()
-            .unwrap_or_default();
-        c.config_status.set_label(if let Some(code) = error {
-            message(&format!("config.{code}"))
-        } else {
-            tr("SSH configuration", "SSH 配置")
-        });
-        c.config_status
-            .set_visible(error.is_some() || !cards.is_empty());
-        c.sources.set_visible(!cards.is_empty());
-        for card in &cards {
-            let mode = card["mode"].as_str().unwrap_or_default();
-            let unreadable = card["reason"] == "systemConfigUnreadable";
-            let subtitle = match mode {
-                "local" if unreadable => {
-                    let mut summary = format!(
-                        "{} · {}",
-                        tr("Local ssh required", "需本机 ssh"),
-                        config_reason(card)
-                    );
-                    if let Some(path) = card["reasonFile"].as_str().filter(|s| !s.is_empty()) {
-                        summary.push('\n');
-                        summary.push_str(path);
-                    }
-                    summary
-                }
-                "native" => {
-                    let mut place = format!(
-                        "{}@{} · {}",
-                        card["user"].as_str().unwrap_or_default(),
-                        card["address"].as_str().unwrap_or_default(),
-                        card["port"]
-                    );
-                    if let Some(name) = card["jump"]["name"].as_str() {
-                        place.push_str(&format!(" · {} {name}", tr("Via", "经")));
-                    }
-                    place
-                }
-                _ => format!(
-                    "{} · {}",
-                    if mode == "local" {
-                        tr("Local ssh required", "需本机 ssh")
-                    } else {
-                        tr("Can't connect", "不可连接")
-                    },
-                    config_reason(card)
-                ),
-            };
-            let row = adw::ActionRow::builder()
-                .use_markup(false)
-                .title_lines(1)
-                .subtitle_lines(if unreadable { 0 } else { 1 })
-                .title(card["name"].as_str().unwrap_or_default())
-                .subtitle(subtitle)
-                .activatable(mode == "native")
-                .build();
-            row.set_tooltip_text(Some(&format!(
-                "{} · {}",
-                card["file"].as_str().unwrap_or_default(),
-                card["line"]
-            )));
-            if mode == "native" {
-                let reference = card.clone();
-                row.connect_activated(glib::clone!(
-                    #[weak(rename_to=ui)]
-                    self,
-                    move |_| ui.open_pane(Some(reference.clone()))
-                ));
-            }
-            c.sources.append(&row);
-        }
-        let total = cards.len() + c.cards.borrow().len();
-        c.filter.set_visible(total > 0);
-        c.section.set_visible(total > 0 || error.is_some());
-        c.configured.replace(cards);
-        self.filter_hosts();
     }
 
     fn set_temporary(&self, temporary: bool) {
         let c = &self.controls;
+        c.hosts.temporary.set(temporary);
         c.notice.set_text(tr(
             "Hosts and fingerprints are kept until you quit.",
             "主机和指纹仅保留至应用退出。",
@@ -662,18 +535,25 @@ impl Window {
             ("read" | "write", Some(State::Unavailable)) => "keyring.unavailable",
             _ => code,
         };
-        self.form_error(message(code));
+        let text = message(code);
+        if self.controls.hosts.editing_page() {
+            self.form_error(text);
+        } else {
+            self.controls
+                .hosts
+                .list_error
+                .replace(Some(text.to_owned()));
+        }
     }
     pub(super) fn hosts(self: &Rc<Self>, event: &Value) {
         let c = &self.controls;
-        while let Some(row) = c.saved.row_at_index(0) {
-            c.saved.remove(&row);
-        }
         let data = &event["data"];
         let Some(cards) = data["hosts"].as_array().filter(|_| event["status"] == "ok") else {
             self.host_error(event["code"].as_str().unwrap_or("read"));
+            self.draw_host_cards();
             return;
         };
+        c.hosts.list_error.replace(None);
         self.set_temporary(
             self.profile.is_none()
                 || self.profile.as_ref().and_then(Profile::status) == Some(State::Temporary),
@@ -685,63 +565,37 @@ impl Window {
             .unwrap_or_default();
         c.cards.replace(cards.clone());
         c.keys.jumps(cards, &selected);
-        for card in cards {
-            let label = card["name"]
-                .as_str()
-                .filter(|s| !s.is_empty())
-                .or_else(|| card["address"].as_str())
-                .unwrap_or_default();
-            let row = adw::ActionRow::builder()
-                .use_markup(false)
-                .activatable(true)
-                .title(label)
-                .subtitle(format!(
-                    "{}@{} · {}",
-                    card["user"].as_str().unwrap_or_default(),
-                    card["address"].as_str().unwrap_or_default(),
-                    card["port"]
-                ))
-                .title_lines(1)
-                .subtitle_lines(1)
-                .build();
-            let edit = gtk::Button::builder()
-                .icon_name("document-edit-symbolic")
-                .tooltip_text(tr("Edit", "编辑"))
-                .valign(gtk::Align::Center)
-                .css_classes(["flat"])
-                .build();
-            let item = card.clone();
-            edit.connect_clicked(glib::clone!(
-                #[weak(rename_to=ui)]
-                self,
-                move |_| ui.edit_host(Some(item.clone()))
-            ));
-            row.add_suffix(&edit);
-            let remove = gtk::Button::builder()
-                .icon_name("user-trash-symbolic")
-                .tooltip_text(tr("Delete", "删除"))
-                .valign(gtk::Align::Center)
-                .css_classes(["flat"])
-                .build();
-            let item = card.clone();
-            remove.connect_clicked(glib::clone!(
-                #[weak(rename_to=ui)]
-                self,
-                move |_| ui.delete_host(item.clone())
-            ));
-            row.add_suffix(&remove);
-            let reference = card.clone();
-            row.connect_activated(glib::clone!(
-                #[weak(rename_to=ui)]
-                self,
-                move |_| ui.open_pane(Some(reference.clone()))
-            ));
-            c.saved.append(&row);
-        }
-        c.saved.set_visible(!cards.is_empty());
-        self.configured_hosts(data);
+        let error = data["configError"].as_str().map(str::to_owned);
+        let configured = data["config"]
+            .as_array()
+            .filter(|_| error.is_none())
+            .cloned()
+            .unwrap_or_default();
+        c.hosts.config_error.replace(error);
+        c.configured.replace(configured);
+        c.hosts.add.set_sensitive(true);
         c.connect.set_sensitive(true);
         c.save.set_sensitive(true);
+        if !c.hosts.editing_page() {
+            self.draw_host_cards();
+        }
+    }
+
+    pub(super) fn editor_draft_snapshot(&self) -> String {
+        let c = &self.controls;
+        format!(
+            "{}\0{}\0{}\0{}\0{}\0{}\0{}\0{}\0{}\0{}",
+            c.name.text(),
+            c.address.text(),
+            c.port.value() as u16,
+            c.user.text(),
+            c.keys.auth.selected(),
+            c.keys.choose.selected(),
+            c.keys.jump.selected(),
+            c.remote.enable.is_active(),
+            c.clear.is_active(),
+            !c.change.text().is_empty(),
+        )
     }
 
     pub(super) fn update_password_editor(&self) {
@@ -812,10 +666,9 @@ impl Window {
         let label = line();
         label.set_selectable(false);
         label.set_text(&format!(
-            "{}@{} · {}",
-            card["user"].as_str().unwrap_or_default(),
-            card["address"].as_str().unwrap_or_default(),
-            card["port"]
+            "{}\n{}",
+            hosts::host_name(&card),
+            hosts::endpoint_text(&card, false)
         ));
         dialog.set_extra_child(Some(&label));
         dialog.connect_response(
@@ -845,9 +698,15 @@ impl Window {
         if let Some(id) = self.listing.take() {
             self.retire(id);
         }
+        if let Some(id) = self.controls.hosts.shells_listing.take() {
+            self.retire(id);
+        }
         if let Some((id, _)) = self.saving.take() {
             self.retire(id);
         }
+        self.controls.hosts.draft_baseline.replace(None);
+        self.controls.hosts.editor.set_visible(false);
+        self.controls.hosts.browse.set_visible(true);
         self.controls.form.set_sensitive(true);
         self.controls.form.set_visible(false);
         self.edit_host(None);
@@ -903,7 +762,11 @@ impl Window {
     pub(super) fn focus_input(&self) {
         let c = &self.controls;
         if c.form.is_visible() {
-            c.address.grab_focus();
+            if c.hosts.editing_page() {
+                c.address.grab_focus();
+            } else {
+                c.hosts.filter.grab_focus();
+            }
         } else if c.remote.panel.is_visible() {
             c.remote.list.grab_focus();
         } else if c.ask.is_visible() {
