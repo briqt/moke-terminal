@@ -222,14 +222,11 @@ mod tests {
     }
 
     #[test]
-    fn an_inaccessible_process_is_not_an_empty_list() {
-        let rows = verified::<()>(
-            vec![child(1)],
-            10,
-            |_| Err(io::ErrorKind::PermissionDenied.into()),
-            || true,
-        );
-        assert_eq!(rows.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+    fn an_inaccessible_or_vanished_process_is_not_an_empty_list() {
+        for kind in [io::ErrorKind::PermissionDenied, io::ErrorKind::NotFound] {
+            let rows = verified::<()>(vec![child(1)], 10, |_| Err(kind.into()), || true);
+            assert_eq!(rows.unwrap_err().kind(), kind);
+        }
     }
 
     #[test]
