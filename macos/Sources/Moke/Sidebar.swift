@@ -224,8 +224,11 @@ func label(_ key: String) -> String { NSLocalizedString(key, bundle: .moke, comm
             name.lineBreakMode = .byTruncatingTail
             name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             name.setContentHuggingPriority(.defaultLow, for: .horizontal)
-            // Read together with the name.
+            // Read together with the name, and one stop for the keyboard with it.
             state.setAccessibilityElement(false)
+            state.refusesFirstResponder = true
+            state.setContentCompressionResistancePriority(.required, for: .horizontal)
+            state.setContentHuggingPriority(.required, for: .horizontal)
             for button in [name, state] {
                 button.isBordered = false
                 button.font = .systemFont(ofSize: 12)

@@ -1228,6 +1228,8 @@ import Network
             workspace.window.layoutIfNeeded()
             guard let line = workspace.sidebar.others(of: row) else { throw Failure.failed("line of other sessions") }
             line.layoutSubtreeIfNeeded()
+            let stops = line.subviews.compactMap { $0 as? NSButton }.filter { !$0.refusesFirstResponder }
+            try require(stops.count == 1, "one stop for the keyboard, not \(stops.count)")
             guard let known = line as? NSButton ?? find(NSButton.self, in: line, { $0.title == section.others }) else {
                 throw Failure.failed("what is known of other sessions")
             }
