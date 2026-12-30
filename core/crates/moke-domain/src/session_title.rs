@@ -491,7 +491,8 @@ pub(crate) fn reorders(c: char) -> bool {
         '\u{061c}' | '\u{200e}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }
 
-fn row_field(text: &str) -> &str {
+/// Trim and validate one complete field for the session list.
+pub fn session_row_field(text: &str) -> &str {
     let text = trim(text);
     if safe_row_text(text) { text } else { "" }
 }
@@ -502,20 +503,20 @@ pub fn session_row(input: SessionRowInput<'_>) -> SessionRowText {
 
 /// Overrides are independent. A tmux name by itself is already a complete row title.
 pub fn session_row_with_prefix(input: SessionRowInput<'_>, custom_prefix: &str) -> SessionRowText {
-    let address = row_field(input.address);
-    let user = row_field(input.user);
-    let label = match row_field(input.label) {
+    let address = session_row_field(input.address);
+    let user = session_row_field(input.user);
+    let label = match session_row_field(input.label) {
         "" => address,
         label => label,
     };
-    let program = session_osc_title(input.mosh, row_field(input.program_title));
+    let program = session_osc_title(input.mosh, session_row_field(input.program_title));
     let prompt = prompt_directory(&program, user);
-    let directory = match row_field(input.directory) {
+    let directory = match session_row_field(input.directory) {
         "" => prompt.unwrap_or_default(),
         path => path,
     };
     let path = directory.trim_end_matches(['/', '\\']);
-    let home = row_field(input.home).trim_end_matches(['/', '\\']);
+    let home = session_row_field(input.home).trim_end_matches(['/', '\\']);
     // A prompt can name the home whose absolute path only the shell knows, so it wins over a reported
     // directory. Otherwise every session at home would be titled with the last part of that path. The
     // price: a shell that reports each directory but sets its prompt title only once stays at `~`.
@@ -531,9 +532,9 @@ pub fn session_row_with_prefix(input: SessionRowInput<'_>, custom_prefix: &str) 
     } else {
         path.rsplit(['/', '\\']).next().unwrap_or_default()
     };
-    let session = row_field(input.remote_session);
+    let session = session_row_field(input.remote_session);
     let program = if prompt.is_some() { "" } else { &program };
-    let prefix = match row_field(custom_prefix) {
+    let prefix = match session_row_field(custom_prefix) {
         "" => session,
         manual => manual,
     };
@@ -543,7 +544,7 @@ pub fn session_row_with_prefix(input: SessionRowInput<'_>, custom_prefix: &str) 
         "" => label,
         title => title,
     };
-    let main = match row_field(input.custom) {
+    let main = match session_row_field(input.custom) {
         "" => automatic,
         manual => manual,
     };

@@ -7,7 +7,7 @@
 use moke_domain::{
     RouteHost, SessionRowInput, SessionRowText, TmuxWirePane,
     desktop_session::{Activity, Signal, decorate},
-    session_row, session_row_directory,
+    session_row, session_row_directory, session_row_field,
 };
 use moke_kernel::session::{ProgramStatus, Snapshot, display_label};
 use moke_vt::{
@@ -390,7 +390,7 @@ pub fn detail(row: &Value, elapsed: u64, chinese: bool) -> String {
         _ => String::new(),
     };
     match &*text {
-        "" if field("idle").is_empty() => display_label(field("directory").trim()),
+        "" if field("idle").is_empty() => session_row_field(field("directory")).into(),
         "" => field("idle").into(),
         _ => text,
     }
@@ -530,6 +530,9 @@ mod tests {
 
     #[test]
     fn the_second_line_says_what_the_program_says_first() {
+        let path = "/".repeat(900);
+        let row = json!({"detail":"output","directory":path});
+        assert_eq!(detail(&row, 0, false).len(), path.len());
         for (row, zh, en) in [
             (
                 json!({"detail":"blocked","message":"Continue?"}),
@@ -545,6 +548,11 @@ mod tests {
                 json!({"detail":"working","program":"build","percent":null}),
                 "build",
                 "build",
+            ),
+            (
+                json!({"detail":"directory","idle":"","directory":"oops\nnext"}),
+                "",
+                "",
             ),
             (
                 json!({"detail":"directory","idle":"","directory":"   "}),
