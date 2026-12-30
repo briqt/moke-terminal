@@ -507,8 +507,9 @@ private func networkText(_ key: String) -> String {
 
     private func showDevices(_ row: Payload) {
         reset(label("netChoose"))
-        add(HostButton(label("retry")) { [weak self] in self?.showDevices(row) })
-        send(["op":"networkDevices","id":row.string("id")]) { [weak self] data in
+        read(["op":"networkDevices","id":row.string("id")], retry: { [weak self, row] in
+            self?.showDevices(row)
+        }) { [weak self, row] data in
             guard let self, let rows = data["items"] as? [Payload] else { return }
             let search = NSSearchField()
             search.placeholderString = label("netSearch")
