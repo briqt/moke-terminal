@@ -17,6 +17,7 @@ pub(super) struct Hosts {
     pub add: gtk::Button,
     header: gtk::Box,
     pub files: gtk::MenuButton,
+    toolbar: gtk::Box,
     pub editor_back: gtk::Button,
     pub editor_title: gtk::Label,
     pub filter: gtk::SearchEntry,
@@ -182,13 +183,8 @@ impl Hosts {
             .build();
         let header = gtk::Box::builder()
             .orientation(Horizontal)
+            .halign(gtk::Align::End)
             .spacing(8)
-            .build();
-        let title = gtk::Label::builder()
-            .label(tr("Hosts", "主机"))
-            .xalign(0.)
-            .hexpand(true)
-            .css_classes(["title-2"])
             .build();
         let back = gtk::Button::with_label(tr("Back", "返回"));
         let add = gtk::Button::builder()
@@ -196,7 +192,6 @@ impl Hosts {
             .css_classes(["suggested-action"])
             .sensitive(false)
             .build();
-        header.append(&title);
         header.append(&back);
         let files = gtk::MenuButton::builder()
             .icon_name("pan-down-symbolic")
@@ -220,8 +215,10 @@ impl Hosts {
             .spacing(18)
             .hexpand(true)
             .build();
-        browse.append(&header);
-        browse.append(&filter);
+        let toolbar = gtk::Box::new(Vertical, 8);
+        toolbar.append(&header);
+        toolbar.append(&filter);
+        browse.append(&toolbar);
         browse.append(&status_box);
         browse.append(&sections);
 
@@ -281,6 +278,7 @@ impl Hosts {
             add,
             header,
             files,
+            toolbar,
             editor_back,
             editor_title,
             filter,
@@ -366,6 +364,13 @@ impl Window {
         if h.browse.margin_start() != inset {
             h.browse.set_margin_start(inset);
             h.browse.set_margin_end(inset);
+        }
+        let room = width - 2 * inset - h.header.measure(Horizontal, -1).1 - h.toolbar.spacing();
+        let inline = room >= h.filter.measure(Horizontal, -1).1.max(240);
+        if inline != (h.toolbar.orientation() == Horizontal) {
+            h.toolbar.set_orientation(if inline { Horizontal } else { Vertical });
+            h.toolbar
+                .reorder_child_after(&h.filter, (!inline).then_some(&h.header));
         }
         if h.columns.replace(cols) != cols {
             self.draw_host_cards();

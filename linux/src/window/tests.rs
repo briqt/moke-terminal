@@ -2018,6 +2018,11 @@ fn hosts_parity() {
     // 5. Screenshot responsive 3-col (wide), 1-col (narrow), and dark theme Hosts page!
     ui.window.set_default_size(1280, 760);
     until("wide 3-col hosts", || c.hosts.columns.get() == 3);
+    let inline = || {
+        c.hosts.filter.parent().unwrap().downcast::<gtk::Box>().unwrap().orientation()
+            == gtk::Orientation::Horizontal
+    };
+    until("search beside actions", inline);
     capture(&ui, &dir, "hosts-wide.png");
     let card_height = |name: &str| {
         find_widget::<gtk::Label>(c.hosts.sections.upcast_ref(), &|l| l.text() == name)
@@ -2046,6 +2051,7 @@ fn hosts_parity() {
 
     ui.window.set_default_size(460, 720);
     until("narrow 1-col hosts", || c.hosts.columns.get() == 1);
+    until("search under actions", || !inline());
     capture(&ui, &dir, "hosts-narrow.png");
     ui.window.set_default_size(1280, 760);
     until("restore wide", || c.hosts.columns.get() == 3);
