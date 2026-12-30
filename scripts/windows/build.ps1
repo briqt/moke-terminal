@@ -46,7 +46,7 @@ $env:DOTNET_NOLOGO = '1'
 New-Item -ItemType Directory $out | Out-Null
 
 function Get-VerifiedFile($Url, $Path, $Digest, $Algorithm = 'SHA256') {
-    curl.exe -q --proto '=https' -fsSL --retry 3 --max-time 300 -o $Path $Url
+    curl.exe -q --proto '=https' -fsSL --retry 3 --retry-all-errors --retry-delay 4 --max-time 300 -o $Path $Url
     if ((Get-FileHash -LiteralPath $Path -Algorithm $Algorithm).Hash -ne $Digest) {
         throw "Unexpected digest for $Url"
     }

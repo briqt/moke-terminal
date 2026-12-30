@@ -26,7 +26,7 @@ if packages.keys() != review["repositories"].keys():
 
 
 def get(url):
-    args = ["curl", "-q", "--proto", "=https", "-fsS", "--retry", "3", "--max-time", "60"]
+    args = ["curl", "-q", "--proto", "=https", "-fsS", "--retry", "3", "--retry-all-errors", "--retry-delay", "4", "--max-time", "60"]
     if TOKEN and url.startswith("https://api.github.com/"):
         return subprocess.check_output([*args, "--header", "@-", url],
                                        input=f"Authorization: Bearer {TOKEN}\n".encode())

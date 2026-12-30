@@ -82,7 +82,7 @@ def snapshot(work, download):
                 cached.parent.mkdir(parents=True, exist_ok=True)
                 with tempfile.TemporaryDirectory(dir=cached.parent) as tmp:
                     path = Path(tmp) / name
-                    subprocess.run(["curl", "-q", "--proto", "=https", "-fsSL", "--retry", "3",
+                    subprocess.run(["curl", "-q", "--proto", "=https", "-fsSL", "--retry", "3", "--retry-all-errors", "--retry-delay", "4",
                                     "-o", path, url + suffix], check=True)
                     if not suffix:
                         verify(path, digest)
