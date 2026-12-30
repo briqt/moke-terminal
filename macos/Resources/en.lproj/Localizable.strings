@@ -9,7 +9,7 @@
 "cancel" = "Cancel";
 "ok" = "OK";
 "user" = "Username";
-"address" = "Host";
+"address" = "Host address";
 "port" = "Port";
 "connect" = "Connect";
 "login" = "Sign in";
@@ -72,9 +72,8 @@
 "agent" = "SSH Agent";
 "privateKey" = "Private Key";
 "jumpHost" = "Jump Host";
-"direct" = "Direct";
 "startupCommand" = "Startup Command";
-"via" = "via %@";
+"via" = "Via %@";
 "addKey" = "Add Key";
 "copyPublic" = "Copy Public Key";
 "deleteKey" = "Delete Key";
@@ -217,8 +216,9 @@
 "waitingUnreachable" = "Host unreachable. Will resume automatically.";
 "savePassword" = "Save Password";
 "clearPassword" = "Clear Saved Password";
-"replacePassword" = "Enter a new password to replace the saved one";
-"optionalPassword" = "Password (optional)";
+"passwordSaved" = "Saved";
+"passwordOnConnect" = "Enter when connecting";
+"jumpDeleted" = "Jump host deleted";
 "failureDetails" = "Details";
 "controlLogin" = "Sign in to SSH again to restore the session list and port forwarding.";
 "controlChallenge" = "The host asks for more verification. Reconnect to restore the session list and port forwarding.";
@@ -231,7 +231,7 @@
 "moshJump" = "The jump host only starts mosh. After that, this device talks to the host directly. If this device can’t reach the host directly, use SSH.";
 "loginCommand" = "Post-Login Command";
 "forwardPorts" = "Forward Ports";
-"noMultiplexer" = "None";
+"none" = "None";
 "latestHost" = "Currently Saved Host";
 "loadSaved" = "Use Saved Details";
 "keepDraft" = "Keep Current Changes";

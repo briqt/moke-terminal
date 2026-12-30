@@ -59,7 +59,8 @@ impl Remote {
                 .visible(false)
                 .build(),
             enable: adw::SwitchRow::builder()
-                .title(tr("Remote sessions", "远端会话"))
+                .title(tr("Terminal multiplexer", "终端复用"))
+                .subtitle("tmux")
                 .build(),
             shown: RefCell::default(),
             pending: RefCell::default(),

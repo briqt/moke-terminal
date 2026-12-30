@@ -133,7 +133,7 @@ extension NSSecureTextField {
 
     private func populateJumpCandidates(_ candidates: [Payload], selecting via: String) {
         jump.removeAllItems()
-        jump.addItem(withTitle: label("direct"))
+        jump.addItem(withTitle: label("none"))
         var matched = false
         for card in candidates where card.string("id") != selfID && !card.isTelnet && card.string("jumpHostId").isEmpty {
             let item = NSMenuItem(title: card.hostName + " · " + card.endpoint, action: nil, keyEquivalent: "")
@@ -148,7 +148,7 @@ extension NSSecureTextField {
                 jump.menu?.addItem(item)
                 jump.select(item)
             } else {
-                jump.addItem(withTitle: hostError("jumpMissing"))
+                jump.addItem(withTitle: label("jumpDeleted"))
                 jump.select(jump.lastItem)
             }
         }
@@ -175,8 +175,9 @@ extension NSSecureTextField {
         let showSaved = originalPasswordSaved && routeMatches && selectedJumpID == originalJumpID
         clearPassword.isHidden = !showSaved
         if !showSaved { clearPassword.state = .off }
-        password.placeholderString = label(showSaved ? "replacePassword" : "optionalPassword")
-        password.isEnabled = clearPassword.state != .on
+        let clearing = clearPassword.state == .on
+        password.placeholderString = label(showSaved && !clearing ? "passwordSaved" : "passwordOnConnect")
+        password.isEnabled = !clearing
     }
 
     func setTelnet(_ telnet: Bool) {
@@ -286,7 +287,7 @@ extension NSSecureTextField {
 
     @objc private func toggleClearPassword() {
         password.discardSecret()
-        password.isEnabled = clearPassword.state != .on
+        refreshPasswordControl()
     }
 
     @objc func updateAuth() {

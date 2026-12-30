@@ -88,7 +88,7 @@ impl Keys {
         self.add.set_sensitive(self.pending.get().is_none());
     }
     pub fn jumps(&self, cards: &[Value], self_id: &str, id: &Value) {
-        let labels = gtk::StringList::new(&[tr("None", "无")]);
+        let labels = gtk::StringList::new(&[tr("None", "不使用")]);
         let mut choices: Vec<Option<Value>> = Vec::new();
         let wanted = id.as_str().unwrap_or_default();
         let mut selected = 0u32;

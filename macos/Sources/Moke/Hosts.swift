@@ -158,7 +158,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
                 let jumpName = page.cards?.first(where: { $0.string("id") == jumpID })?.hostName ?? jump.hostName
                 tags.append(String(format: label("via"), jumpName))
             } else if !card.string("jumpHostId").isEmpty {
-                tags.append(hostError("jumpMissing"))
+                tags.append(label("jumpDeleted"))
             }
             hint.stringValue = tags.joined(separator: " · ")
         }
@@ -860,7 +860,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
             }
             lines.append(mode)
             if !latest.isTelnet {
-                let mux = latest["tmux"] as? Bool == true ? label("tmuxOption") : label("noMultiplexer")
+                let mux = latest["tmux"] as? Bool == true ? label("tmuxOption") : label("none")
                 lines.append("\(label("multiplexer")): \(mux)")
                 let startup = latest.string("startupCommand")
                 if !startup.isEmpty { lines.append("\(label("startupCommand")): \(startup)") }

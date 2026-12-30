@@ -103,7 +103,6 @@ impl Controls {
         fields.append(&user);
         let keys = keys::Keys::new(&fields);
         let change = adw::PasswordEntryRow::builder()
-            .title(tr("Password (optional)", "密码（可选）"))
             .visible(true)
             .build();
         let clear = adw::SwitchRow::builder()
@@ -843,9 +842,9 @@ impl Window {
         let show_input = password_auth && !c.clear.is_active();
         c.change.set_visible(show_input);
         c.change.set_title(if saved {
-            tr("New password", "新密码")
+            tr("Password (saved)", "密码（已保存）")
         } else {
-            tr("Password (optional)", "密码（可选）")
+            tr("Password (enter when connecting)", "密码（连接时输入）")
         });
         if !show_input {
             c.change.set_text("");
