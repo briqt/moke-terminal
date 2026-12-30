@@ -155,6 +155,8 @@ import CMoke
         }
     }
 
+    private var defaultShell: NSObject?
+
     func applySettings(_ data: Payload) {
         placement.restore(self, data)
         let theme = data.string("theme")
@@ -167,6 +169,11 @@ import CMoke
         transparent = data["transparent"] as? Bool != false
         halfPoints = Int(data.number("font"))
         launcher.refresh()
+        let selected = data["defaultShell"] as? NSObject
+        if selected != defaultShell {
+            defaultShell = selected
+            hostsPage?.refreshSource()
+        }
         updateInput()
         refreshAppearance()
         updateSidebarWidth()

@@ -31,6 +31,7 @@ pub(super) struct Hosts {
     pub sections: gtk::Box,
     pub shells: RefCell<Vec<Value>>,
     pub default_shell: RefCell<String>,
+    pub default_host: RefCell<Value>,
     pub shells_loaded: Cell<bool>,
     pub catalog_drawn: Cell<bool>,
     pub shells_listing: Cell<Option<u64>>,
@@ -294,6 +295,7 @@ impl Hosts {
             sections,
             shells: RefCell::default(),
             default_shell: RefCell::default(),
+            default_host: RefCell::default(),
             shells_loaded: Cell::default(),
             catalog_drawn: Cell::default(),
             shells_listing: Cell::default(),
@@ -1224,6 +1226,9 @@ impl Window {
             endpoint_text(item, false)
         };
         let mut hints = Vec::new();
+        if *self.controls.hosts.default_host.borrow() == defaults::target(item) {
+            hints.push(tr("Default", "默认").to_owned());
+        }
         match item["protocol"].as_str() {
             Some("telnet") => hints.push("Telnet".to_owned()),
             Some("mosh") => hints.push("mosh".to_owned()),

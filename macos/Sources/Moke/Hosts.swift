@@ -151,6 +151,9 @@ private func formatLastConnection(_ millis: UInt64) -> String {
             nameLabel.stringValue = card.hostName
             detail.stringValue = card.endpoint
             var tags = [String]()
+            if page.defaultHost?.isEqual(to: card.defaultTarget) == true {
+                tags.append(label("defaultShell"))
+            }
             let proto = card.string("protocol")
             if proto == "telnet" { tags.append("Telnet") }
             else if proto == "mosh" { tags.append("mosh") }
@@ -364,6 +367,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
     private var tools = [NSButton]()
     private(set) var shells = [LocalShell]()
     private var shellsLoaded = false
+    fileprivate private(set) var defaultHost: NSDictionary?
     private(set) var cards: [Payload]?
     private(set) var configured = [Payload]()
     private(set) var configError = ""
@@ -540,6 +544,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         if returning { populate(preview: true) }
         else { status.stringValue = label("loading") }
         cards = nil
+        shells = []
         configured = []
         configError = ""
         shellsLoaded = false
@@ -600,6 +605,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
                 return
             }
             add.isEnabled = true
+            defaultHost = reply.data["default"] as? NSDictionary
             cards = saved
             configError = reply.data.string("configError")
             if configError.isEmpty, let raw = reply.data["config"] {

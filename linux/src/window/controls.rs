@@ -749,7 +749,9 @@ impl Window {
             .filter(|_| error.is_none())
             .cloned()
             .unwrap_or_default();
+        let previous_default = c.hosts.default_host.replace(data["default"].clone());
         let changed = !same_hosts
+            || previous_default != data["default"]
             || c.hosts.temporary.get() != was_temporary
             || *c.hosts.config_error.borrow() != error
             || *c.configured.borrow() != configured;
