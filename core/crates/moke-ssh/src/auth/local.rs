@@ -291,13 +291,9 @@ impl Authentication {
             check_active(&self.stop, &self.disconnected)?;
             match sign::offer(self, peer, handle, offered, source, &mut left).await {
                 Ok(reply) => {
-                    if matches!(
-                        reply,
-                        AuthResult::Failure {
-                            partial_success: false,
-                            ..
-                        }
-                    ) {
+                    if proves(&reply) {
+                        exhausted = false;
+                    } else {
                         report(LocalEvent::Rejected {
                             fingerprint: fingerprint.to_string(),
                         });

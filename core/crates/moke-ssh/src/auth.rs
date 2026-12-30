@@ -489,6 +489,9 @@ async fn talk<H: Handler>(
                 partial,
                 asked,
             } if methods.contains(&MethodKind::Password) && (partial || untried && !asked) => {
+                if partial {
+                    turn.retry = "";
+                }
                 give_password(handle, peer, password, turn).await
             }
             Talk::Refused {

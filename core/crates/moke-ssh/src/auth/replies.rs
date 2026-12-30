@@ -365,6 +365,7 @@ impl client::Handler for Trust {
 pub(super) struct User {
     answers: Option<&'static [&'static str]>,
     configured: Option<ConfiguredAuth>,
+    files: Vec<std::path::PathBuf>,
     /// Signs in with a key, not with the password.
     key: bool,
     /// The connection has a terminal.
@@ -402,12 +403,15 @@ impl AsyncHooks for User {
         self.configured
     }
     fn configured_files(&self, _: Hop) -> Option<Arc<crate::local::OpenFile>> {
-        Some(Arc::new(|_| unreachable!()))
+        Some(Arc::new(|path| std::fs::File::open(path)))
     }
     fn local_ssh(&self, _: Hop) -> Result<Option<LocalSsh>, SshError> {
         Ok(self.configured.map(|_| LocalSsh {
             known_hosts: Default::default(),
-            identities: Some(Identities::default()),
+            identities: Some(Identities {
+                files: Some(self.files.clone()),
+                ..Default::default()
+            }),
             report: Arc::new(|_| {}),
         }))
     }
@@ -838,6 +842,111 @@ fn a_refused_password_is_entered_again_while_the_server_takes_one() {
     let code = script(vec![vec![ASK], vec![CODE]]);
     let (result, _, given) = with_retries(code, &["right"]);
     assert_eq!((result, given), (failed(), 1));
+}
+
+#[test]
+fn a_completed_factor_leaves_no_retry_for_the_next_question() {
+    let dir = crate::test_dir::TestDir::new();
+    let encrypted = dir.write(
+        "first",
+        include_str!("../../tests/fixtures/keys/corpus/ossh-ed25519-enc"),
+    );
+    let key = PrivateKey::from(Ed25519Keypair::from_seed(&[3; 32]));
+    let plain = dir.write(
+        "second",
+        key.to_openssh(ssh_key::LineEnding::LF).unwrap().as_bytes(),
+    );
+    let text = crate::local::LoginText::default();
+    let code = "Code: ";
+    let challenge = "Sign in\nTwo steps";
+    let run = |files, key, end, answers, expected: &[(&str, &str)]| {
+        let person = Arc::new(User {
+            files,
+            configured: Some(ConfiguredAuth {
+                public_key: true,
+                keyboard_interactive: true,
+                password: true,
+                text,
+            }),
+            terminal: true,
+            passwords: Some(&[]),
+            ..user(Some(answers))
+        });
+        let server = Script {
+            key,
+            end,
+            right: Some("password"),
+            password: REFUSED,
+            ..script(if end == REFUSED {
+                vec![]
+            } else {
+                vec![vec![hidden(code, "code")]]
+            })
+        };
+        let (result, sent) = block_on(play(server, Some(&person)));
+        assert_eq!(result, Ok(()), "{sent:?}");
+        assert_eq!(
+            sent.iter().any(|s| matches!(s, Sent::Key(_))),
+            key != REFUSED
+        );
+        let questions = asked(&person);
+        assert_eq!(questions.len(), expected.len(), "{questions:?}");
+        for ((lead, prompt, echo), (reason, field)) in questions.iter().zip(expected) {
+            assert!(!echo && prompt.starts_with(field), "{questions:?}");
+            assert_eq!(lead, reason, "{questions:?}");
+        }
+        assert!(
+            sent.iter()
+                .all(|s| !matches!(s, Sent::Password(_, p) if p != "password" && p != "typo"))
+        );
+    };
+    let password = ("", text.password);
+    let otp = (challenge, code);
+    run(
+        vec![plain.clone()],
+        PASSWORD_NEXT,
+        Verdict::Accept,
+        &["typo", "password"],
+        &[password, (text.denied, text.password)],
+    );
+    run(
+        vec![plain.clone()],
+        ACCEPTED_FIRST,
+        Verdict::Accept,
+        &["code"],
+        &[otp],
+    );
+    let first = ("", text.passphrase);
+    let retry = (text.wrong_passphrase, text.passphrase);
+    run(
+        vec![encrypted.clone(), plain],
+        PASSWORD_NEXT,
+        Verdict::Accept,
+        &["bad", "bad", "bad", "password"],
+        &[first, retry, retry, password],
+    );
+    run(
+        vec![],
+        REFUSED,
+        PASSWORD_NEXT,
+        &["typo", "code", "password"],
+        &[otp, otp, password],
+    );
+    // No interactive question: the password is the first chance to report the failed key.
+    run(
+        vec![encrypted.clone()],
+        REFUSED,
+        REFUSED,
+        &["bad", "bad", "bad", "password"],
+        &[first, retry, retry, (text.wrong_passphrase, text.password)],
+    );
+    run(
+        vec![encrypted],
+        REFUSED,
+        PASSWORD_NEXT,
+        &["bad", "bad", "bad", "code", "password"],
+        &[first, retry, retry, otp, password],
+    );
 }
 
 #[test]

@@ -540,7 +540,10 @@ fn hops_have_separate_files_and_aliases() {
 fn retry_the_named_key_before_trying_another_method() {
     run(async {
         let dir = TestDir::new();
-        let key = dir.write("workstation", ENCRYPTED);
+        let key = dir.write(
+            "work\u{61c}\u{200e}\u{200f}\u{202e}\u{2066}station",
+            ENCRYPTED,
+        );
         let mut hooks = Hooks::new();
         hooks.answer = Some("mistyped");
         hooks.files.push(key);
@@ -550,7 +553,7 @@ fn retry_the_named_key_before_trying_another_method() {
         let events = hooks.events.lock().unwrap();
         assert_eq!(events.questions.len(), 3);
         for (i, (lead, prompt)) in events.questions.iter().enumerate() {
-            assert!(prompt.contains("workstation"));
+            assert!(prompt.contains("work\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}station"));
             assert_eq!(lead.is_empty(), i == 0);
         }
     })

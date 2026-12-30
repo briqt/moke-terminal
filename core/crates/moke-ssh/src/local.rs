@@ -17,6 +17,14 @@ use std::{
 /// returned. Only an absent file may be reported as `NotFound`.
 pub type OpenFile = dyn Fn(&Path) -> std::io::Result<std::fs::File> + Send + Sync;
 
+/// Control characters, line separators and directional formatting can
+/// change the apparent order or origin of a login prompt.
+pub fn unsafe_for_prompt(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{61c}' | '\u{200e}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
+        | '\u{2066}'..='\u{2069}')
+}
+
 /// Text supplied by the application for local questions. A server's own
 /// interactive prompts always pass through unchanged.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

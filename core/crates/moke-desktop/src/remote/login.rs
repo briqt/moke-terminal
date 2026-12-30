@@ -1359,13 +1359,9 @@ impl State {
 /// Text that a server may have chosen, on one line and without characters
 /// that move or reorder what is around it.
 fn legible(text: &str) -> String {
-    let reorders = |c| {
-        matches!(c, '\u{61c}' | '\u{200e}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
-            | '\u{2066}'..='\u{2069}')
-    };
     text.chars()
         .map(|c| if c.is_whitespace() { ' ' } else { c })
-        .filter(|&c| !c.is_control() && !reorders(c))
+        .filter(|&c| !moke_ssh::local::unsafe_for_prompt(c))
         .take(600)
         .collect()
 }

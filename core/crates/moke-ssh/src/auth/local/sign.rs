@@ -51,10 +51,9 @@ pub(super) async fn unlock(
         .configured_auth(peer.hop)
         .unwrap_or_default()
         .text;
-    let name = path.to_string_lossy().replace(
-        |c: char| c.is_control() || matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'),
-        "�",
-    );
+    let name = path
+        .to_string_lossy()
+        .replace(crate::local::unsafe_for_prompt, "�");
     let bytes = Arc::new(bytes);
     for attempt in 0..LOGIN_PROMPTS {
         let question = Question {
