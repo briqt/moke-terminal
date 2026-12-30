@@ -99,7 +99,9 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             }
         }
         for p in self.visible_panes() {
-            if p.opening.is_some() || p.stage.terminal() && self.layout.kept.contains_key(&p.view) {
+            // While a reconnect is in flight the previous session still owns this tab.
+            let p = p.previous.as_deref().unwrap_or(p);
+            if p.opening.is_some() {
                 if let Some(old) = tabs.get_mut(&p.view) {
                     old.title.clone_from(&p.row.custom);
                 }
@@ -140,12 +142,11 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
     }
 
     pub(super) fn restart_saved(&self, c: &mut Command) {
-        let Some(saved) = self.layout.kept.get(&c.view) else {
-            return;
-        };
-        if let Open::Shell(id) = &saved.open {
+        if !self.panes.contains_key(&c.view)
+            && let Some(saved) = self.layout.kept.get(&c.view)
+            && let Open::Shell(id) = &saved.open
+        {
             c.args["shell"] = id.clone().into();
-            c.args["directory"] = saved.dir.clone().into();
         }
     }
 }

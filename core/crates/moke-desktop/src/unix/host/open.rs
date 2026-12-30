@@ -107,7 +107,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             let networks = self.desktop.networks.clone();
             let data = self.data.clone();
             let (reference, old) = (reference.clone(), old.cloned());
-            let restored = self.restore_target(view).cloned();
+            let restored = self.restore_target(view).filter(|_| old.is_none()).cloned();
             tokio::spawn(async move {
                 let found = guarded(async move {
                     let host = if let Some(remote) = restored {
@@ -260,6 +260,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         pane.status.changed = true;
         if let Some(mut previous) = previous {
             pane.row.custom.clone_from(&previous.row.custom);
+            pane.last_directory.clone_from(&previous.last_directory);
             if self.active.view == view {
                 let events = &self.shared.events;
                 previous.close_find(self.active.binding, events).await;
@@ -385,15 +386,15 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                     && args.get("sourceAttempt").is_none_or(|a| *a == p.attempt)
             })
             .and_then(|p| p.process.clone());
-        let restoring = args["op"] == "restart"
-            && args["view"]
-                .as_u64()
-                .is_some_and(|id| self.layout.kept.contains_key(&id));
-        let restored_dir = args["directory"]
-            .as_str()
-            .filter(|_| restoring)
+        let restart = args["view"].as_u64().filter(|_| args["op"] == "restart");
+        let saved = restart.and_then(|view| self.layout.kept.get(&view));
+        let restoring = saved.is_some();
+        let restored_dir = restart
+            .and_then(|view| self.panes.get(&view))
+            .and_then(|p| p.last_directory.as_deref())
+            .or_else(|| saved.map(|s| s.dir.as_str()))
             .map(PathBuf::from);
-        let duplicate = args["duplicate"].is_u64() || restoring;
+        let duplicate = args["duplicate"].is_u64() || restored_dir.is_some();
         let clean = args["clean"] == true;
         let local = args["local"] == true;
         let explicit = args.get("shell").map(|s| s.as_str().map(str::to_owned));

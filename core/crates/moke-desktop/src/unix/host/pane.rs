@@ -130,7 +130,7 @@ impl Pane {
                 Found::Host(host) => {
                     let previous = w.panes.get(&view).filter(|_| again);
                     let previous = previous.and_then(|p| p.link()).map(|link| &**link);
-                    if let Some(saved) = w.restore_target(view) {
+                    if let Some(saved) = w.restore_target(view).filter(|_| previous.is_none()) {
                         d.sessions.restore(*host, saved).await?
                     } else {
                         d.sessions.open_link(*host, previous).await?

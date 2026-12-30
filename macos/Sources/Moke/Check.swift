@@ -200,7 +200,8 @@ import Network
         try checkRestoredWindow(home, directory)
         try Host.checkOwnership(home: home.path)
         try checkStorage(home)
-        guard let host = Host(isolatedHome: home.path), GridPainter.shared != nil else { throw Failure.failed("startup") }
+        let profileKey = Data((0..<32).map { _ in UInt8.random(in: 0...255) })
+        guard let host = Host(isolatedHome: home.path, testKey: profileKey), GridPainter.shared != nil else { throw Failure.failed("startup") }
         var stopped = false
         let workspace = Workspace(host: host) { stopped = true }
         defer {
@@ -485,6 +486,7 @@ import Network
         try wait("second output") { text.contains("session 02") && text.contains("远端 · ok") }
         try require(!text.contains("leak"), "late commit")
         try capture(workspace, directory.appendingPathComponent("second.png"))
+        var remoteCard: Payload?
         if args.count == 6, let row = workspace.current {
             let sample = home.appendingPathComponent("中文 file.txt")
             try Data("contents".utf8).write(to:sample)
@@ -596,7 +598,7 @@ import Network
                         "clear password " + (cleared?.string("code") ?? ""))
             log("Same pane, stale answer rejection, encrypted password reuse and clear passed")
             guard let card else { throw Failure.failed("saved host") }
-            try checkRemote(workspace, card, fixturePassword, directory)
+            remoteCard = try checkRemote(workspace, card, fixturePassword, directory)
         }
         workspace.select(original)
         try wait("return to original") { workspace.terminal.image != nil }
@@ -684,7 +686,9 @@ import Network
         try checkRestart(workspace, directory, home) { text }
         workspace.closeCurrent()
         try wait("idle closes") { workspace.rows.count == 1 }
-        if args.count == 6 {
+        if let remoteCard {
+            workspace.open(remoteCard)
+            try wait("leave a pending selection") { workspace.current?.selecting == true && workspace.current?.remote.state == "known" }
             workspace.requestClose()
             try wait("unknown asks") { workspace.awaitingConfirmation }
             workspace.respond(true)
@@ -698,6 +702,7 @@ import Network
         try wait("stopped") { stopped }
         try require(!workspace.window.isVisible && !NSApp.isActive && errors.isEmpty, "invisible drain")
         log("Idle close, drain and destroy passed")
+        if remoteCard != nil { try checkRestoredRemote(home, profileKey) }
     }
 
     private static func find<T: NSView>(_ type: T.Type, in view: NSView, _ fits: (T) -> Bool = { _ in true }) -> T? {
@@ -707,7 +712,7 @@ import Network
     }
 
     /// Sessions of a host with remote sessions on.
-    private static func checkRemote(_ workspace: Workspace, _ card: Payload, _ password: String, _ directory: URL) throws {
+    private static func checkRemote(_ workspace: Workspace, _ card: Payload, _ password: String, _ directory: URL) throws -> Payload {
         let host = workspace.host
         var change = card.reference
         for key in ["address","port","name","user","auth"] { change[key] = card[key] }
@@ -778,6 +783,32 @@ import Network
         workspace.respond(true)
         try wait("last close succeeds") { !workspace.rows.contains(row) }
         log("Remote close, undo, second close and return passed")
+        return saved.data
+    }
+
+    private static func checkRestoredRemote(_ home: URL, _ key: Data) throws {
+        guard let host = Host(isolatedHome: home.path, testKey:key) else { throw Failure.failed("reopen profile") }
+        let state = WindowCheck()
+        let window = Workspace(host:host) { [state] in state.stopped = true }
+        window.snapshot = { [weak window] screen in window?.terminal.didPresent(screen) }
+        window.startWindow()
+        try wait("restored picker") { window.card is RemotePicker && window.current?.remote.items.count == 1 }
+        guard let row = window.current, let picker = window.card as? RemotePicker,
+              let table = find(NSTableView.self, in:picker) else { throw Failure.failed("restored picker") }
+        table.selectRowIndexes([0], byExtendingSelection:false)
+        find(HostButton.self, in:picker) { $0.title == label("openRemote") }?.performClick(nil)
+        try wait("selected after restore") { row.stage == "ready" && row.remoteName == "work" && window.terminal.image != nil }
+        let attempt = row.attempt
+        window.terminal.sendText?("tmux detach-client", false)
+        window.terminal.sendKey?(36, 13, 0)
+        try wait("detached") { row.stage == "disconnected" }
+        window.reconnect()
+        try wait("reconnect to the chosen session") {
+            row.attempt > attempt && row.stage == "ready" && !row.selecting && row.remoteName == "work"
+        }
+        host.shutdown()
+        try wait("close remote") { state.stopped }
+        log("Restored selection survives disconnect and reconnect")
     }
 
     /// What the list tells of sessions that nobody looks at.

@@ -2131,3 +2131,42 @@ fn restoring_a_window_waits_for_selection_and_rejects_a_changed_route_on_retry()
     assert_eq!(after.tabs.len(), 2);
     assert_eq!(after.tabs[1].title, "later");
 }
+
+#[test]
+fn a_restored_shell_keeps_its_changed_directory_after_exit_and_restart() {
+    use crate::window::{Open, Pane as Tab, Window as Layout};
+    let mut p = Probe::with_settings("shell-directory", || Some(temporary()), true);
+    let layout = Layout {
+        active: 0,
+        tabs: vec![Tab {
+            open: Open::Shell(format!("unix:{}", profile::TEST_SHELL)),
+            title: String::new(),
+            dir: p.home.join("api").to_str().unwrap().into(),
+        }],
+    };
+    let dir = crate::unix::directory::Directory::open(&p.home.join("settings")).unwrap();
+    dir.write("window.json", &layout.encode().unwrap()).unwrap();
+    assert_eq!(p.call(json!({"op":"restoreWindow"}))["status"], "ok");
+    let restart = json!({"op":"restart","view":1});
+    assert_eq!(p.call(restart.clone())["status"], "ok");
+    let first = p.show(1);
+    let work = p.home.join("work");
+    std::fs::create_dir(&work).unwrap();
+    p.enter(first, "cd ../work && echo changed");
+    p.until("observed directory", |p| p.rows[&1]["title"] == "work");
+    p.enter(first, "exit");
+    p.until("exit", |p| p.rows[&1]["phase"] == "ended");
+    assert_eq!(p.call(restart)["status"], "ok");
+    let second = p.show(1);
+    p.enter(second, "echo reopened-$PWD");
+    let expected = format!("reopened-{}", work.display());
+    p.until("restart in work", |p| p.shown.1.contains(&expected));
+    p.enter(second, "exit");
+    p.until("second exit", |p| p.rows[&1]["phase"] == "ended");
+    p.quit();
+    let saved = std::fs::read(p.home.join("settings/window.json")).unwrap();
+    assert_eq!(
+        Layout::decode(&saved).unwrap().tabs[0].dir,
+        work.to_str().unwrap()
+    );
+}
