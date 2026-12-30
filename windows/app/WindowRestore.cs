@@ -25,7 +25,7 @@ public sealed partial class MainWindow
             if (result.Ok() && data.Field("tabs") is { ValueKind: JsonValueKind.Array } tabs)
             {
                 int activeIndex = data.Int("active");
-                foreach (var entry in tabs.EnumerateArray())
+                foreach (var entry in tabs.EnumerateArray()) Attempt(() =>
                 {
                     var reference = entry.Field("host");
                     RemoteHost? remote = null;
@@ -39,7 +39,7 @@ public sealed partial class MainWindow
                     if (row.Remote != null) row.Remote.Defer();
                     else if (entry.Flag("start"))
                         host.Send("restart", row.Id, complete: result => LaunchResult(row, result));
-                }
+                });
             }
             else Report("layout", result.Str("code") is "" or "busy" or "closed" or "cancelled" ? "" : "read");
             RefreshShells();

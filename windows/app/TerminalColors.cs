@@ -114,10 +114,13 @@ public sealed partial class MainWindow
         if (pickers)
         {
             showingColors = true;
-            int pair = schemes.FindIndex(s => s?.Dark == schemeDark && s.Light == schemeLight);
-            schemePicker.SelectedIndex = pair >= 0 ? pair : schemes.FindIndex(s => s?.Dark == schemeDark);
-            highContrast.IsOn = raised;
-            showingColors = false;
+            try
+            {
+                int pair = schemes.FindIndex(s => s?.Dark == schemeDark && s.Light == schemeLight);
+                schemePicker.SelectedIndex = pair >= 0 ? pair : schemes.FindIndex(s => s?.Dark == schemeDark);
+                highContrast.IsOn = raised;
+            }
+            finally { showingColors = false; }
         }
         ShowPaper();
         var chosen = schemes.Find(s => s?.Dark == schemeDark);

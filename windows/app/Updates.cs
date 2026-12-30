@@ -94,7 +94,9 @@ public sealed partial class MainWindow
             JsonValueKind.False => false,
             _ => null
         };
-        updateAt = (long)data.Field("updateCheck").Number("at");
+        // Only what makes a date, whatever the time zone.
+        long at = (long)data.Field("updateCheck").Number("at");
+        updateAt = at is > 0 and < 253_402_214_400 ? at : 0;
         updateTag = data.Field("updateCheck").Str("tag");
         var found = RememberedUpdate();
         previewUpdates.IsOn = found.Flag("previews");

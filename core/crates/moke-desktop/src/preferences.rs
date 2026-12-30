@@ -65,6 +65,9 @@ pub fn identity(id: &ShellId) -> String {
         _ => kind(id).into(),
     }
 }
+/// The last second of the year 9999, less a day for any time zone. Not every system knows later dates.
+const LAST_DATE: u64 = 253_402_300_799 - 86_400;
+
 fn valid(key: &str, v: &Value) -> bool {
     match key {
         "font" => matches!(v.as_u64(), Some(0 | 12..=72)),
@@ -75,7 +78,10 @@ fn valid(key: &str, v: &Value) -> bool {
         | "rightClickPaste" | "tmuxScroll" | "restoreWindow" | "highContrast" | "checkUpdates"
         | "previewUpdates" => v.is_boolean(),
         // When a check last had an outcome, in seconds since 1970, and what it found.
-        "updateCheck" => v["at"].is_u64() && v["tag"].as_str().is_some_and(|tag| tag.len() <= 64),
+        "updateCheck" => {
+            v["at"].as_u64().is_some_and(|at| at <= LAST_DATE)
+                && v["tag"].as_str().is_some_and(|tag| tag.len() <= 64)
+        }
         #[cfg(windows)]
         "window" => crate::windows::window_bounds(v),
         "schemeDark" => v.as_str().is_some_and(|id| {

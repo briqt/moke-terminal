@@ -420,7 +420,30 @@ public sealed partial class MainWindow
         Save("font", font);
     }
 
+    // An error in here must not keep the window from opening. What it is about stays as it is by default.
+    private static bool Attempt(Action restore)
+    {
+        try { restore(); }
+        catch (Exception e)
+        {
+            Native.OutputDebugString($"Restore {e.GetType().Name} {e.HResult}\n");
+            return false;
+        }
+        return true;
+    }
+
     private void Restore(JsonElement data)
+    {
+        Attempt(() => RestoreAppearance(data));
+        Attempt(() => RestoreInput(data));
+        Attempt(() => RestoreColors(data));
+        Attempt(() => RestoreUpdates(data));
+        Attempt(ApplyTheme);
+        if (!Attempt(() => Place(data.Field("window")))) Attempt(() => Place(default));
+        loading = false;
+    }
+
+    private void RestoreAppearance(JsonElement data)
     {
         sidebarWidth = Math.Clamp(data.Int("sidebarWidth", 248), 200, 360);
         collapsed = data.Flag("collapsed");
@@ -430,6 +453,10 @@ public sealed partial class MainWindow
         themes.SelectedIndex = Math.Max(0, Array.IndexOf(themeIds, data.Str("theme")));
         transparent.IsOn = data.Field("transparent").ValueKind != JsonValueKind.False;
         SetUpMaterial(data);
+    }
+
+    private void RestoreInput(JsonElement data)
+    {
         restoreWindow.IsOn = data.Field("restoreWindow").ValueKind != JsonValueKind.False;
         ask.IsOn = data.Field("confirmClose").ValueKind != JsonValueKind.False;
         rightClick.SelectedIndex = data.Flag("rightClickPaste") ? 1 : 0;
@@ -438,10 +465,10 @@ public sealed partial class MainWindow
         folders.SelectedIndex = data.Flag("newTabAtHome") ? 1 : 0;
         defaultId = savedDefault = OpenChoice.Read(data.Field("defaultShell"));
         defaultHostName = data.Str("defaultHostName");
-        RestoreColors(data);
-        RestoreUpdates(data);
-        ApplyTheme();
-        var bounds = data.Field("window");
+    }
+
+    private void Place(JsonElement bounds)
+    {
         uint dpi = Native.GetDpiForWindow(hwnd);
         int Px(int dip) => (int)((dip * dpi + 48) / 96);
         if (bounds.Int("width") > 0 && bounds.Int("height") > 0)
@@ -464,7 +491,6 @@ public sealed partial class MainWindow
             int height = WindowLayout.CaptionPixels(AppWindow.TitleBar.Height, dpi / 96.0) + Px(1) + (int)initial.Height;
             AppWindow.ResizeClient(new SizeInt32(Math.Min(width, area.Width - Px(32)), Math.Min(height, area.Height - Px(40))));
         }
-        loading = false;
     }
 
     private void RememberBounds()

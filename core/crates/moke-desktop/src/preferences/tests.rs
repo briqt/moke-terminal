@@ -222,6 +222,37 @@ fn a_dark_only_choice_preserves_the_light_scheme() {
 }
 
 #[test]
+fn a_damaged_value_falls_back_alone() {
+    let read = |doc: Value| read(&document::Opaque::decode(doc).0);
+    let default = read(json!({}));
+    let view = read(json!({
+        "appearance": {"theme":"dark","font":"big","sidebarWidth":1e300,"schemeDark":7},
+        "terminal": {"copyOnSelect":true,"tmuxScroll":"no","confirmClose":[]},
+        "updates": {"checkUpdates":false,"previewUpdates":"yes",
+            "updateCheck":{"at":1_798_600_000_000_u64,"tag":""}},
+    }));
+    let kept = [
+        ("theme", json!("dark")),
+        ("copyOnSelect", true.into()),
+        ("checkUpdates", false.into()),
+    ];
+    for (key, value) in view.as_object().unwrap() {
+        let kept = kept.iter().find(|(name, _)| name == key);
+        assert_eq!(value, kept.map_or(&default[key], |(_, kept)| kept), "{key}");
+    }
+    // The same for a whole part.
+    for part in ["appearance", "terminal", "updates", "shells"] {
+        for bad in [json!(5), json!([]), Value::Null] {
+            let mut doc = json!({"appearance":{"theme":"dark"},"terminal":{"copyOnSelect":true}});
+            doc[part] = bad;
+            let view = read(doc);
+            assert_eq!(view["theme"] == "dark", part != "appearance", "{part}");
+            assert_eq!(view["copyOnSelect"] == true, part != "terminal", "{part}");
+        }
+    }
+}
+
+#[test]
 fn update_checks_are_on_and_keep_what_they_found() {
     let mut s = Settings::default();
     let first = read(&s);
@@ -246,6 +277,9 @@ fn update_checks_are_on_and_keep_what_they_found() {
         json!({"previewUpdates":Value::Null}),
         json!({"updateCheck":{"at":-1,"tag":""}}),
         json!({"updateCheck":{"at":1}}),
+        // Milliseconds by mistake.
+        json!({"updateCheck":{"at":1_798_600_000_000_u64,"tag":""}}),
+        json!({"updateCheck":{"at":u64::MAX,"tag":""}}),
         json!({"updateCheck":{"at":1,"tag":"v".repeat(65)}}),
     ] {
         assert!(
