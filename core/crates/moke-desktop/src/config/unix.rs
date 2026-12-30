@@ -27,7 +27,10 @@ use std::{
 #[derive(Clone, Copy)]
 pub(crate) struct Scope<'a> {
     base: &'a Path,
+    /// Who has to own every folder and link on the way. Nobody else may write there.
     system_owner: Option<u32>,
+    /// The file itself is held to that, too, even if no link leads to it.
+    elsewhere: bool,
 }
 
 impl<'a> Scope<'a> {
@@ -35,6 +38,7 @@ impl<'a> Scope<'a> {
         Self {
             base,
             system_owner: None,
+            elsewhere: false,
         }
     }
 
@@ -51,25 +55,39 @@ impl<'a> Scope<'a> {
     }
 }
 
+/// Whether it is a path below `base` that does not lead up again.
+fn below(path: &Path, base: &Path) -> Result<()> {
+    let rest = path.strip_prefix(base).map_err(|_| "unsupported")?;
+    if rest.as_os_str().is_empty()
+        || rest.components().count() > 64
+        || !rest.components().all(|c| matches!(c, Component::Normal(_)))
+    {
+        return Err("unsupported");
+    }
+    Ok(())
+}
+
 impl Roots {
-    // Only an already admitted system configuration path may follow links
-    // across the filesystem. Credential reads never receive this scope.
-    pub(crate) fn config_scope<'a>(&self, base: &'a Path, system: bool) -> Scope<'a> {
+    /// How to get to a file of the configuration. What the system's own file includes can be
+    /// anywhere, and links on the way can lead across the filesystem, because every step is
+    /// checked. Credential reads never receive this scope.
+    pub(crate) fn config_scope(&self, path: &Path, system: bool) -> Result<Scope<'_>> {
         if !system {
-            Scope::confined(base)
-        } else if self.isolated {
+            return self.candidate(path, false).map(Scope::confined);
+        }
+        let (base, owner) = if self.isolated {
             // In the synthetic filesystem the fixture owner stands in for root.
             // SAFETY: getuid takes no arguments.
-            Scope {
-                base,
-                system_owner: Some(unsafe { libc::getuid() }),
-            }
+            (self.home.as_path(), unsafe { libc::getuid() })
         } else {
-            Scope {
-                base: Path::new("/"),
-                system_owner: Some(0),
-            }
-        }
+            (Path::new("/"), 0)
+        };
+        below(path, base)?;
+        Ok(Scope {
+            base,
+            system_owner: Some(owner),
+            elsewhere: !self.is_system(path),
+        })
     }
 
     pub(crate) fn new(target: Option<PathBuf>) -> Result<(Self, String)> {
@@ -112,14 +130,7 @@ impl Roots {
     }
 
     pub fn candidate(&self, path: &Path, system: bool) -> Result<&Path> {
-        let base = if system { &self.system } else { &self.home };
-        let rest = path.strip_prefix(base).map_err(|_| "unsupported")?;
-        if rest.as_os_str().is_empty()
-            || rest.components().count() > 64
-            || !rest.components().all(|c| matches!(c, Component::Normal(_)))
-        {
-            return Err("unsupported");
-        }
+        below(path, if system { &self.system } else { &self.home })?;
         // In isolated mode the synthetic system tree, including every link,
         // must stay under the supplied home. Never consult the real system.
         if system && !self.isolated {
@@ -184,7 +195,7 @@ pub(crate) struct Scan {
 }
 
 impl Scan {
-    pub(crate) fn normalize(&mut self, path: &Path, _root: &Path) -> Result<PathBuf> {
+    pub(crate) fn normalize(&mut self, path: &Path, _scope: Scope<'_>) -> Result<PathBuf> {
         Ok(path.to_owned())
     }
 

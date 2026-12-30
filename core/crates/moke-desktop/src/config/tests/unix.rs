@@ -384,6 +384,76 @@ fn system_includes_follow_trusted_links_and_watch_both_ends() {
     assert!(matches!(p.snapshot(), Err("permission")));
 }
 
+/// As where the algorithms for the whole system are kept in a place of their own.
+#[test]
+fn what_the_system_includes_can_be_outside_of_its_folder_and_is_checked_on_the_way() {
+    let p = Profile::new();
+    let entries = p.home.join("etc/policies/back-ends");
+    let vendor = p.home.join("usr/share/policies/DEFAULT");
+    fs::create_dir_all(&entries).unwrap();
+    fs::create_dir_all(&vendor).unwrap();
+    let (entry, file) = (entries.join("openssh.config"), vendor.join("openssh.txt"));
+    fs::write(&file, "Port 2201\n").unwrap();
+    symlink(&file, &entry).unwrap();
+    fs::write(p.ssh.join("config"), "Host app\n").unwrap();
+    let main = p.system.join("ssh_config");
+    let include = |path: &Path| format!("Match final all\n Include {}\n", path.display());
+    fs::write(&main, include(&entry)).unwrap();
+    let port = || p.directory().groups[0].1[0].target.place.port;
+    let first = p.snapshot().unwrap();
+    assert_eq!(port(), 2201);
+
+    // Another choice of the administrator is a link to another file.
+    let other = p.home.join("usr/share/policies/FUTURE.txt");
+    fs::write(&other, "Port 2202\n").unwrap();
+    symlink(&other, entries.join("new")).unwrap();
+    fs::rename(entries.join("new"), &entry).unwrap();
+    assert!(!first.changes.valid());
+    assert_eq!(port(), 2202);
+    symlink(
+        "../../../usr/share/policies/DEFAULT/openssh.txt",
+        entries.join("new"),
+    )
+    .unwrap();
+    fs::rename(entries.join("new"), &entry).unwrap();
+    assert_eq!(port(), 2201);
+
+    // Nobody else may write on the way there, before the link or behind it.
+    let above = [entries.parent().unwrap(), vendor.parent().unwrap()];
+    for place in [&*entries, &*vendor, &*file, above[0], above[1]] {
+        let read = p.snapshot().unwrap();
+        let before = fs::metadata(place).unwrap().permissions().mode();
+        for write in [0o020, 0o002] {
+            mode(place, before | write);
+            assert!(!read.changes.valid(), "{place:?}");
+            assert!(matches!(p.snapshot(), Err("permission")), "{place:?}");
+        }
+        mode(place, before);
+        assert_eq!(port(), 2201);
+    }
+    // The same without any link, and with a pattern.
+    for (path, there) in [(file.clone(), 2201), (vendor.join("*.txt"), 2201)] {
+        fs::write(&main, include(&path)).unwrap();
+        assert_eq!(port(), there);
+        mode(&file, 0o664);
+        assert!(matches!(p.snapshot(), Err("permission")));
+        mode(&file, 0o644);
+    }
+    for path in ["..", "../x", "a/../../../../../../../../../../x"] {
+        fs::write(&main, include(&vendor.join(path))).unwrap();
+        assert!(matches!(p.snapshot(), Err("unsupported")), "{path}");
+    }
+    let outside = Profile::new();
+    fs::write(&main, include(&outside.home.join("external"))).unwrap();
+    assert!(matches!(p.snapshot(), Err("unsupported")));
+
+    // Nothing of this holds for the files of the user.
+    fs::write(&main, include(&entry)).unwrap();
+    let user = format!("Host app\n{}", include(&outside.home.join("external")));
+    fs::write(p.ssh.join("config"), user).unwrap();
+    assert!(matches!(p.snapshot(), Err("unsupported")));
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn system_links_reject_extended_write_grants_even_with_safe_mode_bits() {
@@ -420,6 +490,15 @@ fn system_links_reject_extended_write_grants_even_with_safe_mode_bits() {
     fs::remove_file(&rule).unwrap();
     fs::write(&rule, "Port 2227\n").unwrap();
     grant(&vendor, "add_file,delete_child");
+    assert!(matches!(p.snapshot(), Err("permission")));
+
+    // Outside of the folder of the system also without a link.
+    let elsewhere = p.home.join("elsewhere");
+    fs::write(&elsewhere, "Port 2228\n").unwrap();
+    let include = format!("Include {}\n", elsewhere.display());
+    fs::write(p.system.join("ssh_config"), include).unwrap();
+    p.snapshot().unwrap();
+    grant(&elsewhere, "append");
     assert!(matches!(p.snapshot(), Err("permission")));
 }
 

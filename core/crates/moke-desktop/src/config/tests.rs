@@ -254,6 +254,8 @@ fn a_selected_identity_and_its_adjacent_files_are_bound_to_the_snapshot() {
     assert!(permit.open(&key).is_err());
 }
 
+#[cfg(unix)]
+mod distributions;
 mod jump;
 #[cfg(unix)]
 mod unix;

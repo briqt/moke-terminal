@@ -32,17 +32,17 @@ fn shown(number: u8) -> HostKeyInfo {
 
 /// What came of a login.
 #[derive(Default)]
-struct Outcome {
+pub(super) struct Outcome {
     /// The hops whose key the user was asked about.
-    asked: Vec<bool>,
+    pub asked: Vec<bool>,
     /// The hops that got as far as their own identities.
-    reached: Vec<bool>,
-    error: Option<SshError>,
+    pub reached: Vec<bool>,
+    pub error: Option<SshError>,
 }
 
 /// Goes through the hops as a connection does. `between` runs once the jump host has let the user
 /// in and before the target is dialed.
-async fn connect(
+pub(super) async fn connect(
     d: &Desktop,
     host: Host,
     serial: u64,
@@ -137,7 +137,7 @@ async fn connect(
     (login, outcome)
 }
 
-fn text(app: &str, gw: &str) -> String {
+pub(super) fn text(app: &str, gw: &str) -> String {
     format!(
         "Host app
  HostName 10.0.0.2
@@ -159,7 +159,7 @@ Host gw
     )
 }
 
-fn profile() -> Profile {
+pub(super) fn profile() -> Profile {
     let p = Profile::new();
     fs::write(p.ssh.join("config"), text("", "")).unwrap();
     for name in KEYS {
@@ -173,7 +173,7 @@ fn profile() -> Profile {
     p
 }
 
-async fn card(d: &Desktop, name: &str) -> Value {
+pub(super) async fn card(d: &Desktop, name: &str) -> Value {
     // A write on Windows is reported several times, and a read in between is to be repeated.
     for _ in 0..200 {
         let list = d.catalog.list().await.unwrap();
@@ -186,7 +186,7 @@ async fn card(d: &Desktop, name: &str) -> Value {
     panic!("no card for {name}")
 }
 
-async fn resolve(d: &Desktop, name: &str) -> Host {
+pub(super) async fn resolve(d: &Desktop, name: &str) -> Host {
     let card = card(d, name).await;
     assert_eq!(card["mode"], "native", "{card}");
     loop {
@@ -201,7 +201,7 @@ async fn pins(d: &Desktop) -> Value {
     d.catalog.pins().await
 }
 
-fn run(d: Desktop, work: impl AsyncFnOnce(&Desktop)) {
+pub(super) fn run(d: Desktop, work: impl AsyncFnOnce(&Desktop)) {
     d.handle().block_on(async {
         let limit = Duration::from_secs(30);
         tokio::time::timeout(limit, work(&d)).await.unwrap();
@@ -209,7 +209,7 @@ fn run(d: Desktop, work: impl AsyncFnOnce(&Desktop)) {
     });
 }
 
-const UNKNOWN: [HostStatus; 2] = [HostStatus::Unknown; 2];
+pub(super) const UNKNOWN: [HostStatus; 2] = [HostStatus::Unknown; 2];
 
 #[test]
 fn each_hop_is_asked_about_and_kept_by_its_own_name() {

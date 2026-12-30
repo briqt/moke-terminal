@@ -267,7 +267,7 @@ impl Scan {
             if (m.dev(), m.ino()) != found.id {
                 return Err("busy");
             }
-            if want_dir || links > 0 {
+            if want_dir || links > 0 || scope.elsewhere {
                 scope.check(&file, &m)?;
             }
             if !want_dir {

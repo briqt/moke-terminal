@@ -100,7 +100,10 @@ impl Reader {
         matches: &mut BTreeMap<String, Vec<usize>>,
     ) -> Result<Option<usize>> {
         self.reading.clone_from(&path);
+        #[cfg(windows)]
         let root = roots.candidate(&path, system)?;
+        #[cfg(unix)]
+        let root = roots.config_scope(&path, system)?;
         let path = self.scan.normalize(&path, root)?;
         if let Some(index) = self.seen.get(&(system, path.clone())) {
             return Ok(Some(*index));
@@ -108,8 +111,6 @@ impl Reader {
         if self.seen.len() >= 512 {
             return Err("too_large");
         }
-        #[cfg(unix)]
-        let root = roots.config_scope(root, system);
         let Some(file) = self.scan.open_config(&path, root, system && depth == 0)? else {
             return Ok(None);
         };
@@ -150,14 +151,15 @@ impl Reader {
             }
             let path = Path::new(&pattern);
             self.reading = path.to_owned();
+            #[cfg(windows)]
             let root = roots.candidate(path, system)?;
+            #[cfg(unix)]
+            let root = roots.config_scope(path, system)?;
             let path = self.scan.normalize(path, root)?;
             #[cfg(windows)]
             if !windows_pattern_supported(&path, root)? {
                 continue;
             }
-            #[cfg(unix)]
-            let root = roots.config_scope(root, system);
             let mut selected = Vec::new();
             for candidate in self.scan.expand(&path, root)? {
                 self.entries += 1;
