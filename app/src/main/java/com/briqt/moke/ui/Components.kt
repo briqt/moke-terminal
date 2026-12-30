@@ -190,18 +190,17 @@ private val RowIconTextGap = 14.dp
 internal val RowOneLine = 56.dp
 internal val RowTwoLines = 64.dp
 
+/** The title of a group stands close to its own rows and well apart from those before it. */
+internal val HeaderTop = 24.dp
+internal val HeaderBottom = 4.dp
+
 @Composable
-internal fun SectionHeader(
-    text: String,
-    modifier: Modifier = Modifier,
-    startPadding: Dp = RowPad,
-    topPadding: Dp = 20.dp,
-) {
+internal fun SectionHeader(text: String, modifier: Modifier = Modifier) {
     Text(
         text,
         style = MaterialTheme.typography.titleSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = modifier.padding(start = startPadding, top = topPadding, bottom = 4.dp).semantics { heading() },
+        modifier = modifier.padding(start = RowPad, top = HeaderTop, bottom = HeaderBottom).semantics { heading() },
     )
 }
 

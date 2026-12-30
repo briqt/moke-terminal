@@ -529,7 +529,7 @@ private fun ConnectionsContent(
             onReorderHosts(projection.dragOrder(hosts.map { it.id }, groupKey, newItems.map { it.id }).map { byId.getValue(it) })
         },
         modifier = Modifier.fillMaxSize().padding(top = padding.calculateTopPadding()).onGloballyPositioned { listBottom = it.boundsInRoot().bottom },
-        contentPadding = PaddingValues(start = RowSide, end = RowSide, top = 4.dp, bottom = 12.dp + maxOf(listEnd(padding), fabOverlap)),
+        contentPadding = PaddingValues(start = RowSide, end = RowSide, top = if (projection.grouped) 0.dp else 4.dp, bottom = 12.dp + maxOf(listEnd(padding), fabOverlap)),
         onItemHold = { menuFor = it.id },
         header = if (projection.grouped) { group, dragging, handle ->
             GroupHeaderRow(
@@ -610,7 +610,8 @@ internal fun GroupHeaderRow(
             .combinedClickable(onClick = onToggle, onLongClick = {})
             .then(dragHandle)
             .heightIn(min = 48.dp)
-            .padding(start = RowPad, end = 14.dp),
+            // The arrow stands above the menu buttons of the rows.
+            .padding(start = RowPad, top = HeaderTop, end = 17.dp, bottom = HeaderBottom),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -893,7 +894,7 @@ private fun SessionsContent(
         },
         modifier = if (whole) Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())
             else Modifier.fillMaxWidth().sessionListViewport(top = 4.dp, bottom = 12.dp),
-        contentPadding = if (whole) PaddingValues(start = RowSide, end = RowSide, top = 4.dp, bottom = 12.dp + listEnd(padding))
+        contentPadding = if (whole) PaddingValues(start = RowSide, end = RowSide, top = if (projection.grouped) 0.dp else 4.dp, bottom = 12.dp + listEnd(padding))
             else PaddingValues(bottom = listEnd(padding)),
         onItemHold = { menuFor = it.connectionId },
         startAt = marked.takeIf { !whole },

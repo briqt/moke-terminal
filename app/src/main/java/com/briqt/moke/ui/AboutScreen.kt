@@ -212,7 +212,7 @@ private val FEEDBACK_URL = "${UpdateChecker.REPO_URL}/issues/new/choose"
 /** What the project is for, with a way to say something and to pass it on. */
 @Composable
 private fun Pitch(onFeedback: () -> Unit, onShare: () -> Unit) {
-    SectionHeader(stringResource(R.string.about_pitch_title), topPadding = 20.dp)
+    SectionHeader(stringResource(R.string.about_pitch_title))
     Column(Modifier.padding(horizontal = RowPad), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(stringResource(R.string.about_pitch_body), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
