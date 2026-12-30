@@ -149,6 +149,14 @@ mod tests {
             return;
         }
         let executable = std::env::current_exe().unwrap();
+        let path = executable
+            .with_file_name("conpty")
+            .join("OpenConsole.exe")
+            .canonicalize()
+            .unwrap();
+        // Windows reuses process numbers. A process whose parent has long gone can still name one
+        // of ours as its parent, and may refuse to be opened. Only the bundled console counts.
+        let bundled = |child: &OwnedHandle| image(child).is_ok_and(|found| found == path);
         let parent = std::env::var(MARK).ok();
         let name = format!(
             "Local\\moke-test-console-{}",
@@ -170,8 +178,14 @@ mod tests {
             };
             let first = spawn(&shell, super::super::tests::SIZE).unwrap();
             let second = spawn(&shell, super::super::tests::SIZE).unwrap();
+            let shells = [first.0.process_id(), second.0.process_id()];
+            let (mut consoles, mut others) = (0, 0);
             for pid in children(std::process::id()).unwrap() {
-                let child = process(pid).unwrap();
+                let Ok(child) = process(pid) else { continue };
+                let console = bundled(&child);
+                if !console && !shells.contains(&pid) {
+                    continue;
+                }
                 let mut member = 0;
                 // SAFETY: Both handles remain open. The job must own neither
                 // shell, so independent children of the shell also stay out.
@@ -179,9 +193,15 @@ mod tests {
                     unsafe { IsProcessInJob(child.as_raw_handle(), job().unwrap(), &mut member) },
                     0
                 );
-                let shell = [first.0.process_id(), second.0.process_id()].contains(&pid);
-                assert_eq!(member != 0, !shell);
+                assert_eq!(member != 0, console);
+                if console {
+                    consoles += 1;
+                } else {
+                    others += 1;
+                }
             }
+            // One that was passed over must not make this succeed.
+            assert_eq!((consoles, others), (2, 2), "consoles and shells");
             // SAFETY: Signal that both consoles are live. The parent terminates
             // this process without running destructors.
             assert_ne!(unsafe { SetEvent(event) }, 0);
@@ -201,19 +221,14 @@ mod tests {
             .spawn()
             .unwrap();
         let mut consoles = vec![];
-        let path = executable
-            .parent()
-            .unwrap()
-            .join("conpty/OpenConsole.exe")
-            .canonicalize()
-            .unwrap();
         // SAFETY: The synchronization event remains live throughout the wait.
         let signals = [event, owner.as_raw_handle()];
         let ready = unsafe { WaitForMultipleObjects(2, signals.as_ptr(), 0, 15000) };
         if ready == WAIT_OBJECT_0 {
             for pid in children(owner.id()).unwrap() {
-                let child = process(pid).unwrap();
-                if image(&child).unwrap() == path {
+                if let Ok(child) = process(pid)
+                    && bundled(&child)
+                {
                     consoles.push(child);
                 }
             }
