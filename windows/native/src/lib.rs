@@ -191,6 +191,7 @@ struct Shared {
     chain: Mutex<Option<(u64, IDXGISwapChain1)>>,
     drawing: Mutex<Option<(u64, Arc<graphics::material::Drawing>)>>,
     presented: Mutex<graphics::Presented>,
+    frame_shown: tokio::sync::Notify,
     inactive: Mutex<Arc<AtomicBool>>,
     cursor: AtomicU32,
     text: AtomicU32,
@@ -268,6 +269,7 @@ impl Shared {
             chain: Mutex::new(None),
             drawing: Mutex::new(None),
             presented: Default::default(),
+            frame_shown: Default::default(),
             inactive: Default::default(),
             cursor: AtomicU32::new(0),
             text: AtomicU32::new(0),
@@ -402,22 +404,17 @@ impl Host {
         if id == 0 {
             return INVALID;
         }
-        let Some((header, secrets)) = moke_desktop::remote::split_secrets(data) else {
+        let Some(moke_desktop::protocol::Request {
+            op,
+            view,
+            mut args,
+            prompt,
+            key,
+            password,
+            network_password,
+        }) = moke_desktop::protocol::Request::parse(data)
+        else {
             return INVALID;
-        };
-        let Some((op, view, mut args)) = Op::parse(&header) else {
-            return INVALID;
-        };
-        let key = if op == Op::SaveKey {
-            Some(Box::new(moke_desktop::remote::KeyInput::from_command(
-                args.take(),
-                secrets.passphrase,
-                secrets.pem,
-            )))
-        } else if secrets.passphrase.is_some() || secrets.pem.is_some() {
-            return INVALID;
-        } else {
-            None
         };
         if op == Op::Paste {
             args["sequence"] = clipboard_sequence().into();
@@ -432,7 +429,7 @@ impl Host {
                 .send(Message::NetworkSave(
                     id,
                     args,
-                    secrets.password.unwrap_or_default(),
+                    network_password.unwrap_or_default(),
                     flag,
                 ))
                 .is_err()
@@ -441,22 +438,6 @@ impl Host {
             }
             return OK;
         }
-        let mut password = None;
-        let prompt = match (op, secrets.password, args.get("accept")) {
-            (Op::Answer, Some(text), None) => {
-                Some(moke_desktop::remote::Prompt::entered(text, &args))
-            }
-            (Op::SaveHost, Some(text), _) => {
-                password = Some(text);
-                args.as_object_mut().unwrap().remove("password");
-                None
-            }
-            (Op::Answer, None, Some(serde_json::Value::Bool(accept))) => {
-                Some(moke_desktop::remote::Prompt::Trust(*accept))
-            }
-            (Op::Answer, ..) | (_, Some(_), _) => return INVALID,
-            _ => None,
-        };
         let flag = match self.shared.events.accept(id) {
             Ok(f) => f,
             Err(e) => return e,

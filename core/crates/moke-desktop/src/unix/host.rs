@@ -35,7 +35,7 @@ use moke_kernel::{
 };
 use moke_vt::{
     Frame, Size,
-    engine::{VtFrameStamp, VtInput},
+    engine::VtInput,
 };
 use mouse::Drawn;
 pub use mouse::Highlight;
@@ -928,7 +928,7 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
             .take_if(|(serial, _)| ack == Some((active.binding, *serial)))
         {
             if let Some(screen) = screen {
-                let stamp = screen.stamp.clone();
+                let stamp = screen.proof.stamp.clone();
                 if matches!(p.session.turn(move |d| d.confirm(stamp)).await, Ok(Ok(()))) {
                     p.present(screen, &self.shared.events).await;
                 } else {

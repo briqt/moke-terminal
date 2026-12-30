@@ -119,7 +119,13 @@ impl View {
         };
         let shell = self.shell.as_ref().ok_or("closed")?;
         let text = if selection.is_some() {
-            match shell.selected(self.held.ok_or("changed")?).await {
+            match moke_desktop::pointer::selected(
+                &shell.session,
+                crate::selection::BINDING,
+                self.held.ok_or("changed")?,
+            )
+            .await
+            {
                 // Without a command to answer, name what was too large.
                 Err("too_large") if id == 0 => {
                     self.error("copy.too_large");

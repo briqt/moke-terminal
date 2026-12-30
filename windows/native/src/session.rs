@@ -12,7 +12,7 @@ use moke_kernel::{
 
 use moke_vt::{
     Frame, Size,
-    engine::{Mutation, Place, VtInput, VtScrollRoute},
+    engine::{Mutation, VtInput, VtScrollRoute},
 };
 use std::{sync::Arc, time::Duration};
 
@@ -30,10 +30,9 @@ pub struct Shell {
     pub control: Option<Arc<moke_pty::Control>>,
     pub(crate) op: OperationId,
     inbox: moke_desktop::control::Inbox,
-    pub(crate) published: i64,
+    pub(crate) shown: Option<moke_desktop::pointer::Proof>,
     pub through: u64,
     size: Size,
-    pub history_generation: i64,
     pub encoding_revision: i64,
     context: Context,
     pub(crate) visibility_owner: Arc<()>,
@@ -194,7 +193,7 @@ impl Shell {
             question: 0,
             answered: Default::default(),
             diagnostic,
-            published: 0,
+            shown: None,
 
             directory_token,
             control: None,
@@ -202,7 +201,6 @@ impl Shell {
             inbox,
             through: 0,
             size,
-            history_generation: 0,
             encoding_revision: 0,
             context: Context::default(),
             visibility_owner: Default::default(),
@@ -344,75 +342,87 @@ impl Shell {
             .await
             .map_err(|_| "closed")?
     }
-    pub async fn scroll(&self, lines: i32, frame: &Frame) -> Result<()> {
-        let row = frame
-            .first
-            .saturating_sub(lines)
-            .clamp(-(frame.history as i32), 0);
-        let place = (row < 0).then_some(Place {
-            history_generation: self.history_generation,
-            position: frame.shift as i64 + i64::from(row),
-        });
-        self.session
-            .turn(move |d| d.terminal().read_from(place))
-            .await
-            .map_err(|_| "closed")?
-            .map_err(|_| "scroll")
+    pub fn grid(&self, frame: &Frame, crop: i32) -> moke_desktop::pointer::Grid {
+        let id = self.shown.as_ref().map_or(0, |p| p.stamp.frame_id);
+        moke_desktop::pointer::Grid::new(crate::selection::BINDING, id, frame, crop as u16)
     }
+
+    pub async fn scroll(&self, units: i32, crop: i32) -> Result<(bool, i32)> {
+        self.shown
+            .as_ref()
+            .ok_or("stale")?
+            .scroll(&self.session, crop, units)
+            .await
+    }
+
+    pub async fn report<const N: usize>(
+        &self,
+        inputs: [Input; N],
+        valid: impl FnOnce() -> bool + Send + 'static,
+    ) -> Result<()> {
+        #[cfg(test)]
+        crate::worker::tests::record(&inputs);
+        self.shown
+            .as_ref()
+            .ok_or("stale")?
+            .report(&self.session, self.context.epoch as u64, valid, inputs)
+            .await
+    }
+
+    #[cfg(test)]
     pub async fn frame(
         &mut self,
         query: Option<(find::Search, i32)>,
     ) -> Result<(Frame, Option<find::Update>)> {
-        let has_base = self.published != 0;
-        let session_id = self.id.clone();
-        let count = self.size.rows as usize;
-        let (frame, published, found) = self
+        self.capture(query, false).await
+    }
+
+    pub async fn capture(
+        &mut self,
+        query: Option<(find::Search, i32)>,
+        extra: bool,
+    ) -> Result<(Frame, Option<find::Update>)> {
+        let has_base = self.shown.is_some();
+        let id = self.id.clone();
+        let size = self.size;
+        let (frame, proof, found) = self
             .session
             .turn(move |d| {
-                let t = d.terminal();
-                let mut found = query.map(|(q, covered)| {
-                    find::capture(
-                        t,
-                        q,
-                        crate::selection::BINDING,
-                        has_base,
-                        count as i32,
-                        covered,
-                    )
-                });
-                let first = t.reading().map_or(0, |r| r.row.min(0));
-                // Keep the lower edge available for a partially visible row.
-                let count = count + usize::from(first < 0);
-                let f = t.draw_rows(first, count)?;
-                // Register the exact rows read above before any other turn
-                // can change the screen. Never suppress display on a budget
-                // miss: disable gestures until the next successful frame.
-                let request = crate::selection::request(session_id, &f);
-                let published = d
-                    .frame(request)
-                    .and_then(|snapshot| {
-                        let stamp = snapshot.stamp().clone();
-                        let id = stamp.frame_id;
-                        d.confirm(stamp)?;
-                        if let Some(update) = &mut found
-                            && matches!(update.report.status, find::Status::Found(..))
-                        {
-                            update.marks = snapshot.find_highlights().into();
-                        }
-                        Ok(id)
+                let find::Candidate {
+                    frame,
+                    frozen,
+                    mut update,
+                } = find::read_frame(
+                    d,
+                    id,
+                    crate::selection::BINDING,
+                    size,
+                    has_base,
+                    query,
+                    extra,
+                )?;
+                let proof = frozen
+                    .and_then(|frozen| {
+                        let stamp = frozen.stamp().clone();
+                        d.confirm(stamp.clone())?;
+                        Ok(moke_desktop::pointer::Proof {
+                            stamp,
+                            generation: frozen.input_generation(),
+                            epoch: frame.epoch,
+                        })
                     })
-                    .unwrap_or_else(|error| {
-                        if let Some(update) = &mut found {
-                            update.unconfirmed(error);
+                    .map_err(|error| {
+                        if let Some(u) = &mut update {
+                            u.unconfirmed(error);
                         }
-                        0
-                    });
-                Ok::<_, moke_vt::Error>((f, published, found))
+                    })
+                    .ok();
+                Ok::<_, moke_vt::Error>((frame, proof, update))
             })
             .await
             .map_err(|_| "closed")?
             .map_err(|_| "frame")?;
-        self.published = published;
+        self.shown = proof;
         Ok((frame, found))
     }
 }

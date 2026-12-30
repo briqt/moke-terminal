@@ -6,11 +6,10 @@
 use super::*;
 use crate::pointer::{self, Dispatch, Grid, Motion};
 use moke_kernel::{
-    rules::Source,
     selection::{self, Granularity, Pointer as Gesture, VtHeld},
     session::Session,
 };
-use moke_vt::engine::{FrozenFrame, Outcome, VtScrollMode};
+use moke_vt::engine::{FrozenFrame, Outcome};
 use tokio::time::Instant;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -27,11 +26,9 @@ type Identity = (u64, u64);
 #[derive(Clone)]
 pub(super) struct Drawn {
     pub serial: u64,
-    pub stamp: VtFrameStamp,
+    pub proof: pointer::Proof,
     focus: Focus,
     sample: u64,
-    generation: i64,
-    epoch: u64,
     pub(super) grid: Grid,
     selection: Option<Identity>,
 }
@@ -40,23 +37,6 @@ impl Drawn {
     fn event(&self) -> Value {
         json!({"binding":self.focus.binding,"serial":self.serial,
                "attempt":self.focus.attempt,"question":self.focus.question})
-    }
-
-    /// Reject alternate-screen and mode transitions in the same turn as
-    /// the motion or program write. Mere additional output is harmless.
-    fn check(&self, t: &moke_vt::Terminal) -> Result<()> {
-        if t.grid_epoch() != self.epoch {
-            return Err("stale");
-        }
-        t.scroll_route(
-            &self.stamp,
-            self.generation,
-            VtScrollMode::Smart,
-            false,
-            true,
-        )
-        .map(|_| ())
-        .map_err(|_| "stale")
     }
 }
 
@@ -164,9 +144,9 @@ impl Mouse {
             Vec::new()
         };
         if self.shown.as_ref().is_some_and(|s| {
-            s.stamp.text_version == stamp.text_version
-                && s.stamp.layout_epoch == stamp.layout_epoch
-                && s.stamp.screen_epoch == stamp.screen_epoch
+            s.proof.stamp.text_version == stamp.text_version
+                && s.proof.stamp.layout_epoch == stamp.layout_epoch
+                && s.proof.stamp.screen_epoch == stamp.screen_epoch
                 && s.grid.first == frame.first
                 && s.grid.shift == stamp.shift
                 && s.sample == sample
@@ -185,12 +165,14 @@ impl Mouse {
         let grid = Grid::new(stamp.binding, stamp.frame_id, &frame, crop);
         let drawn = Drawn {
             serial,
-            stamp,
+            proof: pointer::Proof {
+                stamp,
+                epoch: frame.epoch,
+                generation: frozen.input_generation(),
+            },
             focus,
             sample,
-            epoch: frame.epoch,
             grid,
-            generation: frozen.input_generation(),
             selection,
         };
         (
@@ -287,8 +269,8 @@ impl Pane {
         self.dirty |= self.find.publish(events, self.view);
         let mouse = &mut self.mouse;
         if mouse.shown.as_ref().is_some_and(|s| {
-            s.generation != screen.generation
-                || s.epoch != screen.epoch
+            s.proof.generation != screen.proof.generation
+                || s.proof.epoch != screen.proof.epoch
                 || s.sample != screen.sample
         }) {
             mouse.motion = Motion::default();
@@ -323,32 +305,7 @@ impl Pane {
     async fn scroll(&mut self, units: i32) -> Result<bool> {
         let shown = self.mouse.shown.as_ref().ok_or("stale")?.clone();
         let crop = self.mouse.cropped;
-        // Read the current anchor in the session turn. Several deltas can
-        // arrive before the next frame is painted.
-        let (changed, cropped) = self
-            .session
-            .turn(move |d| {
-                let t = d.terminal();
-                shown.check(t)?;
-                let first = t.reading().map_or(0, |r| r.row.min(0));
-                let history = t.history().map_err(|_| "scroll")?;
-                let (lines, cropped) =
-                    pointer::advance(first, history, if first == 0 { 0 } else { crop }, units);
-                if lines != 0 {
-                    let basis = t.cursor_anchor().map_err(|_| "scroll")?.basis;
-                    let place = pointer::place(
-                        first,
-                        history,
-                        basis.shift,
-                        basis.history_generation,
-                        lines,
-                    );
-                    t.read_from(place).map_err(|_| "scroll")?;
-                }
-                Ok::<_, &str>((lines != 0 || crop != cropped, cropped))
-            })
-            .await
-            .map_err(|_| "closed")??;
+        let (changed, cropped) = shown.proof.scroll(&self.session, crop, units).await?;
         self.mouse.cropped = cropped;
         self.dirty |= changed;
         Ok(changed)
@@ -358,25 +315,18 @@ impl Pane {
         let shown = self.mouse.shown.as_ref().ok_or("stale")?.clone();
         let token = self.context.epoch as u64;
         let link = self.link().cloned();
-        self.session
-            .turn(move |d| {
-                shown.check(d.terminal())?;
-                if link
-                    .is_some_and(|l| l.ready_stage() != "ready" || l.pane_sample() != shown.sample)
-                {
-                    return Err("stale");
-                }
-                for input in inputs {
-                    match d.typed(0, input, Source::Scroll(token, shown.generation)) {
-                        InputResult::Accepted => (),
-                        InputResult::Busy => return Err("busy"),
-                        _ => return Err("stale"),
-                    }
-                }
-                Ok(())
-            })
+        let sample = shown.sample;
+        shown
+            .proof
+            .report(
+                &self.session,
+                token,
+                move || {
+                    link.is_none_or(|l| l.ready_stage() == "ready" && l.pane_sample() == sample)
+                },
+                inputs,
+            )
             .await
-            .map_err(|_| "closed")?
     }
 
     async fn clear(&mut self, binding: u64) -> Result<()> {

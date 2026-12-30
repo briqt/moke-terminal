@@ -32,14 +32,7 @@ impl Hub {
                     .ok_or("stale")?;
                 let shared = self.shared.clone();
                 tokio::spawn(async move {
-                    let result = login
-                        .clear_fingerprint(
-                            job.args["attempt"].as_u64().unwrap(),
-                            job.args["jump"] == true,
-                            job.args["saved"].as_str().unwrap(),
-                            &job.cancel,
-                        )
-                        .await;
+                    let result = login.clear_rejected(&job.args, &job.cancel).await;
                     shared.events.finish(job.id, result);
                 });
             }
@@ -55,15 +48,11 @@ impl Hub {
                 let shared = self.shared.clone();
                 tokio::spawn(async move {
                     let result = match job.op {
-                        Op::Keys => catalog.list_keys().await,
                         Op::CopyPublicKey => copy_public_key(&catalog, &job.args, job.cancel).await,
-                        Op::DeleteKey => catalog.delete_key(&job.args, &job.cancel).await,
                         Op::Hosts => recent::list(&catalog).await,
-                        Op::SaveHost => catalog.save(&job.args, &job.cancel).await,
-                        Op::DeleteHost => catalog
-                            .delete(&job.args, &job.cancel)
-                            .await
-                            .map(|_| json!({})),
+                        Op::Keys | Op::DeleteKey | Op::SaveHost | Op::DeleteHost => {
+                            catalog.command(job.op, &job.args, &job.cancel).await
+                        }
                         Op::ImportPreview => catalog.preview_import(&job.args).await,
                         Op::Import => catalog.import(&job.args, &job.cancel).await,
                         Op::UseKey => catalog
@@ -129,18 +118,13 @@ impl Hub {
                 let networks = kernel.networks.clone();
                 tokio::spawn(async move {
                     let result = if let Some(host) = previous {
-                        catalog.reconnect(&host).await.map(|mut next| {
-                            if fallback {
-                                next.card["sshFallback"] = true.into();
-                            }
-                            next
-                        })
+                        catalog.opening(&reference, Some(&host), fallback).await
                     } else if let Some(remote) = restored {
                         remote.resolve(&catalog).await
                     } else if let Some(target) = reference.get("default") {
                         catalog.resolve_default(target).await
                     } else {
-                        catalog.resolve(&reference).await
+                        catalog.opening(&reference, None, false).await
                     };
                     let result = match result {
                         Ok(resolved) => networks
@@ -192,12 +176,13 @@ impl Hub {
         let v = &mut self.views[i];
         let resolved = match start.result {
             Ok(host) => {
-                let link = if let Some(old) = v.previous.as_ref().and_then(|p| p.link.as_ref()) {
-                    kernel.sessions.restart(host.clone(), old).await
-                } else if let Some(remote) = v.deferred_host() {
+                let old = v.previous.as_ref().and_then(|p| p.link.as_deref());
+                let link = if old.is_none()
+                    && let Some(remote) = v.deferred_host()
+                {
                     kernel.sessions.restore(host.clone(), remote).await
                 } else {
-                    kernel.sessions.first(host.clone()).await
+                    kernel.sessions.open_link(host.clone(), old).await
                 };
                 link.map(|l| (host, l))
             }
@@ -295,7 +280,7 @@ impl Hub {
         v.preedit.clear();
         v.early.clear();
         v.mouse = 0;
-        v.click.cancel();
+        v.motion.cancel_buttons();
         v.typed = false;
         v.cropped = 0;
         let size = if v.size.visible() {

@@ -403,7 +403,7 @@ fn the_multiplexer_gets_clicks_and_the_wheel_but_no_selection() {
             assert_eq!(SENT.take(), [at(2, true), at(2, false)]);
             // Another pane came to the front with the button down.
             view.point(event(1, 2), 0, quiet).await.unwrap();
-            view.click.cancel();
+            view.motion.cancel_click();
             view.point(event(2, 2), 0, None).await.unwrap();
             assert_eq!(SENT.take(), []);
             // The program has gone with its connection: nothing is left to tell.
@@ -660,7 +660,7 @@ fn ctrl_click_owns_only_the_link_and_its_release() {
                 .find(|e| e["event"] == "openLink")
                 .unwrap();
             assert_eq!(event, json!({"view":1,"event":"openLink","value":url}));
-            assert!(!v.drag && v.held.is_none());
+            assert!(!v.motion.dragging() && v.held.is_none());
             v.panel_pointer(
                 Pointer {
                     modifiers: 0,
@@ -673,7 +673,7 @@ fn ctrl_click_owns_only_the_link_and_its_release() {
             .unwrap();
             assert!(v.hover.spans.is_empty());
             v.panel_pointer(miss, 0, drawn).await.unwrap();
-            assert!(v.drag);
+            assert!(v.motion.dragging());
             v.close(&kernel).await;
         })
         .await
@@ -814,7 +814,7 @@ fn a_link_click_cannot_follow_a_pending_fractional_scroll_or_steal_shift() {
             v.cropped = 0;
             p.modifiers |= input::SHIFT;
             v.panel_pointer(p, 0, draw.clone()).await.unwrap();
-            assert!(!opened(&v) && v.drag);
+            assert!(!opened(&v) && v.motion.dragging());
             v.panel_pointer(Pointer { action: 2, ..p }, 0, Default::default())
                 .await
                 .unwrap();
@@ -850,4 +850,57 @@ fn the_shown_picture_tells_which_rows_somebody_follows() {
         .await
         .unwrap();
     });
+}
+
+#[test]
+fn fractional_wheel_and_repeated_edge_drag_follow_the_rendered_rows() {
+    let kernel = Kernel::new();
+    kernel.handle().block_on(async {
+        tokio::time::timeout(Duration::from_secs(15), async {
+            let mut v = shown(async |size| {
+                let mut rows = String::new();
+                for line in 0..85 {
+                    rows.push_str(&format!(
+                        "line {line:02}  terminal content  https://example.org/{line}\r\n"
+                    ));
+                }
+                rows.push_str("complete");
+                Shell::sample(&kernel, 1, size, rows.into_bytes()).await
+            })
+            .await;
+            wait_for_line(&mut v, "complete").await;
+            let event = |action, button, delta, y| Pointer {
+                x: 146,
+                y,
+                delta,
+                action,
+                button,
+                clicks: 1,
+                modifiers: 0,
+            };
+            let factor = input::wheel_lines(v.size.grid().rows);
+            if factor > 0 {
+                for delta in [120, -120, 8, 7, -5] {
+                    let frame = v.frame.as_ref().unwrap();
+                    let (lines, crop) =
+                        pointer::advance(frame.first, frame.history, v.cropped, delta * factor);
+                    let first = frame.first - lines;
+                    v.pointer(event(3, 0, delta, 73), 0).await.unwrap();
+                    assert_eq!((v.frame.as_ref().unwrap().first, v.cropped), (first, crop));
+                }
+            }
+            v.pointer(event(1, 1, 0, 160), 0).await.unwrap();
+            let start = v.frame.as_ref().unwrap().first;
+            for n in 1..=4 {
+                v.pointer(event(0, 1, 0, -12), 0).await.unwrap();
+                assert_eq!(v.frame.as_ref().unwrap().first, start - n);
+            }
+            assert!(v.end.is_some());
+            v.pointer(event(2, 1, 0, -12), 0).await.unwrap();
+            assert!(!v.motion.dragging());
+            v.close(&kernel).await;
+        })
+        .await
+        .unwrap();
+    })
 }

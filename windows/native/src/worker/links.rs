@@ -3,8 +3,8 @@
 
 use super::*;
 use crate::graphics::Presented;
+use moke_desktop::pointer::PointerAction;
 pub(super) use moke_desktop::pointer::links::Hover;
-use moke_desktop::pointer::{Grid, PointerAction};
 use moke_kernel::selection::Link;
 
 /// Copy a link without touching the selection or a paste in progress.
@@ -21,7 +21,7 @@ pub(super) async fn copy(window: usize, url: String, cancel: Arc<AtomicBool>) ->
 
 impl View {
     pub(super) fn crop_pixels(&self, frame: &Frame) -> i32 {
-        self.cropped * i32::from(frame.size.cell_height) / 120
+        i32::from(pointer::crop_pixels(self.cropped, frame.size.cell_height))
     }
 
     fn link_cell(&self, (x, y): (i32, i32)) -> Option<(i32, i32)> {
@@ -43,14 +43,10 @@ impl View {
         let cell = self.link_cell(point)?;
         let frame = self.frame.as_ref()?;
         let shell = self.shell.as_ref()?;
-        Grid::new(
-            crate::selection::BINDING,
-            shell.published,
-            frame,
-            self.crop_pixels(frame) as u16,
-        )
-        .link(&shell.session, cell)
-        .await
+        shell
+            .grid(frame, self.crop_pixels(frame))
+            .link(&shell.session, cell)
+            .await
     }
 
     /// The link in the picture that was on screen, or none if the view has changed since.

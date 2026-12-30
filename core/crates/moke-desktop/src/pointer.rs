@@ -4,6 +4,8 @@
 //! Desktop gestures belong to the screen on which the press occurred.
 //! Platform hosts supply cell coordinates, wheel units and clipboard access.
 pub mod links;
+mod proof;
+pub use proof::Proof;
 use moke_domain::mouse::{self, LeftButton, MousePane, MouseScreen, Wheel};
 use moke_kernel::{
     selection::{

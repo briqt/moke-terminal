@@ -195,6 +195,7 @@ impl Hub {
         if kernel.port.tmux_start().await.is_err() {
             return;
         }
+        let shared = self.shared.clone();
         let mut cuts = kernel.networks.cuts();
         let mut remote = kernel.sessions.changes();
         let mut changes = kernel.catalog.config_changes();
@@ -222,6 +223,12 @@ impl Hub {
                 _=std::future::ready(()), if page.is_some()=>{
                     changed=false;
                     self.views[page.unwrap()].find_page().await;
+                }
+                _=shared.frame_shown.notified()=>{
+                    changed=false;
+                    if let Some(i)=self.index(self.active) {
+                        self.views[i].publish_find();
+                    }
                 }
                 (batch,results)=probe::next(&mut self.queries)=>self.probed(batch,results),
                 Ok(())=changes.changed()=>{
@@ -478,10 +485,8 @@ impl Hub {
                         v.early.clear();
                     }
                     v.finish_transfer(Err("cancelled")).await;
-                    v.drag = false;
-                    v.click.cancel();
+                    v.motion.cancel_buttons();
                     v.hover = Default::default();
-                    v.mouse_button = 0;
                 }
                 self.active = if window == 0 { 0 } else { view };
                 if window != 0 && view != PREVIEW {

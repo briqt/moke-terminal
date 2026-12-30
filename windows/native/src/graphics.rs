@@ -78,6 +78,7 @@ impl Shared {
     pub(super) fn show_frame(&self, scene: Option<&Scene>) {
         *self.presented.lock().unwrap_or_else(|e| e.into_inner()) =
             scene.map(Presented::from).unwrap_or_default();
+        self.frame_shown.notify_one();
     }
 }
 

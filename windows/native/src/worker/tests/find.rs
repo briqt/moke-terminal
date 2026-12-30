@@ -21,6 +21,11 @@ async fn sample(kernel: &Kernel, body: &str) -> View {
     v
 }
 
+fn present(v: &mut View) {
+    v.shared.show_frame(v.draw.borrow().as_ref());
+    v.publish_find();
+}
+
 async fn search(v: &mut View) {
     v.find_command(
         1,
@@ -31,6 +36,12 @@ async fn search(v: &mut View) {
     .unwrap();
     v.dirty = false;
     v.refresh().await.unwrap();
+    assert!(
+        crate::tests::drain(&v.shared.events)
+            .iter()
+            .all(|e| e["event"] != "find")
+    );
+    present(v);
 }
 
 #[test]
@@ -66,16 +77,25 @@ fn search_before_the_first_confirmed_frame_recovers_without_an_edit() {
     kernel.handle().block_on(async {
         tokio::time::timeout(Duration::from_secs(5), async {
             let mut v = sample(&kernel, "hit\r\n").await;
-            assert_eq!(v.shell.as_ref().unwrap().published, 0);
+            assert!(v.shell.as_ref().unwrap().shown.is_none());
             search(&mut v).await;
             if v.dirty {
                 v.dirty = false;
                 v.refresh().await.unwrap();
+                present(&mut v);
             }
             let events = crate::tests::drain(&v.shared.events);
             let value = &events.iter().find(|e| e["event"] == "find").unwrap()["value"];
             assert_eq!(value["total"], 2, "{events:?}");
             assert!(!v.find.marks.is_empty());
+            v.find_command(
+                2,
+                Op::Find,
+                &json!({"text":"other","attempt":0,"paneSample":0}),
+            )
+            .await
+            .unwrap();
+            assert!(v.find.marks.is_empty());
             v.close(&kernel).await;
         })
         .await
@@ -91,9 +111,7 @@ fn jumping_to_the_oldest_hit_discards_the_fractional_scroll() {
             let mut v = sample(&kernel, &format!("{}hit\r\n", "row\r\n".repeat(40))).await;
             v.refresh().await.unwrap();
             search(&mut v).await;
-            let f = v.frame.as_ref().unwrap();
-            let (lines, crop) = advance(f.first, f.history, 0, 8);
-            v.shell.as_ref().unwrap().scroll(lines, f).await.unwrap();
+            let (_, crop) = v.shell.as_ref().unwrap().scroll(8, 0).await.unwrap();
             v.cropped = crop;
             v.refresh().await.unwrap();
             assert_eq!(v.cropped, 112);
