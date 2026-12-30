@@ -511,8 +511,9 @@ fn selection_and_search(ui: &Rc<Window>, dir: &Path) {
 fn clipboard_sources(ui: &Rc<Window>) {
     let screen = &ui.screen;
     let f = ui.focus.get();
-    until("displayed shell", || screen.presented().is_some());
-    let serial = screen.presented().unwrap();
+    until("displayed shell", || {
+        screen.fitted() && screen.presented().is_some()
+    });
     let settings = screen.settings();
     let enabled = settings.is_gtk_enable_primary_paste();
     let primary = screen.primary_clipboard();
@@ -523,6 +524,7 @@ fn clipboard_sources(ui: &Rc<Window>) {
     assert!(ui.messages.borrow().is_empty());
     primary.set_text("primary");
     standard.set_text("regular");
+    let serial = screen.presented().unwrap();
     let middle = json!({"view":f.view,"event":"primaryPaste","value":{"attempt":f.attempt,
          "binding":f.binding,"question":f.question,"serial":serial}});
     settings.set_gtk_enable_primary_paste(false);
@@ -1317,14 +1319,14 @@ fn session_rows() {
     let path = crate::storage::desktop_profile(Some(&dir))
         .settings
         .join("window.json");
-    let bytes = fs::read(&path).unwrap();
-    assert_eq!(
-        moke_desktop::window::Window::decode(&bytes)
-            .unwrap()
-            .tabs
-            .len(),
-        4
-    );
+    let mut bytes = Vec::new();
+    until("four saved tabs", || {
+        let Ok(saved) = fs::read(&path) else {
+            return false;
+        };
+        bytes = saved;
+        moke_desktop::window::Window::decode(&bytes).is_ok_and(|window| window.tabs.len() == 4)
+    });
     app.emit_by_name::<()>("query-end", &[]);
     ui.window.close();
     assert!(ui.closing.get() && !ui.confirming.get());
