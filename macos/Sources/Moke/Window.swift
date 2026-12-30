@@ -134,6 +134,7 @@ import CMoke
         // The divider can hide the list, too.
         sideWatch = side.observe(\.isCollapsed) { [weak self] _, _ in
             MainActor.assumeIsolated {
+                self?.syncHostButton()
                 self?.closed.layout()
                 self?.showNews()
             }
@@ -1086,11 +1087,21 @@ import CMoke
         host.shutdown()
     }
 
+    private func syncHostButton() {
+        guard let toolbar = window.toolbar else { return }
+        let hosts = NSToolbarItem.Identifier("ssh")
+        if let index = toolbar.items.firstIndex(where: { $0.itemIdentifier == hosts }) {
+            if !side.isCollapsed { toolbar.removeItem(at: index) }
+        } else if side.isCollapsed {
+            toolbar.insertItem(withItemIdentifier: hosts, at: 2)
+        }
+    }
+
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.init("sidebar"), .init("new"), .init("chooseSession"), .init("ssh"), .sidebarTrackingSeparator, .init("current"), .flexibleSpace]
+        [.init("sidebar"), .init("new"), .init("chooseSession"), .sidebarTrackingSeparator, .init("current"), .flexibleSpace]
     }
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        toolbarDefaultItemIdentifiers(toolbar)
+        toolbarDefaultItemIdentifiers(toolbar) + [.init("ssh")]
     }
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier identifier: NSToolbarItem.Identifier,
                  willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
@@ -1100,6 +1111,7 @@ import CMoke
         case "current":
             let item = NSToolbarItem(itemIdentifier: identifier)
             item.view = sessionTitle
+            if #available(macOS 26, *) { item.isBordered = false }
             item.label = label("sessions")
             return item
         case "sidebar": action = #selector(toggleSidebar); symbol = "sidebar.left"

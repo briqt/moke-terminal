@@ -677,12 +677,17 @@ import Network
         workspace.split.view.layoutSubtreeIfNeeded()
         workspace.terminal.updateSize()
         try wait("compact") { workspace.side.isCollapsed && (workspace.terminal.image?.frame.cols ?? 120) < 80 }
+        func hostButtons() -> Int {
+            workspace.window.toolbar?.items.filter { $0.itemIdentifier.rawValue == "ssh" }.count ?? 0
+        }
+        try require(hostButtons() == 1, "compact hosts button")
         try capture(workspace, directory.appendingPathComponent("compact.png"))
         workspace.window.setContentSize(NSSize(width: 1233, height: 564))
         workspace.windowDidResize(Notification(name: NSWindow.didResizeNotification))
         workspace.split.view.layoutSubtreeIfNeeded()
         workspace.terminal.updateSize()
         try wait("wide") { !workspace.side.isCollapsed && (workspace.terminal.image?.frame.cols ?? 0) >= 80 }
+        try require(hostButtons() == 0, "hosts in the sidebar only")
         log("Switch, late commit and return passed")
         try checkPasswordDismissal(workspace, original)
         for _ in workspace.rows.count..<6 {

@@ -496,7 +496,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         document.scroll(.zero)
         heading.stringValue = label(key)
         status.stringValue = ""
-        document.addSubview(heading)
+        if key != "hosts" { document.addSubview(heading) }
         document.addSubview(status)
     }
     func refreshSource() {
@@ -1234,9 +1234,9 @@ private func formatLastConnection(_ millis: UInt64) -> String {
                 item.frame.origin = NSPoint(x: right, y: y+2)
                 right -= 8
             }
-            heading.frame.size.width = max(0, right-inset)
-            y += 44
-            search.frame = NSRect(x: inset, y: y, width: available, height: 26)
+            let inline = right - inset >= 160
+            if !inline { y += 40 }
+            search.frame = NSRect(x: inset, y: y + 2, width: inline ? right - inset : available, height: 26)
             y += 44
         }
         if !status.stringValue.isEmpty {
