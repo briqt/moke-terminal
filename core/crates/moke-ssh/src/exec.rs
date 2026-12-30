@@ -7,10 +7,11 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use russh::{Channel, ChannelMsg, client};
-use tokio::time::timeout;
+use tokio::{io::AsyncWriteExt, time::timeout};
 use zeroize::Zeroizing;
 
 use crate::runtime::SshExecutor;
+use crate::script::{INLINE, Script};
 use crate::session::Stop;
 use crate::{IoKind, SshError};
 
@@ -77,9 +78,30 @@ impl ExecChannel {
         limit: Duration,
         read_stderr: bool,
     ) -> Result<ExecOutcome, SshError> {
+        self.run_command(command, limit, read_stderr, false).await
+    }
+
+    /// An internal shell program with no input of its own.
+    pub async fn run_script(
+        &self,
+        command: &str,
+        limit: Duration,
+        read_stderr: bool,
+    ) -> Result<ExecOutcome, SshError> {
+        self.run_command(command, limit, read_stderr, true).await
+    }
+
+    async fn run_command(
+        &self,
+        command: &str,
+        limit: Duration,
+        read_stderr: bool,
+        script: bool,
+    ) -> Result<ExecOutcome, SshError> {
         Ok(self
             .run_with(
                 command,
+                script,
                 limit,
                 read_stderr,
                 false,
@@ -101,7 +123,7 @@ impl ExecChannel {
         limit: Duration,
         parse: impl FnOnce(Option<u32>, Option<&str>, Option<&str>) -> T,
     ) -> Result<Option<T>, SshError> {
-        self.run_with(command, limit, true, true, |status, out, err| {
+        self.run_with(command, true, limit, true, true, |status, out, err| {
             parse(status, out.sensitive(), err.sensitive())
         })
         .await
@@ -110,6 +132,7 @@ impl ExecChannel {
     async fn run_with<T>(
         &self,
         command: &str,
+        script: bool,
         limit: Duration,
         read_stderr: bool,
         sensitive: bool,
@@ -125,7 +148,7 @@ impl ExecChannel {
             biased;
             _ = self.connection.cancelled() => Err(SshError::Cancelled),
             _ = self.closed.cancelled() => Err(SshError::Cancelled),
-            outcome = timeout(limit, collect(&mut channel, command, read_stderr, sensitive)) => {
+            outcome = timeout(limit, collect(&mut channel, command, script, read_stderr, sensitive)) => {
                 outcome.map_or(Ok(None), |r| r.map(|(status, out, err)| Some(finish(status, out, err))))
             }
         };
@@ -163,10 +186,39 @@ fn close_channel(executor: &SshExecutor, channel: Channel<client::Msg>) {
 async fn collect(
     channel: &mut Channel<client::Msg>,
     command: &str,
+    script: bool,
     read_stderr: bool,
     sensitive: bool,
 ) -> Result<(Option<u32>, Output, Output), SshError> {
-    channel.exec(true, command).await?;
+    if !script || command.len() <= INLINE {
+        channel.exec(true, command).await?;
+        return receive(channel, read_stderr, sensitive).await;
+    }
+    let script = Script::new(command, false)?;
+    channel.exec(true, script.request).await?;
+    let mut writer = channel.make_writer();
+    let send = async {
+        writer.write_all(&script.input).await?;
+        writer.shutdown().await.map_err(SshError::from)
+    };
+    // A peer can close or fill its output window before reading all of stdin.
+    // Keep draining and let a close interrupt a writer waiting for credit.
+    let output = receive(channel, read_stderr, sensitive);
+    tokio::pin!(output);
+    tokio::select! {
+        result = &mut output => result,
+        sent = send => {
+            sent?;
+            output.await
+        }
+    }
+}
+
+async fn receive(
+    channel: &mut Channel<client::Msg>,
+    read_stderr: bool,
+    sensitive: bool,
+) -> Result<(Option<u32>, Output, Output), SshError> {
     // The bounded sensitive buffers never leave a former allocation behind.
     let buffer = || Zeroizing::new(Vec::with_capacity(if sensitive { OUTPUT_LIMIT } else { 0 }));
     let mut stdout = Output(Some(buffer()));

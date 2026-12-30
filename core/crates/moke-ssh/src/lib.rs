@@ -26,6 +26,7 @@ pub mod keys;
 pub mod known_hosts;
 pub mod local;
 pub mod runtime;
+mod script;
 pub mod session;
 mod sftp;
 

@@ -138,7 +138,10 @@ pub(crate) async fn command(route: &SshSession, command: &str) -> Option<String>
 
 /// The output of a command that succeeded on a channel of its own.
 pub(super) async fn output(channel: &ExecChannel, command: &str) -> Result<String, Unreached> {
-    match channel.run(command, Duration::from_secs(10), false).await {
+    match channel
+        .run_script(command, Duration::from_secs(10), false)
+        .await
+    {
         Ok(ExecOutcome::Closed {
             exit_status: Some(0),
             stdout: Some(text),
@@ -189,18 +192,34 @@ async fn connect_shell(
         let choose = |answer: Option<String>| {
             let (result, found) = answer
                 .as_deref()
-                .map_or((TmuxCapability::Failure, None), tmux_probed);
+                .map_or((TmuxCapability::Unsupported, None), tmux_probed);
             capability = Some(result);
             system = found;
             let wrapper = (result == TmuxCapability::Supported)
                 .then(|| tmux_plan::launch(token, original.as_deref()))
                 .flatten();
             nonce = wrapper.is_some().then(|| token.clone());
-            (window(), wrapper.or_else(|| original.clone()))
+            (window(), wrapper.map(|script| format!("exec {script}")))
         };
-        route
+        let channel = route
             .open_probed_shell(&tmux_plan::capability(), choose)
-            .await?
+            .await
+            .map_err(|error| {
+                let mut failure = Failure::from(error);
+                // Some authenticated servers close the transport rather than
+                // decline the probe. A shell-only login is a user decision.
+                if capability == Some(TmuxCapability::Unsupported)
+                    && !matches!(failure.error, SshError::Cancelled)
+                {
+                    failure.key = "RemoteUnsupported".into();
+                }
+                failure
+            })?;
+        if channel.script_refused() {
+            nonce = None;
+            capability = Some(TmuxCapability::Unsupported);
+        }
+        channel
     } else {
         route.open_shell(window(), original.as_deref()).await?
     };

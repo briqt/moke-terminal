@@ -552,7 +552,7 @@ impl Remote for Sftp {
     async fn exec(&self, command: &str) -> Option<String> {
         let channel = self.route.open_exec().await.ok()?;
         match channel
-            .run(command, Duration::from_secs(10), false)
+            .run_script(command, Duration::from_secs(10), false)
             .await
             .ok()?
         {

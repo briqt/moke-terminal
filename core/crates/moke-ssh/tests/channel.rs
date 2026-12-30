@@ -217,6 +217,15 @@ impl server::Handler for Server {
         }
     }
 
+    async fn shell_request(
+        &mut self,
+        id: ChannelId,
+        session: &mut server::Session,
+    ) -> Result<(), Self::Error> {
+        session.channel_success(id)?;
+        session.data(id, b"login".as_slice())
+    }
+
     async fn subsystem_request(
         &mut self,
         id: ChannelId,
@@ -505,6 +514,29 @@ fn a_terminal_starts_whatever_the_server_does_with_the_probe() {
             session.close();
         });
     }
+}
+
+#[test]
+fn a_refused_terminal_receiver_leaves_a_login_shell() {
+    with_session(async |session| {
+        let shell = session
+            .open_probed_shell("probe", |answer| {
+                assert_eq!(answer.as_deref(), Some("yes"));
+                (PTY, Some("x".repeat(32000)))
+            })
+            .await
+            .unwrap();
+        assert!(shell.script_refused());
+        assert_eq!(
+            shell.read(32).await.unwrap(),
+            ChannelRead::Data(b"login".to_vec())
+        );
+        shell.write(b"first").await.unwrap();
+        assert_eq!(
+            shell.read(32).await.unwrap(),
+            ChannelRead::Data(b"first".to_vec())
+        );
+    });
 }
 
 #[test]

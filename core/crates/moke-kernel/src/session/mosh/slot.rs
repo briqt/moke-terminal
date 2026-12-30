@@ -63,7 +63,10 @@ impl Conn for SshSession {
                 Err(SshError::Io { .. } | SshError::Cancelled) => return Err(()),
                 Err(_) => return Ok(None),
             };
-            match channel.run(&script, Duration::from_secs(10), false).await {
+            match channel
+                .run_script(&script, Duration::from_secs(10), false)
+                .await
+            {
                 Ok(ExecOutcome::Closed {
                     exit_status: Some(0),
                     stdout,
@@ -82,7 +85,7 @@ impl Conn for SshSession {
                 return false;
             };
             let limit = by.saturating_duration_since(Instant::now());
-            let _ = channel.run(&script, limit, false).await;
+            let _ = channel.run_script(&script, limit, false).await;
             true
         })
     }

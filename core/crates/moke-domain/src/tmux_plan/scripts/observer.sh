@@ -28,7 +28,7 @@ proc_fields() {
 }
 cleanup() {
     result=$?
-    trap - 0 HUP TERM
+    trap - 0; trap '' HUP TERM
     # Never remove a replacement directory, symlink, or another nonce's record.
     if [ "$owned" -eq 1 ] && safe_base && [ -d "$record_dir" ] && [ ! -L "$record_dir" ] &&
         [ "$(stat -c '%d:%i:%u:%a' -- "$record_dir" 2>/dev/null)" = "$record_identity" ]; then

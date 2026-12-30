@@ -537,7 +537,7 @@ where
 async fn prove(route: &SshSession, script: &str, by: tokio::time::Instant) -> Option<String> {
     let channel = tokio::time::timeout_at(by, route.open_exec()).await.ok()?.ok()?;
     let limit = by.saturating_duration_since(tokio::time::Instant::now());
-    match channel.run(script, limit, false).await.ok()? {
+    match channel.run_script(script, limit, false).await.ok()? {
         ExecOutcome::Closed {
             exit_status: Some(0),
             stdout,
@@ -634,7 +634,7 @@ impl Start {
             let probe = ssh::command(&route, &tmux_plan::capability()).await;
             let (result, found) = probe
                 .as_deref()
-                .map_or((TmuxCapability::Failure, None), tmux_probed);
+                .map_or((TmuxCapability::Unsupported, None), tmux_probed);
             capability = Some(result);
             system = found;
             if result == TmuxCapability::Supported
@@ -642,6 +642,8 @@ impl Start {
             {
                 command = Some(wrapper);
                 nonce = Some(token.clone());
+            } else if result == TmuxCapability::Unsupported && override_command.is_some() {
+                command = None;
             }
         }
         let mut bytes = [0u8; 16];

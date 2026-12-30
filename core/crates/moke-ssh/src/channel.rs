@@ -19,6 +19,7 @@ use tokio::sync::{Mutex, Notify};
 use tokio::time::{Instant, sleep, timeout, timeout_at};
 
 use crate::runtime::SshExecutor;
+use crate::script::{INLINE, READY, Script};
 use crate::{IoKind, SshError, session::Stop};
 
 const MAX_READ: usize = 1024 * 1024;
@@ -538,11 +539,28 @@ impl Drop for Stream {
 impl Pump {
     /// Do not publish an established terminal until both requests succeeded.
     /// Retain any output that raced ahead of the acknowledgement.
-    async fn expect_success(&mut self) -> Result<(), SshError> {
-        loop {
+    async fn expect_success(&mut self, scripted: bool) -> Result<(), SshError> {
+        let mut replies = if scripted { 2 } else { 1 };
+        let mut ready = !scripted;
+        let mut prefix = Vec::new();
+        while replies != 0 || !ready {
             match self.channel.wait().await {
-                Some(ChannelMsg::Success) => return Ok(()),
+                Some(ChannelMsg::Success) if replies != 0 => replies -= 1,
                 Some(ChannelMsg::WindowAdjusted { .. }) => {}
+                Some(ChannelMsg::Data { data }) if !ready => {
+                    // The marker may span packets or arrive ahead of SUCCESS.
+                    prefix.extend_from_slice(&data);
+                    if let Some(at) = prefix.windows(READY.len()).position(|s| s == READY) {
+                        prefix.drain(at..at + READY.len());
+                        ready = true;
+                    }
+                    let keep = if ready { 0 } else { READY.len() - 1 };
+                    let n = prefix.len().saturating_sub(keep);
+                    if n > 0 {
+                        self.inbox.push(&prefix[..n]).await?;
+                        prefix.drain(..n);
+                    }
+                }
                 Some(ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, ext: 1 }) => {
                     self.inbox.push(&data).await?;
                 }
@@ -550,6 +568,7 @@ impl Pump {
                 _ => return Err(SshError::protocol("terminal request refused")),
             }
         }
+        Ok(())
     }
 
     async fn drain(&mut self, shell: bool) -> End {
@@ -683,7 +702,10 @@ impl AsyncWrite for JumpStream {
     }
 }
 
-pub struct ShellChannel(Stream);
+pub struct ShellChannel {
+    stream: Stream,
+    pub(crate) script_refused: bool,
+}
 
 impl ShellChannel {
     pub(crate) async fn start(
@@ -692,7 +714,8 @@ impl ShellChannel {
         connection: Stop,
         pty: Pty,
         command: Option<&str>,
-    ) -> Result<Self, SshError> {
+        scripted: bool,
+    ) -> Result<Option<Self>, SshError> {
         let (stream, mut pump) = Stream::pair(executor, channel, connection, Flow::Terminal);
         stream
             .writer
@@ -706,28 +729,53 @@ impl ShellChannel {
                 &[],
             )
             .await?;
-        pump.expect_success().await?;
-        match command {
-            Some(command) => stream.writer.exec(true, command).await?,
-            None => stream.writer.request_shell(true).await?,
+        if let Some(command) = command.filter(|s| scripted && s.len() > INLINE) {
+            let script = Script::new(command, true)?;
+            // Pipeline only the inert receiver with the PTY request. Both
+            // replies and the receiver's marker precede any script data.
+            stream.writer.exec(true, script.request).await?;
+            // SUCCESS alone can also mean a forced command or a gateway menu.
+            // Until the receiver has disabled echo, send no terminal input.
+            if !matches!(
+                timeout(Duration::from_secs(5), pump.expect_success(true)).await,
+                Ok(Ok(()))
+            ) {
+                return Ok(None);
+            }
+            stream.start(pump, true);
+            stream.write(&script.input).await?;
+        } else {
+            pump.expect_success(false).await?;
+            match command {
+                Some(command) => stream.writer.exec(true, command).await?,
+                None => stream.writer.request_shell(true).await?,
+            }
+            pump.expect_success(false).await?;
+            stream.start(pump, true);
         }
-        pump.expect_success().await?;
-        stream.start(pump, true);
-        Ok(Self(stream))
+        Ok(Some(Self {
+            stream,
+            script_refused: false,
+        }))
+    }
+
+    /// The server did not start the script receiver. Only a login shell ran.
+    pub fn script_refused(&self) -> bool {
+        self.script_refused
     }
 
     pub async fn read(&self, max: u32) -> Result<ChannelRead, SshError> {
-        self.0.read(max).await
+        self.stream.read(max).await
     }
 
     pub async fn write(&self, data: &[u8]) -> Result<(), SshError> {
-        self.0.write(data).await
+        self.stream.write(data).await
     }
 
     pub async fn resize(&self, pty: Pty) -> Result<(), SshError> {
-        self.0
+        self.stream
             .send(
-                self.0
+                self.stream
                     .writer
                     .window_change(pty.cols, pty.rows, pty.px, pty.py),
             )
@@ -735,7 +783,7 @@ impl ShellChannel {
     }
 
     pub fn close(&self) {
-        self.0.close();
+        self.stream.close();
     }
 }
 

@@ -762,14 +762,14 @@ impl SshSession {
     ) -> Result<crate::ShellChannel, SshError> {
         let end = Instant::now() + HANDSHAKE_TIMEOUT;
         let channel = self.terminal_channel(end).await?;
-        self.start_shell(end, channel, pty, command).await
+        self.start_shell(end, channel, pty, command, false)
+            .await?
+            .ok_or_else(|| SshError::protocol("terminal request refused"))
     }
 
-    /// Opens a terminal that starts with what `choose` makes of the output of
-    /// `probe`, a command that runs beside it. The terminal's own channel
-    /// comes first: a menu or a gateway may grant no second one, may never
-    /// answer for it, or may never end the command. The terminal then starts
-    /// without an answer.
+    /// Probe before deciding which generated program should start the terminal.
+    /// Normally reserve the terminal first: a gateway may grant only one channel.
+    /// Some servers instead close unstarted channels when a sibling exits.
     pub async fn open_probed_shell(
         &self,
         probe: &str,
@@ -777,14 +777,37 @@ impl SshSession {
     ) -> Result<crate::ShellChannel, SshError> {
         let asked = Instant::now();
         let end = asked + HANDSHAKE_TIMEOUT;
-        let channel = self.terminal_channel(end).await?;
+        let late = self
+            .target
+            .server
+            .get()
+            .is_some_and(|id| id.starts_with(b"SSH-2.0-dropbear_"));
+        let reserved = if late {
+            None
+        } else {
+            Some(self.terminal_channel(end).await?)
+        };
         let probing = Instant::now();
-        let answer = self.answer(probe, probe_limit(probing - asked)).await;
-        let (pty, command) = choose(answer);
-        // The probe takes none of the time that a terminal has.
+        let (pty, command) = choose(self.answer(probe, probe_limit(probing - asked)).await);
         let end = end + probing.elapsed();
-        self.start_shell(end, channel, pty, command.as_deref())
-            .await
+        let channel = match reserved {
+            Some(channel) => channel,
+            None => self.terminal_channel(end).await?,
+        };
+        if let Some(shell) = self
+            .start_shell(end, channel, pty, command.as_deref(), true)
+            .await?
+        {
+            return Ok(shell);
+        }
+        // No script bytes were sent. Never replay a submitted script.
+        let channel = self.terminal_channel(end).await?;
+        let mut shell = self
+            .start_shell(end, channel, pty, None, false)
+            .await?
+            .ok_or_else(|| SshError::protocol("terminal request refused"))?;
+        shell.script_refused = true;
+        Ok(shell)
     }
 
     /// The output of a command that succeeds within `limit`, counted from
@@ -794,7 +817,7 @@ impl SshSession {
         // Either closes its channel once nobody waits for it any more.
         let channel = timeout_at(end, self.open_exec()).await.ok()?.ok()?;
         let left = end.saturating_duration_since(Instant::now());
-        match channel.run(command, left, false).await {
+        match channel.run_script(command, left, false).await {
             Ok(crate::ExecOutcome::Closed {
                 exit_status: Some(0),
                 stdout,
@@ -818,10 +841,17 @@ impl SshSession {
         channel: Channel<client::Msg>,
         pty: crate::Pty,
         command: Option<&str>,
-    ) -> Result<crate::ShellChannel, SshError> {
+        scripted: bool,
+    ) -> Result<Option<crate::ShellChannel>, SshError> {
         let stop = self.route.target.clone();
-        let start =
-            crate::ShellChannel::start(self.executor.clone(), channel, stop.clone(), pty, command);
+        let start = crate::ShellChannel::start(
+            self.executor.clone(),
+            channel,
+            stop.clone(),
+            pty,
+            command,
+            scripted,
+        );
         tokio::select! {
             biased;
             _ = stop.cancelled() => Err(SshError::Cancelled),
