@@ -24,6 +24,6 @@
 
 ## 数据与卸载
 
-应用数据位于 `~/Library/Application Support/com.mokelabs.terminal/`。主密钥保存在登录钥匙串中。升级后，macOS 可能再次询问是否允许访问。删除主密钥可能导致已保存的资料无法读取。
+应用数据位于 `~/Library/Application Support/com.mokelabs.terminal/`。用于加密的主密钥保存在登录钥匙串中，升级后 macOS 可能再次询问是否允许访问。删除主密钥后，已保存的主机和私钥无法读取。
 
 退出应用，将「应用程序」中的 Moke Terminal 移到废纸篓。卸载后，数据目录和钥匙串条目仍会保留。

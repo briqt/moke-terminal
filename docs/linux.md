@@ -36,7 +36,7 @@ Download the new package and run the upgrade command under [Installation](#insta
 
 ## Stored data
 
-The desktop keyring holds your master key. Deleting it can make saved data unreadable.
+The desktop keyring holds the master key used for encryption. If you delete it, saved hosts and private keys can no longer be read.
 
 | Contents | Default folder |
 |---|---|

@@ -24,6 +24,6 @@ Check for updates in **Settings → About**. Download the new disk image, quit M
 
 ## Data and removal
 
-Moke Terminal stores app data in `~/Library/Application Support/com.mokelabs.terminal/` and the master key in your login keychain. After an upgrade, macOS may ask for access again. Deleting the key can make saved data unreadable.
+Moke Terminal stores app data in `~/Library/Application Support/com.mokelabs.terminal/` and the master key in your login keychain. After an upgrade, macOS may ask for access again. If you delete the key, saved hosts and private keys can no longer be read.
 
 Quit Moke Terminal and move it from **Applications** to the Trash. The data folder and keychain entry remain.

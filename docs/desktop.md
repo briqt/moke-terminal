@@ -8,7 +8,7 @@ For installation, updates and data locations, see the [Windows](windows.md), [ma
 
 Click **+** to open the default session. The menu beside it lists local shells and recent hosts. To change the default, right-click a shell or host under **Hosts** and choose **Set as default**.
 
-Right-click a local session and choose **Duplicate session** to start another with the same shell. If another session is open, you have five seconds to undo a close.
+Right-click a local session and choose **Duplicate session** to start another with the same shell. You have five seconds to undo closing a session, unless it was the last one.
 
 **Restore last window** is on by default. The app restores the session list and titles. Local shells restart in their previous folders when available. Local programs and terminal contents aren’t restored.
 
@@ -30,7 +30,7 @@ Saved SSH and mosh hosts can forward ports automatically. Enter comma-separated 
 
 To use a **Startup command**, turn off **Terminal multiplexer**.
 
-If edits conflict, **Use saved details** reloads the host. If you choose **Keep current changes**, you still need to save.
+If the host was changed elsewhere while you were editing, the app lists the differences. **Use saved details** discards your changes. If you choose **Keep current changes**, you still need to save.
 
 ### SSH configuration and import
 
