@@ -80,8 +80,8 @@ export -f session
 for name in "${cases[@]}"; do
   scenario=${name##*::}
   echo "::group::$scenario"
-  home="$work/$scenario"
-  mkdir "$home"
+  # sway creates a Unix socket inside this path. A test name can exceed sun_path.
+  home=$(mktemp -d "$work/w.XXXXXX")
   cp "$work/password" "$work/fingerprint" "$home"
   MOKE_TEST_HOME=$home MOKE_TEST_USER=$account MOKE_TEST_PORT=$port \
     dbus-run-session -- bash -euo pipefail -c 'session "$@"' session "$tests" "$name"
