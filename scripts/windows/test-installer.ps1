@@ -174,6 +174,53 @@ function Test-Window([bool]$Busy) {
     }
 }
 
+function Close-UpdatedWindow([string]$Case) {
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        $windows = @(Get-Process MokeTerminal -ErrorAction SilentlyContinue | Where-Object {
+            $_.Path -eq $app -and $_.MainWindowHandle -ne 0
+        })
+        if ($timer.Elapsed.TotalSeconds -gt 45) { throw "No window after $Case" }
+        if (!$windows.Count) { Start-Sleep -Milliseconds 100 }
+    } until ($windows.Count)
+    if ($windows.Count -ne 1) { throw "Unexpected window count after $Case" }
+    # Closing during shell startup may itself require confirmation.
+    do {
+        $window = [Windows.Automation.AutomationElement]::FromHandle($windows[0].MainWindowHandle)
+        $location = Find-Control $window 'Location'
+        if ($timer.Elapsed.TotalSeconds -gt 60) { throw "No shell after $Case" }
+        if (!$location -or !$location.Current.Name) { Start-Sleep -Milliseconds 100 }
+    } until ($location -and $location.Current.Name)
+    if ($Case -eq 'shortcut') {
+        do {
+            $copies = @(Get-Process MokeTerminal -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $app })
+            if ($timer.Elapsed.TotalSeconds -gt 65) { throw 'The redirected process did not exit' }
+            if ($copies.Count -gt 1) { Start-Sleep -Milliseconds 100 }
+        } until ($copies.Count -eq 1)
+    }
+    if (!$windows[0].CloseMainWindow() -or !$windows[0].WaitForExit(30000)) {
+        throw "Cannot close the window after $Case"
+    }
+}
+
+function Set-OlderFileList {
+    $list = "$dir\moke.files"
+    $subset = @(Get-Content -LiteralPath $list | Where-Object { $_ -ne 'licenses\fonts.txt' })
+    Remove-Item -LiteralPath "$dir\licenses\fonts.txt"
+    Set-Content -LiteralPath "$dir\retired.txt" -Value 'previous version'
+    Set-Content -LiteralPath "$dir\licenses\unmanaged.txt" -Value 'preserve'
+    [IO.File]::WriteAllLines($list, [string[]]($subset + 'retired.txt'), [Text.Encoding]::UTF8)
+}
+
+function Test-FileList {
+    if ((Test-Path "$dir\retired.txt") -or !(Test-Path "$dir\licenses\fonts.txt") -or
+        (Get-Content -LiteralPath "$dir\licenses\unmanaged.txt") -ne 'preserve') {
+        throw 'The payload inventory was not respected'
+    }
+    Remove-Item -LiteralPath "$dir\licenses\unmanaged.txt"
+    Write-Host 'Verified retired, added and unmanaged files'
+}
+
 function Test-Update([string]$Case, [string]$InterruptSetup = "") {
     $ticket = [guid]::NewGuid().ToString('N')
     $name = "com.mokelabs.terminal.update.$ticket"
@@ -187,13 +234,22 @@ function Test-Update([string]$Case, [string]$InterruptSetup = "") {
         $busy = [Threading.Mutex]::new($false, 'com.mokelabs.terminal.running')
         $before = (Get-FileHash $app).Hash
         Set-ItemProperty $key DisplayVersion '0.0.1'
-        $arguments = "/update /ticket=$ticket /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /LOG=`"$log`""
+        $arguments = "/update /ticket=$ticket /DIR=`"$dir`" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /LOG=`"$log`""
         $file = $installer[0].FullName
         if ($InterruptSetup) {
             $file = $InterruptSetup
             $arguments += " /interrupt=$Case"
         }
         $process = Start-Process $file -PassThru -ArgumentList $arguments
+        if ($Case -eq 'unpacking') {
+            if (!$process.WaitForExit(60000) -or $process.ExitCode -ne 73 -or
+                !(Test-Path "$dir\new\moke.files") -or !(Test-Path "$dir\update.pending") -or
+                (Test-Path "$dir\old") -or (Get-FileHash $app).Hash -ne $before) {
+                throw 'Expected interruption during extraction'
+            }
+            Write-Host 'Interrupted extraction with the original app intact'
+            return
+        }
         if (!$prepared.WaitOne(45000) -or $process.HasExited -or !(Test-Path "$dir\new\MokeTerminal.exe")) {
             throw 'Setup did not stage alongside the running version'
         }
@@ -216,10 +272,11 @@ function Test-Update([string]$Case, [string]$InterruptSetup = "") {
         }
         $busy.Dispose()
         [void]$consent.Set()
-        if ($InterruptSetup) {
+        if ($InterruptSetup -and $Case -ne 'shortcut') {
             if (!$process.WaitForExit(60000) -or $process.ExitCode -ne 73 -or !(Test-Path "$dir\update.pending")) {
                 throw "Expected interruption at $Case"
             }
+            if ($Case -eq 'registered') { Close-UpdatedWindow $Case }
             # A normal repair must work even if the old launch point is missing.
             Invoke-Setup $installer[0].FullName "repair-$Case"
             if ((Test-Path "$dir\new") -or (Test-Path "$dir\old") -or (Test-Path "$dir\update.pending") -or
@@ -234,32 +291,15 @@ function Test-Update([string]$Case, [string]$InterruptSetup = "") {
         }
         if (!$process.WaitForExit(95000) -or $process.ExitCode) { throw "Update failed: $Case" }
         if ($locked) { $locked.Dispose() }
-        $expected = if ($Case -eq 'success') { $version } else { '0.0.1' }
+        $accepted = $Case -in 'success','shortcut'
+        $expected = if ($accepted) { $version } else { '0.0.1' }
         if ((Get-ItemProperty $key).DisplayVersion -cne $expected -or (Get-FileHash $app).Hash -ne $before) {
             throw "Unexpected version after $Case"
         }
-        if ($ready.WaitOne(0) -ne ($Case -eq 'success')) { throw "Unexpected ready signal after $Case" }
+        if ($ready.WaitOne(0) -ne $accepted) { throw "Unexpected ready signal after $Case" }
         if ((Test-Path "$dir\new") -or (Test-Path "$dir\old") -or (Test-Path "$dir\update.pending")) { throw 'Staging directory left over' }
         if ((Test-Path "$dir\update.failed") -ne ($Case -in 'early','invalid')) { throw 'Unexpected retry state' }
-        $timer = [Diagnostics.Stopwatch]::StartNew()
-        do {
-            $windows = @(Get-Process MokeTerminal -ErrorAction SilentlyContinue | Where-Object {
-                $_.Path -eq $app -and $_.MainWindowHandle -ne 0
-            })
-            if ($timer.Elapsed.TotalSeconds -gt 45) { throw "No window after $Case" }
-            if (!$windows.Count) { Start-Sleep -Milliseconds 100 }
-        } until ($windows.Count)
-        if ($windows.Count -ne 1) { throw "Unexpected window count after $Case" }
-        # Closing during shell startup may itself require confirmation.
-        do {
-            $window = [Windows.Automation.AutomationElement]::FromHandle($windows[0].MainWindowHandle)
-            $location = Find-Control $window 'Location'
-            if ($timer.Elapsed.TotalSeconds -gt 60) { throw "No shell after $Case" }
-            if (!$location -or !$location.Current.Name) { Start-Sleep -Milliseconds 100 }
-        } until ($location -and $location.Current.Name)
-        if (!$windows[0].CloseMainWindow() -or !$windows[0].WaitForExit(30000)) {
-            throw "Cannot close the window after $Case"
-        }
+        Close-UpdatedWindow $Case
         Write-Host "Update $Case passed"
     } catch {
         Get-Content $log -Tail 30 -ErrorAction SilentlyContinue
@@ -278,7 +318,9 @@ if ((Test-Path $dir) -or (Test-Path $menu) -or (Test-Path $key)) { throw 'Expect
 $failure = $null
 try {
     foreach ($phase in 'install', 'reinstall') {
+        if ($phase -eq 'reinstall') { Set-OlderFileList }
         Invoke-Setup $installer[0].FullName $phase
+        if ($phase -eq 'reinstall') { Test-FileList }
         if ((Get-ItemProperty $key).DisplayVersion -cne $version -or !(Test-Path $menu)) {
             throw 'Missing or incorrect per-user registration'
         }
@@ -294,7 +336,9 @@ try {
     if ($env:GITHUB_ACTIONS -eq 'true') {
         foreach ($case in 'noConsent','locked','invalid','early','success') {
             if (Test-Path "$dir\update.failed") { Remove-Item -LiteralPath "$dir\update.failed" }
+            if ($case -eq 'success') { Set-OlderFileList }
             Test-Update $case
+            if ($case -eq 'success') { Test-FileList }
         }
         # Compile a second installer outside the artifact path. The shipping installer
         # contains no test switches. Neither copy is run on a development computer.
@@ -302,6 +346,10 @@ try {
         & "$out\inno\ISCC.exe" /Qp /DInterruptTests "/DAppVersion=$version" "/DAppArch=$Arch" `
             "/DPayloadDir=$out\app" "/O$($interrupt.FullName)" /Finterrupt "$out\moke-terminal.iss"
         if ($LASTEXITCODE) { throw 'Test installer compilation failed' }
+        Test-Update 'unpacking' "$out\interrupt\interrupt.exe"
+        Test-Update 'success'
+        Write-Host 'Update resumed after interrupted extraction'
+        Test-Update 'shortcut' "$out\interrupt\interrupt.exe"
         foreach ($point in 'consent','backup','exchanged','registered','rollback') {
             Test-Update $point "$out\interrupt\interrupt.exe"
         }

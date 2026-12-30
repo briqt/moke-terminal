@@ -17,6 +17,11 @@ internal static partial class Strings
     internal static string UpdateNotes => Zh ? "查看更新说明" : "View release notes";
     internal static string LoadingNotes => Zh ? "正在读取更新说明…" : "Loading release notes…";
     internal static string DownloadPage => Zh ? "前往 GitHub 下载" : "Download from GitHub";
+    internal static string UpdateFailed(string version, string current) => Zh
+        ? $"未能更新到 {version}，仍在使用 {current}。"
+        : $"Couldn't update to {version}. You're still using {current}.";
+    internal static string CloseOtherWindows => Zh ? "请先关闭其他 Moke Terminal 窗口。" :
+        "Close other Moke Terminal windows first.";
     internal static string NoInstaller(string architecture) => Zh ? $"此版本没有适用于 {architecture} 的安装程序。" :
         $"This release has no installer for {architecture}.";
 }

@@ -5,7 +5,7 @@ using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Windows.Networking.Connectivity;
-using Windows.Web.Http.Filters;
+using Microsoft.Win32;
 
 namespace MokeTerminal;
 
@@ -27,12 +27,62 @@ internal static unsafe partial class Native
 }
 
 // Only a verified package with its original, signed evidence may be handed to setup.
-internal sealed class UpdateDownload(string path, JsonElement request, byte[] evidence)
+internal sealed class UpdateDownload(string name, JsonElement request, byte[] evidence)
 {
-    internal static readonly string Root = AppContext.BaseDirectory;
+    private const string Registration = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\com.mokelabs.terminal_is1";
+    internal static readonly string Root = Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory);
     private static readonly string Cache = Path.Combine(Root, "update");
-    internal static bool Allowed => !Environment.IsPrivilegedProcess && File.Exists(Path.Combine(Root, "unins000.exe"));
-    internal string PathName => path;
+    private static readonly string RetryCache = Path.Combine(Root, "update-cache");
+    private string folder = Cache;
+    internal string PathName => Path.Combine(folder, name);
+
+    private static bool Registered()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(Registration);
+            return key?.GetValue("InstallLocation") is string location && Path.IsPathFullyQualified(location) &&
+                string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(location)), Root,
+                              StringComparison.OrdinalIgnoreCase) && File.Exists(Path.Combine(Root, "moke.files"));
+        }
+        catch (Exception) { return false; }
+    }
+
+    internal static bool Allowed => !Environment.IsPrivilegedProcess && Registered() &&
+        File.Exists(Path.Combine(Root, "unins000.exe"));
+
+    // A shortcut can open the first ready window just as setup starts its own child.
+    // The staged version and ticket identify the exchange, regardless of the command line.
+    internal static void Ready(string version)
+    {
+        try
+        {
+            var marker = Path.Combine(Root, "update.pending");
+            var old = Path.Combine(Root, "old");
+            var stage = Path.Combine(Root, "new");
+            if (!File.Exists(marker) || !Registered() || !Plain(marker) || new FileInfo(marker).Length > 256 ||
+                !Directory.Exists(old) || !Plain(old) || File.Exists(Path.Combine(stage, "MokeTerminal.exe"))) return;
+            var lines = File.ReadAllLines(marker);
+            if (lines.Length != 2 || lines[0] != version || !Guid.TryParseExact(lines[1], "N", out var ticket)) return;
+            if (EventWaitHandle.TryOpenExisting($"com.mokelabs.terminal.update.{ticket:N}.ready", out var ready))
+            {
+                using (ready) ready.Set();
+            }
+
+            // With no installer present the exchange completed but registration or cleanup
+            // was interrupted. Hold the setup mutex until both are done.
+            using var setup = new Mutex(false, "com.mokelabs.terminal.setup", out bool alone);
+            if (!alone || Environment.IsPrivilegedProcess || !File.Exists(marker) || !Registered()) return;
+            if (Directory.Exists(stage) && !Plain(stage)) return;
+            using var key = Registry.CurrentUser.OpenSubKey(Registration, true);
+            if (key == null) return;
+            key.SetValue("DisplayVersion", version, RegistryValueKind.String);
+            Directory.Delete(old, true);
+            if (Directory.Exists(stage)) Directory.Delete(stage, true);
+            File.Delete(marker);
+        }
+        catch (Exception) { } // A later launch can retry while the marker remains.
+    }
 
     internal static bool Metered()
     {
@@ -50,28 +100,64 @@ internal sealed class UpdateDownload(string path, JsonElement request, byte[] ev
         var question = new JsonObject { ["ask"] = "package", ["tag"] = tag, ["current"] = current };
         var answer = await UpdateClient.Ask(question, false, stop);
         if (answer.Field("transfer") is not { ValueKind: JsonValueKind.Object } transfer) return null;
-        return new(Path.Combine(Cache, answer.Str("file")), transfer, System.Text.Encoding.UTF8.GetBytes(question.ToJsonString()));
+        return new(answer.Str("file"), transfer, System.Text.Encoding.UTF8.GetBytes(question.ToJsonString()));
+    }
+
+    internal sealed class CacheConflict : IOException { }
+
+    // A foreign file or a non-empty directory is not ours to remove. A manual retry
+    // can use the secondary cache without overwriting it.
+    private bool Blocked()
+    {
+        if (File.Exists(folder) || (Directory.Exists(folder) && !Plain(folder))) return true;
+        if (File.Exists(PathName) && !Plain(PathName)) return true;
+        if (!Directory.Exists(PathName)) return false;
+        try { if (Plain(PathName)) Directory.Delete(PathName, false); }
+        catch (IOException) { }
+        return true;
+    }
+
+    internal void SelectCache(bool retry)
+    {
+        if (!Blocked()) return;
+        if (!retry) throw new CacheConflict();
+        folder = RetryCache;
+        if (Blocked()) throw new CacheConflict();
     }
 
     private static bool Plain(string file) => (File.GetAttributes(file) & FileAttributes.ReparsePoint) == 0;
+
     internal static void Clean(string? keep = null)
     {
-        try
+        if (!Allowed) return;
+        foreach (var directory in new[] { Cache, RetryCache })
         {
-            if (!Allowed || !Directory.Exists(Cache) || !Plain(Cache)) return;
-            foreach (var file in Directory.EnumerateFiles(Cache, "moke-terminal-v*-setup.exe"))
-                if (file != keep && Plain(file)) File.Delete(file);
-            foreach (var part in Directory.EnumerateFiles(Cache, "*.part"))
-                if (Guid.TryParseExact(Path.GetFileNameWithoutExtension(part), "N", out _) && Plain(part))
-                    File.Delete(part);
-            if (keep == null) Directory.Delete(Cache, false);
+            try
+            {
+                if (!Directory.Exists(directory) || !Plain(directory)) continue;
+                foreach (var file in Directory.EnumerateFiles(directory))
+                {
+                    try
+                    {
+                        string leaf = Path.GetFileName(file);
+                        if (file != keep && Plain(file) &&
+                            ((leaf.StartsWith("moke-terminal-v", StringComparison.OrdinalIgnoreCase) &&
+                              leaf.EndsWith("-setup.exe", StringComparison.OrdinalIgnoreCase)) ||
+                             (leaf.EndsWith(".part", StringComparison.OrdinalIgnoreCase) &&
+                              Guid.TryParseExact(Path.GetFileNameWithoutExtension(leaf), "N", out _))))
+                            File.Delete(file);
+                    }
+                    catch (Exception) { } // One open file must not prevent the other removals.
+                }
+                if (keep == null) Directory.Delete(directory, false);
+            }
+            catch (Exception) { } // The next timer tick tries again.
         }
-        catch (Exception) { } // A running setup can still have the file open.
     }
 
     internal void Remove()
     {
-        try { if (Allowed && Plain(Cache) && File.Exists(path)) File.Delete(path); }
+        try { if (Allowed && Plain(folder) && File.Exists(PathName)) File.Delete(PathName); }
         catch (Exception) { }
     }
 
@@ -95,15 +181,15 @@ internal sealed class UpdateDownload(string path, JsonElement request, byte[] ev
 
     internal async Task<FileStream> Open(CancellationToken stop)
     {
-        if (!Allowed || !Plain(Cache) || !Plain(path)) throw new IOException();
-        var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, true);
+        if (!Allowed || !Plain(folder) || !Plain(PathName)) throw new IOException();
+        var file = new FileStream(PathName, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, true);
         try { await Verify(file, null, stop); return file; }
         catch { file.Dispose(); throw; }
     }
 
     internal async Task<bool> Cached(CancellationToken stop)
     {
-        if (!File.Exists(path)) return false;
+        if (!File.Exists(PathName)) return false;
         try { using var file = await Open(stop); return true; }
         catch (IOException) { return false; }
         catch (InvalidDataException) { Remove(); return false; }
@@ -113,9 +199,9 @@ internal sealed class UpdateDownload(string path, JsonElement request, byte[] ev
     {
         stop.ThrowIfCancellationRequested();
         if (!Allowed) throw new UnauthorizedAccessException();
-        Directory.CreateDirectory(Cache);
-        if (!Plain(Cache)) throw new IOException();
-        string part = Path.Combine(Cache, $"{Guid.NewGuid():N}.part");
+        Directory.CreateDirectory(folder);
+        if (!Plain(folder)) throw new IOException();
+        string part = Path.Combine(folder, $"{Guid.NewGuid():N}.part");
         try
         {
             using var time = CancellationTokenSource.CreateLinkedTokenSource(stop);
@@ -130,7 +216,7 @@ internal sealed class UpdateDownload(string path, JsonElement request, byte[] ev
             using (var output = new FileStream(part, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536, true))
                 await Verify(input, output, time.Token);
             time.Token.ThrowIfCancellationRequested();
-            File.Move(part, path, true);
+            File.Move(part, PathName, true);
         }
         finally { File.Delete(part); }
     }

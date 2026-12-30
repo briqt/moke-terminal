@@ -77,7 +77,12 @@ Name: "{userprograms}\{#Product}"; Filename: "{app}\{#Binary}"; IconFilename: "{
 Name: "{userdesktop}\{#Product}"; Filename: "{app}\{#Binary}"; IconFilename: "{app}\{#Binary}"; AppUserModelID: "{#Identity}"; Check: not Updating; Tasks: desktopicon
 
 [Files]
-Source: "{#PayloadDir}\*"; DestDir: "{code:Payload}"; Flags: ignoreversion recursesubdirs
+#ifdef InterruptTests
+Source: "{#PayloadDir}\moke.files"; DestDir: "{code:Payload}"; Flags: ignoreversion uninsneveruninstall; AfterInstall: Interrupt('unpacking')
+#else
+Source: "{#PayloadDir}\moke.files"; DestDir: "{code:Payload}"; Flags: ignoreversion uninsneveruninstall
+#endif
+Source: "{#PayloadDir}\*"; Excludes: "\moke.files"; DestDir: "{code:Payload}"; Flags: ignoreversion recursesubdirs uninsneveruninstall
 
 [InstallDelete]
 Type: filesandordirs; Name: "{app}\new"; Check: RepairStage
@@ -92,6 +97,9 @@ Type: files; Name: "{app}\update.pending"
 Type: files; Name: "{app}\update\moke-terminal-v*-setup.exe"
 Type: files; Name: "{app}\update\*.part"
 Type: dirifempty; Name: "{app}\update"
+Type: files; Name: "{app}\update-cache\moke-terminal-v*-setup.exe"
+Type: files; Name: "{app}\update-cache\*.part"
+Type: dirifempty; Name: "{app}\update-cache"
 Type: files; Name: "{app}\update.failed"
 
 #include "update.iss"

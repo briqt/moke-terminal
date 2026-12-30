@@ -237,6 +237,12 @@ if ($Test) {
 Write-Host '::endgroup::'
 
 Write-Host '::group::Check runtime imports and compile the unsigned installer'
+# Ship the complete inventory, including itself. It remains with the active payload
+# even when an in-app update retains the original uninstaller.
+$inventory = @(Get-ChildItem $payload -File -Recurse | ForEach-Object {
+    $_.FullName.Substring($payload.Length + 1)
+} | Sort-Object)
+[IO.File]::WriteAllLines("$payload\moke.files", [string[]]($inventory + 'moke.files'), [Text.Encoding]::UTF8)
 Copy-Item windows/installer/moke-terminal.iss,windows/installer/update.iss $out
 Get-VerifiedFile 'https://raw.githubusercontent.com/jrsoftware/issrc/6ef32198ef1f7b7b375cd4b6b90896c2a58eb4c2/Files/Languages/ChineseSimplified.isl' `
     "$out\ChineseSimplified.isl" 'e0b0b350e2245f3c5e65586dfe43d574f6e7f06f2261149aba284954b3fc9a8d'

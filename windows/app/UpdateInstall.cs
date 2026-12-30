@@ -17,7 +17,6 @@ public sealed partial class MainWindow
     private UpdateDownload? package;
     private Action? refreshInstall;
     private bool rejectedVersion;
-    private bool setupFailed = Environment.GetCommandLineArgs().Contains("--update-failed");
 
     private JsonElement InstallPlan() => Native.Update(new JsonObject
     {
@@ -66,9 +65,8 @@ public sealed partial class MainWindow
             }, stop);
             if (!Current()) return;
             rejectedVersion = rejected;
-            if (rejected || setupFailed)
+            if (rejected)
             {
-                setupFailed = false;
                 PackageState("installFailed");
                 return;
             }
@@ -78,6 +76,7 @@ public sealed partial class MainWindow
             package = candidate;
             bool cached = await Task.Run(async () =>
             {
+                candidate.SelectCache(manual);
                 UpdateDownload.Clean(candidate.PathName);
                 return await candidate.Cached(stop);
             }, stop);
@@ -92,6 +91,7 @@ public sealed partial class MainWindow
             }
             PackageState("ready");
         }
+        catch (UpdateDownload.CacheConflict) { if (Current()) PackageState("cacheFailed"); }
         catch (Exception) { if (Current()) PackageState("failed"); }
         finally { if (packageStop == owner) packageStop = null; }
     }
@@ -117,28 +117,53 @@ public sealed partial class MainWindow
         action.Click += (_, _) =>
         {
             if (tag != updateTag || host.Phase != ClosePhase.Ready || !UpdateDownload.Allowed) return;
-            if (packageState == "offered") { FindPackage(true); return; }
+            if (packageState is "offered" or "failed" or "cacheFailed") { FindPackage(true); return; }
             if (packageState != "ready" || package == null || restartRequested) return;
+            if (AnotherWindow())
+            {
+                issue.Text = Strings.CloseOtherWindows;
+                issue.Visibility = Visibility.Visible;
+                return;
+            }
             restartRequested = true;
             dialog.Hide();
-            RequestClose(null, true);
         };
         refreshInstall = Refresh;
         Refresh();
         return action;
     }
 
-    private static void SignalUpdateReady()
+    private void SignalUpdateReady()
     {
-        const string prefix = "--update-ready=";
+        _ = Task.Run(() => UpdateDownload.Ready(AppVersion));
+        const string prefix = "--update-failed=";
         string? arg = Environment.GetCommandLineArgs().FirstOrDefault(s => s.StartsWith(prefix, StringComparison.Ordinal));
-        if (arg == null || !Guid.TryParseExact(arg[prefix.Length..], "N", out var ticket)) return;
+        if (arg == null || arg.Length > prefix.Length + 64) return;
+        string version = arg[prefix.Length..];
+        var release = Native.Update(new JsonObject
+        {
+            ["ask"] = "remembered", ["tag"] = "v" + version, ["current"] = AppVersion,
+            ["at"] = 0, ["now"] = 0, ["previews"] = true
+        });
+        if (release.Str("page") is not { Length: > 0 } page) return;
+        if (release.Str("tag") == updateTag) PackageState("installFailed");
+        void Dismiss() => Withdraw("updateFailed");
+        Notify(NoticeKind.Offer, "updateFailed", Strings.UpdateFailed(version, AppVersion),
+            close: Dismiss, actions: (Strings.DownloadPage, () => { Dismiss(); OpenReleasePage(page); }));
+    }
+
+    // An elevated instance has a different application key but shares this installation.
+    // No session should be ended just to learn that setup cannot proceed.
+    private static bool AnotherWindow()
+    {
         try
         {
-            using var ready = EventWaitHandle.OpenExisting($"com.mokelabs.terminal.update.{ticket:N}.ready");
-            ready.Set();
+            using var current = Process.GetCurrentProcess();
+            var copies = Process.GetProcessesByName(current.ProcessName);
+            try { return copies.Any(p => p.Id != current.Id && p.SessionId == current.SessionId); }
+            finally { foreach (var copy in copies) copy.Dispose(); }
         }
-        catch (Exception) { } // Setup no longer waits.
+        catch (Exception) { return true; }
     }
 
     // The caller has completed the ordinary close inspection. Until setup has unpacked the
@@ -156,6 +181,7 @@ public sealed partial class MainWindow
         Consequence.Text = "";
         try
         {
+            if (AnotherWindow()) throw new InvalidOperationException();
             if (candidate == null || !UpdateDownload.Allowed) throw new InvalidOperationException();
             using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(2));
             using var file = await Task.Run(() => candidate.Open(limit.Token), limit.Token);
@@ -169,7 +195,7 @@ public sealed partial class MainWindow
             using var process = Process.Start(new ProcessStartInfo
             {
                 FileName = candidate.PathName, WorkingDirectory = UpdateDownload.Root,
-                UseShellExecute = false, Arguments = $"/update /ticket={ticket} /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-"
+                UseShellExecute = false, Arguments = $"/update /ticket={ticket} /DIR=\"{UpdateDownload.Root}\" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-"
             }) ?? throw new IOException();
             while (!prepared.WaitOne(0))
             {
@@ -177,16 +203,18 @@ public sealed partial class MainWindow
                 await Task.Delay(100, limit.Token);
             }
             if (host.Closing || !restartRequested || candidate != package || tag != updateTag || process.HasExited ||
-                !consent.Set()) throw new IOException();
+                AnotherWindow() || !consent.Set()) throw new IOException();
             host.Shutdown();
         }
         catch (Exception)
         {
-            candidate?.Remove();
             if (host.Closing) return;
+            bool other = AnotherWindow();
+            if (!other) candidate?.Remove();
             Confirm.Visibility = Cancel.Visibility = Visibility.Visible;
             CancelClose();
-            PackageState("installFailed");
+            PackageState(other ? "ready" : "installFailed");
+            if (other) Notify(NoticeKind.Failure, "otherWindows", Strings.CloseOtherWindows, passes: true);
             if (ShowsAbout) ShowUpdate();
         }
     }

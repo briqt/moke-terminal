@@ -6,6 +6,7 @@
 [Code]
 const
   Registration = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{#Identity}_is1';
+  Inventory = 'moke.files';
   Running = '{#Identity}.running';
   BinaryName = '{#Binary}';
   Signaled = 0;
@@ -25,9 +26,10 @@ type
   end;
 var
   Moves: array of TMove;
-  Root, Stage, Backup, Ticket, Previous: String;
+  Root, Stage, Backup, Ticket: String;
+  Installed, Incoming: TStringList;
   Prepared, Consent, Ready: Cardinal;
-  OwnStage: Boolean;
+  OwnStage, KeepStage: Boolean;
 
 function OpenEvent(Access: Cardinal; Inherit: Boolean; Name: String): Cardinal;
   external 'OpenEventW@kernel32.dll stdcall';
@@ -107,30 +109,117 @@ begin
   Result := (Prepared <> 0) and (Consent <> 0) and (Ready <> 0);
 end;
 
-function PrepareToInstall(var NeedsRestart: Boolean): String;
-var Location: String;
+// Only relative paths below the install root may occur in an inventory. Never
+// walk through a junction when removing files from a previous installation.
+function ReadInventory(Base: String; Names: TStringList): Boolean;
+var Lines: TArrayOfString; I: Integer; Name, Part: String;
 begin
-  Result := '';
-  if not Updating then exit;
+  Result := False;
+  Names.Clear;
+  if not LoadStringsFromFile(Base + Inventory, Lines) then exit;
+  for I := 0 to GetArrayLength(Lines) - 1 do begin
+    Name := Lines[I];
+    if (Name = '') or (Pos(':', Name) <> 0) or (Pos('/', Name) <> 0) or
+       (Pos('\\', '\' + Name + '\') <> 0) or (Pos('..', '\' + Name + '\') <> 0) or
+       (Pos('\.\', '\' + Name + '\') <> 0) or (Pos('.\', Name + '\') <> 0) or
+       (Pos(' \', Name + '\') <> 0) then exit;
+    Part := Name;
+    while Part <> '' do begin
+      if FileOrDirExists(Base + Part) and ((Attributes(Base + Part) and $400) <> 0) then exit;
+      Part := ExtractFileDir(Part);
+    end;
+    Names.Add(Name);
+  end;
+  Result := (Names.IndexOf(BinaryName) >= 0) and (Names.IndexOf(Inventory) >= 0);
+end;
+
+procedure TrimFolders(Base, Name: String);
+var Folder: String;
+begin
+  Folder := ExtractFileDir(Name);
+  while Folder <> '' do begin
+    if not RemoveDir(Base + Folder) then break;
+    Folder := ExtractFileDir(Folder);
+  end;
+end;
+
+procedure RemoveRetired(Base: String; Before, After: TStringList);
+var I: Integer; Name: String;
+begin
+  for I := 0 to Before.Count - 1 do begin
+    Name := Before[I];
+    if After.IndexOf(Name) < 0 then begin
+      if FileExists(Base + Name) and not DeleteFile(Base + Name) then
+        RaiseException('Cannot remove ' + Base + Name);
+      TrimFolders(Base, Name);
+    end;
+  end;
+end;
+
+procedure CurUninstallStepChanged(Step: TUninstallStep);
+var Before, Empty: TStringList; Base: String;
+begin
+  if Step <> usUninstall then exit;
+  Base := AddBackslash(ExpandConstant('{app}'));
+  Before := TStringList.Create;
+  Empty := TStringList.Create;
+  try
+    if ReadInventory(Base, Before) then RemoveRetired(Base, Before, Empty);
+  finally
+    Empty.Free;
+    Before.Free;
+  end;
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var Location, Name: String; I: Integer; HasList: Boolean;
+begin
+  Result := 'Cannot prepare the installation.';
   Root := AddBackslash(ExpandConstant('{app}'));
   Stage := Root + 'new\';
   Backup := Root + 'old\';
-  Result := 'Cannot prepare the update.';
+  Installed := TStringList.Create;
+  Incoming := TStringList.Create;
+  HasList := FileExists(Root + Inventory);
+  if HasList and not ReadInventory(Root, Installed) then exit;
+  ExtractTemporaryFile(Inventory);
+  if not ReadInventory(AddBackslash(ExpandConstant('{tmp}')), Incoming) then exit;
+  // The first install and an upgrade from a version without an inventory use
+  // the normal installer. An update must know which old files it may move.
+  if HasList then
+    for I := 0 to Incoming.Count - 1 do begin
+      Name := Incoming[I];
+      if FileOrDirExists(Root + Name) and (Installed.IndexOf(Name) < 0) then exit;
+    end;
+  if not Updating then begin
+    Result := '';
+    exit;
+  end;
+  if not HasList then exit;
   if not RegQueryStringValue(HKCU, Registration, 'InstallLocation', Location) then exit;
   if CompareText(AddBackslash(Location), Root) <> 0 then exit;
-  if not RegQueryStringValue(HKCU, Registration, 'DisplayVersion', Previous) then exit;
   if not FileExists(Root + BinaryName) then exit;
   if (Attributes(RemoveBackslashUnlessRoot(Root)) and $400) <> 0 then exit;
-  if DirExists(Root + 'new') or DirExists(Root + 'old') then exit;
+  // A staged copy without a backup has never reached the swap. SetupMutex
+  // excludes another installer while we reclaim it.
+  if FileOrDirExists(Root + 'old') then exit;
+  if FileOrDirExists(Root + 'new') then begin
+    if not FileExists(Root + 'update.pending') or not DirExists(Root + 'new') or
+      ((Attributes(Root + 'new') and $400) <> 0) then exit;
+    if not DelTree(Root + 'new', True, True, True) then exit;
+  end;
+  if not SaveStringToFile(Root + 'update.pending', '{#AppVersion}' + #13#10 + Ticket, False) then exit;
   OwnStage := CreateDir(Root + 'new');
   if not OwnStage then exit;
-  if not SaveStringToFile(Root + 'update.pending', '{#AppVersion}', False) then exit;
   Result := '';
 end;
 
 function MoveEntry(Source, Destination: String): Boolean;
 var I: Integer;
 begin
+  Result := False;
+  if not DirExists(ExtractFileDir(Destination)) and
+    not ForceDirectories(ExtractFileDir(Destination)) then exit;
   for I := 0 to 30 do begin
     Result := RenameFile(Source, Destination);
     if Result then exit;
@@ -149,51 +238,51 @@ begin
   if not Result then SetArrayLength(Moves, N);
 end;
 
-function ExchangeEntry(Name: String): Boolean;
-begin
-  Result := False;
-  if (DirExists(Root + Name) or FileExists(Root + Name)) and
-    not RecordMove(Root + Name, Backup + Name) then exit;
-  Result := RecordMove(Stage + Name, Root + Name);
-end;
-
 function Exchange: Boolean;
-var Find: TFindRec; Names: TStringList; I: Integer;
+var Name: String; I: Integer;
 begin
   Result := False;
   if not FileExists(Stage + BinaryName) or not CreateDir(Root + 'old') then exit;
-  Names := TStringList.Create;
-  try
-    if not FindFirst(Stage + '*', Find) then exit;
-    try
-      repeat
-        if (Find.Name <> '.') and (Find.Name <> '..') and
-          (CompareText(Find.Name, BinaryName) <> 0) then Names.Add(Find.Name);
-      until not FindNext(Find);
-    finally
-      FindClose(Find);
+  // Move files individually. An application directory can also hold files
+  // that neither installation owns. The launch point moves first and returns last.
+  if not RecordMove(Root + BinaryName, Backup + BinaryName) then exit;
+#ifdef InterruptTests
+  Interrupt('backup');
+#endif
+  for I := 0 to Installed.Count - 1 do begin
+    Name := Installed[I];
+    if (CompareText(Name, BinaryName) <> 0) and FileExists(Root + Name) then begin
+      if not RecordMove(Root + Name, Backup + Name) then exit;
+      TrimFolders(Root, Name);
     end;
-    // Remove the launch point first and restore it last, in either direction.
-    if not RecordMove(Root + BinaryName, Backup + BinaryName) then exit;
-#ifdef InterruptTests
-    Interrupt('backup');
-#endif
-    for I := 0 to Names.Count - 1 do if not ExchangeEntry(Names[I]) then exit;
-    Result := RecordMove(Stage + BinaryName, Root + BinaryName);
-#ifdef InterruptTests
-    if Result then Interrupt('exchanged');
-#endif
-  finally
-    Names.Free;
   end;
+  for I := 0 to Incoming.Count - 1 do begin
+    Name := Incoming[I];
+    if (CompareText(Name, BinaryName) <> 0) and
+      not RecordMove(Stage + Name, Root + Name) then exit;
+  end;
+  Result := RecordMove(Stage + BinaryName, Root + BinaryName);
+#ifdef InterruptTests
+  if Result then Interrupt('exchanged');
+#endif
 end;
 
 function Revert: Boolean;
 var I: Integer;
 begin
   Result := False;
+  if CheckForMutexes(Running) then exit;
   for I := GetArrayLength(Moves) - 1 downto 0 do begin
     if not MoveEntry(Moves[I].Destination, Moves[I].Source) then exit;
+    // Once the launch point is out of the way, check again before moving
+    // any library. A process that started during the rename keeps this copy.
+    if (Moves[I].Destination = Root + BinaryName) and CheckForMutexes(Running) then begin
+      MoveEntry(Moves[I].Source, Moves[I].Destination);
+      exit;
+    end;
+    if Pos(Backup, Moves[I].Source) = 1 then
+      TrimFolders(Backup, Copy(Moves[I].Source, Length(Backup) + 1, Length(Moves[I].Source)))
+    else TrimFolders(Root, Copy(Moves[I].Destination, Length(Root) + 1, Length(Moves[I].Destination)));
 #ifdef InterruptTests
     Interrupt('rollback');
 #endif
@@ -201,26 +290,33 @@ begin
   Result := True;
 end;
 
+// A shortcut can win the race to open the new version. A redirected child
+// exiting is not a failure while the other instance is starting.
 function LaunchNew: Boolean;
-var Child: TChild; Startup: TStartup; I: Integer;
+var Child: TChild; Startup: TStartup; I: Integer; Active: Boolean;
 begin
   Result := False;
+  Child.ProcessHandle := 0;
   Startup.cb := 68;
-  if not StartProcess(Root + BinaryName, '"' + Root + BinaryName + '" --update-ready=' + Ticket,
-    0, 0, False, 0, 0, Root, Startup, Child) then exit;
-  ReleaseHandle(Child.ThreadHandle);
+  Active := StartProcess(Root + BinaryName, '"' + Root + BinaryName + '" --update-ready=' + Ticket,
+    0, 0, False, 0, 0, Root, Startup, Child);
+  if Active then ReleaseHandle(Child.ThreadHandle);
   try
     for I := 1 to 600 do begin
-      if WaitHandle(Ready, 0) = Signaled then break;
-      if WaitHandle(Child.ProcessHandle, 100) <> TimedOut then begin
+      if WaitHandle(Ready, 100) = Signaled then begin
+        Result := True;
+        exit;
+      end;
+      if Active then Active := WaitHandle(Child.ProcessHandle, 0) <> Signaled;
+      if not Active and not CheckForMutexes(Running) then begin
         Result := WaitHandle(Ready, 0) = Signaled;
         exit;
       end;
     end;
-    // A slow window is not evidence of a crash. Never replace a running copy.
-    Result := True;
+    // Never undo a slow start. The next ready window can finish registration.
+    KeepStage := True;
   finally
-    ReleaseHandle(Child.ProcessHandle);
+    if Child.ProcessHandle <> 0 then ReleaseHandle(Child.ProcessHandle);
   end;
 end;
 
@@ -228,7 +324,7 @@ procedure RestartPrevious(FailedVersion: Boolean);
 var Code: Integer;
 begin
   if FailedVersion then SaveStringToFile(Root + 'update.failed', '{#AppVersion}', False);
-  Exec(Root + BinaryName, '--update-failed', Root, SW_SHOWNORMAL, ewNoWait, Code);
+  Exec(Root + BinaryName, '--update-failed={#AppVersion}', Root, SW_SHOWNORMAL, ewNoWait, Code);
 end;
 
 procedure FinishUpdate;
@@ -250,36 +346,50 @@ begin
   Started := False;
   try
     Swapped := Exchange;
-    if Swapped and RegWriteStringValue(HKCU, Registration, 'DisplayVersion', '{#AppVersion}') then begin
+    if Swapped then begin
 #ifdef InterruptTests
-      Interrupt('registered');
+      if ExpandConstant('{param:interrupt|}') = 'shortcut' then begin
+        if not Exec(Root + BinaryName, '', Root, SW_SHOWNORMAL, ewNoWait, I) or
+          (WaitHandle(Ready, 45000) <> Signaled) then ExitForTest(74);
+      end;
 #endif
       Started := LaunchNew;
     end;
   finally
     if Started then begin
-      DelTree(Root + 'old', True, True, True);
+      KeepStage := not RegWriteStringValue(HKCU, Registration, 'DisplayVersion', '{#AppVersion}');
+#ifdef InterruptTests
+      Interrupt('registered');
+#endif
+      if not KeepStage then DelTree(Root + 'old', True, True, True);
       DeleteFile(Root + 'update.failed');
+    end else if KeepStage or CheckForMutexes(Running) then begin
+      KeepStage := True;
+      Log('A window is starting. Leaving the active installation in place.');
     end else if Revert then begin
-      RegWriteStringValue(HKCU, Registration, 'DisplayVersion', Previous);
-      RemoveDir(Root + 'old');
+      DelTree(Root + 'old', True, True, True);
       RestartPrevious(Swapped);
-    end else
-      Log('Unable to restore all entries. Keeping both directories for repair.');
+    end else begin
+      KeepStage := True;
+      RaiseException('Unable to restore all entries. Keeping both directories for repair.');
+    end;
   end;
 end;
 
 procedure CurStepChanged(Step: TSetupStep);
 begin
-  if (Step = ssPostInstall) and Updating then FinishUpdate;
+  if Step <> ssPostInstall then exit;
+  if Updating then FinishUpdate else RemoveRetired(Root, Installed, Incoming);
 end;
 
 procedure DeinitializeSetup;
 begin
+  if Installed <> nil then Installed.Free;
+  if Incoming <> nil then Incoming.Free;
   if Prepared <> 0 then ReleaseHandle(Prepared);
   if Consent <> 0 then ReleaseHandle(Consent);
   if Ready <> 0 then ReleaseHandle(Ready);
-  if OwnStage and not DirExists(Root + 'old') then begin
+  if OwnStage and not KeepStage and not DirExists(Root + 'old') then begin
     DelTree(Root + 'new', True, True, True);
     if not DirExists(Root + 'new') then DeleteFile(Root + 'update.pending');
   end;

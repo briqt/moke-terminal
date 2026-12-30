@@ -74,10 +74,13 @@ public sealed partial class MainWindow
         };
         updateTimer.Tick += (_, _) =>
         {
-            // On the first launch after an update setup can still hold the file until the
-            // window reports readiness. Leave that cleanup to the first timer tick.
-            if (updateTimer.Interval.TotalSeconds == 5 && updatePage.Length == 0 && UpdateDownload.Allowed)
-                _ = Task.Run(() => UpdateDownload.Clean());
+            // Setup or a scanner can still have a file open on the first attempt.
+            if (packageStop == null && !restartRequested && UpdateDownload.Allowed &&
+                (package != null || updatePage.Length == 0))
+            {
+                string? keep = package?.PathName;
+                _ = Task.Run(() => UpdateDownload.Clean(keep));
+            }
             // The window can stay open for weeks.
             updateTimer.Interval = TimeSpan.FromHours(1);
             CheckUpdateWhenDue();
@@ -168,7 +171,7 @@ public sealed partial class MainWindow
             ShowUpdateState(UpdateState.Failed);
             return;
         }
-        if (updateTag != result.Str("tag") || packageState == "failed" ||
+        if (updateTag != result.Str("tag") || (packageState is "failed" or "cacheFailed") ||
             (packageState == "installFailed" && !rejectedVersion)) StopPackage();
         (updateTag, updatePage) = (result.Str("tag"), result.Str("page"));
         updateAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
@@ -209,7 +212,7 @@ public sealed partial class MainWindow
     private void MarkUpdate()
     {
         // Without automatic checks there is nothing to be told of either.
-        bool news = updateState == UpdateState.Newer && autoCheck.IsOn && InstallPlan().Flag("mark") && !rejectedVersion;
+        bool news = updateState == UpdateState.Newer && autoCheck.IsOn && InstallPlan().Flag("mark");
         SettingsMark.Visibility = aboutMark.Visibility = news ? Visibility.Visible : Visibility.Collapsed;
         string found = news ? ", " + Strings.NewVersion(VersionOf(updateTag)) : "";
         AutomationProperties.SetName(SettingsButton, Strings.Settings + found);
@@ -301,6 +304,13 @@ public sealed partial class MainWindow
             primary.UnregisterPropertyChangedCallback(UIElement.VisibilityProperty, visibility);
             refreshInstall = null;
             updatePanel = null;
+            // A failed preparation can now present its own dialog, even if it fails synchronously.
+            if (restartRequested)
+            {
+                if (!host.Closing && host.Phase == ClosePhase.Ready && updateTag == tag && packageState == "ready")
+                    RequestClose(null, true);
+                else restartRequested = false;
+            }
             // It can go because the window asks something else, which has the focus by now.
             if (!host.Closing && !modal && ShowsAbout) updateButton.Focus(FocusState.Programmatic);
         }

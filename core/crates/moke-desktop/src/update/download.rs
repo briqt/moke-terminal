@@ -57,14 +57,14 @@ pub(super) fn install(q: &Value) -> Option<Value> {
     let mut mark = automatic;
     if allowed {
         match state {
-            "idle" | "checking" => {
+            "idle" => {
                 mark = false;
             }
             "offered" if !fetch => {
                 action = tr("Download", "下载");
                 active = true;
             }
-            "offered" | "downloading" => {
+            "offered" | "checking" | "downloading" => {
                 mark = false;
                 if manual {
                     action = tr("Downloading…", "正在下载…");
@@ -81,9 +81,17 @@ pub(super) fn install(q: &Value) -> Option<Value> {
                     "无法安装更新。请前往 GitHub 下载安装程序。",
                 )
             }
+            "cacheFailed" => {
+                mark = false;
+                issue = tr("The update folder is unavailable.", "无法使用更新目录。");
+                action = tr("Retry", "重试");
+                active = true;
+            }
             "failed" => {
                 mark = false;
                 if manual {
+                    active = true;
+                    action = tr("Retry", "重试");
                     issue = tr("The download or verification failed.", "下载或验证失败。");
                 }
             }
@@ -114,6 +122,24 @@ mod tests {
             .push(json!({"status":200,"text":"0".repeat(128)}));
         assert_eq!(ask(&q), json!({}));
         assert!(download(&q, super::super::tests::X64).is_none());
+    }
+
+    #[test]
+    fn manual_transfer_keeps_its_button_and_can_retry_after_a_failure() {
+        let mut q = json!({"language":"en","state":"checking","manual":true,"allowed":true,"automatic":true});
+        for state in ["checking", "downloading"] {
+            q["state"] = state.into();
+            let page = install(&q).unwrap();
+            assert_eq!(page["action"], "Downloading…");
+            assert_eq!(page["active"], false);
+        }
+        for state in ["failed", "cacheFailed"] {
+            q["state"] = state.into();
+            assert_eq!(install(&q).unwrap()["action"], "Retry");
+            assert_eq!(install(&q).unwrap()["active"], true);
+        }
+        q["state"] = "installFailed".into();
+        assert_eq!(install(&q).unwrap()["mark"], true);
     }
 
     #[test]
