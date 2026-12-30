@@ -35,6 +35,8 @@ private final class ImportDocument: NSStackView {
     private let rows = ImportDocument()
     private let scroll = NSScrollView()
     private let errorNote = NSTextField(wrappingLabelWithString: "")
+    private var fieldError: NSTextField?
+    private weak var pathLabel: NSTextField?
     private let keys = NSButton(checkboxWithTitle: label("importKeys"), target: nil, action: nil)
     private let keyFiles = NSTextField(wrappingLabelWithString: "")
     private let keyScroll = NSScrollView()
@@ -67,6 +69,7 @@ private final class ImportDocument: NSStackView {
         rows.translatesAutoresizingMaskIntoConstraints = false
         scroll.documentView = rows
         scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
         scroll.drawsBackground = false
         scroll.borderType = .noBorder
         keys.target = self
@@ -82,9 +85,13 @@ private final class ImportDocument: NSStackView {
         keyScroll.documentView = keyFiles
         keyScroll.drawsBackground = false
         keyScroll.hasVerticalScroller = true
+        keyScroll.autohidesScrollers = true
+        keyFiles.isSelectable = true
+        keyFiles.lineBreakMode = .byCharWrapping
         keyFiles.translatesAutoresizingMaskIntoConstraints = false
         let body = NSStackView(views: [scroll, keys, keyScroll, errorNote, buttons])
         body.orientation = .vertical
+        body.setCustomSpacing(3, after: keys)
         body.alignment = .leading
         body.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(body)
@@ -131,9 +138,23 @@ private final class ImportDocument: NSStackView {
 
     override func cancelOperation(_ sender: Any?) { leave() }
 
-    private func warn(_ message: String) {
-        errorNote.stringValue = message
-        errorNote.isHidden = message.isEmpty
+    private func warn(_ message: String, below field: NSView? = nil) {
+        fieldError?.removeFromSuperview()
+        fieldError = nil
+        errorNote.isHidden = true
+        guard !message.isEmpty else { return }
+        guard let field, let index = rows.arrangedSubviews.firstIndex(of: field) else {
+            errorNote.stringValue = message
+            errorNote.isHidden = false
+            return
+        }
+        let note = line(message)
+        note.textColor = .systemRed
+        rows.insertArrangedSubview(note, at: index + 1)
+        note.widthAnchor.constraint(equalTo: rows.widthAnchor).isActive = true
+        fieldError = note
+        contentView?.layoutSubtreeIfNeeded()
+        rows.scrollToVisible(field.frame.union(note.frame))
     }
 
     private var disabled = [NSControl]()
@@ -206,7 +227,7 @@ private final class ImportDocument: NSStackView {
         keyScroll.isHidden = names.isEmpty
         agreed = Set(view["agreed"] as? [String] ?? [])
         keys.state = agreed.isEmpty ? .off : .on
-        keyFiles.stringValue = names.joined(separator: " · ") + "  " + label("importKeysNote")
+        keyFiles.stringValue = (names + [label("importKeysNote")]).joined(separator: "\n")
         keyFiles.toolTip = keyFiles.stringValue
     }
 
@@ -218,7 +239,7 @@ private final class ImportDocument: NSStackView {
 
     private func append(_ view: NSView) {
         rows.addArrangedSubview(view)
-        view.widthAnchor.constraint(equalTo: rows.widthAnchor, constant: -10).isActive = true
+        view.widthAnchor.constraint(equalTo: rows.widthAnchor).isActive = true
     }
 
     private func line(_ text: String) -> NSTextField {
@@ -264,7 +285,14 @@ private final class ImportDocument: NSStackView {
                     choose.state = (groups[index]["on"] as? Bool).map { $0 ? .on : .off } ?? .mixed
                 }
             } else { append(NSTextField(labelWithString: heading)) }
-            for id in ids { addHost(id.uint64Value) }
+            for (position, id) in ids.enumerated() {
+                if position > 0 {
+                    let divider = NSBox()
+                    divider.boxType = .separator
+                    append(divider)
+                }
+                addHost(id.uint64Value)
+            }
         }
         for note in snapshot["notes"] as? [String] ?? [] { append(line(note)) }
     }
@@ -283,10 +311,16 @@ private final class ImportDocument: NSStackView {
         fields.orientation = .vertical
         fields.alignment = .leading
         fields.spacing = 3
+        fields.setContentHuggingPriority(.init(1), for: .horizontal)
+        fields.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         for item in [text, note] { item.widthAnchor.constraint(equalTo: fields.widthAnchor).isActive = true }
         let row = NSStackView()
         row.alignment = .centerY
-        if !actions.isEmpty { row.addArrangedSubview(box) }
+        if actions.isEmpty {
+            let gap = NSView()
+            gap.widthAnchor.constraint(equalToConstant: box.fittingSize.width).isActive = true
+            row.addArrangedSubview(gap)
+        } else { row.addArrangedSubview(box) }
         row.addArrangedSubview(fields)
         let picker = NSPopUpButton()
         if actions.count > 1 {
@@ -359,7 +393,11 @@ private final class ImportDocument: NSStackView {
         append(NSTextField(labelWithString: count))
         append(line(label("importKeyPick")))
         let path = file.string("path")
-        append(line(path.isEmpty ? file.string("name") : path))
+        let location = line(path.isEmpty ? file.string("name") : path)
+        location.isSelectable = true
+        location.lineBreakMode = .byCharWrapping
+        pathLabel = location
+        append(location)
         append(line((file["names"] as? [String] ?? []).joined(separator: " · ")))
         if !summaries.isEmpty {
             saved.removeAllItems()
@@ -404,8 +442,15 @@ private final class ImportDocument: NSStackView {
         send(args) { panel, reply in
             guard reply.ok else {
                 let code = reply.string("code")
-                panel.warn(hostError(code))
-                panel.makeFirstResponder(["keyName","keyExists"].contains(code) ? panel.name : panel.pass)
+                let field: NSTextField?
+                switch code {
+                case "keyName", "keyExists": field = panel.name
+                case "passphraseRequired", "wrongPassphrase": field = panel.pass
+                case "keyFile", "invalidKey", "keySize": field = panel.pathLabel
+                default: field = nil
+                }
+                if let field, field.isEditable { panel.makeFirstResponder(field) }
+                panel.warn(hostError(code), below: field)
                 return
             }
             let id = reply.data.string("id")
