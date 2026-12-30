@@ -223,7 +223,8 @@ public sealed partial class MainWindow
         {
             if (warningFocus == null || warningFocus.FocusState == FocusState.Unfocused ||
                 issue.Visibility != Visibility.Visible || issue.ActualHeight == 0) return;
-            if (args.TargetElement != warningFocus && args.TargetElement is not TextBox { FocusState: FocusState.Unfocused }) return;
+            if (args.TargetElement != warningFocus && args.TargetElement is not
+                (TextBox { FocusState: FocusState.Unfocused } or PasswordBox { FocusState: FocusState.Unfocused })) return;
             double y = issue.TransformToVisual(fields).TransformPoint(default).Y;
             double top = Math.Min(y, warningFocus.TransformToVisual(fields).TransformPoint(default).Y);
             args.TargetElement = fields;
