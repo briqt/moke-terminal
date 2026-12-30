@@ -28,6 +28,20 @@ public class ScrollMotionTest {
         assertEquals(0, motion.step(1016), 0);
     }
 
+    /** The frames after a swipe come at any time, and their pixels do not add up to a whole number of rows exactly. */
+    @Test public void aFullRemoteFlingHasAllItsRowsWheneverItsFramesCome() {
+        for (double unitPixels : new double[]{19, 20, 41, 57}) for (int first = 1; first <= 16; first++) for (int sign : new int[]{1, -1}) {
+            ScrollMotion motion = new ScrollMotion();
+            ScrollMotion.Quantizer quantizer = new ScrollMotion.Quantizer();
+            motion.start(sign * 175 * unitPixels, 0, true, unitPixels);
+            int rows = 0;
+            for (long now = first; motion.isRunning(); now += 16) rows += quantizer.add(motion.step(now), unitPixels, ScrollMotion.MAX_UNITS_PER_FRAME);
+            assertEquals(unitPixels + " px, first frame after " + first + " ms", sign * ScrollMotion.REMOTE_FLING_UNITS, rows);
+            // Nothing is left that a finger or a frame could turn into one more.
+            assertEquals(0, quantizer.add(sign * unitPixels * .99, unitPixels, ScrollMotion.MAX_UNITS_PER_FRAME));
+        }
+    }
+
     @Test public void delayedFrameDoesNotReplayAnUnboundedBacklog() {
         ScrollMotion motion = new ScrollMotion();
         motion.start(12000, 0, false, 20);

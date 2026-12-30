@@ -58,6 +58,8 @@ public final class ScrollMotion {
 
     /** Remainders belong to one gesture and cannot be carried into a different input context. */
     public static final class Quantizer {
+        /** In units. Pixels of many frames add up to a hair less or more than a whole unit, which is that unit. */
+        private static final double ROUNDING = 1e-6;
         private double remainder;
         private int units;
 
@@ -66,9 +68,10 @@ public final class ScrollMotion {
             remainder += pixels;
             int available = Math.min(Math.max(0, limit), MAX_UNITS_PER_GESTURE - units);
             double raw = remainder / unitPixels;
-            int count = (int) Math.copySign(Math.min(Math.abs(raw), available), raw);
+            double whole = Math.floor(Math.abs(raw) + ROUNDING);
+            int count = (int) Math.copySign(Math.min(whole, available), raw);
             // Excess whole units are deliberately dropped, not queued for later frames.
-            remainder = remainder % unitPixels;
+            remainder -= Math.copySign(whole * unitPixels, raw);
             units += Math.abs(count);
             return count;
         }

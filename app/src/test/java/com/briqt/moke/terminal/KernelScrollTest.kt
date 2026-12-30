@@ -1598,8 +1598,7 @@ class KernelScrollTest {
             for ((rows, fling) in listOf(-5 to false, 7 to false, -11 to false, -4 to true, 5 to true)) {
                 val from = if (rows < 0) 14.0 else 3.0
                 val usual = heard(finger) { finger.swipe(from, rows, fling) }
-                if (fling) assertTrue("$usual", usual.size > kotlin.math.abs(rows))
-                else assertEquals(kotlin.math.abs(rows), usual.size)
+                assertEquals(kotlin.math.abs(rows) + (if (fling) ScrollMotion.REMOTE_FLING_UNITS else 0), usual.size)
                 assertEquals(setOf(if (rows < 0) "65;2;14M" else "64;2;3M"), usual.toSet())
                 height(20)
                 settled()
