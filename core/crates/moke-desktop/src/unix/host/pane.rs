@@ -8,7 +8,8 @@ use super::{
 use crate::{
     control::Inbox,
     remote::{Login, sessions::Link},
-    unix::{Process, Started, local_seed},
+    session::seed,
+    unix::{Process, Started},
 };
 use moke_kernel::{
     control::{Admission, Notice, OperationId},
@@ -78,8 +79,7 @@ impl Pane {
             serial: attempt,
         };
         let inbox = d.listen(owner).ok_or("rejected")?;
-        let mut seed = local_seed(format!("local-{attempt}"), w.size);
-        seed.palette = Some(w.colors().0.table());
+        let seed = seed(format!("local-{attempt}"), w.size, w.colors().0.table());
         let mut remote = None;
         let mut started = None;
         let (id, name, session) = if let Found::Shell(launch) = found {

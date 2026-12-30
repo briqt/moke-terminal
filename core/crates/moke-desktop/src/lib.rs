@@ -12,6 +12,7 @@ pub mod notice;
 pub mod paste;
 pub mod protocol;
 pub mod remote;
+pub mod session;
 pub mod transfer;
 pub mod update;
 pub mod window;

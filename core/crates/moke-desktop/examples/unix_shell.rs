@@ -18,7 +18,8 @@ mod demo {
     use moke_desktop::{
         control::{Desktop, Inbox},
         remote::{Catalog, Login, Prompt},
-        unix::{Launch, local_seed, storage::Storage},
+        session::seed,
+        unix::{Launch, storage::Storage},
     };
     use moke_kernel::{
         control::{Admission, Notice, OperationId},
@@ -43,6 +44,10 @@ mod demo {
         cell_width: 8,
         cell_height: 16,
     };
+
+    fn palette() -> moke_vt::Palette {
+        moke_desktop::colors::palette("default", "").table()
+    }
 
     struct Profile(PathBuf);
     impl Drop for Profile {
@@ -92,7 +97,7 @@ mod demo {
                 let (membership,connector,started) = launch.link_observed();
                 let inbox = subscribe(&desktop,1);
                 let op = inbox.owner();
-                assert_eq!(desktop.port.open_session(op,local_seed("local".into(),START),membership,connector).await.unwrap(),Admission::Accepted);
+                assert_eq!(desktop.port.open_session(op,seed("local".into(),START,palette()),membership,connector).await.unwrap(),Admission::Accepted);
                 let process = started.await.unwrap().unwrap();
                 let local = desktop.port.session(op).await.unwrap().unwrap();
                 visible(&local,true,1).await;
@@ -126,7 +131,7 @@ mod demo {
                 });
                 let port = login.port().unwrap();
                 desktop.register(login.clone());
-                let mut seed = local_seed(link.scope.connection_id.clone(),START);
+                let mut seed = seed(link.scope.connection_id.clone(),START,palette());
                 seed.target = login.host.target.clone();
                 let (membership,connector) = link.options().unwrap().link(desktop.ssh.clone());
                 assert_eq!(port.open_session(remote_op,seed,membership,connector).await.unwrap(),Admission::Accepted);

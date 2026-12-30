@@ -10,8 +10,7 @@ pub mod storage;
 pub use discover::discover;
 
 use crate::local_shell::{self, Shell, ShellId, Start};
-use moke_domain::{EffectiveTarget, RouteAuth, RouteEndpoint, RouteHost};
-use moke_kernel::session::{Connector, Failure, Membership, Origin, Seed, Text};
+use moke_kernel::session::{Connector, Failure, Membership, Origin};
 pub use moke_pty::{Foreground, Process};
 use moke_pty::{Program, Size};
 use std::{
@@ -241,45 +240,6 @@ fn failed(error: io::Error) -> Failure {
         error: error.into(),
         key: key.into(),
         rejected: false,
-    }
-}
-
-/// A local session has no network identity or login command.
-pub fn local_seed(id: String, size: moke_vt::Size) -> Seed {
-    Seed {
-        id,
-        target: EffectiveTarget {
-            host: RouteHost {
-                id: "local".into(),
-                telnet: false,
-                use_mosh: false,
-                auth: RouteAuth::Password,
-                network_id: String::new(),
-                jump_id: String::new(),
-                endpoint: RouteEndpoint {
-                    address: String::new(),
-                    port: 0,
-                    username: String::new(),
-                },
-            },
-            jump: None,
-            network: None,
-        },
-        epoch: 0,
-        text: Text {
-            connecting: String::new(),
-            failed: String::new(),
-            errors: Default::default(),
-            disconnected: String::new(),
-            normal: String::new(),
-            interrupted: String::new(),
-            command_exit: String::new(),
-        },
-        size,
-        cursor: 0,
-        palette: Some(crate::colors::palette("default", "").table()),
-        history: moke_kernel::session::HISTORY,
-        forwards: Vec::new(),
     }
 }
 

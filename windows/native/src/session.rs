@@ -4,11 +4,10 @@
 //! Terminal session ownership. No window, graphics or apartment types here.
 use crate::control::Desktop as Kernel;
 use moke_desktop::{find, windows::Launch};
-use moke_domain::{EffectiveTarget, RouteAuth, RouteEndpoint, RouteHost};
 use moke_kernel::{
     control::{Admission, Notice, OperationId},
     rules::{Context, InputResult, Source, Stage},
-    session::{Input, Seed, Session, Snapshot, Text},
+    session::{Input, Seed, Session, Snapshot},
 };
 
 use moke_vt::{
@@ -41,41 +40,7 @@ pub struct Shell {
 }
 
 fn seed(view: u64, size: Size, colors: &moke_vt::Palette) -> Seed {
-    Seed {
-        id: format!("local-{view}"),
-        target: EffectiveTarget {
-            host: RouteHost {
-                id: "local".into(),
-                telnet: false,
-                use_mosh: false,
-                auth: RouteAuth::Password,
-                network_id: String::new(),
-                jump_id: String::new(),
-                endpoint: RouteEndpoint {
-                    address: String::new(),
-                    port: 0,
-                    username: String::new(),
-                },
-            },
-            jump: None,
-            network: None,
-        },
-        epoch: 0,
-        text: Text {
-            connecting: String::new(),
-            failed: String::new(),
-            errors: Default::default(),
-            disconnected: String::new(),
-            normal: String::new(),
-            interrupted: String::new(),
-            command_exit: String::new(),
-        },
-        size,
-        cursor: 0,
-        palette: Some(*colors),
-        history: 10_000,
-        forwards: Vec::new(),
-    }
+    moke_desktop::session::seed(format!("local-{view}"), size, *colors)
 }
 
 #[cfg(test)]

@@ -937,7 +937,11 @@ fn a_frame_shows_the_echo_that_is_expected() {
             serial: 1,
         };
         let (membership, connector) = Local::preview(b"$ ".to_vec()).unwrap().link();
-        let seed = crate::unix::local_seed("local-1".into(), size);
+        let seed = crate::session::seed(
+            "local-1".into(),
+            size,
+            moke_domain::colors::palette("default", "").table(),
+        );
         let admitted = kernel
             .port
             .open_session(op, seed, membership, connector)

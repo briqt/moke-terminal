@@ -53,6 +53,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 /// Rows a terminal keeps unless its host asks for another number.
 pub const HISTORY: usize = 2000;
 
+#[derive(Default)]
 pub struct Text {
     pub connecting: String,
     pub failed: String,
