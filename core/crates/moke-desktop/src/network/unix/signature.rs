@@ -56,8 +56,11 @@ impl Drop for Owned {
     }
 }
 
+#[used]
+static CDHASH: Option<&str> = option_env!("MOKE_NETBRIDGE_CDHASH");
+
 pub(in crate::network) fn check(pid: u32) -> io::Result<()> {
-    let digest = option_env!("MOKE_NETBRIDGE_CDHASH").ok_or(io::ErrorKind::NotFound)?;
+    let digest = CDHASH.ok_or(io::ErrorKind::NotFound)?;
     if digest.len() != 40 || !digest.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(io::ErrorKind::InvalidData.into());
     }

@@ -395,6 +395,11 @@ jobs:
     timeout-minutes: 60
     steps:
       - *checkout
+      - name: Set up Go for the network helper
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: netbridge/go.mod
+          cache: false
       - name: Set up the toolchain and the terminal engine
         run: bash scripts/build-unix.sh "$PLATFORM" "$ARCH" setup
       - name: Build, check and install the packages

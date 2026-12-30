@@ -12,10 +12,11 @@ rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component clipp
 python3 scripts/vt/native.py fetch
 python3 scripts/vt/native.py build-host "$PWD/build/vt-host"
 export MOKE_VT_NATIVE="$PWD/build/vt-host"
-cargo build --locked --release --manifest-path linux/Cargo.toml
+(cd netbridge && go mod download && go mod verify)
+bash linux/build.sh release
 ```
 
-The app is `linux/target/release/moke-linux`. The version comes from `app/build.gradle.kts`.
+The app is `linux/target/release/moke-linux`. The packages install the network helper in `/usr/libexec/moke-terminal`. To run from the source tree, use `bash linux/build.sh debug` and `linux/target/debug/moke-linux`. The version comes from `app/build.gradle.kts`.
 
 ## Packages
 

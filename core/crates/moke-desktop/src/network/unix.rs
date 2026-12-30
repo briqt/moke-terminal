@@ -11,6 +11,11 @@ use std::{
     path::{Path, PathBuf},
 };
 
+// The package verifier checks that the app and helper came from one build.
+// Keep the pin as a whole even when the comparison is vectorized.
+#[used]
+static DIGEST: Option<&str> = option_env!("MOKE_NETBRIDGE_SHA256");
+
 pub(crate) fn executable() -> io::Result<PathBuf> {
     let app = std::env::current_exe()?;
     let bin = app.parent().ok_or(io::ErrorKind::NotFound)?;
@@ -62,7 +67,7 @@ impl Helper {
         if program != executable()? {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
-        let expected = option_env!("MOKE_NETBRIDGE_SHA256").ok_or(io::ErrorKind::NotFound)?;
+        let expected = DIGEST.ok_or(io::ErrorKind::NotFound)?;
         let file = verified(program, expected)?;
         #[cfg(target_os = "linux")]
         let path = {

@@ -31,6 +31,8 @@ install_packages() {
 }
 
 setup() {
+  (cd netbridge && GOTOOLCHAIN=local go mod download && GOTOOLCHAIN=local go mod verify)
+  git diff --exit-code HEAD -- netbridge/go.mod netbridge/go.sum
   echo "Runner image: ${ImageOS:-} ${ImageVersion:-}"
   if [[ $platform == linux ]]; then
     install_packages build-essential binutils pkg-config libgtk-4-dev libadwaita-1-dev
@@ -94,7 +96,7 @@ package() {
     bash macos/test-install.sh "$tag" "$out" "$PWD/build/pictures"
   else
     install_packages dpkg-dev rpm rpm2cpio cpio desktop-file-utils
-    cargo build --locked --release --manifest-path linux/Cargo.toml
+    bash linux/build.sh release
     app="$PWD/linux/target/release/moke-linux"
     bash linux/package.sh "$tag" "$app" "$out" "$arch"
     bash linux/check-package.sh "$tag" "$app" "$out" "$arch"
