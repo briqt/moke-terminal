@@ -203,7 +203,9 @@ private func networkText(_ key: String) -> String {
         return field
     }
 
-    private func networkRow(_ item: Payload, state: NSTextField) -> NSView {
+    private func addNetworkRow(_ item: Payload) -> (String) -> Void {
+        let state = line("")
+        state.setAccessibilityElement(false)
         let name = NSTextField(labelWithString: item.string("name"))
         name.lineBreakMode = .byTruncatingMiddle
         name.setAccessibilityElement(false)
@@ -216,7 +218,6 @@ private func networkText(_ key: String) -> String {
         let open = HostButton("") { [weak self] in self?.edit(item) }
         open.isBordered = false
         open.setAccessibilityRole(.button)
-        open.setAccessibilityLabel(name.stringValue)
         open.toolTip = name.stringValue
         open.translatesAutoresizingMaskIntoConstraints = false
         row.addSubview(open)
@@ -227,7 +228,11 @@ private func networkText(_ key: String) -> String {
             open.topAnchor.constraint(equalTo: row.topAnchor),
             open.bottomAnchor.constraint(equalTo: row.bottomAnchor)
         ])
-        return row
+        add(row)
+        return { value in
+            state.stringValue = value
+            open.setAccessibilityLabel([name.stringValue, value].filter { !$0.isEmpty }.joined(separator: ", "))
+        }
     }
 
     private func list(edit id: String? = nil, result: Payload = [:]) {
@@ -246,7 +251,7 @@ private func networkText(_ key: String) -> String {
                 edit(item)
                 return
             }
-            var states = [(String, NSTextField)]()
+            var states = [(String, (String) -> Void)]()
             for tail in [true, false] {
                 let rows = entries.filter { ($0.string("kind") == "TAILSCALE") == tail }
                 let title = NSTextField(labelWithString: tail ? "Tailscale" : label("netProxy"))
@@ -257,15 +262,15 @@ private func networkText(_ key: String) -> String {
                 addItem.isEnabled = !tail || rows.count < 8
                 add(NSStackView(views: [title, NSView(), addItem]))
                 for item in rows {
-                    let state = line(item.string("proxyType"))
-                    if tail { states.append((item.string("id"), state)) }
-                    add(networkRow(item, state: state))
+                    let show = addNetworkRow(item)
+                    if tail { states.append((item.string("id"), show)) }
+                    else { show(item.string("proxyType")) }
                 }
                 add(NSBox.separator())
             }
             add(line(label("netHint")))
             update = { [weak self, states] in
-                for (id, text) in states { text.stringValue = self?.summary(id) ?? "" }
+                for (id, show) in states { show(self?.summary(id) ?? "") }
             }
             update?()
         }

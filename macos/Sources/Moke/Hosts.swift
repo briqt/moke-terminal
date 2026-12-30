@@ -119,6 +119,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
 }
 
 @MainActor private final class HostCard: NSBox {
+    private let open = HostButton("")
     private let nameLabel = NSTextField(labelWithString: "")
     private let detail = NSTextField(labelWithString: "")
     private let activity = NSTextField(labelWithString: "")
@@ -178,6 +179,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         hint.alignment = .right
         hint.isHidden = hint.stringValue.isEmpty
         for item in [nameLabel, detail, activity, hint] {
+            item.setAccessibilityElement(false)
             item.lineBreakMode = .byTruncatingTail
             item.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         }
@@ -207,14 +209,13 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         line.distribution = .fill
         line.spacing = gap
         line.translatesAutoresizingMaskIntoConstraints = false
-        let open = HostButton("") { [weak page] in
+        open.invoke = { [weak page] in
             switch target {
             case .shell(let shell): page?.connectShell(shell)
             case .host(let card): page?.connect(card)
             }
         }
         open.isBordered = false
-        open.setAccessibilityLabel([nameLabel.stringValue, detail.stringValue, hint.stringValue].filter { !$0.isEmpty }.joined(separator: ", "))
         var descriptions = [detail.stringValue, hint.stringValue].filter { !$0.isEmpty }
         if let entry, !entry.aliases.isEmpty { descriptions.append(entry.aliases.joined(separator: ", ")) }
         open.toolTip = descriptions.joined(separator: "\n")
@@ -319,6 +320,8 @@ private func formatLastConnection(_ millis: UInt64) -> String {
             else { activity.stringValue = formatLastConnection(entry.number("last")) }
         }
         activity.isHidden = activity.stringValue.isEmpty
+        open.setAccessibilityLabel([nameLabel, detail, hint, activity].map(\.stringValue)
+            .filter { !$0.isEmpty }.joined(separator: ", "))
     }
 }
 
