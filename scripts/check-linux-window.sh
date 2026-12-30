@@ -30,10 +30,12 @@ cleanup() {
 trap cleanup EXIT
 
 # A name that matches nothing would pass.
-scenarios=(desktop_session multiplex_session upload_clipboard session_rows terminal_keys terminal_symbols icons_need_no_loader)
+scenarios=(desktop_session multiplex_session upload_clipboard session_rows terminal_keys terminal_symbols)
 "$tests" --list --ignored --format terse >"$work/tests"
 cases=("${scenarios[@]/#/window::tests::}" window::tests::sidebar::current_session_in_view window::network::tests::deleting_the_network_of_the_last_session_keeps_the_result_visible)
-for name in "${cases[@]}" storage::tests::isolated_keyring; do
+# This one only looks into the program.
+icons=window::tests::icons_need_no_loader
+for name in "${cases[@]}" "$icons" storage::tests::isolated_keyring; do
   [[ $(grep -cxF "$name: test" "$work/tests") == 1 ]] || { echo "Expected one test named $name" >&2; exit 1; }
 done
 
@@ -77,7 +79,7 @@ session() {
 }
 export -f session
 
-for name in "${cases[@]}"; do
+for name in "${cases[@]}" "$icons"; do
   scenario=${name##*::}
   echo "::group::$scenario"
   # sway creates a Unix socket inside this path. A test name can exceed sun_path.
@@ -85,7 +87,7 @@ for name in "${cases[@]}"; do
   cp "$work/password" "$work/fingerprint" "$home"
   MOKE_TEST_HOME=$home MOKE_TEST_USER=$account MOKE_TEST_PORT=$port \
     dbus-run-session -- bash -euo pipefail -c 'session "$@"' session "$tests" "$name"
-  [[ -n $(find "$home" -maxdepth 1 -name '*.png') ]] || { echo "$scenario left no pictures" >&2; exit 1; }
+  [[ $name == "$icons" || -n $(find "$home" -maxdepth 1 -name '*.png') ]] || { echo "$scenario left no pictures" >&2; exit 1; }
   if [[ $scenario == desktop_session ]]; then
     timeout 15 bash -c "while pgrep -u $account >/dev/null; do sleep 0.1; done" || {
       echo "A closed session still runs" >&2; exit 1;
