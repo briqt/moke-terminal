@@ -80,14 +80,18 @@ Name: "{userdesktop}\{#Product}"; Filename: "{app}\{#Binary}"; IconFilename: "{a
 Source: "{#PayloadDir}\*"; DestDir: "{code:Payload}"; Flags: ignoreversion recursesubdirs
 
 [InstallDelete]
-Type: filesandordirs; Name: "{app}\new"; Check: not Updating
-Type: filesandordirs; Name: "{app}\old"; Check: not Updating
+Type: filesandordirs; Name: "{app}\new"; Check: RepairStage
+Type: filesandordirs; Name: "{app}\old"; Check: RepairStage
+Type: files; Name: "{app}\update.pending"; Check: RepairStage
 Type: files; Name: "{app}\update.failed"; Check: not Updating
 
 [UninstallDelete]
-Type: filesandordirs; Name: "{app}\new"
-Type: filesandordirs; Name: "{app}\old"
-Type: filesandordirs; Name: "{app}\update"
+Type: filesandordirs; Name: "{app}\new"; Check: RepairStage
+Type: filesandordirs; Name: "{app}\old"; Check: RepairStage
+Type: files; Name: "{app}\update.pending"
+Type: files; Name: "{app}\update\moke-terminal-v*-setup.exe"
+Type: files; Name: "{app}\update\*.part"
+Type: dirifempty; Name: "{app}\update"
 Type: files; Name: "{app}\update.failed"
 
 #include "update.iss"

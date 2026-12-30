@@ -56,6 +56,13 @@ begin
     end;
 end;
 
+// A normal install can also target an existing folder. Never delete folders
+// called new or old there unless this installation created a staging marker.
+function RepairStage: Boolean;
+begin
+  Result := not Updating and FileExists(ExpandConstant('{app}\update.pending'));
+end;
+
 function ApplicationMutex(Param: String): String;
 begin
   if Updating then Result := '' else Result := Running;
@@ -105,6 +112,7 @@ begin
   if DirExists(Root + 'new') or DirExists(Root + 'old') then exit;
   OwnStage := CreateDir(Root + 'new');
   if not OwnStage then exit;
+  if not SaveStringToFile(Root + 'update.pending', '{#AppVersion}', False) then exit;
   Result := '';
 end;
 
@@ -242,5 +250,8 @@ begin
   if Prepared <> 0 then ReleaseHandle(Prepared);
   if Consent <> 0 then ReleaseHandle(Consent);
   if Ready <> 0 then ReleaseHandle(Ready);
-  if OwnStage and not DirExists(Root + 'old') then DelTree(Root + 'new', True, True, True);
+  if OwnStage and not DirExists(Root + 'old') then begin
+    DelTree(Root + 'new', True, True, True);
+    if not DirExists(Root + 'new') then DeleteFile(Root + 'update.pending');
+  end;
 end;

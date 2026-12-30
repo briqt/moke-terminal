@@ -201,6 +201,14 @@ function Test-Update([string]$Case) {
         } elseif ($Case -eq 'invalid') {
             [IO.File]::WriteAllBytes("$dir\new\MokeTerminal.exe", [byte[]](1,2,3))
         }
+        if ($Case -eq 'noConsent') {
+            if (!$process.WaitForExit(30000) -or $process.ExitCode -or (Test-Path "$dir\new") -or
+                (Test-Path "$dir\old") -or (Test-Path "$dir\update.pending") -or
+                (Get-FileHash $app).Hash -ne $before -or (Get-ItemProperty $key).DisplayVersion -cne '0.0.1') {
+                throw 'Staging without consent changed the installation'
+            }
+            return
+        }
         $busy.Dispose()
         [void]$consent.Set()
         if (!$process.WaitForExit(95000) -or $process.ExitCode) { throw "Update failed: $Case" }
@@ -210,7 +218,7 @@ function Test-Update([string]$Case) {
             throw "Unexpected version after $Case"
         }
         if ($ready.WaitOne(0) -ne ($Case -eq 'success')) { throw "Unexpected ready signal after $Case" }
-        if ((Test-Path "$dir\new") -or (Test-Path "$dir\old")) { throw 'Staging directory left over' }
+        if ((Test-Path "$dir\new") -or (Test-Path "$dir\old") -or (Test-Path "$dir\update.pending")) { throw 'Staging directory left over' }
         if ((Test-Path "$dir\update.failed") -ne ($Case -in 'early','invalid')) { throw 'Unexpected retry state' }
         $timer = [Diagnostics.Stopwatch]::StartNew()
         do {
@@ -220,7 +228,15 @@ function Test-Update([string]$Case) {
             if ($timer.Elapsed.TotalSeconds -gt 45) { throw "No window after $Case" }
             if (!$windows.Count) { Start-Sleep -Milliseconds 100 }
         } until ($windows.Count)
-        if ($windows.Count -ne 1 -or !$windows[0].CloseMainWindow() -or !$windows[0].WaitForExit(30000)) {
+        if ($windows.Count -ne 1) { throw "Unexpected window count after $Case" }
+        # Closing during shell startup may itself require confirmation.
+        do {
+            $window = [Windows.Automation.AutomationElement]::FromHandle($windows[0].MainWindowHandle)
+            $location = Find-Control $window 'Location'
+            if ($timer.Elapsed.TotalSeconds -gt 60) { throw "No shell after $Case" }
+            if (!$location -or !$location.Current.Name) { Start-Sleep -Milliseconds 100 }
+        } until ($location -and $location.Current.Name)
+        if (!$windows[0].CloseMainWindow() -or !$windows[0].WaitForExit(30000)) {
             throw "Cannot close the window after $Case"
         }
         Write-Host "Update $Case passed"
@@ -255,7 +271,7 @@ try {
         Test-Window ($phase -eq 'reinstall')
     }
     if ($env:GITHUB_ACTIONS -eq 'true') {
-        foreach ($case in 'locked','invalid','early','success') {
+        foreach ($case in 'noConsent','locked','invalid','early','success') {
             if (Test-Path "$dir\update.failed") { Remove-Item -LiteralPath "$dir\update.failed" }
             Test-Update $case
         }
