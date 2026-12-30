@@ -313,6 +313,8 @@ public sealed partial class MainWindow
         entrance.Begin();
     }
 
+    private bool ShowsAbout => settings && ReferenceEquals(options.Content, about);
+
     private Button CurrentSettingsButton => ReferenceEquals(options.Content, about) ? aboutButton :
         ReferenceEquals(options.Content, input) ? inputButton : appearanceButton;
 

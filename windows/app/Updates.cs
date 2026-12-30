@@ -42,6 +42,7 @@ public sealed partial class MainWindow
         entry.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         entry.Children.Add(aboutMark);
         AutomationProperties.SetAutomationId(updateButton, "CheckUpdates");
+        updateButton.AllowFocusWhenDisabled = true;
         updateButton.Click += (_, _) =>
         {
             // There can be a still newer one by now.
@@ -53,6 +54,8 @@ public sealed partial class MainWindow
         {
             if (loading) return;
             Save("checkUpdates", autoCheck.IsOn);
+            // One that is on its way was not asked for by hand.
+            if (!autoCheck.IsOn && updateState != UpdateState.Checking) StopCheck();
             MarkUpdate();
             CheckUpdateWhenDue();
         };
@@ -61,8 +64,7 @@ public sealed partial class MainWindow
             if (loading) return;
             chosenPreviews = previewUpdates.IsOn;
             // What was found among the others says nothing any more.
-            updateStop?.Cancel();
-            updateStop = null;
+            StopCheck();
             (updateTag, updatePage, updateAt) = ("", "", 0);
             Save(new JsonObject { ["previewUpdates"] = previewUpdates.IsOn, ["updateCheck"] = UpdateRecord() });
             ShowUpdateState(UpdateState.Unknown);
@@ -80,6 +82,7 @@ public sealed partial class MainWindow
     {
         // The note comes with the state.
         Setting(group, updateButton, Strings.Version($"{AppVersion} · {CrashHandling.Architecture}"), "\uE895", " ");
+        AutomationProperties.SetLiveSetting(notes[updateButton], AutomationLiveSetting.Polite);
         Setting(group, autoCheck, Strings.AutoCheck, "\uE916");
         Setting(group, previewUpdates, Strings.PreviewUpdates, "\uE8FF");
         ShowUpdateState(updateState);
@@ -119,6 +122,12 @@ public sealed partial class MainWindow
         if (autoCheck.IsOn && updateStop == null && !host.Closing && RememberedUpdate().Flag("due")) CheckUpdate(true);
     }
 
+    private void StopCheck()
+    {
+        updateStop?.Cancel();
+        updateStop = null;
+    }
+
     // An automatic check that fails says nothing. The next one comes soon enough.
     private async void CheckUpdate(bool automatic, bool view = false)
     {
@@ -144,7 +153,7 @@ public sealed partial class MainWindow
             {
                 // The one that is known can still be shown.
                 ShowUpdateState(UpdateState.Newer);
-                if (settings) ShowUpdate();
+                if (ShowsAbout) ShowUpdate();
                 return;
             }
             updateIssue = Strings.Notice("update", result.Str("reason") is { Length: > 0 } reason ? reason : "unreadable");
@@ -156,7 +165,7 @@ public sealed partial class MainWindow
         // Nobody waits for this to be saved. Without it, the next run only looks again.
         host.Send("set", args: new() { ["patch"] = new JsonObject { ["updateCheck"] = UpdateRecord() } });
         ShowUpdateState(updatePage.Length > 0 ? UpdateState.Newer : UpdateState.Current);
-        if (view && updateState == UpdateState.Newer && settings) ShowUpdate();
+        if (view && updateState == UpdateState.Newer && ShowsAbout) ShowUpdate();
     }
 
     private void ShowUpdateState(UpdateState state)
@@ -170,6 +179,7 @@ public sealed partial class MainWindow
             _ => Strings.CheckUpdates
         };
         updateButton.Content = label;
+        updateButton.IsEnabled = state != UpdateState.Checking;
         updateButton.Style = StyleFor(state == UpdateState.Newer ? "AccentButtonStyle" : "DefaultButtonStyle");
         AutomationProperties.SetName(updateButton, label);
         Note(updateButton, state switch
@@ -237,10 +247,16 @@ public sealed partial class MainWindow
         void Resized(object sender, SizeChangedEventArgs e) => Fit();
         Fit();
         Root.SizeChanged += Resized;
-        using var stop = new CancellationTokenSource();
+        var stop = new CancellationTokenSource();
         close.Click += (_, _) => dialog.Hide();
         download.Click += (_, _) => { dialog.Hide(); OpenReleasePage(page); };
-        dialog.Opened += (_, _) => download.Focus(FocusState.Programmatic);
+        // The dialog starts at its first control, whatever has the focus until then.
+        void Started(object sender, RoutedEventArgs e)
+        {
+            dialog.GotFocus -= Started;
+            DispatcherQueue.TryEnqueue(() => download.Focus(FocusState.Programmatic));
+        }
+        dialog.GotFocus += Started;
         void Show(JsonElement known, bool done) => FillUpdate(line, text, body, tag, page, known, done);
         Show(updateDetails.Tag == tag ? updateDetails.Known : default, updateDetails.Tag == tag);
         if (updateDetails.Tag != tag) Load();
@@ -252,7 +268,8 @@ public sealed partial class MainWindow
             stop.Cancel();
             Root.SizeChanged -= Resized;
             updatePanel = null;
-            if (!host.Closing && settings) updateButton.Focus(FocusState.Programmatic);
+            // It can go because the window asks something else, which has the focus by now.
+            if (!host.Closing && !modal && ShowsAbout) updateButton.Focus(FocusState.Programmatic);
         }
 
         async void Load()
@@ -296,7 +313,28 @@ public sealed partial class MainWindow
         foreach (var item in notes.Field("summary").EnumerateArray()) text.Children.Add(Bullet(item.GetString()!, false));
         if (notes.Field("changes").GetArrayLength() == 0) return;
         var changes = new StackPanel { Spacing = 6 };
-        foreach (var group in notes.Field("changes").EnumerateArray())
+        var log = new Expander
+        {
+            Header = Strings.Releases, Content = changes, Margin = new Thickness(0, 4, 0, 0),
+            HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch
+        };
+        AutomationProperties.SetAutomationId(log, "UpdateChanges");
+        log.Expanding += (_, _) =>
+        {
+            // Most people never look, so it is made when somebody does.
+            if (changes.Children.Count == 0) FillChanges(changes, notes.Field("changes"));
+            // Opened at the lower edge, all that is new would be below it.
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            {
+                if (log.IsLoaded) body.ChangeView(null, log.TransformToVisual(text).TransformPoint(default).Y, null);
+            });
+        };
+        text.Children.Add(log);
+    }
+
+    private static void FillChanges(StackPanel changes, JsonElement groups)
+    {
+        foreach (var group in groups.EnumerateArray())
         {
             var heading = new TextBlock
             {
@@ -307,18 +345,6 @@ public sealed partial class MainWindow
             changes.Children.Add(heading);
             foreach (var item in group.Field("items").EnumerateArray()) changes.Children.Add(Bullet(item.GetString()!, true));
         }
-        var log = new Expander
-        {
-            Header = Strings.Releases, Content = changes, Margin = new Thickness(0, 4, 0, 0),
-            HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch
-        };
-        AutomationProperties.SetAutomationId(log, "UpdateChanges");
-        // Opened at the lower edge, all that is new would be below it.
-        log.Expanding += (_, _) => DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
-        {
-            if (log.IsLoaded) body.ChangeView(null, log.TransformToVisual(text).TransformPoint(default).Y, null);
-        });
-        text.Children.Add(log);
     }
 
     private static Grid Bullet(string text, bool minor)

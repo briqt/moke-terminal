@@ -23,7 +23,7 @@ public sealed partial class MainWindow
         host.Send("crashNotice", complete: result =>
         {
             string id = result.Field("data").Str("reportId");
-            if (id.Length == 0 || (settings && ReferenceEquals(options.Content, about))) return;
+            if (id.Length == 0 || ShowsAbout) return;
             Notify(NoticeKind.Offer, "crash", Strings.CrashDetected, close: () => Withdraw("crash"),
                 actions: (Strings.ViewReport, () => Settings(about, id)));
         });
@@ -36,7 +36,7 @@ public sealed partial class MainWindow
         list.Children.Clear();
         void Loaded(JsonElement result)
         {
-            if (request != reportsRequest || !settings || !ReferenceEquals(options.Content, about)) return;
+            if (request != reportsRequest || !ShowsAbout) return;
             if (result.Field("data").Field("reports") is not { ValueKind: JsonValueKind.Array } entries)
             {
                 list.Children.Add(Bar(Strings.ReadReportsError, false, (Strings.Retry, () => LoadReports(selected))));
@@ -183,7 +183,7 @@ public sealed partial class MainWindow
                     // An unaccepted request changed nothing either.
                     Report("report", result.Str("code") is { Length: > 0 } code && code is not "busy" ? "delete" : "",
                         inPlace: message => ShowIssue(issue, message));
-                else if (settings && ReferenceEquals(options.Content, about)) LoadReports(null);
+                else if (ShowsAbout) LoadReports(null);
             }
             if (!host.Send("deleteCrash", args: new() { ["reportId"] = id }, complete: Deleted))
                 Deleted(default);
