@@ -13,6 +13,7 @@ rpm=$prefix.rpm
 [[ $(dpkg-deb -f "$deb" Architecture) == "$deb_arch" ]]
 [[ $(dpkg-deb -f "$deb" Version) == "$version-1" ]]
 deps=$(dpkg-deb -f "$deb" Depends)
+[[ $(dpkg-deb -f "$deb" Recommends) == glib-networking && $deps != *glib-networking* ]]
 [[ $deps == *'libgtk-4-1 (>= 4.14)'* && $deps == *'libadwaita-1-0 (>= 1.5)'* && $deps == *'libc6 ('* ]]
 [[ -z $(tr ',' '\n' <<<"$deps" | awk '{print $1}' | sort | uniq -d) ]]
 # Neither package runs anything as root, and all files belong to root.
@@ -26,6 +27,8 @@ for term in GPL-3.0-or-later BSD-3-Clause ISC MIT Unicode-3.0 OFL-1.1 CC-BY-4.0 
 done
 [[ $(rpm -qp --qf '%{NAME} %{VERSION}-%{RELEASE} %{ARCH}' "$rpm") == "moke-terminal $version-1 $rpm_arch" ]]
 rpm -qpR "$rpm" >"$work/requires"
+[[ $(rpm -qp --recommends "$rpm") == glib-networking ]]
+if grep -Fq glib-networking "$work/requires"; then exit 1; fi
 grep -Fx 'gtk4 >= 4.14' "$work/requires"
 grep -Fx 'libadwaita >= 1.5' "$work/requires"
 grep -F 'libc.so.6(' "$work/requires" >/dev/null

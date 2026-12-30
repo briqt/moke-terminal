@@ -84,6 +84,7 @@ Section: x11
 Priority: optional
 Installed-Size: $(du -sk "$root/usr" | cut -f1)
 Depends: libgtk-4-1 (>= 4.14), libadwaita-1-0 (>= 1.5), $deps
+Recommends: glib-networking
 Homepage: https://github.com/briqt/moke-terminal
 Description: Terminal for local shells and SSH sessions
  Open a local shell and connect to remote hosts in the same window.

@@ -10,6 +10,7 @@ URL:            https://github.com/briqt/moke-terminal
 ExclusiveArch:  x86_64 aarch64
 Requires:       gtk4 >= 4.14
 Requires:       libadwaita >= 1.5
+Recommends:     glib-networking
 %include %{_sourcedir}/crates.inc
 
 # Preserve the executable shared by both release packages.
