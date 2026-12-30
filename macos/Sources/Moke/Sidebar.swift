@@ -91,7 +91,7 @@ func label(_ key: String) -> String { NSLocalizedString(key, bundle: .moke, comm
         return title
     }
     func resolve(_ card: Payload) {
-        guard target == nil else { return }
+        guard target == nil || (attempt == 0 && target?.string("address").isEmpty == true) else { return }
         target = card
         hostID = card.string("id")
         group = card.hostName

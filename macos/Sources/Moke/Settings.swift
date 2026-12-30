@@ -286,7 +286,7 @@ import UniformTypeIdentifiers
             self.render()
             self.showSettingsError()
         }
-        host.send(["op":"hosts"]) { [weak self] reply in
+        host.send(["op":"hosts"]) { [weak self, request] reply in
             guard let self, menuRequest == request else { return }
             defaults = reply.ok ? reply.data : [:]
             render()

@@ -62,6 +62,7 @@ impl Window {
         if self.focus.get() == origin
             && self.window.visible_dialog().is_none()
             && !self.closing.get()
+            && !self.controls.form.is_visible()
             && let Some(shell) = reply["data"]["menu"][index].as_str()
         {
             self.open_target(None, Some(shell));

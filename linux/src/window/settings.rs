@@ -329,7 +329,14 @@ impl Window {
                     self.restore_bounds(data);
                 }
                 if ok {
+                    let default_changed = s.values.borrow()["defaultShell"] != data["defaultShell"];
                     s.values.replace(data.clone());
+                    if default_changed
+                        && self.controls.form.is_visible()
+                        && !self.controls.hosts.editing_page()
+                    {
+                        self.request_hosts_data();
+                    }
                     let scheme = match data["theme"].as_str() {
                         Some("light") => adw::ColorScheme::ForceLight,
                         Some("dark") => adw::ColorScheme::ForceDark,

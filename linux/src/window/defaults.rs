@@ -34,7 +34,10 @@ impl Window {
         clean: bool,
     ) {
         let widget = row.clone().upcast::<gtk::Widget>();
-        let gesture = gtk::GestureClick::builder().button(3).build();
+        let gesture = gtk::GestureClick::builder()
+            .button(3)
+            .propagation_phase(gtk::PropagationPhase::Capture)
+            .build();
         gesture.connect_pressed(glib::clone!(
             #[weak(rename_to=ui)]
             self,
@@ -43,7 +46,19 @@ impl Window {
             move |gesture, _, x, y| {
                 gesture.set_state(gtk::EventSequenceState::Claimed);
                 let menu = gtk::Popover::new();
-                menu.set_parent(&widget);
+                // A directory refresh may replace the card as the menu takes focus.
+                let anchor = if widget.is_ancestor(&ui.controls.form) {
+                    ui.controls.form.upcast_ref::<gtk::Widget>()
+                } else {
+                    &widget
+                };
+                let Some(point) =
+                    widget.compute_point(anchor, &gtk::graphene::Point::new(x as f32, y as f32))
+                else {
+                    return;
+                };
+                let (x, y) = (point.x(), point.y());
+                menu.set_parent(anchor);
                 menu.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
                 let list = gtk::Box::new(gtk::Orientation::Vertical, 0);
                 let make = gtk::Button::with_label(tr("Set as default", "设为默认"));

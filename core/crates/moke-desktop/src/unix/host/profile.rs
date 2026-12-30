@@ -74,7 +74,7 @@ impl Options {
 
 impl Files {
     pub fn directory(&self) -> Option<Arc<crate::unix::directory::Directory>> {
-        self.prefs.as_ref().map(|p|p.0.clone())
+        self.prefs.as_ref().map(|p| p.0.clone())
     }
     pub fn settings(&self) -> Result<Value> {
         self.prefs.as_ref().ok_or("read")?.settings()

@@ -40,13 +40,24 @@ impl Window {
             .build();
         button.set_has_tooltip(true);
         button.connect_query_tooltip(glib::clone!(
-            #[weak(rename_to=ui)] self,
-            #[upgrade_or] false,
-            move |_,_,_,_,tooltip| {
-                let data=ui.settings.values.borrow();
-                let name=data["defaultHostName"].as_str().filter(|s|!s.is_empty() && !data["defaultShell"].is_null())
-                    .or_else(||data["defaultShell"].as_str().and_then(|s|s.rsplit('/').next()));
-                let text=name.map_or_else(|| tr("New session","新建会话").to_owned(),|n|tr("New {}","新建 {}").replace("{}",n));
+            #[weak(rename_to=ui)]
+            self,
+            #[upgrade_or]
+            false,
+            move |_, _, _, _, tooltip| {
+                let data = ui.settings.values.borrow();
+                let name = data["defaultHostName"]
+                    .as_str()
+                    .filter(|s| !s.is_empty() && !data["defaultShell"].is_null())
+                    .or_else(|| {
+                        data["defaultShell"]
+                            .as_str()
+                            .and_then(|s| s.rsplit('/').next())
+                    });
+                let text = name.map_or_else(
+                    || tr("New session", "新建会话").to_owned(),
+                    |n| tr("New {}", "新建 {}").replace("{}", n),
+                );
                 tooltip.set_text(Some(&text));
                 true
             }

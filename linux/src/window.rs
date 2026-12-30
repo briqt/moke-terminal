@@ -602,7 +602,12 @@ impl Window {
         if !self.turn_to(view) {
             return false;
         }
-        if self.panes.borrow().iter().any(|p| p.view == view && p.deferred) {
+        if self
+            .panes
+            .borrow()
+            .iter()
+            .any(|p| p.view == view && p.deferred)
+        {
             self.resume_tab(view);
         }
         self.cancel_form();

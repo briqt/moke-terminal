@@ -31,12 +31,12 @@ extension Dictionary where Key == String, Value == Any {
         guard let workspace else { return }
         ticket += 1
         let serial = ticket
-        workspace.host.send(["op":"shells","refresh":true]) { [weak self] reply in
+        workspace.host.send(["op":"shells","refresh":true]) { [weak self, serial] reply in
             guard let self, serial == ticket else { return }
             shells = reply.ok ? reply.data : [:]
             self.updateTooltip()
         }
-        workspace.host.send(["op":"hosts"]) { [weak self] reply in
+        workspace.host.send(["op":"hosts"]) { [weak self, serial] reply in
             guard let self, serial == ticket else { return }
             hosts = reply.ok ? reply.data : [:]
             self.updateTooltip()

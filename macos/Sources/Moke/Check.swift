@@ -139,17 +139,24 @@ import Network
         log("Save, unavailable key, reopen, edit and delete passed")
     }
 
+    @MainActor private final class WindowCheck {
+        var stopped = false
+        var applied = false
+    }
+
     private static func checkRestoredWindow(_ parent: URL, _ directory: URL) throws {
         let home = parent.appendingPathComponent("layout")
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         for loading in [false,true] {
             guard let host = Host(isolatedHome: home.path) else { throw Failure.failed("layout profile") }
-            var stopped = false
-            let window = Workspace(host:host) { stopped = true }
+            let state = WindowCheck()
+            let window = Workspace(host:host) { [state] in state.stopped = true }
             window.snapshot = { [weak window] screen in window?.terminal.didPresent(screen) }
-            var applied = false
-            host.send(["op":"settings"]) { reply in window.applySettings(reply.data); applied = true }
-            try wait("layout settings") { applied }
+            host.send(["op":"settings"]) { [state, weak window] reply in
+                window?.applySettings(reply.data)
+                state.applied = true
+            }
+            try wait("layout settings") { state.applied }
             window.startWindow()
             try wait("layout start") { window.current?.stage == "ready" && window.terminal.image != nil }
             if loading {
@@ -177,8 +184,8 @@ import Network
                 try wait("another shell") { window.rows.count == 2 && window.current?.stage == "ready" && window.terminal.image != nil }
             }
             window.requestClose()
-            try wait("close layout") { stopped || window.awaitingConfirmation }
-            if !stopped { window.respond(true); try wait("layout stopped") { stopped } }
+            try wait("close layout") { state.stopped || window.awaitingConfirmation }
+            if !state.stopped { window.respond(true); try wait("layout stopped") { state.stopped } }
         }
     }
 

@@ -1091,7 +1091,7 @@ impl Window {
                 .borrow()
                 .iter()
                 .any(|s| s["id"] == id && s["clean"] == true);
-            self.default_menu(&card, json!(id), name.to_owned(), clean);
+            self.default_menu(&button, json!(id), name.to_owned(), clean);
         }
 
         let watch_id = id.to_owned();

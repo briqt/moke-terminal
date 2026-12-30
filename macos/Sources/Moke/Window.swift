@@ -428,7 +428,6 @@ import CMoke
         switch message.string("event") {
         case "resolvedHost":
             row.resolve(value)
-            break
         case "fallback":
             row.fallback = String(format: label(value["remote"] as? Bool == true ? "hostMissing" : "shellMissing"), value.string("name"))
         case "find":
