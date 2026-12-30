@@ -48,7 +48,18 @@ impl Menu {
         let pop = self.popover();
         pop.set_parent(anchor);
         pop.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
-        pop.connect_closed(|p| p.unparent());
+        // GtkModelButton can close its popover before dispatching the
+        // action. Keep the action group reachable through that dispatch.
+        pop.connect_closed(|p| {
+            let Some(anchor) = p.parent() else { return };
+            let menu = p.clone();
+            glib::idle_add_local_once(move || {
+                // The action itself may replace the card before this turn.
+                if menu.parent().as_ref() == Some(&anchor) {
+                    menu.unparent();
+                }
+            });
+        });
         pop.popup();
     }
 }
