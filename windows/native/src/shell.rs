@@ -30,65 +30,18 @@ fn local_path(path: &str) -> bool {
             matches!(c,'\u{061c}'|'\u{200b}'..='\u{200f}'|'\u{2028}'..='\u{202e}'|'\u{2060}'..='\u{206f}'|'\u{feff}'))
 }
 
+use moke_pty::Child;
 use windows::Win32::{
-    Foundation::{CloseHandle, ERROR_NO_MORE_FILES, HWND, LPARAM},
-    System::Diagnostics::ToolHelp::*,
+    Foundation::{HWND, LPARAM},
     UI::WindowsAndMessaging::{EnumWindows, GetWindowThreadProcessId, IsWindowVisible},
 };
-use windows_core::{BOOL, HRESULT};
+use windows_core::BOOL;
 
 pub use moke_desktop::session::status::Foreground;
 
-#[derive(Debug)]
-struct Child {
-    pid: u32,
-    name: String,
-}
-
-fn children(parent: u32) -> Result<(String, Vec<Child>), ()> {
-    // Only keep entries that name this live console owner or its children.
-    unsafe {
-        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).map_err(|_| ())?;
-        let mut current = PROCESSENTRY32W {
-            dwSize: size_of::<PROCESSENTRY32W>() as _,
-            ..Default::default()
-        };
-        let mut result = Process32FirstW(snapshot, &mut current);
-        let mut root = None;
-        let mut found = vec![];
-        while result.is_ok() {
-            if current.th32ProcessID == parent || current.th32ParentProcessID == parent {
-                let len = current
-                    .szExeFile
-                    .iter()
-                    .position(|c| *c == 0)
-                    .unwrap_or(current.szExeFile.len());
-                let mut name = String::from_utf16_lossy(&current.szExeFile[..len]);
-                if name.to_ascii_lowercase().ends_with(".exe") {
-                    name.truncate(name.len() - 4);
-                }
-                if current.th32ProcessID == parent {
-                    root = Some(name)
-                } else {
-                    found.push(Child {
-                        pid: current.th32ProcessID,
-                        name,
-                    })
-                }
-            }
-            result = Process32NextW(snapshot, &mut current);
-        }
-        let _ = CloseHandle(snapshot);
-        if result.unwrap_err().code() != HRESULT::from_win32(ERROR_NO_MORE_FILES.0) {
-            return Err(());
-        }
-        Ok((root.filter(|n| !n.is_empty()).ok_or(())?, found))
-    }
-}
-
 #[cfg(test)]
-pub(crate) fn child_names(control: &moke_pty::Control) -> Result<Vec<String>, ()> {
-    let (_, direct) = children(control.process_id())?;
+pub(crate) fn child_names(control: &moke_pty::Control) -> std::io::Result<Vec<String>> {
+    let (_, direct) = control.process_tree()?.children(control.process_id())?;
     Ok(direct.into_iter().map(|child| child.name).collect())
 }
 
@@ -165,7 +118,10 @@ pub fn inspect(control: &moke_pty::Control, kind: &str, with_directory: bool) ->
     if kind == "wsl" {
         return Foreground::unknown();
     }
-    let Ok((root, direct)) = children(control.process_id()) else {
+    let Ok(mut tree) = control.process_tree() else {
+        return Foreground::unknown();
+    };
+    let Ok((root, direct)) = tree.children(control.process_id()) else {
         return Foreground::unknown();
     };
     let Ok((program, chain)) = classify(
@@ -174,7 +130,7 @@ pub fn inspect(control: &moke_pty::Control, kind: &str, with_directory: bool) ->
         direct,
         visible,
         |pid| control.interactive_bash_child(pid),
-        children,
+        |pid| tree.children(pid).map_err(|_| ()),
     ) else {
         return Foreground::unknown();
     };

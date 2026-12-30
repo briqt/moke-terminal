@@ -6,6 +6,8 @@ mod directory;
 mod environment;
 mod lifetime;
 mod pipe_security;
+mod processes;
+pub use processes::{Child, ProcessTree};
 use super::{Control, Program, Size};
 pub use environment::user_environment;
 use std::{

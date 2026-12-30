@@ -5,22 +5,15 @@
 //! application lifetime. A shell can launch independent services.
 use super::*;
 use std::{os::windows::ffi::OsStringExt, path::PathBuf};
-use windows_sys::Win32::{
-    Foundation::{ERROR_NO_MORE_FILES, GetLastError},
-    System::{
-        Diagnostics::ToolHelp::{
-            CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
-            TH32CS_SNAPPROCESS,
-        },
-        JobObjects::{
-            AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-            JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-            JobObjectExtendedLimitInformation, SetInformationJobObject,
-        },
-        Threading::{
-            OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA, PROCESS_SYNCHRONIZE,
-            PROCESS_TERMINATE, QueryFullProcessImageNameW,
-        },
+use windows_sys::Win32::System::{
+    JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JobObjectExtendedLimitInformation, SetInformationJobObject,
+    },
+    Threading::{
+        OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA, PROCESS_SYNCHRONIZE,
+        PROCESS_TERMINATE, QueryFullProcessImageNameW,
     },
 };
 
@@ -102,31 +95,12 @@ impl Starting {
     }
 }
 
+// The before/after comparison needs every ID, including children
+// we cannot open. Assignment still requires a matching image and a
+// second snapshot while holding the candidate handle.
 fn children(parent: u32) -> io::Result<Vec<u32>> {
-    // SAFETY: The snapshot remains open for the entire iteration.
-    unsafe {
-        let raw = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-        if raw == INVALID_HANDLE_VALUE {
-            return Err(io::Error::last_os_error());
-        }
-        let _snapshot = OwnedHandle::from_raw_handle(raw);
-        let mut entry = PROCESSENTRY32W {
-            dwSize: size_of::<PROCESSENTRY32W>() as _,
-            ..Default::default()
-        };
-        let mut found = vec![];
-        let mut more = Process32FirstW(raw, &mut entry);
-        while more != 0 {
-            if entry.th32ParentProcessID == parent {
-                found.push(entry.th32ProcessID);
-            }
-            more = Process32NextW(raw, &mut entry);
-        }
-        if GetLastError() != ERROR_NO_MORE_FILES {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(found)
-    }
+    let (_, direct) = processes::Snapshot::new()?.children(parent)?;
+    Ok(direct.into_iter().map(|child| child.pid).collect())
 }
 
 fn process(pid: u32) -> io::Result<OwnedHandle> {

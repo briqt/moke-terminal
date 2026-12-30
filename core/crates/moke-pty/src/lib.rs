@@ -25,7 +25,7 @@ mod windows;
 #[cfg(windows)]
 use windows::Inner;
 #[cfg(windows)]
-pub use windows::{Input, Output, argument_text, spawn, spawn_raw, user_environment};
+pub use windows::{Child, Input, Output, ProcessTree, argument_text, spawn, spawn_raw, user_environment};
 
 use std::{ffi::OsString, io, path::PathBuf, sync::Arc};
 
