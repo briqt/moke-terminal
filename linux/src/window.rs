@@ -24,6 +24,7 @@ mod reports;
 mod restoration;
 mod rows;
 mod settings;
+mod shortcuts;
 mod sidebar;
 mod sight;
 mod telnet;
@@ -151,6 +152,7 @@ pub struct Window {
     mouse: pointer::PointerState,
     find: find::Find,
     settings: settings::Settings,
+    shortcuts: shortcuts::Shortcuts,
     toast: adw::ToastOverlay,
     messages: RefCell<Vec<glib::WeakRef<adw::Toast>>>,
     import: RefCell<Option<Rc<import::Panel>>>,
@@ -272,6 +274,7 @@ impl Window {
             mouse: Default::default(),
             find: find::Find::new(),
             settings: settings::Settings::new(),
+            shortcuts: Default::default(),
             title: adw::WindowTitle::new("Moke Terminal", ""),
             list: gtk::ListBox::new(),
             sidebar: Default::default(),
@@ -1019,7 +1022,8 @@ impl Window {
         if self.retired.borrow_mut().remove(&id) {
             return;
         }
-        if self.restored(id, &event)
+        if self.shell_shortcut(id, &event)
+            || self.restored(id, &event)
             || self.close_result(id, &event)
             || self.import_result(id, &event)
             || self.control_result(id, &event)

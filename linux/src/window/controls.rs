@@ -506,6 +506,11 @@ impl Window {
 
         let keys = gtk::EventControllerKey::new();
         keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        keys.connect_key_released(glib::clone!(
+            #[weak(rename_to=ui)]
+            self,
+            move |_, _, code, _| ui.released(code)
+        ));
         keys.connect_key_pressed(glib::clone!(
             #[weak(rename_to=ui)]
             self,
@@ -513,13 +518,19 @@ impl Window {
             menu,
             #[upgrade_or]
             Propagation::Proceed,
-            move |_, key, _, state| {
+            move |_, key, code, state| {
                 use gdk::{Key, ModifierType as M};
                 if ui.window.visible_dialog().is_some() {
                     return Propagation::Proceed;
                 }
                 let mods = state & (M::CONTROL_MASK | M::SHIFT_MASK | M::ALT_MASK);
                 let command = mods == M::CONTROL_MASK | M::SHIFT_MASK;
+                if !state.intersects(M::SUPER_MASK | M::META_MASK)
+                    && !ui.controls.form.is_visible()
+                    && ui.numbered(key, code, mods)
+                {
+                    return Propagation::Stop;
+                }
                 if key == Key::F6 && mods == M::CONTROL_MASK && ui.screen.has_focus() {
                     if ui.split.shows_sidebar() {
                         ui.list.grab_focus();

@@ -78,9 +78,13 @@ extension Dictionary where Key == String, Value == Any {
 
     func menu() -> NSMenu {
         let menu = NSMenu()
-        for shell in local {
+        for (index, shell) in local.enumerated() {
             let title = shell.string("name")
             let action = SessionAction(title) { [weak self] in self?.open(shell) }
+            if index < 9 {
+                action.keyEquivalent = String(index + 1)
+                action.keyEquivalentModifierMask = [.command, .option]
+            }
             if shell.string("id") == shells.string("default") { action.state = .on }
             menu.addItem(action)
         }

@@ -76,10 +76,11 @@ import CMoke
         transport = TransportWatch(host)
         self.stopped = stopped
         side = NSSplitViewItem(sidebarWithViewController: sidebar)
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1233, height: 564),
+        window = SessionWindow(contentRect: NSRect(x: 0, y: 0, width: 1233, height: 564),
                           styleMask: [.titled, .resizable, .closable, .miniaturizable],
                           backing: .buffered, defer: true)
         super.init()
+        (window as? SessionWindow)?.owner = self
         window.isReleasedWhenClosed = false
         window.tabbingMode = .disallowed
         window.minSize = NSSize(width: 440, height: 360)

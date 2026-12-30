@@ -217,6 +217,7 @@ func label(_ key: String) -> String { NSLocalizedString(key, bundle: .moke, comm
     private weak var shown: SessionRow?
     private var read = true
     private var clock: Timer?
+    func focusSessions() { view.window?.makeFirstResponder(outline) }
     var rename: ((SessionRow) -> Void)?
     var sessionMenu: ((SessionRow, NSView) -> NSMenu?)?
     @objc private func doubleClick() {

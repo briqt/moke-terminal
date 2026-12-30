@@ -156,6 +156,20 @@ import Network
                 try wait("restored shells") { window.rows.count == 2 && window.rows.allSatisfy { $0.stage == "ready" } }
                 try require(window.rows.first?.userTitle == "Build" && window.current === window.rows.last, "titles and selection")
                 try capture(window, directory.appendingPathComponent("restored.png"))
+                func key(_ code: UInt16, _ text: String, _ flags:NSEvent.ModifierFlags) throws -> Bool {
+                    guard let event = NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:flags,
+                        timestamp:0,windowNumber:window.window.windowNumber,context:nil,characters:text,
+                        charactersIgnoringModifiers:text,isARepeat:false,keyCode:code) else { throw Failure.failed("key") }
+                    return window.routeShortcut(event)
+                }
+                try require(try key(18,"1",.command) && window.current === window.rows.first,"first tab")
+                try require(try key(48,"\t",[.control,.shift]) && window.current === window.rows.last,"previous tab")
+                try require(try !key(20,"3",[.command,.shift]),"screen capture stays with the system")
+                try require(try !key(97,"\u{f709}",.function),"plain F6 reaches the shell")
+                try wait("shell choices") { !window.launcher.local.isEmpty }
+                try require(try key(18,"1",[.command,.option]), "numbered shell")
+                try wait("third tab") { window.rows.count == 3 && window.current?.stage == "ready" && window.terminal.image != nil }
+                try capture(window, directory.appendingPathComponent("shortcut.png"))
             } else {
                 window.rename(window.current!,title:"Build")
                 try wait("custom title") { window.current?.userTitle == "Build" }

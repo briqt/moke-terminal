@@ -327,3 +327,5 @@
 "notConnected" = "Not connected";
 "unavailableHost" = "Unavailable host";
 "windowSaveError" = "Couldn’t save the window.";
+"previous" = "Previous Session";
+"focusSessions" = "Focus Sessions";

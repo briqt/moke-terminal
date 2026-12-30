@@ -327,3 +327,5 @@
 "notConnected" = "未连接";
 "unavailableHost" = "主机不可用";
 "windowSaveError" = "无法保存窗口。";
+"previous" = "上一个会话";
+"focusSessions" = "移到会话列表";

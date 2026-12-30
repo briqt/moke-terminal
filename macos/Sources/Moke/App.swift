@@ -96,7 +96,7 @@ extension Bundle {
 
     @objc private func preferences() { settings?.showWindow(nil) }
     @objc private func about() { settings?.showAbout() }
-    @objc private func enlarge() { settings?.changeFont(by: 2) }
+    @objc func enlarge() { settings?.changeFont(by: 2) }
     @objc private func reduce() { settings?.changeFont(by: -2) }
     @objc private func restoreFont() { settings?.changeFont(by: 0) }
     @objc private func closeCurrent() {
@@ -150,6 +150,8 @@ extension Bundle {
         add(windows,"minimize",#selector(NSWindow.performMiniaturize(_:)),"m")
         add(windows,"next",#selector(Workspace.nextSession),"\t",owner,.control)
         add(windows,"nextWaiting",#selector(Workspace.nextWaiting),"j",owner,[.command,.shift])
+        add(windows,"previous",#selector(Workspace.previousSession),"\t",owner,[.control,.shift])
+        add(windows,"focusSessions",#selector(Workspace.focusSessions),"\u{f709}",owner,.command)
         NSApp.windowsMenu = windows
         return main
     }
