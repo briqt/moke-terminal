@@ -69,7 +69,7 @@ extension Dictionary where Key == String, Value == Any {
     }
 }
 
-@MainActor final class HostButton: NSButton {
+@MainActor class HostButton: NSButton {
     var invoke: () -> Void
     init(_ title: String, action: @escaping () -> Void = {}) {
         invoke = action

@@ -11,7 +11,7 @@ private struct Catalog: Decodable {
     let more: [Extra]
 }
 
-private func color(_ value: UInt32) -> NSColor {
+func color(_ value: UInt32) -> NSColor {
     NSColor(srgbRed: CGFloat((value >> 16) & 255) / 255,
             green: CGFloat((value >> 8) & 255) / 255,
             blue: CGFloat(value & 255) / 255, alpha: 1)

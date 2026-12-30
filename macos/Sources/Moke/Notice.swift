@@ -4,17 +4,50 @@
 import AppKit
 import CMoke
 
+/// A button in the strip. An inline button of the system looks as if it couldn't be pressed. Its words
+/// are gray, and in a window behind others macOS 26 draws nothing around them.
+@MainActor final class StripButton: HostButton {
+    /// The user asks the system for more contrast.
+    static var outlined = { NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast }
+
+    private var ink: NSColor { isEnabled ? .textColor : .disabledControlTextColor }
+    private var words: NSAttributedString {
+        NSAttributedString(string: title, attributes: [.font: NSFont.systemFont(ofSize: 11, weight: .bold), .foregroundColor: ink])
+    }
+    private var shape: NSBezierPath {
+        let area = bounds.insetBy(dx: 0.5, dy: 0.5)
+        return NSBezierPath(roundedRect: area, xRadius: area.height / 2, yRadius: area.height / 2)
+    }
+    override func sizeToFit() {
+        setFrameSize(NSSize(width: ceil(words.size().width) + 20, height: 20))
+    }
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.labelColor.withAlphaComponent(!isEnabled ? 0.08 : isHighlighted ? 0.36 : 0.18).setFill()
+        shape.fill()
+        if Self.outlined() {
+            ink.setStroke()
+            shape.stroke()
+        }
+        let size = words.size()
+        words.draw(at: NSPoint(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2))
+    }
+    override var focusRingMaskBounds: NSRect { bounds }
+    override func drawFocusRingMask() { shape.fill() }
+}
+
 // A single floating row. The terminal never participates in its layout.
 @MainActor final class Notice: NSView {
     private let message = NSTextField(labelWithString: "")
-    private var actions: [NSButton] = []
+    private var actions: [StripButton] = []
+    /// The background of a terminal that has not drawn anything, as 0xRRGGBB.
+    private var paper: UInt32 = 0
     private var expiry: Task<Void, Never>?
     private var hovering = false
     private var brief: String?
-    private var briefAction: NSButton?
+    private var briefAction: StripButton?
     private var status: String?
     private var report: (() -> Void)?
-    private var end: (String, [NSButton])?
+    private var end: (String, [StripButton])?
     private weak var terminal: TerminalView?
     /// Whether it is at the bottom, once that is known.
     private var side: Bool?
@@ -41,7 +74,7 @@ import CMoke
         dismiss()
     }
 
-    func show(_ text: String, action: NSButton? = nil) {
+    func show(_ text: String, action: StripButton? = nil) {
         briefAction = action
         brief = text
         render()
@@ -54,7 +87,7 @@ import CMoke
         render()
     }
 
-    func ended(_ text: String, actions: [NSButton]) {
+    func ended(_ text: String, actions: [StripButton]) {
         status = nil
         end = (text, actions)
         render()
@@ -87,14 +120,14 @@ import CMoke
         let held = (window?.firstResponder as? NSView)?.isDescendant(of: self) == true
         defer { if held, let terminal { terminal.window?.makeFirstResponder(terminal) } }
         let value: String
-        var buttons: [NSButton] = []
+        var buttons: [StripButton] = []
         if let end {
             (value, buttons) = end
         } else if let report {
             value = label("prefs.notice")
             let clear = { [weak self] in self?.report = nil; self?.render() }
-            buttons = [HostButton(label("prefs.viewReport")) { clear(); report() },
-                       HostButton(label("close")) { clear() }]
+            buttons = [StripButton(label("prefs.viewReport")) { clear(); report() },
+                       StripButton(label("close")) { clear() }]
         } else if let text = brief ?? status {
             value = text
             if let briefAction { buttons = [briefAction] }
@@ -110,20 +143,7 @@ import CMoke
         message.toolTip = value
         for button in actions { button.removeFromSuperview() }
         actions = buttons
-        for button in actions {
-            // An inline button of the system looks as if it couldn't be pressed. Its words are gray, and in a
-            // window behind others macOS 26 draws nothing around them.
-            button.isBordered = false
-            button.wantsLayer = true
-            button.attributedTitle = NSAttributedString(string: button.title, attributes: [
-                .font: NSFont.systemFont(ofSize: 11, weight: .bold),
-                .foregroundColor: button.isEnabled ? NSColor.labelColor : .disabledControlTextColor
-            ])
-            button.sizeToFit()
-            button.setFrameSize(NSSize(width: ceil(button.frame.width) + 16, height: 20))
-            button.layer?.cornerRadius = 10
-            addSubview(button)
-        }
+        actions.forEach(addSubview)
         if superview == nil { area.addSubview(self) }
         position()
         if changed && area.window?.isVisible == true {
@@ -133,17 +153,21 @@ import CMoke
         schedule()
     }
 
+    /// The theme changed, or how much contrast the user wants.
+    func refresh(paper: UInt32) {
+        self.paper = paper
+        for button in actions { button.needsDisplay = true }
+        position()
+    }
+
     func position() {
         guard let area = superview, let terminal else { return }
         let f = terminal.image?.frame
-        let bg = f?.background ?? (area.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? 0 : 0xffffff)
+        let bg = f?.background ?? paper
         let dark = 299 * ((bg >> 16) & 255) + 587 * ((bg >> 8) & 255) + 114 * (bg & 255) < 128000
         let name: NSAppearance.Name = dark ? .aqua : .darkAqua
         if appearance?.name != name { appearance = NSAppearance(named: name) }
         layer?.backgroundColor = NSColor(white: dark ? 0.95 : 0.13, alpha: 0.92).cgColor
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            for button in actions { button.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.18).cgColor }
-        }
         let detail = message.stringValue.contains("\n")
         message.maximumNumberOfLines = detail ? 2 : 1
         let height: CGFloat = detail ? 54 : 36

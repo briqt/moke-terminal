@@ -60,13 +60,13 @@ extension Workspace {
         let attempt = row.attempt
         if let command = offer.command {
             feedback.ended(label("connecting"), actions: [
-                HostButton(label("cancel")) { [weak host] in host?.cancel(command) }
+                StripButton(label("cancel")) { [weak host] in host?.cancel(command) }
             ])
             return true
         }
-        var buttons = [NSButton]()
+        var buttons = [StripButton]()
         if !offer.challenge {
-            buttons.append(HostButton(label("login")) { [weak self, weak row, weak offer] in
+            buttons.append(StripButton(label("login")) { [weak self, weak row, weak offer] in
                 guard let self, let row, let offer, self.current === row,
                       row.control === offer, row.attempt == attempt, row.openID == nil,
                       row.phase == "ready", !offer.challenge, self.hostsPage == nil else { return }
@@ -88,7 +88,7 @@ extension Workspace {
                 refresh()
             })
         }
-        buttons.append(HostButton(label("close")) { [weak offer] in
+        buttons.append(StripButton(label("close")) { [weak offer] in
             offer?.dismissed = true
             refresh()
         })

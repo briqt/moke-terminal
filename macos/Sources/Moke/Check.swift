@@ -1141,6 +1141,7 @@ import Network
             let clear = try contrast(button, in: workspace.feedback)
             try require(clear >= 4.5, "\(button.title) can be read, \(clear)")
         }
+        try checkStrip(workspace, ways[1], directory)
         ways[1].performClick(nil)
         try require(workspace.hostsPage != nil, "hosts from there")
         try wait("a section each") {
@@ -1431,6 +1432,60 @@ import Network
         try require(row.attempt == attempt + 1, "next attempt")
         try live("shell that ended at once")
         try wait("usable after all") { row.stage == "ready" && workspace.terminal.acceptsInput }
+    }
+
+    /// What a button of the strip shows of its state, and that the strip follows the theme by itself.
+    private static func checkStrip(_ workspace: Workspace, _ button: NSButton, _ directory: URL) throws {
+        let strip = workspace.feedback, window = workspace.window, theme = window.appearance
+        /// The light at a place in the button, from 0 to 1.
+        func light(_ x: CGFloat, _ y: CGFloat) throws -> CGFloat {
+            guard let picture = strip.bitmapImageRepForCachingDisplay(in: strip.bounds) else { throw Failure.failed("strip") }
+            strip.cacheDisplay(in: strip.bounds, to: picture)
+            let scale = CGFloat(picture.pixelsWide) / strip.bounds.width, area = button.frame
+            guard let color = picture.colorAt(x: Int((area.minX + x) * scale), y: Int((strip.bounds.height - area.minY - y) * scale))?
+                .usingColorSpace(.sRGB) else { throw Failure.failed("color") }
+            return (color.redComponent + color.greenComponent + color.blueComponent) / 3
+        }
+        let middle = button.bounds.midX, face = try light(middle, 3)
+        button.highlight(true)
+        let pressed = try light(middle, 3)
+        button.highlight(false)
+        button.isEnabled = false
+        let disabled = try light(middle, 3), faint = try contrast(button, in: strip)
+        try capture(workspace, directory.appendingPathComponent("strip-disabled.png"))
+        button.isEnabled = true
+        try require(abs(pressed - face) > 0.05 && abs(disabled - face) > 0.03, "states of a button: \(face), \(pressed), \(disabled)")
+        try require(try faint < contrast(button, in: strip) * 0.7, "words of a button that can't be pressed")
+        // The ring of the keyboard focus goes around the shape, not around a box.
+        guard let ring = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(button.bounds.width), pixelsHigh: Int(button.bounds.height),
+                                          bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                          colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { throw Failure.failed("ring") }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: ring)
+        button.drawFocusRingMask()
+        NSGraphicsContext.restoreGraphicsState()
+        try require(button.focusRingMaskBounds == button.bounds && ring.colorAt(x: 0, y: 0)?.alphaComponent == 0 &&
+                    ring.colorAt(x: ring.pixelsWide / 2, y: ring.pixelsHigh / 2)?.alphaComponent == 1, "shape of the focus ring")
+        let plain = try light(middle, 0.5), outlined = StripButton.outlined
+        StripButton.outlined = { true }
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+        let edge = try light(middle, 0.5)
+        try capture(workspace, directory.appendingPathComponent("strip-outlined.png"))
+        StripButton.outlined = outlined
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+        try require(abs(edge - plain) > 0.3, "edge with more contrast: \(plain), \(edge)")
+        // No picture comes that could tell of another theme.
+        try require(workspace.terminal.image == nil, "nothing drawn")
+        for name in [NSAppearance.Name.darkAqua, .aqua] {
+            window.appearance = NSAppearance(named: name)
+            let dark = name == .darkAqua
+            let pane = workspace.content.view.layer?.backgroundColor.flatMap(NSColor.init(cgColor:))?.usingColorSpace(.sRGB)?.greenComponent ?? 0.5
+            try require(dark ? pane < 0.2 : pane > 0.8, "empty terminal in \(name.rawValue): \(pane)")
+            let words = try contrast(button, in: strip)
+            try require(try (light(2, 10) > 0.5) == dark && words >= 4.5, "strip in \(name.rawValue)")
+            if dark { try capture(workspace, directory.appendingPathComponent("missing-host-dark.png")) }
+        }
+        window.appearance = theme
     }
 
     /// How well the words on a button stand out from it, from 1 to 21.
@@ -1892,9 +1947,14 @@ import Network
         for overlay in workspace.content.view.subviews where overlay !== terminal && !overlay.isHidden {
             guard let layer = overlay.bitmapImageRepForCachingDisplay(in: overlay.bounds) else { continue }
             overlay.cacheDisplay(in: overlay.bounds, to: layer)
-            let area = overlay.convert(overlay.bounds, to: view)
-            layer.draw(in: NSRect(x: area.minX, y: view.isFlipped ? view.bounds.height - area.maxY : area.minY,
-                                  width: area.width, height: area.height))
+            let area = overlay.convert(overlay.bounds, to: view), round = overlay.layer?.cornerRadius ?? 0
+            let place = NSRect(x: area.minX, y: view.isFlipped ? view.bounds.height - area.maxY : area.minY,
+                               width: area.width, height: area.height)
+            // The picture of a view has something behind its round corners. The window has not.
+            NSGraphicsContext.saveGraphicsState()
+            NSBezierPath(roundedRect: place, xRadius: round, yRadius: round).addClip()
+            layer.draw(in: place)
+            NSGraphicsContext.restoreGraphicsState()
         }
         NSGraphicsContext.restoreGraphicsState()
         guard let png = picture.representation(using: .png, properties: [:]) else { throw Failure.failed("png") }

@@ -100,7 +100,6 @@ import CMoke
         let area = PaneArea()
         content.view = area
         content.view.wantsLayer = true
-        content.view.layer?.backgroundColor = NSColor.black.cgColor
         split.splitView.isVertical = true
         side.minimumThickness = 200
         side.maximumThickness = 360
@@ -157,6 +156,7 @@ import CMoke
     }
 
     private var defaultShell: NSObject?
+    private var schemes = (dark: "default", light: "default_light")
 
     func applySettings(_ data: Payload) {
         placement.restore(self, data)
@@ -169,6 +169,7 @@ import CMoke
         confirmClose = data["confirmClose"] as? Bool != false
         transparent = data["transparent"] as? Bool != false
         halfPoints = Int(data.number("font"))
+        schemes = (data.string("schemeDark"), data.string("schemeLight"))
         launcher.refresh()
         let selected = data["defaultShell"] as? NSObject
         if selected != defaultShell {
@@ -190,6 +191,11 @@ import CMoke
         window.effectiveAppearance.performAsCurrentDrawingAppearance {
             sidebar.view.layer?.backgroundColor = clear ? nil : NSColor.windowBackgroundColor.cgColor
         }
+        // A terminal without a picture looks like an empty one, and not black in a light window.
+        var palette = [UInt32](repeating: 0, count: 18)
+        _ = moke_palette(dark ? schemes.dark : schemes.light, "", &palette)
+        content.view.layer?.backgroundColor = color(palette[17]).cgColor
+        feedback.refresh(paper: palette[17])
     }
 
     private func updateInput() {
@@ -246,8 +252,8 @@ import CMoke
         submit(command, row: row, previous: previous)
     }
 
-    @objc func reconnect() { restart(ssh: false) }
-    @objc func reconnectOverSSH() { restart(ssh: true) }
+    func reconnect() { restart(ssh: false) }
+    func reconnectOverSSH() { restart(ssh: true) }
     private func restart(ssh: Bool) {
         guard let row = current, row.stage == "disconnected",
               row.openID == nil, !row.clearing, hostsPage == nil, !closing, !checking else { return }
@@ -336,7 +342,7 @@ import CMoke
     private func showFallback(_ row: SessionRow) {
         guard row.stage == "ready", let text = row.fallback else { return }
         row.fallback = nil
-        feedback.show(text, action: HostButton(label("changeDefault")) { [weak self] in self?.launcher.changeDefault?() })
+        feedback.show(text, action: StripButton(label("changeDefault")) { [weak self] in self?.launcher.changeDefault?() })
     }
 
     private func bind() {
@@ -805,7 +811,7 @@ import CMoke
               card == nil || card is RemotePicker else { return }
         if row.stage == "disconnected" { return }
         if !row.oldFingerprint.isEmpty && !row.newFingerprint.isEmpty {
-            let verify = NSButton(title: label("clearPin"), target: self, action: #selector(confirmClear))
+            let verify = StripButton(label("clearPin")) { [weak self] in self?.confirmClear() }
             verify.isEnabled = !row.clearing
             feedback.ended(hostError("changed"), actions: [verify])
             return
@@ -828,9 +834,9 @@ import CMoke
         clearPanel()
         terminal.acceptsInput = false
         let changed = !row.oldFingerprint.isEmpty && !row.newFingerprint.isEmpty
-        var actions = [NSButton(title: label("close"), target: self, action: #selector(closeCurrent))]
+        var actions = [StripButton(label("close")) { [weak self] in self?.closeCurrent() }]
         if !row.failureDetail.isEmpty && !changed {
-            actions = [HostButton(label("failureDetails")) { [weak self, weak row] in
+            actions = [StripButton(label("failureDetails")) { [weak self, weak row] in
                 guard let self, let row, self.current === row, row.stage == "disconnected" else { return }
                 self.panel(row.detail, detail: row.failureDetail, confirm: label("ok"), accept: { [weak self] in
                     self?.dismiss()
@@ -839,20 +845,21 @@ import CMoke
             }]
         }
         if changed {
-            let clear = NSButton(title: label("clearPin"), target: self, action: #selector(confirmClear))
+            let clear = StripButton(label("clearPin")) { [weak self] in self?.confirmClear() }
             clear.isEnabled = !row.clearing
             actions.append(clear)
-            let retry = NSButton(title: label("reconnect"), target: self, action: #selector(reconnect))
+            let retry = StripButton(label("reconnect")) { [weak self] in self?.reconnect() }
             retry.isEnabled = row.openID == nil && !row.clearing
             actions.append(retry)
         } else if row.reason != "manual" {
             // Trying again can't help. Its host was deleted or leads elsewhere by now.
             let stale = row.hostID != nil && ["missing", "conflict"].contains(row.reason)
             let again = row.hostID == nil ? "restart" : row.reason == "remoteUnsupported" ? "plainShell" : "reconnect"
-            let retry = NSButton(title: label(stale ? "hosts" : again), target: self,
-                                 action: stale ? #selector(connect) : #selector(reconnect))
+            let retry = StripButton(label(stale ? "hosts" : again)) { [weak self] in
+                if stale { self?.connect() } else { self?.reconnect() }
+            }
             if ["moshMissing", "moshNoReply"].contains(row.reason) {
-                let ssh = NSButton(title: label("useSSH"), target: self, action: #selector(reconnectOverSSH))
+                let ssh = StripButton(label("useSSH")) { [weak self] in self?.reconnectOverSSH() }
                 ssh.isEnabled = row.openID == nil && !row.clearing
                 actions.append(ssh)
             }
@@ -873,7 +880,7 @@ import CMoke
         showState(row)
     }
 
-    @objc private func confirmClear() {
+    private func confirmClear() {
         guard let row = current, !row.clearing,
               !row.oldFingerprint.isEmpty, !row.newFingerprint.isEmpty, hostsPage == nil,
               !checking, !closing else { return }
