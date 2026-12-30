@@ -114,6 +114,7 @@ pub struct Catalog {
     // Keep the last read, original record check and submit together. The
     // block adapter also checks for a concurrent write by another process.
     writes: Mutex<u64>,
+    uploads: upload::ByNetwork,
     // The platform must decline a stale write without triggering automatic
     // retry. Tie the reason to this submission, including late disk replies.
     conflict: std::sync::Mutex<Arc<AtomicBool>>,
@@ -194,6 +195,7 @@ impl Catalog {
             port: kernel.port.clone(),
             root,
             writes: Mutex::new(root.serial),
+            uploads: Default::default(),
             conflict: Default::default(),
             rejected_passwords: Default::default(),
             password_edits: Default::default(),
@@ -622,6 +624,7 @@ mod tests {
                 serial: 1,
             },
             writes: Mutex::new(1),
+            uploads: Default::default(),
             conflict: Default::default(),
             rejected_passwords: Default::default(),
             password_edits: Default::default(),

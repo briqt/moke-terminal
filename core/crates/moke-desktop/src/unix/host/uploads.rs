@@ -69,8 +69,9 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         let zh = self.locale.starts_with("zh");
         let slot = self.uploads.entry(view).or_insert_with(|| {
             let destination = crate::remote::upload::destination(&target.host.endpoint);
-            let uploads = Uploads::new(
+            let uploads = Uploads::for_target(
                 desktop,
+                &target,
                 Arc::new(move |report| {
                     let Some(shared) = shared.upgrade() else {
                         return;

@@ -38,9 +38,7 @@ fn visible_message(widget: &gtk::Widget, message: &str) -> bool {
     false
 }
 
-#[test]
-#[ignore = "requires isolated Wayland, a bundled helper, a loopback SOCKS5 proxy and a disposable SSH account"]
-fn deleting_the_network_of_the_last_session_keeps_the_result_visible() {
+fn connected() -> (Rc<Window>, PathBuf, u64, Value) {
     let dir = PathBuf::from(env::var_os("MOKE_TEST_HOME").unwrap());
     let proxy = env::var("MOKE_TEST_PROXY_PORT")
         .unwrap()
@@ -92,13 +90,15 @@ fn deleting_the_network_of_the_last_session_keeps_the_result_visible() {
             && ui.screen.context().is_some()
             && !ui.screen.output().is_empty()
     });
-    ui.close(local);
-    until("only the remote session", || ui.panes.borrow().len() == 1);
+    (ui, dir, local, network)
+}
+
+fn confirm_delete(ui: &Rc<Window>, network: &Value) -> Rc<Panel> {
     ui.show_form();
     ui.show_networks(None);
     let panel = ui.networks.panel.borrow().clone().unwrap();
     until("network list", || panel.update.borrow().is_some());
-    let row = command(&ui, json!({"op":"networkList"}))["items"][0].clone();
+    let row = command(ui, json!({"op":"networkList"}))["items"][0].clone();
     assert_eq!(row["id"], network["id"]);
     panel.edit(row.clone());
     panel.confirm(&row, false);
@@ -108,7 +108,17 @@ fn deleting_the_network_of_the_last_session_keeps_the_result_visible() {
         .unwrap()
         .downcast::<adw::AlertDialog>()
         .unwrap();
-    respond(&ui, &alert, "confirm");
+    respond(ui, &alert, "confirm");
+    panel
+}
+
+#[test]
+#[ignore = "requires isolated Wayland, a bundled helper, a loopback SOCKS5 proxy and a disposable SSH account"]
+fn deleting_the_network_of_the_last_session_keeps_the_result_visible() {
+    let (ui, dir, local, network) = connected();
+    ui.close(local);
+    until("only the remote session", || ui.panes.borrow().len() == 1);
+    let panel = confirm_delete(&ui, &network);
     assert!(panel.writing.get());
 
     // Let the real deletion and eviction run. Deliver an uncertain receipt
@@ -134,6 +144,81 @@ fn deleting_the_network_of_the_last_session_keeps_the_result_visible() {
         visible_message(panel.toast.upcast_ref(), net("unconfirmed"))
     });
     capture(&ui, &dir, "last-network-result.png");
+    ui.shutdown();
+    until("shutdown", || ui.host.drained());
+}
+
+#[test]
+#[ignore = "requires isolated Wayland, a bundled helper, SOCKS5, SSH with recorded input and a shared SFTP directory"]
+fn deleting_a_network_during_upload_cleans_the_batch_before_disconnect() {
+    let remote = PathBuf::from(env::var_os("MOKE_TEST_UPLOAD_DIR").unwrap());
+    let input = PathBuf::from(env::var_os("MOKE_TEST_INPUT").unwrap());
+    let (ui, dir, local, network) = connected();
+    let focus = ui.focus.get();
+    let first = dir.join("first.txt");
+    let second = dir.join("second.bin");
+    fs::write(&first, b"sample").unwrap();
+    fs::File::create(&second)
+        .unwrap()
+        .set_len(128 << 20)
+        .unwrap();
+    let before = || {
+        let mut files: Vec<_> = fs::read_dir(&remote)
+            .unwrap()
+            .map(|f| f.unwrap().file_name())
+            .collect();
+        files.sort();
+        files
+    };
+    let original = before();
+    assert!(fs::read(&input).unwrap().is_empty());
+    command(
+        &ui,
+        json!({"op":"dropFiles","view":focus.view,"binding":focus.binding,
+        "attempt":focus.attempt,"paths":[first,second]}),
+    );
+    until("upload confirmation", || {
+        ui.uploads.state(focus.view) == "asking"
+    });
+    ui.uploads
+        .body
+        .last_child()
+        .unwrap()
+        .last_child()
+        .unwrap()
+        .downcast::<gtk::Button>()
+        .unwrap()
+        .emit_clicked();
+    let partial = || {
+        remote
+            .join("second.bin")
+            .metadata()
+            .is_ok_and(|m| m.len() > 0 && m.len() < 128 << 20)
+    };
+    until("second file in progress", || {
+        ui.uploads.state(focus.view) == "sending" && partial()
+    });
+    assert_eq!(fs::read(remote.join("first.txt")).unwrap(), b"sample");
+    let panel = confirm_delete(&ui, &network);
+    assert!(partial());
+    until("network retired", || {
+        !panel.writing.get() && !ui.panes.borrow().iter().any(|p| p.view == focus.view)
+    });
+    assert!(ui.panes.borrow().iter().any(|p| p.view == local));
+    assert!(ui.uploads.state(focus.view).is_null());
+    assert!(
+        fs::read(input).unwrap().is_empty(),
+        "a path reached the terminal"
+    );
+    assert_eq!(
+        before(),
+        original,
+        "files from the interrupted batch remain"
+    );
+    until("interruption visible", || {
+        visible_message(panel.toast.upcast_ref(), net("uploadStopped"))
+    });
+    capture(&ui, &dir, "network-upload.png");
     ui.shutdown();
     until("shutdown", || ui.host.drained());
 }

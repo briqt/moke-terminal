@@ -197,9 +197,13 @@ private func networkText(_ key: String) -> String {
         return field
     }
 
-    private func list(edit id: String? = nil, offline: Bool = false) {
+    private func list(edit id: String? = nil, result: Payload = [:]) {
         reset(label("networks"))
-        if offline { report("offline") }
+        let notices = ["uploadStopped", "offline"].filter { result[$0] as? Bool == true }
+        if !notices.isEmpty {
+            note.stringValue = notices.map(networkText).joined(separator: "\n")
+            note.isHidden = false
+        }
         add(HostButton(label("retry")) { [weak self] in self?.list() })
         send(["op":"networkList"]) { [weak self] data in
             guard let self, let entries = data["items"] as? [Payload] else { return }
@@ -442,7 +446,7 @@ private func networkText(_ key: String) -> String {
             secret?.discardSecret()
             send(["op":logout ? "networkLogout" : "networkDelete","id":row.string("id"),
                   "stamp":row.string("stamp")], write:true) { [weak self] data in
-                self?.list(offline: data["offline"] as? Bool == true)
+                self?.list(result: data)
             }
         }
     }

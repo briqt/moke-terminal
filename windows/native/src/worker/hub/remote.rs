@@ -258,8 +258,9 @@ impl Hub {
             v.uploads.get_or_insert_with(|| {
                 let shared = self.shared.clone();
                 let destination = moke_desktop::remote::upload::destination(&to.host.endpoint);
-                Uploads::new(
+                Uploads::for_target(
                     kernel,
+                    to,
                     Arc::new(move |report| match report {
                         Report::State(mut state) => {
                             if state["state"] == "asking" {

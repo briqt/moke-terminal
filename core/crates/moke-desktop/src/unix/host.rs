@@ -1052,6 +1052,8 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
     async fn close(&mut self) {
         // Also when it ended by itself.
         self.shared.shut();
+        // Refuse new connections now, but keep the live ones and the
+        // helper until their uploads have had a chance to clean up.
         self.desktop.networks.seal();
         self.cancel_choices(true).await;
         for s in self.starting.values() {

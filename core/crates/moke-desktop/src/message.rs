@@ -43,6 +43,16 @@ pub fn text(code: &str, chinese: bool) -> Option<&'static str> {
 
 const NETWORK_TEXTS: &[Entry] = &[
     Entry(
+        &["network.uploadStopped"],
+        "上传已中断。",
+        "The upload was interrupted.",
+    ),
+    Entry(
+        &["network.uploadPending"],
+        "上传正在收尾，请稍后重试。",
+        "The upload is still stopping. Try again shortly.",
+    ),
+    Entry(
         &["network.missing", "loginStoreMissing"],
         "此网络已删除。如仍需要，请返回后重新添加。",
         "This network was deleted. Go back and add it again if needed.",
@@ -1128,6 +1138,8 @@ fn every_network_error_has_its_own_text_in_both_languages() {
             "proxyPassword",
             "ca",
             "proxyCredentials",
+            "uploadPending",
+            "uploadStopped",
             "panic",
         ] {
             let specific = translated(&format!("network.{code}"));

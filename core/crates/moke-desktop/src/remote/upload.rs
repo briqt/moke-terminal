@@ -21,7 +21,10 @@ use moke_ssh::SshError;
 use serde_json::{Value, json};
 use std::{
     any::Any,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex, Weak,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 use tokio::sync::watch;
@@ -118,7 +121,70 @@ pub enum Report {
 }
 pub type Tell = Arc<dyn Fn(Report) + Send + Sync>;
 
+// Attachments borrow the terminal connection. Once the kernel revokes it,
+// SFTP may no longer be able to remove a partially written batch.
+#[derive(Default)]
+pub(super) struct ByNetwork(Mutex<std::collections::HashMap<String, Weak<OnNetwork>>>);
+
+#[derive(Default)]
+struct OnNetwork {
+    paused: AtomicBool,
+    views: Mutex<Vec<Weak<Shared>>>,
+}
+
+impl ByNetwork {
+    fn group(&self, id: &str) -> Arc<OnNetwork> {
+        let mut groups = self.0.lock().unwrap();
+        groups.retain(|_, group| group.strong_count() > 0);
+        if let Some(group) = groups.get(id).and_then(Weak::upgrade) {
+            return group;
+        }
+        let group = Arc::new(OnNetwork::default());
+        groups.insert(id.to_owned(), Arc::downgrade(&group));
+        group
+    }
+
+    // The catalog serializes retirements. Keep new batches out until the
+    // store has answered, also on views created while cleanup was running.
+    pub(super) async fn pause(&self, id: &str) -> Result<Pause, &'static str> {
+        let group = self.group(id);
+        group.paused.store(true, Ordering::SeqCst);
+        let mut pause = Pause {
+            group,
+            interrupted: false,
+        };
+        let views: Vec<_> = pause
+            .group
+            .views
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(Weak::upgrade)
+            .map(Uploads)
+            .collect();
+        for view in &views {
+            pause.interrupted |= view.stop_current(None);
+        }
+        if !Uploads::cleaned(&views).await {
+            return Err("uploadPending");
+        }
+        Ok(pause)
+    }
+}
+
+pub(super) struct Pause {
+    group: Arc<OnNetwork>,
+    pub interrupted: bool,
+}
+
+impl Drop for Pause {
+    fn drop(&mut self) {
+        self.group.paused.store(false, Ordering::SeqCst);
+    }
+}
+
 struct Shared {
+    network: Option<Arc<OnNetwork>>,
     tell: Tell,
     pools: Pools,
     lane: Lane,
@@ -137,7 +203,24 @@ pub struct Uploads(Arc<Shared>);
 
 impl Uploads {
     pub fn new(kernel: &Kernel, tell: Tell) -> Self {
-        Self(Arc::new(Shared {
+        Self::create(kernel, tell, None)
+    }
+
+    pub fn for_target(
+        desktop: &crate::control::Desktop,
+        target: &moke_domain::EffectiveTarget,
+        tell: Tell,
+    ) -> Self {
+        let group = target
+            .network
+            .as_ref()
+            .map(|route| desktop.catalog.uploads.group(&route.id));
+        Self::create(desktop, tell, group)
+    }
+
+    fn create(kernel: &Kernel, tell: Tell, network: Option<Arc<OnNetwork>>) -> Self {
+        let shared = Arc::new(Shared {
+            network,
             tell,
             pools: kernel.pools.clone(),
             lane: kernel.lane.clone(),
@@ -145,7 +228,25 @@ impl Uploads {
             state: Mutex::default(),
             left: Left::default(),
             running: watch::Sender::new(0),
-        }))
+        });
+        if let Some(network) = &shared.network {
+            let mut views = network.views.lock().unwrap();
+            views.retain(|v| v.strong_count() > 0);
+            views.push(Arc::downgrade(&shared));
+        }
+        Self(shared)
+    }
+
+    fn available(&self) -> Result<(), &'static str> {
+        if self
+            .0
+            .network
+            .as_ref()
+            .is_some_and(|n| n.paused.load(Ordering::SeqCst))
+        {
+            return Err("cancelled");
+        }
+        Ok(())
     }
 
     /// Shows the files first. They can be large or the wrong ones.
@@ -232,6 +333,7 @@ impl Uploads {
         let owner = Owner::default();
         let batch = {
             let mut state = self.0.state.lock().unwrap();
+            self.available()?;
             let current = current(&mut state.1, token)?;
             if !matches!(current.stage, Stage::Asking | Stage::Failed(_)) {
                 return Err("stale");
@@ -245,6 +347,7 @@ impl Uploads {
 
     /// Inserts the paths where the terminal is now, as the user asked.
     pub async fn insert(&self, token: u64, session: &Session) -> Result<(), &'static str> {
+        self.available()?;
         let paths = match &current(&mut self.0.state.lock().unwrap().1, token)?.stage {
             Stage::Sent(paths) => paths.clone(),
             _ => return Err("stale"),
@@ -260,26 +363,33 @@ impl Uploads {
 
     /// Forgets the batch. One on the way stops and removes its own files.
     pub fn close(&self, token: u64) {
+        self.stop_current(Some(token));
+    }
+
+    fn stop_current(&self, expected: Option<u64>) -> bool {
         let mut state = self.0.state.lock().unwrap();
-        let Ok(current) = current(&mut state.1, token) else {
-            return;
+        let Some(current) = state.1.as_mut() else {
+            return false;
         };
+        let token = current.token;
+        if expected.is_some_and(|wanted| wanted != token) {
+            return false;
+        }
         if let Stage::Sending(owner) = &current.stage {
             owner.revoke();
             current.stage = Stage::Stopping;
             (self.0.tell)(closed(token));
+            return true;
         } else if !matches!(current.stage, Stage::Stopping) {
             state.1 = None;
             (self.0.tell)(closed(token));
         }
+        false
     }
 
     /// Stops whatever there is.
     pub fn stop(&self) {
-        let token = self.0.state.lock().unwrap().1.as_ref().map(|c| c.token);
-        if let Some(token) = token {
-            self.close(token);
-        }
+        self.stop_current(None);
     }
 
     /// [`Self::stop`] before the connections of these terminals close for
@@ -304,20 +414,23 @@ impl Uploads {
 
     /// A batch needs the connection to remove what it wrote. Waits as long as
     /// somebody closing a window would, however many there are.
-    async fn cleaned(all: &[Self]) {
+    async fn cleaned(all: &[Self]) -> bool {
         let cleaned = async {
             for uploads in all {
                 let mut running = uploads.0.running.subscribe();
                 let _ = running.wait_for(|n| *n == 0).await;
             }
         };
-        let _ = tokio::time::timeout(Duration::from_secs(1), cleaned).await;
+        tokio::time::timeout(Duration::from_secs(1), cleaned)
+            .await
+            .is_ok()
     }
 
     /// What was sent or failed before gives way. One that still waits for an
     /// answer or is on the way does not.
     fn reserve(&self) -> Result<u64, &'static str> {
         let mut state = self.0.state.lock().unwrap();
+        self.available()?;
         match &state.1 {
             Some(old) if !matches!(old.stage, Stage::Sent(_) | Stage::Failed(_)) => {
                 return Err("uploading");

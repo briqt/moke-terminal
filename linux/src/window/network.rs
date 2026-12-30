@@ -818,6 +818,9 @@ impl Panel {
                         true,
                         |p, data| {
                             p.list(None);
+                            if data["uploadStopped"] == true {
+                                p.report("uploadStopped");
+                            }
                             if data["offline"] == true {
                                 p.report("offline");
                             }

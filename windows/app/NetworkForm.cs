@@ -311,8 +311,14 @@ public sealed partial class MainWindow
                         confirmation.Children.Add(Bar(message, false, (Strings.Refresh, NetworkList)));
                         return;
                     }
+                    bool stopped = result.Field("data").Flag("uploadStopped");
                     if (tail && result.Field("data").Flag("offline"))
-                        Report("network", "network_logout_offline", message: Strings.Net("network_logout_offline", row.Str("name")));
+                    {
+                        string offline = Strings.Net("network_logout_offline", row.Str("name"));
+                        if (stopped) offline = Strings.Notice("network", "uploadStopped") + "\n" + offline;
+                        Report("network", "network_logout_offline", message: offline);
+                    }
+                    else if (stopped) Report("network", "uploadStopped");
                     NetworkList();
                 })) { Busy(false); Error("busy"); }
         }

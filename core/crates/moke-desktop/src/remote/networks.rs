@@ -324,7 +324,17 @@ impl Catalog {
         if cancel.load(Ordering::Acquire) {
             return Err("cancelled");
         }
-        outcome(self.network_edit(&mut guard, edit).await?, &row.record.id)
+        // Only the still-current record can interrupt a transfer. The SFTP
+        // channel needs its session until it has finished rolling back.
+        let uploads = self.uploads.pause(&row.record.id).await?;
+        if cancel.load(Ordering::Acquire) {
+            return Err("cancelled");
+        }
+        let mut result = outcome(self.network_edit(&mut guard, edit).await?, &row.record.id)?;
+        if uploads.interrupted {
+            result["uploadStopped"] = true.into();
+        }
+        Ok(result)
     }
 }
 

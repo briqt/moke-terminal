@@ -10,6 +10,7 @@ internal static partial class Strings
     internal static string KeepProxyPassword => Zh ? "保留已保存的密码" : "Keep saved password";
     internal static string NetworkError(string code, string name = "") => code switch
     {
+        "uploadPending" => Notice("network", code),
         "networkMissing" => Net("network_missing_error", name),
         "networkRead" => Net("route_unreadable_networks", name),
         "read" => Net("networks_unreadable", name),

@@ -301,3 +301,27 @@ fn the_upload_destination_has_one_pair_of_brackets_for_ipv6() {
         assert_eq!(destination(&endpoint), expected);
     }
 }
+
+#[test]
+fn retiring_one_network_stops_only_its_uploads_and_blocks_new_batches() {
+    run(async |kernel| {
+        let groups = ByNetwork::default();
+        let view = |id| Uploads::create(kernel, Arc::new(|_| {}), Some(groups.group(id)));
+        let first = view("first");
+        let second = view("second");
+        let owner = Owner::default();
+        let token = first.reserve().unwrap();
+        current(&mut first.0.state.lock().unwrap().1, token)
+            .unwrap()
+            .stage = Stage::Sending(owner.clone());
+        let pause = groups.pause("first").await.unwrap();
+        assert!(pause.interrupted);
+        assert_ne!(owner.phase(), moke_kernel::executor::Phase::Open);
+        let late = view("first");
+        assert_eq!(late.reserve(), Err("cancelled"));
+        assert!(second.reserve().is_ok());
+        drop(pause);
+        assert!(late.reserve().is_ok());
+        assert_eq!(second.reserve(), Err("uploading"));
+    });
+}
