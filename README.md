@@ -38,29 +38,26 @@ iOS, iPadOS and HarmonyOS are planned.
 
 ## Features
 
-Connect over SSH, mosh or Telnet. With tmux on the server, you can disconnect and resume a remote session on another device. Built-in Tailscale and proxies apply only to Moke Terminal.
+- **Connections**: local shells, SSH, mosh and Telnet, with password and SSH key authentication and a single jump host.
+- **Remote sessions**: with tmux, programs keep running after you disconnect, and you can reconnect at any time.
+- **Network**: built-in Tailscale without a separate client, HTTP and SOCKS proxies, and port forwarding.
+- **Files**: browse, transfer with resume, preview and edit remote files over SFTP. Upload images or files and paste their remote paths.
+- **Terminal**: find in scrollback, open links and paths, and get alerts when a background session needs attention.
+- **Data**: credentials are encrypted, and configuration can be backed up in encrypted form to WebDAV or a local file.
 
 <a id="know-when-a-program-is-waiting"></a>
 
-| Feature | Android | Windows | macOS | Linux |
+| | Android | Windows | macOS | Linux |
 |---|:---:|:---:|:---:|:---:|
 | Local shells | — | ✓ | ✓ | ✓ |
-| SSH, mosh and Telnet | ✓ | ✓ | ✓ | ✓ |
-| Passwords, private keys and a single jump host | ✓ | ✓ | ✓ | ✓ |
-| SSH configuration import | ✓ | ✓ | ✓ | ✓ |
-| Remote sessions with tmux | ✓ | ✓ | ✓ | ✓ |
-| Built-in Tailscale, HTTP and SOCKS proxies | ✓ | ✓ | ✓ | ✓ |
-| Port forwarding | ✓ | Automatic | Automatic | Automatic |
-| Upload images or files and insert remote paths | ✓ | ✓ | ✓ | ✓ |
-| Browse, resume transfers and edit remote files | ✓ | — | — | — |
-| Open links in the terminal | ✓ | ✓ | ✓ | ✓ |
+| SSH and tmux remote sessions | ✓ | ✓ | ✓ | ✓ |
+| mosh, Telnet | ✓ | ✓ | ✓ | ✓ |
+| Tailscale, proxies, port forwarding | ✓ | ✓ | ✓ | ✓ |
+| Remote files | ✓ | Upload by pasting or dropping into a terminal | Upload by pasting or dropping into a terminal | Upload by pasting or dropping into a terminal |
 | Find in scrollback | ✓ | ✓ | ✓ | ✓ |
-| [Session alerts](docs/android.md#session-alerts) | Session list and system notifications | Session list | Session list | Session list |
-| Encrypted backup to a local file or WebDAV | ✓ | — | — | — |
-| Check for updates | ✓ | ✓ | ✓ | ✓ |
-| Download and install updates in the app | ✓ | ✓ | — | — |
-
-On desktops, configure automatic port forwarding on a saved SSH or mosh host. Forwarded ports listen only on the local loopback interface.
+| [Session alerts](docs/android.md#session-alerts) | ✓ | ✓ | ✓ | ✓ |
+| Encrypted backup | ✓ | — | — | — |
+| In-app updates | ✓ | ✓ | Only checks for new versions | Only checks for new versions |
 
 This section describes the preview. For what each stable release includes, see the [changelog](CHANGELOG.md).
 
@@ -84,6 +81,7 @@ SSH and SFTP use russh, terminal emulation uses libghostty-vt, the built-in netw
 ## Documentation
 
 - [Android guide](docs/android.md)
+- [Desktop guide](docs/desktop.md)
 - [Windows guide](docs/windows.md)
 - [macOS guide](docs/macos.md)
 - [Linux guide](docs/linux.md)

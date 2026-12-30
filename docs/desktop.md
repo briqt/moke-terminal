@@ -1,0 +1,98 @@
+# Desktop guide
+
+**English** · [简体中文](desktop.zh-CN.md)
+
+For installation, updates and data locations, see the [Windows](windows.md), [macOS](macos.md) or [Linux](linux.md) guide.
+
+## Local sessions and window restoration
+
+Click **+** to open the default session. The menu beside it lists local shells and recent hosts. To change the default, right-click a shell or host under **Hosts** and choose **Set as default**.
+
+Right-click a local session and choose **Duplicate session** to start another with the same shell. If another session is open, you have five seconds to undo a close.
+
+**Restore last window** is on by default. The app restores the session list and titles. Local shells restart in their previous folders when available. Local programs and terminal contents aren’t restored.
+
+Only the last selected remote session connects at startup. The others connect when selected. Restored connections skip startup and post-login commands.
+
+## Connecting to a host
+
+Choose SSH, mosh or Telnet under **Hosts → Add host**.
+
+- **SSH** and **mosh** support passwords, private keys and the local SSH agent. If you generate a key under **Private key → Add key**, add its public key to the server.
+- **mosh** starts `mosh-server` over SSH, then uses UDP. If the server lacks the program or doesn’t respond at first, **Use SSH this time** leaves the saved method unchanged.
+- **Telnet** sends everything in plain text, including passwords.
+
+On your first SSH or mosh connection, check the fingerprint with the administrator. Verify the same address separately on different networks. If you use a jump host, check its fingerprint as well as the destination’s.
+
+A changed host key blocks the connection. Verify the change with the administrator before clearing that host’s fingerprint and reconnecting.
+
+Saved SSH and mosh hosts can forward ports automatically. Enter comma-separated port numbers under **Forward ports**. Only this computer can access the forwarded ports.
+
+To use a **Startup command**, turn off **Terminal multiplexer**.
+
+If edits conflict, **Use saved details** reloads the host. If you choose **Keep current changes**, you still need to save.
+
+### SSH configuration and import
+
+The **SSH configuration** list under **Hosts** is read-only. Choose **Import** to edit hosts without changing your user or system files. To import another file, open the menu beside **Add host**.
+
+On the next import, **Update** changes only the address, port, username and jump host. To keep the original host, choose **Save as new host**. If connection details change, you’ll need to reenter any saved password.
+
+To store private keys on this computer, choose **Also import private keys**. You can also select a saved key when prompted.
+
+## Remote sessions
+
+If the server has tmux, set **Terminal multiplexer** to **tmux** on the SSH or mosh host. Choose or create a remote session after login. Its programs keep running when you disconnect.
+
+To switch sessions, choose **Other remote sessions** under the host in the sidebar.
+
+**Edit title** changes the label on this computer. **Rename remote session** changes the name on the server.
+
+**tmux scrolling** changes mouse mode and default wheel bindings on the server. This affects other connections to the same remote session. Turning it off leaves existing changes in place.
+
+## Network
+
+Add a network under **Hosts → Network**, then select it under **Network** when editing a host. Built-in networks apply only to Moke Terminal.
+
+- **Tailscale** supports the official control server or a self-hosted one. Select **Save and log in** and authorize access in your browser, or use an auth key. In the host editor, **Choose device** fills in the address.
+- **Proxies** can use HTTP, HTTPS, SOCKS4 or SOCKS5. For mosh, use a SOCKS5 proxy with UDP forwarding.
+
+You can use one saved SSH host as a jump host. The first hop uses its network. With mosh, only SSH goes through the jump host. UDP must reach the destination directly.
+
+Logging out of Tailscale or deleting a network closes sessions using it and interrupts their uploads. Deleting a network keeps the saved hosts. Choose another network before reconnecting.
+
+## Pasting and uploading
+
+| Content | Local shell | SSH or mosh |
+|---|---|---|
+| Files pasted or dropped | Insert local paths | Confirm the destination and files, then upload and insert remote paths |
+| Pasted image | Save a temporary PNG and insert its path | Upload immediately and insert the remote path |
+
+If the clipboard contains both text and an image, text takes priority. At startup the app removes local temporary images older than seven days.
+
+Uploads use SFTP and go to `/tmp/moke-terminal-<user>` on the server. The server’s cleanup policy determines how long they remain. Uploads don’t support folders, Telnet sessions or Windows servers.
+
+Inserting a path doesn’t send Enter. If you type, switch sessions or change pages during an upload, choose **Insert path** when ready.
+
+When you paste a response to an SSH login prompt in the terminal, the first line break submits the answer and discards the rest.
+
+## Keyboard shortcuts
+
+| Action | Windows | macOS | Linux |
+|---|---|---|---|
+| New session | Ctrl+Shift+T | ⇧⌘T | Ctrl+Shift+T |
+| Open Hosts | Ctrl+Shift+H | ⇧⌘H | Ctrl+Shift+H |
+| Open a shell in menu order | Ctrl+Shift+1–9 | ⌥⌘1–9 | Ctrl+Shift+1–9 |
+| Switch by session position | Ctrl+Alt+1–9 | ⌘1–9 | Ctrl+Alt+1–9 |
+| Next session | Ctrl+Tab | Control-Tab | Ctrl+Tab |
+| Previous session | Ctrl+Shift+Tab | Control-Shift-Tab | Ctrl+Shift+Tab |
+| Next session needing attention | Ctrl+Shift+J | ⇧⌘J | Ctrl+Shift+J |
+| Close session | Ctrl+Shift+W | ⌘W | Ctrl+Shift+W |
+| Toggle sidebar | Ctrl+Shift+B | ⇧⌘B | Ctrl+Shift+B |
+| Copy selection | Ctrl+Shift+C or Ctrl+C | ⌘C | Ctrl+Shift+C |
+| Paste | Ctrl+V, Ctrl+Shift+V or Shift+Insert | ⌘V | Ctrl+Shift+V or Shift+Insert |
+| Open link | Ctrl+click | Command-click | Ctrl+click |
+| Find in terminal | Ctrl+Shift+F | ⌘F | Ctrl+Shift+F |
+| Move focus out of terminal | Ctrl+F6 | ⌘F6 | Ctrl+F6 |
+| Return focus to terminal | F6 | F6 | F6 |
+| Settings | Ctrl+, | ⌘, | Ctrl+, |
