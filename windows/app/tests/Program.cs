@@ -181,6 +181,8 @@ internal static unsafe class Program
             if (keys.GetValueOrDefault("SplitButtonForegroundSecondary") != "AccentButtonForeground" ||
                 keys.GetValueOrDefault("SplitButtonForegroundSecondaryPressed") != "AccentButtonForegroundPressed")
                 throw new Exception($"Missing arrow contrast for {theme}");
+            if (keys.GetValueOrDefault("SplitButtonBorderBrushDivider") != "SplitButtonBorderBrushCheckedDivider")
+                throw new Exception($"Missing split button divider for {theme}");
         }
     }
 
