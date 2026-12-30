@@ -156,8 +156,8 @@ pub(super) async fn output(channel: &ExecChannel, command: &str) -> Result<Strin
 pub(super) fn probe_result(answer: &Probe) -> (TmuxCapability, Option<TmuxSystem>) {
     match answer {
         Probe::Output(text) => tmux_probed(text),
-        Probe::Refused | Probe::TransportClosed => (TmuxCapability::Unsupported, None),
-        Probe::TimedOut | Probe::Failed => (TmuxCapability::Failure, None),
+        Probe::Refused | Probe::PeerClosed => (TmuxCapability::Unsupported, None),
+        Probe::ConnectionLost | Probe::TimedOut | Probe::Failed => (TmuxCapability::Failure, None),
     }
 }
 
@@ -228,9 +228,9 @@ async fn connect_shell(
         .filter(|_| options.observe_default || override_command.is_some());
     let channel = if let Some(token) = observer {
         let verified = route.host_keys();
-        let mut lost_probe = false;
+        let mut peer_closed = false;
         let choose = |answer: Probe| {
-            lost_probe = answer == Probe::TransportClosed;
+            peer_closed = answer == Probe::PeerClosed;
             let (result, found) = probe_result(&answer);
             capability = Some(result);
             system = found;
@@ -250,7 +250,7 @@ async fn connect_shell(
                 let mut failure = Failure::from(error);
                 // Later failures while opening a terminal have their own
                 // cause, even when the probe explicitly reported no support.
-                if lost_probe && !matches!(failure.error, SshError::Cancelled) {
+                if peer_closed && !matches!(failure.error, SshError::Cancelled) {
                     let _ = server.set(verified);
                     failure.key = "RemoteUnsupported".into();
                 }
@@ -309,6 +309,7 @@ mod tests {
         let attach = tmux_plan::restore("work", None, None, false).unwrap();
         assert!(attach.len() > 9000);
         for answer in [
+            Probe::ConnectionLost,
             Probe::TimedOut,
             Probe::Failed,
             Probe::Output("incomplete".into()),
@@ -322,7 +323,7 @@ mod tests {
         }
         for answer in [
             Probe::Refused,
-            Probe::TransportClosed,
+            Probe::PeerClosed,
             Probe::Output("__MOKE_TMUX_V1__|CAPABILITY|UNSUPPORTED\n".into()),
         ] {
             let (capability, _) = probe_result(&answer);

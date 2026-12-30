@@ -235,7 +235,7 @@ impl server::Handler for Server {
 async fn login(
     connect: &SshConnect,
     hop: Hop,
-    server: Server,
+    server: impl server::Handler<Error = russh::Error> + Send + 'static,
     close: Option<Arc<Notify>>,
 ) -> Result<Link, SshError> {
     let (a, b) = tokio::io::duplex(65536);
@@ -283,6 +283,69 @@ fn run(work: impl Future<Output = ()>) {
             .await
             .expect("login did not finish")
     })
+}
+
+#[test]
+fn a_missed_heartbeat_during_a_probe_is_not_a_refused_command() {
+    struct Silent(Arc<Notify>);
+    impl server::Handler for Silent {
+        type Error = russh::Error;
+
+        async fn auth_publickey(
+            &mut self,
+            _: &str,
+            _: server::VerifiedPublicKey<'_>,
+        ) -> Result<server::Auth, Self::Error> {
+            Ok(server::Auth::Accept)
+        }
+
+        async fn channel_open_session(
+            &mut self,
+            _: Channel<server::Msg>,
+            reply: server::ChannelOpenHandle,
+            _: &mut server::Session,
+        ) -> Result<(), Self::Error> {
+            reply.accept().await;
+            Ok(())
+        }
+
+        async fn exec_request(
+            &mut self,
+            _: russh::ChannelId,
+            _: &[u8],
+            _: &mut server::Session,
+        ) -> Result<(), Self::Error> {
+            // Stop processing packets, including keepalives, only after exec.
+            let _ = timeout(Duration::from_secs(6), self.0.notified()).await;
+            Ok(())
+        }
+    }
+    run(async {
+        let mut hooks = Hooks::new();
+        hooks.enabled = false;
+        let mut connect = Arc::new(hooks).connect();
+        connect.heartbeat_test = Some(Duration::from_millis(100));
+        let release = Arc::new(Notify::new());
+        let target = login(&connect, Hop::Target, Silent(release.clone()), None)
+            .await
+            .unwrap();
+        let session = SshSession {
+            short_exec: false,
+            executor: executor(),
+            disconnected: connect.disconnected,
+            route: Route {
+                target: connect.stop,
+                jump: connect.jump_stop,
+            },
+            target,
+            peer: Some("127.0.0.1:22".parse().unwrap()),
+            jump: None,
+        };
+        let result = session.probe("pending", Duration::from_secs(4)).await;
+        release.notify_one();
+        assert!(!session.alive());
+        assert_eq!(result, Probe::ConnectionLost);
+    });
 }
 
 #[test]

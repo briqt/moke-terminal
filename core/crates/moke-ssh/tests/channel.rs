@@ -84,6 +84,8 @@ impl AsyncHooks for Peer {
 #[derive(Default)]
 struct Server {
     commands: Option<tokio::sync::mpsc::UnboundedSender<Vec<u8>>>,
+    // Signal the loopback socket owner only after a probe reached the server.
+    cut: Option<tokio::sync::oneshot::Sender<bool>>,
     echo: Option<ChannelId>,
     controls: Option<Arc<Credits>>,
     /// Whether the opens for commands never get a reply.
@@ -219,7 +221,17 @@ impl server::Handler for Server {
                     session.eof(id)
                 }
             }
-            b"pending" => session.channel_success(id),
+            b"pending" => {
+                if let Some(controls) = &self.controls {
+                    controls.probing.notify_one();
+                }
+                session.channel_success(id)
+            }
+            b"end-probe" => session.disconnect(russh::Disconnect::ByApplication, "", "en"),
+            b"fin" | b"rst" => {
+                self.cut.take().unwrap().send(data == b"rst").unwrap();
+                Ok(())
+            }
             b"no-tools" | b"failed" => {
                 session.channel_success(id)?;
                 session.exit_status_request(id, if data == b"no-tools" { 125 } else { 1 })?;
@@ -1067,6 +1079,7 @@ struct Jump {
 
 #[derive(Default)]
 struct Credits {
+    probing: tokio::sync::Notify,
     streams: Mutex<Vec<ChannelId>>,
     armed: AtomicBool,
     due: tokio::sync::Notify,
@@ -1321,6 +1334,120 @@ fn a_hop_with_another_key_is_asked_for_nothing() {
         .await
         .unwrap();
     });
+}
+
+#[test]
+fn a_disconnect_message_on_the_target_ends_the_probe() {
+    with_session(async |session| {
+        assert_eq!(
+            session.probe("end-probe", Duration::from_secs(5)).await,
+            Probe::PeerClosed
+        );
+    });
+}
+
+#[test]
+fn a_direct_peer_can_end_the_probe_with_a_fin_or_reset() {
+    for command in ["fin", "rst"] {
+        block_on(async {
+            timeout(Duration::from_secs(10), async {
+                let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let address = listener.local_addr().unwrap();
+                let service = async {
+                    let (mut socket, _) = listener.accept().await.unwrap();
+                    let (ssh, mut relay) = tokio::io::duplex(65536);
+                    let (cut, when) = tokio::sync::oneshot::channel();
+                    let server = Server {
+                        cut: Some(cut),
+                        ..Default::default()
+                    };
+                    let run = async {
+                        let run = server::run_stream(peer_config(), ssh, server)
+                            .await
+                            .unwrap();
+                        let _ = run.await;
+                    };
+                    let forward = async move {
+                        tokio::select! {
+                            _ = tokio::io::copy_bidirectional(&mut relay, &mut socket) => {
+                                panic!("relay closed before the probe")
+                            }
+                            reset = when => if reset.unwrap() {
+                                // Zero linger resets the connection when the socket drops.
+                                #[allow(deprecated)]
+                                socket.set_linger(Some(Duration::ZERO)).unwrap();
+                            },
+                        }
+                    };
+                    tokio::join!(run, forward);
+                };
+                let client = async {
+                    let target = Target {
+                        host: address.ip().to_string(),
+                        port: address.port(),
+                        user: "user".into(),
+                    };
+                    let attempt = SshConnect::with_provider(
+                        target,
+                        None,
+                        ConnectOptions::default(),
+                        Arc::new(Peer),
+                    );
+                    let session = attempt.connect(common::executor()).await.unwrap();
+                    session.probe(command, Duration::from_secs(5)).await
+                };
+                let ((), result) = tokio::join!(service, client);
+                assert_eq!(result, Probe::PeerClosed, "{command}");
+            })
+            .await
+            .unwrap();
+        });
+    }
+}
+
+#[test]
+fn cancelling_the_local_socket_during_a_probe_is_not_a_server_refusal() {
+    let controls = Arc::new(Credits::default());
+    let server = Server {
+        controls: Some(controls.clone()),
+        ..Default::default()
+    };
+    with_server(server, async |session| {
+        let cancel = async {
+            controls.probing.notified().await;
+            session.close();
+        };
+        let (probe, ()) = tokio::join!(session.probe("pending", Duration::from_secs(5)), cancel);
+        assert_eq!(probe, Probe::ConnectionLost);
+    });
+}
+
+#[test]
+fn a_lost_jump_is_not_the_target_refusing_a_probe() {
+    for (jump_ends, expected) in [(true, Probe::ConnectionLost), (false, Probe::PeerClosed)] {
+        let controls = Arc::new(Credits::default());
+        block_on(with_jump(
+            false,
+            Some(controls.clone()),
+            async |session, jump, target| {
+                let disconnect = async {
+                    controls.probing.notified().await;
+                    let handle = if jump_ends { jump } else { target };
+                    handle
+                        .disconnect(
+                            russh::Disconnect::ByApplication,
+                            String::new(),
+                            String::new(),
+                        )
+                        .await
+                        .unwrap();
+                };
+                let (probe, ()) =
+                    tokio::join!(session.probe("pending", Duration::from_secs(5)), disconnect);
+                assert_eq!(probe, expected);
+            },
+        ));
+    }
 }
 
 #[test]

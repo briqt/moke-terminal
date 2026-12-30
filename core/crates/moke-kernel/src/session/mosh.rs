@@ -634,6 +634,13 @@ impl Start {
             let probe = route
                 .probe(&tmux_plan::capability(), Duration::from_secs(10))
                 .await;
+            // The bootstrap needs this same SSH route to start the server.
+            if probe.disconnected() {
+                return Err(SshError::Io {
+                    kind: IoKind::Reset,
+                }
+                .into());
+            }
             let (result, found) = ssh::probe_result(&probe);
             capability = Some(result);
             system = found;

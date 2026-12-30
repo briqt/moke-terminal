@@ -89,20 +89,44 @@ impl Stop {
     }
 }
 
+/// Evidence from one hop. EOF on a forwarded stream can also mean
+/// that the jump or the local network provider has gone away.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PeerEnd {
+    Disconnect,
+    Socket,
+}
+
 /// Key exchange runs in a separate task. Dropping the connect future alone cannot
 /// wake that task if it is already blocked reading or writing the underlying stream.
 struct Transport<S> {
     inner: S,
+    peer_end: Arc<OnceLock<PeerEnd>>,
     received: Arc<AtomicU64>,
     cancelled: Pin<Box<dyn Future<Output = ()> + Send>>,
 }
 
 impl<S> Transport<S> {
-    fn new(inner: S, stop: Stop, received: Arc<AtomicU64>) -> Self {
+    fn new(
+        inner: S,
+        stop: Stop,
+        received: Arc<AtomicU64>,
+        peer_end: Arc<OnceLock<PeerEnd>>,
+    ) -> Self {
         Self {
             inner,
+            peer_end,
             received,
             cancelled: Box::pin(async move { stop.cancelled().await }),
+        }
+    }
+
+    // Record the OS result before the SSH error conversion combines local
+    // aborts and broken pipes with peer resets. Even shutdown can fail
+    // before the SSH handler is called.
+    fn note_reset<T>(&self, result: &Poll<io::Result<T>>) {
+        if matches!(result, Poll::Ready(Err(e)) if e.kind() == io::ErrorKind::ConnectionReset) {
+            let _ = self.peer_end.set(PeerEnd::Socket);
         }
     }
 
@@ -130,7 +154,12 @@ impl<S: AsyncRead + Unpin> AsyncRead for Transport<S> {
             let bytes = buf.filled().len() - before;
             if bytes != 0 {
                 self.received.fetch_add(bytes as u64, Ordering::Relaxed);
+            } else if buf.remaining() != 0 {
+                // The packet reader will turn this EOF into UnexpectedEof.
+                let _ = self.peer_end.set(PeerEnd::Socket);
             }
+        } else {
+            self.note_reset(&result);
         }
         result
     }
@@ -143,11 +172,15 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for Transport<S> {
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
         self.check(cx)?;
-        Pin::new(&mut self.inner).poll_write(cx, buf)
+        let result = Pin::new(&mut self.inner).poll_write(cx, buf);
+        self.note_reset(&result);
+        result
     }
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         self.check(cx)?;
-        Pin::new(&mut self.inner).poll_flush(cx)
+        let result = Pin::new(&mut self.inner).poll_flush(cx);
+        self.note_reset(&result);
+        result
     }
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         if self.check(cx).is_err() {
@@ -196,6 +229,7 @@ fn algorithms(local: Option<&LocalTrust>) -> russh::Preferred {
 }
 
 struct ClientHandler {
+    peer_end: Arc<OnceLock<PeerEnd>>,
     local: Option<LocalTrust>,
     hooks: Arc<dyn AsyncHooks>,
     hop: Hop,
@@ -275,6 +309,7 @@ impl client::Handler for ClientHandler {
     ) -> Result<(), Self::Error> {
         match reason {
             client::DisconnectReason::ReceivedDisconnect(info) => {
+                let _ = self.peer_end.set(PeerEnd::Disconnect);
                 let text: String = info
                     .message
                     .chars()
@@ -351,6 +386,8 @@ pub struct SshConnect {
     disconnected: Stop,
     started: AtomicBool,
     cancelled: AtomicBool,
+    #[cfg(test)]
+    heartbeat_test: Option<Duration>,
 }
 
 impl SshConnect {
@@ -371,6 +408,8 @@ impl SshConnect {
             disconnected: Stop::new(),
             started: AtomicBool::new(false),
             cancelled: AtomicBool::new(false),
+            #[cfg(test)]
+            heartbeat_test: None,
         }
     }
 
@@ -554,12 +593,24 @@ impl SshConnect {
             nodelay: true,
             ..Default::default()
         });
+        #[cfg(test)]
+        let config = {
+            let mut config = config;
+            if let Some(interval) = self.heartbeat_test {
+                let settings = Arc::get_mut(&mut config).unwrap();
+                settings.keepalive_interval = Some(interval);
+                settings.keepalive_max = 1;
+            }
+            config
+        };
         let kex = Arc::new(OnceLock::new());
         let server = Arc::new(OnceLock::new());
         let host_key = Arc::new(OnceLock::new());
         let approval = Arc::new(AtomicBool::new(false));
         let banner_failed = Arc::new(AtomicBool::new(false));
+        let peer_end = Arc::new(OnceLock::new());
         let handler = ClientHandler {
+            peer_end: peer_end.clone(),
             local,
             hooks: self.hooks.clone(),
             hop,
@@ -578,7 +629,7 @@ impl SshConnect {
             HANDSHAKE_TIMEOUT
         };
         let received = Arc::new(AtomicU64::new(0));
-        let transport = Transport::new(stream, stop.clone(), received.clone());
+        let transport = Transport::new(stream, stop.clone(), received.clone(), peer_end.clone());
         let began = Instant::now();
         let (mut handle, probe) = if settings.as_ref().is_some_and(|s| s.identities.is_some()) {
             let (stream, probe) = signing::watch(transport);
@@ -627,6 +678,7 @@ impl SshConnect {
         }
         result?;
         Ok(Link {
+            peer_end,
             handshake,
             received,
             handle: Arc::new(handle),
@@ -638,6 +690,7 @@ impl SshConnect {
 }
 
 pub(crate) struct Link {
+    peer_end: Arc<OnceLock<PeerEnd>>,
     handshake: Duration,
     received: Arc<AtomicU64>,
     handle: Arc<Handle<ClientHandler>>,
@@ -647,15 +700,24 @@ pub(crate) struct Link {
     host_key: Arc<OnceLock<String>>,
 }
 
-/// Only a definite denial or loss of the authenticated route is a
-/// compatibility failure. An inconclusive probe can be retried later.
+/// An inconclusive probe can be retried. A lost route alone says
+/// nothing about whether the server supports commands.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Probe {
     Output(String),
     Refused,
-    TransportClosed,
+    /// The target disconnected or its direct TCP connection ended.
+    PeerClosed,
+    /// Local teardown, a lost intermediary, or an unknown cause.
+    ConnectionLost,
     TimedOut,
     Failed,
+}
+
+impl Probe {
+    pub fn disconnected(&self) -> bool {
+        matches!(self, Self::PeerClosed | Self::ConnectionLost)
+    }
 }
 
 pub struct SshSession {
@@ -826,7 +888,7 @@ impl SshSession {
             probe_limit(probing - asked)
         };
         let answer = self.probe(probe, limit).await;
-        let lost = answer == Probe::TransportClosed;
+        let lost = answer.disconnected();
         let (pty, command) = choose(answer);
         if lost {
             return Err(SshError::Io {
@@ -866,7 +928,7 @@ impl SshSession {
                 channel.run_command(command, left, false, true).await
             }
             Ok(Err(error)) => Err(error),
-            Err(_) if !self.alive() => return Probe::TransportClosed,
+            Err(_) if !self.alive() => return self.probe_loss(end).await,
             Err(_) => return Probe::TimedOut,
         };
         match answer {
@@ -881,12 +943,35 @@ impl SshSession {
                 ..
             }) => Probe::Refused,
             Ok(Closed { .. }) => Probe::Failed,
-            _ if !self.alive() => Probe::TransportClosed,
+            _ if !self.alive() => self.probe_loss(end).await,
             Ok(StillOpen)
             | Err(CommandError::Other(SshError::Io {
                 kind: IoKind::Timeout,
             })) => Probe::TimedOut,
             Err(CommandError::Other(_)) => Probe::Failed,
+        }
+    }
+
+    async fn probe_loss(&self, end: Instant) -> Probe {
+        // russh closes the request receiver before reporting the reason.
+        // Handler drop publishes the end of either hop after that callback
+        // (or a failed shutdown). Never wait beyond the probe's own budget.
+        tokio::select! {
+            biased;
+            _ = self.route.target.cancelled() => return Probe::ConnectionLost,
+            done = timeout_at(end, self.disconnected.cancelled()) => {
+                if done.is_err() {
+                    return Probe::ConnectionLost;
+                }
+            }
+        }
+        if self.route.target.stopped() || self.jump.as_ref().is_some_and(|j| j.handle.is_closed()) {
+            return Probe::ConnectionLost;
+        }
+        match self.target.peer_end.get() {
+            Some(PeerEnd::Disconnect) => Probe::PeerClosed,
+            Some(PeerEnd::Socket) if self.direct_peer().is_some() => Probe::PeerClosed,
+            _ => Probe::ConnectionLost,
         }
     }
 
