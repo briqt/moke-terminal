@@ -70,7 +70,7 @@ internal static partial class Strings
     internal static string ControlChallenge => Zh ? "主机要求额外验证，重新连接后才能恢复会话列表和端口转发。" :
         "The host asks for more verification. Reconnect to restore the session list and port forwarding.";
     internal static string ControlLogin => Zh ? "重新登录 SSH 可恢复会话列表和端口转发。" :
-        "Log in to SSH again to restore the session list and port forwarding.";
+        "Sign in to SSH again to restore the session list and port forwarding.";
     internal static string UseSsh => Zh ? "本次改用 SSH" : "Use SSH this time";
     internal static string MoshWait(string code, int seconds) => code switch
     {
@@ -221,7 +221,7 @@ internal static partial class Strings
     internal static string ClosePane => Zh ? "关闭窗格" : "Close pane";
     internal static string TrustHost => Zh ? "信任此主机？" : "Trust this host?";
     internal static string Trust => Zh ? "信任" : "Trust";
-    internal static string SignIn => Zh ? "登录" : "Log in";
+    internal static string SignIn => Zh ? "登录" : "Sign in";
     internal static string Password => Zh ? "密码" : "Password";
     internal static string Connect => Zh ? "连接" : "Connect";
     internal static string Fingerprint => Zh ? "主机指纹" : "Host fingerprint";

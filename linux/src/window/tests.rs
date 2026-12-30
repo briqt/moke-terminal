@@ -1373,3 +1373,40 @@ fn terminal_symbols() {
     ui.shutdown();
     until("shutdown", || ui.host.drained());
 }
+
+#[test]
+#[ignore = "requires an isolated Wayland session"]
+fn control_offer_returns_focus_to_the_terminal() {
+    let dir = PathBuf::from(env::var_os("MOKE_TEST_HOME").unwrap());
+    crate::fonts::register();
+    adw::init().unwrap();
+    gtk::Settings::default()
+        .unwrap()
+        .set_gtk_enable_animations(false);
+    let app = adw::Application::builder()
+        .flags(gio::ApplicationFlags::NON_UNIQUE)
+        .build();
+    app.register(gio::Cancellable::NONE).unwrap();
+    let ui = Window::open(&app, Some(dir.clone())).unwrap();
+    until("terminal", || ui.screen.context().is_some());
+    let view = ui.focus.get().view;
+    let f = ui.focus.get();
+    let offer = json!({"event":"controlRequired","view":view,
+        "value":{"attempt":f.attempt,"challenge":false}});
+    ui.receive(offer.clone());
+    let hint = &ui.controls.hint;
+    assert!(hint.dismiss.grab_focus());
+    hint.dismiss.emit_clicked();
+    assert!(ui.screen.has_focus());
+
+    // A saved credential can complete without a prompt.
+    ui.receive(offer);
+    let id = ui.next();
+    ui.panes.borrow_mut()[0].control.as_mut().unwrap().command = Some(id);
+    ui.refresh();
+    assert!(hint.login.grab_focus());
+    ui.completed(id, json!({"status":"ok"}));
+    assert!(ui.screen.has_focus());
+    ui.shutdown();
+    until("shutdown", || !ui.window.is_visible());
+}

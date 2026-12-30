@@ -101,19 +101,20 @@ impl Window {
             )
         } else {
             tr(
-                "Log in to SSH again to restore the session list and port forwarding.",
+                "Sign in to SSH again to restore the session list and port forwarding.",
                 "重新登录 SSH 可恢复会话列表和端口转发。",
             )
         };
         let text = offer
             .issue
-            .map_or_else(|| text.to_owned(), |issue| format!("{issue} {text}"));
+            .map_or_else(|| text.to_owned(), |issue| format!("{issue}\n{text}"));
+        hint.text.set_single_line_mode(offer.issue.is_none());
         hint.text.set_text(&text);
         hint.text.set_tooltip_text(Some(&text));
         hint.login.set_label(if offer.command.is_some() {
             tr("Cancel", "取消")
         } else {
-            tr("Log In", "登录")
+            tr("Sign in", "登录")
         });
         hint.login
             .set_visible(!offer.challenge || offer.command.is_some());
@@ -145,6 +146,9 @@ impl Window {
         }
         drop(panes);
         self.refresh();
+        if dismiss && self.screen.focus() == Some(focus) {
+            self.focus_input();
+        }
     }
 
     pub(super) fn control_result(self: &Rc<Self>, id: u64, result: &Value) -> bool {
@@ -160,13 +164,20 @@ impl Window {
         } else if let Some(offer) = &mut p.control {
             offer.command = None;
             if result["status"] == "error" && !offer.challenge {
-                offer.issue = Some(message(error_code(result)));
+                offer.issue = moke_desktop::message::text(
+                    &format!("control.{}", error_code(result)),
+                    chinese(),
+                );
             }
         }
         let current = p.view == self.focus.get().view;
+        let finished = p.control.is_none() && p.prompt.is_none();
         drop(panes);
         if current {
             self.refresh();
+            if finished && self.screen.focus().is_some() && !self.controls.form.is_visible() {
+                self.focus_input();
+            }
         }
         true
     }

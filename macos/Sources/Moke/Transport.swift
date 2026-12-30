@@ -78,7 +78,7 @@ extension Workspace {
                     offer.command = nil
                     if result.ok { row.control = nil }
                     else if result.string("status") == "error" && !offer.challenge {
-                        offer.issue = hostError(result.string("code"))
+                        offer.issue = sharedText("control." + result.string("code")) ?? ""
                     }
                     refresh()
                 }) else { return }
@@ -93,7 +93,7 @@ extension Workspace {
             refresh()
         })
         let text = label(offer.challenge ? "controlChallenge" : "controlLogin")
-        feedback.ended(offer.issue.isEmpty ? text : offer.issue + " " + text, actions: buttons)
+        feedback.ended(offer.issue.isEmpty ? text : offer.issue + "\n" + text, actions: buttons)
         return true
     }
 }

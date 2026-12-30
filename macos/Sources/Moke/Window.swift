@@ -257,7 +257,7 @@ import CMoke
         let next = TerminalView()
         terminal = next
         updateInput()
-        next.transportMenu = { [weak self] menu in self?.addTelnetMenu(menu) }
+        next.telnetMenu = { [weak self] menu in self?.addTelnetMenu(menu) }
         next.remote = current?.hostID != nil
         next.frame = content.view.bounds
         next.autoresizingMask = [.width, .height]
@@ -823,7 +823,10 @@ import CMoke
     @objc func closeCurrent() {
         if let hostsPage { hostsPage.back?() }
         else if let row = current, row.tmux {
-            if let id = row.openID { host.cancel(id); return }
+            if let id = row.openID {
+                host.cancel(id)
+                if row.control?.command != id { return }
+            }
             if row.destination == "pending" || row.attempt == 0 { closePending(row) }
             else { disconnect(row) }
         } else { requestClose(one: rows.count > 1) }

@@ -548,6 +548,47 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn a_control_request_for_the_previous_mosh_login_is_rejected_before_dispatch() {
+        alone(async |w| {
+            // Keep the terminal transport local. The mosh login and link
+            // are real, and admission precedes the network operation.
+            w.attempt = 1;
+            open(w, 1).await;
+            let d = w.desktop;
+            let saved = json!({"address":"127.0.0.1","user":"u","protocol":"mosh","tmux":false});
+            let card = d
+                .catalog
+                .save(&saved, &AtomicBool::new(false))
+                .await
+                .unwrap();
+            let host = d.catalog.resolve(&card).await.unwrap();
+            assert!(host.uses_mosh());
+            let link = d.sessions.first(host.clone()).await.unwrap();
+            let pane = w.panes.get_mut(&1).unwrap();
+            let attempt = pane.attempt;
+            let login = Login::new(
+                d.port.clone(),
+                host,
+                attempt,
+                d.catalog.clone(),
+                Flag::default(),
+                |_, _| panic!("unexpected prompt"),
+            );
+            pane.remote = Some((login, link));
+            let old = command(
+                w.shared,
+                1,
+                Op::ControlLogin,
+                1,
+                json!({"attempt":attempt-1}),
+            );
+            assert!(matches!(w.login_control(old), Err("stale")));
+            let current = command(w.shared, 2, Op::ControlLogin, 1, json!({"attempt":attempt}));
+            assert!(matches!(w.login_control(current), Ok(Reply::Later)));
+        });
+    }
+
+    #[test]
     fn one_view_waits_for_one_thing_at_a_time() {
         alone(async |w| {
             let (desktop, shared) = (w.desktop, w.shared.clone());

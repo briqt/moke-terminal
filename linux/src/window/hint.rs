@@ -73,6 +73,7 @@ impl Hint {
     }
 
     pub fn update(&self, session: &Value, failure: Option<&str>, remote: bool) {
+        self.text.set_single_line_mode(true);
         self.login.set_visible(false);
         self.dismiss.set_visible(false);
         let ended = session["stage"] == "disconnected";

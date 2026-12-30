@@ -13,6 +13,11 @@ struct Entry(&'static [&'static str], &'static str, &'static str);
 /// place in front, as in `config.busy` or `manage.stale`. Without an entry
 /// of its own it has the common text. An empty code is a plain disconnect.
 pub fn text(code: &str, chinese: bool) -> Option<&'static str> {
+    if let Some(reason) = code.strip_prefix("control.")
+        && crate::notice::route("control", reason, true) == crate::notice::Route::Silent
+    {
+        return None;
+    }
     let find = |code: &str| TEXTS.iter().find(|entry| entry.0.contains(&code));
     let Entry(_, zh, en) =
         find(code).or_else(|| code.split_once('.').and_then(|(_, code)| find(code)))?;
@@ -743,4 +748,13 @@ fn every_code_has_one_sentence_in_both_languages() {
     assert_ne!(text("manage.stale", false), text("stale", false));
     assert_eq!(text("manage.write", true), text("write", true));
     assert_eq!(text("manage.other", true), None);
+}
+
+#[test]
+fn control_login_shows_only_actionable_failures() {
+    for zh in [false, true] {
+        assert_eq!(text("control.stale", zh), None);
+        assert_eq!(text("control.controlChallenge", zh), None);
+        assert_eq!(text("control.auth", zh), text("auth", zh));
+    }
 }

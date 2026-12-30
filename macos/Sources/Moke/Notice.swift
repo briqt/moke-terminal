@@ -112,7 +112,9 @@ import CMoke
         let name: NSAppearance.Name = dark ? .aqua : .darkAqua
         if appearance?.name != name { appearance = NSAppearance(named: name) }
         layer?.backgroundColor = NSColor(white: dark ? 0.95 : 0.13, alpha: 0.92).cgColor
-        let height: CGFloat = 36
+        let detail = message.stringValue.contains("\n")
+        message.maximumNumberOfLines = detail ? 2 : 1
+        let height: CGFloat = detail ? 54 : 36
         let buttons = actions.reduce(CGFloat.zero) { $0 + 10 + $1.frame.width }
         let size = message.intrinsicContentSize
         let textWidth = (message.stringValue as NSString).size(withAttributes: [.font: message.font!]).width
