@@ -318,12 +318,13 @@ public sealed partial class MainWindow
         foreach (var group in groups)
         {
             int span = Math.Min(cardColumns, group.Count());
-            if (column + span > cardColumns) { ++line; column = 0; }
-            var cells = Columns(span);
-            if (group.Key != "" || groups.Count > 1)
-                Cell(cells, new TextBlock { Text = group.Key, Style = StyleFor("Subtle"),
-                    TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(2, 0, 0, 0), MinHeight = 16 }, 0, 0, span);
-            int offset = cells.RowDefinitions.Count;
+            // Keep adjacent groups in the same grid row so their cards stretch together.
+            if (column + span > cardColumns) { line = block.RowDefinitions.Count; column = 0; }
+            bool heading = group.Key != "" || groups.Count > 1;
+            if (heading)
+                Cell(block, new TextBlock { Text = group.Key, Style = StyleFor("Subtle"),
+                    TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(2, 0, 0, 0), MinHeight = 16 }, column, line, span);
+            int offset = heading ? line + 1 : line;
             int i = 0;
             foreach (var target in group)
             {
@@ -340,12 +341,10 @@ public sealed partial class MainWindow
                 }
                 if (target is { Config: false, Auth: "key", KeyId: "" }) hint = Strings.NeedsKey;
                 if (defaultId.Names(target)) hint = hint == "" ? Strings.Default : $"{Strings.Default} · {hint}";
-                Cell(cells, HostCard(target.Id, target.Label, target.Target, hint, target),
-                    i % span, offset + i / span);
+                Cell(block, HostCard(target.Id, target.Label, target.Target, hint, target),
+                    column + i % span, offset + i / span);
                 ++i;
             }
-            cells.VerticalAlignment = VerticalAlignment.Top;
-            Cell(block, cells, column, line, span);
             column += span;
         }
         Cards.Children.Add(block);

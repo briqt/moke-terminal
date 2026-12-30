@@ -993,57 +993,50 @@ impl Window {
             }
         }
 
+        // Headers and cards share the grid so one tall card sets the height
+        // of its whole row, including cards in an adjacent group.
         let block = gtk::Grid::builder()
             .column_homogeneous(true)
             .column_spacing(8)
-            .row_spacing(12)
+            .row_spacing(8)
             .hexpand(true)
             .build();
         let multiple = grouped.len() > 1;
         let mut col = 0;
         let mut row = 0;
-        let mut row0_used = 0;
+        let mut used = 0;
+        let mut next_row = 0;
         for (title, items) in grouped {
             let span = (items.len() as i32).min(cols).max(1);
             if col + span > cols {
-                row += 1;
+                row = next_row;
                 col = 0;
             }
-            let group_box = gtk::Box::builder()
-                .orientation(Vertical)
-                .spacing(6)
-                .valign(gtk::Align::Start)
-                .hexpand(true)
-                .build();
-            if !title.is_empty() || multiple {
+            let heading = !title.is_empty() || multiple;
+            if heading {
                 let text = if title.is_empty() {
                     tr("Ungrouped", "未分组")
                 } else {
                     &title
                 };
-                group_box.append(&group_heading(text));
+                let label = group_heading(text);
+                if row > 0 {
+                    label.set_margin_top(4);
+                }
+                block.attach(&label, col, row, span, 1);
             }
-            let cells = gtk::Grid::builder()
-                .column_homogeneous(true)
-                .column_spacing(8)
-                .row_spacing(8)
-                .hexpand(true)
-                .build();
-            for (idx, card) in items.iter().enumerate() {
+            let top = row + i32::from(heading);
+            for (index, card) in items.iter().enumerate() {
+                let index = index as i32;
                 let widget = self.build_host_card(card);
-                cells.attach(&widget, (idx as i32) % span, (idx as i32) / span, 1, 1);
+                block.attach(&widget, col + index % span, top + index / span, 1, 1);
             }
-            group_box.append(&cells);
-            block.attach(&group_box, col, row, span, 1);
+            next_row = top + items.len().div_ceil(span as usize) as i32;
             col += span;
-            if row == 0 {
-                row0_used = row0_used.max(col);
-            }
+            used = used.max(col);
         }
-        if row == 0 {
-            for filler in row0_used..cols {
-                block.attach(&gtk::Box::new(Horizontal, 0), filler, 0, 1, 1);
-            }
+        for filler in used..cols {
+            block.attach(&gtk::Box::new(Horizontal, 0), filler, 0, 1, 1);
         }
         block
     }

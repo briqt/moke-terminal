@@ -2019,6 +2019,15 @@ fn hosts_parity() {
     ui.window.set_default_size(1280, 760);
     until("wide 3-col hosts", || c.hosts.columns.get() == 3);
     capture(&ui, &dir, "hosts-wide.png");
+    let card_height = |name: &str| {
+        find_widget::<gtk::Label>(c.hosts.sections.upcast_ref(), &|l| l.text() == name)
+            .and_then(|l| l.ancestor(gtk::Button::static_type()))
+            .and_then(|b| b.parent())
+            .unwrap()
+            .height()
+    };
+    assert!(card_height("App Node") > 0);
+    assert_eq!(card_height("Core Switch"), card_height("App Node"));
     // A keyboard menu can bring the window back to the foreground.
     // Refreshing an unchanged source must keep its anchor alive.
     let more = find_widget::<gtk::MenuButton>(c.hosts.sections.upcast_ref(), &|_| true).unwrap();
