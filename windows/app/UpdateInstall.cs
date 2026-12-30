@@ -22,7 +22,7 @@ public sealed partial class MainWindow
     {
         ["ask"] = "install", ["language"] = Strings.Language, ["automatic"] = autoCheck.IsOn,
         ["allowed"] = UpdateDownload.Allowed, ["state"] = packageState,
-        ["metered"] = metered, ["manual"] = manualDownload
+        ["metered"] = metered, ["manual"] = manualDownload, ["hasPackage"] = package != null
     });
 
     private void PackageState(string state)
@@ -76,7 +76,6 @@ public sealed partial class MainWindow
             package = candidate;
             bool cached = await Task.Run(async () =>
             {
-                candidate.SelectCache(manual);
                 UpdateDownload.Clean(candidate.PathName);
                 return await candidate.Cached(stop);
             }, stop);
@@ -91,7 +90,6 @@ public sealed partial class MainWindow
             }
             PackageState("ready");
         }
-        catch (UpdateDownload.CacheConflict) { if (Current()) PackageState("cacheFailed"); }
         catch (Exception) { if (Current()) PackageState("failed"); }
         finally { if (packageStop == owner) packageStop = null; }
     }
@@ -117,7 +115,7 @@ public sealed partial class MainWindow
         action.Click += (_, _) =>
         {
             if (tag != updateTag || host.Phase != ClosePhase.Ready || !UpdateDownload.Allowed) return;
-            if (packageState is "offered" or "failed" or "cacheFailed") { FindPackage(true); return; }
+            if (packageState is "offered" or "failed") { FindPackage(true); return; }
             if (packageState != "ready" || package == null || restartRequested) return;
             if (AnotherWindow())
             {

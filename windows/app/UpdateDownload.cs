@@ -32,9 +32,7 @@ internal sealed class UpdateDownload(string name, JsonElement request, byte[] ev
     private const string Registration = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\com.mokelabs.terminal_is1";
     internal static readonly string Root = Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory);
     private static readonly string Cache = Path.Combine(Root, "update");
-    private static readonly string RetryCache = Path.Combine(Root, "update-cache");
-    private string folder = Cache;
-    internal string PathName => Path.Combine(folder, name);
+    internal string PathName => Path.Combine(Cache, name);
 
     private static bool Registered()
     {
@@ -103,61 +101,35 @@ internal sealed class UpdateDownload(string name, JsonElement request, byte[] ev
         return new(answer.Str("file"), transfer, System.Text.Encoding.UTF8.GetBytes(question.ToJsonString()));
     }
 
-    internal sealed class CacheConflict : IOException { }
-
-    // A foreign file or a non-empty directory is not ours to remove. A manual retry
-    // can use the secondary cache without overwriting it.
-    private bool Blocked()
-    {
-        if (File.Exists(folder) || (Directory.Exists(folder) && !Plain(folder))) return true;
-        if (File.Exists(PathName) && !Plain(PathName)) return true;
-        if (!Directory.Exists(PathName)) return false;
-        try { if (Plain(PathName)) Directory.Delete(PathName, false); }
-        catch (IOException) { }
-        return true;
-    }
-
-    internal void SelectCache(bool retry)
-    {
-        if (!Blocked()) return;
-        if (!retry) throw new CacheConflict();
-        folder = RetryCache;
-        if (Blocked()) throw new CacheConflict();
-    }
-
     private static bool Plain(string file) => (File.GetAttributes(file) & FileAttributes.ReparsePoint) == 0;
 
     internal static void Clean(string? keep = null)
     {
-        if (!Allowed) return;
-        foreach (var directory in new[] { Cache, RetryCache })
+        try
         {
-            try
+            if (!Allowed || !Directory.Exists(Cache) || !Plain(Cache)) return;
+            foreach (var file in Directory.EnumerateFiles(Cache))
             {
-                if (!Directory.Exists(directory) || !Plain(directory)) continue;
-                foreach (var file in Directory.EnumerateFiles(directory))
+                try
                 {
-                    try
-                    {
-                        string leaf = Path.GetFileName(file);
-                        if (file != keep && Plain(file) &&
-                            ((leaf.StartsWith("moke-terminal-v", StringComparison.OrdinalIgnoreCase) &&
-                              leaf.EndsWith("-setup.exe", StringComparison.OrdinalIgnoreCase)) ||
-                             (leaf.EndsWith(".part", StringComparison.OrdinalIgnoreCase) &&
-                              Guid.TryParseExact(Path.GetFileNameWithoutExtension(leaf), "N", out _))))
-                            File.Delete(file);
-                    }
-                    catch (Exception) { } // One open file must not prevent the other removals.
+                    string leaf = Path.GetFileName(file);
+                    if (file != keep && Plain(file) &&
+                        ((leaf.StartsWith("moke-terminal-v", StringComparison.OrdinalIgnoreCase) &&
+                          leaf.EndsWith("-setup.exe", StringComparison.OrdinalIgnoreCase)) ||
+                         (leaf.EndsWith(".part", StringComparison.OrdinalIgnoreCase) &&
+                          Guid.TryParseExact(Path.GetFileNameWithoutExtension(leaf), "N", out _))))
+                        File.Delete(file);
                 }
-                if (keep == null) Directory.Delete(directory, false);
+                catch (Exception) { } // One open file must not prevent the other removals.
             }
-            catch (Exception) { } // The next timer tick tries again.
+            if (keep == null) Directory.Delete(Cache, false);
         }
+        catch (Exception) { } // The next timer tick tries again.
     }
 
     internal void Remove()
     {
-        try { if (Allowed && Plain(folder) && File.Exists(PathName)) File.Delete(PathName); }
+        try { if (Allowed && Plain(Cache) && File.Exists(PathName)) File.Delete(PathName); }
         catch (Exception) { }
     }
 
@@ -181,7 +153,7 @@ internal sealed class UpdateDownload(string name, JsonElement request, byte[] ev
 
     internal async Task<FileStream> Open(CancellationToken stop)
     {
-        if (!Allowed || !Plain(folder) || !Plain(PathName)) throw new IOException();
+        if (!Allowed || !Plain(Cache) || !Plain(PathName)) throw new IOException();
         var file = new FileStream(PathName, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, true);
         try { await Verify(file, null, stop); return file; }
         catch { file.Dispose(); throw; }
@@ -199,9 +171,10 @@ internal sealed class UpdateDownload(string name, JsonElement request, byte[] ev
     {
         stop.ThrowIfCancellationRequested();
         if (!Allowed) throw new UnauthorizedAccessException();
-        Directory.CreateDirectory(folder);
-        if (!Plain(folder)) throw new IOException();
-        string part = Path.Combine(folder, $"{Guid.NewGuid():N}.part");
+        Directory.CreateDirectory(Cache);
+        if (!Plain(Cache) || Directory.Exists(PathName) || (File.Exists(PathName) && !Plain(PathName)))
+            throw new IOException();
+        string part = Path.Combine(Cache, $"{Guid.NewGuid():N}.part");
         try
         {
             using var time = CancellationTokenSource.CreateLinkedTokenSource(stop);

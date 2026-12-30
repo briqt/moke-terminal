@@ -171,7 +171,7 @@ public sealed partial class MainWindow
             ShowUpdateState(UpdateState.Failed);
             return;
         }
-        if (updateTag != result.Str("tag") || (packageState is "failed" or "cacheFailed") ||
+        if (updateTag != result.Str("tag") || packageState == "failed" ||
             (packageState == "installFailed" && !rejectedVersion)) StopPackage();
         (updateTag, updatePage) = (result.Str("tag"), result.Str("page"));
         updateAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds();

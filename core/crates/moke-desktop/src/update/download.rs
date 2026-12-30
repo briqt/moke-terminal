@@ -81,15 +81,9 @@ pub(super) fn install(q: &Value) -> Option<Value> {
                     "无法安装更新。请前往 GitHub 下载安装程序。",
                 )
             }
-            "cacheFailed" => {
-                mark = false;
-                issue = tr("The update folder is unavailable.", "无法使用更新目录。");
-                action = tr("Retry", "重试");
-                active = true;
-            }
             "failed" => {
                 mark = false;
-                if manual {
+                if manual || q["hasPackage"] == true {
                     active = true;
                     action = tr("Retry", "重试");
                     issue = tr("The download or verification failed.", "下载或验证失败。");
@@ -133,11 +127,13 @@ mod tests {
             assert_eq!(page["action"], "Downloading…");
             assert_eq!(page["active"], false);
         }
-        for state in ["failed", "cacheFailed"] {
-            q["state"] = state.into();
-            assert_eq!(install(&q).unwrap()["action"], "Retry");
-            assert_eq!(install(&q).unwrap()["active"], true);
-        }
+        q["state"] = "failed".into();
+        assert_eq!(install(&q).unwrap()["action"], "Retry");
+        assert_eq!(install(&q).unwrap()["active"], true);
+        q["manual"] = false.into();
+        assert_eq!(install(&q).unwrap()["issue"], "");
+        q["hasPackage"] = true.into();
+        assert_ne!(install(&q).unwrap()["issue"], "");
         q["state"] = "installFailed".into();
         assert_eq!(install(&q).unwrap()["mark"], true);
     }
