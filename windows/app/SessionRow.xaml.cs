@@ -121,7 +121,6 @@ public sealed partial class SessionRow : UserControl
             else Selected?.Invoke();
         };
         DetailArea.SizeChanged += (_, _) => FitPath();
-        ActualThemeChanged += (_, _) => UpdateColors();
         Update(default);
     }
 
@@ -155,13 +154,6 @@ public sealed partial class SessionRow : UserControl
     internal void HighlightRow(bool current)
     {
         Highlight.Visibility = current ? Visibility.Visible : Visibility.Collapsed;
-    }
-
-    private void UpdateColors()
-    {
-        bool ended = Remote == null ? State.Str("phase") is "ended" or "failed" : Remote.Stage == "disconnected";
-        Label.Foreground = ended ? Ended.Stroke : Unread.Fill;
-        Detail.Foreground = State.Str("mark") == "failed" ? Failed.Fill : Ended.Stroke;
     }
 
     internal void Update(JsonElement value)
@@ -198,7 +190,9 @@ public sealed partial class SessionRow : UserControl
         Disconnected.Visibility = mark == "disconnected" ? Visibility.Visible : Visibility.Collapsed;
         Ended.Visibility = mark == "ended" ? Visibility.Visible : Visibility.Collapsed;
         Progress.IsActive = mark == "progress";
-        UpdateColors();
+        bool ended = Remote == null ? State.Str("phase") is "ended" or "failed" : Remote.Stage == "disconnected";
+        VisualStateManager.GoToState(this, ended ? "Inactive" : "Active", false);
+        VisualStateManager.GoToState(this, State.Str("mark") == "failed" ? "FailedDetail" : "NormalDetail", false);
         Tick();
         AutomationProperties.SetName(ActivateRow, $"{Label.Text} {fullDetail}");
     }
