@@ -78,12 +78,13 @@ mod imp {
         fn layout(&self, width: i32) -> (bool, i32, i32, i32) {
             let address = self.address.measure(Horizontal, -1).1;
             let route = self.route.measure(Horizontal, -1).1;
-            let below = moke_desktop::host_card::route_below(
-                width.into(),
-                address.into(),
-                route.into(),
-                GAP.into(),
-            );
+            let below = width >= 0
+                && moke_desktop::host_card::route_below(
+                    width.into(),
+                    address.into(),
+                    route.into(),
+                    GAP.into(),
+                );
             let first = self.address.measure(Vertical, -1).1;
             let second = self.route.measure(Vertical, -1).1;
             (below, route, first, second)
@@ -107,7 +108,7 @@ mod imp {
             } else {
                 first.max(second)
             };
-            (first.max(second), height, -1, -1)
+            (height, height, -1, -1)
         }
 
         fn size_allocate(&self, width: i32, _: i32, _: i32) {

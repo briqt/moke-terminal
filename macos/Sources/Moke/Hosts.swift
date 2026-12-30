@@ -289,7 +289,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
     func fit(width: CGFloat) {
         // The border, leading margin, icon and trailing action sit outside the text column.
         let available = width - 2 * borderWidth - 12 - 24 - gap - (entry == nil ? 12 : 36)
-        let below = moke_route_below(available, detail.intrinsicContentSize.width,
+        let below = moke_route_below(available, detail.isHidden ? 0 : detail.intrinsicContentSize.width,
                                      hint.isHidden ? 0 : hint.intrinsicContentSize.width, gap) != 0
         guard below != (addressLine.orientation == .vertical) else { return }
         addressLine.orientation = below ? .vertical : .horizontal
