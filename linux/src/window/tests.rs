@@ -1579,6 +1579,16 @@ fn terminal_keys() {
                 .success()
         );
     };
+    // Only the dedicated menu key opens the terminal menu.
+    send(&["-k", "Menu"]);
+    until("terminal context menu", || {
+        screen
+            .last_child()
+            .and_downcast::<gtk::PopoverMenu>()
+            .is_some_and(|menu| menu.is_mapped())
+    });
+    send(&["-k", "Escape"]);
+    until("back to terminal", || screen.has_focus());
     enter(
         &ui,
         r#"for i in {1..90}; do echo row$i; done; printf '%s %s\n' last line"#,
