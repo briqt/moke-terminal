@@ -216,6 +216,8 @@ func label(_ key: String) -> String { NSLocalizedString(key, bundle: .moke, comm
     private let outline = Sessions()
     private var shape = [[ObjectIdentifier]]()
     private weak var shown: SessionRow?
+    /// The list keeps the session on show in view until the user scrolls it.
+    private var follows = true
     private var read = true
     private var clock: Timer?
     func focusSessions() { view.window?.makeFirstResponder(outline) }
@@ -232,6 +234,7 @@ func label(_ key: String) -> String { NSLocalizedString(key, bundle: .moke, comm
     var showHosts: (() -> Void)?
     var otherSessions: ((SessionRow, NSView) -> Void)?
     @objc private func openHosts() { showHosts?() }
+    @objc private func scrolled() { follows = false }
 
     override func loadView() {
         let scroll = NSScrollView()
@@ -257,6 +260,7 @@ func label(_ key: String) -> String { NSLocalizedString(key, bundle: .moke, comm
         outline.allowsEmptySelection = true
         outline.setAccessibilityLabel(label("sessions"))
         scroll.documentView = outline
+        NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSScrollView.didLiveScrollNotification, object: scroll)
         hosts.title = label("hosts")
         hosts.image = NSImage(systemSymbolName: "server.rack", accessibilityDescription: nil)
         hosts.imagePosition = .imageLeading
@@ -301,13 +305,14 @@ func label(_ key: String) -> String { NSLocalizedString(key, bundle: .moke, comm
         for group in groups where !previous.contains(group) || current !== shown && group.rows.contains(where: { $0 === current }) {
             outline.expandItem(group)
         }
+        if current !== shown { follows = true }
         shown = current
         if showingHosts { outline.deselectAll(nil) }
         else if let current {
             let index = outline.row(forItem: current)
             if index >= 0 {
                 outline.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
-                outline.scrollRowToVisible(index)
+                if follows { outline.scrollRowToVisible(index) }
             }
         }
     }

@@ -713,6 +713,7 @@ import Network
         try wait("automatic title") { last.sessionTitle == savedTitle }
         try checkReports(workspace)
         try checkMarks(workspace, six, directory)
+        try checkFollowing(workspace, six)
         try checkSections(workspace, directory)
         for row in local[1...] where workspace.rows.count > 2 {
             workspace.select(row)
@@ -969,6 +970,33 @@ import Network
         workspace.terminal.sendKey?(8, 99, 4)
         try wait("stopped") { rows[4].state.string("program").isEmpty }
         log("Marks of sessions, hidden list, next one that waits and a window behind passed")
+    }
+
+    /// The list goes along with the session on show until the user scrolls it.
+    private static func checkFollowing(_ workspace: Workspace, _ rows: [SessionRow]) throws {
+        let size = workspace.window.contentLayoutRect.size
+        workspace.window.setContentSize(NSSize(width: size.width, height: 200))
+        defer { workspace.window.setContentSize(size) }
+        workspace.window.layoutIfNeeded()
+        guard let list = find(NSOutlineView.self, in: workspace.sidebar.view), let scroll = list.enclosingScrollView else {
+            throw Failure.failed("session list")
+        }
+        func shows(_ row: SessionRow) -> Bool { scroll.documentVisibleRect.contains(list.rect(ofRow: list.row(forItem: row))) }
+        workspace.select(rows[0])
+        try wait("first in view") { shows(rows[0]) && !shows(rows[5]) }
+        workspace.select(rows[5])
+        try wait("last in view") { shows(rows[5]) && !shows(rows[0]) }
+        list.scrollRowToVisible(0)
+        NotificationCenter.default.post(name: NSScrollView.didLiveScrollNotification, object: scroll)
+        // News of a session is no reason to take the list away from the user.
+        workspace.rename(rows[1], title: "News")
+        try wait("told") { rows[1].sessionTitle == "News" }
+        try require(shows(rows[0]) && !shows(rows[5]), "stays where the user scrolled")
+        workspace.rename(rows[1], title: "")
+        try wait("automatic again") { rows[1].userTitle.isEmpty }
+        workspace.select(rows[4])
+        try wait("next in view") { shows(rows[4]) }
+        log("The list follows the session on show, not the news")
     }
 
     /// What nobody needs to hear of is not told, and what costs something is told on every page.
