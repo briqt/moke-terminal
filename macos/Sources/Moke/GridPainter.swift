@@ -45,10 +45,10 @@ private final class Atlas {
         storage = buffer
         self.size = size
         var font = CTFontCreateWithName("Menlo" as CFString, size, nil)
-        if let url = Bundle.main.url(forResource: "jetbrains_mono", withExtension: "ttf"),
+        if let url = Bundle.moke.url(forResource: "jetbrains_mono", withExtension: "ttf"),
            let provider = CGDataProvider(url: url as CFURL), let cg = CGFont(provider) {
             let cascade = ["noto_sans_symbols2", "symbols_nerd_font"].compactMap { name -> CTFontDescriptor? in
-                guard let file = Bundle.main.url(forResource: name, withExtension: "ttf"),
+                guard let file = Bundle.moke.url(forResource: name, withExtension: "ttf"),
                       let descriptors = CTFontManagerCreateFontDescriptorsFromURL(file as CFURL) as? [CTFontDescriptor]
                 else { return nil }
                 return descriptors.first

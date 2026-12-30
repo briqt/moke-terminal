@@ -337,7 +337,7 @@ import UniformTypeIdentifiers
     }
 
     private static let typeface: CGFont? = {
-        guard let url = Bundle.main.url(forResource: "jetbrains_mono", withExtension: "ttf"),
+        guard let url = Bundle.moke.url(forResource: "jetbrains_mono", withExtension: "ttf"),
               let data = CGDataProvider(url: url as CFURL) else { return nil }
         return CGFont(data)
     }()
@@ -398,7 +398,7 @@ import UniformTypeIdentifiers
     }
 
     private func about() {
-        let info = Bundle.main.infoDictionary
+        let info = Bundle.moke.infoDictionary
         let version = info?["MokeReleaseVersion"] as? String ?? info?["CFBundleShortVersionString"] as? String ?? ""
         let app = NSTextField(labelWithString: label("app") + "  " + version + "  ·  arm64")
         app.font = .systemFont(ofSize: 17, weight: .semibold)
@@ -447,7 +447,7 @@ import UniformTypeIdentifiers
     }
 
     nonisolated private static func licenseFiles() -> [String] {
-        guard let folder = Bundle.main.resourceURL?.appendingPathComponent("licenses"),
+        guard let folder = Bundle.moke.resourceURL?.appendingPathComponent("licenses"),
               let files = try? FileManager.default.contentsOfDirectory(
                 at: folder, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey],
                 options: .skipsHiddenFiles) else { return [] }
@@ -475,7 +475,7 @@ import UniformTypeIdentifiers
     }
 
     private func license(_ file: String, title: String) {
-        guard let root = Bundle.main.resourceURL else { message("prefs.licenseError"); return }
+        guard let root = Bundle.moke.resourceURL else { message("prefs.licenseError"); return }
         let back = HostButton(label("back")) { [weak self] in self?.about() }
         let view = reader(label("loading"), title: title)
         display(title, [view, back])

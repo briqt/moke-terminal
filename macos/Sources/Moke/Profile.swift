@@ -10,7 +10,7 @@ nonisolated func unlockProfile(_ create: UInt8, _ output: UnsafeMutablePointer<U
     #if DEBUG
     return errSecInteractionNotAllowed
     #else
-    guard let output, let service = Bundle.main.bundleIdentifier else { return errSecParam }
+    guard let output, let service = Bundle.moke.bundleIdentifier else { return errSecParam }
     let match: [String: Any] = [
         kSecClass as String: kSecClassGenericPassword,
         kSecAttrService as String: service,
@@ -67,7 +67,7 @@ struct Profile {
             owned = temp
         }
         #else
-        guard isolated == nil, let id = Bundle.main.bundleIdentifier,
+        guard isolated == nil, let id = Bundle.moke.bundleIdentifier,
               let parent = try? FileManager.default.url(for: .applicationSupportDirectory,
                 in: .userDomainMask, appropriateFor: nil, create: true) else { return nil }
         home = nil

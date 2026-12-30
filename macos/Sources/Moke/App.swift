@@ -3,6 +3,25 @@
 
 import AppKit
 
+extension Bundle {
+    // When launched through a link to the executable, Foundation may treat
+    // the link's directory as the bundle. Keep resources and profile identity
+    // with the app that actually contains the executable.
+    static let moke: Bundle = {
+        let main = Bundle.main
+        guard let entry = main.executableURL else { return main }
+        let executable = entry.resolvingSymlinksInPath()
+        guard executable.path != entry.path else { return main }
+        let folder = executable.deletingLastPathComponent()
+        let contents = folder.deletingLastPathComponent()
+        let root = contents.deletingLastPathComponent()
+        guard folder.lastPathComponent == "MacOS", contents.lastPathComponent == "Contents",
+              root.pathExtension == "app", let app = Bundle(url: root),
+              app.executableURL?.resolvingSymlinksInPath().path == executable.path else { return main }
+        return app
+    }()
+}
+
 @main @MainActor final class App: NSObject, NSApplicationDelegate {
     private var workspace: Workspace?
     private var settings: Settings?

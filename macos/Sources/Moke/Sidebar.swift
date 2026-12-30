@@ -3,7 +3,7 @@
 
 import AppKit
 
-func label(_ key: String) -> String { NSLocalizedString(key, comment: "") }
+func label(_ key: String) -> String { NSLocalizedString(key, bundle: .moke, comment: "") }
 
 @MainActor final class SessionRow: NSObject {
     let id: UInt64

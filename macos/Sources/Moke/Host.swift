@@ -80,7 +80,7 @@ private final class Endpoint {
     }
 
     private static func buildInfo() -> MokeBuild {
-        let info = Bundle.main.infoDictionary
+        let info = Bundle.moke.infoDictionary
         let code = UInt64(info?["CFBundleVersion"] as? String ?? "") ?? 0
         let version = (info?["MokeReleaseVersion"] as? String ?? "")
             .split(whereSeparator: { !$0.isNumber }).compactMap { UInt16($0) } + [0, 0, 0, 0]

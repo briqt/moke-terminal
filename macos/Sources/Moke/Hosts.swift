@@ -30,7 +30,7 @@ extension Dictionary where Key == String, Value == Any {
 
 /// The shared sentence for a code, or nil for one without.
 func sharedText(_ code: String) -> String? {
-    let chinese = Bundle.main.preferredLocalizations.first?.hasPrefix("zh") == true
+    let chinese = Bundle.moke.preferredLocalizations.first?.hasPrefix("zh") == true
     let bytes = Array(code.utf8)
     return bytes.withUnsafeBufferPointer { input in
         var result = [UInt16](repeating: 0, count: 256)
