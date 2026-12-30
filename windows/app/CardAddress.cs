@@ -14,8 +14,9 @@ public sealed partial class MainWindow
     {
         var line = Columns(2);
         line.RowSpacing = 2;
-        var endpoint = new TextBlock { Style = StyleFor("Subtle"), Text = address };
-        var via = new TextBlock { Style = StyleFor("Subtle"), Text = route };
+        // The parent button keeps the full accessible name and tooltip.
+        var endpoint = new TextBlock { Style = StyleFor("Subtle"), Text = address, TextTrimming = TextTrimming.CharacterEllipsis };
+        var via = new TextBlock { Style = StyleFor("Subtle"), Text = route, TextTrimming = TextTrimming.CharacterEllipsis };
         Cell(line, endpoint, 0);
         Cell(line, via, 1);
         var probe = new TextBlock { Style = StyleFor("Subtle") };
@@ -50,6 +51,7 @@ public sealed partial class MainWindow
         {
             double width = e.NewSize.Width;
             if (width <= 0) return;
+            probe.Language = line.Language;
             bool below = Native.moke_route_below(width, Width(address), Width(route), line.ColumnSpacing) != 0;
             if (below && line.RowDefinitions.Count == 1)
                 line.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
