@@ -27,21 +27,22 @@ public sealed partial class MainWindow
         if (state != "failed") Withdraw("upload.failed", row);
         if (state is "closed" or "asking" or "failed") Withdraw("upload", row);
         var files = value.Field("files").ValueKind == JsonValueKind.Array ? value.Field("files").EnumerateArray().ToArray() : [];
+        int count = value.Int("count", files.Length);
         void Decide(string action) => DecideUpload(row.Id, token, action);
         switch (state)
         {
             case "reading":
                 Notify(NoticeKind.Offer, "upload", Strings.PreparingUpload, row, actions: (Strings.Cancel, () => Decide("close")));
                 break;
-            case "asking": AskUpload(row, token, files, (long)value.Number("total")); break;
+            case "asking": AskUpload(row, value, files, count); break;
             case "sending":
                 long total = (long)value.Number("total");
-                Notify(NoticeKind.Offer, "upload", Strings.Uploading(files.Length, files.Length > 0 ? files[0].Str("name") : "",
+                Notify(NoticeKind.Offer, "upload", Strings.Uploading(count, files.Length > 0 ? files[0].Str("name") : "",
                     total > 0 ? (int)((long)value.Number("sent") * 100 / total) : 0), row, actions: (Strings.Cancel, () => Decide("close")));
                 break;
             case "sent":
-                Notify(NoticeKind.Offer, "upload", Strings.Uploaded(files.Length), row,
-                    close: () => Decide("close"), actions: (Strings.InsertPath(files.Length), () => Decide("insert")));
+                Notify(NoticeKind.Offer, "upload", Strings.Uploaded(count), row,
+                    close: () => Decide("close"), actions: (Strings.InsertPath(count), () => Decide("insert")));
                 break;
             case "failed":
                 Notify(NoticeKind.Offer, "upload.failed", Strings.Notice("upload", value.Str("code")), row,
@@ -70,12 +71,13 @@ public sealed partial class MainWindow
         InterruptedUpload.Children.Add(close);
     }
 
-    private void AskUpload(SessionRow row, ulong token, JsonElement[] files, long total)
+    private void AskUpload(SessionRow row, JsonElement value, JsonElement[] files, int count)
     {
+        ulong token = value.Number("token");
         var remote = row.Remote!;
         // Over the end of the page that has room beside the current line.
         bool low = attached && Native.moke_strip(host.Handle, bound,
-            (uint)Math.Ceiling(234 * Root.XamlRoot.RasterizationScale), -1) == 1;
+            (uint)Math.Ceiling(251 * Root.XamlRoot.RasterizationScale), -1) == 1;
         var prompt = new PastePrompt(row.Id, token, remote.Attempt, remote.PaneSample, inputEpoch, low ? int.MaxValue : 10, true);
         if (row != current || !CanConfirm(prompt))
         {
@@ -85,9 +87,8 @@ public sealed partial class MainWindow
         ClearPaste();
         pendingPaste = prompt;
         PasteTitle.Text = Strings.AskUpload(remote.Target.Label);
-        PasteNote.Text = remote.Target.Destination(false) + " · " + Strings.FileCount(files.Length, total);
-        const int most = 5;
-        foreach (var file in files.Take(files.Length > most ? most - 1 : most))
+        PasteNote.Text = value.Str("destination") + " · " + Strings.FileCount(count, (long)value.Number("total"));
+        foreach (var file in files)
         {
             var line = new Grid { ColumnSpacing = 16, MinHeight = 17 };
             line.ColumnDefinitions.Add(new ColumnDefinition());
@@ -99,7 +100,7 @@ public sealed partial class MainWindow
             line.Children.Add(size);
             PastePreview.Children.Add(line);
         }
-        if (files.Length > most) PreviewMore(Strings.MoreFiles(files.Length - most + 1));
+        if (count > files.Length) PreviewMore(Strings.MoreFiles(count - files.Length));
         ShowPaste(prompt, Strings.Upload);
     }
 }

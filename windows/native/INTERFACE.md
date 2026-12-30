@@ -353,16 +353,17 @@ the session, without another login. The files get private access rights in
 each and without a return.
 
 The `upload` event is the whole state of the one batch a view can have. A
-newer token replaces an older one.
+newer token replaces an older one. The preview in `files` contains up to five
+items. Both `count` and `total` cover the entire batch.
 
 ```json
-{"event":"upload","view":2,"value":{"token":3,"state":"sending","code":"","files":[{"name":"a.png","size":52431}],"sent":32768,"total":52431}}
+{"event":"upload","view":2,"value":{"token":3,"state":"sending","code":"","count":1,"files":[{"name":"a.png","size":52431}],"sent":32768,"total":52431}}
 ```
 
 - `reading`: the files are looked up or the picture is converted, and that
   takes longer than 400 ms. Offer `close`.
-- `asking`: show the files, their sizes and the target. Answer with `confirm`
-  or `close`.
+- `asking`: show the files, their sizes, the remaining count and the target
+  in `destination`. Answer with `confirm` or `close`.
 - `sending`: show the progress with a way to `close`. A batch of less than
   400 ms sends no progress.
 - `sent`: the files arrived, but the window was not in front by then, or

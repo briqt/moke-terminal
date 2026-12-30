@@ -106,6 +106,9 @@ impl Window {
                     files.append(&row);
                 }
             }
+            if let Some(more) = data["more"].as_str() {
+                files.append(&gtk::Label::builder().label(more).xalign(0.).build());
+            }
             let scroll = gtk::ScrolledWindow::builder()
                 .child(&files)
                 .hscrollbar_policy(gtk::PolicyType::Never)

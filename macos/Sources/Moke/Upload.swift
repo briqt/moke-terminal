@@ -40,6 +40,10 @@ import CMoke
                 row.setContentCompressionResistancePriority(.defaultLow, for:.horizontal)
                 files.addArrangedSubview(row)
             }
+            let more = data.string("more")
+            if !more.isEmpty {
+                files.addArrangedSubview(NSTextField(labelWithString:more))
+            }
             scroll.drawsBackground = false
             scroll.hasVerticalScroller = true
             scroll.documentView = files

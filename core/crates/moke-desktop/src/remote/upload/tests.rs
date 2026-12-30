@@ -256,3 +256,48 @@ fn every_failure_has_a_reason_somebody_can_read() {
         }
     }
 }
+
+#[test]
+fn only_the_preview_is_limited_to_five_files() {
+    for count in [1, 5, 6, 1000] {
+        let items = (0..count)
+            .map(|i| Item {
+                path: String::new(),
+                name: format!("{i}.txt"),
+                size: 3,
+            })
+            .collect();
+        let current = Current {
+            token: 1,
+            batch: Batch { items, keep: None },
+            stage: Stage::Asking,
+        };
+        let Report::State(state) = report(&current, 0) else {
+            panic!("missing preview")
+        };
+        let preview = state["files"].as_array().unwrap();
+        assert_eq!(preview.len(), count.min(5));
+        assert_eq!(
+            preview.last().unwrap()["name"],
+            format!("{}.txt", count.min(5) - 1)
+        );
+        assert_eq!(state["count"], count);
+        assert_eq!(state["total"], 3 * count);
+    }
+}
+
+#[test]
+fn the_upload_destination_has_one_pair_of_brackets_for_ipv6() {
+    for (address, expected) in [
+        ("example.org", "dev@example.org:22"),
+        ("2001:db8::1", "dev@[2001:db8::1]:22"),
+        ("[2001:db8::1]", "dev@[2001:db8::1]:22"),
+    ] {
+        let endpoint = moke_domain::RouteEndpoint {
+            username: "dev".into(),
+            address: address.into(),
+            port: 22,
+        };
+        assert_eq!(destination(&endpoint), expected);
+    }
+}

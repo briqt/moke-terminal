@@ -257,10 +257,16 @@ impl Hub {
         if !login.host.target.host.telnet {
             v.uploads.get_or_insert_with(|| {
                 let shared = self.shared.clone();
+                let destination = moke_desktop::remote::upload::destination(&to.host.endpoint);
                 Uploads::new(
                     kernel,
                     Arc::new(move |report| match report {
-                        Report::State(state) => shared.events.notify(view, "upload", state),
+                        Report::State(mut state) => {
+                            if state["state"] == "asking" {
+                                state["destination"] = destination.as_str().into();
+                            }
+                            shared.events.notify(view, "upload", state)
+                        }
                         Report::Refused(code) => {
                             let code = json!(format!("upload.{code}"));
                             shared.events.notify(view, "error", code)

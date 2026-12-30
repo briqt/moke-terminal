@@ -30,6 +30,20 @@ use tokio::sync::watch;
 const QUIET: Duration = Duration::from_millis(400);
 const STEP: Duration = Duration::from_millis(200);
 
+/// Always show the port and keep it distinct from an IPv6 address.
+pub fn destination(endpoint: &moke_domain::RouteEndpoint) -> String {
+    let moke_domain::RouteEndpoint {
+        username,
+        address,
+        port,
+    } = endpoint;
+    if address.contains(':') && !address.starts_with('[') {
+        format!("{username}@[{address}]:{port}")
+    } else {
+        format!("{username}@{address}:{port}")
+    }
+}
+
 /// One regular file of this computer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Item {
@@ -463,6 +477,7 @@ fn report(current: &Current, sent: u64) -> Report {
     let items = &current.batch.items;
     let files: Vec<_> = items
         .iter()
+        .take(5)
         .map(|item| json!({"name": display_label(&item.name), "size": item.size}))
         .collect();
     let (state, code) = match &current.stage {
@@ -473,7 +488,7 @@ fn report(current: &Current, sent: u64) -> Report {
         Stage::Failed(code) => ("failed", *code),
     };
     Report::State(json!({
-        "token": current.token, "state": state, "code": code, "files": files,
+        "token": current.token, "state": state, "code": code, "files": files, "count": items.len(),
         "sent": sent, "total": items.iter().map(|item| item.size).sum::<u64>(),
     }))
 }

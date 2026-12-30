@@ -68,8 +68,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         let desktop = self.desktop;
         let zh = self.locale.starts_with("zh");
         let slot = self.uploads.entry(view).or_insert_with(|| {
-            let e = &target.host.endpoint;
-            let destination = format!("{}@{}:{}", e.username, e.address, e.port);
+            let destination = crate::remote::upload::destination(&target.host.endpoint);
             let uploads = Uploads::new(
                 desktop,
                 Arc::new(move |report| {
@@ -152,7 +151,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
 
 fn describe(data: &mut Value, destination: &str, zh: bool) {
     let tr = |en, cn| if zh { cn } else { en };
-    let count = data["files"].as_array().map_or(0, Vec::len);
+    let count = data["count"].as_u64().unwrap_or_default();
     let total = data["total"].as_u64().unwrap_or_default();
     let sent = data["sent"].as_u64().unwrap_or_default();
     let progress = sent
@@ -162,6 +161,18 @@ fn describe(data: &mut Value, destination: &str, zh: bool) {
         .min(100);
     let (title, action, button) = match data["state"].as_str() {
         Some("asking") => {
+            let shown = data["files"].as_array().map_or(0, Vec::len);
+            let more = count.saturating_sub(shown as u64);
+            if more > 0 {
+                data["more"] = if zh {
+                    format!("还有 {more} 个文件")
+                } else if more == 1 {
+                    "1 more file".to_owned()
+                } else {
+                    format!("{more} more files")
+                }
+                .into();
+            }
             let title = if zh {
                 format!("上传到 {destination}？")
             } else {

@@ -2028,8 +2028,8 @@ fn upload_clipboard() {
     let shape = (screen.width(), screen.height());
     let path = dir.join("中文 sample.txt");
     fs::write(&path, "sample").unwrap();
-    let offer = || {
-        let files = gdk::FileList::from_array(&[gio::File::for_path(&path)]);
+    let offer = |paths: &[gio::File]| {
+        let files = gdk::FileList::from_array(paths);
         let files = gdk::ContentProvider::for_value(&files.to_value());
         let text = gdk::ContentProvider::for_value(&path.to_str().unwrap().to_value());
         screen
@@ -2052,14 +2052,21 @@ fn upload_clipboard() {
             .unwrap()
             .emit_clicked();
     };
-    offer();
+    let batch: Vec<_> = (1..=7)
+        .map(|i| {
+            let item = dir.join(format!("sample {i}.txt"));
+            fs::write(&item, "sample").unwrap();
+            gio::File::for_path(item)
+        })
+        .collect();
+    offer(&batch);
     until("upload preview", || bar.is_visible());
     capture(&ui, &dir, "upload.png");
     assert_eq!(shape, (screen.width(), screen.height()));
     assert!(screen.has_focus() && !screen.output().contains(path.to_str().unwrap()));
     decide(false);
     until("cancel", || !bar.is_visible());
-    offer();
+    offer(&[gio::File::for_path(&path)]);
     until("confirm", || bar.is_visible());
     decide(true);
     until("remote path", || {

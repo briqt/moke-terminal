@@ -88,7 +88,7 @@ public sealed partial class MainWindow
     {
         if (pendingPaste is not { } prompt) return;
         PasteCard.Width = Math.Clamp(Panel.ActualWidth - 28, 1, 560);
-        double top = Math.Clamp(prompt.Top, 10, Math.Max(10, Panel.ActualHeight - 224));
+        double top = Math.Clamp(prompt.Top, 10, Math.Max(10, Panel.ActualHeight - (prompt.Upload ? 241 : 224)));
         PasteCard.Margin = new Thickness(14, top, 14, 10);
     }
 

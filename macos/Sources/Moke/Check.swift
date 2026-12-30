@@ -448,10 +448,17 @@ import Network
                 button.invoke()
             }
             let shape = workspace.terminal.frame
+            let batch = try (1...7).map { index in
+                let file = home.appendingPathComponent("sample \(index).txt")
+                try Data("sample".utf8).write(to:file)
+                return file.path
+            }
             workspace.windowDidResignKey(Notification(name:NSWindow.didResignKeyNotification))
-            workspace.terminal.receive(.files([sample.path]))
+            workspace.terminal.receive(.files(batch))
             try wait("file preview") { row.upload?.string("state") == "asking" }
             try require(!workspace.terminal.acceptsInput && workspace.uploadPanel != nil, "inactive file preview")
+            try require((row.upload?["files"] as? [Payload])?.count == 5 && row.upload?.number("count") == 7 &&
+                        row.upload?.string("more").contains("2") == true, "bounded file preview")
             try require(shape == workspace.terminal.frame && workspace.window.firstResponder === workspace.terminal, "stable grid and responder")
             try capture(workspace,directory.appendingPathComponent("upload.png"))
             workspace.windowDidBecomeKey(Notification(name:NSWindow.didBecomeKeyNotification))

@@ -22,7 +22,7 @@ internal static partial class Strings
     internal static string UploadTo(string host) => Zh ? $"上传到 {host}" : $"Upload to {host}";
     internal static string AskUpload(string host) => UploadTo(host) + (Zh ? "？" : "?");
     internal static string FileCount(int count, long bytes) => (Zh ? $"{count} 个文件，共 " : count == 1 ? "1 file, " : $"{count} files, ") + FileSize(bytes);
-    internal static string MoreFiles(int count) => Zh ? $"… 另有 {count} 个文件" : count == 1 ? "… 1 more file" : $"… {count} more files";
+    internal static string MoreFiles(int count) => Zh ? $"还有 {count} 个文件" : count == 1 ? "1 more file" : $"{count} more files";
     internal static string PreparingUpload => Zh ? "正在准备上传" : "Preparing the upload";
     // The width stays while the number grows.
     internal static string Uploading(int count, string name, int percent) =>
