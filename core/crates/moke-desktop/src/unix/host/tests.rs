@@ -1894,3 +1894,46 @@ fn delayed_clipboard_reads_keep_mixed_input_in_order_and_discard_an_orphaned_ret
     }
     p.quit();
 }
+
+#[test]
+fn network_commands_preserve_the_selection_without_echoing_the_password() {
+    let _binding = crate::network::TEST_BINDING.lock().unwrap();
+    let mut p = Probe::new("network");
+    assert_eq!(
+        p.call(json!({"op":"networkStatus"}))["data"]["state"],
+        "closed"
+    );
+    let opened = p.call(json!({"op":"networkOpen"}));
+    assert_eq!(opened["status"], "ok", "{opened}");
+    assert_eq!(p.call(json!({"op":"networkOpen"}))["code"], "busy");
+    let saved = p.call(json!({"op":"networkSave","name":"Office","kind":"PROXY",
+        "proxyHost":"proxy.invalid","proxyPort":1080,"proxyType":"SOCKS5",
+        "username":"guest","password":"private value"}));
+    assert_eq!(saved["status"], "ok");
+    let list = p.call(json!({"op":"networkList"}));
+    assert!(!list.to_string().contains("private value"));
+    let row = &list["data"]["items"][0];
+    assert_eq!(row["hasPassword"], true);
+    assert_eq!(row["id"], saved["data"]["id"]);
+    let host = p.call(json!({"op":"saveHost","address":"target.invalid","port":22,
+        "user":"guest","tmux":false,"auth":"password","networkId":row["id"]}));
+    assert_eq!(host["status"], "ok");
+    assert_eq!(
+        p.call(json!({"op":"hosts"}))["data"]["hosts"][0]["networkId"],
+        row["id"]
+    );
+    assert_eq!(
+        p.call(json!({"op":"networkStatus"}))["data"]["state"],
+        "idle"
+    );
+    assert_eq!(
+        p.call(json!({"op":"networkDelete","id":row["id"],"stamp":"old"}))["code"],
+        "conflict"
+    );
+    assert_eq!(p.call(json!({"op":"networkClose"}))["status"], "ok");
+    assert_eq!(
+        p.call(json!({"op":"networkStatus"}))["data"]["state"],
+        "closed"
+    );
+    p.quit();
+}

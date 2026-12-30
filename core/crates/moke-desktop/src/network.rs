@@ -3,8 +3,14 @@
 
 //! One desktop network root, its identity store and its optional helper.
 //! The kernel owns login, retirement, deadlines and lease accounting.
+mod commands;
+pub use commands::Command;
 mod identity;
 mod process;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod unix;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) use unix::executable;
 mod wire;
 use identity::Identities;
 pub use identity::Vault;
@@ -500,6 +506,10 @@ fn phase(value: TailnetPhase) -> &'static str {
         TailnetPhase::Active => "active",
     }
 }
+
+// These integration tests bind a real kernel and share its process scope.
+#[cfg(test)]
+pub(crate) static TEST_BINDING: Mutex<()> = Mutex::new(());
 
 #[cfg(test)]
 mod tests;

@@ -258,7 +258,11 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                         .as_ref()
                         .is_some_and(|t| key == crate::remote::sessions::projection::key(t))
                 });
-                if valid && compatible && !link.changed() {
+                if valid
+                    && compatible
+                    && !link.changed()
+                    && !self.desktop.networks.revoked(&link.host)
+                {
                     let command = (id, c.command.cancel.clone());
                     let found = Found::Staged(link.clone());
                     match Pane::open(self, view, command, found, false).await {
@@ -467,7 +471,13 @@ pub(super) mod tests {
         let (tx, _rx) = mpsc::channel(256);
         desktop.handle().block_on(async {
             desktop.port.tmux_start().await.unwrap();
-            let mut w = Window::new(&desktop, &shared, tx, profile::Options::open(None));
+            let mut w = Window::new(
+                &desktop,
+                &shared,
+                tx,
+                profile::Options::open(None),
+                Access::new(|| None),
+            );
             w.isolated_home = Some(home.clone());
             w.look = Some((true, false));
             act(&mut w).await;

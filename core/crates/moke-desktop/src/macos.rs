@@ -99,7 +99,7 @@ unsafe extern "C" fn moke_create(
                 debug: cfg!(debug_assertions),
             }),
         };
-        Host::with_profile(
+        Host::with_data(
             Signal(wake, context),
             locale,
             isolated,
@@ -118,7 +118,7 @@ unsafe extern "C" fn moke_create(
                     Ok(key)
                 })
                 .ok()
-                .map(|s| s.into_store())
+                .map(|s| crate::unix::storage::ProfileData::Saved(std::sync::Arc::new(s)))
             },
         )
         .ok()

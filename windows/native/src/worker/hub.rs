@@ -521,16 +521,17 @@ impl Hub {
                 }
             }
             Message::NetworkSave(id, args, secret, cancel) => {
-                let networks = kernel.networks.clone();
-                let shared = self.shared.clone();
-                let catalog = kernel.catalog.clone();
-                tokio::spawn(async move {
-                    let result = match networks.active() {
-                        Ok(network) => catalog.save_network(&network, &args, secret, &cancel).await,
-                        Err(code) => Err(code),
-                    };
-                    shared.events.complete(id, result.map(Some));
-                });
+                self.network(
+                    kernel,
+                    Job {
+                        id,
+                        view: 0,
+                        op: Op::NetworkSave,
+                        args,
+                        cancel,
+                    },
+                    Some(secret),
+                );
             }
             Message::SaveKey(id, input, cancel) => {
                 let shared = self.shared.clone();
@@ -689,7 +690,7 @@ impl Hub {
             | Op::NetworkWatch
             | Op::NetworkLoginUrl
             | Op::NetworkCancel => {
-                self.network(kernel, job);
+                self.network(kernel, job, None);
                 return Ok(None);
             }
             Op::Info => {

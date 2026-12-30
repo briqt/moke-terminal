@@ -5,6 +5,9 @@
 //! generated or stored next to the ciphertext.
 #[path = "../blocks.rs"]
 mod blocks;
+mod network;
+pub(crate) use network::Access;
+pub use network::ProfileData;
 
 use super::directory::FileLock;
 use crate::control::Store;
@@ -32,6 +35,7 @@ use zeroize::Zeroizing;
 type Unlock = dyn Fn(bool) -> io::Result<Zeroizing<[u8; 32]>> + Send + Sync;
 
 pub struct Storage {
+    path: std::path::PathBuf,
     directory: File,
     profile: File,
     name: CString,
@@ -149,6 +153,7 @@ impl Storage {
         let directory = at(&profile, &name, libc::O_RDONLY | libc::O_DIRECTORY)?;
         check(&directory, true)?;
         Ok(Self {
+            path: path.to_owned(),
             profile,
             directory,
             name,
@@ -186,7 +191,11 @@ impl Storage {
             // lost key for saved hosts must not create a second trust key.
             let proof = if seal {
                 let mut existing = None;
-                for (_, name) in blocks::FILES {
+                for name in blocks::FILES
+                    .map(|(_, n)| n)
+                    .into_iter()
+                    .chain([network::NODE])
+                {
                     if let Some(bytes) = self.read(name)? {
                         existing = Some((name, bytes));
                         break;

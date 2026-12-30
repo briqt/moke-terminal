@@ -5,39 +5,31 @@ use super::*;
 use moke_desktop::windows::storage::Storage;
 
 impl Hub {
-    pub(super) fn network(&self, kernel: &Kernel, job: Job) {
+    pub(super) fn network(
+        &self,
+        kernel: &Kernel,
+        job: Job,
+        secret: Option<moke_desktop::remote::InputText>,
+    ) {
         let shared = self.shared.clone();
         let networks = kernel.networks.clone();
         let catalog = kernel.catalog.clone();
         tokio::spawn(async move {
-            let result = if job.cancel.load(Ordering::Acquire) {
-                Err("cancelled")
-            } else {
-                match job.op {
-                    Op::NetworkOpen => networks
-                        .open(|| {
-                            let storage = match preferences::test_home() {
-                                Some(home) => Storage::open_profile(&home),
-                                None => Storage::open(),
-                            }?;
-                            storage.network_options()
-                        })
-                        .await
-                        .map(|()| json!({})),
-                    Op::NetworkClose => networks.close(shared.deadline()).await.map(|()| json!({})),
-                    Op::NetworkStatus => networks.status().await,
-                    Op::NetworkList => catalog.network_list().await,
-                    Op::NetworkDelete | Op::NetworkLogout => match networks.active() {
-                        Ok(_) => {
-                            catalog
-                                .retire_network(&job.args, job.op == Op::NetworkLogout, &job.cancel)
-                                .await
-                        }
-                        Err(code) => Err(code),
-                    },
-                    _ => operation(&networks, job.op, &job.args).await,
-                }
+            let command = moke_desktop::network::Command {
+                op: job.op,
+                args: &job.args,
+                secret,
+                cancelled: &job.cancel,
             };
+            let result = networks
+                .command(&catalog, command, shared.deadline(), || {
+                    match preferences::test_home() {
+                        Some(home) => Storage::open_profile(&home),
+                        None => Storage::open(),
+                    }?
+                    .network_options()
+                })
+                .await;
             shared.events.complete(job.id, result.map(Some));
         });
     }
@@ -66,42 +58,6 @@ impl Hub {
                 self.shared.events.notify(view.id, "exit", Value::Null);
             }
         }
-    }
-}
-
-async fn operation(
-    networks: &moke_desktop::network::Networks,
-    op: Op,
-    args: &Value,
-) -> Result<Value> {
-    let network = networks.active()?;
-    if op == Op::NetworkWatch {
-        network.watch(args["on"] == true).await;
-        return Ok(json!({}));
-    }
-    let id = args["id"].as_str().ok_or("invalid")?;
-    match op {
-        Op::NetworkDevices => {
-            let devices = network.devices(id).await.map_err(|e| e.as_str())?;
-            Ok(
-                json!({"items":devices.iter().map(|d|json!({"id":d.id,"name":d.name(),"address":d.address(),"online":d.online,"os":d.os})).collect::<Vec<_>>()}),
-            )
-        }
-        Op::NetworkLoginUrl => {
-            let url = network
-                .login_url(
-                    id,
-                    args["attempt"].as_u64().ok_or("invalid")?,
-                    args["auto"] == true,
-                )
-                .await;
-            Ok(json!({"url":url}))
-        }
-        Op::NetworkCancel => {
-            network.cancel_attempt(id, args["attempt"].as_u64().ok_or("invalid")?);
-            Ok(json!({}))
-        }
-        _ => Err("invalid"),
     }
 }
 

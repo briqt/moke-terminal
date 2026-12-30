@@ -44,12 +44,25 @@ fn launch(program: &Path, temp: &Path) -> io::Result<Process> {
     if !program.is_absolute() || !temp.is_absolute() {
         return Err(io::ErrorKind::InvalidInput.into());
     }
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    let helper = if cfg!(test) && program != super::executable()? {
+        // Unit tests exercise blocked and malformed pipes with small fixtures.
+        None
+    } else {
+        Some(super::unix::Helper::open(program)?)
+    };
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    let mut command = Command::new(helper.as_ref().map_or(program, |h| &h.path));
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     let mut command = Command::new(program);
+    #[cfg(unix)]
+    command.env_clear();
     command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .current_dir(temp);
+    #[cfg(not(unix))]
     for (key, _) in std::env::vars_os() {
         if key
             .to_string_lossy()
@@ -71,6 +84,10 @@ fn launch(program: &Path, temp: &Path) -> io::Result<Process> {
     };
     #[cfg(windows)]
     job::assign(&process._job, &process.child)?;
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    if let Some(helper) = helper {
+        helper.confirm(program)?;
+    }
     Ok(process)
 }
 

@@ -96,11 +96,15 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         } else {
             let catalog = self.desktop.catalog.clone();
             let networks = self.desktop.networks.clone();
+            let data = self.data.clone();
             let (reference, old) = (reference.clone(), old.cloned());
             tokio::spawn(async move {
                 let found = guarded(async move {
                     let host = catalog.opening(&reference, old.as_ref(), fallback).await?;
-                    networks.check_host(&host.target).await?;
+                    if host.target.network.is_some() {
+                        network::ensure(&networks, data).await?;
+                        networks.check_host(&host.target).await?;
+                    }
                     Ok(Found::Host(Box::new(host)))
                 })
                 .await;
@@ -133,6 +137,11 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             // Something else stands there now, which this says nothing about.
             return self.shared.events.complete_open(view, id, Err("cancelled"));
         }
+        // A revocation may have reached the window before this lookup.
+        let found = match found {
+            Ok(Found::Host(host)) if self.desktop.networks.revoked(&host) => Err("ROUTE_CHANGED"),
+            other => other,
+        };
         let found = match found {
             Ok(found) => found,
             Err(code) => {

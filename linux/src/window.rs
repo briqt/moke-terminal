@@ -221,17 +221,18 @@ impl Window {
         let profile = home.is_none().then(Profile::default);
         let desktop = crate::storage::desktop_profile(home.as_deref());
         let storage = profile.clone();
-        let host =
-            Host::with_profile(
-                Bell(writer),
-                locale,
-                home,
-                Some(desktop),
-                move || match &storage {
-                    Some(storage) => storage.open(),
-                    None => Some(moke_desktop::unix::storage::temporary()),
-                },
-            )?;
+        let host = Host::with_data(
+            Bell(writer),
+            locale,
+            home,
+            Some(desktop),
+            move || match &storage {
+                Some(storage) => storage.open(),
+                None => Some(moke_desktop::unix::storage::ProfileData::Temporary(
+                    moke_desktop::unix::storage::temporary(),
+                )),
+            },
+        )?;
         let screen = Terminal::new();
         let grid = screen.grid();
         let window = adw::ApplicationWindow::builder()

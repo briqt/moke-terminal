@@ -230,6 +230,7 @@ fn options(executable: PathBuf, temp: PathBuf) -> Options {
 
 #[test]
 fn opening_and_expired_calls_do_not_start_a_process() {
+    let _binding = crate::network::TEST_BINDING.lock().unwrap();
     let d = desktop();
     d.handle().block_on(async {
         tokio::time::timeout(Duration::from_secs(8), async {
@@ -278,6 +279,7 @@ fn opening_and_expired_calls_do_not_start_a_process() {
 #[test]
 #[ignore = "requires a bridge connected to the local control fixture"]
 fn desktop_tailnet() {
+    let _binding = crate::network::TEST_BINDING.lock().unwrap();
     use moke_domain::network::codes::NetCode;
     use moke_kernel::network::{Boxed, Grant, Holder, HolderKind, Review};
     use std::io::{Read, Write};
@@ -444,6 +446,7 @@ fn desktop_tailnet() {
 #[test]
 #[ignore = "run under the parent lifetime fixture with an isolated profile"]
 fn windows_bridge_host() {
+    let _binding = crate::network::TEST_BINDING.lock().unwrap();
     use crate::windows::storage::Storage;
     use std::io::{BufRead, Write};
     let profile = PathBuf::from(std::env::var_os("MOKE_TEST_HOME").unwrap());

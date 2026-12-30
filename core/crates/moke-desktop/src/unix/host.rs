@@ -10,6 +10,7 @@ mod content;
 mod find;
 mod links;
 mod mouse;
+mod network;
 mod open;
 mod operations;
 mod pane;
@@ -22,7 +23,10 @@ mod transport;
 pub use reads::ClipboardData;
 mod uploads;
 mod work;
-use super::{Foreground, Launch};
+use super::{
+    Foreground, Launch,
+    storage::{Access, ProfileData},
+};
 pub use crate::pointer::{Pointer, PointerAction};
 use crate::{
     control::Desktop,
@@ -238,6 +242,19 @@ impl<W: Wake + Send + Sync + 'static> Host<W> {
         profile: Option<Profile>,
         open: impl Fn() -> Option<crate::control::Store> + Send + Sync + 'static,
     ) -> std::io::Result<Self> {
+        Self::with_data(wake, locale, isolated_home, profile, move || {
+            open().map(ProfileData::Temporary)
+        })
+    }
+
+    pub fn with_data(
+        wake: W,
+        locale: String,
+        isolated_home: Option<PathBuf>,
+        profile: Option<Profile>,
+        open: impl Fn() -> Option<ProfileData> + Send + Sync + 'static,
+    ) -> std::io::Result<Self> {
+        let data = Access::new(open);
         let shared = Arc::new(Shared::new(wake));
         let (tx, rx) = mpsc::channel(256);
         let worker = thread::Builder::new().name("moke-desktop".into()).spawn({
@@ -248,7 +265,10 @@ impl<W: Wake + Send + Sync + 'static> Host<W> {
                     let options = profile::Options::open(profile);
                     let desktop = Desktop::new(
                         |kernel| Catalog::open_with_profile(kernel, isolated_home.clone()),
-                        open,
+                        {
+                            let data = data.clone();
+                            move || data.store()
+                        },
                     );
                     let home = isolated_home
                         .clone()
@@ -262,7 +282,7 @@ impl<W: Wake + Send + Sync + 'static> Host<W> {
                     std::panic::catch_unwind(guard).and_then(|(options, desktop, home)| {
                         let runtime = desktop.handle().clone();
                         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                            let mut window = Window::new(&desktop, &shared, tx, options);
+                            let mut window = Window::new(&desktop, &shared, tx, options, data);
                             window.home = home;
                             window.locale = locale;
                             window.isolated_home = isolated_home;
@@ -310,7 +330,7 @@ impl<W: Wake + Send + Sync + 'static> Host<W> {
             prompt,
             key,
             password,
-            network_password: None,
+            network_password,
         }) = Request::parse(json)
         else {
             return INVALID;
@@ -330,7 +350,7 @@ impl<W: Wake + Send + Sync + 'static> Host<W> {
             view,
             args,
             prompt,
-            password,
+            password: password.or(network_password),
             key,
             cancel,
         }));
@@ -436,6 +456,7 @@ impl<W> Drop for Host<W> {
 struct Window<'a, W> {
     desktop: &'a Desktop,
     options: profile::Options,
+    data: Access,
     /// Hosts and keys, and settings and reports, each in the order of the requests.
     directory: work::Line,
     settings: work::Line,
@@ -476,6 +497,7 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
         shared: &'a Arc<Shared<W>>,
         tx: mpsc::Sender<Work>,
         options: profile::Options,
+        data: Access,
     ) -> Self {
         Self {
             directory: work::Line::new(desktop.handle()),
@@ -489,6 +511,7 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
             order: Default::default(),
             home: String::new(),
             options,
+            data,
             shared,
             tx,
             locale: String::new(),
@@ -520,6 +543,7 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
         if desktop.port.tmux_start().await.is_err() {
             return;
         }
+        let mut cuts = desktop.networks.cuts();
         let mut config = desktop.catalog.config_changes();
         let mut remote = desktop.sessions.changes();
         let mut directory = desktop.catalog.directory();
@@ -531,6 +555,10 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
                 .min();
             let work = tokio::select! {
                 Ok(()) = remote.changed() => Work::Check,
+                Ok(()) = cuts.changed() => {
+                    self.evict_networks().await;
+                    Work::Check
+                }
                 Ok(()) = directory.changed() => {
                     let new = directory.borrow_and_update().clone();
                     desktop.sessions.directory_changed(&new).await;
@@ -738,6 +766,20 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
             Op::TelnetCoding => self.telnet_coding(&c),
             Op::ControlLogin => self.login_control(c),
             Op::TransportEvent => self.transport_event(&c).await,
+            Op::NetworkOpen
+            | Op::NetworkClose
+            | Op::NetworkStatus
+            | Op::NetworkList
+            | Op::NetworkSave
+            | Op::NetworkDelete
+            | Op::NetworkLogout
+            | Op::NetworkDevices
+            | Op::NetworkWatch
+            | Op::NetworkLoginUrl
+            | Op::NetworkCancel => {
+                self.network(c);
+                Ok(Reply::Later)
+            }
             Op::Open | Op::Restart => self.begin(c).map(|()| Reply::Later),
             Op::Rename => {
                 let p = self.panes.get_mut(&view).ok_or("missing")?;
@@ -1008,6 +1050,7 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
     async fn close(&mut self) {
         // Also when it ended by itself.
         self.shared.shut();
+        self.desktop.networks.seal();
         self.cancel_choices(true).await;
         for s in self.starting.values() {
             s.cancel.store(true, Ordering::Release);
@@ -1032,6 +1075,7 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
             self.desktop.catalog.finish().await;
         };
         tokio::join!(sessions, hosts, settings.finish());
+        let _ = self.desktop.networks.close(self.shared.deadline()).await;
     }
 }
 

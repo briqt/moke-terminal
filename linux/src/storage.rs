@@ -3,10 +3,7 @@
 
 //! The worker invokes storage on a blocking thread. Only the common store
 //! can authorize creation of a key, while holding the profile write lock.
-use moke_desktop::{
-    control::Store,
-    unix::storage::{Storage, temporary},
-};
+use moke_desktop::unix::storage::{ProfileData, Storage, temporary};
 use oo7::{
     dbus::{self, Service, ServiceError},
     zbus,
@@ -46,7 +43,7 @@ impl Profile {
         *self.0.lock().unwrap_or_else(|e| e.into_inner()) = state;
     }
 
-    pub fn open(&self) -> Option<Store> {
+    pub fn open(&self) -> Option<ProfileData> {
         let path = data_directory(
             env::var_os("XDG_DATA_HOME").map(PathBuf::from),
             &gtk::glib::home_dir(),
@@ -56,7 +53,7 @@ impl Profile {
             .ok()
     }
 
-    fn at(&self, path: &Path) -> Result<Store, State> {
+    fn at(&self, path: &Path) -> Result<ProfileData, State> {
         let new = match fs::symlink_metadata(path) {
             Ok(_) => false,
             Err(e) if e.kind() == io::ErrorKind::NotFound => true,
@@ -74,7 +71,7 @@ impl Profile {
                 && fs::symlink_metadata(path).is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
             {
                 self.record(Some(State::Temporary));
-                return Ok(temporary());
+                return Ok(ProfileData::Temporary(temporary()));
             }
         }
         let parent = path.parent().ok_or(State::Disk)?;
@@ -91,7 +88,7 @@ impl Profile {
         })
         .map_err(|_| State::Disk)?;
         self.record(None);
-        Ok(storage.into_store())
+        Ok(ProfileData::Saved(Arc::new(storage)))
     }
 }
 
@@ -279,9 +276,13 @@ mod tests {
         let (tx, rx) = mpsc::sync_channel(1);
         let profile = Profile::default();
         let storage = profile.clone();
-        let host = Host::with_store(Bell(tx), String::new(), Some(home.to_owned()), move || {
-            storage.open()
-        })
+        let host = Host::with_data(
+            Bell(tx),
+            String::new(),
+            Some(home.to_owned()),
+            None,
+            move || storage.open(),
+        )
         .unwrap();
         let deadline = Instant::now() + Duration::from_secs(12);
         assert_eq!(host.command(1, command.to_string().as_bytes()), OK);
