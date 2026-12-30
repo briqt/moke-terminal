@@ -42,7 +42,7 @@ pub(super) struct Hosts {
     pub config_error: RefCell<Option<String>>,
     pub temporary: Cell<bool>,
     rendered: RefCell<Vec<Card>>,
-    pending_draw: Cell<bool>,
+    pub pending_draw: Cell<bool>,
     dragging_scrollbar: Cell<bool>,
 }
 

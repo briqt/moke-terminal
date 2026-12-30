@@ -2431,9 +2431,11 @@ fn hosts_parity() {
     ui.request(json!({"op":"undo","view":second})).unwrap();
     until("back behind the form", || ui.panes.borrow().len() == 2);
     assert!(c.hosts.editing_page() && c.name.text() == "Kept");
+    // The page waits for a list that is being read, and is drawn with it.
+    ui.request_hosts_data();
     ui.show_browse_page();
-    // Its shell arrives after its row.
-    until("counted again", || counted(2));
+    until("list read", || ui.listing.get().is_none());
+    assert!(counted(2));
     c.hosts.back.emit_clicked();
     until("the session that was left", || {
         ui.screen.context().is_some()

@@ -827,7 +827,8 @@ impl Window {
             c.connect.set_sensitive(true);
             c.save.set_sensitive(true);
         }
-        if !c.hosts.editing_page() && (changed || !c.hosts.catalog_drawn.get()) {
+        let waits = !c.hosts.catalog_drawn.get() || c.hosts.pending_draw.get();
+        if !c.hosts.editing_page() && (changed || waits) {
             self.draw_host_cards();
         }
     }
