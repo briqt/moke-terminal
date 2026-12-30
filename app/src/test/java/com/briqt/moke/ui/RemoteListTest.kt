@@ -48,6 +48,7 @@ import kotlin.coroutines.intrinsics.startCoroutineUninterceptedOrReturn
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -166,6 +167,8 @@ class RemoteListTest {
         ServerWithSessions.titles.clear()
         ServerWithSessions.asked.clear()
         app.maintenance?.join()
+        // A test that failed leaves its own behind, which have the same names.
+        app.hostStore.hosts.first().forEach { app.kernelStores.removeHost(it.id) }
         for (it in listOf(host, plain)) assertTrue(app.kernelStores.putHost(it, false) is Saved)
         app.settingsStore.setTmuxScrollSetup(false)
         app.settingsStore.setSessionGroupBy(GroupBy.HOST)
