@@ -126,6 +126,7 @@ internal static unsafe partial class Native
             return document.RootElement.Clone();
         }
     }
+    [LibraryImport(Dll)] internal static partial int moke_menu_point(nint host, ulong view, out int x, out int y);
     [LibraryImport(Dll)] internal static partial int moke_strip(nint host, ulong view, uint reach, int was);
     [LibraryImport(Dll, StringMarshalling = StringMarshalling.Utf8)]
     private static partial int moke_notice(string place, nuint placeLength, string code, nuint codeLength, int attached);

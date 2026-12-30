@@ -55,6 +55,27 @@ pub struct Presented {
 }
 
 impl Presented {
+    /// Bottom left of the cursor cell in the picture actually on screen.
+    pub(super) fn menu_point(&self, size: Size, generation: u64) -> Option<(i32, i32)> {
+        if generation != self.generation || size != self.size || !size.visible() {
+            return None;
+        }
+        let frame = self.frame.upgrade()?;
+        let row = frame.cursor.row - frame.first;
+        if !frame.visible || row < 0 || row as usize >= frame.rows.len() {
+            return None;
+        }
+        let height = i32::from(frame.size.cell_height);
+        let margin = size.px(10) as i32;
+        let bottom = (margin + i32::from(frame.size.rows) * height).min(size.height as i32);
+        let y = margin + (row + 1) * height - self.crop;
+        let x = size.padding() + i32::from(frame.cursor.col) * i32::from(frame.size.cell_width);
+        if y <= margin || y - height >= bottom || x >= size.width as i32 {
+            return None;
+        }
+        Some((x, y.min(bottom - 1)))
+    }
+
     pub fn matches(&self, frame: &Arc<Frame>, crop: i32, size: Size, generation: u64) -> bool {
         self.generation == generation
             && self.size == size

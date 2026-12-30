@@ -87,6 +87,8 @@ int32_t moke_resize(Moke *, uint64_t view, const MokeSize *);
 // Optional composition path. The caller owns the returned ID2D1Device reference.
 int32_t moke_material_device(void **out);
 int32_t moke_material_resize(Moke *, uint64_t view, const MokeSize *, void *surface, uint32_t opacity, uint64_t token);
+// Keyboard menu anchor in panel pixels, or EMPTY without a visible cursor.
+int32_t moke_menu_point(Moke *, uint64_t view, int32_t *x, int32_t *y);
 // Whether a notice reaching that many pixels into the panel goes to its bottom,
 // 1, or its top, 0. Pass its place so far as was, or -1 for a new one.
 int32_t moke_strip(Moke *, uint64_t view, uint32_t reach, int32_t was);

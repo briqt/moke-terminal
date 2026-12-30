@@ -863,7 +863,26 @@ fn the_shown_picture_tells_which_rows_somebody_follows() {
             let mut v = shown(open).await;
             let last = wait_for_line(&mut v, "status").await as u32;
             assert_eq!(v.shared.followed.load(Ordering::Acquire), 2 << 16 | last);
+            let mut scene = v.draw.borrow().clone().unwrap();
+            let anchor = |scene: &graphics::Scene| {
+                graphics::Presented::from(scene).menu_point(v.size, v.generation)
+            };
+            assert_eq!(anchor(&scene), Some((14 + 4 * 8, 10 + 3 * 18)));
+            scene.crop = 7;
+            assert_eq!(anchor(&scene), Some((46, 57)));
+            scene.generation += 1;
+            assert_eq!(anchor(&scene), None);
             v.close(&kernel).await;
+
+            let mut hidden = shown(async |size| {
+                Shell::sample(&kernel, 2, size, b"\x1b[?25lhidden".to_vec()).await
+            })
+            .await;
+            wait_for_line(&mut hidden, "hidden").await;
+            let scene = hidden.draw.borrow().clone().unwrap();
+            let drawn = graphics::Presented::from(&scene);
+            assert_eq!(drawn.menu_point(hidden.size, hidden.generation), None);
+            hidden.close(&kernel).await;
         })
         .await
         .unwrap();

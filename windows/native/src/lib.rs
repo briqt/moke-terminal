@@ -33,11 +33,11 @@ mod timing;
 mod worker;
 
 use colors::{Colors, Look, Rgb};
-use moke_desktop::protocol::{
-    BUSY, CLOSED, Destination, FAILED, INVALID, OK, Op, PANIC, PASS, PREVIEW, VERSION,
-};
 #[cfg(test)]
-use moke_desktop::protocol::{EMPTY, MORE};
+use moke_desktop::protocol::MORE;
+use moke_desktop::protocol::{
+    BUSY, CLOSED, Destination, EMPTY, FAILED, INVALID, OK, Op, PANIC, PASS, PREVIEW, VERSION,
+};
 use protocol::{Events, Wake};
 use std::{
     ffi::c_void,
@@ -988,6 +988,23 @@ unsafe fn resize(
         })
     }
 }
+/// Keyboard menu anchor, relative to the current panel in physical pixels.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn moke_menu_point(h: *mut Host, view: u64, x: *mut i32, y: *mut i32) -> i32 {
+    unsafe {
+        enter(h, |h| {
+            if view == 0 || view != h.view || x.is_null() || y.is_null() {
+                return INVALID;
+            }
+            let Some(point) = h.shared.presented().menu_point(h.size, h.generation) else {
+                return EMPTY;
+            };
+            (*x, *y) = point;
+            OK
+        })
+    }
+}
+
 /// Whether a notice over the panel goes to its bottom, 1, or its top, 0. BUSY
 /// before a picture of this view tells.
 #[unsafe(no_mangle)]

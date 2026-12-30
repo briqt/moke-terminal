@@ -44,6 +44,11 @@ Append uint32 clicks to MokePointer. Supply system click count on left DOWN.
 The native layer handles Shift extension, copy-on-select and direct right clicks.
 PASS on right DOWN opens the menu. Shift+right always opens it locally.
 
+For the keyboard menu, call `moke_menu_point(host, view, &x, &y)`. On OK,
+the bottom left of the displayed cursor cell is in physical pixels relative
+to the panel. Convert to logical units before opening the menu. EMPTY means
+the panel has no current picture with a visible cursor. Use the panel center.
+
 A program that asked for the mouse gets the left button, drags and the
 wheel. With Shift they stay in the terminal. In a remote session opened here,
 drags, double and triple clicks also select in the terminal while the single

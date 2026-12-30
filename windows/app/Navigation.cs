@@ -437,7 +437,14 @@ public sealed partial class MainWindow
             WindowKey.TerminalMenu => () =>
             {
                 long epoch = inputEpoch;
-                DispatcherQueue.TryEnqueue(() => { if (focus && epoch == inputEpoch && !host.Closing) ShowMenu(new Point(16, 12)); });
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (!focus || epoch != inputEpoch || host.Closing || !CanType) return;
+                    double scale = Panel.XamlRoot.RasterizationScale;
+                    var status = Native.moke_menu_point(host.Handle, bound, out int x, out int y);
+                    if (status == Native.Empty) ShowMenu(new Point(Panel.ActualWidth / 2, Panel.ActualHeight / 2));
+                    else if (host.Check(status)) ShowMenu(new Point(x / scale, y / scale));
+                });
             },
             WindowKey.NextSession => () => Cycle(1),
             WindowKey.PreviousSession => () => Cycle(-1),
