@@ -289,6 +289,9 @@ public sealed partial class MainWindow
             confirmation.Children.Add(Bar(text, false, (Strings.Cancel, CancelConfirmation),
                 (logout ? Strings.Net("action_logout") : Strings.Delete, () => Retire(logout))));
             confirmation.Visibility = Visibility.Visible;
+            confirmation.UpdateLayout();
+            if (Microsoft.UI.Xaml.Input.FocusManager.FindFirstFocusableElement(confirmation) is Control back)
+                back.Focus(FocusState.Keyboard);
             confirmation.StartBringIntoView();
         }
 

@@ -48,6 +48,7 @@ pub(super) struct Controls {
     pub identity: gtk::Label,
     pub password: gtk::PasswordEntry,
     pub answer: gtk::Button,
+    pub cancel_login: gtk::Button,
 }
 
 fn button(label: &str) -> gtk::Button {
@@ -295,6 +296,7 @@ impl Controls {
             detail,
             password,
             answer: button(""),
+            cancel_login: gtk::Button::with_label(tr("Cancel", "取消")),
             question: Cell::default(),
         }
     }
@@ -387,7 +389,11 @@ impl Window {
                 .spacing(8)
                 .halign(gtk::Align::End)
                 .build();
-            let cancel = gtk::Button::with_label(tr("Cancel", "取消"));
+            let cancel = if login {
+                c.cancel_login.clone()
+            } else {
+                gtk::Button::with_label(tr("Cancel", "取消"))
+            };
             cancel.connect_clicked(glib::clone!(
                 #[weak(rename_to=ui)]
                 self,
@@ -1076,8 +1082,7 @@ impl Window {
             if c.password.is_visible() {
                 c.password.grab_focus();
             } else {
-                c.detail.grab_focus();
-                c.detail.select_region(0, 0);
+                c.cancel_login.grab_focus();
             }
         } else {
             self.screen.grab_focus();

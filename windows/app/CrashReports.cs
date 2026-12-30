@@ -171,6 +171,7 @@ public sealed partial class MainWindow
         var issue = ReportIssue();
         AutomationProperties.SetAutomationId(delete, "DeleteReport");
         AutomationProperties.SetAutomationId(confirm, "ConfirmDeleteReport");
+        flyout.Opened += (_, _) => cancel.Focus(FocusState.Keyboard);
         cancel.Click += (_, _) => flyout.Hide();
         confirm.Click += (_, _) =>
         {

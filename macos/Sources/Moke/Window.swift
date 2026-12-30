@@ -736,6 +736,7 @@ import CMoke
             panel(trust ? label("verify") : label(passphrase ? "passphrase" : "login"),
                   detail: trust ? detail + "\n" + prompt.string("algorithm") + "\n" + prompt.string("fingerprint") + "\n" + label("verifyNote") : detail + retry,
                   fields: trust ? [] : [password], accessory: canSave ? save : nil, confirm: label(trust ? "trust" : "connect"),
+                  cancelByDefault: trust,
                   accept: { [weak self, weak row] in
                 guard let self, let row, self.current === row,
                       row.samePrompt(prompt) else { return }
@@ -912,9 +913,9 @@ import CMoke
         page.reload()
     }
 
-    /// Return confirms, except where that would end or delete something: there it cancels.
+    /// Keep Return on Cancel when confirming would grant trust or discard work.
     private func panel(_ title: String, detail: String, fields: [NSTextField] = [], accessory: NSView? = nil, confirm: String,
-                       destructive: Bool = false, accept: @escaping () -> Void, reject: (() -> Void)? = nil) {
+                       destructive: Bool = false, cancelByDefault: Bool = false, accept: @escaping () -> Void, reject: (() -> Void)? = nil) {
         dismiss()
         terminal.acceptsInput = false
         let pane = PanelView()
@@ -948,7 +949,7 @@ import CMoke
         var standard = yes
         if reject != nil {
             let no = NSButton(title: label("cancel"), target: self, action: #selector(rejectPanel))
-            if destructive { standard = no }
+            if destructive || cancelByDefault { standard = no }
             actions.addArrangedSubview(no)
         }
         standard.keyEquivalent = "\r"

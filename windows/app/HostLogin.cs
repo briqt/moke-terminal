@@ -319,6 +319,7 @@ public sealed partial class MainWindow
         body.Children.Add(new TextBlock { Text = Strings.CannotUndo, TextWrapping = TextWrapping.Wrap });
         var back = new Button { Content = Strings.Cancel };
         var delete = new Button { Content = Strings.Delete, Style = StyleFor("DestructiveButton") };
+        back.Loaded += (_, _) => back.Focus(FocusState.Keyboard);
         back.Click += (_, _) => cancel();
         delete.Click += (_, _) => confirm();
         body.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { back, delete } });

@@ -534,7 +534,12 @@ import Network
             for kind in ["trust","password"] {
                 try wait(kind) { workspace.current?.prompt?.string("kind") == kind }
                 guard let target = workspace.current, let prompt = target.prompt else { throw Failure.failed(kind) }
-                if kind == "trust" { try require(prompt.string("fingerprint") == args[5], "unexpected fingerprint") }
+                if kind == "trust" {
+                    try require(prompt.string("fingerprint") == args[5], "unexpected fingerprint")
+                    let focus = workspace.window.firstResponder as? NSButton
+                    try require(focus?.title == label("cancel") && focus?.keyEquivalent == "\r",
+                                "Return must not trust a host")
+                }
                 var answer: Payload = ["op":"answer","view":target.id,"attempt":prompt.number("attempt"),"ask":prompt.number("ask")]
                 if kind == "trust" { answer["accept"] = true } else { answer["value"] = password }
                 host.send(answer)

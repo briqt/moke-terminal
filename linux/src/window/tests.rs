@@ -183,6 +183,7 @@ fn desktop_session() {
         c.question.get().is_some() && c.detail.is_visible()
     });
     assert!(c.detail.text().contains(fingerprint.trim()));
+    assert!(c.cancel_login.has_focus());
     capture(&ui, &dir, "fingerprint.png");
     c.answer.emit_clicked();
     until("password", || {

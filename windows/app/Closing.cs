@@ -107,7 +107,7 @@ public sealed partial class MainWindow
             SetFocus(false);
             Shield.Visibility = Visibility.Visible;
             Shield.UpdateLayout();
-            Confirm.Focus(FocusState.Programmatic);
+            Cancel.Focus(FocusState.Keyboard);
         }
         if (remote != null && row != null)
         {
