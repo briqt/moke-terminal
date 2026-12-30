@@ -933,3 +933,6 @@ fn combo(
     group.add(&field);
     field
 }
+
+#[cfg(test)]
+mod tests;

@@ -11,7 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-fn until(step: &str, mut done: impl FnMut() -> bool) {
+pub(super) fn until(step: &str, mut done: impl FnMut() -> bool) {
     let expired = Rc::new(Cell::new(false));
     let flag = expired.clone();
     let timeout = glib::timeout_add_local_once(Duration::from_secs(18), move || flag.set(true));
@@ -37,7 +37,7 @@ fn enter(ui: &Window, command: &str) {
     );
 }
 
-fn capture(ui: &Window, dir: &Path, name: &str) {
+pub(super) fn capture(ui: &Window, dir: &Path, name: &str) {
     capture_part(ui, &ui.window, dir, name);
 }
 
@@ -529,7 +529,7 @@ fn clipboard_sources(ui: &Rc<Window>) {
 
 // A focusable preview can receive focus before the dialog opens.
 // Wait until the requested button is an actual hit target in the window.
-fn respond(ui: &Window, dialog: &adw::AlertDialog, action: &str) {
+pub(super) fn respond(ui: &Window, dialog: &adw::AlertDialog, action: &str) {
     if dialog.response_appearance(action) == adw::ResponseAppearance::Destructive {
         assert_eq!(dialog.default_response().as_deref(), Some("cancel"));
     }
