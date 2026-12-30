@@ -25,6 +25,7 @@ $uninstall = "$dir\unins000.exe"
 function Invoke-Setup($Exe, $Phase) {
     $log = "$out\$Phase.log"
     $argsForSetup = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=`"$log`""
+    if ($Phase -eq 'install') { $argsForSetup += ' /LANG=zh' }
     if ($Phase -ne 'uninstall') { $argsForSetup += ' /SP-' }
     $process = Start-Process $Exe -PassThru -ArgumentList $argsForSetup
     if (!$process.WaitForExit(90000) -or $process.ExitCode) {
@@ -372,6 +373,12 @@ try {
         if ($phase -eq 'reinstall') { Set-OlderFileList }
         Invoke-Setup $installer[0].FullName $phase
         if ($phase -eq 'reinstall') { Test-FileList }
+        if ((Get-ItemProperty $key).'Inno Setup: Language' -cne 'zh') {
+            throw 'Setup did not retain the selected language'
+        }
+        if (Get-Process MokeTerminal -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $app }) {
+            throw 'A silent installation started the terminal'
+        }
         if ((Get-ItemProperty $key).DisplayVersion -cne $version -or !(Test-Path $menu)) {
             throw 'Missing or incorrect per-user registration'
         }

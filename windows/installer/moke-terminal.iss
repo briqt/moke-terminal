@@ -40,6 +40,8 @@ ArchitecturesInstallIn64BitMode=x64os
 MinVersion=10.0.19041
 PrivilegesRequired=lowest
 DefaultDirName={localappdata}\Programs\{#Product}
+ShowLanguageDialog=no
+UsePreviousLanguage=yes
 DisableDirPage=yes
 DisableProgramGroupPage=yes
 SetupIconFile={#PayloadDir}\Moke.ico
@@ -69,6 +71,9 @@ en.OnlyOnTheseArchitectures=This installer requires %1. On Windows on Arm, use t
 zh.OnlyOnTheseArchitectures=此安装包适用于 %1。请在 ARM64 设备上使用 ARM64 安装包。
 #endif
 
+[CustomMessages]
+zh.LaunchProgram=启动 %1
+
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
 
@@ -89,6 +94,9 @@ Type: filesandordirs; Name: "{app}\new"; Check: RepairStage
 Type: filesandordirs; Name: "{app}\old"; Check: RepairStage
 Type: files; Name: "{app}\update.pending"; Check: RepairStage
 Type: files; Name: "{app}\update.failed"; Check: not Updating
+
+[Run]
+Filename: "{app}\{#Binary}"; Description: "{cm:LaunchProgram,{#Product}}"; Flags: postinstall nowait skipifsilent; Check: not Updating
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\new"; Check: RepairStage
