@@ -304,6 +304,8 @@ private func formatLastConnection(_ millis: UInt64) -> String {
     private var shellsPending: UInt64?
     private var shellsTicket: UUID?
     private var interrupted = false
+    private var discardAlert: NSAlert?
+    private var review: ((Payload?, Bool) -> Payload?)?
     private var credentials: Credentials?
     private var form: NSStackView?
     #if DEBUG
@@ -390,6 +392,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         importPanel = nil
         credentials?.retire()
         credentials = nil
+        review = nil
         abandonRequest()
         abandonShells()
         open = nil
@@ -398,12 +401,14 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         removeFromSuperview()
     }
     func suspendRequests() {
+        guard review == nil else { return }
         credentials?.retire()
         interrupted = pending != nil || shellsPending != nil
         abandonRequest()
         abandonShells()
     }
     func resumeRequests() {
+        guard review == nil else { return }
         if interrupted { reload() }
         else { credentials?.updateAuth() }
         interrupted = false
@@ -438,6 +443,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
     private func reset(_ key: String) {
         credentials?.retire()
         credentials = nil
+        review = nil
         abandonRequest()
         abandonShells()
         form = nil
@@ -675,9 +681,36 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         window?.makeFirstResponder(back)
     }
 
+    func deferLeaving(cancelled: (() -> Void)? = nil, then action: @escaping () -> Void) -> Bool {
+        guard let review else { return false }
+        guard ticket == nil, discardAlert == nil, let window, window.attachedSheet == nil else {
+            cancelled?()
+            return true
+        }
+        guard review(nil, false)?["ask"] as? Bool != false else { return false }
+        let alert = NSAlert()
+        alert.messageText = label("discardHost")
+        alert.addButton(withTitle: label("keepEditing"))
+        alert.addButton(withTitle: label("discard")).hasDestructiveAction = true
+        discardAlert = alert
+        alert.beginSheetModal(for: window) { [weak self, weak credentials] response in
+            self?.discardAlert = nil
+            guard let self, let credentials, self.credentials === credentials,
+                  response == .alertSecondButtonReturn else { cancelled?(); return }
+            self.reload()
+            action()
+        }
+        return true
+    }
+
+    private func cancelHost() {
+        guard ticket == nil, discardAlert == nil, review?(nil, true)?["ask"] as? Bool != true else { return }
+        reload()
+    }
+
     override func cancelOperation(_ sender: Any?) {
         if let credentials, credentials.editingKey { credentials.cancelEditor() }
-        else if form != nil { reload() }
+        else if form != nil { cancelHost() }
         else if search.stringValue.isEmpty { back?() }
         else { search.stringValue = ""; populate() }
     }
@@ -719,8 +752,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
             return grid
         }
 
-        var pinned = entry
-        var conflictBlocked = false
+        let draft = HostDraft(entry)
         let name = field("hostName", entry?.string("name") ?? "")
         let group = field("group", entry?.string("group") ?? "")
         let proto = NSSegmentedControl(labels: ["SSH", "mosh", "Telnet"], trackingMode: .selectOne, target: nil, action: nil)
@@ -809,7 +841,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         let save = HostButton(label("save"))
         let dial = HostButton(label("saveConnect"))
         dial.keyEquivalent = "\r"
-        let cancel = HostButton(label("cancel")) { [weak self] in self?.reload() }
+        let cancel = HostButton(label("cancel")) { [weak self] in self?.cancelHost() }
         cancel.keyEquivalent = "\u{1b}"
         let buttons = NSStackView(views: [cancel, save, dial])
         let note = NSTextField(wrappingLabelWithString: label("storage"))
@@ -835,7 +867,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         let textFields = [name, group, user, address, port, command, forwards]
         let isTelnet = { proto.selectedSegment == 2 }
         let isMosh = { proto.selectedSegment == 1 }
-        var wasTelnet = isTelnet()
+        draft.wasTelnet = isTelnet()
 
         let updateSubmitButtons: () -> Void = { [weak self, weak credentials, weak save, weak dial, weak buttons, weak note] in
             guard let self, let credentials, self.credentials === credentials else { return }
@@ -844,10 +876,17 @@ private func formatLastConnection(_ millis: UInt64) -> String {
             buttons?.isHidden = editingKey
             note?.isHidden = editingKey
             moshJumpNote.isHidden = !(isMosh() && credentials.hasJumpHost)
-            let allowed = !conflictBlocked && credentials.canSubmit && self.ticket == nil
+            let allowed = !draft.blocked && credentials.canSubmit && self.ticket == nil
             save?.isEnabled = allowed
             dial?.isEnabled = allowed
             self.needsLayout = true
+        }
+
+        func showProtocolFields(_ telnet: Bool) {
+            basicGrid.row(at: 3).isHidden = telnet
+            telnetWarning.isHidden = !telnet
+            sshOptionsGrid.isHidden = telnet
+            telnetOptionsGrid.isHidden = !telnet
         }
 
         let updateProtocolLayout: (Bool) -> Void = { [weak self, weak credentials] switched in
@@ -855,23 +894,20 @@ private func formatLastConnection(_ millis: UInt64) -> String {
             let telnet = isTelnet()
             if switched {
                 let raw = port.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-                if let next = switchedPort(raw, fromTelnet: wasTelnet, toTelnet: telnet) {
+                if let next = switchedPort(raw, fromTelnet: draft.wasTelnet, toTelnet: telnet) {
                     port.stringValue = String(next)
                 }
-                wasTelnet = telnet
+                draft.wasTelnet = telnet
             }
-            basicGrid.row(at: 3).isHidden = telnet
-            telnetWarning.isHidden = !telnet
-            sshOptionsGrid.isHidden = telnet
-            telnetOptionsGrid.isHidden = !telnet
+            showProtocolFields(telnet)
             credentials.setTelnet(telnet)
             updateSubmitButtons()
             self.needsLayout = true
         }
 
         routeCheck = { [weak credentials] in
-            guard let credentials, let base = pinned else { return }
-            let same = networks.id == base.string("networkId") &&
+            guard let credentials, let base = draft.base else { return }
+            let same = (credentials.hasJumpHost || networks.id == base.string("networkId")) &&
                 user.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) == base.string("user") &&
                 address.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) == base.string("address") &&
                 port.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) == String(base.number("port"))
@@ -886,7 +922,8 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         }
         updateProtocolLayout(false)
 
-        func setFormEnabled(_ enabled: Bool) {
+        let setFormEnabled: (Bool) -> Void = { [weak self, weak credentials, weak save, weak dial] enabled in
+            guard let self, let credentials, let save, let dial else { return }
             credentials.setSaving(!enabled)
             networks.setSaving(!enabled)
             proto.isEnabled = enabled
@@ -896,45 +933,53 @@ private func formatLastConnection(_ millis: UInt64) -> String {
             backspace.isEnabled = enabled
             loginText.isEditable = enabled
             if enabled { self.toggleMultiplexer(tmux) }
-            save.isEnabled = enabled && !conflictBlocked && credentials.canSubmit
-            dial.isEnabled = enabled && !conflictBlocked && credentials.canSubmit
+            save.isEnabled = enabled && !draft.blocked && credentials.canSubmit
+            dial.isEnabled = enabled && !draft.blocked && credentials.canSubmit
         }
 
-        func formatLatestSummary(_ latest: Payload) -> String {
-            var lines = [String]()
-            let grp = latest.string("group")
-            lines.append(grp.isEmpty ? latest.hostName : "\(latest.hostName) · \(grp)")
-            lines.append(latest.endpoint)
-            let protoText: String = switch latest.string("protocol") {
-            case "telnet": "Telnet"
-            case "mosh": "mosh"
-            default: "SSH"
-            }
-            let authText: String = switch latest.string("auth") {
-            case "key": label("privateKey")
-            case "agent": label("agent")
-            default: label("password")
-            }
-            var mode = latest.isTelnet ? protoText : "\(protoText) · \(authText)"
-            if let jump = latest["jump"] as? Payload {
-                mode += " · " + String(format: label("via"), jump.endpoint)
-            }
-            lines.append(mode)
-            if !latest.isTelnet {
-                let mux = latest["tmux"] as? Bool == true ? label("tmuxOption") : label("none")
-                lines.append("\(label("multiplexer")): \(mux)")
-                let startup = latest.string("startupCommand")
-                if !startup.isEmpty { lines.append("\(label("startupCommand")): \(startup)") }
-                let fwd = latest.string("forwardPorts")
-                if !fwd.isEmpty { lines.append("\(label("forwardPorts")): \(fwd)") }
-            } else {
-                let cs = latest.string("telnetCharset") == "GB18030" ? "GB18030 / GBK" : "UTF-8"
-                let bs = latest.string("telnetBackspace") == "CTRL_H" ? label("telnetCtrlH") : label("telnetDel")
-                lines.append("\(label("telnetCharset")): \(cs) · \(label("telnetBackspace")): \(bs)")
-            }
-            let login = latest.string("loginCommand")
-            if !login.isEmpty { lines.append("\(label("loginCommand")): \(login)") }
-            return lines.joined(separator: "\n")
+        review = { [weak credentials] latest, cancel in
+            guard let credentials else { return nil }
+            var raw: Payload = [
+                "name": name.stringValue, "group": group.stringValue, "user": user.stringValue,
+                "protocol": isTelnet() ? "telnet" : isMosh() ? "mosh" : "ssh",
+                "address": address.stringValue, "port": port.stringValue, "networkId": draft.network,
+                "tmux": tmux.state == .on, "startupCommand": command.stringValue,
+                "loginCommand": loginText.string, "forwardPorts": forwards.stringValue,
+                "telnetCharset": charset.indexOfSelectedItem == 1 ? "GB18030" : "UTF_8",
+                "telnetBackspace": backspace.indexOfSelectedItem == 1 ? "CTRL_H" : "DEL"
+            ]
+            credentials.snapshot(into: &raw)
+            return draft.review(raw, latest, cancel)
+        }
+
+        let keep: (Payload?) -> Void = { [weak self, weak credentials] latest in
+            guard let self, let credentials, self.credentials === credentials,
+                  let result = self.review?(latest, false), let values = result["merged"] as? Payload else { return }
+            draft.base = latest
+            draft.network = values.string("networkId")
+            draft.blocked = false
+            self.heading.stringValue = label(latest == nil ? "addHost" : "editHost")
+            name.stringValue = values.string("name")
+            group.stringValue = values.string("group")
+            user.stringValue = values.string("user")
+            address.stringValue = values.string("address")
+            port.stringValue = values.string("port")
+            proto.selectedSegment = values.isTelnet ? 2 : values.string("protocol") == "mosh" ? 1 : 0
+            draft.wasTelnet = values.isTelnet
+            tmux.state = values["tmux"] as? Bool == true ? .on : .off
+            command.stringValue = values.string("startupCommand")
+            self.toggleMultiplexer(tmux)
+            loginText.string = values.string("loginCommand")
+            forwards.stringValue = values.string("forwardPorts")
+            charset.selectItem(at: values.string("telnetCharset") == "GB18030" ? 1 : 0)
+            backspace.selectItem(at: values.string("telnetBackspace") == "CTRL_H" ? 1 : 0)
+            showProtocolFields(values.isTelnet)
+            let reset = result["resetPassword"] as? Bool == true
+            self.routeCheck?()
+            credentials.rebase(latest, values: values, candidates: self.cards ?? [], resetPassword: reset)
+            clearConflict()
+            self.status.stringValue = reset ? label("routePassword") : ""
+            updateSubmitButtons()
         }
 
         func clearConflict() {
@@ -944,7 +989,8 @@ private func formatLastConnection(_ millis: UInt64) -> String {
 
         func showConflictWarning(_ code: String) {
             clearConflict()
-            conflictBlocked = code == "conflict" || code == "missing"
+            document.scroll(.zero)
+            draft.blocked = draft.blocked || code == "conflict" || code == "missing"
             let msg = NSTextField(wrappingLabelWithString: hostError(code, defaultKey: "write"))
             msg.textColor = .systemRed
             msg.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -960,21 +1006,27 @@ private func formatLastConnection(_ millis: UInt64) -> String {
                     }
                     self.cards = saved
                     credentials.refreshJumpCandidates(saved)
-                    guard let base = pinned else {
-                        conflictBlocked = false
+                    guard let base = draft.base else {
+                        draft.blocked = false
                         clearConflict()
                         updateSubmitButtons()
                         return
                     }
                     guard let latest = saved.first(where: { $0.string("id") == base.string("id") }) else {
-                        showConflictWarning("missing")
+                        clearConflict()
+                        draft.blocked = true
+                        conflictBox.addArrangedSubview(NSTextField(wrappingLabelWithString: label("deletedHost")))
+                        conflictBox.addArrangedSubview(HostButton(label("importNew")) { keep(nil) })
+                        conflictBox.isHidden = false
+                        updateSubmitButtons()
                         return
                     }
+                    guard let comparison = self.review?(latest, false) else { showConflictWarning("read"); return }
                     clearConflict()
-                    conflictBlocked = true
+                    draft.blocked = true
                     let title = NSTextField(labelWithString: label("latestHost"))
                     title.font = .systemFont(ofSize: 13, weight: .semibold)
-                    let details = NSTextField(wrappingLabelWithString: formatLatestSummary(latest))
+                    let details = NSTextField(wrappingLabelWithString: comparison.string("summary"))
                     details.font = .systemFont(ofSize: 12)
                     details.textColor = .secondaryLabelColor
                     details.isSelectable = true
@@ -982,15 +1034,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
                     let useSaved = HostButton(label("loadSaved")) { [weak self] in
                         self?.edit(latest)
                     }
-                    let keepDraft = HostButton(label("keepDraft")) { [weak self] in
-                        pinned = latest
-                        credentials.rebase(latest)
-                        conflictBlocked = false
-                        clearConflict()
-                        self?.status.stringValue = ""
-                        self?.routeCheck?()
-                        updateSubmitButtons()
-                    }
+                    let keepDraft = HostButton(label("keepDraft")) { keep(latest) }
                     let choices = NSStackView(views: [useSaved, keepDraft])
                     choices.spacing = 8
                     [title, details, choices].forEach { conflictBox.addArrangedSubview($0) }
@@ -1007,7 +1051,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         }
 
         let submit: (Bool) -> Void = { [weak self, weak credentials] connect in
-            guard let self, let credentials, self.credentials === credentials, self.ticket == nil, !conflictBlocked else { return }
+            guard let self, let credentials, self.credentials === credentials, self.ticket == nil, !draft.blocked else { return }
             self.status.stringValue = ""
             clearConflict()
             let trimmedAddress = address.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1028,9 +1072,10 @@ private func formatLastConnection(_ millis: UInt64) -> String {
                 self.needsLayout = true
                 return
             }
-            var request = pinned?.reference ?? [:]
+            var request = draft.base?.reference ?? [:]
             request["op"] = "saveHost"
             request["protocol"] = telnet ? "telnet" : (isMosh() ? "mosh" : "ssh")
+            request["networkId"] = draft.network
             request["name"] = name.stringValue
             request["group"] = group.stringValue
             request["user"] = telnet ? "" : user.stringValue
@@ -1052,7 +1097,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
             self.send(request) { [weak self, weak credentials] reply in
                 guard let self, let credentials, self.credentials === credentials else { return }
                 if reply.ok && reply.data.isSavedHost {
-                    if connect { self.open?(reply.data) }
+                    if connect { self.review = nil; self.open?(reply.data) }
                     else { self.reload() }
                 } else {
                     setFormEnabled(true)

@@ -41,7 +41,7 @@ public sealed partial class MainWindow : Window
     private long navigationEpoch;
     private readonly DispatcherTimer elapsed = new() { Interval = TimeSpan.FromSeconds(1) };
     private bool settings => Preferences.Visibility == Visibility.Visible;
-    private bool modal => host.Phase == ClosePhase.Confirming;
+    private bool modal => host.Phase == ClosePhase.Confirming || discardHost != null;
     private ulong menuView;
     private string menuAction = "";
     private long menuEpoch;
@@ -325,6 +325,7 @@ public sealed partial class MainWindow : Window
     private void Open(string? shell = null, SessionRow? duplicate = null, RemoteHost? target = null, bool defaultGone = false)
     {
         if (host.Phase != ClosePhase.Ready || keys == null || target?.CanConnect == false) return;
+        if (DeferHostLeave(() => Open(shell, duplicate, target, defaultGone))) return;
         if (shell == null && duplicate == null && target == null && !(defaultGone |= DefaultGone)) target = DefaultHost();
         if (duplicate != null && (duplicate.Remote != null || duplicate.Hidden || !sessions.Contains(duplicate) ||
             duplicate.State.Str("shell").Length == 0)) return;
@@ -380,6 +381,7 @@ public sealed partial class MainWindow : Window
     private bool Switch(SessionRow row, bool opening = false)
     {
         if (row.Hidden || host.Closing || modal || !sessions.Contains(row)) return false;
+        if (DeferHostLeave(() => Switch(row, opening))) return false;
         DismissSidebar();
         if (offTerminal)
         {

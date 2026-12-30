@@ -1761,6 +1761,36 @@ fn hosts_parity() {
         !c.hosts.editing_page() && ui.window.visible_dialog().is_none()
     });
 
+    ui.open_editor(None);
+    c.name.set_text("Temporary draft");
+    let view = ui.focus.get().view;
+    assert!(!ui.select(view));
+    let dialog = ui
+        .window
+        .visible_dialog()
+        .unwrap()
+        .downcast::<adw::AlertDialog>()
+        .unwrap();
+    ui.check_close(0);
+    assert_eq!(
+        ui.window.visible_dialog().as_ref(),
+        Some(dialog.upcast_ref())
+    );
+    respond(&ui, &dialog, "cancel");
+    until("continue editing", || ui.window.visible_dialog().is_none());
+    assert_eq!(c.name.text(), "Temporary draft");
+    ui.check_close(0);
+    let dialog = ui
+        .window
+        .visible_dialog()
+        .unwrap()
+        .downcast::<adw::AlertDialog>()
+        .unwrap();
+    respond(&ui, &dialog, "cancel");
+    until("leave cancelled", || ui.window.visible_dialog().is_none());
+    ui.cancel_editor();
+    assert!(!c.hosts.editing_page() && ui.window.visible_dialog().is_none());
+
     // 3. Create Telnet host: verify port linkage 22->23->22, custom port preserved, SSH fields hidden.
     c.hosts.add.emit_clicked();
     assert_eq!(c.port.value() as u16, 22);
@@ -1877,6 +1907,8 @@ fn hosts_parity() {
         .unwrap()
         .clone();
     ui.open_editor(Some(latest_prod.clone()));
+    assert!(c.clear.is_visible());
+    c.clear.set_active(true);
     // Mutate Prod Bastion in background via saveHost to advance its revision.
     let bump = json!({
         "op": "saveHost",
@@ -1892,9 +1924,14 @@ fn hosts_parity() {
         "auth": "password",
         "tmux": false,
     });
-    let req = ui.request(bump).unwrap();
-    // Wait until background save completes by editing draft and saving (which must hit conflict!).
-    let _ = req;
+    ui.request(bump).unwrap();
+    let wait_for_write = |name: &str| {
+        ui.request_hosts_data();
+        until("background host update", || {
+            ui.listing.get().is_none() && c.cards.borrow().iter().any(|h| h["name"] == name)
+        });
+    };
+    wait_for_write("Prod Bastion Remote");
     c.name.set_text("Prod Bastion Draft");
     c.save.emit_clicked();
     until("conflict box shown", || {
@@ -1930,6 +1967,13 @@ fn hosts_parity() {
     keep_btn.emit_clicked();
     assert!(!c.conflict_blocked.get() && c.save.is_sensitive());
     assert_eq!(c.name.text(), "Prod Bastion Draft");
+    assert_eq!(c.group.text(), "Core");
+    assert!(c.clear.is_active());
+    assert!(
+        !conflict_texts
+            .iter()
+            .any(|t| t.contains("ops@bastion.invalid"))
+    );
     c.save.emit_clicked();
     until("rebased draft saved", || {
         !c.hosts.editing_page()
@@ -1947,6 +1991,7 @@ fn hosts_parity() {
         .find(|h| h["id"] == prod["id"])
         .unwrap()
         .clone();
+    assert_eq!(rebased["passwordSaved"], false);
     ui.open_editor(Some(rebased.clone()));
     let bump2 = json!({
         "op": "saveHost",
@@ -1963,6 +2008,7 @@ fn hosts_parity() {
         "tmux": false,
     });
     ui.request(bump2).unwrap();
+    wait_for_write("Prod Bastion Latest");
     c.name.set_text("Discarded Draft");
     c.save.emit_clicked();
     until("second conflict shown", || c.conflict_blocked.get());
@@ -2011,6 +2057,39 @@ fn hosts_parity() {
     assert_eq!(c.keys.selected_jump_id(), prod["id"].as_str().unwrap());
     c.save.emit_clicked();
     assert_eq!(c.invalid.text(), message("jumpMissing"));
+
+    ui.cancel_editor();
+    let removed = card("App Node").unwrap();
+    ui.open_editor(Some(removed.clone()));
+    c.keys.jump.set_selected(0);
+    c.name.set_text("New node");
+    let mut delete = removed.clone();
+    delete["op"] = "deleteHost".into();
+    ui.request(delete).unwrap();
+    ui.request_hosts_data();
+    until("node removed", || {
+        ui.listing.get().is_none() && card("App Node").is_none()
+    });
+    c.save.emit_clicked();
+    until("deleted while editing", || c.conflict_blocked.get());
+    find_widget::<gtk::Button>(c.conflict_box.upcast_ref(), &|b| {
+        b.label().is_some_and(|t| t == refresh_label)
+    })
+    .unwrap()
+    .emit_clicked();
+    until("offer new host", || ui.listing.get().is_none());
+    capture(&ui, &dir, "editor-missing.png");
+    find_widget::<gtk::Button>(c.conflict_box.upcast_ref(), &|b| {
+        b.label()
+            .is_some_and(|t| t == tr("Save as new host", "另存为新主机"))
+    })
+    .unwrap()
+    .emit_clicked();
+    assert!(c.editing.borrow().is_none() && c.name.text() == "New node");
+    c.save.emit_clicked();
+    until("new id", || {
+        card("New node").is_some_and(|h| h["id"] != removed["id"])
+    });
 
     // 8. A session that is closed or comes back leaves an open page alone. The cards count it.
     ui.open_target(None, None);

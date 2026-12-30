@@ -35,7 +35,7 @@ extension NSSecureTextField {
     private let copy = HostButton(label("copyPublic"))
     private let delete = HostButton(label("deleteKey"))
     private let message = NSTextField(wrappingLabelWithString: "")
-    private let selfID: String
+    private var selfID: String
     private var originalPasswordSaved: Bool
     private var originalJumpID: String
     private var routeMatches = true
@@ -169,10 +169,27 @@ extension NSSecureTextField {
     }
     var hasJumpHost: Bool { jump.indexOfSelectedItem > 0 }
 
-    /// The draft goes on from a newer record of the same host.
-    func rebase(_ latest: Payload) {
-        originalPasswordSaved = latest["passwordSaved"] as? Bool == true
-        originalJumpID = latest.string("jumpHostId")
+    func snapshot(into draft: inout Payload) {
+        draft["auth"] = method ?? "password"
+        draft["keyId"] = chosenID
+        draft["jumpHostId"] = selectedJumpID
+        draft["passwordEdited"] = clearPassword.state == .on || !password.stringValue.isEmpty
+    }
+
+    func rebase(_ latest: Payload?, values: Payload, candidates: [Payload], resetPassword: Bool) {
+        selfID = latest?.string("id") ?? ""
+        originalPasswordSaved = latest?["passwordSaved"] as? Bool == true
+        originalJumpID = latest?.string("jumpHostId") ?? ""
+        let cleared = clearPassword.state == .on
+        let typed = resetPassword ? "" : password.stringValue
+        chosenID = values.string("keyId")
+        auth.selectItem(at: auth.indexOfItem(withRepresentedObject: values.string("auth")))
+        populateJumpCandidates(candidates, selecting: values.string("jumpHostId"))
+        setTelnet(values.isTelnet)
+        if !telnetMode && method == "password" && !resetPassword {
+            password.stringValue = typed
+            if cleared && !clearPassword.isHidden { clearPassword.state = .on }
+        }
         refreshPasswordControl()
     }
 

@@ -175,6 +175,9 @@ import CMoke
     @objc func newShell() { open(nil) }
     func open(_ target: Payload?, shell: String? = nil, duplicate: SessionRow? = nil) {
         guard !closing, !checking else { return }
+        if hostsPage?.deferLeaving(then: { [weak self] in
+            self?.open(target, shell: shell, duplicate: duplicate)
+        }) == true { return }
         if let target, target.fromConfig && (!target.isConfigHost || target.string("mode") != "native") { return }
         nextView += 1
         let previous = current
@@ -258,6 +261,9 @@ import CMoke
     }
 
     func select(_ row: SessionRow) {
+        if hostsPage?.deferLeaving(then: { [weak self, weak row] in
+            if let row { self?.select(row) }
+        }) == true { return }
         guard !checking, !closing, rows.contains(row) else { return }
         navigation &+= 1
         remotePopup?.close()
@@ -551,7 +557,7 @@ import CMoke
             rows.removeAll { $0 === row }
             if current === row {
                 current = nil
-                if hostsPage != nil && !checking {
+                if hostsPage != nil {
                     current = rows.last
                 } else if let next = rows.last {
                     // A pending inspection and its confirmation belong to
@@ -930,6 +936,9 @@ import CMoke
     var cancelledQuit: (() -> Void)?
     func requestClose(target row: SessionRow? = nil, force: Bool = false) {
         guard !closing, !checking else { return }
+        if row == nil, hostsPage?.deferLeaving(cancelled: cancelledQuit, then: { [weak self] in
+            self?.requestClose(force: force)
+        }) == true { return }
         remotePopup?.close()
         hostsPage?.suspendRequests()
         checking = true

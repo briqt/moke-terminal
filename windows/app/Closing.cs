@@ -33,6 +33,7 @@ public sealed partial class MainWindow
     private void RequestClose(SessionRow? row, bool forceCheck = false)
     {
         if (host.Phase != ClosePhase.Ready || row?.Hidden == true) return;
+        if (row == null && DeferHostLeave(() => RequestClose(null, forceCheck))) return;
         if (current == null) { host.Shutdown(); return; }
         // The question is in the window itself, below any dialog.
         updatePanel?.Hide();

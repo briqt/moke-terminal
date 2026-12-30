@@ -36,6 +36,8 @@ internal static unsafe partial class Native
     [LibraryImport(Dll)] internal static partial nint moke_import_list();
     [LibraryImport(Dll)] internal static partial nint moke_import_edit(nint list, byte* json, nuint length);
     [LibraryImport(Dll)] internal static partial void moke_import_release(nint list);
+    [LibraryImport(Dll)] internal static partial nint moke_host_edit(byte* json, nuint length);
+    [LibraryImport(Dll)] internal static partial void moke_host_edit_release(nint result);
     [LibraryImport(Dll)] internal static partial nint moke_schemes();
     [LibraryImport(Dll, StringMarshalling = StringMarshalling.Utf8)]
     internal static partial int moke_palette(string id, string tone, uint* colors);

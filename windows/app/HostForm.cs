@@ -1,6 +1,7 @@
 // Copyright (C) 2026 briqt
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+using System.Text.Json.Nodes;
 using System.Text.Json;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
@@ -28,6 +29,7 @@ public sealed partial class MainWindow
         cancelKey = null;
         ClearHostPassword();
         editorFocus = null;
+        reviewHost = null;
         editPage = null;
         HostEditor.Content = null;
         HostEditor.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
@@ -61,16 +63,21 @@ public sealed partial class MainWindow
         if (!e.KeyStatus.WasKeyDown) submit();
     };
 
-    private void EditHost(RemoteHost? original, bool delete = false)
+    private void EditHost(RemoteHost? original, bool delete = false, JsonElement merged = default,
+        string? editedPassword = null, bool resetPassword = false)
     {
         if (original?.Config == true || hostWrite || !browsing || modal || host.Closing) return;
+        ClearHostPassword();
+        reviewHost = null;
+        var initial = merged.ValueKind == JsonValueKind.Object ? DraftFields(original, merged) : original;
         var (surface, fields, _) = FormPage(
-            delete ? Strings.DeleteHost : original == null ? Strings.AddHost : Strings.EditHost, ShowList);
-        var name = HostField(Strings.HostName, original?.Name ?? "");
-        var group = HostField(Strings.HostGroup, original?.Group ?? "");
-        var user = HostField(Strings.UserName, original?.User ?? "", true);
-        var address = HostField(Strings.Address, original?.Address ?? "", true);
-        var port = HostField(Strings.Port, (original?.Port ?? 22).ToString());
+            delete ? Strings.DeleteHost : original == null ? Strings.AddHost : Strings.EditHost, () => LeaveHost(false));
+        var name = HostField(Strings.HostName, initial?.Name ?? "");
+        var group = HostField(Strings.HostGroup, initial?.Group ?? "");
+        var user = HostField(Strings.UserName, initial?.User ?? "", true);
+        var address = HostField(Strings.Address, initial?.Address ?? "", true);
+        var port = HostField(Strings.Port, merged.ValueKind == JsonValueKind.Object
+            ? merged.Str("port") : (original?.Port ?? 22).ToString());
         ComboBox? multiplexer = null;
         TransportFields? transport = null;
         Action<System.Text.Json.Nodes.JsonObject>? login = null;
@@ -95,7 +102,7 @@ public sealed partial class MainWindow
             Cell(identity, name, 1);
             Cell(identity, group, 2);
             fields.Children.Add(identity);
-            transport = new TransportFields(fields, original);
+            transport = new TransportFields(fields, initial);
             var endpoint = Columns(5);
             endpoint.ColumnDefinitions[1].Width = endpoint.ColumnDefinitions[3].Width = GridLength.Auto;
             endpoint.ColumnDefinitions[2].Width = new GridLength(2, GridUnitType.Star);
@@ -118,7 +125,7 @@ public sealed partial class MainWindow
             if (tmuxEnabled)
             {
                 multiplexer = Choices(Strings.Multiplexer, Strings.NoMux, "tmux");
-                multiplexer.SelectedIndex = original?.Tmux == true ? 1 : 0;
+                multiplexer.SelectedIndex = initial?.Tmux == true ? 1 : 0;
                 fields.Children.Add(multiplexer);
             }
             void LayoutFields()
@@ -137,13 +144,26 @@ public sealed partial class MainWindow
                 Grid.SetRow(port, row);
             }
             surface.SizeChanged += (_, _) => LayoutFields();
-            var editor = EditLogin(fields, credentials, original, multiplexer, transport, address);
+            var editor = EditLogin(fields, credentials, original, initial, multiplexer, transport, address, editedPassword);
             login = editor.Apply;
             password = editor.Password;
             // The saved password does not follow the host to another address.
             void CheckRoute() => editor.Route(original != null && user.Text.Trim() == original.User &&
                 address.Text.Trim() == original.Address && port.Text.Trim() == original.Port.ToString());
             foreach (var field in new[] { user, address, port }) field.TextChanged += (_, _) => CheckRoute();
+            CheckRoute();
+            reviewHost = (latest, cancel) =>
+            {
+                var values = new JsonObject
+                {
+                    ["name"] = name.Text, ["group"] = group.Text, ["address"] = address.Text,
+                    ["user"] = user.Text, ["port"] = port.Text, ["tmux"] = multiplexer?.SelectedIndex == 1,
+                    ["passwordEdited"] = editor.Password() != null
+                };
+                transport.Apply(values);
+                editor.Apply(values);
+                return ReviewHost(original, values, latest, cancel);
+            };
             refreshJumps = editor.Refresh;
             transport.Bind(fields, user, port, credentials, multiplexer, editor.Startup, editor.Jump, LayoutFields);
         }
@@ -157,7 +177,12 @@ public sealed partial class MainWindow
         connect.Click += (_, _) => Submit(true);
         if (!delete) SubmitOnEnter(fields, () => { if (connect.IsEnabled) Submit(true); });
         save.Click += (_, _) => Submit(false);
-        cancel.Click += (_, _) => ShowList();
+        cancel.Click += (_, _) => LeaveHost(true);
+        if (resetPassword)
+        {
+            issue.Visibility = Visibility.Visible;
+            issue.Children.Add(Bar(Strings.RoutePassword, false));
+        }
 
         void Warning(string code)
         {
@@ -187,31 +212,34 @@ public sealed partial class MainWindow
                     return;
                 }
                 var latest = savedHosts?.Find(h => h.Id == original.Id);
-                if (latest == null) { Warning(error == "unsupported" ? error : "missing"); return; }
+                if (latest == null && (error != "" || delete)) { Warning(error != "" ? error : "missing"); return; }
                 if (delete) { EditHost(latest, true); return; }
-                // Never silently rebase an edit onto a different record, even with the same name.
                 connect.IsEnabled = save.IsEnabled = false;
                 issue.Children.Clear();
-                issue.Children.Add(new TextBlock { Text = Strings.Latest, FontWeight = FontWeights.SemiBold });
-                issue.Children.Add(new TextBlock { Text = $"{latest.Label}  {latest.Group}\n{latest.Target}", TextWrapping = TextWrapping.Wrap });
-                issue.Children.Add(new TextBlock { Text = (latest.Telnet ? "Telnet" :
-                    (latest.Protocol == "mosh" ? "mosh" : "SSH") + "  ·  " + Strings.AuthName(latest.Auth)) +
-                    (latest.Jump == null ? "" : " · " + Strings.Via(latest.Jump.Target)) +
-                    (latest.Startup == "" ? "" : "\n" + latest.Startup), TextWrapping = TextWrapping.Wrap });
-                if (tmuxEnabled && !latest.Telnet) issue.Children.Add(new TextBlock { Text = Strings.Multiplexer + "  " + (latest.Tmux ? "tmux" : Strings.NoMux) });
                 var choices = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-                var load = new Button { Content = Strings.LoadSaved };
-                var keep = new Button { Content = Strings.KeepDraft };
-                load.Click += (_, _) => EditHost(latest);
+                if (latest != null)
+                {
+                    var review = reviewHost!(latest, false);
+                    issue.Children.Add(new TextBlock { Text = Strings.Latest, FontWeight = FontWeights.SemiBold });
+                    issue.Children.Add(new TextBlock { Text = review.Str("summary"), TextWrapping = TextWrapping.Wrap });
+                    var load = new Button { Content = Strings.LoadSaved };
+                    load.Click += (_, _) => { if (editPage == fields) EditHost(latest); };
+                    choices.Children.Add(load);
+                }
+                else issue.Children.Add(new TextBlock { Text = Strings.DeletedHost, TextWrapping = TextWrapping.Wrap });
+                var keep = new Button { Content = latest == null ? Strings.ImportAction("add") : Strings.KeepDraft };
                 keep.Click += (_, _) =>
                 {
-                    original = latest;
-                    issue.Visibility = Visibility.Collapsed;
-                    connect.IsEnabled = save.IsEnabled = true;
+                    if (editPage != fields || reviewHost == null) return;
+                    var review = reviewHost(latest, false);
+                    if (review.Field("merged") is not { ValueKind: JsonValueKind.Object } values) { Warning("read"); return; }
+                    bool reset = review.Flag("resetPassword");
+                    EditHost(latest, merged: values, editedPassword: reset ? null : password!(), resetPassword: reset);
                 };
-                choices.Children.Add(load);
                 choices.Children.Add(keep);
                 issue.Children.Add(choices);
+                Root.UpdateLayout();
+                issue.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false, VerticalAlignmentRatio = 0.5 });
             });
         }
 
@@ -287,5 +315,6 @@ public sealed partial class MainWindow
         Root.UpdateLayout();
         EnterPage(HostEditor);
         FocusHosts();
+        if (resetPassword) issue.StartBringIntoView();
     }
 }

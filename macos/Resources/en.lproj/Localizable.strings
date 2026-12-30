@@ -308,3 +308,8 @@
 "importKeysTitle" = "Select Private Keys";
 "importStoredOne" = "1 host imported.";
 "importStored" = "%d hosts imported.";
+"discardHost" = "Discard unsaved changes?";
+"keepEditing" = "Keep Editing";
+"discard" = "Discard";
+"routePassword" = "The connection changed. Enter the password again.";
+"deletedHost" = "This host was deleted.";

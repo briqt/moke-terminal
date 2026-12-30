@@ -5,6 +5,7 @@ mod clipboard;
 mod colors;
 pub(crate) mod content;
 mod controls;
+mod editor;
 mod find;
 mod hint;
 mod hosts;
@@ -481,6 +482,15 @@ impl Window {
         if self.closing.get() || self.checking.get().is_some() {
             return;
         }
+        if self.controls.hosts.editing_page() {
+            let target = card.clone();
+            let shell = shell.map(str::to_owned);
+            if self.guard_editor(false, move |ui| {
+                ui.open_from(target.clone(), shell.as_deref(), duplicate)
+            }) {
+                return;
+            }
+        }
         self.screen.resize();
         let view = self.next();
         self.add_row(view, card.as_ref());
@@ -573,6 +583,11 @@ impl Window {
     }
 
     fn select(self: &Rc<Self>, view: u64) -> bool {
+        if self.guard_editor(false, move |ui| {
+            ui.select(view);
+        }) {
+            return false;
+        }
         if !self.turn_to(view) {
             return false;
         }
@@ -1048,6 +1063,7 @@ impl Window {
             self.saving.set(None);
             self.controls.form.set_sensitive(true);
             if ok && connect {
+                self.show_browse_page();
                 self.open_pane(Some(event["data"].clone()));
             } else if ok {
                 self.show_browse_page();
@@ -1122,6 +1138,9 @@ impl Window {
         self.panes.borrow().len() <= 1 || self.settings.enabled("confirmClose")
     }
     fn check_close(self: &Rc<Self>, view: u64) {
+        if view == 0 && self.guard_editor(false, |ui| ui.check_close(0)) {
+            return;
+        }
         self.inspect_close(view, false);
     }
     fn inspect_close(self: &Rc<Self>, view: u64, force: bool) {

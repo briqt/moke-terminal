@@ -25,6 +25,8 @@ typedef struct MokeImportList MokeImportList;
 MokeImportList *moke_import_list(void);
 const char *moke_import_edit(MokeImportList *list, const uint8_t *json, size_t len);
 void moke_import_release(MokeImportList *list);
+char *moke_host_edit(const uint8_t *json, size_t len);
+void moke_host_edit_release(char *result);
 // NUL-terminated UTF-8 id and tone ("" for ink). Writes 0xRRGGBB values
 // for ANSI 0..15, foreground and background. Returns MOKE_OK on success.
 int32_t moke_palette(const char *id, const char *tone, uint32_t out[18]);

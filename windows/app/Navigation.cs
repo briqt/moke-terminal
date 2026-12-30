@@ -356,6 +356,7 @@ public sealed partial class MainWindow
         }
         bool repeat = (key.Flags & (1u << 30)) != 0;
         if (shortcuts.ConsumeRemainder(key.Vk, down, repeat)) return true;
+        if (discardHost != null) return false;
         if (modal)
         {
             if (key.Vk != 27) return false;

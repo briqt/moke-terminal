@@ -75,7 +75,7 @@ impl Keys {
         keys.jumps(&[], "", &Value::Null);
         keys
     }
-    fn selected(&self) -> Option<Value> {
+    pub(super) fn selected(&self) -> Option<Value> {
         self.records
             .borrow()
             .get(self.choose.selected() as usize)

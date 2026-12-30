@@ -31,11 +31,12 @@ public sealed partial class MainWindow
 
     private (Action<JsonObject> Apply, Func<string?> Password, Action<bool> Route, Action Refresh, TextBox Startup,
         ComboBox Jump) EditLogin(StackPanel page, StackPanel credentials,
-        RemoteHost? original, ComboBox? multiplexer, TransportFields transport, TextBox address)
+        RemoteHost? original, RemoteHost? initial, ComboBox? multiplexer, TransportFields transport, TextBox address,
+        string? editedPassword)
     {
         string[] modes = ["password", "key", "agent"];
         var auth = Choices(Strings.Authentication, modes.Select(Strings.AuthName).ToArray());
-        auth.SelectedIndex = Array.IndexOf(modes, original?.Telnet == true ? "password" : original?.Auth ?? "password");
+        auth.SelectedIndex = Array.IndexOf(modes, initial?.Telnet == true ? "password" : initial?.Auth ?? "password");
         credentials.Children.Add(auth);
         // The saved password is never shown. An empty field leaves it alone.
         var secret = Columns(2);
@@ -48,8 +49,9 @@ public sealed partial class MainWindow
         Cell(secret, password, 0);
         Cell(secret, clear, 1);
         credentials.Children.Add(secret);
-        bool sameEndpoint = true, cleared = false;
-        string selectedId = original?.JumpId ?? "", networkId = original?.NetworkId ?? "";
+        bool sameEndpoint = true, cleared = editedPassword == "";
+        if (editedPassword != null) password.Password = editedPassword;
+        string selectedId = initial?.JumpId ?? "", networkId = initial?.NetworkId ?? "";
         void UpdatePassword()
         {
             // A jump host has a network of its own.
@@ -88,7 +90,7 @@ public sealed partial class MainWindow
         keys.Children.Add(errors);
 
         var available = new List<KeyChoice>();
-        string keyId = original?.KeyId ?? "";
+        string keyId = initial?.KeyId ?? "";
         int version = 0;
         KeyChoice? Selected() => list.SelectedIndex >= 0 && list.SelectedIndex < available.Count
             ? available[list.SelectedIndex] : null;
@@ -239,7 +241,7 @@ public sealed partial class MainWindow
                 networkId = id;
                 UpdatePassword();
             });
-        var startup = HostField(Strings.Startup, original?.Startup ?? "");
+        var startup = HostField(Strings.Startup, initial?.Startup ?? "");
 
         if (multiplexer != null)
         {

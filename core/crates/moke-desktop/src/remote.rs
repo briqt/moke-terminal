@@ -25,6 +25,7 @@ mod answer;
 mod commands;
 mod config;
 mod defaults;
+pub mod editor;
 mod import;
 pub(crate) use defaults::listed_default;
 pub use defaults::remote_default;

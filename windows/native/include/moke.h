@@ -59,6 +59,8 @@ typedef struct MokeImportList MokeImportList;
 MokeImportList *moke_import_list(void);
 const char *moke_import_edit(MokeImportList *list, const uint8_t *json, size_t len);
 void moke_import_release(MokeImportList *list);
+char *moke_host_edit(const uint8_t *json, size_t len);
+void moke_host_edit_release(char *result);
 
 // Where a failure of an operation is shown, on any thread and without a host.
 // 0 nowhere, 1 beside what it is about, 2 over the page.

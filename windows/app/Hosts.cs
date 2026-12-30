@@ -63,7 +63,7 @@ public sealed partial class MainWindow
             e.Handled = true;
             if (networksVisible) networkBack?.Invoke();
             else if (cancelKey != null) cancelKey();
-            else if (editingHost) ShowList();
+            else if (editingHost) LeaveHost(true);
             else if (HostSearch.Text.Length != 0) HostSearch.Text = "";
             else if (current != null) Switch(current);
         };

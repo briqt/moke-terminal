@@ -200,6 +200,11 @@ internal static partial class Strings
              : count == 1 ? $"1 remote session on {name}." : $"{count} remote sessions on {name}.";
     internal static string Latest => Zh ? "当前保存的主机" : "Currently saved host";
     internal static string LoadSaved => Zh ? "使用已保存的内容" : "Use saved details";
+    internal static string DiscardHost => Zh ? "放弃未保存的修改？" : "Discard unsaved changes?";
+    internal static string KeepEditing => Zh ? "继续编辑" : "Keep editing";
+    internal static string DiscardChanges => Zh ? "放弃" : "Discard";
+    internal static string DeletedHost => Zh ? "这台主机已被删除。" : "This host was deleted.";
+    internal static string RoutePassword => Zh ? "连接信息已更改，请重新输入密码。" : "The connection changed. Enter the password again.";
     internal static string KeepDraft => Zh ? "保留当前修改" : "Keep current changes";
     internal static string Incompatible => Zh ? "终端组件不支持 SSH 连接。请更新应用。" :
         "The terminal component doesn't support SSH. Update the app.";

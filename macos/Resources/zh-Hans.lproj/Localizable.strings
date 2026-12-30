@@ -308,3 +308,8 @@
 "importKeysTitle" = "选择私钥";
 "importStoredOne" = "已导入 1 台主机。";
 "importStored" = "已导入 %d 台主机。";
+"discardHost" = "放弃未保存的修改？";
+"keepEditing" = "继续编辑";
+"discard" = "放弃";
+"routePassword" = "连接信息已更改，请重新输入密码。";
+"deletedHost" = "这台主机已被删除。";

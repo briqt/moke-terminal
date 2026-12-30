@@ -395,7 +395,7 @@ impl Window {
                     if login {
                         ui.cancel_login();
                     } else {
-                        ui.leave_editor();
+                        ui.cancel_editor();
                     }
                 }
             ));
@@ -571,7 +571,7 @@ impl Window {
                     ui.close(ui.focus.get().view);
                 } else if key == Key::Escape && ui.controls.form.is_visible() {
                     if ui.controls.hosts.editing_page() {
-                        ui.leave_editor();
+                        ui.cancel_editor();
                     } else if !ui.controls.hosts.filter.text().is_empty() {
                         ui.controls.hosts.filter.set_text("");
                     } else {
@@ -587,6 +587,9 @@ impl Window {
     }
 
     pub(super) fn show_form(self: &Rc<Self>) {
+        if self.controls.form.is_visible() {
+            return;
+        }
         if self.split.is_collapsed() {
             self.split.set_show_sidebar(false);
         }
@@ -688,7 +691,13 @@ impl Window {
             .unwrap_or_default()
             .to_owned();
         c.cards.replace(cards.clone());
+        // Replacing the model temporarily selects the first item. That
+        // intermediate route must not erase a pending password removal.
+        let clearing = c.clear.is_active();
         c.keys.jumps(cards, &self_id, &Value::String(selected));
+        if clearing && c.clear.is_visible() {
+            c.clear.set_active(true);
+        }
         let error = data["configError"].as_str().map(str::to_owned);
         let configured = data["config"]
             .as_array()
@@ -715,31 +724,6 @@ impl Window {
         let buffer = self.controls.login_command.buffer();
         let (start, end) = buffer.bounds();
         buffer.text(&start, &end, false).to_string()
-    }
-
-    pub(super) fn editor_draft_snapshot(&self) -> String {
-        let c = &self.controls;
-        format!(
-            "{}\0{}\0{}\0{}\0{}\0{}\0{}\0{}\0{}\0{}\0{}\0{}\0{}\0{}\0{}\0{}\0{}\0{}",
-            c.name.text(),
-            c.group.text(),
-            c.protocol.selected(),
-            c.address.text(),
-            c.port.value() as u16,
-            c.user.text(),
-            c.keys.auth.selected(),
-            c.keys.choose.selected(),
-            c.keys.jump.selected(),
-            c.network.id(),
-            c.remote.enable.is_active(),
-            c.startup_command.text(),
-            c.telnet_charset.selected(),
-            c.telnet_backspace.selected(),
-            self.login_command_text(),
-            c.forward_ports.text(),
-            c.clear.is_active(),
-            !c.change.text().is_empty(),
-        )
     }
 
     pub(super) fn update_mosh_jump_hint(&self) {
@@ -879,6 +863,7 @@ impl Window {
             .set_text(item["loginCommand"].as_str().unwrap_or_default());
         c.forward_ports
             .set_text(item["forwardPorts"].as_str().unwrap_or_default());
+        c.hosts.network.replace(item["networkId"].clone());
         c.editing.replace(card);
         c.change.set_text("");
         c.clear.set_active(false);
@@ -934,7 +919,7 @@ impl Window {
         if let Some((id, _)) = self.saving.take() {
             self.retire(id);
         }
-        self.controls.hosts.draft_baseline.replace(None);
+        self.controls.hosts.network.take();
         self.clear_conflict();
         self.controls.login_command.buffer().set_text("");
         self.controls.hosts.editor.set_visible(false);
@@ -1014,6 +999,9 @@ impl Window {
             for name in ["id", "revision", "source"] {
                 command[name] = card[name].clone();
             }
+        }
+        if let Some(network) = c.hosts.network.borrow().as_str() {
+            command["networkId"] = network.into();
         }
         if let Err(message) = c.keys.apply(&mut command, telnet) {
             self.form_error(message);

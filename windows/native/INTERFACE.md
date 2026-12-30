@@ -702,6 +702,21 @@ characters and submit on a line ending. Submission discards keys buffered
 during the read. A pending picker cannot authorize input for a later shell
 on the same connection.
 
+### Host editor
+
+`moke_host_edit` takes UTF-8 JSON on the UI thread. Supply the original
+public fields in `base`, the current controls in `draft` and optionally a
+freshly read card for the same ID in `latest`. The form sends only
+`passwordEdited`, never a password. Set `cancel` for Cancel or Escape and
+`chinese` for the Chinese summary. Release the returned UTF-8 JSON with
+`moke_host_edit_release`.
+
+Use `ask` before leaving the page. On conflict, show `summary` and, if the
+user keeps their edits, refill the form from `merged`. Clear the password
+input when `resetPassword` is true. Save with the latest reference. Offer a
+new host without the old reference only after a successful list read confirms
+the original ID is gone.
+
 ## Read-only SSH configuration
 
 When `info.data.config == 1`, the existing `hosts` result also carries a

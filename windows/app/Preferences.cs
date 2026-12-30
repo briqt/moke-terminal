@@ -321,6 +321,7 @@ public sealed partial class MainWindow
     private void Settings(StackPanel page, string? reportId = null)
     {
         if (host.Closing || modal) return;
+        if (DeferHostLeave(() => Settings(page, reportId))) return;
         bool entering = !settings;
         if (entering)
         {

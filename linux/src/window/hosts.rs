@@ -31,7 +31,7 @@ pub(super) struct Hosts {
     pub config_error: RefCell<Option<String>>,
     pub temporary: Cell<bool>,
     pub card_updaters: RefCell<Vec<CardUpdater>>,
-    pub draft_baseline: RefCell<Option<String>>,
+    pub network: RefCell<Value>,
 }
 
 pub(super) fn host_name(card: &Value) -> &str {
@@ -283,7 +283,7 @@ impl Hosts {
             config_error: RefCell::default(),
             temporary: Cell::default(),
             card_updaters: RefCell::default(),
-            draft_baseline: RefCell::default(),
+            network: RefCell::default(),
         }
     }
 
@@ -411,7 +411,7 @@ impl Window {
         self.controls.change.set_text("");
         self.controls.clear.set_active(false);
         self.controls.editing.replace(None);
-        h.draft_baseline.replace(None);
+        h.network.take();
         self.draw_host_cards();
         h.filter.grab_focus();
     }
@@ -431,7 +431,7 @@ impl Window {
     pub(super) fn show_editor_conflict(self: &Rc<Self>, code: &str) {
         let c = &self.controls;
         clear_box(&c.conflict_box);
-        let blocking = matches!(code, "conflict" | "missing");
+        let blocking = c.conflict_blocked.get() || matches!(code, "conflict" | "missing");
         c.conflict_blocked.set(blocking);
         c.save.set_sensitive(!blocking);
         c.connect.set_sensitive(!blocking);
@@ -463,11 +463,22 @@ impl Window {
                 }
                 ui.controls.conflict_refreshing.set(true);
                 ui.listing.set(ui.request(json!({"op":"hosts"})));
+                if ui.listing.get().is_none() {
+                    ui.controls.conflict_refreshing.set(false);
+                    ui.show_editor_conflict("busy");
+                }
             }
         ));
         inner.append(&text);
         inner.append(&refresh);
         c.conflict_box.append(&inner);
+        if let Some(scroll) = c
+            .form
+            .ancestor(gtk::ScrolledWindow::static_type())
+            .and_downcast::<gtk::ScrolledWindow>()
+        {
+            scroll.vadjustment().set_value(0.);
+        }
         c.conflict_box.set_visible(true);
     }
 
@@ -490,7 +501,36 @@ impl Window {
             .find(|h| h["id"].as_str() == Some(id.as_str()))
             .cloned();
         let Some(latest) = latest else {
-            self.show_editor_conflict("missing");
+            clear_box(&c.conflict_box);
+            let save_as = gtk::Button::builder()
+                .label(tr("Save as new host", "另存为新主机"))
+                .halign(gtk::Align::Start)
+                .build();
+            save_as.connect_clicked(glib::clone!(
+                #[weak(rename_to=ui)]
+                self,
+                move |_| ui.keep_draft(None)
+            ));
+            let info = gtk::Box::builder()
+                .orientation(Vertical)
+                .spacing(8)
+                .margin_start(12)
+                .margin_end(12)
+                .margin_top(12)
+                .margin_bottom(12)
+                .build();
+            info.append(
+                &gtk::Label::builder()
+                    .label(tr("This host was deleted.", "这台主机已被删除。"))
+                    .xalign(0.)
+                    .build(),
+            );
+            info.append(&save_as);
+            c.conflict_box.append(&info);
+            c.conflict_blocked.set(true);
+            c.connect.set_sensitive(false);
+            c.save.set_sensitive(false);
+            c.conflict_box.set_visible(true);
             return;
         };
         clear_box(&c.conflict_box);
@@ -515,7 +555,11 @@ impl Window {
         );
         inner.append(
             &gtk::Label::builder()
-                .label(format_latest_summary(&latest))
+                .label(moke_desktop::remote::editor::summary(
+                    &self.review_host(&latest, false),
+                    &latest,
+                    chinese(),
+                ))
                 .wrap(true)
                 .wrap_mode(gtk::pango::WrapMode::Char)
                 .xalign(0.)
@@ -536,12 +580,7 @@ impl Window {
         keep_draft.connect_clicked(glib::clone!(
             #[weak(rename_to=ui)]
             self,
-            move |_| {
-                ui.controls.editing.replace(Some(latest_for_keep.clone()));
-                ui.clear_conflict();
-                ui.controls.invalid.set_visible(false);
-                ui.update_password_editor();
-            }
+            move |_| ui.keep_draft(Some(latest_for_keep.clone()))
         ));
         actions.append(&use_saved);
         actions.append(&keep_draft);
@@ -565,51 +604,12 @@ impl Window {
         h.browse.set_visible(false);
         h.editor.set_visible(true);
         self.edit_host(card);
-        h.draft_baseline.replace(Some(self.editor_draft_snapshot()));
+
         if c.editing.borrow().is_some() {
             c.name.grab_focus();
         } else {
             c.address.grab_focus();
         }
-    }
-
-    pub(super) fn leave_editor(self: &Rc<Self>) {
-        if self.saving.get().is_some() {
-            return;
-        }
-        let dirty = self
-            .controls
-            .hosts
-            .draft_baseline
-            .borrow()
-            .as_deref()
-            .is_some_and(|base| base != self.editor_draft_snapshot());
-        if !dirty {
-            self.show_browse_page();
-            return;
-        }
-        let dialog = adw::AlertDialog::new(
-            Some(tr("Discard unsaved changes?", "放弃未保存的修改？")),
-            None,
-        );
-        dialog.add_response("cancel", tr("Keep editing", "继续编辑"));
-        dialog.add_response("discard", tr("Discard", "放弃"));
-        dialog.set_close_response("cancel");
-        dialog.set_default_response(Some("cancel"));
-        dialog.set_response_appearance("discard", adw::ResponseAppearance::Destructive);
-        dialog.connect_response(
-            None,
-            glib::clone!(
-                #[weak(rename_to=ui)]
-                self,
-                move |_, answer| {
-                    if answer == "discard" && ui.controls.form.is_visible() {
-                        ui.show_browse_page();
-                    }
-                }
-            ),
-        );
-        dialog.present(Some(&self.window));
     }
 
     pub(super) fn update_host_cards(&self) {
@@ -1385,80 +1385,6 @@ impl Window {
         );
         dialog.present(Some(&self.window));
     }
-}
-
-fn format_latest_summary(latest: &Value) -> String {
-    let mut lines = Vec::new();
-    let name = host_name(latest);
-    let group = latest["group"].as_str().unwrap_or_default();
-    lines.push(if group.is_empty() {
-        name.to_owned()
-    } else {
-        format!("{name} · {group}")
-    });
-    lines.push(endpoint_text(latest, false));
-    let telnet = latest["protocol"] == "telnet";
-    let proto = match latest["protocol"].as_str() {
-        Some("telnet") => "Telnet",
-        Some("mosh") => "mosh",
-        _ => "SSH",
-    };
-    let auth = match latest["auth"].as_str() {
-        Some("key") => tr("Private key", "私钥"),
-        Some("agent") => tr("SSH agent", "密钥代理"),
-        _ => tr("Password", "密码"),
-    };
-    let mut mode = if telnet {
-        proto.to_owned()
-    } else {
-        format!("{proto} · {auth}")
-    };
-    if let Some(jump) = latest["jump"].as_object() {
-        let jump_val = Value::Object(jump.clone());
-        mode.push_str(&format!(
-            " · {} {}",
-            tr("Via", "经"),
-            endpoint_text(&jump_val, false)
-        ));
-    }
-    lines.push(mode);
-    if telnet {
-        let charset = if latest["telnetCharset"] == "GB18030" {
-            "GB18030 / GBK"
-        } else {
-            "UTF-8"
-        };
-        let backspace = if latest["telnetBackspace"] == "CTRL_H" {
-            tr("Ctrl+H (^H)", "Ctrl+H（^H）")
-        } else {
-            tr("Standard (DEL)", "标准（DEL）")
-        };
-        lines.push(format!(
-            "{}: {charset} · {}: {backspace}",
-            tr("Character encoding", "字符编码"),
-            tr("Backspace key", "退格键")
-        ));
-    } else {
-        let mux = if latest["tmux"] == true {
-            "tmux"
-        } else {
-            tr("None", "不使用")
-        };
-        lines.push(format!("{}: {mux}", tr("Terminal multiplexer", "终端复用")));
-        if let Some(startup) = latest["startupCommand"].as_str().filter(|s| !s.is_empty()) {
-            lines.push(format!("{}: {startup}", tr("Startup command", "启动命令")));
-        }
-        if let Some(fwd) = latest["forwardPorts"].as_str().filter(|s| !s.is_empty()) {
-            lines.push(format!("{}: {fwd}", tr("Forward ports", "转发端口")));
-        }
-    }
-    if let Some(login) = latest["loginCommand"].as_str().filter(|s| !s.is_empty()) {
-        lines.push(format!(
-            "{}: {login}",
-            tr("Post-login command", "登录后命令")
-        ));
-    }
-    lines.join("\n")
 }
 
 fn card_button(

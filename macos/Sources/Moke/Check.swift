@@ -1254,6 +1254,8 @@ import Network
             all(conflictEditor, as: HostButton.self).contains(where: { $0.title == label("keepDraft") }) &&
                 all(conflictEditor, as: NSTextField.self).contains(where: { $0.stringValue.contains("Prod Bastion Remote") })
         }
+        try require(!all(conflictEditor, as: NSTextField.self).contains { $0.stringValue.contains("ops@bastion.invalid") },
+                    "omit unchanged address")
         try captureWindow(workspace, directory.appendingPathComponent("editor-conflict.png"))
         guard let keepBtn = all(conflictEditor, as: HostButton.self).first(where: { $0.title == label("keepDraft") }) else {
             throw Failure.failed("keep draft button")
@@ -1261,6 +1263,8 @@ import Network
         keepBtn.performClick(nil)
         try require(conflictSave.isEnabled && nameField.stringValue == "Prod Bastion Draft" && password.stringValue == "second",
                     "keep draft preserves edits")
+        try require(conflictFields.first(where: { $0.accessibilityLabel() == label("group") })?.stringValue == "Core",
+                    "inherit latest group")
         try require(password.placeholderString == label("passwordOnConnect"), "password state of the latest record")
         conflictSave.performClick(nil)
         try wait("saved rebased draft") {
