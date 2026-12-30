@@ -12,6 +12,8 @@ use std::sync::{Arc, atomic::AtomicBool};
 pub enum Delivery {
     Inline,
     Upload,
+    /// A pasted line answered the login question that owned the queue.
+    Submitted,
 }
 
 /// Keys following a failed paste or an upload could submit a partial
@@ -24,7 +26,7 @@ pub fn queued_start<T>(
 ) -> usize {
     match outcome {
         Ok(Delivery::Inline) => 0,
-        Err("closed" | "stale") => queued.len(),
+        Ok(Delivery::Submitted) | Err("closed" | "stale") => queued.len(),
         Ok(Delivery::Upload) | Err(_) => {
             queued.iter().position(starts_paste).unwrap_or(queued.len())
         }

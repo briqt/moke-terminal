@@ -12,6 +12,7 @@ use crate::{
         seed,
         status::{End, Status},
     },
+    transfer::Delivery,
     unix::{Process, Started},
 };
 use moke_kernel::{
@@ -439,7 +440,7 @@ impl Pane {
         question: u64,
         key: Option<VtInput>,
         text: Option<InputText>,
-    ) -> Result<()> {
+    ) -> Result<Delivery> {
         self.session
             .turn(move |d| {
                 let input = match (key, text) {
@@ -449,7 +450,13 @@ impl Pane {
                             let _ = d.terminal().read_from(None);
                             return d
                                 .paste_answer(question, std::mem::take(&mut *text))
-                                .map(|_| ())
+                                .map(|submitted| {
+                                    if submitted {
+                                        Delivery::Submitted
+                                    } else {
+                                        Delivery::Inline
+                                    }
+                                })
                                 .map_err(|_| "stale");
                         }
                         Input::committed(text)
@@ -458,7 +465,7 @@ impl Pane {
                 };
                 let _ = d.terminal().read_from(None);
                 match d.typed(question, input, Source::User) {
-                    InputResult::Accepted => Ok(()),
+                    InputResult::Accepted => Ok(Delivery::Inline),
                     InputResult::Busy => Err("busy"),
                     _ => Err("stale"),
                 }

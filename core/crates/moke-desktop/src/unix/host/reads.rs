@@ -80,6 +80,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             return;
         }
         p.transfer = None;
+        let epoch = p.window_epoch;
         let early = std::mem::take(&mut p.early);
         if cancel.load(Ordering::Acquire) || self.target(f).is_err() {
             return;
@@ -88,10 +89,9 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             Err(e) => Err(e),
             Ok(ClipboardData::Text(text)) if text.is_empty() => Err("no_text"),
             Ok(ClipboardData::Text(text)) if text.len() > 1024 * 1024 => Err("paste.too_large"),
-            Ok(ClipboardData::Text(text)) if f.question != 0 => self
-                .write(f, None, Some(text))
-                .await
-                .map(|()| Delivery::Inline),
+            Ok(ClipboardData::Text(text)) if f.question != 0 => {
+                self.write(f, None, Some(text)).await
+            }
             Ok(ClipboardData::Text(text)) => self
                 .paste(f, Content::Text(text), cancel)
                 .map(|()| Delivery::Inline),
@@ -106,7 +106,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         {
             self.shared.events.notify(f.view, "error", json!(e));
         }
-        self.replay(sent, early).await;
+        self.replay(epoch, sent, early).await;
     }
 }
 
@@ -116,7 +116,82 @@ mod tests {
     use crate::unix::host::choices::tests::{alone, open};
 
     #[test]
+    fn a_completion_ahead_of_check_cannot_replay_an_earlier_activation() {
+        let mut replayed = vec![];
+        for loaded in [true, false] {
+            for back in [false, true] {
+                alone(async |w| {
+                    tokio::time::timeout(WAIT, async {
+                        open(w, 1).await;
+                        let (tx, mut rx) = mpsc::channel(8);
+                        w.tx = tx.clone();
+                        let client = Host {
+                            tx,
+                            shared: w.shared.clone(),
+                            worker: None,
+                        };
+                        let pane = w.panes.get_mut(&1).unwrap();
+                        let f = Focus {
+                            view: 1,
+                            binding: 1,
+                            attempt: pane.attempt,
+                            question: 0,
+                        };
+                        w.active = f;
+                        client.activity(1, 1, false);
+                        assert!(matches!(rx.try_recv(), Ok(Work::Check)));
+                        pane.foreground_window(w.shared).await;
+                        pane.show(true, f.binding, w.size).await;
+                        let session = pane.session.clone();
+                        let before = session.place().await.unwrap();
+                        let flag = Flag::default();
+                        pane.transfer = Some(paste::Transfer::new(f, flag.clone()));
+                        assert_eq!(client.text(f, "queued", false), OK);
+                        assert_eq!(client.begin_read(f, 2), OK);
+                        w.handle(rx.try_recv().unwrap()).await;
+                        w.handle(rx.try_recv().unwrap()).await;
+                        assert_eq!(w.panes[&1].early.len(), 2);
+
+                        let done = if loaded {
+                            Work::Loaded(f, flag, Err("no_text"))
+                        } else {
+                            Work::Pasted(f, flag, Ok(()))
+                        };
+                        assert_eq!(client.post(done), OK);
+                        client.activity(0, 1, false);
+                        if back {
+                            client.activity(2, 1, false);
+                        }
+                        // The UI has already changed focus, but its Check is
+                        // still behind the completion in the worker queue.
+                        w.handle(rx.try_recv().unwrap()).await;
+                        assert!(matches!(rx.try_recv(), Ok(Work::Check)));
+                        if w.panes[&1].transfer.is_some() || session.place().await != Some(before) {
+                            replayed.push((if loaded { "loaded" } else { "pasted" }, back));
+                        }
+                    })
+                    .await
+                    .unwrap();
+                });
+            }
+        }
+        assert!(
+            replayed.is_empty(),
+            "replayed after blur (completion, back): {replayed:?}"
+        );
+    }
+
+    #[test]
     fn a_failed_read_does_not_submit_a_login_answer_or_lose_the_next_paste() {
+        answer_after_read(true);
+    }
+
+    #[test]
+    fn a_pasted_answer_consumes_the_queued_return_silently() {
+        answer_after_read(false);
+    }
+
+    fn answer_after_read(failed: bool) {
         use moke_kernel::{control::OperationId, session::Membership};
         use moke_ssh::{
             Hop,
@@ -183,12 +258,23 @@ mod tests {
                         modifiers: 0,
                     },
                 ));
-                pane.early.push(Work::Text(
-                    f,
-                    "next\nextra".to_owned().into(),
-                    Some(Flag::default()),
-                ));
-                w.loaded(f, flag, Ok(ClipboardData::Files(vec![]))).await;
+                let text = "next\nextra".to_owned().into();
+                let first = if failed {
+                    pane.early.push(Work::Text(f, text, Some(Flag::default())));
+                    ClipboardData::Files(vec![])
+                } else {
+                    ClipboardData::Text(text)
+                };
+                let (send, read) = oneshot::channel();
+                pane.early
+                    .push(Work::Read(f, Flag::default(), read, Instant::now() + WAIT));
+                w.loaded(f, flag, Ok(first)).await;
+                assert!(send.is_closed(), "requested another clipboard answer");
+                let (mut bytes, mut n) = (vec![0; 1 << 16], 0);
+                while w.shared.events.poll(&mut bytes, &mut n) == OK {
+                    let event: Value = serde_json::from_slice(&bytes[..n]).unwrap();
+                    assert_ne!(event["event"], "error", "{}", event["code"]);
+                }
                 let answer = tokio::time::timeout(Duration::from_secs(2), heard)
                     .await
                     .expect("lost the answer");

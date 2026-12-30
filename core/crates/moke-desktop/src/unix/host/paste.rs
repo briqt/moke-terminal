@@ -70,11 +70,21 @@ fn begins_paste(work: &Work) -> bool {
 }
 
 impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
-    pub(super) async fn replay(&mut self, mut outcome: Result<Delivery>, early: Vec<Work>) {
+    pub(super) async fn replay(
+        &mut self,
+        epoch: Option<u64>,
+        mut outcome: Result<Delivery>,
+        early: Vec<Work>,
+    ) {
         let mut pending = early.into_iter();
         // A drop can start an upload immediately, without another clipboard read.
         while let Some(work) = pending.nth(queued_start(outcome, pending.as_slice(), begins_paste))
         {
+            // Activity is published before Check reaches this worker. Both
+            // finishing a paste and dispatching the previous item can yield.
+            if self.shared.activity.lock().unwrap().supersedes(epoch) {
+                break;
+            }
             outcome = self.typed(work).await;
         }
     }
@@ -120,14 +130,9 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                 if cancel.is_some_and(|cancel| cancel.load(Ordering::Acquire)) {
                     return Err("cancelled");
                 }
-                self.write(focus, None, Some(text))
-                    .await
-                    .map(|()| Delivery::Inline)
+                self.write(focus, None, Some(text)).await
             }
-            Work::Key(_, key) => self
-                .write(focus, Some(key), None)
-                .await
-                .map(|()| Delivery::Inline),
+            Work::Key(_, key) => self.write(focus, Some(key), None).await,
             Work::Read(_, cancel, receiver, until) => self
                 .await_clipboard(focus, cancel, receiver, until)
                 .map(|()| Delivery::Inline),
@@ -136,6 +141,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         };
         if let Err(code) = result
             && !matches!(code, "cancelled" | "no_text")
+            && !(focus.question != 0 && code == "stale")
         {
             self.shared.events.notify(focus.view, "error", json!(code));
         }
@@ -147,10 +153,10 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         f: Focus,
         key: Option<VtInput>,
         text: Option<InputText>,
-    ) -> Result<()> {
-        self.target(f)?.write(f.question, key, text).await?;
+    ) -> Result<Delivery> {
+        let delivery = self.target(f)?.write(f.question, key, text).await?;
         self.deselect(f).await;
-        Ok(())
+        Ok(delivery)
     }
 
     pub(super) fn paste(&mut self, f: Focus, content: Content, cancel: Flag) -> Result<()> {
@@ -265,6 +271,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             return;
         }
         let t = p.transfer.take().unwrap();
+        let epoch = p.window_epoch;
         let early = std::mem::take(&mut p.early);
         let interrupted = t.cancel.load(Ordering::Acquire);
         let result = crate::transfer::finish(&p.session, t.cancel, t.opened, sent).await;
@@ -276,7 +283,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             _ => (),
         }
         if !interrupted && self.target(f).is_ok() {
-            Box::pin(self.replay(result.map(|()| Delivery::Inline), early)).await;
+            Box::pin(self.replay(epoch, result.map(|()| Delivery::Inline), early)).await;
         }
     }
 }

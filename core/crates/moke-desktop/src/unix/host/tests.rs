@@ -1844,27 +1844,6 @@ fn file_paste_is_one_literal_argument_with_no_submit_and_no_retargeting() {
 }
 
 #[test]
-fn losing_focus_discards_even_an_independent_paste_in_the_queue() {
-    let mut p = Probe::new("blur");
-    let f = p.shell(1);
-    p.host.activity(1, 1, false);
-    p.answers(f, "ready");
-    assert_eq!(p.host.begin_read(f, 1), OK);
-    assert_eq!(p.host.text(f, "echo lost; ", true), OK);
-    p.call(json!({"op":"foreground"}));
-    p.host.activity(0, 1, false);
-    p.call(json!({"op":"foreground"}));
-    p.host.activity(2, 1, false);
-    p.host.finish_read(1, Err("paste.clipboard"));
-    p.until("clipboard failure", |p| {
-        p.failed.iter().any(|e| e == "paste.clipboard")
-    });
-    p.answers(f, "back");
-    assert!(!p.shown.1.contains("lost"));
-    p.quit();
-}
-
-#[test]
 fn an_empty_read_keeps_later_pastes_and_drops_in_order() {
     let mut p = Probe::new("retry");
     let f = p.shell(1);

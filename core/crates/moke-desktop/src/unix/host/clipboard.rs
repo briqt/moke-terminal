@@ -14,6 +14,14 @@ pub(super) struct Activity {
     covered: bool,
 }
 
+impl Activity {
+    // A drop can start in a window that is not active. Only an earlier
+    // activation loses its queued input, even if focus already returned.
+    pub(super) fn supersedes(self, epoch: Option<u64>) -> bool {
+        epoch.is_some_and(|old| old != 0 && old != self.window)
+    }
+}
+
 impl<W> Shared<W> {
     pub(super) fn covered(&self) -> bool {
         self.activity.lock().unwrap().covered
@@ -54,9 +62,7 @@ impl Pane {
         if !activity.enabled || self.window_epoch == Some(activity.window) {
             return;
         }
-        // A quick switch away and back can skip the inactive notification.
-        // Never resume input queued under an earlier activation.
-        if self.window_epoch.is_some_and(|epoch| epoch != 0) {
+        if activity.supersedes(self.window_epoch) {
             self.early.clear();
         }
         if self

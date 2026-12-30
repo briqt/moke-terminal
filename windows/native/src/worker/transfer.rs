@@ -305,6 +305,11 @@ impl View {
             return;
         }
         for msg in pending {
+            // The UI can revoke focus while the previous key is being sent.
+            // Ordinary keys do not go through start_transfer's focus check.
+            if paste && !self.can_paste() {
+                break;
+            }
             if let Err(code) = self.action(kernel, msg).await {
                 self.error(code);
             }
