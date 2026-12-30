@@ -166,6 +166,12 @@ impl Settings {
         self.updating.set(false);
     }
 
+    pub(super) fn shell_at(&self, index: usize) -> Option<String> {
+        self.catalog.borrow()["menu"][index]
+            .as_str()
+            .map(str::to_owned)
+    }
+
     fn show_shells(&self) {
         let data = self.catalog.borrow();
         let Some(items) = data["items"].as_array() else {
@@ -277,6 +283,7 @@ impl Window {
             ));
         }
         self.preference(Request::Load, json!({"op":"settings"}));
+        self.preference(Request::Shells, json!({"op":"shells"}));
         self.preference(Request::Notice, json!({"op":"crashNotice"}));
     }
 

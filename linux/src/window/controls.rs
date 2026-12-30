@@ -520,17 +520,22 @@ impl Window {
             Propagation::Proceed,
             move |_, key, code, state| {
                 use gdk::{Key, ModifierType as M};
-                if ui.window.visible_dialog().is_some() {
+                if ui.window.visible_dialog().is_some()
+                    || ui.screen.has_focus() && ui.screen.composing()
+                    || state.intersects(M::SUPER_MASK | M::META_MASK)
+                {
                     return Propagation::Proceed;
                 }
                 let mods = state & (M::CONTROL_MASK | M::SHIFT_MASK | M::ALT_MASK);
                 let command = mods == M::CONTROL_MASK | M::SHIFT_MASK;
-                if !state.intersects(M::SUPER_MASK | M::META_MASK)
-                    && !ui.controls.form.is_visible()
-                    && ui.numbered(key, code, mods)
-                {
+                if !ui.controls.form.is_visible() && ui.numbered(key, code, mods) {
                     return Propagation::Stop;
                 }
+                let key = if command || mods == M::CONTROL_MASK {
+                    crate::input::shortcut_key(&ui.screen.display(), key, code)
+                } else {
+                    key
+                };
                 if key == Key::F6 && mods == M::CONTROL_MASK && ui.screen.has_focus() {
                     if ui.split.shows_sidebar() {
                         ui.list.grab_focus();
@@ -553,8 +558,7 @@ impl Window {
                     }
                 } else if mods == M::CONTROL_MASK && key == Key::comma {
                     ui.show_settings();
-                } else if ui.screen.has_focus()
-                    && (mods == M::CONTROL_MASK || command && key == Key::plus)
+                } else if (mods == M::CONTROL_MASK || command && key == Key::plus)
                     && ui.settings.font_key(key)
                 {
                     return Propagation::Stop;

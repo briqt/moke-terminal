@@ -170,12 +170,19 @@ import Network
                         charactersIgnoringModifiers:text,isARepeat:false,keyCode:code) else { throw Failure.failed("key") }
                     return window.routeShortcut(event)
                 }
-                try require(try key(18,"1",.command) && window.current === window.rows.first,"first tab")
+                let input = window.terminal
+                try require(window.window.makeFirstResponder(input), "terminal focus")
+                input.setMarkedText("zhong", selectedRange:NSRange(location:5,length:0),
+                                    replacementRange:NSRange(location:NSNotFound,length:0))
+                try require(try !key(18,"&",.command) && !key(48,"\t",.control) &&
+                            window.current === window.rows.last && input.hasMarkedText(), "shortcuts yield to composition")
+                input.unmarkText()
+                try require(try key(18,"&",.command) && window.current === window.rows.first,"number row on symbol layout")
                 try require(try key(48,"\t",[.control,.shift]) && window.current === window.rows.last,"previous tab")
                 try require(try !key(20,"3",[.command,.shift]),"screen capture stays with the system")
                 try require(try !key(97,"\u{f709}",.function),"plain F6 reaches the shell")
                 try wait("shell choices") { !window.launcher.local.isEmpty }
-                try require(try key(18,"1",[.command,.option]), "numbered shell")
+                try require(try key(18,"&",[.command,.option]), "numbered shell")
                 try wait("third tab") { window.rows.count == 3 && window.current?.stage == "ready" && window.terminal.image != nil }
                 try capture(window, directory.appendingPathComponent("shortcut.png"))
             } else {

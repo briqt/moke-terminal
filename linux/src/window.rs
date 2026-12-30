@@ -1051,8 +1051,7 @@ impl Window {
         if self.retired.borrow_mut().remove(&id) {
             return;
         }
-        if self.shell_shortcut(id, &event)
-            || self.restored(id, &event)
+        if self.restored(id, &event)
             || self.close_result(id, &event)
             || self.import_result(id, &event)
             || self.control_result(id, &event)

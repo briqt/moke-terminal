@@ -2,11 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use super::*;
-use std::collections::HashMap;
 
 #[derive(Default)]
 pub(super) struct Shortcuts {
-    requests: RefCell<HashMap<u64, (usize, Focus)>>,
     held: Cell<Option<u32>>,
 }
 
@@ -35,37 +33,25 @@ impl Window {
                 .find_map(|(_, k)| digit(k))
         });
         let Some(number) = number else { return false };
+        let index = number as usize - 1;
+        let shell = if opening {
+            let Some(id) = self.settings.shell_at(index) else {
+                return false;
+            };
+            Some(id)
+        } else {
+            None
+        };
         if self.shortcuts.held.replace(Some(code)) == Some(code) {
             return true;
         }
-        let index = number as usize - 1;
-        if opening {
-            if let Some(id) = self.request(json!({"op":"shells","refresh":true})) {
-                self.shortcuts
-                    .requests
-                    .borrow_mut()
-                    .insert(id, (index, self.focus.get()));
-            }
+        if let Some(shell) = shell {
+            self.open_target(None, Some(&shell));
         } else {
             let target = self.panes.borrow().get(index).map(|p| p.view);
             if let Some(view) = target {
                 self.select(view);
             }
-        }
-        true
-    }
-
-    pub(super) fn shell_shortcut(self: &Rc<Self>, id: u64, reply: &Value) -> bool {
-        let Some((index, origin)) = self.shortcuts.requests.borrow_mut().remove(&id) else {
-            return false;
-        };
-        if self.focus.get() == origin
-            && self.window.visible_dialog().is_none()
-            && !self.closing.get()
-            && !self.controls.form.is_visible()
-            && let Some(shell) = reply["data"]["menu"][index].as_str()
-        {
-            self.open_target(None, Some(shell));
         }
         true
     }

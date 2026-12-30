@@ -1155,6 +1155,30 @@ fn session_rows() {
     });
     let before = titles();
     capture(&ui, &dir, "six.png");
+
+    let press = |key: gdk::Key, code: u32, state: gdk::ModifierType| {
+        ui.window
+            .observe_controllers()
+            .iter::<glib::Object>()
+            .filter_map(|item| item.ok()?.downcast::<gtk::EventControllerKey>().ok())
+            .filter(|item| item.propagation_phase() == gtk::PropagationPhase::Capture)
+            .any(|keys| keys.emit_by_name::<bool>("key-pressed", &[&key, &code, &state]))
+    };
+    let ctrl = gdk::ModifierType::CONTROL_MASK;
+    let command = ctrl | gdk::ModifierType::SHIFT_MASK;
+    assert!(ui.screen.has_focus());
+    ui.screen.preedit("zhong");
+    assert!(!press(gdk::Key::Tab, 23, ctrl));
+    assert!(!press(gdk::Key::F, 41, command));
+    assert!(ui.screen.composing() && !ui.find.bar.is_visible());
+    assert_eq!(ui.focus.get().view, views[5]);
+    ui.screen.preedit("");
+    assert!(!press(gdk::Key::_9, 18, command));
+    assert!(press(gdk::Key::Tab, 23, ctrl));
+    until("cycle after composition", || {
+        ui.focus.get().view == views[0]
+    });
+    ui.select(views[5]);
     for (n, view) in views.iter().enumerate() {
         ui.cycle(false);
         until("correct session", || {

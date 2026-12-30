@@ -6,13 +6,26 @@ import AppKit
 @MainActor final class SessionWindow: NSWindow {
     weak var owner: Workspace?
 
+    // Menu equivalents can be dispatched before sendEvent.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.type == .keyDown { owner?.resumeSession() }
+        if event.type == .keyDown, let owner, owner.composing {
+            owner.terminal.keyDown(with:event)
+            return true
+        }
+        return super.performKeyEquivalent(with:event)
+    }
+
     override func sendEvent(_ event: NSEvent) {
         switch event.type {
         case .keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel:
             owner?.resumeSession()
         default: break
         }
-        if event.type == .keyDown && owner?.routeShortcut(event) == true { return }
+        if event.type == .keyDown, let owner {
+            if owner.composing { owner.terminal.keyDown(with:event); return }
+            if owner.routeShortcut(event) { return }
+        }
         super.sendEvent(event)
     }
 }
@@ -30,8 +43,18 @@ extension Workspace {
         sidebar.focusSessions()
     }
 
+    var composing: Bool { window.firstResponder === terminal && terminal.hasMarkedText() }
+
+    private func numberIndex(_ event: NSEvent) -> Int? {
+        if let digit = event.charactersIgnoringModifiers?.first?.wholeNumberValue, (1...9).contains(digit) {
+            return digit - 1
+        }
+        let row: [UInt16] = [18,19,20,21,23,22,26,28,25]
+        return row.firstIndex(of:event.keyCode)
+    }
+
     func routeShortcut(_ event: NSEvent) -> Bool {
-        guard canOperate, event.windowNumber == window.windowNumber, window.attachedSheet == nil else { return false }
+        guard !composing, canOperate, event.windowNumber == window.windowNumber, window.attachedSheet == nil else { return false }
         let mods = event.modifierFlags.intersection([.control, .command, .shift, .option])
         if event.keyCode == 48 && (mods == .control || mods == [.control,.shift]) {
             if mods.contains(.shift) { previousSession() } else { nextSession() }
@@ -56,15 +79,12 @@ extension Workspace {
             return true
         }
         guard !asking, hostsPage == nil, mods == .command || mods == [.command,.option],
-              let digit = event.charactersIgnoringModifiers?.first?.wholeNumberValue, (1...9).contains(digit) else {
-            return false
-        }
-        guard !event.isARepeat else { return true }
-        let index = digit-1
+              let index = numberIndex(event) else { return false }
         if mods.contains(.option) {
             let shells = launcher.local
-            if shells.indices.contains(index) { launcher.open(shells[index]) }
-        } else if rows.indices.contains(index) { select(rows[index]) }
+            guard shells.indices.contains(index) else { return false }
+            if !event.isARepeat { launcher.open(shells[index]) }
+        } else if rows.indices.contains(index) && !event.isARepeat { select(rows[index]) }
         return true
     }
 }

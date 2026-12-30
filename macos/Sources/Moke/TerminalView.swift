@@ -149,7 +149,7 @@ struct GridMetrics {
     override func keyDown(with event: NSEvent) {
         guard writable else { return }
         let flags = event.modifierFlags
-        if flags.contains(.command) { super.keyDown(with: event); return }
+        if flags.contains(.command) && !hasMarkedText() { super.keyDown(with: event); return }
         if !hasMarkedText(), event.keyCode == 53, let hideSearch { hideSearch(); return }
         if !hasMarkedText(), [116, 121].contains(event.keyCode),
            flags.intersection([.shift, .option, .control]) == .shift,

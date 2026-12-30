@@ -30,6 +30,12 @@ pub fn install(view: &Terminal) {
             let Some(focus) = view.focus() else {
                 return Proceed;
             };
+            if view.composing() {
+                if let (Some(im), Some(event)) = (view.context(), ctrl.current_event()) {
+                    im.filter_keypress(event);
+                }
+                return Stop;
+            }
             if (mods == control | shift && key.to_lower() == Key::v)
                 || (mods == shift && key == Key::Insert)
             {
@@ -66,14 +72,11 @@ pub fn install(view: &Terminal) {
             if view.composing() || view.focus() != Some(focus) {
                 return Stop;
             }
-            let mut key = key;
-            if mods.contains(control)
-                && key.to_unicode().is_some_and(|c| !c.is_ascii())
-                && let Some((base, _, _, _)) = view.display().translate_key(code, Mod::empty(), 0)
-                && base.to_unicode().is_some_and(|c| c.is_ascii_alphabetic())
-            {
-                key = base;
-            }
+            let key = if mods.contains(control) {
+                shortcut_key(&view.display(), key, code)
+            } else {
+                key
+            };
             if let Some(input) = encode(key, mods) {
                 win.key(focus, input);
                 return Stop;
@@ -91,6 +94,18 @@ pub fn install(view: &Terminal) {
         }
     ));
     view.add_controller(keys);
+}
+
+pub(crate) fn shortcut_key(display: &gtk::gdk::Display, key: Key, code: u32) -> Key {
+    if key.to_unicode().is_some_and(|c| !c.is_ascii())
+        && let Some((base, _, _, _)) = display.translate_key(code, Mod::empty(), 0)
+        && base
+            .to_unicode()
+            .is_some_and(|c| c.is_ascii_alphabetic() || c == ',')
+    {
+        return base;
+    }
+    key
 }
 
 fn encode(key: Key, mods: Mod) -> Option<VtInput> {
