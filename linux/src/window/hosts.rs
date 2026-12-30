@@ -11,7 +11,7 @@ type CardUpdater = Rc<dyn Fn(&[Pane])>;
 
 pub(super) struct Hosts {
     pub browse: gtk::Box,
-    pub editor: gtk::Box,
+    pub pages: gtk::Stack,
     pub editor_body: gtk::Box,
     pub back: gtk::Button,
     pub add: gtk::Button,
@@ -233,7 +233,6 @@ impl Hosts {
             .margin_start(20)
             .margin_end(20)
             .hexpand(true)
-            .visible(false)
             .build();
         let editor_header = gtk::Box::builder()
             .orientation(Horizontal)
@@ -261,9 +260,22 @@ impl Hosts {
             .build();
         editor.append(&clamp);
 
+        let pages = gtk::Stack::builder()
+            .transition_type(gtk::StackTransitionType::SlideLeftRight)
+            .hhomogeneous(false)
+            .vhomogeneous(false)
+            .vexpand(true)
+            .build();
+        for (name, page) in [("list", &browse), ("editor", &editor)] {
+            let scroll = gtk::ScrolledWindow::builder()
+                .child(page)
+                .hscrollbar_policy(gtk::PolicyType::Never)
+                .build();
+            pages.add_named(&scroll, Some(name));
+        }
         Self {
             browse,
-            editor,
+            pages,
             editor_body,
             back,
             add,
@@ -290,7 +302,9 @@ impl Hosts {
     }
 
     pub fn editing_page(&self) -> bool {
-        self.editor.is_visible()
+        // Both widgets can be mapped during a transition. Only the
+        // destination receives input and asynchronous form results.
+        self.pages.visible_child_name().as_deref() == Some("editor")
     }
 }
 
@@ -410,8 +424,7 @@ impl Window {
 
     pub(super) fn show_browse_page(self: &Rc<Self>) {
         let h = &self.controls.hosts;
-        h.editor.set_visible(false);
-        h.browse.set_visible(true);
+        h.pages.set_visible_child_name("list");
         self.clear_conflict();
         self.controls.invalid.set_visible(false);
         self.controls.change.set_text("");
@@ -626,8 +639,7 @@ impl Window {
             tr("Add host", "添加主机")
         });
         c.invalid.set_visible(false);
-        h.browse.set_visible(false);
-        h.editor.set_visible(true);
+        h.pages.set_visible_child_name("editor");
         self.edit_host(card);
 
         if c.editing.borrow().is_some() {

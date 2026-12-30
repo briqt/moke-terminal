@@ -232,8 +232,7 @@ impl Controls {
             .vexpand(true)
             .visible(false)
             .build();
-        form.append(&hosts.browse);
-        form.append(&hosts.editor);
+        form.append(&hosts.pages);
         let ask = center();
         let identity = line();
         identity.add_css_class("title-3");
@@ -481,7 +480,8 @@ impl Window {
             move |_| ui.answer()
         ));
         let content = gtk::Box::new(Vertical, 0);
-        for panel in [&c.form, &c.ask, &c.remote.panel] {
+        content.append(&c.form);
+        for panel in [&c.ask, &c.remote.panel] {
             let scroll = gtk::ScrolledWindow::builder()
                 .child(panel)
                 .hscrollbar_policy(gtk::PolicyType::Never)
@@ -630,8 +630,7 @@ impl Window {
         self.controls.remote.panel.set_visible(false);
         let c = &self.controls;
         c.invalid.set_visible(false);
-        c.hosts.editor.set_visible(false);
-        c.hosts.browse.set_visible(true);
+        c.hosts.pages.set_visible_child_name("list");
         c.form.set_visible(true);
         self.watch();
         self.title.set_title(tr("Hosts", "主机"));
@@ -974,10 +973,9 @@ impl Window {
         }
         self.clear_conflict();
         self.controls.login_command.buffer().set_text("");
-        self.controls.hosts.editor.set_visible(false);
-        self.controls.hosts.browse.set_visible(true);
-        self.controls.form.set_sensitive(true);
         self.controls.form.set_visible(false);
+        self.controls.form.set_sensitive(true);
+        self.controls.hosts.pages.set_visible_child_name("list");
         self.edit_host(None);
     }
     fn submit_host(&self, connect: bool) {

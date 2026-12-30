@@ -1811,6 +1811,24 @@ fn hosts_parity() {
     assert_eq!(ui.title.title(), tr("Hosts", "主机"));
     assert!(ui.list.selected_row().is_none());
 
+    // Interrupt the transition before the next frame. The destination
+    // owns focus and accepts input without a completion callback.
+    let settings = gtk::Settings::default().unwrap();
+    let focused_in = |part: &gtk::Widget| {
+        gtk::prelude::GtkWindowExt::focus(&ui.window)
+            .is_some_and(|w| w == *part || w.is_ancestor(part))
+    };
+    for moving in [true, false] {
+        settings.set_gtk_enable_animations(moving);
+        c.hosts.add.emit_clicked();
+        assert!(c.hosts.editing_page() && focused_in(c.address.upcast_ref()));
+        if !moving {
+            assert!(!c.hosts.pages.is_transition_running());
+        }
+        c.hosts.editor_back.emit_clicked();
+        assert!(!c.hosts.editing_page() && focused_in(c.hosts.filter.upcast_ref()));
+    }
+
     // 2. Create a new SSH host in group "Production" with initial password + startup + login + forwards.
     c.hosts.add.emit_clicked();
     assert!(c.hosts.editing_page());

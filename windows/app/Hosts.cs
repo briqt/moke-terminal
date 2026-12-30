@@ -45,6 +45,10 @@ public sealed partial class MainWindow
         HostPage.SizeChanged += (_, e) =>
         {
             double width = e.NewSize.Width;
+            HostPage.Clip = new Microsoft.UI.Xaml.Media.RectangleGeometry
+            {
+                Rect = new Windows.Foundation.Rect(0, 0, width, e.NewSize.Height)
+            };
             bool narrowTools = width < 690;
             AddHostLabel.Visibility = width < 360 ? Visibility.Collapsed : Visibility.Visible;
             HostBody.Padding = width < 400 ? new Thickness(12, 16, 12, 16) : new Thickness(28, 16, 28, 24);

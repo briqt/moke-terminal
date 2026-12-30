@@ -3,6 +3,7 @@
 
 import AppKit
 import CMoke
+import QuartzCore
 
 extension Dictionary where Key == String, Value == Any {
     var hostName: String { string("name").isEmpty ? string("address") : string("name") }
@@ -377,6 +378,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         super.init(frame: .zero)
         material = .contentBackground
         blendingMode = .withinWindow
+        wantsLayer = true
         scroll.documentView = document
         scroll.hasVerticalScroller = true
         scroll.drawsBackground = false
@@ -477,6 +479,19 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         sessions = rows
         for group in groups { group.items.forEach { $0.status(rows) } }
     }
+    // Only the presentation moves. Replace the controls and the key view
+    // synchronously, even if another navigation interrupts the transition.
+    private func slide(_ edge: CATransitionSubtype) {
+        guard let layer else { return }
+        layer.removeAnimation(forKey: kCATransition)
+        guard window?.isVisible == true, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        let transition = CATransition()
+        transition.type = .push
+        transition.subtype = edge
+        transition.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        layer.add(transition, forKey: kCATransition)
+    }
+
     private func reset(_ key: String) {
         credentials?.retire()
         credentials = nil
@@ -507,6 +522,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
     }
 
     func reload() {
+        if credentials != nil { slide(.fromLeft) }
         reset("hosts")
         cards = nil
         configured = []
@@ -765,6 +781,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
             return ["password", "key", "agent"].contains(entry.string("auth"))
         }()
         guard editable else { status.stringValue = hostError("unsupported"); needsLayout = true; return }
+        if form == nil { slide(.fromRight) }
         reset(entry == nil ? "addHost" : "editHost")
 
         @MainActor final class ActionBox: NSObject {

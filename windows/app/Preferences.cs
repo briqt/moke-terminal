@@ -299,17 +299,23 @@ public sealed partial class MainWindow
     }
 
     private Storyboard? entrance;
+    private enum PageMotion { None, Fade, Forward, Back }
 
     // Page entry only. The terminal, credential prompts and list refreshes
     // have their own timing and must remain immediately available.
-    private void EnterPage(UIElement page)
+    private void EnterPage(FrameworkElement page, PageMotion motion = PageMotion.Fade)
     {
         entrance?.Stop();
         entrance = null;
-        if (!system.AnimationsEnabled) return;
-        var fade = new FadeInThemeAnimation();
-        Storyboard.SetTarget(fade, page);
-        entrance = new Storyboard { Children = { fade } };
+        if (!system.AnimationsEnabled || motion == PageMotion.None) return;
+        Timeline transition = motion == PageMotion.Fade
+            ? new FadeInThemeAnimation()
+            : new RepositionThemeAnimation
+            {
+                FromHorizontalOffset = motion == PageMotion.Forward ? page.ActualWidth : -page.ActualWidth
+            };
+        Storyboard.SetTarget(transition, page);
+        entrance = new Storyboard { Children = { transition } };
         entrance.Begin();
     }
 

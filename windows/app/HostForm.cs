@@ -16,6 +16,8 @@ public sealed partial class MainWindow
     private Control? editorFocus;
     private PasswordBox? hostPassword;
     private StackPanel? editPage;
+    // Imports and deletion share the host editor surface, but not its navigation.
+    private bool hostForm;
 
     private void ClearHostPassword()
     {
@@ -27,6 +29,8 @@ public sealed partial class MainWindow
     {
         if (hostWrite) return;
         if (networksVisible) CloseNetworkPage();
+        bool returning = hostForm;
+        hostForm = false;
         cancelKey = null;
         ClearHostPassword();
         editorFocus = null;
@@ -40,8 +44,9 @@ public sealed partial class MainWindow
         if (!browsing) return;
         DrawCards();
         if (pendingRefresh) ConfigurationChanged();
-        EnterPage(HostList);
+        Root.UpdateLayout();
         FocusHosts();
+        EnterPage(HostList, returning ? PageMotion.Back : PageMotion.Fade);
     }
 
     private static TextBox HostField(string label, string value, bool required = false)
@@ -309,6 +314,8 @@ public sealed partial class MainWindow
             }
         }
 
+        bool entering = !delete && HostList.Visibility == Visibility.Visible;
+        hostForm = !delete;
         HostList.IsEnabled = false;
         HostList.Visibility = Visibility.Collapsed;
         HostEditor.Visibility = Visibility.Visible;
@@ -316,8 +323,8 @@ public sealed partial class MainWindow
         HostEditor.Content = surface;
         HostEditor.ChangeView(null, 0, null, true);
         Root.UpdateLayout();
-        EnterPage(HostEditor);
         FocusHosts();
         if (promptPassword) issue.StartBringIntoView();
+        EnterPage(HostEditor, entering ? PageMotion.Forward : delete ? PageMotion.Fade : PageMotion.None);
     }
 }
