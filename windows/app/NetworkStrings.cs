@@ -63,7 +63,7 @@ internal static partial class Strings
         "BUSY" => Net("net_err_busy", name),
         "LIMIT" => Net("net_err_limit", name),
         "proxyCredentials" => Zh ? "代理地址、用户名或根证书已更改，请重新填写密码。" : "The proxy endpoint, username or root certificate changed. Enter the password again.",
-        "NOT_STARTED" or "NOT_INITIALIZED" or "bridgeLost" => Zh ? "内置网络不可用，请重新启动应用。" : "Built-in networking is unavailable. Restart the app.",
+        "NOT_STARTED" or "NOT_INITIALIZED" or "bridgeLost" => Zh ? "内置网络不可用，请重试。" : "Built-in networking is unavailable. Try again.",
         _ => Net("net_err_internal", code)
     };
 

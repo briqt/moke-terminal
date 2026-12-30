@@ -35,10 +35,9 @@ impl Found {
         networks: &crate::network::Networks,
         data: Access,
     ) -> Result<Self> {
-        if host.target.network.is_some() {
-            network::ensure(networks, data).await?;
-            networks.check_host(&host.target).await?;
-        }
+        networks
+            .prepare_host(&host.target, move || data.options())
+            .await?;
         Ok(Self::Host(Box::new(host)))
     }
 }

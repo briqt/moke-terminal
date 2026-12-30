@@ -3,11 +3,22 @@
 
 use super::*;
 use crate::{control::Desktop, remote::Catalog};
+use moke_domain::network::codes::NetCode;
 use moke_kernel::{
-    network::bridge::{RelayAuth, Secret},
+    network::{
+        Boxed, Grant, Holder, HolderKind, Review,
+        bridge::{RelayAuth, Secret},
+    },
     store::{StoreCall, StoreReply},
 };
 use zeroize::Zeroizing;
+
+struct Fixed(Grant);
+impl Review for Fixed {
+    fn review(&mut self) -> Boxed<'_, std::result::Result<Grant, NetCode>> {
+        Box::pin(std::future::ready(Ok(self.0.clone())))
+    }
+}
 
 #[derive(Default)]
 struct Memory(Option<Zeroizing<Vec<u8>>>);
@@ -280,15 +291,7 @@ fn opening_and_expired_calls_do_not_start_a_process() {
 #[ignore = "requires a bridge connected to the local control fixture"]
 fn desktop_tailnet() {
     let _binding = crate::network::TEST_BINDING.lock().unwrap();
-    use moke_domain::network::codes::NetCode;
-    use moke_kernel::network::{Boxed, Grant, Holder, HolderKind, Review};
     use std::io::{Read, Write};
-    struct Fixed(Grant);
-    impl Review for Fixed {
-        fn review(&mut self) -> Boxed<'_, std::result::Result<Grant, NetCode>> {
-            Box::pin(std::future::ready(Ok(self.0.clone())))
-        }
-    }
     let helper = PathBuf::from(std::env::var_os("MOKE_TEST_NETBRIDGE").unwrap());
     let dir = std::env::temp_dir().join(crate::new_id().unwrap());
     std::fs::create_dir(&dir).unwrap();
@@ -677,5 +680,113 @@ fn proxy_selection_follows_the_first_hop_and_never_becomes_direct() {
         })
         .await
         .unwrap()
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn retry_after_helper_exit_drains_the_old_proxy_before_rebinding() {
+    use crate::protocol::Op;
+    use std::fs;
+    let _binding = crate::network::TEST_BINDING.lock().unwrap();
+    // Exit with a live proxy, after handing out the first ticket.
+    let fixture = close_tests::Fixture::new(
+        r#"printf x >> starts
+id=0
+while read -r line; do
+    id=$((id + 1))
+    case "$line" in
+        *OpenDial*)
+            printf '{"id":%s,"reply":"Dial","value":{"host":"127.0.0.1","port":1,"username":"u","password":"p"}}\n' "$id"
+            exit 0 ;;
+        *Leases*) printf '{"id":%s,"reply":"Count","value":0}\n' "$id" ;;
+        *) printf '{"id":%s,"reply":"Done"}\n' "$id" ;;
+    esac
+done"#,
+    );
+    let starts = || fs::read(fixture.0.join("starts")).unwrap();
+    let setup = || {
+        let options = options(fixture.0.join("helper"), fixture.0.clone());
+        move || Ok(options)
+    };
+    let d = desktop();
+    let cancel = AtomicBool::new(false);
+    let n = &d.networks;
+    let deadline = || tokio::time::Instant::now() + Duration::from_secs(5);
+    let args = json!({"on":true});
+    let retry = || {
+        let watch = Command {
+            op: Op::NetworkWatch,
+            args: &args,
+            secret: None,
+            cancelled: &cancel,
+        };
+        n.command(&d.catalog, watch, deadline(), setup())
+    };
+    let scenario = async {
+        n.open(setup()).await.unwrap();
+        assert!(d.network.listed().await);
+        let first = n.current().unwrap().root.serial;
+        let proxy = json!({
+            "kind":"PROXY","name":"relay","proxyHost":"relay.invalid",
+            "proxyPort":1080,"proxyType":"HTTP","username":""
+        });
+        let saved = d
+            .catalog
+            .save_network(&d.network, &proxy, Default::default(), &cancel)
+            .await
+            .unwrap();
+        let catalog = d.store.network_catalog(&d.port).unwrap();
+        let (config, lineage) = catalog
+            .read(saved["id"].as_str().unwrap())
+            .await
+            .unwrap()
+            .unwrap();
+        let grant = config.grant(lineage);
+        let holder = Holder {
+            root: OperationId {
+                instance: d.port.instance(),
+                serial: 90,
+            },
+            kind: HolderKind::Files,
+            revoke: Arc::new(|| {}),
+        };
+        let dial = d
+            .network
+            .open_dial(holder, grant.clone(), Some(90), &mut Fixed(grant))
+            .await
+            .unwrap();
+        drop(dial.complete(true));
+        while n.status().await.unwrap()["state"] != "failed" {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(starts(), b"x");
+        let (a, b) = tokio::join!(retry(), retry());
+        a.unwrap();
+        b.unwrap();
+        let second = n.current().unwrap().root.serial;
+        assert_eq!(second, first + 1);
+        let sweep = |root| n.answer(root, NetCall::SweepTickets, u64::MAX);
+        assert!(matches!(
+            sweep(first).await,
+            HostAnswer::Net {
+                reply: NetReply::NotExecuted
+            }
+        ));
+        assert_eq!(starts(), b"x");
+        assert!(matches!(
+            sweep(second).await,
+            HostAnswer::Net {
+                reply: NetReply::Done
+            }
+        ));
+        assert_eq!(starts(), b"xx");
+        n.close(deadline()).await.unwrap();
+        d.catalog.finish().await;
+    };
+    d.handle().block_on(async {
+        tokio::time::timeout(Duration::from_secs(12), scenario)
+            .await
+            .unwrap();
     });
 }

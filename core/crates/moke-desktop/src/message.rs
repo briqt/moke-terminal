@@ -216,8 +216,8 @@ const NETWORK_TEXTS: &[Entry] = &[
             "NOT_STARTED",
             "NOT_INITIALIZED",
         ],
-        "内置网络不可用，请重新启动应用。",
-        "Built-in networking is unavailable. Restart the app.",
+        "内置网络不可用，请重试。",
+        "Built-in networking is unavailable. Try again.",
     ),
     Entry(
         &["inUse"],

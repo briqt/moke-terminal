@@ -64,8 +64,7 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                 if matches!(
                     c.op,
                     Op::NetworkSave | Op::NetworkDelete | Op::NetworkLogout | Op::NetworkDevices
-                ) || c.op == Op::NetworkWatch && c.args["on"] == true
-                {
+                ) {
                     ensure(&networks, data.clone()).await?;
                 }
                 let command = network::Command {

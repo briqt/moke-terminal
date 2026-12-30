@@ -4,6 +4,14 @@
 use super::*;
 use moke_desktop::windows::storage::Storage;
 
+pub(super) fn options() -> std::io::Result<moke_desktop::network::Options> {
+    match preferences::test_home() {
+        Some(home) => Storage::open_profile(&home),
+        None => Storage::open(),
+    }?
+    .network_options()
+}
+
 impl Hub {
     pub(super) fn network(
         &self,
@@ -22,13 +30,7 @@ impl Hub {
                 cancelled: &job.cancel,
             };
             let result = networks
-                .command(&catalog, command, shared.deadline(), || {
-                    match preferences::test_home() {
-                        Some(home) => Storage::open_profile(&home),
-                        None => Storage::open(),
-                    }?
-                    .network_options()
-                })
+                .command(&catalog, command, shared.deadline(), options)
                 .await;
             shared.events.complete(job.id, result.map(Some));
         });

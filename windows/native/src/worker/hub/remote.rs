@@ -119,7 +119,7 @@ impl Hub {
                     };
                     let result = match result {
                         Ok(resolved) => networks
-                            .check_host(&resolved.target)
+                            .prepare_host(&resolved.target, super::network::options)
                             .await
                             .map(|()| resolved),
                         Err(code) => Err(code),

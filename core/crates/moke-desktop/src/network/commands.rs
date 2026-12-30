@@ -36,6 +36,13 @@ impl Networks {
             Op::NetworkOpen => self.open(setup).await.map(|()| json!({})),
             Op::NetworkClose => self.close(deadline).await.map(|()| json!({})),
             Op::NetworkStatus => self.status().await,
+            Op::NetworkWatch if args["on"] == true => {
+                self.ensure(setup).await?;
+                if cancelled.load(Ordering::Acquire) {
+                    return Err("cancelled");
+                }
+                operation(self, op, args).await
+            }
             Op::NetworkList => catalog.network_list().await,
             Op::NetworkSave => {
                 catalog

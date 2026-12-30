@@ -5,9 +5,9 @@ use super::*;
 use std::{fs, os::unix::fs::PermissionsExt, sync::mpsc, thread};
 use zeroize::Zeroizing;
 
-struct Fixture(PathBuf);
+pub(super) struct Fixture(pub(super) PathBuf);
 impl Fixture {
-    fn new(body: &str) -> Self {
+    pub(super) fn new(body: &str) -> Self {
         let dir = std::env::temp_dir().join(crate::new_id().unwrap());
         fs::create_dir(&dir).unwrap();
         let executable = dir.join("helper");

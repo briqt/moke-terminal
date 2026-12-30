@@ -132,14 +132,19 @@ impl Host {
         }
     }
 
-    fn try_finish(&self) -> bool {
+    fn helper_finished(&self) -> bool {
         let state = self.lifecycle.lock().unwrap();
-        if state.starting || !state.closing {
+        if state.starting {
             return false;
         }
         let pipe = state.pipe.clone();
         drop(state);
-        pipe.is_none_or(|pipe| pipe.try_finish()) && self.store.release()
+        pipe.is_none_or(|pipe| pipe.try_finish())
+    }
+
+    fn try_finish(&self) -> bool {
+        let closing = self.lifecycle.lock().unwrap().closing;
+        closing && self.helper_finished() && self.store.release()
     }
 
     async fn execute(self: Arc<Self>, call: NetCall, port: Port, until: u64) -> HostAnswer {
@@ -151,6 +156,22 @@ impl Host {
                 .map(answered)
                 .unwrap_or(HostAnswer::Failed);
         };
+        // Only a fully reaped helper proves that its in-memory resources
+        // are gone. This settles new cleanup requests, never an outstanding
+        // write, logout or authentication attempt.
+        if self.lost.load(Ordering::Acquire) {
+            if self.helper_finished() {
+                match call {
+                    NetCall::Stop { .. }
+                    | NetCall::CloseRelay { .. }
+                    | NetCall::CancelDial { .. }
+                    | NetCall::SweepTickets => return answered(NetReply::Done),
+                    NetCall::Leases { .. } => return answered(NetReply::Count(0)),
+                    _ => {}
+                }
+            }
+            return answered(NetReply::NotExecuted);
+        }
         let relay = matches!(
             call,
             NetCall::StartLocalRelay { .. } | NetCall::RefreshLocalRelay { .. }
@@ -214,6 +235,41 @@ impl Networks {
         setup: impl FnOnce() -> io::Result<Options> + Send + 'static,
     ) -> Result<()> {
         let _operation = self.lifecycle.lock().await;
+        self.bind(setup).await
+    }
+
+    /// An explicit connection or a newly opened network panel may replace a
+    /// failed root. Polling and replies to earlier requests never restart it.
+    async fn ensure(
+        &self,
+        setup: impl FnOnce() -> io::Result<Options> + Send + 'static,
+    ) -> Result<()> {
+        let observed = self.current();
+        let _operation = self.lifecycle.lock().await;
+        if self.binding.lock().unwrap().shutdown {
+            return Err("closed");
+        }
+        if let Some(host) = self.current() {
+            if !host.lost.load(Ordering::Acquire)
+                || !observed.as_ref().is_some_and(|old| Arc::ptr_eq(old, &host))
+            {
+                return self.active().map(drop);
+            }
+            tokio::time::timeout(Duration::from_secs(4), self.drain_locked())
+                .await
+                .map_err(|_| "busy")??;
+        } else if observed.is_some() {
+            return Err("closed");
+        }
+        self.bind(setup)
+            .await
+            .map_err(|code| if code == "read" { "networkRead" } else { code })
+    }
+
+    async fn bind(
+        &self,
+        setup: impl FnOnce() -> io::Result<Options> + Send + 'static,
+    ) -> Result<()> {
         if self.binding.lock().unwrap().shutdown {
             return Err("closed");
         }
@@ -316,7 +372,18 @@ impl Networks {
         Ok(self.network.clone())
     }
 
-    pub async fn check_host(&self, target: &moke_domain::EffectiveTarget) -> Result<()> {
+    pub async fn prepare_host(
+        &self,
+        target: &moke_domain::EffectiveTarget,
+        setup: impl FnOnce() -> io::Result<Options> + Send + 'static,
+    ) -> Result<()> {
+        if target.network.is_some() {
+            self.ensure(setup).await?;
+        }
+        self.check_host(target).await
+    }
+
+    async fn check_host(&self, target: &moke_domain::EffectiveTarget) -> Result<()> {
         use moke_domain::network::view::Preflight;
         let Some(route) = &target.network else {
             return Ok(());
@@ -371,11 +438,20 @@ impl Networks {
 
     async fn drain(&self) -> Result<()> {
         let _operation = self.lifecycle.lock().await;
+        self.drain_locked().await
+    }
+
+    async fn drain_locked(&self) -> Result<()> {
         let Some(host) = self.current() else {
             return Ok(());
         };
         host.begin_close();
         self.network.seal(host.root);
+        // Let the reader finish even a state write already in progress
+        // before asking the kernel to dispose of this root's instances.
+        while host.lost.load(Ordering::Acquire) && !host.helper_finished() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
         if !self.network.finish(host.root).await {
             return Err("busy");
         }
