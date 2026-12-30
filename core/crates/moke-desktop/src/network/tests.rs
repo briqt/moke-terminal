@@ -756,10 +756,14 @@ done"#,
             .open_dial(holder, grant.clone(), Some(90), &mut Fixed(grant))
             .await
             .unwrap();
-        drop(dial.complete(true));
         while n.status().await.unwrap()["state"] != "failed" {
             tokio::task::yield_now().await;
         }
+        // A caller still owns the ticket. A timed-out drain must be visible
+        // to the user and must leave this exact root available for cleanup.
+        assert_eq!(retry().await, Err("bridgeLost"));
+        assert_eq!(n.current().unwrap().root.serial, first);
+        drop(dial);
         assert_eq!(starts(), b"x");
         let (a, b) = tokio::join!(retry(), retry());
         a.unwrap();
@@ -793,3 +797,35 @@ done"#,
 
 #[cfg(unix)]
 mod loss;
+
+#[test]
+fn a_waiting_retry_can_bind_after_the_first_setup_failed() {
+    let _binding = TEST_BINDING.lock().unwrap();
+    let d = desktop();
+    let n = &d.networks;
+    let open = || Ok(options(PathBuf::new(), PathBuf::new()));
+    d.handle().block_on(async {
+        tokio::time::timeout(Duration::from_secs(8), async {
+            n.open(open).await.unwrap();
+            assert!(d.network.listed().await);
+            n.current().unwrap().lost.store(true, Ordering::Release);
+            let guard = n.lifecycle.lock().await;
+            // Queue both callers behind the same failed binding.
+            let (first, second, ()) = tokio::join!(
+                biased;
+                n.ensure(|| Err(io::ErrorKind::WouldBlock.into())),
+                n.ensure(open),
+                async { drop(guard) }
+            );
+            assert_eq!(first, Err("networkRead"));
+            assert_eq!(second, Ok(()));
+            assert!(n.active().is_ok());
+            n.close(tokio::time::Instant::now() + Duration::from_secs(5))
+                .await
+                .unwrap();
+            d.catalog.finish().await;
+        })
+        .await
+        .unwrap();
+    });
+}

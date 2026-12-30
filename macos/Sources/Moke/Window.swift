@@ -277,6 +277,7 @@ import CMoke
                 rows.removeAll { $0 === row }
                 current = previous
                 if let previous { select(previous) } else { connect() }
+                feedback.show(hostError("launch.busy"))
             }
         }
     }

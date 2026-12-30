@@ -115,7 +115,7 @@ internal sealed class Host
         if (view != 0) args["view"] = view;
         using var output = new MemoryStream();
         using (var writer = new Utf8JsonWriter(output)) args.WriteTo(writer);
-        return Submit(output.GetBuffer().AsSpan(0, (int)output.Length), write, complete, out id);
+        return Submit(output.GetBuffer().AsSpan(0, (int)output.Length), write, complete, out id, operation is "open" or "restart");
     }
 
     internal bool SaveKey(string method, string name, string source, string passphrase, bool remember,
@@ -194,11 +194,18 @@ internal sealed class Host
         return status != -2 && Check(status);
     }
 
-    private unsafe bool Submit(ReadOnlySpan<byte> bytes, bool write, Action<JsonElement>? complete, out ulong id)
+    private unsafe bool Submit(ReadOnlySpan<byte> bytes, bool write, Action<JsonElement>? complete, out ulong id, bool opening = false)
     {
         id = ++serial;
+        int status;
         fixed (byte* ptr = bytes)
-            if (!Check(Native.moke_command(handle, id, ptr, (nuint)bytes.Length))) return false;
+            status = Native.moke_command(handle, id, ptr, (nuint)bytes.Length);
+        if (opening && status == Native.Busy)
+        {
+            if (!Closing) Failed?.Invoke("launch.busy");
+            return false;
+        }
+        if (!Check(status)) return false;
         if (write) ++writes;
         if (write || complete != null) pending.Add(id, (write, complete));
         return true;

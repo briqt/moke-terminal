@@ -467,11 +467,16 @@ impl Window {
         false
     }
     fn request(&self, command: Value) -> Option<u64> {
-        self.issue(command.to_string().as_bytes())
+        let opening = matches!(command["op"].as_str(), Some("open" | "restart"));
+        self.issue(command.to_string().as_bytes(), opening)
     }
-    fn issue(&self, command: &[u8]) -> Option<u64> {
+    fn issue(&self, command: &[u8], opening: bool) -> Option<u64> {
         let id = self.next();
-        self.submitted(self.host.command(id, command)).then_some(id)
+        let status = self.host.command(id, command);
+        if opening && status == protocol::BUSY && !self.closing.get() {
+            self.report("launch", "busy", false);
+        }
+        self.submitted(status).then_some(id)
     }
 
     pub fn text(&self, f: Focus, text: &str, paste: bool) {

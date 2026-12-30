@@ -21,9 +21,10 @@ pub enum Route {
 pub fn route(place: &str, code: &str, attached: bool) -> Route {
     use Route::{Float, InPlace, Silent};
     let gone = matches!(code, "stale" | "missing");
-    // A refusal for lack of time and the end of what was asked about are
-    // no failures.
-    if matches!(code, "" | "busy" | "cancelled" | "closed" | "expired") {
+    // A refused launch can leave no tab to tell the user what happened.
+    if matches!(code, "" | "cancelled" | "closed" | "expired")
+        || code == "busy" && !matches!(place, "launch" | "login")
+    {
         return Silent;
     }
     match place {
@@ -243,6 +244,7 @@ mod tests {
             "launch",
             &[
                 "start",
+                "busy",
                 "missing",
                 "denied",
                 "blocked",
@@ -255,7 +257,7 @@ mod tests {
         ),
         (
             "launch",
-            &["busy", "already_open", "closed", "cancelled"],
+            &["already_open", "closed", "cancelled"],
             Silent,
             Silent,
         ),
@@ -276,6 +278,7 @@ mod tests {
         (
             "login",
             &[
+                "busy",
                 "changed",
                 "revoked",
                 "unverified",
@@ -296,7 +299,7 @@ mod tests {
             InPlace,
             Float,
         ),
-        ("login", &["cancelled", "busy", "closed"], Silent, Silent),
+        ("login", &["cancelled", "closed"], Silent, Silent),
         ("answer", &["auth", "timeout"], InPlace, Silent),
         ("answer", &["stale", "busy", "cancelled"], Silent, Silent),
         (

@@ -921,6 +921,11 @@ const TEXTS: &[Entry] = &[
         "Couldn't display the terminal.",
     ),
     Entry(
+        &["launch.busy"],
+        "暂时无法打开会话，请重试。",
+        "Can't open the session right now. Try again.",
+    ),
+    Entry(
         &[
             "launch.start",
             "launch.missing",

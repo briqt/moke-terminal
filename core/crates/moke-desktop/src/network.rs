@@ -254,15 +254,20 @@ impl Networks {
             {
                 return self.active().map(drop);
             }
-            tokio::time::timeout(Duration::from_secs(4), self.drain_locked())
-                .await
-                .map_err(|_| "busy")??;
-        } else if observed.is_some() {
-            return Err("closed");
+            if !matches!(
+                tokio::time::timeout(Duration::from_secs(4), self.drain_locked()).await,
+                Ok(Ok(()))
+            ) {
+                return Err("bridgeLost");
+            }
         }
-        self.bind(setup)
-            .await
-            .map_err(|code| if code == "read" { "networkRead" } else { code })
+        // A preceding retry can drain the failed root but fail to open the
+        // store. Shutdown is checked under the binding lock again in bind.
+        self.bind(setup).await.map_err(|code| match code {
+            "read" => "networkRead",
+            "busy" => "BUSY",
+            _ => code,
+        })
     }
 
     async fn bind(
