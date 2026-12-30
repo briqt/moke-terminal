@@ -11,6 +11,7 @@ mod pointer;
 mod remote;
 mod reports;
 mod rows;
+mod telnet;
 mod transport;
 mod settings;
 #[cfg(test)]

@@ -374,6 +374,7 @@ impl Window {
             ));
             items.append(&button);
         }
+        self.telnet_menu(&items, &pop, focus);
         pop.set_child(Some(&items));
         pop.connect_closed(|p| p.unparent());
         pop.popup();

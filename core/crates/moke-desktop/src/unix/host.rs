@@ -665,6 +665,7 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
     async fn execute(&mut self, c: Command) -> Result<Reply> {
         let view = c.view;
         match c.op {
+            Op::TelnetCoding => self.telnet_coding(&c),
             Op::ControlLogin => self.login_control(c),
             Op::TransportEvent => self.transport_event(&c).await,
             Op::Open | Op::Restart => self.begin(c).map(|()| Reply::Later),

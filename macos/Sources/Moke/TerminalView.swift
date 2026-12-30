@@ -37,6 +37,7 @@ struct GridMetrics {
         }
     }
     var quickRightClick = false
+    var transportMenu: ((NSMenu) -> Void)?
     var remote = false
     var autoCopy = false
     var sendText: ((String, Bool) -> Void)?
@@ -434,6 +435,7 @@ extension TerminalView {
             item.target = self
             item.isEnabled = key == "paste" || (!hiddenInput && (key != "copy" || (shown?.frame.selection ?? 0) != 0))
         }
+        if !hiddenInput { transportMenu?(menu) }
         return menu
     }
 }

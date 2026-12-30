@@ -403,9 +403,7 @@ impl View {
             value["user"] = e.username.clone().into();
             value["stage"] = self.stage.into();
             if login.host.target.host.telnet {
-                value["protocol"] = "telnet".into();
-                value["telnetCharset"] = self.item["telnetCharset"].clone();
-                value["telnetBackspace"] = self.item["telnetBackspace"].clone();
+                login.describe_telnet(&mut value);
             } else if login.host.uses_mosh() {
                 value["protocol"] = "mosh".into();
                 if let Some((code, age)) = s.mosh_wait {

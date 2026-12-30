@@ -45,6 +45,7 @@ func label(_ key: String) -> String { NSLocalizedString(key, comment: "") }
         return target?.endpoint
     }
     var prompt: Payload?
+    var telnet: TelnetMenu?
     var control: ControlOffer?
     var openID: UInt64?
     var reason = ""

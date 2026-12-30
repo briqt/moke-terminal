@@ -222,3 +222,7 @@
 "failureDetails" = "Details";
 "controlLogin" = "Log in to SSH again to restore the session list and port forwarding.";
 "controlChallenge" = "The host asks for more verification. Reconnect to restore the session list and port forwarding.";
+"telnetCharset" = "Character encoding";
+"telnetBackspace" = "Backspace key";
+"telnetDel" = "Standard (DEL)";
+"telnetCtrlH" = "Ctrl+H (^H)";

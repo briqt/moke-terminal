@@ -257,6 +257,7 @@ import CMoke
         let next = TerminalView()
         terminal = next
         updateInput()
+        next.transportMenu = { [weak self] menu in self?.addTelnetMenu(menu) }
         next.remote = current?.hostID != nil
         next.frame = content.view.bounds
         next.autoresizingMask = [.width, .height]
@@ -366,6 +367,7 @@ import CMoke
             row.failureDetail = value.string("failureDetail")
             row.phase = value.string("phase")
             row.stage = value.string("stage")
+            row.telnet = TelnetMenu(value)
             row.question = value.number("question")
             row.waiting = SessionRow.waiting(value.string("moshWait"), seconds: value.number("moshSeconds"))
             if row.tmux {

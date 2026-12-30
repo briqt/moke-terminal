@@ -112,6 +112,8 @@ struct State {
     needs_credential: bool,
     form_answered: bool,
     control_needed: bool,
+    // A coding override belongs to this connection, never to the saved host.
+    telnet: Option<moke_kernel::session::TelnetCoding>,
     control: Option<ControlLogin>,
     jump: bool,
     /// The hop that has shown its key, so that it was reached.
@@ -494,6 +496,40 @@ impl Login {
                 "controlRequired",
                 json!({"attempt":self.attempt,"challenge":challenge}),
             );
+        }
+    }
+
+    pub fn configure_telnet(
+        &self,
+        session: &moke_kernel::session::Session,
+        args: &Value,
+    ) -> Result<()> {
+        if args["attempt"] != self.attempt {
+            return Err("stale");
+        }
+        let coding = self.host.telnet_coding(args)?;
+        session.configure(Arc::new(coding));
+        self.state.lock().unwrap().telnet = Some(coding);
+        Ok(())
+    }
+
+    pub fn describe_telnet(&self, body: &mut Value) {
+        use moke_kernel::session::{TelnetBackspace, TelnetCharset};
+        body["protocol"] = "telnet".into();
+        if let Some(coding) = self.state.lock().unwrap().telnet {
+            body["telnetCharset"] = match coding.charset {
+                TelnetCharset::Utf8 => "UTF_8",
+                TelnetCharset::Gb18030 => "GB18030",
+            }
+            .into();
+            body["telnetBackspace"] = match coding.backspace {
+                TelnetBackspace::Del => "DEL",
+                TelnetBackspace::CtrlH => "CTRL_H",
+            }
+            .into();
+        } else {
+            body["telnetCharset"] = self.host.card["telnetCharset"].clone();
+            body["telnetBackspace"] = self.host.card["telnetBackspace"].clone();
         }
     }
 

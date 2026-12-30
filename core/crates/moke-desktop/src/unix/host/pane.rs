@@ -239,6 +239,11 @@ impl Pane {
             "phase":phase,"stage":stage,"reason":self.reason.unwrap_or(""),"attempt":self.attempt,
             "question":self.question,"paneSample":0});
         if let Some((login, link)) = &self.remote {
+            if login.host.target.host.telnet {
+                login.describe_telnet(&mut body);
+            } else if login.host.uses_mosh() {
+                body["protocol"] = "mosh".into();
+            }
             if let Some((state, age)) = self.waiting {
                 body["moshWait"] = state.into();
                 body["moshSeconds"] = age.into();

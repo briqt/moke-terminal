@@ -41,10 +41,7 @@ impl Hub {
                 .filter(|l| job.args["attempt"] == l.attempt)
                 .ok_or("stale")?;
             let shell = view.shell.as_ref().ok_or("closed")?;
-            let coding = login.host.telnet_coding(&job.args)?;
-            shell.session.configure(Arc::new(coding));
-            view.item["telnetCharset"] = job.args["telnetCharset"].clone();
-            view.item["telnetBackspace"] = job.args["telnetBackspace"].clone();
+            login.configure_telnet(&shell.session, &job.args)?;
             view.status.changed = true;
         } else {
             let sessions = self

@@ -1483,3 +1483,53 @@ fn control_login_cannot_prompt_for_an_unrelated_or_replaced_session() {
     p.answers(focus, "continues");
     p.quit();
 }
+
+#[test]
+fn telnet_menu_changes_live_bytes_but_reconnect_uses_the_saved_pair() {
+    use std::io::{Read, Write};
+    let mut p = Probe::new("coding");
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let saved = p.call(telnet(server.local_addr().unwrap().port()))["data"].take();
+    let open = p.call(json!({"op":"open","view":1,"host":saved}));
+    assert_eq!(open["status"], "ok", "{open}");
+    server.set_nonblocking(true).unwrap();
+    let (mut peer, _) = server.accept().unwrap();
+    peer.set_nonblocking(false).unwrap();
+    peer.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let focus = p.show(1);
+    let change = json!({"op":"telnetCoding","view":1,"attempt":focus.attempt,
+        "telnetCharset":"GB18030","telnetBackspace":"CTRL_H"});
+    assert_eq!(p.call(change.clone())["status"], "ok");
+    p.until("pair", |p| p.rows[&1]["telnetBackspace"] == "CTRL_H");
+    assert_eq!(p.rows[&1]["telnetCharset"], "GB18030");
+    assert_eq!(p.rows[&1]["host"]["telnetCharset"], "UTF_8");
+    peer.write_all(&[0xd6, 0xd0]).unwrap();
+    p.until("decoded", |p| p.shown.1.contains('中'));
+    assert_eq!(p.host.text(focus, "中", false), OK);
+    assert_eq!(
+        p.host.key(
+            focus,
+            VtInput::Physical {
+                key: "DEL".into(),
+                modifiers: 0
+            }
+        ),
+        OK
+    );
+    let mut data = vec![];
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !data.ends_with(&[0xd6, 0xd0, 8]) {
+        assert!(Instant::now() < deadline);
+        let mut bytes = [0; 64];
+        let n = peer.read(&mut bytes).unwrap();
+        assert_ne!(n, 0);
+        data.extend_from_slice(&bytes[..n]);
+    }
+    drop(peer);
+    p.until("ended", |p| p.rows[&1]["stage"] == "disconnected");
+    assert_eq!(p.call(json!({"op":"restart","view":1}))["status"], "ok");
+    assert_eq!(p.call(change)["code"], "stale");
+    assert_eq!(p.rows[&1]["telnetCharset"], "UTF_8");
+    assert_eq!(p.rows[&1]["telnetBackspace"], "DEL");
+    p.quit();
+}

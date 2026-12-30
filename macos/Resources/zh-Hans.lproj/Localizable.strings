@@ -222,3 +222,7 @@
 "failureDetails" = "详情";
 "controlLogin" = "重新登录 SSH 可恢复会话列表和端口转发。";
 "controlChallenge" = "主机要求额外验证，重新连接后才能恢复会话列表和端口转发。";
+"telnetCharset" = "字符编码";
+"telnetBackspace" = "退格键";
+"telnetDel" = "标准（DEL）";
+"telnetCtrlH" = "Ctrl+H（^H）";
