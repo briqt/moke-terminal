@@ -137,6 +137,33 @@ fn a_restored_tab_is_titled_by_its_remote_session_before_it_connects() {
 }
 
 #[test]
+fn deleting_a_host_keeps_its_last_name_and_session_titles() {
+    let card = json!({"name":"Cedar","address":"192.0.2.1","user":"dev"});
+    with_host(card, async |desktop, host| {
+        let catalog = &desktop.catalog;
+        let mut hub = hub();
+        connected(&mut hub, 1, desktop, &host).await;
+        connected(&mut hub, 2, desktop, &host).await;
+        hub.views[1].custom = "Review".into();
+        let id = &host.target.host.id;
+        hub.directory = catalog.directory().borrow().clone();
+        assert_eq!(titles(&mut hub), ["Cedar", "Review"]);
+
+        let cancel = AtomicBool::new(false);
+        let rename = json!({"id":id,"source":"saved","revision":host.card["revision"],
+            "name":"Oak","address":"192.0.2.1","user":"dev"});
+        let renamed = catalog.save(&rename, &cancel).await.unwrap();
+        hub.directory = catalog.directory().borrow().clone();
+        assert_eq!(titles(&mut hub), ["Oak", "Review"]);
+        catalog.delete(&renamed, &cancel).await.unwrap();
+        hub.directory = catalog.directory().borrow().clone();
+        assert_eq!(titles(&mut hub), ["Oak", "Review"]);
+        assert_eq!(hub.sections.name(id), Some("Oak"));
+        assert!(hub.directory.changed(&host));
+    });
+}
+
+#[test]
 fn choosing_a_remote_session_takes_no_number_from_the_other_rows() {
     let card = json!({"name":"Cedar","address":"192.0.2.1","port":22,"user":"dev","tmux":true});
     with_host(card, async |desktop, host| {

@@ -357,7 +357,7 @@ public sealed partial class MainWindow
         HostCount.Text = count == 0 ? "" : count.ToString();
         foreach (var row in sessions)
             if (row.Remote is { Target.Lookup: null } login)
-                row.ShowEndpoint(!login.Target.ListedIn(savedHosts, configuration));
+                row.ShowEndpoint(login.Target.NeedsEndpoint(savedHosts, configuration));
     }
 
     private void UpdateCardStatus()

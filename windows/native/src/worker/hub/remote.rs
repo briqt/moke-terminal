@@ -343,28 +343,28 @@ impl Hub {
             view: v.id,
             ..Default::default()
         };
+        let named = |id: &str| self.directory.label(id).or_else(|| self.sections.name(id));
         let Some(login) = &v.login else {
             // Its host was not looked up yet.
             let (host, name) = if v.item.get("default").is_some() {
                 let field = |key: &str| v.item[key].as_str().unwrap_or_default();
                 (field("id"), field("name"))
             } else if let Some(host) = v.deferred_host() {
-                let named = v.item["name"].as_str().filter(|s| !s.is_empty());
-                let label = named.or_else(|| v.item["address"].as_str());
+                let saved = v.item["name"].as_str().filter(|s| !s.is_empty());
+                let label = saved.or_else(|| v.item["address"].as_str());
                 (host.id.as_str(), label.unwrap_or("SSH"))
             } else {
                 return alone;
             };
             return Member {
                 host: host.to_owned(),
-                name: name.to_owned(),
+                name: named(host).unwrap_or(name).to_owned(),
                 changed: true,
                 ..alone
             };
         };
         let target = &login.host.target;
-        let (label, _) = self.directory.group(&target.host);
-        let name = label.or_else(|| v.item["name"].as_str());
+        let name = named(&target.host.id).or_else(|| v.item["name"].as_str());
         let known = |link: &Arc<Link>| {
             let ended = matches!(v.phase, "ended" | "failed");
             link.project(!ended, v.phase == "ready")
@@ -415,6 +415,11 @@ impl Hub {
                 pane = p.pane.as_ref();
             } else if let Some(tab) = &v.restore {
                 v.remote_name.push_str(tab.session_name());
+            }
+            // Keep the last label for this destination, even if its entry goes away.
+            // The login retains the original connection and revision.
+            if !member.changed && v.item["source"] == "saved" && v.item["name"] != member.name {
+                v.item["name"] = member.name.clone().into();
             }
             let text = v.row_text(pane);
             // Rows are numbered within their section, connected or not. One that still asks for the

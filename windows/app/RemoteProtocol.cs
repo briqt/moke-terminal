@@ -135,6 +135,11 @@ internal sealed record RemoteHost(string Id, string Revision, string Name, strin
             (h.User, h.Address, h.Port) == (User, Address, Port) &&
             (h.JumpId == "") == (JumpId == "") && h.Jump?.Target == Jump?.Target);
 
+    // Removing a saved host leaves the session title alone. A different destination
+    // under the same ID still needs the original endpoint in the sidebar.
+    internal bool NeedsEndpoint(List<RemoteHost> saved, List<RemoteHost> configuration) =>
+        (Config || saved.Exists(h => h.Id == Id)) && !ListedIn(saved, configuration);
+
     internal JsonObject Reference() => Lookup is { } choice
         ? new() { ["source"] = Source, ["id"] = Id, ["name"] = Label, ["default"] = choice.Patch() }
         : new() { ["source"] = Source, ["id"] = Id, ["revision"] = Revision };

@@ -718,7 +718,10 @@ internal static unsafe class Program
         Check(open.ListedIn([imported with { Address = "10.0.0.2" }], []), false, "Imported host with another address");
         Check(open.ListedIn([imported with { JumpId = "hop" }], []), false, "Imported host with a jump host");
         Check(open.ListedIn([Host("web")], []), false, "Saved host that does not stand for the entry");
-        Check(Host("web").ListedIn([], [open]), false, "Session of a deleted host");
+        var previous = Host("web");
+        Check(previous.NeedsEndpoint([], [open]), false, "Session of a deleted host");
+        Check(previous.NeedsEndpoint([previous with { Name = "Build" }], []), false, "Renamed host");
+        Check(previous.NeedsEndpoint([previous with { Port = 2222 }], []), true, "Different destination");
         // Another name of an entry, for example after its names changed places.
         Check(alias.Gone([], [Host("build", "config", "forge, ci")]), false, "Default alias that is not the first name");
         Check(OpenChoice.Shell("cmd").Gone([], []), false, "Local default");
