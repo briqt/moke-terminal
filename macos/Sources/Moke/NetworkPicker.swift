@@ -34,9 +34,8 @@ import AppKit
         select.action = #selector(change)
         devices.invoke = { [weak self] in self?.open(devices: true) }
         manage.invoke = { [weak self] in self?.open(devices: false) }
-        let value = NSStackView(views: [select, via])
         let actions = NSStackView(views: [devices, manage])
-        addRow(with: [NSTextField(labelWithString: label("networks")), value])
+        addRow(with: [NSTextField(labelWithString: label("networks")), select])
         addRow(with: [NSGridCell.emptyContentView, actions])
         column(at: 0).width = Credentials.labelWidth
         column(at: 0).xPlacement = .trailing
@@ -62,8 +61,12 @@ import AppKit
         manage.isEnabled = !saving
         devices.isHidden = viaJump || !records.contains { $0.string("id") == id && $0.string("kind") == "TAILSCALE" }
         devices.isEnabled = !saving
-        select.isHidden = viaJump
-        via.isHidden = !viaJump
+        let value = cell(atColumnIndex: 1, rowIndex: 0)
+        let field: NSView = viaJump ? via : select
+        if value.contentView !== field {
+            value.contentView?.removeFromSuperview()
+            value.contentView = field
+        }
     }
 
     @objc private func change() {

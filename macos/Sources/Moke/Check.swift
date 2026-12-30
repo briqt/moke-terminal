@@ -1314,6 +1314,18 @@ import Network
         // Protocol switching & port linkage via shared moke_switched_port.
         page.edit(nil)
         guard let editor = page.editorView else { throw Failure.failed("editor view") }
+        // Even the shortest menu must fill the same column as the other fields.
+        let menus = all(editor, as: NSPopUpButton.self)
+        guard let network = menus.first(where: { $0.accessibilityLabel() == label("networks") }),
+              let auth = menus.first(where: { $0.accessibilityLabel() == label("authMethod") }) else {
+            throw Failure.failed("host menus")
+        }
+        try wait("network and authentication columns") {
+            workspace.window.contentView?.layoutSubtreeIfNeeded()
+            let a = network.convert(network.bounds, to: editor)
+            let b = auth.convert(auth.bounds, to: editor)
+            return a.width > 0 && a.minX == b.minX && a.maxX == b.maxX
+        }
         let fields = all(editor, as: NSTextField.self)
         func field(_ key: String) throws -> NSTextField {
             guard let match = fields.first(where: { $0.accessibilityLabel() == label(key) }) else {
