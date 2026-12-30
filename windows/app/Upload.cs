@@ -79,7 +79,7 @@ public sealed partial class MainWindow
         bool low = attached && Native.moke_strip(host.Handle, bound,
             (uint)Math.Ceiling(251 * Root.XamlRoot.RasterizationScale), -1) == 1;
         var prompt = new PastePrompt(row.Id, token, remote.Attempt, remote.PaneSample, inputEpoch, low ? int.MaxValue : 10, true);
-        if (row != current || !CanConfirm(prompt))
+        if (row != current || !CurrentPaste(prompt))
         {
             DecideUpload(row.Id, token, "close");
             return;

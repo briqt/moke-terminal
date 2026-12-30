@@ -466,6 +466,7 @@ impl Hub {
     async fn message(&mut self, kernel: &Kernel, msg: Message) {
         match msg {
             Message::Surface {
+                detached,
                 view,
                 window,
                 generation,
@@ -508,6 +509,7 @@ impl Hub {
                     .action(
                         kernel,
                         Message::Surface {
+                            detached,
                             view,
                             window,
                             generation,
@@ -1358,6 +1360,7 @@ mod tests {
                 hub.message(
                     &kernel,
                     Message::Surface {
+                        detached: Default::default(),
                         view,
                         window: 1,
                         generation: 1,

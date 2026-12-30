@@ -35,6 +35,7 @@ pub struct Shell {
     size: Size,
     pub encoding_revision: i64,
     context: Context,
+    foreground: bool,
     pub(crate) visibility_owner: Arc<()>,
 }
 
@@ -203,6 +204,7 @@ impl Shell {
             size,
             encoding_revision: 0,
             context: Context::default(),
+            foreground: true,
             visibility_owner: Default::default(),
         }
     }
@@ -257,18 +259,32 @@ impl Shell {
         if self.context.epoch != 0 && self.context.visible == visible {
             return Ok(());
         }
-        self.renew_visibility(visible).await
-    }
-    pub async fn renew_visibility(&mut self, visible: bool) -> Result<()> {
-        self.visibility_owner = Arc::new(());
-        #[cfg(not(test))]
-        crate::clipboard::discard_revoked();
+        self.retire_clipboard();
         self.bind_context(Context {
             visible,
             epoch: self.context.epoch + 1,
             ..self.context
         })
         .await
+    }
+    fn retire_clipboard(&mut self) {
+        self.visibility_owner = Arc::new(());
+        #[cfg(not(test))]
+        crate::clipboard::discard_revoked();
+    }
+    /// Keep the input context through a trip to the background, including
+    /// a minimized window with no swap chain.
+    pub async fn activate(&mut self, foreground: bool, renew: bool) -> Result<()> {
+        if self.foreground != foreground || renew {
+            self.retire_clipboard();
+            self.session
+                .turn(move |d| d.window_activation(foreground))
+                .await
+                .map_err(|_| "closed")?
+                .map_err(|_| "context")?;
+            self.foreground = foreground;
+        }
+        Ok(())
     }
     pub async fn bind_pane(&mut self, sample: u64) -> Result<()> {
         self.bind_context(Context {

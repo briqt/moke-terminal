@@ -15,9 +15,8 @@ public sealed partial class MainWindow
     private PastePrompt? pendingPaste;
     private readonly HashSet<uint> pasteKeys = [];
 
-    private bool CanConfirm(PastePrompt prompt) =>
-        active && focus && !offTerminal && !modal && !host.Closing && CanType &&
-        !expandOnce && !RemoteMenuOpen && !menu.IsOpen && !shellMenu.IsOpen && Native.IsIconic(hwnd) == 0 &&
+    private bool CurrentPaste(PastePrompt prompt) =>
+        !offTerminal && !modal && !host.Closing && CanType &&
         prompt.Epoch == inputEpoch && prompt.View == bound &&
         (current?.Remote is { } remote
             ? remote.Stage == "ready" && remote.Attempt == prompt.Attempt && remote.PaneSample == prompt.Sample
@@ -35,7 +34,7 @@ public sealed partial class MainWindow
         var prompt = new PastePrompt(view, token, value.Number("attempt"), value.Number("paneSample"), inputEpoch, value.Int("top"));
         int lines = value.Int("lines");
         var first = value.Field("first");
-        if (!CanConfirm(prompt) || lines < 1 || first.ValueKind != JsonValueKind.Array ||
+        if (!CurrentPaste(prompt) || lines < 1 || first.ValueKind != JsonValueKind.Array ||
             first.GetArrayLength() != Math.Min(lines, 3))
         {
             ReplyPaste(prompt, false);
@@ -95,7 +94,9 @@ public sealed partial class MainWindow
     private void FinishPaste(PastePrompt prompt, bool accept)
     {
         if (!ReferenceEquals(pendingPaste, prompt)) return;
-        if (!ReplyPaste(prompt, accept && CanConfirm(prompt))) return;
+        if (accept && (!active || !focus || expandOnce || RemoteMenuOpen || menu.IsOpen ||
+            shellMenu.IsOpen || Native.IsIconic(hwnd) != 0)) return;
+        if (!ReplyPaste(prompt, accept && CurrentPaste(prompt))) return;
         pendingPaste = null;
         HidePaste();
     }
@@ -103,7 +104,7 @@ public sealed partial class MainWindow
     private bool ReplyPaste(PastePrompt prompt, bool accept) => prompt.Upload
         ? DecideUpload(prompt.View, prompt.Token, accept ? "confirm" : "close")
         : host.Send("pasteDecision", prompt.View, new() { ["token"] = prompt.Token, ["accept"] = accept },
-            result => Report("paste", result.Str("code"), attached: accept && CanConfirm(prompt) && pendingPaste == null));
+            result => Report("paste", result.Str("code"), attached: accept && CurrentPaste(prompt) && pendingPaste == null));
 
     private void ClearPaste()
     {

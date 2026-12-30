@@ -21,10 +21,6 @@ impl Look {
         self.due = None;
     }
 }
-fn displayed(bound: bool, visible: bool, keyboard: bool, foreground: bool) -> bool {
-    bound && visible && (keyboard || foreground)
-}
-
 impl View {
     // A menu, title editor or confirmation button may own the keyboard
     // while the terminal is still the active window's visible surface.
@@ -48,37 +44,27 @@ impl View {
         front: impl FnOnce() -> windows::Win32::Foundation::HWND,
     ) -> Result<()> {
         use windows::Win32::{Foundation::HWND, UI::WindowsAndMessaging::IsIconic};
-        let foreground = self.window != 0
-            && !self.focus
-            && unsafe {
-                let hwnd = HWND(self.window as _);
-                front() == hwnd && !IsIconic(hwnd).as_bool()
-            };
         // Beside another window it is still in sight, so what the host reports is worth asking for.
         self.in_sight = self.window != 0
             && self.size.visible()
             && unsafe { !IsIconic(HWND(self.window as _)).as_bool() };
         let lease = self.shared.window_lease();
         let shown = !lease.load(Ordering::Acquire)
-            && displayed(
-                self.window != 0,
-                self.size.visible(),
-                self.focus,
-                foreground,
-            );
+            && self.in_sight
+            && (self.focus || front() == HWND(self.window as _));
         if self.on_show != shown {
             self.on_show = shown;
             if shown {
                 self.status.seen()
             }
         }
-        let visible = self.shows_terminal();
         if let Some(shell) = &mut self.shell {
-            if Arc::ptr_eq(&lease, &self.window_lease) {
-                shell.visibility(visible).await?;
-            } else {
-                shell.renew_visibility(visible).await?;
-            }
+            shell
+                .activate(shown, !Arc::ptr_eq(&lease, &self.window_lease))
+                .await?;
+            shell
+                .visibility(self.window != 0 && self.expires.is_none())
+                .await?;
         }
         self.window_lease = lease;
         Ok(())

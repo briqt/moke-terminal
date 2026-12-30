@@ -172,6 +172,7 @@ struct View {
     /// Files on their way to the server of this view, over any reconnect.
     uploads: Option<moke_desktop::remote::upload::Uploads>,
     revoked: Arc<AtomicBool>,
+    detached: Arc<AtomicBool>,
     early: Vec<Message>,
     shift_enter: Option<input::Stroke>,
     frame: Option<Arc<Frame>>,
@@ -261,6 +262,7 @@ impl View {
             transfer: None,
             uploads: None,
             revoked: Default::default(),
+            detached: Default::default(),
             early: Vec::new(),
             shift_enter: None,
             frame: None,
@@ -720,9 +722,6 @@ impl View {
                 };
             }
             Message::Size(s, generation) => {
-                if self.pasting() && (generation != self.generation || !s.visible()) {
-                    self.finish_transfer(Err("cancelled")).await;
-                }
                 self.generation = generation;
                 if self.size.dpi != s.dpi {
                     self.period = graphics::refresh_period();
@@ -743,10 +742,12 @@ impl View {
                 }
             }
             Message::Surface {
+                detached,
                 generation,
                 window,
                 view,
             } => {
+                self.detached = detached;
                 self.generation = generation;
                 if self.pasting() {
                     self.early.clear();
@@ -808,10 +809,12 @@ impl View {
             }
             Message::Activation => self.sync_visibility().await?,
             Message::Focus(binding) => {
-                if self.pasting() {
-                    self.finish_transfer(Err("cancelled")).await;
+                if self.window == 0 {
+                    if self.pasting() {
+                        self.finish_transfer(Err("cancelled")).await;
+                    }
+                    self.discard_deferred_paste();
                 }
-                self.discard_deferred_paste();
                 self.focus = binding.is_some();
                 if !self.focus {
                     self.hover = Default::default();

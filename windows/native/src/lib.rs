@@ -133,6 +133,7 @@ enum Message {
         cancel: Arc<AtomicBool>,
     },
     Surface {
+        detached: Arc<AtomicBool>,
         generation: u64,
         window: usize,
         view: u64,
@@ -303,6 +304,7 @@ pub struct Host {
     text: Option<[f32; 3]>,
     input_window: Option<ptr::NonNull<c_void>>,
     revoked: Arc<AtomicBool>,
+    detached: Arc<AtomicBool>,
     keys: input::Keys,
     ime: Option<ime::Context>,
     registration: Option<Registration>,
@@ -332,6 +334,7 @@ impl Host {
             text: None,
             input_window: None,
             revoked: Default::default(),
+            detached: Default::default(),
             keys: Default::default(),
             ime: None,
             registration: None,
@@ -359,8 +362,8 @@ impl Host {
             OK
         }
     }
-    // Revoke queued chunks synchronously, even if the worker has not yet
-    // observed the surface, focus or connection change.
+    // Keyboard focus and the lifetime of a bound terminal are independent.
+    // A paste already started belongs to the latter.
     fn renew_focus(&mut self) -> i32 {
         self.revoked.store(true, Ordering::Release);
         self.revoked = Default::default();
@@ -492,6 +495,7 @@ impl Host {
         if self.shared.events.closing.swap(true, Ordering::AcqRel) {
             return CLOSED;
         }
+        self.detached.store(true, Ordering::Release);
         self.shared.renew_window(Some(false));
         let remaining = remaining_ms
             .min(SHUTDOWN_MS)
@@ -580,6 +584,8 @@ pub unsafe extern "C" fn moke_surface(
             if h.shared.events.closing.load(Ordering::Acquire) {
                 return CLOSED;
             }
+            h.detached.store(true, Ordering::Release);
+            h.detached = Default::default();
             h.shared.renew_window(None);
             if h.input_window.is_some() {
                 h.blur();
@@ -599,6 +605,7 @@ pub unsafe extern "C" fn moke_surface(
             h.window = window as usize;
             h.generation += 1;
             h.post(Message::Surface {
+                detached: h.detached.clone(),
                 generation: h.generation,
                 window: h.window,
                 view,
@@ -1118,6 +1125,7 @@ pub unsafe extern "C" fn moke_poll(
             }
             let retired = std::mem::take(&mut *h.shared.retired());
             if retired.contains(&h.view) {
+                h.detached.store(true, Ordering::Release);
                 h.blur();
                 if let Some(panel) = h.panel.take() {
                     let _ = graphics::bind(&panel, None);

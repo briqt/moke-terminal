@@ -451,6 +451,7 @@ public sealed partial class MainWindow : Window
             Terminal.ReleasePointerCaptures();
         }
         SetFocus(false);
+        ClearPaste();
         CloseFind(false);
         if (bound == 0 && id == 0) return true;
         int status = Native.moke_surface(host.Handle, id == 0 ? bound : id, target == null ? 0 : hwnd,
@@ -570,7 +571,7 @@ public sealed partial class MainWindow : Window
 
     private void SetFocus(bool on)
     {
-        if (!on) { CancelDrop(); ClearPaste(); }
+        if (!on) CancelDrop();
         if (!attached || host.Closing || (on && (expandOnce || offTerminal || modal || !CanType))) return;
         var input = Native.GetFocus();
         if (on && input == 0 && Native.IsChild(hwnd, lastInput) != 0) input = lastInput;

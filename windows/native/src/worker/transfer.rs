@@ -41,6 +41,7 @@ impl View {
         self.focus
             && self.shell.is_some()
             && !self.revoked.load(Ordering::Acquire)
+            && !self.detached.load(Ordering::Acquire)
             && self.window != 0
             && self.size.visible()
             && self.expires.is_none()
@@ -177,7 +178,7 @@ impl View {
         };
         let opening = self.opening.as_ref().map(|(_, flag)| flag.clone());
         let flag = cancel.clone();
-        let revoked = self.revoked.clone();
+        let revoked = self.detached.clone();
         let revision = shell.encoding_revision;
         let destination = self.input();
         let attempt = destination.map_or(0, |d| d.attempt);

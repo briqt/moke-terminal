@@ -447,9 +447,10 @@ false on Escape or Cancel. Unrelated, late and duplicate replies cannot
 authorize a batch. A decision acknowledges only the answer. A menu paste
 keeps its own command ID until completion, cancellation or failure.
 The closed event retires the matching prompt and replaces any unread prompt
-for this view. Clear the preview immediately on blur or detach.
+for this view. Keep a pending paste and its preview through window
+deactivation and minimization. Only accept a decision in the foreground.
 
-Losing focus, hiding or rebinding the surface, changing connection, switching
+Detaching or rebinding the surface, changing connection, switching
 the observed remote pane, changing input modes or closing the view invalidates
 pending input. Ctrl+C interrupts a long paste. If the opener reached the
 writer, the matching pane still receives one closing delimiter while the

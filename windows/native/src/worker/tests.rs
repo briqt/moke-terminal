@@ -475,6 +475,23 @@ fn paste_requires_the_original_decision_and_never_rereads_the_clipboard() {
             assert_eq!(value["first"], json!(["echo ^FIRST", "echo ^LAST"]));
             let token = value["token"].as_u64().unwrap();
             assert_ne!(old, token);
+            // Minimize while a paste waits for the user, then restore the
+            // same surface with a new graphics generation and keyboard lease.
+            let size = view.size;
+            let place = view.place().await.unwrap();
+            view.shared.renew_window(Some(false));
+            view.action(&kernel, Message::Focus(None)).await.unwrap();
+            view.action(&kernel, Message::Size(Size::default(), 2))
+                .await
+                .unwrap();
+            assert!(view.waiting_for_paste());
+            view.shared.renew_window(Some(true));
+            view.action(&kernel, Message::Size(size, 3)).await.unwrap();
+            view.action(&kernel, Message::Focus(Some(Default::default())))
+                .await
+                .unwrap();
+            assert_eq!(view.place().await, Some(place));
+            assert!(view.waiting_for_paste());
             assert_eq!(view.decide_paste(old, true).await, Err("stale"));
             COPIED.with(|slot| slot.replace("echo ^REPLACED\r".into()));
             view.decide_paste(token, true).await.unwrap();
