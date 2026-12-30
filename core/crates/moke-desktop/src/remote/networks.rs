@@ -203,7 +203,10 @@ impl Catalog {
         let entries = entries.unwrap_or_default();
         entries.iter().map(|n| route_network(&n.record)).collect()
     }
-    pub(super) async fn route_for(&self, id: &str) -> Result<(Vec<RouteNetwork>, u64, Option<String>)> {
+    pub(super) async fn route_for(
+        &self,
+        id: &str,
+    ) -> Result<(Vec<RouteNetwork>, u64, Option<String>)> {
         if id.trim().is_empty() {
             return Ok((vec![], 0, None));
         }

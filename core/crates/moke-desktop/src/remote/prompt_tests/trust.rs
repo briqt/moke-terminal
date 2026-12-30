@@ -155,7 +155,11 @@ async fn connect_while(
         tokio::select! {
             Some(event) = events.recv() => {
                 assert_eq!(event["kind"], "trust");
-                prompts.push(event["jump"].as_bool().unwrap());
+                let jump = event["jump"].as_bool().unwrap();
+                if id == "via" {
+                    assert_eq!(event["networkName"].as_str(), jump.then_some("first"));
+                }
+                prompts.push(jump);
                 meanwhile().await;
                 login.answer(serial, event["ask"].as_u64().unwrap(), Prompt::Trust(true)).unwrap();
             }

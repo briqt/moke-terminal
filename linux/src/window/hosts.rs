@@ -286,7 +286,8 @@ impl Hosts {
 impl Window {
     pub(super) fn install_hosts(self: &Rc<Self>) {
         let h = &self.controls.hosts;
-        h.header.insert_child_after(&self.network_button(), Some(&h.back));
+        h.header
+            .insert_child_after(&self.network_button(), Some(&h.back));
         h.filter.connect_search_changed(glib::clone!(
             #[weak(rename_to=ui)]
             self,

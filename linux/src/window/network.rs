@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 mod picker;
-pub(super) use picker::Picker;
 use super::*;
+pub(super) use picker::Picker;
 use std::{collections::HashMap, rc::Weak};
 
 type Reply = Box<dyn FnOnce(&Rc<Window>, &Value)>;
