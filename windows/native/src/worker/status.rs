@@ -228,6 +228,10 @@ fn window_visibility_survives_focus_moving_to_a_dialog() {
         }
     };
     kernel.handle().block_on(async {
+        // Until it was seen once, a shell only starts up.
+        news(&mut view);
+        assert_eq!(mark(&mut view), "none");
+        view.status.seen();
         news(&mut view);
         assert_eq!(mark(&mut view), "unread");
         // The test never activates its window. Supply the foreground

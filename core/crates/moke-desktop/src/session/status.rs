@@ -66,6 +66,9 @@ pub struct Status {
     alert: Option<String>,
     output: bool,
     completed: bool,
+    /// The user has seen it. Until then a shell of this computer only starts up: what it runs and
+    /// prints on the way to its prompt is no news, unless a program stays in front.
+    met: bool,
     report: Option<ProgramStatus>,
     /// The last report of a program that has gone. The terminal keeps it until a key is pressed.
     over: Option<ProgramStatus>,
@@ -125,6 +128,7 @@ impl Status {
 
     /// The user sees it now. What is news is none any more.
     pub fn seen(&mut self) {
+        self.met = true;
         self.output = false;
         self.completed = false;
         self.alert = None;
@@ -143,6 +147,7 @@ impl Status {
     }
 
     pub fn sample(&mut self, current: Foreground, seen: bool) {
+        self.met |= seen;
         if current.unknown {
             if let Some(path) = &current.directory {
                 self.directory.clone_from(path);
@@ -154,7 +159,7 @@ impl Status {
         }
         if self.foreground.program != current.program {
             if current.program.is_empty() {
-                self.completed = !seen && !self.alternate && self.report.is_none();
+                self.completed = self.met && !seen && !self.alternate && self.report.is_none();
                 let over = |p: &ProgramStatus| {
                     !matches!(p.state, ProgramState::Done | ProgramState::Failed)
                 };
@@ -167,6 +172,8 @@ impl Status {
             self.since = Some(Instant::now());
         }
         if current.program.is_empty() {
+            self.changed |= !self.met && self.output;
+            self.output &= self.met;
             self.shell_title.clone_from(&self.title);
             if let Some(path) = &current.directory {
                 self.directory.clone_from(path);
@@ -176,9 +183,19 @@ impl Status {
         self.foreground = current;
     }
 
+    /// Something came while nobody looked.
+    fn printed(&mut self) {
+        let news = self.met || !self.foreground.program.is_empty();
+        if news && !self.alternate && !self.output {
+            self.output = true;
+            self.changed = true;
+        }
+    }
+
     /// Takes in what the terminal shows by now. Says whether another program may run in it.
     pub fn observe(&mut self, snapshot: &Snapshot, remote: bool, seen: bool) -> bool {
         let update = &snapshot.update;
+        self.met |= remote || seen;
         let before = self.version.replace(update.text_version);
         let has_output = before.is_some_and(|v| v != update.text_version);
         let waiting = crate::remote::mosh_wait(snapshot.mosh);
@@ -210,9 +227,8 @@ impl Status {
             self.changed = true;
         }
         if self.report.is_none() && !seen {
-            if has_output && !self.alternate && !self.output {
-                self.output = true;
-                self.changed = true;
+            if has_output {
+                self.printed();
             }
             for event in &update.events {
                 self.alert = match &event.effect {
@@ -512,6 +528,7 @@ mod tests {
         ] {
             let mut status = Status {
                 alternate,
+                met: true,
                 ..Default::default()
             };
             status.sample(runs("make", "/srv"), seen);
@@ -526,6 +543,45 @@ mod tests {
             let end = status.row(&Default::default(), "", Some(End::Disconnected), seen);
             assert_eq!(end["mark"], "disconnected");
         }
+    }
+
+    #[test]
+    fn a_shell_that_only_started_has_no_news() {
+        let mark =
+            |status: &Status| status.row(&Default::default(), "", None, false)["mark"].clone();
+        // A restored shell nobody looked at prints its prompt, before or after it was looked into.
+        let mut status = Status::default();
+        status.printed();
+        assert_eq!(mark(&status), "none");
+        status.sample(runs("", "/srv"), false);
+        status.printed();
+        assert_eq!(mark(&status), "none");
+        // What its profile runs on the way there is part of that.
+        let mut status = Status::default();
+        status.sample(runs("init", "/srv"), false);
+        status.printed();
+        status.changed = false;
+        status.sample(runs("", "/srv"), false);
+        assert!(status.changed);
+        assert_eq!(mark(&status), "none");
+        // A program that stays has something to say.
+        status.sample(runs("tail", "/srv"), false);
+        status.printed();
+        assert_eq!(mark(&status), "unread");
+
+        // From then on everything counts, down to a job in the background.
+        let mut status = Status::default();
+        status.sample(runs("", "/srv"), true);
+        status.printed();
+        assert_eq!(mark(&status), "unread");
+        status.seen();
+        assert_eq!(mark(&status), "none");
+        status.printed();
+        assert_eq!(mark(&status), "unread");
+        // Another shell in its place starts up again.
+        status.restart();
+        status.printed();
+        assert_eq!(mark(&status), "none");
     }
 
     #[test]
