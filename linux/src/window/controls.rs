@@ -226,6 +226,7 @@ impl Controls {
         editor_body.append(&notice);
         let hosts = hosts::Hosts::new(editor_body);
         let form = gtk::Box::builder()
+            .css_classes(["host-page"])
             .orientation(Vertical)
             .hexpand(true)
             .vexpand(true)
@@ -529,6 +530,8 @@ impl Window {
                 if ui.window.visible_dialog().is_some()
                     || ui.screen.has_focus() && ui.screen.composing()
                     || state.intersects(M::SUPER_MASK | M::META_MASK)
+                    || gtk::prelude::GtkWindowExt::focus(&ui.window)
+                        .is_some_and(|f| f.ancestor(gtk::Popover::static_type()).is_some())
                 {
                     return Propagation::Proceed;
                 }
@@ -631,6 +634,9 @@ impl Window {
         c.hosts.browse.set_visible(true);
         c.form.set_visible(true);
         self.watch();
+        self.title.set_title(tr("Hosts", "主机"));
+        self.title.set_subtitle("");
+        self.list.unselect_all();
         if self.listing.get().is_none() && self.saving.get().is_none() {
             c.notice.set_visible(false);
             c.connect.set_sensitive(false);
@@ -700,6 +706,9 @@ impl Window {
             }
             return;
         };
+        // A popover can reactivate the window. Keep the live card and its
+        // keyboard focus when the refresh brings back the same catalog.
+        let was_temporary = c.hosts.temporary.get();
         c.hosts.list_error.replace(None);
         self.set_temporary(
             self.profile.is_none()
@@ -713,7 +722,7 @@ impl Window {
             .and_then(|h| h["id"].as_str())
             .unwrap_or_default()
             .to_owned();
-        c.cards.replace(cards.clone());
+        let same_hosts = c.cards.replace(cards.clone()) == *cards;
         // Keep the selected route pinned until a conflict is resolved. New
         // hosts have no saved card to compare, so refresh their jump now.
         if !(c.conflict_refreshing.get() && c.editing.borrow().is_some()) {
@@ -739,6 +748,10 @@ impl Window {
             .filter(|_| error.is_none())
             .cloned()
             .unwrap_or_default();
+        let changed = !same_hosts
+            || c.hosts.temporary.get() != was_temporary
+            || *c.hosts.config_error.borrow() != error
+            || *c.configured.borrow() != configured;
         c.hosts.config_error.replace(error);
         c.configured.replace(configured);
         c.hosts.add.set_sensitive(true);
@@ -750,7 +763,7 @@ impl Window {
             c.connect.set_sensitive(true);
             c.save.set_sensitive(true);
         }
-        if !c.hosts.editing_page() {
+        if !c.hosts.editing_page() && (changed || !c.hosts.catalog_drawn.get()) {
             self.draw_host_cards();
         }
     }

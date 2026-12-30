@@ -84,8 +84,7 @@ impl Window {
 
     pub(super) fn link_items(
         self: &Rc<Self>,
-        pop: &gtk::Popover,
-        items: &gtk::Box,
+        menu: &context::Menu,
         focus: Focus,
         at: (f64, f64),
         link: &Value,
@@ -93,6 +92,7 @@ impl Window {
         let Some(url) = link["url"].as_str() else {
             return;
         };
+        let section = menu.section();
         for (copy, label) in [
             (false, tr("Open link", "打开链接")),
             (true, tr("Copy link", "复制链接")),
@@ -101,27 +101,27 @@ impl Window {
                 continue;
             }
             let url = url.to_owned();
-            let button = gtk::Button::with_label(label);
-            button.add_css_class("flat");
-            button.connect_clicked(glib::clone!(
-                #[weak(rename_to=ui)]
-                self,
-                #[weak]
-                pop,
-                move |_| {
-                    pop.popdown();
-                    if ui.screen.focus() == Some(focus) {
-                        let action = if copy {
-                            Action::Copy(url.clone())
-                        } else {
-                            Action::Open(url.clone())
-                        };
-                        ui.link_request(focus, at.0, at.1, action);
+            let name = if copy { "copy-link" } else { "open-link" };
+            menu.item(
+                &section,
+                name,
+                label,
+                true,
+                glib::clone!(
+                    #[weak(rename_to=ui)]
+                    self,
+                    move || {
+                        if ui.screen.focus() == Some(focus) {
+                            let action = if copy {
+                                Action::Copy(url.clone())
+                            } else {
+                                Action::Open(url.clone())
+                            };
+                            ui.link_request(focus, at.0, at.1, action);
+                        }
                     }
-                }
-            ));
-            items.append(&button);
+                ),
+            );
         }
-        items.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
     }
 }

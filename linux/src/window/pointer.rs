@@ -23,7 +23,9 @@ pub(super) struct PointerState {
 }
 
 impl PointerState {
-    pub(super) fn copying(&self) -> bool { self.transfer.get().is_some() }
+    pub(super) fn copying(&self) -> bool {
+        self.transfer.get().is_some()
+    }
 }
 
 impl Window {
@@ -401,49 +403,53 @@ impl Window {
         }
     }
     pub(super) fn menu(self: &Rc<Self>, focus: Focus, x: f64, y: f64, link: &Value) {
-        let pop = gtk::Popover::new();
-        pop.set_parent(&self.screen);
-        pop.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
-        let items = gtk::Box::new(gtk::Orientation::Vertical, 2);
-        self.link_items(&pop, &items, focus, (x, y), link);
-        for (label, action) in [
-            (tr("Copy", "复制"), 0),
-            (tr("Paste", "粘贴"), 1),
-            (tr("Select all", "全选"), 2),
-            (tr("Find", "查找"), 3),
+        self.terminal_menu(focus, (x, y), link)
+            .show(&self.screen, x, y);
+    }
+
+    pub(super) fn terminal_menu(
+        self: &Rc<Self>,
+        focus: Focus,
+        at: (f64, f64),
+        link: &Value,
+    ) -> context::Menu {
+        let menu = context::Menu::new();
+        self.link_items(&menu, focus, at, link);
+        let section = menu.section();
+        for (name, label, enabled) in [
+            (
+                "copy",
+                tr("Copy", "复制"),
+                focus.question == 0 && self.screen.selection().is_some(),
+            ),
+            ("paste", tr("Paste", "粘贴"), true),
+            ("select", tr("Select all", "全选"), focus.question == 0),
+            ("find", tr("Find", "查找"), focus.question == 0),
         ] {
-            let button = gtk::Button::with_label(label);
-            button.add_css_class("flat");
-            // A server that asks gets an answer. Nothing else there is of use, or safe to show.
-            button.set_sensitive(match action {
-                0 => focus.question == 0 && self.screen.selection().is_some(),
-                1 => true,
-                _ => focus.question == 0,
-            });
-            button.connect_clicked(glib::clone!(
-                #[weak(rename_to=ui)]
-                self,
-                #[weak]
-                pop,
-                move |_| {
-                    pop.popdown();
-                    if ui.screen.focus() != Some(focus) {
-                        return;
+            menu.item(
+                &section,
+                name,
+                label,
+                enabled,
+                glib::clone!(
+                    #[weak(rename_to=ui)]
+                    self,
+                    move || {
+                        if ui.screen.focus() != Some(focus) {
+                            return;
+                        }
+                        ui.screen.grab_focus();
+                        match name {
+                            "copy" => ui.copy(false),
+                            "paste" => ui.screen.paste(None),
+                            "select" => ui.select_all(),
+                            _ => ui.open_find(),
+                        }
                     }
-                    ui.screen.grab_focus();
-                    match action {
-                        0 => ui.copy(false),
-                        1 => ui.screen.paste(None),
-                        2 => ui.select_all(),
-                        _ => ui.open_find(),
-                    }
-                }
-            ));
-            items.append(&button);
+                ),
+            );
         }
-        self.telnet_menu(&items, &pop, focus);
-        pop.set_child(Some(&items));
-        pop.connect_closed(|p| p.unparent());
-        pop.popup();
+        self.telnet_menu(&menu, focus);
+        menu
     }
 }

@@ -12,6 +12,11 @@ use gtk::{
 };
 use moke_vt::engine::{VtExtraKey, VtInput};
 
+pub(crate) fn context_key(key: Key, state: Mod) -> bool {
+    let mods = state & gtk::accelerator_get_default_mod_mask();
+    (key == Key::Menu && mods.is_empty()) || (key == Key::F10 && mods == Mod::SHIFT_MASK)
+}
+
 pub fn install(view: &Terminal) {
     let keys = gtk::EventControllerKey::new();
     keys.set_propagation_phase(gtk::PropagationPhase::Capture);
@@ -46,7 +51,7 @@ pub fn install(view: &Terminal) {
                 win.copy(false);
                 return Stop;
             }
-            if key == Key::Menu && mods.is_empty() {
+            if context_key(key, state) {
                 win.keyboard_menu(focus);
                 return Stop;
             }

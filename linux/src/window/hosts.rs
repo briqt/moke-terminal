@@ -25,6 +25,7 @@ pub(super) struct Hosts {
     pub shells: RefCell<Vec<Value>>,
     pub default_shell: RefCell<String>,
     pub shells_loaded: Cell<bool>,
+    pub catalog_drawn: Cell<bool>,
     pub shells_listing: Cell<Option<u64>>,
     pub columns: Cell<i32>,
     pub show_hidden: Cell<bool>,
@@ -276,6 +277,7 @@ impl Hosts {
             shells: RefCell::default(),
             default_shell: RefCell::default(),
             shells_loaded: Cell::default(),
+            catalog_drawn: Cell::default(),
             shells_listing: Cell::default(),
             columns: Cell::new(3),
             show_hidden: Cell::default(),
@@ -366,7 +368,9 @@ impl Window {
         }
         h.add.set_sensitive(false);
         h.list_error.replace(None);
-        h.shells_loaded.set(false);
+        if !h.catalog_drawn.get() {
+            h.shells_loaded.set(false);
+        }
         self.listing.set(self.request(json!({"op":"hosts"})));
         h.shells_listing
             .set(self.request(json!({"op":"shells","refresh":true})));
@@ -378,16 +382,17 @@ impl Window {
             return false;
         }
         h.shells_listing.set(None);
-        h.shells_loaded.set(true);
+        let mut changed = !h.shells_loaded.replace(true);
         if reply["status"] == "ok" {
             let data = &reply["data"];
             self.settings.remember_shells(data);
-            h.default_shell
-                .replace(data["default"].as_str().unwrap_or_default().to_owned());
-            h.shells
-                .replace(data["items"].as_array().cloned().unwrap_or_default());
+            let default = data["default"].as_str().unwrap_or_default().to_owned();
+            let items = data["items"].as_array().cloned().unwrap_or_default();
+            changed |= *h.default_shell.borrow() != default || *h.shells.borrow() != items;
+            h.default_shell.replace(default);
+            h.shells.replace(items);
         }
-        if self.controls.form.is_visible() && !h.editing_page() {
+        if changed && self.controls.form.is_visible() && !h.editing_page() {
             self.draw_host_cards();
         }
         true
@@ -645,6 +650,7 @@ impl Window {
     pub(super) fn draw_host_cards(self: &Rc<Self>) {
         let c = &self.controls;
         let h = &c.hosts;
+        h.catalog_drawn.set(false);
         clear_box(&h.status_box);
         clear_box(&h.sections);
         h.card_updaters.borrow_mut().clear();
@@ -928,6 +934,7 @@ impl Window {
             }
         }
 
+        h.catalog_drawn.set(true);
         self.update_host_cards();
     }
 
@@ -1190,6 +1197,14 @@ impl Window {
                 self,
                 move |_| ui.show_config_details(&detail_item)
             ));
+            context::shortcuts(
+                &button,
+                glib::clone!(
+                    #[weak]
+                    info,
+                    move || info.emit_clicked()
+                ),
+            );
             card.append(&info);
 
             let right = gtk::GestureClick::builder().button(3).build();
@@ -1206,7 +1221,7 @@ impl Window {
             ));
             card.add_controller(right);
         } else {
-            let popover = self.host_card_menu(item);
+            let popover = self.host_card_menu(item).popover();
             let more = gtk::MenuButton::builder()
                 .icon_name("view-more-symbolic")
                 .tooltip_text(tr("More", "更多"))
@@ -1215,6 +1230,14 @@ impl Window {
                 .margin_end(6)
                 .popover(&popover)
                 .build();
+            context::shortcuts(
+                &button,
+                glib::clone!(
+                    #[weak]
+                    more,
+                    move || more.popup()
+                ),
+            );
             card.append(&more);
 
             let right = gtk::GestureClick::builder().button(3).build();
@@ -1226,11 +1249,7 @@ impl Window {
                 card,
                 move |gesture, _, x, y| {
                     gesture.set_state(gtk::EventSequenceState::Claimed);
-                    let pop = ui.host_card_menu(&menu_item);
-                    pop.set_parent(&card);
-                    pop.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
-                    pop.connect_closed(|pop| pop.unparent());
-                    pop.popup();
+                    ui.host_card_menu(&menu_item).show(&card, x, y);
                 }
             ));
             card.add_controller(right);
@@ -1278,47 +1297,49 @@ impl Window {
         choose
     }
 
-    fn host_card_menu(self: &Rc<Self>, item: &Value) -> gtk::Popover {
-        let menu_box = gtk::Box::new(Vertical, 4);
-        let popover = gtk::Popover::builder()
-            .child(&menu_box)
-            .has_arrow(false)
-            .build();
-        let edit_btn = gtk::Button::builder()
-            .label(tr("Edit", "编辑"))
-            .css_classes(["flat"])
-            .build();
-        let edit_item = item.clone();
-        edit_btn.connect_clicked(glib::clone!(
-            #[weak(rename_to=ui)]
-            self,
-            #[weak]
-            popover,
-            move |_| {
-                popover.popdown();
-                ui.open_editor(Some(edit_item.clone()));
-            }
-        ));
-        let delete_btn = gtk::Button::builder()
-            .label(tr("Delete", "删除"))
-            .css_classes(["flat"])
-            .build();
-        let delete_item = item.clone();
-        delete_btn.connect_clicked(glib::clone!(
-            #[weak(rename_to=ui)]
-            self,
-            #[weak]
-            popover,
-            move |_| {
-                popover.popdown();
-                ui.delete_host(delete_item.clone());
-            }
-        ));
-        let choose = self.default_host_button(&popover, item);
-        menu_box.append(&choose);
-        menu_box.append(&edit_btn);
-        menu_box.append(&delete_btn);
-        popover
+    fn host_card_menu(self: &Rc<Self>, item: &Value) -> context::Menu {
+        let menu = context::Menu::new();
+        let section = menu.section();
+        let target = defaults::target(item);
+        let name = host_name(item).to_owned();
+        menu.item(
+            &section,
+            "default",
+            tr("Set as default", "设为默认"),
+            true,
+            glib::clone!(
+                #[weak(rename_to=ui)]
+                self,
+                move || ui.patch(json!({"defaultShell":target, "defaultHostName":name}))
+            ),
+        );
+        menu.item(
+            &section,
+            "edit",
+            tr("Edit", "编辑"),
+            true,
+            glib::clone!(
+                #[weak(rename_to=ui)]
+                self,
+                #[strong]
+                item,
+                move || ui.open_editor(Some(item.clone()))
+            ),
+        );
+        menu.item(
+            &section,
+            "delete",
+            tr("Delete", "删除"),
+            true,
+            glib::clone!(
+                #[weak(rename_to=ui)]
+                self,
+                #[strong]
+                item,
+                move || ui.delete_host(item.clone())
+            ),
+        );
+        menu
     }
 
     pub(super) fn show_config_details(self: &Rc<Self>, card: &Value) {

@@ -5,6 +5,7 @@ mod clipboard;
 mod colors;
 pub(crate) mod content;
 mod controls;
+mod context;
 mod defaults;
 mod editor;
 mod find;
@@ -692,7 +693,9 @@ impl Window {
             self.bind(view);
         }
         self.unfold(group.as_deref());
-        self.list.select_row(Some(&row));
+        if !self.controls.form.is_visible() {
+            self.list.select_row(Some(&row));
+        }
         true
     }
     pub fn cycle(self: &Rc<Self>, back: bool) {
@@ -759,6 +762,11 @@ impl Window {
         f.attempt = pane.session["attempt"].as_u64().unwrap_or_default();
         f.question = pane.session["question"].as_u64().unwrap_or_default();
         self.focus.set(f);
+        if self.controls.form.is_visible() {
+            drop(panes);
+            self.watch();
+            return;
+        }
         if !gtk::prelude::WidgetExt::is_visible(&pane.editor) {
             self.title.set_title(&pane.row.title());
         }
@@ -790,10 +798,10 @@ impl Window {
         let prompt = pane.prompt.clone();
         let control = pane.control.clone();
         let state = pane.session.clone();
+        let row = pane.row.clone();
         drop(panes);
-        if self.controls.form.is_visible() {
-            self.watch();
-            return;
+        if !row.is_selected() {
+            self.list.select_row(Some(&row));
         }
         let pending = control.as_ref().is_some_and(|o| o.command.is_some());
         let picker = self.remote_panel(&state, prompt.is_some() || pending);

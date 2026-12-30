@@ -118,41 +118,38 @@ impl Window {
         };
         let session = &p.session;
         let attempt = session["attempt"].clone();
-        let menu = gtk::Popover::new();
-        menu.set_parent(row);
-        menu.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
-        let items = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        let menu = context::Menu::new();
+        let main = menu.section();
         type Action = Box<dyn Fn(&Rc<Window>, u64, &Value)>;
-        let add = |title: &str, action: Action| {
-            let button = gtk::Button::with_label(title);
-            button.add_css_class("flat");
-            if let Some(text) = button.child().and_downcast::<gtk::Label>() {
-                text.set_xalign(0.);
-            }
-            button.connect_clicked(glib::clone!(
-                #[weak(rename_to=ui)]
-                self,
-                #[weak]
-                menu,
-                #[strong]
-                attempt,
-                move |_| {
-                    menu.popdown();
-                    let session = ui
-                        .panes
-                        .borrow()
-                        .iter()
-                        .find(|p| p.view == view && p.session["attempt"] == attempt)
-                        .map(|p| p.session.clone());
-                    if let Some(session) = session {
-                        action(&ui, view, &session);
+        let add = |section: &gio::Menu, name: &str, title: &str, action: Action| {
+            menu.item(
+                section,
+                name,
+                title,
+                true,
+                glib::clone!(
+                    #[weak(rename_to=ui)]
+                    self,
+                    #[strong]
+                    attempt,
+                    move || {
+                        let session = ui
+                            .panes
+                            .borrow()
+                            .iter()
+                            .find(|p| p.view == view && p.session["attempt"] == attempt)
+                            .map(|p| p.session.clone());
+                        if let Some(session) = session {
+                            action(&ui, view, &session);
+                        }
                     }
-                }
-            ));
-            items.append(&button);
+                ),
+            );
         };
         if session["title"].is_string() && session["stage"] != "selecting" {
             add(
+                &main,
+                "edit",
                 tr("Edit title", "修改标题"),
                 Box::new(|ui, v, _| {
                     // Let the popover return focus before the editor takes it.
@@ -167,6 +164,8 @@ impl Window {
         }
         if p.group.is_none() {
             add(
+                &main,
+                "duplicate",
                 tr("Duplicate session", "复制会话"),
                 Box::new(|ui, v, s| {
                     ui.open_from(
@@ -178,14 +177,18 @@ impl Window {
                 }),
             );
         } else if session["tmux"] == true && session["phase"] == "ready" {
-            items.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
             let (host, anchor) = (p.group.clone().unwrap_or_default(), row.clone());
+            let remote = menu.section();
             add(
+                &remote,
+                "remote",
                 tr("Remote sessions on this host…", "此主机的远端会话…"),
                 Box::new(move |ui, _, _| ui.browse_remotes(&host, anchor.upcast_ref())),
             );
             if let Some(item) = own(session).cloned() {
                 add(
+                    &remote,
+                    "rename",
                     tr("Rename remote session", "重命名远端会话"),
                     Box::new(move |ui, v, session| {
                         if own(session).is_some_and(|now| {
@@ -197,14 +200,13 @@ impl Window {
                 );
             }
         }
-        items.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
         add(
+            &menu.section(),
+            "close",
             tr("Close session", "关闭会话"),
             Box::new(|ui, v, _| ui.check_close(v)),
         );
-        menu.set_child(Some(&items));
-        menu.connect_closed(|p| p.unparent());
-        menu.popup();
+        menu.show(row, x, y);
     }
 }
 

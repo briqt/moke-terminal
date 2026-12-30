@@ -881,13 +881,10 @@ fn multiplex_session() {
     let at = |p: &Pane| (p.view == attached).then(|| p.row.clone());
     let row = ui.panes.borrow().iter().find_map(at).unwrap();
     ui.row_menu(attached, &row, 40., 15.);
-    let menu = row.last_child().and_downcast::<gtk::Popover>().unwrap();
+    let menu = row.last_child().and_downcast::<gtk::PopoverMenu>().unwrap();
     until("row menu", || menu.is_mapped());
-    let items = std::iter::successors(menu.child().unwrap().first_child(), |w| w.next_sibling());
-    let words = tr("Remote sessions on this host…", "此主机的远端会话…");
-    let mut items = items.filter_map(|w| w.downcast::<gtk::Button>().ok());
-    let item = items.find(|b| b.label().as_deref() == Some(words)).unwrap();
-    item.emit_clicked();
+    menu.popdown();
+    menu.activate_action("context.remote", None).unwrap();
     until("menu gone", || !menu.is_mapped());
     until("reuse session", || known() && line("renamed").is_some());
     activate("renamed");
@@ -1199,16 +1196,11 @@ fn session_rows() {
     let menu = row
         .last_child()
         .unwrap()
-        .downcast::<gtk::Popover>()
+        .downcast::<gtk::PopoverMenu>()
         .unwrap();
     until("row menu", || menu.is_mapped());
-    menu.child()
-        .unwrap()
-        .first_child()
-        .unwrap()
-        .downcast::<gtk::Button>()
-        .unwrap()
-        .emit_clicked();
+    menu.activate_action("context.edit", None).unwrap();
+    menu.popdown();
     let field = ui.panes.borrow()[5].editor.clone();
     until("editing the title", || {
         gtk::prelude::WidgetExt::is_visible(&field)
@@ -1444,17 +1436,17 @@ fn question_in_the_terminal(ui: &Rc<Window>, secret: &str) {
     let offered = |ui: &Rc<Window>| {
         ui.keyboard_menu(ui.focus.get());
         let pop = ui.screen.last_child().unwrap();
-        let pop = pop.downcast::<gtk::Popover>().unwrap();
-        let mut item = pop.child().unwrap().first_child();
-        let mut offered = vec![];
-        while let Some(button) = item {
-            offered.push(button.is_sensitive());
-            item = button.next_sibling();
-        }
+        let pop = pop.downcast::<gtk::PopoverMenu>().unwrap();
+        let model = pop.menu_model().unwrap();
+        let first = model.item_link(0, gio::MENU_LINK_SECTION).unwrap();
+        assert_eq!(first.n_items(), 4);
+        let menu = ui.terminal_menu(ui.focus.get(), (0., 0.), &Value::Null);
+        let enabled =
+            ["copy", "paste", "select", "find"].map(|name| menu.actions.is_action_enabled(name));
         pop.popdown();
         until("no menu", || ui.screen.last_child().is_none());
         ui.screen.grab_focus();
-        offered
+        enabled
     };
     assert_eq!(offered(ui), [false, true, false, false]);
     until("the keyboard is back", || screen.context().is_some());
@@ -1804,10 +1796,20 @@ fn hosts_parity() {
         "missing active session count on local shell card: {initial_texts:?}"
     );
 
-    assert!(!initial_texts.iter().any(|t| t == tr("No hosts yet", "暂无主机")));
-    assert!(find_widget::<gtk::Button>(c.hosts.sections.upcast_ref(), &|button| {
-        button.has_css_class("suggested-action")
-    }).is_none());
+    assert!(
+        !initial_texts
+            .iter()
+            .any(|t| t == tr("No hosts yet", "暂无主机"))
+    );
+    assert!(
+        find_widget::<gtk::Button>(c.hosts.sections.upcast_ref(), &|button| {
+            button.has_css_class("suggested-action")
+        })
+        .is_none()
+    );
+
+    assert_eq!(ui.title.title(), tr("Hosts", "主机"));
+    assert!(ui.list.selected_row().is_none());
 
     // 2. Create a new SSH host in group "Production" with initial password + startup + login + forwards.
     c.hosts.add.emit_clicked();
@@ -1999,6 +2001,15 @@ fn hosts_parity() {
     ui.window.set_default_size(1280, 760);
     until("wide 3-col hosts", || c.hosts.columns.get() == 3);
     capture(&ui, &dir, "hosts-wide.png");
+    // A keyboard menu can bring the window back to the foreground.
+    // Refreshing an unchanged source must keep its anchor alive.
+    let more = find_widget::<gtk::MenuButton>(c.hosts.sections.upcast_ref(), &|_| true).unwrap();
+    assert!(more.popover().is_some_and(|p| p.is::<gtk::PopoverMenu>()));
+    ui.reload_sources();
+    until("unchanged sources", || {
+        ui.listing.get().is_none() && c.hosts.shells_listing.get().is_none()
+    });
+    assert!(more.is_ancestor(&c.hosts.sections));
 
     ui.patch(json!({"theme": "dark"}));
     until("dark theme", || adw::StyleManager::default().is_dark());

@@ -300,7 +300,9 @@ impl Window {
             .find(|p| p.view == current)
             .map(|p| p.row.clone());
         drop((panes, headings, others, folded, sections));
-        let row = row.map(|row| row.upcast::<gtk::ListBoxRow>());
+        let row = row
+            .filter(|_| !self.controls.form.is_visible())
+            .map(|row| row.upcast::<gtk::ListBoxRow>());
         if self.list.selected_row() != row {
             self.list.select_row(row.as_ref());
         }

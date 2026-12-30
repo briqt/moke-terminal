@@ -117,6 +117,27 @@ impl Window {
             }
         ));
         row.add_controller(context);
+        context::shortcuts(
+            row,
+            glib::clone!(
+                #[weak(rename_to=ui)]
+                self,
+                #[weak]
+                row,
+                #[weak]
+                editor,
+                move || {
+                    if !gtk::prelude::WidgetExt::is_visible(&editor) {
+                        ui.row_menu(
+                            view,
+                            &row,
+                            f64::from(row.width()) / 2.,
+                            f64::from(row.height()) / 2.,
+                        );
+                    }
+                }
+            ),
+        );
         editor.connect_activate(glib::clone!(
             #[weak(rename_to=ui)]
             self,

@@ -113,9 +113,33 @@ fn preview(id: &str) -> gtk::DrawingArea {
 }
 
 impl Window {
+    fn host_contrast(&self, manager: &adw::StyleManager) {
+        if manager.is_high_contrast() {
+            self.controls.form.add_css_class("contrast");
+        } else {
+            self.controls.form.remove_css_class("contrast");
+        }
+    }
+
     pub(super) fn install_colors(self: &Rc<Self>) {
         let manager =
             adw::StyleManager::for_display(&gtk::prelude::WidgetExt::display(&self.window));
+        // Keep small host details readable on both cards and window backgrounds.
+        // Leave high contrast entirely to the theme.
+        let css = gtk::CssProvider::new();
+        css.load_from_string(".host-page:not(.contrast) .dim-label { opacity: 0.80; }");
+        gtk::style_context_add_provider_for_display(
+            &gtk::prelude::WidgetExt::display(&self.window),
+            &css,
+            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+        );
+        self.window.connect_destroy(move |window| {
+            gtk::style_context_remove_provider_for_display(
+                &gtk::prelude::WidgetExt::display(window),
+                &css,
+            );
+        });
+        self.host_contrast(&manager);
         manager.connect_dark_notify(glib::clone!(
             #[weak(rename_to=ui)]
             self,
@@ -124,7 +148,8 @@ impl Window {
         manager.connect_high_contrast_notify(glib::clone!(
             #[weak(rename_to=ui)]
             self,
-            move |_| {
+            move |manager| {
+                ui.host_contrast(manager);
                 ui.settings.colors.note();
                 ui.appearance();
             }
