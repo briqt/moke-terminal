@@ -11,7 +11,6 @@ use std::{
     },
 };
 
-pub const ABI: u32 = 3;
 pub const PREVIEW: u64 = i64::MAX as u64;
 pub const OK: i32 = 0;
 pub const EMPTY: i32 = 1;

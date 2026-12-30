@@ -685,7 +685,7 @@ const TEXTS: &[Entry] = &[
 /// # Safety
 /// A non-null code must point to len readable bytes. A non-null out must
 /// be aligned and writable for units UTF-16 code units.
-#[cfg_attr(target_os = "macos", unsafe(no_mangle))]
+#[cfg_attr(any(windows, target_os = "macos"), unsafe(no_mangle))]
 pub unsafe extern "C" fn moke_message(
     code: *const u8,
     len: usize,

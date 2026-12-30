@@ -3,7 +3,7 @@
 
 use super::*;
 use moke_desktop::{paste::Target, remote::upload::Goal};
-use moke_kernel::{rules::InputResult, session::InputPlace};
+use moke_kernel::session::InputPlace;
 use std::sync::atomic::AtomicU64;
 use std::{cell::RefCell, pin::Pin, rc::Rc};
 use tokio::sync::oneshot;
@@ -235,18 +235,11 @@ impl View {
                 );
                 rx.await.map_err(|_| "cancelled")?;
             }
-            match paste.send(flag, revoked, open).await {
-                InputResult::Accepted => {
-                    if let Some(file) = image {
-                        file.retain();
-                    }
-                    Ok(())
-                }
-                InputResult::Busy => Err("busy"),
-                InputResult::TooLarge => Err("too_large"),
-                InputResult::Closed => Err("closed"),
-                InputResult::NotReady | InputResult::Stale => Err("cancelled"),
+            moke_desktop::transfer::send(paste, flag, revoked, open).await?;
+            if let Some(file) = image {
+                file.retain();
             }
+            Ok(())
         });
         self.transfer = Some(Transfer {
             keep_selection,
@@ -307,17 +300,8 @@ impl View {
                 json!({"token":t.token,"closed":true}),
             );
         }
-        if t.selection.is_none() && result != Err("closed") {
-            match t.original.end_paste(t.cancel, t.bracket).await {
-                InputResult::Accepted => (),
-                InputResult::Closed | InputResult::NotReady | InputResult::Stale => {
-                    if result != Err("cancelled") {
-                        result = Err("closed");
-                    }
-                }
-                InputResult::Busy => result = Err("busy"),
-                InputResult::TooLarge => result = Err("too_large"),
-            }
+        if t.selection.is_none() {
+            result = moke_desktop::transfer::finish(&t.original, t.cancel, t.bracket, result).await;
         }
         if t.selection.is_none()
             && (result.is_err() || self.shell.as_ref().is_some_and(Shell::answer_submitted))
