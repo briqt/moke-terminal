@@ -330,20 +330,13 @@ fn a_gliding_list_stops_for_the_session_on_show() {
     let mut mouse = Mouse::new();
     let last = ui.panes.borrow().last().unwrap().row.clone();
     arrive(&ui, &mut mouse, &last);
-    // GTK moves the page by 150 pixels for the fingers, and the rest is gliding. A shell that starts late changes the list,
-    // which takes that back to its session.
-    let glides = (0..10).any(|_| {
-        place.set_value(end());
-        wait(100_000);
-        mouse.fling(|| wait(30_000));
-        let start = clock.frame_time();
-        until("the fling", || {
-            ui.window.queue_draw();
-            place.value() < end() - 200. || clock.frame_time() > start + 1_000_000
-        });
-        place.value() < end() - 200. && place.value() > 100.
+    // GTK moves the page by 150 pixels for the fingers, and the rest is gliding.
+    mouse.fling(|| wait(30_000));
+    until("the fling", || {
+        ui.window.queue_draw();
+        place.value() < end() - 200.
     });
-    assert!(glides);
+    assert!(place.value() > 100.);
     let current = ui.list.selected_row().unwrap();
     ui.cycle(true);
     wait(1_000_000);

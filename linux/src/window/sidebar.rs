@@ -91,8 +91,8 @@ pub(super) struct Sidebar {
     folded: RefCell<HashSet<String>>,
     /// The list keeps the session on show in view until the user scrolls it.
     follows: Cell<bool>,
-    /// The position, the length and the height of the list when it was last drawn.
-    scrolled: Cell<(f64, f64, f64)>,
+    /// The position of the list when it was last drawn.
+    scrolled: Cell<f64>,
 }
 
 /// What is known of the remote sessions that are not open, in a word or a number.
@@ -162,8 +162,10 @@ impl Window {
         let Some(place) = self.list.adjustment() else {
             return;
         };
-        let (value, upper, page) = side.scrolled.get();
-        if (upper, page) == (place.upper(), place.page_size()) && value != place.value() {
+        // A list that gets shorter takes a view near its end along. The user makes every other move,
+        // also in a frame in which a row changes its height.
+        let end = (place.upper() - place.page_size()).max(place.lower());
+        if side.scrolled.get().clamp(place.lower(), end) != place.value() {
             side.follows.set(false);
         }
         if side.follows.get()
@@ -174,8 +176,7 @@ impl Window {
             let top = place.value() + f64::from(bounds.y());
             place.clamp_page(top, top + f64::from(bounds.height()));
         }
-        let now = (place.value(), place.upper(), place.page_size());
-        side.scrolled.set(now);
+        side.scrolled.set(place.value());
     }
 
     /// Only the session on show is selected, and none while a page is in its place.

@@ -270,6 +270,18 @@ fn current_session_in_view() {
     ui.refresh();
     frames(3);
     assert_eq!(place.value(), 0.);
+    // Nor is a row that changes its height in the very frame in which the user scrolls.
+    let taller = ui.list.row_at_index(2).unwrap();
+    for (from, to, margin) in [(0., 40., 12), (40., 0., 0)] {
+        assert_eq!(place.value(), from);
+        ui.cycle(false);
+        ui.cycle(true);
+        until("in view for the change", || shows(last));
+        place.set_value(to);
+        taller.set_margin_bottom(margin);
+        frames(3);
+        assert_eq!(place.value(), to);
+    }
     // Who opens the list again looks for the session on show.
     ui.split.set_show_sidebar(false);
     frames(3);
