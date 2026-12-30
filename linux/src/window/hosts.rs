@@ -1209,29 +1209,18 @@ impl Window {
                 self,
                 move |_| ui.show_config_details(&detail_item)
             ));
+            let target = item.clone();
             context::shortcuts(
                 &button,
                 glib::clone!(
+                    #[weak(rename_to=ui)]
+                    self,
                     #[weak]
-                    info,
-                    move || info.emit_clicked()
+                    card,
+                    move || ui.host_card_menu(&target).show(&card, 0., f64::from(card.height()))
                 ),
             );
             card.append(&info);
-
-            let right = gtk::GestureClick::builder().button(3).build();
-            let detail_item = item.clone();
-            right.connect_pressed(glib::clone!(
-                #[weak(rename_to=ui)]
-                self,
-                move |gesture, _, x, y| {
-                    gesture.set_state(gtk::EventSequenceState::Claimed);
-                    if let Some(card) = gesture.widget() {
-                        ui.import_menu(&card, &detail_item, x, y);
-                    }
-                }
-            ));
-            card.add_controller(right);
         } else {
             let popover = self.host_card_menu(item).popover();
             let more = gtk::MenuButton::builder()
@@ -1251,21 +1240,20 @@ impl Window {
                 ),
             );
             card.append(&more);
-
-            let right = gtk::GestureClick::builder().button(3).build();
-            let menu_item = item.clone();
-            right.connect_pressed(glib::clone!(
-                #[weak(rename_to=ui)]
-                self,
-                #[weak]
-                card,
-                move |gesture, _, x, y| {
-                    gesture.set_state(gtk::EventSequenceState::Claimed);
-                    ui.host_card_menu(&menu_item).show(&card, x, y);
-                }
-            ));
-            card.add_controller(right);
         }
+        let right = gtk::GestureClick::builder().button(3).build();
+        let menu_item = item.clone();
+        right.connect_pressed(glib::clone!(
+            #[weak(rename_to=ui)]
+            self,
+            #[weak]
+            card,
+            move |gesture, _, x, y| {
+                gesture.set_state(gtk::EventSequenceState::Claimed);
+                ui.host_card_menu(&menu_item).show(&card, x, y);
+            }
+        ));
+        card.add_controller(right);
 
         let watched = item.clone();
         self.controls
@@ -1290,41 +1278,54 @@ impl Window {
         card
     }
 
-    pub(super) fn default_host_button(self: &Rc<Self>, popover: &gtk::Popover, item: &Value) -> gtk::Button {
-        let choose = gtk::Button::with_label(tr("Set as default", "设为默认"));
-        choose.add_css_class("flat");
-        let target = defaults::target(item);
-        let name = host_name(item).to_owned();
-        let popover = popover.clone();
-        choose.connect_clicked(glib::clone!(
-            #[weak(rename_to=ui)]
-            self,
-            #[weak]
-            popover,
-            move |_| {
-                popover.popdown();
-                ui.patch(json!({"defaultShell":target,"defaultHostName":name}));
-            }
-        ));
-        choose
-    }
-
     fn host_card_menu(self: &Rc<Self>, item: &Value) -> context::Menu {
         let menu = context::Menu::new();
         let section = menu.section();
-        let target = defaults::target(item);
-        let name = host_name(item).to_owned();
-        menu.item(
-            &section,
-            "default",
-            tr("Set as default", "设为默认"),
-            true,
-            glib::clone!(
-                #[weak(rename_to=ui)]
-                self,
-                move || ui.patch(json!({"defaultShell":target, "defaultHostName":name}))
-            ),
-        );
+        let config = item["source"] == "config";
+        if !config || item["mode"] == "native" {
+            let target = defaults::target(item);
+            let name = host_name(item).to_owned();
+            menu.item(
+                &section,
+                "default",
+                tr("Set as default", "设为默认"),
+                true,
+                glib::clone!(
+                    #[weak(rename_to=ui)]
+                    self,
+                    move || ui.patch(json!({"defaultShell":target, "defaultHostName":name}))
+                ),
+            );
+        }
+        if config {
+            menu.item(
+                &section,
+                "details",
+                tr("SSH host details", "SSH 主机详情"),
+                true,
+                glib::clone!(
+                    #[weak(rename_to=ui)]
+                    self,
+                    #[strong]
+                    item,
+                    move || ui.show_config_details(&item)
+                ),
+            );
+            if let Some(name) = item["name"].as_str().map(str::to_owned) {
+                menu.item(
+                    &section,
+                    "import",
+                    tr("Import", "导入"),
+                    true,
+                    glib::clone!(
+                        #[weak(rename_to=ui)]
+                        self,
+                        move || ui.show_import(Some(name.clone()), Vec::new())
+                    ),
+                );
+            }
+            return menu;
+        }
         menu.item(
             &section,
             "edit",

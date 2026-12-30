@@ -52,10 +52,7 @@ pub fn install(view: &Terminal) {
                 return Stop;
             }
             // Shift+F10 is input to the running program, even on an alternate screen.
-            if key == Key::Menu
-                && (state & gtk::accelerator_get_default_mod_mask()).is_empty()
-                && !view.composing()
-            {
+            if key == Key::Menu && (state & gtk::accelerator_get_default_mod_mask()).is_empty() {
                 win.keyboard_menu(focus);
                 return Stop;
             }

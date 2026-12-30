@@ -1173,12 +1173,18 @@ fn session_rows() {
     let ctrl = gdk::ModifierType::CONTROL_MASK;
     let command = ctrl | gdk::ModifierType::SHIFT_MASK;
     assert!(ui.screen.has_focus());
+    let select = ctrl | gdk::ModifierType::ALT_MASK;
     ui.screen.preedit("zhong");
+    assert!(!press(gdk::Key::_1, 10, select));
     assert!(!press(gdk::Key::Tab, 23, ctrl));
     assert!(!press(gdk::Key::F, 41, command));
     assert!(ui.screen.composing() && !ui.find.bar.is_visible());
     assert_eq!(ui.focus.get().view, views[5]);
     ui.screen.preedit("");
+    assert!(press(gdk::Key::_1, 10, select));
+    ui.released(10);
+    until("numbered session after composition", || ui.focus.get().view == views[0]);
+    ui.select(views[5]);
     assert!(!press(gdk::Key::_9, 18, command));
     assert!(press(gdk::Key::Tab, 23, ctrl));
     until("cycle after composition", || {
@@ -1908,6 +1914,7 @@ fn hosts_parity() {
         .unwrap()
         .downcast::<adw::AlertDialog>()
         .unwrap();
+    assert_eq!(dialog.default_response().as_deref(), Some("cancel"));
     respond(&ui, &dialog, "discard");
     until("discarded back to hosts", || {
         !c.hosts.editing_page() && ui.window.visible_dialog().is_none()

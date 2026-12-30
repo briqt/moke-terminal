@@ -92,59 +92,6 @@ impl Window {
         ));
     }
 
-    pub(super) fn import_menu(
-        self: &Rc<Self>,
-        parent: &impl IsA<gtk::Widget>,
-        card: &Value,
-        x: f64,
-        y: f64,
-    ) {
-        let Some(name) = card["name"].as_str().map(str::to_owned) else {
-            return;
-        };
-        let menu = gtk::Popover::new();
-        menu.set_parent(parent);
-        menu.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
-        let button = gtk::Button::builder()
-            .label(tr("Import", "导入"))
-            .css_classes(["flat"])
-            .build();
-        button.connect_clicked(glib::clone!(
-            #[weak(rename_to=ui)]
-            self,
-            #[weak]
-            menu,
-            move |_| {
-                menu.popdown();
-                ui.show_import(Some(name.clone()), Vec::new());
-            }
-        ));
-        let detail = gtk::Button::builder()
-            .label(tr("SSH host details", "SSH 主机详情"))
-            .css_classes(["flat"])
-            .build();
-        let entry = card.clone();
-        detail.connect_clicked(glib::clone!(
-            #[weak(rename_to=ui)]
-            self,
-            #[weak]
-            menu,
-            move |_| {
-                menu.popdown();
-                ui.show_config_details(&entry);
-            }
-        ));
-        let options = gtk::Box::new(Vertical, 0);
-        if card["mode"] == "native" {
-            options.append(&self.default_host_button(&menu, card));
-        }
-        options.append(&detail);
-        options.append(&button);
-        menu.set_child(Some(&options));
-        menu.connect_closed(|p| p.unparent());
-        menu.popup();
-    }
-
     pub(super) fn pick_import(self: &Rc<Self>) {
         let picker = gtk::FileDialog::new();
         let future = picker.open_multiple_future(Some(&self.window));
