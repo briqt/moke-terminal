@@ -74,9 +74,8 @@ impl Window {
                 drop(closed);
                 if kind == "reopened" {
                     let at = index.min(self.panes.borrow().len());
-                    let row = pane.row.clone();
                     self.panes.borrow_mut().insert(at, pane);
-                    self.list.insert(&row, at as i32);
+                    self.arrange();
                     if !self.controls.form.is_visible() {
                         self.select(view);
                     }
@@ -177,9 +176,10 @@ impl Window {
             );
         } else if session["tmux"] == true && session["phase"] == "ready" {
             items.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+            let (host, anchor) = (p.group.clone().unwrap_or_default(), row.clone());
             add(
                 tr("Remote sessions on this host…", "此主机的远端会话…"),
-                Box::new(|ui, v, _| ui.browse_session(v, None)),
+                Box::new(move |ui, _, _| ui.browse_remotes(&host, anchor.upcast_ref())),
             );
             if let Some(item) = own(session).cloned() {
                 add(
@@ -188,7 +188,7 @@ impl Window {
                         if own(session).is_some_and(|now| {
                             now["token"] == item["token"] && now["name"] == item["name"]
                         }) {
-                            ui.browse_session(v, Some(item.clone()));
+                            ui.rename_remote(v, item.clone());
                         }
                     }),
                 );

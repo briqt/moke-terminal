@@ -103,9 +103,7 @@ impl Controls {
         fields.append(&port);
         fields.append(&user);
         let keys = keys::Keys::new(&fields);
-        let change = adw::PasswordEntryRow::builder()
-            .visible(true)
-            .build();
+        let change = adw::PasswordEntryRow::builder().visible(true).build();
         let clear = adw::SwitchRow::builder()
             .title(tr("Clear saved password", "清除已保存的密码"))
             .visible(false)
@@ -323,7 +321,6 @@ impl Window {
         side.add_top_bar(&header);
         let bar = adw::HeaderBar::new();
         self.install_settings(&bar);
-        self.install_remote(&bar);
         bar.set_title_widget(Some(&self.title));
         let menu = self.controls.news.button.clone();
         menu.set_tooltip_text(Some(tr("Show sessions", "显示会话")));
@@ -369,44 +366,7 @@ impl Window {
                 }
             }
         }
-        self.list.add_css_class("navigation-sidebar");
-        self.list.set_header_func(glib::clone!(
-            #[weak(rename_to=ui)]
-            self,
-            move |row, prev| {
-                let panes = ui.panes.borrow();
-                let Some(pane) = panes.get(row.index() as usize) else {
-                    return;
-                };
-                if prev
-                    .and_then(|r| panes.get(r.index() as usize))
-                    .is_some_and(|p| p.group == pane.group)
-                {
-                    row.set_header(gtk::Widget::NONE);
-                } else {
-                    let group = gtk::Label::builder()
-                        .label(pane.group.as_deref().unwrap_or(tr("Local", "本机")))
-                        .xalign(0.)
-                        .margin_top(10)
-                        .margin_bottom(6)
-                        .margin_start(10)
-                        .ellipsize(gtk::pango::EllipsizeMode::End)
-                        .css_classes(["heading", "dim-label"])
-                        .build();
-                    row.set_header(Some(&group));
-                }
-            }
-        ));
-        self.list.connect_row_activated(glib::clone!(
-            #[weak(rename_to=ui)]
-            self,
-            move |_, row| {
-                let id = ui.panes.borrow().get(row.index() as usize).map(|p| p.view);
-                if let Some(id) = id {
-                    ui.select(id);
-                }
-            }
-        ));
+        self.install_sidebar();
         let scroll = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Never)
             .child(&self.list)
@@ -603,12 +563,7 @@ impl Window {
                 {
                     ui.cycle(mods.contains(M::SHIFT_MASK));
                 } else if key == Key::Escape && ui.controls.remote.panel.is_visible() {
-                    if ui.controls.remote.browse.replace(false) {
-                        ui.refresh();
-                        ui.focus_input();
-                    } else {
-                        ui.close(ui.focus.get().view);
-                    }
+                    ui.close(ui.focus.get().view);
                 } else if key == Key::Escape && ui.controls.form.is_visible() {
                     if ui.controls.hosts.editing_page() {
                         ui.leave_editor();
@@ -641,7 +596,6 @@ impl Window {
         self.screen.set_visible(false);
         self.controls.hint.hide();
         self.controls.remote.panel.set_visible(false);
-        self.controls.remote.button.set_visible(false);
         let c = &self.controls;
         c.invalid.set_visible(false);
         c.hosts.editor.set_visible(false);
@@ -1091,7 +1045,7 @@ impl Window {
                 c.hosts.filter.grab_focus();
             }
         } else if c.remote.panel.is_visible() {
-            c.remote.list.grab_focus();
+            c.remote.browser.list.grab_focus();
         } else if c.ask.is_visible() {
             if c.password.is_visible() {
                 c.password.grab_focus();

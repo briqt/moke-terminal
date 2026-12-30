@@ -38,9 +38,13 @@ fn enter(ui: &Window, command: &str) {
 }
 
 fn capture(ui: &Window, dir: &Path, name: &str) {
-    let paintable = gtk::WidgetPaintable::new(Some(&ui.window));
+    capture_part(ui, &ui.window, dir, name);
+}
+
+fn capture_part(ui: &Window, part: &impl IsA<gtk::Widget>, dir: &Path, name: &str) {
+    let paintable = gtk::WidgetPaintable::new(Some(part));
     let renderer = ui.window.renderer().unwrap();
-    let (w, h) = (ui.window.width(), ui.window.height());
+    let (w, h) = (part.width(), part.height());
     let mut node = None;
     let drawn = Rc::new(Cell::new(false));
     let flag = drawn.clone();
@@ -730,22 +734,30 @@ fn multiplex_session() {
     let known = || {
         login();
         let s = state();
-        r.panel.is_visible()
-            && s["remoteList"]["state"] == "known"
-            && s["remoteList"]["busy"] == false
+        s["remoteList"]["state"] == "known" && s["remoteList"]["busy"] == false
     };
-    until("empty remote list", known);
+    until("empty remote list", || known() && r.panel.is_visible());
     let s = state();
     assert_eq!(s["remoteList"]["items"].as_array().unwrap().len(), 0);
     let host = s["host"].clone();
-    let activate = |index| {
-        r.list
-            .row_at_index(index)
-            .unwrap()
-            .downcast::<adw::ActionRow>()
-            .unwrap()
-            .emit_by_name::<()>("activated", &[])
+    // The list beside the last line of the host, or that in the place of the terminal.
+    let list = || match &*r.others.borrow() {
+        Some(others) => others.browser.list.clone(),
+        None => r.browser.list.clone(),
     };
+    let beside = || {
+        let mut lines = (0..).map_while(|i| ui.list.row_at_index(i));
+        let line = lines.find(|row| row.has_css_class("others")).unwrap();
+        ui.list.emit_by_name::<()>("row-activated", &[&line]);
+        assert!(r.others.borrow().is_some());
+    };
+    let line = |title: &str| {
+        let list = list();
+        let rows = (0..).map_while(|i| list.row_at_index(i));
+        let mut rows = rows.map(|row| row.downcast::<adw::ActionRow>().unwrap());
+        rows.find(|row| row.title() == title)
+    };
+    let activate = |title: &str| line(title).unwrap().emit_by_name::<()>("activated", &[]);
     let apply = |name: &str| {
         until("session name", || ui.window.visible_dialog().is_some());
         let dialog = ui
@@ -762,7 +774,7 @@ fn multiplex_session() {
             .set_text(name);
         respond(&ui, &dialog, "apply");
     };
-    activate(0);
+    activate(tr("New remote session", "新建远端会话"));
     apply("work");
     until("attached shell", || {
         login();
@@ -775,19 +787,21 @@ fn multiplex_session() {
     until("remote output", || {
         ui.screen.output().contains("session started")
     });
-    r.button.emit_clicked();
+    beside();
     until("verified session", || {
         known()
             && state()["remoteList"]["items"][0]["canManage"] == true
             && state()["remoteList"]["ownToken"] == state()["remoteList"]["items"][0]["token"]
     });
     let generation = state()["remoteList"]["generation"].clone();
-    activate(2);
+    activate(tr("Refresh", "刷新"));
     until("refreshed session list", || {
         known() && state()["remoteList"]["generation"] != generation
     });
-    capture(&ui, &dir, "remote-list.png");
-    let row = r.list.row_at_index(0).unwrap();
+    capture(&ui, &dir, "remote-section.png");
+    let body = r.others.borrow().as_ref().unwrap().browser.body.clone();
+    capture_part(&ui, &body, &dir, "remote-list.png");
+    let row = line("work").unwrap();
     fn edit(widget: &gtk::Widget) -> Option<gtk::Button> {
         if let Some(b) = widget.downcast_ref::<gtk::Button>() {
             return Some(b.clone());
@@ -805,7 +819,8 @@ fn multiplex_session() {
     edit(row.upcast_ref()).unwrap().emit_clicked();
     until("rename dialog", || ui.window.visible_dialog().is_some());
     // The list changes while the name is typed, so it is not sent.
-    activate(2);
+    let focus = ui.focus.get();
+    ui.request(json!({"op":"remoteRefresh","view":focus.view,"attempt":focus.attempt}));
     until("list read again", || {
         known() && state()["remoteList"]["generation"] != generation
     });
@@ -827,9 +842,9 @@ fn multiplex_session() {
         state()["remoteName"] == "renamed" && ui.screen.context().is_some()
     });
     let attached = ui.focus.get().view;
-    r.button.emit_clicked();
-    until("reuse session", known);
-    activate(0);
+    beside();
+    until("reuse session", || known() && line("renamed").is_some());
+    activate("renamed");
     until("reused", || {
         ui.screen.context().is_some() && ui.focus.get().view == attached
     });
@@ -850,7 +865,7 @@ fn multiplex_session() {
     until("retained session", || {
         known() && state()["remoteList"]["items"][0]["name"] == "renamed"
     });
-    activate(0);
+    activate("renamed");
     until("reattached", || {
         login();
         ui.screen.context().is_some() && state()["destination"] == "remote"
@@ -1486,7 +1501,9 @@ fn control_offer_returns_focus_to_the_terminal() {
     assert!(ui.screen.has_focus());
 
     // Whoever went on elsewhere meanwhile stays there.
-    until("title", || ui.panes.borrow()[0].session["title"].is_string());
+    until("title", || {
+        ui.panes.borrow()[0].session["title"].is_string()
+    });
     let id = start();
     assert!(ui.edit_title(view));
     let editor = ui.panes.borrow()[0].editor.clone();
@@ -1885,7 +1902,9 @@ fn hosts_parity() {
     gone["op"] = "deleteHost".into();
     ui.request(gone).unwrap();
     ui.request_hosts_data();
-    until("jump host deleted", || card("Prod Bastion Latest").is_none());
+    until("jump host deleted", || {
+        card("Prod Bastion Latest").is_none()
+    });
     ui.open_editor(card("App Node"));
     let deleted = c.keys.jump.selected();
     assert!(c.keys.has_jump());
@@ -1921,7 +1940,9 @@ fn hosts_parity() {
     ui.show_browse_page();
     assert!(counted(2));
     c.hosts.back.emit_clicked();
-    until("the session that was left", || ui.screen.context().is_some());
+    until("the session that was left", || {
+        ui.screen.context().is_some()
+    });
 
     ui.shutdown();
     until("shutdown", || ui.host.drained());

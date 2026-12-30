@@ -3,9 +3,9 @@
 
 use super::*;
 
-#[derive(Clone)]
+/// The session whose list was shown when something was chosen in it.
 struct Choice {
-    source: Focus,
+    view: u64,
     session: Value,
 }
 
@@ -13,175 +13,253 @@ struct Pending {
     target: u64,
     /// The session whose list this name was entered in, and what it was meant for.
     draft: Option<(u64, Option<Value>, String)>,
+    /// The session that was looked at before.
+    from: u64,
     original: Focus,
     fresh: bool,
     refresh: bool,
 }
 
-pub(super) struct Remote {
-    pub enable: adw::SwitchRow,
-    pub button: gtk::Button,
-    pub panel: gtk::Box,
+/// The remote sessions of a host, either where a new session asks for one or beside the list.
+pub(super) struct Browser {
+    pub body: gtk::Box,
+    title: gtk::Label,
+    search: gtk::SearchEntry,
     pub list: gtk::ListBox,
-    pub browse: Cell<bool>,
-    shown: RefCell<Option<(Focus, Value)>>,
-    pending: RefCell<std::collections::HashMap<u64, Pending>>,
-    close: Cell<Option<(u64, u64, u64, bool)>>,
+    shown: RefCell<Option<(u64, Value, Value, Value)>>,
 }
 
-impl Remote {
-    pub fn new() -> Self {
-        let panel = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .spacing(12)
-            .halign(gtk::Align::Center)
-            .valign(gtk::Align::Center)
-            .width_request(340)
+/// So many can be looked over without a search.
+const FEW: usize = 8;
+
+impl Browser {
+    fn new() -> Self {
+        let title = gtk::Label::builder()
+            .ellipsize(gtk::pango::EllipsizeMode::Middle)
+            .build();
+        let search = gtk::SearchEntry::builder()
+            .placeholder_text(tr("Search remote sessions", "搜索远端会话"))
             .visible(false)
             .build();
         let list = gtk::ListBox::builder()
             .selection_mode(gtk::SelectionMode::None)
             .css_classes(["boxed-list"])
             .build();
-        panel.append(
-            &gtk::Label::builder()
-                .css_classes(["title-2"])
-                .label(tr("Remote sessions", "远端会话"))
-                .build(),
-        );
-        panel.append(&list);
+        search.connect_search_changed(glib::clone!(
+            #[weak]
+            list,
+            move |_| list.invalidate_filter()
+        ));
+        list.set_filter_func(glib::clone!(
+            #[weak]
+            search,
+            #[upgrade_or]
+            true,
+            move |row| {
+                let wanted = search.text().to_lowercase();
+                let row = row.downcast_ref::<adw::ActionRow>();
+                // What can be done stays, whatever is searched for.
+                row.is_none_or(|row| {
+                    !row.has_css_class("remote") || row.title().to_lowercase().contains(&wanted)
+                })
+            }
+        ));
+        let body = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(12)
+            .width_request(340)
+            .build();
+        body.append(&title);
+        body.append(&search);
+        body.append(&list);
+        Self {
+            body,
+            title,
+            search,
+            list,
+            shown: RefCell::default(),
+        }
+    }
+}
+
+/// The list beside the last line of a host.
+pub(super) struct Others {
+    host: String,
+    popup: gtk::Popover,
+    pub browser: Rc<Browser>,
+}
+
+pub(super) struct Remote {
+    pub enable: adw::SwitchRow,
+    /// Where a new session asks which one to use.
+    pub panel: gtk::Box,
+    pub browser: Browser,
+    pub others: RefCell<Option<Others>>,
+    pending: RefCell<std::collections::HashMap<u64, Pending>>,
+    close: Cell<Option<(u64, u64, u64, bool)>>,
+}
+
+impl Remote {
+    pub fn new() -> Self {
+        let browser = Browser::new();
+        browser.title.add_css_class("title-2");
+        let panel = browser.body.clone();
+        panel.set_halign(gtk::Align::Center);
+        panel.set_valign(gtk::Align::Center);
+        panel.set_visible(false);
         Self {
             panel,
-            list,
-            button: gtk::Button::builder()
-                .icon_name("view-list-symbolic")
-                .tooltip_text(tr("Remote sessions", "远端会话"))
-                .visible(false)
-                .build(),
+            browser,
+            others: RefCell::default(),
             enable: adw::SwitchRow::builder()
                 .title(tr("Terminal multiplexer", "终端复用"))
                 .subtitle("tmux")
                 .build(),
-            shown: RefCell::default(),
             pending: RefCell::default(),
             close: Cell::default(),
-            browse: Cell::default(),
         }
     }
 }
 
 impl Window {
-    pub(super) fn install_remote(self: &Rc<Self>, bar: &adw::HeaderBar) {
-        bar.pack_end(&self.controls.remote.button);
-        self.controls.remote.button.connect_clicked(glib::clone!(
+    /// Opens the list of what else runs on a host beside the line it was asked for in.
+    pub(super) fn browse_remotes(self: &Rc<Self>, host: &str, anchor: &gtk::Widget) {
+        self.close_remotes();
+        let Some(view) = self.remote_source(host) else {
+            return;
+        };
+        let browser = Rc::new(Browser::new());
+        browser.title.add_css_class("heading");
+        let scroll = gtk::ScrolledWindow::builder()
+            .child(&browser.body)
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .propagate_natural_height(true)
+            .max_content_height(480)
+            .build();
+        let popup = gtk::Popover::builder()
+            .child(&scroll)
+            .position(gtk::PositionType::Right)
+            .build();
+        popup.set_parent(anchor);
+        popup.connect_closed(glib::clone!(
             #[weak(rename_to=ui)]
             self,
-            move |_| {
-                let browse = &ui.controls.remote.browse;
-                browse.set(!browse.get());
-                ui.refresh();
-                ui.focus_input();
+            move |popup| {
+                popup.unparent();
+                let mut others = ui.controls.remote.others.borrow_mut();
+                if others.take_if(|o| o.popup == *popup).is_some() {
+                    drop(others);
+                    ui.focus_input();
+                }
             }
         ));
+        self.controls.remote.others.replace(Some(Others {
+            host: host.to_owned(),
+            popup: popup.clone(),
+            browser,
+        }));
+        self.show_remotes();
+        popup.popup();
+        let attempt = self.session(view)["attempt"].clone();
+        self.request(json!({"op":"remoteRefresh","view":view,"attempt":attempt}));
+    }
+
+    pub(super) fn close_remotes(&self) {
+        let popup = self
+            .controls
+            .remote
+            .others
+            .borrow()
+            .as_ref()
+            .map(|o| o.popup.clone());
+        if let Some(popup) = popup {
+            popup.popdown();
+        }
+    }
+
+    fn session(&self, view: u64) -> Value {
+        let panes = self.panes.borrow();
+        let pane = panes.iter().find(|p| p.view == view);
+        pane.map_or(Value::Null, |p| p.session.clone())
+    }
+
+    /// Keeps the list beside a host as it is there.
+    pub(super) fn show_remotes(self: &Rc<Self>) {
+        let others = self.controls.remote.others.borrow();
+        let Some((host, browser)) = others.as_ref().map(|o| (o.host.clone(), o.browser.clone()))
+        else {
+            return;
+        };
+        drop(others);
+        let session = self
+            .remote_source(&host)
+            .map(|view| (view, self.session(view)));
+        let Some((view, session)) = session.filter(|(_, s)| s["remoteList"].is_object()) else {
+            self.close_remotes();
+            return;
+        };
+        let name = self.host_name(&host).unwrap_or_default();
+        let title = match chinese() {
+            true => format!("{name} 上的远端会话"),
+            false => format!("Remote sessions on {name}"),
+        };
+        browser.title.set_label(&title);
+        self.fill_remotes(&browser, view, session);
     }
 
     pub(super) fn remote_panel(self: &Rc<Self>, session: &Value, prompt: bool) -> bool {
         let r = &self.controls.remote;
-        let ready = session["stage"] == "ready" && session["tmux"] == true;
-        r.button.set_visible(!prompt && ready);
-        let visible = !prompt && (session["stage"] == "selecting" || (ready && r.browse.get()));
+        let visible = !prompt && session["stage"] == "selecting";
         r.panel.set_visible(visible);
         if !visible {
-            r.shown.take();
+            r.browser.shown.take();
             return false;
         }
-        let focus = self.focus.get();
-        if r.shown
-            .borrow()
-            .as_ref()
-            .is_some_and(|(f, list)| *f == focus && list == &session["remoteList"])
-        {
-            return true;
+        let title = tr("Choose a remote session", "选择远端会话");
+        r.browser.title.set_label(title);
+        self.fill_remotes(&r.browser, self.focus.get().view, session.clone());
+        true
+    }
+
+    fn fill_remotes(self: &Rc<Self>, browser: &Browser, view: u64, session: Value) {
+        let shown = (
+            view,
+            session["attempt"].clone(),
+            session["stage"].clone(),
+            session["remoteList"].clone(),
+        );
+        if browser.shown.borrow().as_ref() == Some(&shown) {
+            return;
         }
-        r.shown
-            .replace(Some((focus, session["remoteList"].clone())));
-        while let Some(row) = r.list.row_at_index(0) {
-            r.list.remove(&row);
+        browser.shown.replace(Some(shown));
+        while let Some(row) = browser.list.row_at_index(0) {
+            browser.list.remove(&row);
         }
-        let choice = Rc::new(Choice {
-            source: self.focus.get(),
-            session: session.clone(),
-        });
-        let list = &session["remoteList"];
+        let choice = Rc::new(Choice { view, session });
+        let list = &choice.session["remoteList"];
         let busy = list["busy"] == true;
         let known = list["state"] == "known";
-        if !known {
-            let text = match list["state"].as_str() {
-                Some("checking" | "connecting") | None => tr("Checking…", "正在检查…"),
-                Some("notInstalled") => message("manage.notInstalled"),
-                _ => message("manage.read"),
-            };
-            r.list
-                .append(&adw::ActionRow::builder().title(text).build());
+        let items = list["items"].as_array().map_or(&[][..], |items| items);
+        browser
+            .search
+            .set_visible(items.len() > FEW || !browser.search.text().is_empty());
+        let text = match list["state"].as_str() {
+            Some("known") if list["ended"] == true => {
+                tr("The remote session ended.", "远端会话已结束。")
+            }
+            Some("known") if items.is_empty() => tr("No remote sessions", "暂无远端会话"),
+            Some("known") => "",
+            Some("checking" | "connecting") | None => tr("Checking…", "正在检查…"),
+            Some("notInstalled") => message("manage.notInstalled"),
+            _ => message("manage.read"),
+        };
+        if !text.is_empty() {
+            let row = adw::ActionRow::builder().title(text).build();
+            browser.list.append(&row);
         }
-        for item in list["items"].as_array().into_iter().flatten() {
-            let n = item["windows"].as_u64().unwrap_or(0);
-            let mut details = vec![format!(
-                "{n} {}",
-                if n == 1 {
-                    tr("window", "个窗口")
-                } else {
-                    tr("windows", "个窗口")
-                }
-            )];
-            if let Some(n) = item["elsewhere"].as_u64().filter(|n| *n > 0) {
-                let excluded = item["ownClientsExcluded"] == true;
-                let count = match (excluded, n) {
-                    (true, 1) => tr("1 other connection", "另有 1 个连接").to_owned(),
-                    (false, 1) => tr("1 connection", "已有 1 个连接").to_owned(),
-                    (true, _) => {
-                        tr("{} other connections", "另有 {} 个连接").replace("{}", &n.to_string())
-                    }
-                    _ => tr("{} connections", "已有 {} 个连接").replace("{}", &n.to_string()),
-                };
-                details.push(count);
-            }
-            let row = adw::ActionRow::builder()
-                .use_markup(false)
-                .activatable(!busy && known)
-                .title_lines(1)
-                .subtitle_lines(1)
-                .title(item["name"].as_str().unwrap_or_default())
-                .subtitle(details.join(" · "))
-                .build();
-            let value = item.clone();
-            if item["canManage"] == true {
-                let edit = gtk::Button::builder()
-                    .icon_name("document-edit-symbolic")
-                    .css_classes(["flat"])
-                    .valign(gtk::Align::Center)
-                    .tooltip_text(tr("Rename", "重命名"))
-                    .sensitive(!busy)
-                    .build();
-                edit.connect_clicked(glib::clone!(
-                    #[weak(rename_to=ui)]
-                    self,
-                    #[strong]
-                    choice,
-                    #[strong]
-                    value,
-                    move |_| ui.remote_name(choice.clone(), Some(value.clone()), None)
-                ));
-                row.add_suffix(&edit);
-            }
-            row.connect_activated(glib::clone!(
-                #[weak(rename_to=ui)]
-                self,
-                #[strong]
-                choice,
-                move |_| ui.remote_action(&choice, "remoteSelect", &value, None)
-            ));
-            r.list.append(&row);
+        for item in items {
+            let row = self.remote_row(&choice, item, known && !busy);
+            browser.list.append(&row);
         }
         for (label, op, enabled) in [
             (
@@ -192,7 +270,7 @@ impl Window {
             (
                 tr("Use a plain shell", "使用普通 Shell"),
                 "remoteShell",
-                session["stage"] == "selecting" && list["shell"] == true,
+                choice.session["stage"] == "selecting" && list["shell"] == true,
             ),
             (tr("Refresh", "刷新"), "remoteRefresh", true),
         ] {
@@ -216,36 +294,90 @@ impl Window {
                     }
                 }
             ));
-            r.list.append(&row);
+            browser.list.append(&row);
         }
-        true
     }
 
-    pub(super) fn browse_session(self: &Rc<Self>, view: u64, rename: Option<Value>) {
-        if !self.select(view) {
-            return;
+    fn remote_row(
+        self: &Rc<Self>,
+        choice: &Rc<Choice>,
+        item: &Value,
+        open: bool,
+    ) -> adw::ActionRow {
+        let doing = item["doing"].as_str().unwrap_or_default();
+        let mut details: Vec<_> = Some(doing.to_owned())
+            .filter(|s| !s.is_empty())
+            .into_iter()
+            .collect();
+        if let Some(n) = item["windows"].as_u64().filter(|n| *n > 1) {
+            details.push(format!("{n} {}", tr("windows", "个窗口")));
         }
-        self.controls.remote.browse.set(true);
-        self.refresh();
-        if let Some(item) = rename {
-            let Some(session) = self
-                .panes
-                .borrow()
-                .iter()
-                .find(|p| p.view == view)
-                .map(|p| p.session.clone())
-            else {
-                return;
+        if let Some(n) = item["elsewhere"].as_u64().filter(|n| *n > 0) {
+            let excluded = item["ownClientsExcluded"] == true;
+            details.push(match (excluded, n) {
+                (true, 1) => tr("1 other connection", "另有 1 个连接").to_owned(),
+                (false, 1) => tr("1 connection", "已有 1 个连接").to_owned(),
+                (true, _) => {
+                    tr("{} other connections", "另有 {} 个连接").replace("{}", &n.to_string())
+                }
+                _ => tr("{} connections", "已有 {} 个连接").replace("{}", &n.to_string()),
+            });
+        }
+        let row = adw::ActionRow::builder()
+            .use_markup(false)
+            .activatable(open)
+            .title_lines(1)
+            .subtitle_lines(1)
+            .title(item["name"].as_str().unwrap_or_default())
+            .subtitle(details.join(" · "))
+            .css_classes(["remote"])
+            .build();
+        if item["here"] == true {
+            let here = match item["front"] == true {
+                true => tr("Current", "当前"),
+                false => tr("Open", "已打开"),
             };
-            self.remote_name(
-                Rc::new(Choice {
-                    source: self.focus.get(),
-                    session,
-                }),
-                Some(item),
-                None,
-            );
+            let here = gtk::Label::builder()
+                .label(here)
+                .css_classes(["dim-label", "caption"])
+                .build();
+            row.add_suffix(&here);
         }
+        if item["canManage"] == true {
+            let edit = gtk::Button::builder()
+                .icon_name("document-edit-symbolic")
+                .css_classes(["flat"])
+                .valign(gtk::Align::Center)
+                .tooltip_text(tr("Rename", "重命名"))
+                .sensitive(open)
+                .build();
+            edit.connect_clicked(glib::clone!(
+                #[weak(rename_to=ui)]
+                self,
+                #[strong]
+                choice,
+                #[strong]
+                item,
+                move |_| ui.remote_name(choice.clone(), Some(item.clone()), None)
+            ));
+            row.add_suffix(&edit);
+        }
+        row.connect_activated(glib::clone!(
+            #[weak(rename_to=ui)]
+            self,
+            #[strong]
+            choice,
+            #[strong]
+            item,
+            move |_| ui.remote_action(&choice, "remoteSelect", &item, None)
+        ));
+        row
+    }
+
+    /// Renames the remote session that is open in a row.
+    pub(super) fn rename_remote(self: &Rc<Self>, view: u64, item: Value) {
+        let session = self.session(view);
+        self.remote_name(Rc::new(Choice { view, session }), Some(item), None);
     }
 
     /// Asks for a name, or goes on with one that was not sent for a reason.
@@ -255,6 +387,7 @@ impl Window {
         item: Option<Value>,
         draft: Option<(&str, &str)>,
     ) {
+        self.close_remotes();
         let rename = item.is_some();
         let title = if rename {
             tr("Rename remote session", "重命名远端会话")
@@ -310,21 +443,25 @@ impl Window {
     }
 
     fn remote_action(self: &Rc<Self>, choice: &Choice, op: &str, item: &Value, name: Option<&str>) {
-        let source = choice.source;
-        let r = &self.controls.remote;
-        if self.focus.get() != source || !r.panel.is_visible() || self.closing.get() {
+        if self.closing.get() || self.session(choice.view)["attempt"] != choice.session["attempt"] {
             return;
         }
+        let refresh = op == "remoteRefresh";
+        if !refresh {
+            self.close_remotes();
+        }
+        let from = self.focus.get().view;
         let list = &choice.session["remoteList"];
-        let mut cmd = json!({"op":op,"view":source.view,"attempt":source.attempt,"generation":list["generation"]});
+        let mut cmd = json!({"op":op,"view":choice.view,"attempt":choice.session["attempt"],"generation":list["generation"]});
         if let Some(name) = name {
             cmd["name"] = name.into();
         }
         if item.is_object() {
             cmd["token"] = item["token"].clone();
         }
-        let mut target = source.view;
+        let mut target = choice.view;
         let mut fresh = false;
+        let mut reuse = false;
         if matches!(op, "remoteSelect" | "remoteCreate") {
             let Some(landing) = (if op == "remoteSelect" {
                 &item["landing"]
@@ -337,7 +474,7 @@ impl Window {
             fresh = landing == 0;
             target = if fresh { self.next() } else { landing };
             cmd["view"] = target.into();
-            cmd["sourceView"] = source.view.into();
+            cmd["sourceView"] = choice.view.into();
             let prior = self
                 .panes
                 .borrow()
@@ -353,31 +490,35 @@ impl Window {
                 .unwrap_or(0)
                 .into();
             if op == "remoteSelect" {
-                cmd["reuseOnly"] = prior
+                reuse = prior
                     .as_ref()
-                    .is_some_and(|p| p["stage"] == "ready" && p["destination"] != "pending")
-                    .into();
+                    .is_some_and(|p| p["stage"] == "ready" && p["destination"] != "pending");
+                cmd["reuseOnly"] = reuse.into();
             }
         }
         if fresh {
             self.add_row(target, Some(&choice.session["host"]));
-            if !self.select(target) {
+        }
+        // What the server asks for this is asked there.
+        if !refresh && !reuse && !self.select(target) {
+            if fresh {
                 self.remove(target);
-                return;
             }
+            return;
         }
         if let Some(id) = self.request(cmd) {
-            r.pending.borrow_mut().insert(
+            self.controls.remote.pending.borrow_mut().insert(
                 id,
                 Pending {
                     target,
                     draft: name.map(|name| {
                         let item = Some(item.clone()).filter(Value::is_object);
-                        (source.view, item, name.to_owned())
+                        (choice.view, item, name.to_owned())
                     }),
+                    from,
                     original: self.focus.get(),
                     fresh,
-                    refresh: op == "remoteRefresh",
+                    refresh,
                 },
             );
         } else if fresh {
@@ -478,6 +619,7 @@ impl Window {
         let Some(Pending {
             target,
             draft,
+            from,
             original,
             fresh,
             refresh,
@@ -501,6 +643,9 @@ impl Window {
             provisional = fresh && pane.session.is_null();
         }
         if provisional {
+            if active {
+                self.select(from);
+            }
             self.remove(target);
         }
         if ok
@@ -508,7 +653,6 @@ impl Window {
             && active
             && let Some(actual) = event["data"]["view"].as_u64()
         {
-            remote.browse.set(false);
             self.select(actual);
         } else if active
             && event["notApplied"] == true
@@ -534,16 +678,10 @@ impl Window {
         name: &str,
         code: &str,
     ) -> bool {
-        let focus = self.focus.get();
-        let session = self
-            .panes
-            .borrow()
-            .iter()
-            .find(|p| p.view == source)
-            .map(|p| p.session.clone());
-        let Some(session) = session.filter(|_| focus.view == source && !self.closing.get()) else {
+        let session = self.session(source);
+        if self.closing.get() || !session.is_object() {
             return false;
-        };
+        }
         let list = &session["remoteList"];
         let item = match item {
             None if list["canCreate"] == true => None,
@@ -560,7 +698,7 @@ impl Window {
         let code = if code == "stale" { "review" } else { code };
         let text = message(&format!("manage.{code}"));
         let choice = Rc::new(Choice {
-            source: focus,
+            view: source,
             session,
         });
         self.refresh();

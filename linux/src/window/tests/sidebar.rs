@@ -102,3 +102,70 @@ fn session_marks() {
     ui.shutdown();
     until("stopped", || ui.host.drained());
 }
+
+#[test]
+#[ignore = "requires an isolated Wayland session"]
+fn session_sections() {
+    let dir = PathBuf::from(env::var_os("MOKE_TEST_HOME").unwrap());
+    let ui = window(&dir);
+    let first = shell(&ui, true, "");
+    let second = shell(&ui, false, "sleep 2; printf '\\007'");
+    // Two hosts can have the same address.
+    let host = |id: &str| {
+        let address = std::net::Ipv4Addr::LOCALHOST.to_string();
+        let card =
+            json!({"source":"saved","id":id,"revision":"r","address":address,"user":"u","port":1});
+        ui.open_pane(Some(card));
+        let view = ui.focus.get().view;
+        until("no such host", || {
+            let panes = ui.panes.borrow();
+            let pane = panes.iter().find(|p| p.view == view).unwrap();
+            pane.session["stage"] == "disconnected"
+        });
+        view
+    };
+    let (one, two) = (host("one"), host("two"));
+    ui.select(first);
+    let third = shell(&ui, false, "");
+    // The lines that can be seen: the views, and the headings as 0.
+    let lines = || {
+        let rows = (0..).map_while(|i| ui.list.row_at_index(i));
+        let panes = ui.panes.borrow();
+        rows.filter(gtk::prelude::WidgetExt::is_visible)
+            .map(|row| {
+                let own = |p: &&Pane| *p.row.upcast_ref::<gtk::ListBoxRow>() == row;
+                panes.iter().find(own).map_or(0, |p| p.view)
+            })
+            .collect::<Vec<_>>()
+    };
+    until("in sections", || {
+        lines() == [0, first, third, second, 0, one, 0, two]
+    });
+    let order: Vec<_> = ui.panes.borrow().iter().map(|p| p.view).collect();
+    assert_eq!(order, [first, third, second, one, two]);
+    ui.select(one);
+    let press = |index| {
+        let row = ui.list.row_at_index(index).unwrap();
+        ui.list.emit_by_name::<()>("row-activated", &[&row]);
+    };
+    press(0);
+    assert_eq!(lines(), [0, 0, one, 0, two]);
+    until("bell in there", || {
+        let panes = ui.panes.borrow();
+        let mut waiting = panes.iter().filter(|p| p.wants_user());
+        waiting.any(|p| p.view == second)
+    });
+    capture(&ui, &dir, "sections-folded.png");
+    // Going there shows it.
+    ui.next_waiting();
+    assert_eq!(ui.focus.get().view, second);
+    assert_eq!(lines(), [0, first, third, second, 0, one, 0, two]);
+    assert_eq!(ui.list.selected_row().unwrap().index(), 3);
+    capture(&ui, &dir, "sections.png");
+    ui.close(one);
+    until("section gone", || {
+        lines() == [0, first, third, second, 0, two]
+    });
+    ui.shutdown();
+    until("stopped", || ui.host.drained());
+}

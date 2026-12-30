@@ -475,18 +475,21 @@ import Network
         let six = workspace.rows
         try wait("distinct rows") { Set(six.map(\.sessionTitle)).count == 6 }
         try capture(workspace, directory.appendingPathComponent("six.png"))
-        let savedTitle = six[5].sessionTitle
-        workspace.rename(six[5], title: "Notes")
-        try wait("renamed") { six[5].sessionTitle == "Notes" }
+        // A session of the test server stands behind those of this computer.
+        let local = six.filter { $0.hostID == nil }, last = local[local.count - 1]
+        let savedTitle = last.sessionTitle
+        workspace.rename(last, title: "Notes")
+        try wait("renamed") { last.sessionTitle == "Notes" }
         try capture(workspace, directory.appendingPathComponent("renamed.png"))
-        workspace.rename(six[5], title: "")
-        try wait("automatic title") { six[5].sessionTitle == savedTitle }
+        workspace.rename(last, title: "")
+        try wait("automatic title") { last.sessionTitle == savedTitle }
         try checkMarks(workspace, six, directory)
-        for row in six[2...] {
+        try checkSections(workspace, directory)
+        for row in local[1...] where workspace.rows.count > 2 {
             workspace.select(row)
             workspace.closeCurrent()
             try wait("close extra session") { !workspace.rows.contains(row) }
-            if workspace.rows.count > 2 { try require(six[5].sessionTitle == savedTitle, "stable copy number") }
+            if workspace.rows.count > 2 { try require(last.sessionTitle == savedTitle, "stable copy number") }
         }
         workspace.select(original)
         try wait("original ready") { workspace.terminal.image != nil }
@@ -645,13 +648,13 @@ import Network
         try run(rows[3], "sleep 1")
         try run(rows[4], "sleep 90")
         workspace.select(rows[5])
-        try wait("bell") { rows[0].mark == .attention && !rows[0].detail.isEmpty }
-        try wait("in progress") { rows[1].mark == .progress && rows[1].detail == "Next" }
+        try wait("bell") { rows[0].mark == .attention && !rows[0].line.isEmpty }
+        try wait("in progress") { rows[1].mark == .progress && rows[1].line == "Next" }
         try wait("failed") { rows[2].mark == .failed }
         try wait("command ended") { rows[3].mark == .unread }
-        try wait("running") { rows[4].mark == .none && rows[4].detail.hasPrefix("sleep · ") }
-        let before = rows[4].detail
-        try wait("time goes on") { rows[4].detail != before }
+        try wait("running") { rows[4].mark == .none && rows[4].line.hasPrefix("sleep · ") }
+        let before = rows[4].line
+        try wait("time goes on") { rows[4].line != before }
         try capture(workspace, directory.appendingPathComponent("marks.png"))
         let appearance = workspace.window.appearance
         workspace.window.appearance = NSAppearance(named: .darkAqua)
@@ -680,6 +683,50 @@ import Network
         workspace.terminal.sendKey?(8, 99, 4)
         try wait("stopped") { rows[4].state.string("program").isEmpty }
         log("Marks of sessions, hidden list, next one that waits and a window behind passed")
+    }
+
+    /// Sessions stand with their host, whatever its address, and can be folded away.
+    private static func checkSections(_ workspace: Workspace, _ directory: URL) throws {
+        let local = workspace.rows.filter { $0.hostID == nil }
+        let others = workspace.rows.filter { $0.hostID != nil }, hosts = workspace.sections.map(\.host)
+        func rows() -> [UInt64] { workspace.rows.filter { !others.contains($0) }.map(\.id) }
+        let first = local.map(\.id)
+        var opened = [SessionRow]()
+        for (id, name) in [("one", "web"), ("two", "")] {
+            workspace.select(local[0])
+            workspace.open(["source":"saved", "id":id, "revision":"r", "address":"127.0.0.1", "port":1, "user":"u", "name":name])
+            guard let row = workspace.current else { throw Failure.failed("row of a host") }
+            try wait("no such host") { row.stage == "disconnected" && row.openID == nil }
+            opened.append(row)
+        }
+        try wait("a section each") {
+            workspace.sections.map(\.host).suffix(2) == ["one", "two"] && rows() == first + opened.map(\.id)
+        }
+        workspace.select(local[1])
+        workspace.newShell()
+        guard let added = workspace.current else { throw Failure.failed("next shell") }
+        try wait("behind the one before") { added.stage == "ready" && rows() == first[..<2] + [added.id] + first[2...] + opened.map(\.id) }
+        guard let outline = find(NSOutlineView.self, in: workspace.sidebar.view), let group = outline.item(atRow: 0) else {
+            throw Failure.failed("outline")
+        }
+        let before = outline.numberOfRows
+        workspace.select(opened[0])
+        outline.collapseItem(group)
+        try require(outline.numberOfRows == before - first.count - 1 && workspace.current === opened[0], "folded away")
+        workspace.host.event?(["event":"session", "view":local[2].id, "value":local[2].state.merging(["mark":"attention"]) { $1 }])
+        try capture(workspace, directory.appendingPathComponent("sections-folded.png"))
+        try require(!outline.isItemExpanded(group), "news leave it folded")
+        workspace.nextWaiting()
+        try wait("shown again") { workspace.terminal.image != nil }
+        try require(outline.isItemExpanded(group) && workspace.current === local[2], "going there shows it")
+        try capture(workspace, directory.appendingPathComponent("sections.png"))
+        for row in opened + [added] {
+            workspace.select(row)
+            workspace.closeCurrent()
+            try wait("close it again") { !workspace.rows.contains(row) }
+        }
+        try wait("only this computer") { workspace.sections.map(\.host) == hosts && rows() == first }
+        log("Sections by host, order of sessions and folding passed")
     }
 
     private static func editPassword(_ workspace: Workspace) throws -> (NSSecureTextField, NSText) {
@@ -860,6 +907,7 @@ import Network
             try require(kept, "picture kept while it starts")
             try live("ended shell after a failed start")
             try require(row.detail == hostError("launch.start") && row.detail != hostError("connect"), "words of a local shell")
+            try require(row.line == label("ended"), "its row")
             try wait("last picture") { workspace.terminal.image != nil && text().contains("other shell") }
         }
 
@@ -1154,7 +1202,8 @@ import Network
         let terminal = workspace.terminal
         guard let view = workspace.window.contentView?.superview else { throw Failure.failed("frame") }
         view.layoutSubtreeIfNeeded()
-        let grid = try draw(workspace)
+        // A session that never opened has nothing to draw.
+        let grid = terminal.image == nil ? nil : try draw(workspace)
         guard let picture = view.bitmapImageRepForCachingDisplay(in: view.bounds),
               let ctx = NSGraphicsContext(bitmapImageRep: picture) else { throw Failure.failed("offscreen") }
         view.cacheDisplay(in: view.bounds, to: picture)
@@ -1163,7 +1212,7 @@ import Network
         NSGraphicsContext.current = ctx
         let dest = NSRect(x: area.minX, y: view.isFlipped ? view.bounds.height - area.maxY : area.minY,
                           width: area.width, height: area.height)
-        grid.draw(in: dest)
+        grid?.draw(in: dest)
         for overlay in workspace.content.view.subviews where overlay !== terminal && !overlay.isHidden {
             guard let layer = overlay.bitmapImageRepForCachingDisplay(in: overlay.bounds) else { continue }
             overlay.cacheDisplay(in: overlay.bounds, to: layer)

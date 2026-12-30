@@ -45,9 +45,6 @@ struct RemoteList {
         default: return hostError("manage.read")
         }
     }
-    var countLabel: String {
-        state == "known" ? String(items.filter { $0["here"] as? Bool != true }.count) : subtitle
-    }
     func item(_ token: String) -> Payload? { items.first { $0.string("token") == token } }
 }
 

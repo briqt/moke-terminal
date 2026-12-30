@@ -146,7 +146,9 @@ fn draw(kind: Kind, area: &gtk::DrawingArea, cr: &gtk::cairo::Context, width: i3
 pub(super) fn install_style() {
     let provider = gtk::CssProvider::new();
     provider.load_from_string(
-        "row.session.news label.title { font-weight: bold; }
+        "row.host, row.others { min-height: 28px; }
+         row.host:not(:first-child) { margin-top: 8px; }
+         row.session.news label.title { font-weight: bold; }
          row.session.over label.title { opacity: 0.6; }",
     );
     if let Some(display) = gdk::Display::default() {
@@ -161,7 +163,7 @@ impl Pane {
         self.session["stage"] == "ready"
             && matches!(self.session["detail"].as_str(), Some("running" | "done"))
     }
-    fn wants_user(&self) -> bool {
+    pub(super) fn wants_user(&self) -> bool {
         self.session["mark"] == "attention"
     }
 }

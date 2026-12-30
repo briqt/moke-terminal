@@ -121,16 +121,23 @@ func label(_ key: String) -> String { NSLocalizedString(key, comment: "") }
         if jump { return label("jumpHost") + " · " + (gateway?.endpointWithPort ?? hostError("jumpMissing")) }
         return target?.endpointWithPort ?? title
     }
+    /// The second line of its row. Why it has ended is told in its place.
+    var line: String {
+        guard prompt == nil, remoteError.isEmpty else { return detail }
+        let words: String
+        if stage == "ready" || selecting { words = news }
+        else if stage == "disconnected" { words = label(hostID == nil ? "ended" : "disconnected") }
+        else { return detail }
+        return state.string("detailBefore") + words + state.string("detailAfter")
+    }
     var detail: String {
         if prompt != nil { return label("waitingLogin") }
         if !remoteError.isEmpty { return remoteError }
-        func whole(_ words: String) -> String { state.string("detailBefore") + words + state.string("detailAfter") }
-        if stage == "ready" || selecting { return whole(news) }
         switch phase {
-        case "ended": return whole(label(hostID == nil ? "ended" : "disconnected"))
+        case "ended": return label(hostID == nil ? "ended" : "disconnected")
         case "failed" where hostID == nil && reason.isEmpty: return label("ended")
         case "failed": return reason == "clearedPin" ? label("clearedPin") : hostError(reason)
-        default: return label(prompt == nil ? "connecting" : "login")
+        default: return label("connecting")
         }
     }
 }
@@ -139,17 +146,13 @@ func label(_ key: String) -> String { NSLocalizedString(key, comment: "") }
     @MainActor private final class Group: NSObject {
         let hostID: String?
         var rows = [SessionRow]()
-        var other: Other?
-        var source: SessionRow? {
-            let enabled = rows.filter { $0.tmux }
-            return enabled.first { $0.otherSource && $0.remote.state == "known" }
-                ?? enabled.first { $0.otherSource } ?? enabled.first
-        }
+        var section: Section?
+        let other = Other()
+        var hasOthers: Bool { section.map { $0.source != 0 } == true }
         init(_ id: String?) { self.hostID = id }
     }
     private final class Other: NSObject {
-        let source: SessionRow
-        init(_ source: SessionRow) { self.source = source }
+        weak var group: Group?
     }
     private final class Sessions: NSOutlineView {
         var context: ((SessionRow) -> NSMenu)?
@@ -193,12 +196,13 @@ func label(_ key: String) -> String { NSLocalizedString(key, comment: "") }
             title.stringValue = row.sessionTitle
             title.font = .systemFont(ofSize: 13, weight: kind != .none && row.state["bold"] as? Bool == true ? .semibold : .regular)
             title.textColor = row.stage == "disconnected" ? .secondaryLabelColor : .labelColor
-            detail.stringValue = row.detail
+            detail.stringValue = row.line
             mark.mark = kind
         }
     }
     private let outline = Sessions()
     private var shape = [[ObjectIdentifier]]()
+    private weak var shown: SessionRow?
     private var clock: Timer?
     var rename: ((SessionRow) -> Void)?
     var sessionMenu: ((SessionRow, NSView) -> NSMenu?)?
@@ -254,7 +258,7 @@ func label(_ key: String) -> String { NSLocalizedString(key, comment: "") }
         view = columnView
     }
 
-    func update(_ rows: [SessionRow], current: SessionRow?, showingHosts: Bool) {
+    func update(_ rows: [SessionRow], _ sections: [Section], current: SessionRow?, showingHosts: Bool) {
         updating = true
         defer { updating = false }
         hosts.state = showingHosts ? .on : .off
@@ -268,14 +272,17 @@ func label(_ key: String) -> String { NSLocalizedString(key, comment: "") }
                 groups.append(group)
             }
         }
+        for group in groups { group.section = sections.first { $0.host == group.hostID ?? "" } }
         shape = groups.map { group in
-            [ObjectIdentifier(group)] + group.rows.map(ObjectIdentifier.init) + [group.source].compactMap { $0.map(ObjectIdentifier.init) }
+            [ObjectIdentifier(group)] + group.rows.map(ObjectIdentifier.init) + (group.hasOthers ? [ObjectIdentifier(group.other)] : [])
         }
         if shape == before { refresh() } else { outline.reloadData() }
         keepTime()
-        for group in groups where !previous.contains(group) || group.rows.contains(where: { $0 === current }) {
+        // Whoever goes to a session gets to see it. One that is looked at already can be folded away.
+        for group in groups where !previous.contains(group) || current !== shown && group.rows.contains(where: { $0 === current }) {
             outline.expandItem(group)
         }
+        shown = current
         if showingHosts { outline.deselectAll(nil) }
         else if let current {
             let index = outline.row(forItem: current)
@@ -292,7 +299,7 @@ func label(_ key: String) -> String { NSLocalizedString(key, comment: "") }
             guard let view = outline.view(atColumn: 0, row: index, makeIfNecessary: false) else { continue }
             switch outline.item(atRow: index) {
             case let row as SessionRow: if fits(row) { (view as? Cell)?.show(row) }
-            case let group as Group: (view as? NSTextField)?.stringValue = group.rows.first?.group ?? ""
+            case let group as Group: (view as? SectionHeader)?.show(group.rows.first?.group ?? "", group.rows, folded: !outline.isItemExpanded(group))
             case let other as Other: (view as? HostButton).map { show(other, in: $0) }
             default: break
             }
@@ -310,32 +317,27 @@ func label(_ key: String) -> String { NSLocalizedString(key, comment: "") }
         }
     }
     private func show(_ other: Other, in button: HostButton) {
-        let source = other.source
-        let count = source.otherSource ? source.remote.countLabel :
-            label(source.stage == "disconnected" ? "remoteOffline" : "remoteChecking")
-        button.title = label("otherSessions") + "  " + count
-        button.isEnabled = source.otherSource
+        guard let section = other.group?.section else { return }
+        button.title = label("otherSessions") + "  " + section.others
+        button.isEnabled = section.opensOthers
     }
 
     /// Where the list of other remote sessions of a host opens.
     func others(of row: SessionRow) -> NSView? {
-        guard let group = groups.first(where: { $0.rows.contains(row) }), let other = group.other else { return nil }
-        let index = outline.row(forItem: other)
+        guard let group = groups.first(where: { $0.rows.contains(row) }), group.hasOthers else { return nil }
+        let index = outline.row(forItem: group.other)
         return index < 0 ? nil : outline.view(atColumn: 0, row: index, makeIfNecessary: true)
     }
 
     func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
         guard let group = item as? Group else { return groups.count }
-        return group.rows.count + (group.source == nil ? 0 : 1)
+        return group.rows.count + (group.hasOthers ? 1 : 0)
     }
     func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool { item is Group }
     func outlineView(_ outlineView: NSOutlineView, child index: Int, ofItem item: Any?) -> Any {
         if let group = item as? Group {
-            if index == group.rows.count, let source = group.source {
-                if group.other?.source !== source { group.other = Other(source) }
-                return group.other!
-            }
-            return group.rows[index]
+            group.other.group = group
+            return index < group.rows.count ? group.rows[index] : group.other
         }
         return groups[index]
     }
@@ -344,22 +346,21 @@ func label(_ key: String) -> String { NSLocalizedString(key, comment: "") }
     func outlineView(_ outlineView: NSOutlineView, heightOfRowByItem item: Any) -> CGFloat { item is SessionRow ? 44 : 28 }
     func outlineView(_ outlineView: NSOutlineView, viewFor column: NSTableColumn?, item: Any) -> NSView? {
         if let group = item as? Group {
-            let header = NSTextField(labelWithString: group.rows.first?.group ?? "")
-            header.font = .systemFont(ofSize: 12, weight: .semibold)
-            header.textColor = .secondaryLabelColor
-            header.lineBreakMode = .byTruncatingTail
+            let header = SectionHeader()
+            header.show(group.rows.first?.group ?? "", group.rows, folded: !outline.isItemExpanded(group))
             return header
         }
         if let other = item as? Other {
-            let source = other.source
             let button = HostButton("")
             show(other, in: button)
             button.isBordered = false
             button.alignment = .left
             button.lineBreakMode = .byTruncatingTail
             button.font = .systemFont(ofSize: 12)
-            button.invoke = { [weak self, weak button] in
-                if let button { self?.otherSessions?(source,button) }
+            button.invoke = { [weak self, weak button, weak other] in
+                guard let button, let id = other?.group?.section?.source,
+                      let source = other?.group?.rows.first(where: { $0.id == id }) else { return }
+                self?.otherSessions?(source,button)
             }
             return button
         }
@@ -367,6 +368,14 @@ func label(_ key: String) -> String { NSLocalizedString(key, comment: "") }
         let cell = Cell()
         cell.show(row)
         return cell
+    }
+    func outlineViewItemDidExpand(_ note: Notification) { refresh() }
+    func outlineViewItemDidCollapse(_ note: Notification) {
+        refresh()
+        // Folding away the session on show is no choice of another one.
+        updating = true
+        defer { updating = false }
+        if let shown, outline.row(forItem: shown) < 0 { outline.deselectAll(nil) }
     }
     func outlineViewSelectionDidChange(_ note: Notification) {
         if !updating, let row = outline.item(atRow: outline.selectedRow) as? SessionRow { choose?(row) }

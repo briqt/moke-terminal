@@ -25,6 +25,7 @@ import CMoke
     private(set) var terminal = TerminalView()
     private(set) var rows = [SessionRow]()
     private(set) var current: SessionRow?
+    var sections = [Section]()
     private(set) var hostsPage: HostsView?
     private(set) var findBar: FindBar?
     private var copyOnSelection = false
@@ -166,16 +167,16 @@ import CMoke
         nextView += 1
         let previous = current
         let row = SessionRow(nextView, host: target, shell: shell ?? duplicate?.shellID)
-        rows.append(row)
+        place(row)
         select(row)
         var command: Payload = ["op":"open", "view":row.id]
-        if let target { command["host"] = target.reference }
-        else if let duplicate {
+        if let duplicate {
             command["duplicate"] = duplicate.id
             command["sourceAttempt"] = duplicate.attempt
         } else {
-            if let shell, !shell.isEmpty { command["shell"] = shell }
-            if let previous, previous.hostID == nil {
+            if let target { command["host"] = target.reference }
+            else if let shell, !shell.isEmpty { command["shell"] = shell }
+            if let previous {
                 command["after"] = previous.id
                 command["sourceAttempt"] = previous.attempt
             }
@@ -304,10 +305,22 @@ import CMoke
         let stage = current?.stage
         terminal.acceptsInput = current?.control?.command == nil && hostsPage == nil && !inactive && !closing && !checking && card == nil && (stage == "ready" || stage == "asking")
     }
-    private func updateSidebar() {
+    /// Behind the one it was opened from, until the host says where it stands.
+    private func place(_ row: SessionRow) {
+        rows.insert(row, at: current.flatMap(rows.firstIndex(of:)).map { $0 + 1 } ?? rows.count)
+    }
+    func order(_ views: [UInt64]) {
+        var rest = views.compactMap { id in rows.first { $0.id == id } }
+        for (index, row) in rows.enumerated() where !rest.contains(row) {
+            let before = rows[..<index].last { $0.hostID == row.hostID }
+            rest.insert(row, at: before.flatMap(rest.firstIndex(of:)).map { $0 + 1 } ?? rest.count)
+        }
+        rows = rest
+    }
+    func updateSidebar() {
         window.title = hostsPage != nil ? label("hosts") : current?.sessionTitle ?? label("app")
         sessionTitle.stringValue = window.title
-        sidebar.update(rows, current: current, showingHosts: hostsPage != nil)
+        sidebar.update(rows, sections, current: current, showingHosts: hostsPage != nil)
         showNews()
         hostsPage?.update(rows)
     }
@@ -329,6 +342,10 @@ import CMoke
         #endif
         if message.string("event") == "configChanged" {
             if !inactive && !checking && !closing { hostsPage?.refreshSource() }
+            return
+        }
+        if message.string("event") == "sections" {
+            if !closing { arrange(message["value"]) }
             return
         }
         let view = message.number("view")
@@ -1081,7 +1098,7 @@ extension Workspace {
         if fresh {
             nextView += 1
             target = SessionRow(nextView, host: source.target)
-            rows.append(target)
+            place(target)
         } else if let row = rows.first(where: { $0.id == landing && $0.hostID == source.hostID }),
                   row.tmux, row.openID == nil, !row.disconnecting {
             target = row

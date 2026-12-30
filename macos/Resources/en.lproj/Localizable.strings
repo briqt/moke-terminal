@@ -124,6 +124,8 @@
 "openRemote" = "Open";
 "plainShell" = "Use a Plain Shell";
 "remoteOffline" = "Not connected";
+"remoteMissing" = "Not installed";
+"remoteUnread" = "Check failed";
 "noRemote" = "No remote sessions";
 "remoteChecking" = "Checking…";
 "remoteEnded" = "The remote session ended.";

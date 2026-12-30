@@ -14,11 +14,12 @@ mod pointer;
 mod remote;
 mod reports;
 mod rows;
-mod telnet;
-mod transport;
 mod settings;
+mod sidebar;
+mod telnet;
 #[cfg(test)]
 mod tests;
+mod transport;
 
 use crate::{
     paint::PAD,
@@ -55,7 +56,9 @@ impl Wake for Bell {
 
 struct Pane {
     view: u64,
+    /// The host by its identity. None on this computer.
     group: Option<String>,
+    address: String,
     row: adw::ActionRow,
     editor: gtk::Entry,
     edit_attempt: Cell<Option<u64>>,
@@ -126,6 +129,7 @@ pub struct Window {
     split: adw::OverlaySplitView,
     title: adw::WindowTitle,
     list: gtk::ListBox,
+    sidebar: sidebar::Sidebar,
     screen: Terminal,
     mouse: pointer::PointerState,
     find: find::Find,
@@ -277,6 +281,7 @@ impl Window {
             settings: settings::Settings::new(),
             title: adw::WindowTitle::new("Moke Terminal", ""),
             list: gtk::ListBox::new(),
+            sidebar: Default::default(),
             toast: adw::ToastOverlay::new(),
             messages: RefCell::default(),
             controls: controls::Controls::new(),
@@ -460,7 +465,7 @@ impl Window {
         }
         self.screen.resize();
         let view = self.next();
-        let index = self.add_row(view, card.as_ref());
+        self.add_row(view, card.as_ref());
         let from = self.focus.get();
         let mut command = json!({"op":"open","view":view});
         if let Some(card) = card.as_ref() {
@@ -476,23 +481,24 @@ impl Window {
         if let Some((id, attempt)) = duplicate {
             command["duplicate"] = id.into();
             command["sourceAttempt"] = attempt.into();
-        } else if card.is_none() && from.view != 0 {
+        } else if from.view != 0 {
             command["after"] = from.view.into();
             command["sourceAttempt"] = from.attempt.into();
         }
         if self.select(view)
             && let Some(id) = self.request(command)
         {
-            self.panes.borrow_mut()[index].opening = id;
+            let mut panes = self.panes.borrow_mut();
+            panes.iter_mut().find(|p| p.view == view).unwrap().opening = id;
         } else {
             self.remove(view);
         }
     }
 
-    fn add_row(self: &Rc<Self>, view: u64, card: Option<&Value>) -> usize {
-        let group = card
-            .as_ref()
-            .map(|v| v["address"].as_str().unwrap_or_default().to_owned());
+    fn add_row(self: &Rc<Self>, view: u64, card: Option<&Value>) {
+        let field = |v: &&Value, key: &str| v[key].as_str().unwrap_or_default().to_owned();
+        let group = card.as_ref().map(|v| field(v, "id"));
+        let address = card.as_ref().map(|v| field(v, "address"));
         let label = card.as_ref().map_or_else(
             || tr("Local", "本机").into(),
             |v| format!("{} · {}", v["user"].as_str().unwrap_or_default(), v["port"]),
@@ -521,41 +527,37 @@ impl Window {
         let mark = marks::Mark::new();
         row.add_suffix(&mark.place);
         row.add_suffix(&close);
-        let index = {
-            let mut panes = self.panes.borrow_mut();
-            let i = panes
-                .iter()
-                .rposition(|p| p.group == group)
-                .map_or(panes.len(), |i| i + 1);
-            panes.insert(
-                i,
-                Pane {
-                    view,
-                    group,
-                    row: row.clone(),
-                    editor,
-                    edit_attempt: Cell::default(),
-                    mark,
-                    session: Value::Null,
-                    told: Cell::new(std::time::Instant::now()),
-                    prompt: None,
-                    trust: None,
-                    control: None,
-                    opening: 0,
-                    failure: None,
-                },
-            );
-            i
-        };
-        self.list.insert(&row, index as i32);
-        index
+        let current = self.focus.get().view;
+        let mut panes = self.panes.borrow_mut();
+        let after = panes.iter().position(|p| p.view == current);
+        let place = after.map_or(panes.len(), |i| i + 1);
+        panes.insert(
+            place,
+            Pane {
+                view,
+                group,
+                address: address.unwrap_or_default(),
+                row,
+                editor,
+                edit_attempt: Cell::default(),
+                mark,
+                session: Value::Null,
+                told: Cell::new(std::time::Instant::now()),
+                prompt: None,
+                trust: None,
+                control: None,
+                opening: 0,
+                failure: None,
+            },
+        );
+        drop(panes);
+        self.arrange();
     }
 
     fn select(self: &Rc<Self>, view: u64) -> bool {
         if !self.turn_to(view) {
             return false;
         }
-        self.controls.remote.browse.set(false);
         self.cancel_form();
         if self.split.is_collapsed() {
             self.split.set_show_sidebar(false);
@@ -566,16 +568,16 @@ impl Window {
     }
 
     /// Makes it the current session, also behind an open page of hosts.
-    fn turn_to(&self, view: u64) -> bool {
+    fn turn_to(self: &Rc<Self>, view: u64) -> bool {
         if self.closing.get() {
             return false;
         }
-        let Some(row) = self
+        let Some((row, group)) = self
             .panes
             .borrow()
             .iter()
             .find(|p| p.view == view)
-            .map(|p| p.row.clone())
+            .map(|p| (p.row.clone(), p.group.clone()))
         else {
             return false;
         };
@@ -610,6 +612,7 @@ impl Window {
             self.screen.clear();
             self.focus.set(focus);
         }
+        self.unfold(group.as_deref());
         self.list.select_row(Some(&row));
         true
     }
@@ -640,6 +643,7 @@ impl Window {
             )
         };
         self.list.remove(&pane.row);
+        self.arrange();
         self.show_news();
         if let Some((id, target, _)) = self.checking.get()
             && target == view
@@ -675,8 +679,9 @@ impl Window {
         if !gtk::prelude::WidgetExt::is_visible(&pane.editor) {
             self.title.set_title(&pane.row.title());
         }
+        let host = pane.group.as_deref().and_then(|host| self.host_name(host));
         self.title
-            .set_subtitle(pane.group.as_deref().unwrap_or_default());
+            .set_subtitle(host.as_deref().unwrap_or(&pane.address));
         // A server can also ask in the terminal itself.
         let ready = match pane.session["stage"].as_str() {
             Some("ready") => true,
@@ -782,6 +787,10 @@ impl Window {
         };
         let data = &event["value"];
         let kind = event["event"].as_str().unwrap_or_default();
+        if kind == "sections" {
+            self.sections(data);
+            return;
+        }
         if kind == "configChanged" {
             self.reload_sources();
             return;
@@ -869,8 +878,7 @@ impl Window {
             {
                 let address = p.session["host"]["address"]
                     .as_str()
-                    .or(p.group.as_deref())
-                    .unwrap_or_default()
+                    .unwrap_or(&p.address)
                     .to_owned();
                 drop(panes);
                 self.error(&format!("{} — {}", address, message("passwordNotSaved")));
@@ -930,7 +938,12 @@ impl Window {
         }
         drop(panes);
         self.update_host_cards();
-        self.show_news();
+        if kind == "session" {
+            self.show_news();
+            // A heading tells what the sessions below it have to say.
+            self.arrange();
+            self.show_remotes();
+        }
         if self.focus.get().view == view {
             self.refresh();
         }
