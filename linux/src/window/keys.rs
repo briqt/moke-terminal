@@ -299,7 +299,13 @@ impl Window {
         let removing = keys.removing.take();
         keys.actions();
         if reply["status"] != "ok" {
-            self.host_error(error_code(reply));
+            let code = error_code(reply);
+            if keys.choose.is_visible() {
+                let text = message(self.storage_error(code));
+                self.form_error(text, Some(keys.choose.clone().upcast()));
+            } else {
+                self.host_error(code);
+            }
             return;
         }
         let data = &reply["data"];

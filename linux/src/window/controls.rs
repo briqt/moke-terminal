@@ -42,6 +42,11 @@ pub(super) struct Controls {
     pub connect: gtk::Button,
     notice: gtk::Label,
     pub invalid: gtk::Label,
+    /// Where it stands below a field.
+    below: gtk::ListBoxRow,
+    fields: gtk::ListBox,
+    buttons: gtk::Box,
+    revealing: RefCell<Option<gtk::TickCallbackId>>,
     /// The field that it is about, and what was wrong in it.
     pub refused: RefCell<Option<(gtk::Widget, String)>>,
     pub ask: gtk::Box,
@@ -218,9 +223,18 @@ impl Controls {
             .build();
         let invalid = line();
         invalid.add_css_class("error");
+        invalid.set_xalign(0.);
         invalid.set_visible(false);
-        editor_body.append(&conflict_box);
-        editor_body.append(&invalid);
+        let below = gtk::ListBoxRow::builder()
+            .activatable(false)
+            .selectable(false)
+            .focusable(false)
+            .child(&adw::Bin::builder().build())
+            .build();
+        invalid
+            .bind_property("visible", &below, "visible")
+            .sync_create()
+            .build();
         editor_body.append(&fields);
         editor_body.append(&telnet_warning);
         editor_body.append(&mosh_jump_hint);
@@ -230,6 +244,7 @@ impl Controls {
         notice.add_css_class("dim-label");
         notice.set_visible(false);
         editor_body.append(&notice);
+        editor_body.append(&conflict_box);
         let hosts = hosts::Hosts::new(editor_body);
         let form = gtk::Box::builder()
             .css_classes(["host-page"])
@@ -293,6 +308,10 @@ impl Controls {
             hint: hint::Hint::new(),
             notice,
             invalid,
+            below,
+            fields,
+            buttons: gtk::Box::new(Horizontal, 8),
+            revealing: RefCell::default(),
             refused: RefCell::default(),
             address,
             user,
@@ -305,6 +324,60 @@ impl Controls {
             answer: button(""),
             cancel_login: gtk::Button::with_label(tr("Cancel", "取消")),
             question: Cell::default(),
+        }
+    }
+}
+
+impl Controls {
+    fn place_error(&self, field: Option<&gtk::ListBoxRow>) {
+        let holder = self.below.child().and_downcast::<adw::Bin>().unwrap();
+        if self.below.parent().is_some() {
+            self.fields.remove(&self.below);
+            holder.set_child(gtk::Widget::NONE);
+        } else if self.invalid.parent().is_some() {
+            self.hosts.editor_body.remove(&self.invalid);
+        }
+        let margin = if field.is_some() { 12 } else { 0 };
+        self.invalid.set_margin_start(margin);
+        self.invalid.set_margin_end(margin);
+        self.invalid.set_margin_top(margin);
+        self.invalid.set_margin_bottom(margin);
+        if let Some(field) = field {
+            holder.set_child(Some(&self.invalid));
+            self.fields.insert(&self.below, field.index() + 1);
+        } else {
+            let body = &self.hosts.editor_body;
+            body.insert_child_after(&self.invalid, Some(&self.conflict_box));
+        }
+    }
+
+    /// Scrolls the form until everything from the one to the other is in sight.
+    pub(super) fn reveal(&self, first: &impl IsA<gtk::Widget>, last: &impl IsA<gtk::Widget>) {
+        const MARGIN: f64 = 12.;
+        let first = first.upcast_ref().downgrade();
+        let last = last.upcast_ref().downgrade();
+        let laid_out = Cell::new(false);
+        let step = self.hosts.editor_body.add_tick_callback(move |body, _| {
+            // What has just come in only gets its place with this frame.
+            if !laid_out.replace(true) {
+                return ControlFlow::Continue;
+            }
+            let page = body.ancestor(gtk::ScrolledWindow::static_type());
+            if let Some(page) = page.and_downcast::<gtk::ScrolledWindow>()
+                && let Some(first) = first.upgrade().and_then(|w| w.compute_bounds(&page))
+                && let Some(last) = last.upgrade().and_then(|w| w.compute_bounds(&page))
+            {
+                let scroll = page.vadjustment();
+                let top = scroll.value() + f64::from(first.y());
+                let end = scroll.value() + f64::from(last.y() + last.height());
+                let low = end + MARGIN - scroll.page_size();
+                // This also ends the way on which GTK follows the keyboard.
+                scroll.set_value(scroll.value().max(low).min(top - MARGIN));
+            }
+            ControlFlow::Break
+        });
+        if let Some(earlier) = self.revealing.replace(Some(step)) {
+            earlier.remove();
         }
     }
 }
@@ -387,15 +460,11 @@ impl Window {
         side.set_content(Some(&scroll));
         self.split.set_sidebar(Some(&side));
         let c = &self.controls;
-        for (box_, action, login) in [
-            (&c.hosts.editor_body, &c.connect, false),
-            (&c.ask, &c.answer, true),
+        for (box_, buttons, action, login) in [
+            (&c.hosts.editor_body, &c.buttons, &c.connect, false),
+            (&c.ask, &gtk::Box::new(Horizontal, 8), &c.answer, true),
         ] {
-            let buttons = gtk::Box::builder()
-                .orientation(Horizontal)
-                .spacing(8)
-                .halign(gtk::Align::End)
-                .build();
+            buttons.set_halign(gtk::Align::End);
             let cancel = if login {
                 c.cancel_login.clone()
             } else {
@@ -417,7 +486,7 @@ impl Window {
                 buttons.append(&c.save);
             }
             buttons.append(action);
-            box_.append(&buttons);
+            box_.append(buttons);
         }
         c.save.connect_clicked(glib::clone!(
             #[weak(rename_to=ui)]
@@ -467,11 +536,13 @@ impl Window {
             self,
             move |_| ui.submit_host(true)
         ));
-        c.user.connect_entry_activated(glib::clone!(
-            #[weak(rename_to=ui)]
-            self,
-            move |_| ui.submit_host(true)
-        ));
+        for line in [&c.address, &c.port, &c.user] {
+            line.connect_entry_activated(glib::clone!(
+                #[weak(rename_to=ui)]
+                self,
+                move |_| ui.submit_host(true)
+            ));
+        }
         c.answer.connect_clicked(glib::clone!(
             #[weak(rename_to=ui)]
             self,
@@ -676,9 +747,10 @@ impl Window {
         });
     }
     /// Tells what is wrong until the field that it is about has another value or is out of sight,
-    /// or the host is saved again.
+    /// or the host is saved again. It stands below that field, or else beside the buttons.
     pub(super) fn form_error(&self, message: &str, field: Option<gtk::Widget>) {
         let c = &self.controls;
+        c.place_error(field.as_ref().and_then(|f| f.downcast_ref()));
         let about = field.map(|field| {
             let wrong = self.value_of(&field);
             (field, wrong)
@@ -686,6 +758,22 @@ impl Window {
         c.refused.replace(about);
         c.invalid.set_text(message);
         c.invalid.set_visible(true);
+    }
+    /// After a host was not saved: what is wrong comes into sight, and the keyboard to where that
+    /// can be put right, or else to the button that was pressed.
+    pub(super) fn show_error(&self, connect: bool) {
+        let c = &self.controls;
+        let field = c.refused.borrow().as_ref().map(|(field, _)| field.clone());
+        if let Some(field) = field {
+            // A list without a choice can't have it, but what fills that list can.
+            if !field.grab_focus() {
+                field.child_focus(gtk::DirectionType::TabForward);
+            }
+            c.reveal(&field, &c.invalid);
+        } else {
+            (if connect { &c.connect } else { &c.save }).grab_focus();
+            c.reveal(&c.invalid, &c.buttons);
+        }
     }
     fn value_of(&self, field: &gtk::Widget) -> String {
         let c = &self.controls;
@@ -918,12 +1006,13 @@ impl Window {
         let c = &self.controls;
         let telnet = c.protocol.selected() == 2;
         let password_auth = !telnet && c.keys.auth.selected() == 0;
+        let port = moke_desktop::form_port(&c.port.text(), 1);
         let saved = password_auth
             && c.editing.borrow().as_ref().is_some_and(|h| {
                 h["passwordSaved"] == true
                     && h["user"].as_str().unwrap_or_default() == c.user.text().trim()
                     && h["address"].as_str().unwrap_or_default() == c.address.text().trim()
-                    && h["port"].to_string() == c.port.text().trim()
+                    && port.is_some_and(|p| h["port"] == p)
                     && (c.keys.has_jump()
                         || h["networkId"].as_str().unwrap_or_default() == c.network.id())
                     && h["jumpHostId"].as_str().unwrap_or_default() == c.keys.selected_jump_id()
@@ -1074,6 +1163,17 @@ impl Window {
         self.controls.hosts.pages.set_visible_child_name("list");
         self.edit_host(None);
     }
+    /// What can be seen to be wrong without asking the host catalog, in the order of the form.
+    fn wrong_field(&self, telnet: bool) -> Option<&'static str> {
+        let c = &self.controls;
+        if !moke_desktop::form_host(&c.address.text()) {
+            Some("address")
+        } else if moke_desktop::form_port(&c.port.text(), 1).is_none() {
+            Some("port")
+        } else {
+            (!telnet && !moke_desktop::form_username(&c.user.text())).then_some("user")
+        }
+    }
     fn submit_host(&self, connect: bool) {
         let c = &self.controls;
         if self.saving.get().is_some()
@@ -1091,21 +1191,11 @@ impl Window {
             2 => "telnet",
             _ => "ssh",
         };
-        if c.address.text().trim().is_empty() {
-            self.host_error("address");
-            c.address.grab_focus();
+        if let Some(code) = self.wrong_field(telnet) {
+            self.host_error(code);
+            self.show_error(connect);
             return;
         }
-        if !telnet && c.user.text().trim().is_empty() {
-            self.host_error("user");
-            c.user.grab_focus();
-            return;
-        }
-        let Some(port) = moke_desktop::form_port(&c.port.text(), 1) else {
-            self.host_error("port");
-            c.port.grab_focus();
-            return;
-        };
         let charset = if c.telnet_charset.selected() == 1 {
             "GB18030"
         } else {
@@ -1129,7 +1219,7 @@ impl Window {
             "group": c.group.text().as_str(),
             "address": c.address.text().as_str(),
             "user": user,
-            "port": port,
+            "port": moke_desktop::form_port(&c.port.text(), 1),
             "loginCommand": self.login_command_text(),
             "telnetCharset": charset,
             "telnetBackspace": backspace,
@@ -1146,6 +1236,7 @@ impl Window {
         }
         if let Err(code) = c.keys.apply(&mut command, telnet) {
             self.host_error(code);
+            self.show_error(connect);
             return;
         }
         self.save_action(command, connect);

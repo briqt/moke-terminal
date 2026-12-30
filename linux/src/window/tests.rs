@@ -1880,6 +1880,137 @@ fn proxy_port(ui: &Rc<Window>, dir: &Path) {
     until("closed", || ui.window.visible_dialog().is_none());
 }
 
+fn rest(time: u64) {
+    let over = Rc::new(Cell::new(false));
+    let flag = over.clone();
+    glib::timeout_add_local_once(Duration::from_millis(time), move || flag.set(true));
+    until("some time", || over.get());
+}
+
+/// Its top and bottom in the page that scrolls, once it has its place there.
+fn lines(page: &gtk::ScrolledWindow, part: &impl IsA<gtk::Widget>) -> Option<(f32, f32)> {
+    let placed = part.is_mapped() && part.height() > 0;
+    let bounds = part.compute_bounds(page).filter(|_| placed)?;
+    Some((bounds.y(), bounds.y() + bounds.height()))
+}
+fn seen(page: &gtk::ScrolledWindow, part: &impl IsA<gtk::Widget>) -> bool {
+    lines(page, part)
+        .is_some_and(|(top, end)| end > top && top >= 0. && end <= page.height() as f32)
+}
+
+/// What is wrong stands below its field, and that has the keyboard, wherever the page was. What is
+/// wrong with none of them stands beside the buttons.
+fn told_in_place(ui: &Rc<Window>, dir: &Path) {
+    let c = &ui.controls;
+    ui.window.set_default_size(1000, 520);
+    // GTK follows the keyboard on its own way then.
+    let settings = gtk::Settings::default().unwrap();
+    settings.set_gtk_enable_animations(true);
+    c.hosts.add.emit_clicked();
+    let body = &c.hosts.editor_body;
+    let page = body.ancestor(gtk::ScrolledWindow::static_type());
+    let page = page.and_downcast::<gtk::ScrolledWindow>().unwrap();
+    let scroll = page.vadjustment();
+    let keyboard = |part: &gtk::Widget| {
+        gtk::prelude::GtkWindowExt::focus(&ui.window)
+            .is_some_and(|w| w == *part || w.is_ancestor(part))
+    };
+    until("more than fits", || {
+        page.height() < 500 && scroll.upper() > scroll.page_size() + 200.
+    });
+    c.name.set_text("Placed");
+    c.address.set_text("box.invalid");
+    c.user.set_text("ops");
+    for (field, code, wrong) in [
+        (&c.address, "address", "bad/host"),
+        (&c.address, "address", " "),
+        (&c.port, "port", "70000"),
+        (&c.user, "user", ""),
+        (&c.forward_ports, "forwardPorts", "http"),
+    ] {
+        let right = field.text();
+        field.set_text(wrong);
+        for bottom in [false, true] {
+            // As far away from it as the page allows.
+            scroll.set_value(if bottom { scroll.upper() } else { 0. });
+            c.save.emit_clicked();
+            until(code, || {
+                ui.saving.get().is_none()
+                    && c.invalid.text() == message(code)
+                    && keyboard(field.upcast_ref())
+                    && seen(&page, field)
+                    && seen(&page, &c.invalid)
+            });
+            rest(400);
+            assert!(seen(&page, field) && seen(&page, &c.invalid), "{code}");
+            let below = lines(&page, &c.invalid).unwrap().0 - lines(&page, field).unwrap().1;
+            assert!((0. ..=24.).contains(&below), "{code} is {below} below");
+        }
+        capture(ui, dir, &format!("told-{code}.png"));
+        field.set_text(&right);
+        assert!(!c.invalid.is_visible(), "{code}");
+    }
+    // A choice has the keyboard just as well.
+    c.keys.auth.set_selected(1);
+    until("keys", || c.keys.pending.get().is_none());
+    c.save.emit_clicked();
+    until("no key", || {
+        keyboard(c.keys.choose.upcast_ref()) && seen(&page, &c.invalid)
+    });
+    assert_eq!(c.invalid.text(), message("selectKey"));
+    // What went wrong with a key is told there as well.
+    let id = ui.next();
+    c.keys.pending.set(Some((id, keys::Action::Add)));
+    ui.receive(json!({"id":id,"status":"error","code":"write"}));
+    assert_eq!(c.invalid.text(), message("write"));
+    until("below the keys", || {
+        let (below, field) = (lines(&page, &c.invalid), lines(&page, &c.keys.choose));
+        below.zip(field).is_some_and(|(b, f)| (0. ..=24.).contains(&(b.0 - f.1)))
+    });
+    c.keys.auth.set_selected(0);
+    assert!(!c.invalid.is_visible());
+
+    // Enter ends the address and the port as it does the username.
+    c.port.set_text("70000");
+    for field in [&c.address, &c.port, &c.user] {
+        c.invalid.set_visible(false);
+        c.name.grab_focus();
+        field.emit_by_name::<()>("entry-activated", &[]);
+        assert!(c.invalid.is_visible() && keyboard(c.port.upcast_ref()));
+    }
+    c.port.set_text("22");
+
+    // The answer to a save that has nothing to do with a field.
+    for connect in [false, true] {
+        let pressed = if connect { &c.connect } else { &c.save };
+        let id = ui.next();
+        scroll.set_value(0.);
+        ui.saving.set(Some((id, connect)));
+        ui.receive(json!({"id":id,"status":"error","code":"busy"}));
+        until("beside the buttons", || {
+            keyboard(pressed.upcast_ref()) && seen(&page, &c.invalid) && seen(&page, pressed)
+        });
+        assert_eq!(c.invalid.text(), message("busy"));
+        let above = lines(&page, pressed).unwrap().0 - lines(&page, &c.invalid).unwrap().1;
+        assert!((0. ..=24.).contains(&above), "{above} above the buttons");
+        capture(ui, dir, "told-busy.png");
+    }
+    let id = ui.next();
+    scroll.set_value(0.);
+    ui.saving.set(Some((id, false)));
+    ui.receive(json!({"id":id,"status":"error","code":"write"}));
+    until("not saved", || {
+        !c.invalid.is_visible()
+            && keyboard(c.conflict_box.upcast_ref())
+            && seen(&page, &c.conflict_box)
+            && seen(&page, &c.save)
+    });
+    capture(ui, dir, "told-write.png");
+    ui.show_browse_page();
+    settings.set_gtk_enable_animations(false);
+    ui.window.set_default_size(1280, 760);
+}
+
 #[test]
 #[ignore = "requires an isolated Wayland session"]
 fn hosts_parity() {
@@ -2120,6 +2251,7 @@ fn hosts_parity() {
     assert!(c.keys.records.borrow().is_empty() && c.keys.add.is_sensitive());
     c.keys.auth.set_selected(0);
     ui.show_browse_page();
+    told_in_place(&ui, &dir);
 
     // 3. Create Telnet host: verify port linkage 22->23->22, custom port preserved, SSH fields hidden.
     c.hosts.add.emit_clicked();
@@ -2323,30 +2455,28 @@ fn hosts_parity() {
         .and_downcast::<gtk::ScrolledWindow>()
         .unwrap();
     let scroll = editor.vadjustment();
-    until("scrollable editor", || scroll.upper() > scroll.page_size());
-    scroll.set_value(scroll.upper());
-    assert!(scroll.value() > 0.);
+    until("scrollable editor", || {
+        editor.height() < 420 && scroll.upper() > scroll.page_size()
+    });
+    scroll.set_value(0.);
     c.save.emit_clicked();
     until("conflict box shown", || {
-        c.conflict_box.is_visible() && c.conflict_blocked.get() && !c.save.is_sensitive()
+        c.conflict_blocked.get() && !c.save.is_sensitive() && seen(&editor, &c.conflict_box)
     });
-    assert_eq!(scroll.value(), 0., "conflict should be visible");
     let refresh_label = tr("Refresh", "刷新");
     let refresh = find_widget::<gtk::Button>(c.conflict_box.upcast_ref(), &|b| {
         b.label().is_some_and(|t| t == refresh_label)
     })
     .unwrap();
-    scroll.set_value(scroll.upper());
-    assert!(scroll.value() > 0.);
+    scroll.set_value(0.);
     refresh.emit_clicked();
     let keep_label = tr("Keep current changes", "保留当前修改");
     until("conflict comparison rendered", || {
         find_widget::<gtk::Button>(c.conflict_box.upcast_ref(), &|b| {
             b.label().is_some_and(|t| t == keep_label)
         })
-        .is_some()
+        .is_some_and(|b| seen(&editor, &b))
     });
-    assert_eq!(scroll.value(), 0., "merged details should be visible");
     ui.window.set_default_size(1280, 760);
     let mut conflict_texts = Vec::new();
     all_labels(c.conflict_box.upcast_ref(), &mut conflict_texts);
@@ -2482,6 +2612,9 @@ fn hosts_parity() {
     .unwrap()
     .emit_clicked();
     until("offer new host", || ui.listing.get().is_none());
+    until("beside the buttons", || {
+        seen(&editor, &c.conflict_box) && seen(&editor, &c.save)
+    });
     capture(&ui, &dir, "editor-missing.png");
     find_widget::<gtk::Button>(c.conflict_box.upcast_ref(), &|b| {
         b.label()

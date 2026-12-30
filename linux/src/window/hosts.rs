@@ -543,18 +543,14 @@ impl Window {
         inner.append(&text);
         inner.append(&refresh);
         c.conflict_box.append(&inner);
-        self.reveal_conflict();
+        self.reveal_conflict(&refresh);
     }
 
-    fn reveal_conflict(&self) {
-        let panel = &self.controls.conflict_box;
-        panel.set_visible(true);
-        if let Some(scroll) = panel
-            .ancestor(gtk::ScrolledWindow::static_type())
-            .and_downcast::<gtk::ScrolledWindow>()
-        {
-            scroll.vadjustment().set_value(0.);
-        }
+    fn reveal_conflict(&self, next: &gtk::Button) {
+        let c = &self.controls;
+        c.conflict_box.set_visible(true);
+        next.grab_focus();
+        c.reveal(&c.conflict_box, &c.save);
     }
 
     pub(super) fn finish_conflict_refresh(self: &Rc<Self>) {
@@ -605,7 +601,7 @@ impl Window {
             c.conflict_blocked.set(true);
             c.connect.set_sensitive(false);
             c.save.set_sensitive(false);
-            self.reveal_conflict();
+            self.reveal_conflict(&save_as);
             return;
         };
         if latest["auth"] == "unsupported" {
@@ -674,7 +670,7 @@ impl Window {
         actions.append(&keep_draft);
         inner.append(&actions);
         c.conflict_box.append(&inner);
-        self.reveal_conflict();
+        self.reveal_conflict(&keep_draft);
     }
 
     pub(super) fn open_editor(&self, card: Option<Value>) {

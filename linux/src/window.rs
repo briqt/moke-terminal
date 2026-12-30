@@ -1189,7 +1189,9 @@ impl Window {
                     self.show_editor_conflict(self.storage_error(code));
                 } else {
                     self.host_error(code);
-                    if !self.controls.hosts.editing_page() {
+                    if self.controls.hosts.editing_page() {
+                        self.show_error(connect);
+                    } else {
                         self.draw_host_cards();
                     }
                 }

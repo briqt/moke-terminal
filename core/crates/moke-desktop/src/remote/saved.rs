@@ -197,16 +197,19 @@ pub(super) fn draft(args: &Value, id: String, base: Option<&Row>) -> Result<Row>
         "ssh" | "mosh" => false,
         _ => return Err("unsupported"),
     };
+    let control = |key: &str| text(key).chars().any(char::is_control);
+    if !form_host(text("address")) || control("address") {
+        return Err("address");
+    }
     let port = args
         .get("port")
         .map_or(Some(if telnet { 23 } else { 22 }), Value::as_u64)
         .filter(|p| (1..=65535).contains(p))
-        .ok_or("invalid")?;
-    if !form_host(text("address"))
-        || (!telnet && !form_username(text("user")))
-        || ["address", "name", "group", "user"]
-            .iter()
-            .any(|k| text(k).chars().any(char::is_control))
+        .ok_or("port")?;
+    if !telnet && !form_username(text("user")) {
+        return Err("user");
+    }
+    if ["name", "group", "user"].into_iter().any(control)
         || [
             "name",
             "group",

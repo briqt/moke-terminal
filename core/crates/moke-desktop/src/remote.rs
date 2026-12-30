@@ -603,6 +603,27 @@ mod tests {
     }
 
     #[test]
+    fn a_host_that_is_not_saved_names_the_field() {
+        let fields = json!({"name":"box","user":"user","address":"node","port":22});
+        for (key, wrong) in [
+            ("address", json!("bad/host")),
+            ("address", json!(" ")),
+            ("address", json!("no\u{7}de")),
+            ("port", json!(0)),
+            ("port", json!(65536)),
+            ("port", Value::Null),
+            ("user", json!("")),
+            ("user", json!("a\u{7}b")),
+        ] {
+            let mut fields = fields.clone();
+            fields[key] = wrong;
+            assert_eq!(draft(&fields, "id".into(), None).err(), Some(key), "{fields}");
+        }
+        let telnet = json!({"protocol":"telnet","address":"node"});
+        assert!(draft(&telnet, "id".into(), None).is_ok(), "it has no user");
+    }
+
+    #[test]
     fn a_card_cannot_be_reused_after_an_edit() {
         let fields = json!({"name":"a","user":"person","address":"first"});
         let mut row = draft(&fields, "id".into(), None).unwrap();

@@ -62,12 +62,16 @@ impl Window {
         }
         if review["promptPassword"] == true {
             self.prompt_password();
-        } else if review["resetPassword"] != true && c.change.is_visible() {
+            self.show_error(false);
+            return;
+        }
+        if review["resetPassword"] != true && c.change.is_visible() {
             c.change.set_text(&password);
             if clear && c.clear.is_visible() {
                 c.clear.set_active(true);
             }
         }
+        c.save.grab_focus();
     }
 
     pub(super) fn prompt_password(&self) {

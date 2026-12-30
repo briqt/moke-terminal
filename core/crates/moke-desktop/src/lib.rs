@@ -18,7 +18,9 @@ pub mod session;
 pub mod transfer;
 pub mod update;
 pub mod window;
-pub use moke_domain::{colors, form_port, local_shell, switched_host_port};
+pub use moke_domain::{
+    colors, form_host, form_port, form_username, local_shell, switched_host_port,
+};
 
 #[cfg(any(windows, target_os = "macos", test))]
 mod color_abi;

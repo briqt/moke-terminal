@@ -305,12 +305,6 @@ fn nothing_covers_an_open_menu() {
     sidebar::shell(&ui, true, "");
     full(&ui);
     let mut mouse = Mouse::new();
-    let rest = |time: u64| {
-        let over = Rc::new(Cell::new(false));
-        let flag = over.clone();
-        glib::timeout_add_local_once(Duration::from_millis(time), move || flag.set(true));
-        until("some time", || over.get());
-    };
     // GTK tells nothing while a button is down. A hand holds it for a moment.
     let click = |mouse: &mut Mouse, button: u32| {
         mouse.button(button, true);
