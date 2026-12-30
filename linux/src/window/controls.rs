@@ -9,9 +9,23 @@ pub(super) struct Controls {
     pub keys: keys::Keys,
     pub remote: remote::Remote,
     pub form: gtk::Box,
+    pub group: adw::EntryRow,
+    pub protocol: adw::ComboRow,
+    pub was_telnet: Cell<bool>,
+    pub telnet_warning: gtk::Label,
+    pub mosh_jump_hint: gtk::Label,
     pub address: adw::EntryRow,
     pub user: adw::EntryRow,
     pub name: adw::EntryRow,
+    pub startup_command: adw::EntryRow,
+    pub telnet_charset: adw::ComboRow,
+    pub telnet_backspace: adw::ComboRow,
+    pub login_command: gtk::TextView,
+    pub forward_ports: adw::EntryRow,
+    pub forward_ports_hint: gtk::Label,
+    pub conflict_box: gtk::Box,
+    pub conflict_blocked: Cell<bool>,
+    pub conflict_refreshing: Cell<bool>,
     pub save: gtk::Button,
     pub hint: hint::Hint,
     pub details: gtk::Button,
@@ -60,11 +74,19 @@ fn line() -> gtk::Label {
 }
 impl Controls {
     pub fn new() -> Self {
+        let name = adw::EntryRow::builder().title(tr("Name", "名称")).build();
+        let group = adw::EntryRow::builder().title(tr("Group", "分组")).build();
+        let protocol = adw::ComboRow::builder()
+            .title(tr("Protocol", "连接方式"))
+            .model(&gtk::StringList::new(&["SSH", "mosh", "Telnet"]))
+            .build();
         let address = adw::EntryRow::builder()
             .title(tr("Host address", "主机地址"))
+            .input_purpose(gtk::InputPurpose::Terminal)
             .build();
         let user = adw::EntryRow::builder()
             .title(tr("Username", "用户名"))
+            .input_purpose(gtk::InputPurpose::Terminal)
             .build();
         let port = adw::SpinRow::with_range(1., 65535., 1.);
         port.set_title(tr("Port", "端口"));
@@ -73,37 +95,134 @@ impl Controls {
             .selection_mode(gtk::SelectionMode::None)
             .css_classes(["boxed-list"])
             .build();
-        let name = adw::EntryRow::builder().title(tr("Name", "名称")).build();
         fields.append(&name);
+        fields.append(&group);
+        fields.append(&protocol);
         fields.append(&address);
         fields.append(&port);
         fields.append(&user);
         let keys = keys::Keys::new(&fields);
         let change = adw::PasswordEntryRow::builder()
-            .title(tr("New password", "新密码"))
-            .visible(false)
+            .title(tr("Password (optional)", "密码（可选）"))
+            .visible(true)
             .build();
         let clear = adw::SwitchRow::builder()
-            .title(tr("Remove saved password", "清除已保存的密码"))
+            .title(tr("Clear saved password", "清除已保存的密码"))
             .visible(false)
             .build();
         fields.append(&change);
         fields.append(&clear);
+        fields.append(&keys.jump);
         let remote = remote::Remote::new();
         fields.append(&remote.enable);
+        let startup_command = adw::EntryRow::builder()
+            .title(tr("Startup command", "启动命令"))
+            .input_purpose(gtk::InputPurpose::Terminal)
+            .build();
+        fields.append(&startup_command);
+        let telnet_charset = adw::ComboRow::builder()
+            .title(tr("Character encoding", "字符编码"))
+            .model(&gtk::StringList::new(&["UTF-8", "GB18030 / GBK"]))
+            .visible(false)
+            .build();
+        let telnet_backspace = adw::ComboRow::builder()
+            .title(tr("Backspace key", "退格键"))
+            .model(&gtk::StringList::new(&[
+                tr("Standard (DEL)", "标准（DEL）"),
+                tr("Ctrl+H (^H)", "Ctrl+H（^H）"),
+            ]))
+            .visible(false)
+            .build();
+        fields.append(&telnet_charset);
+        fields.append(&telnet_backspace);
+        let forward_ports = adw::EntryRow::builder()
+            .title(tr("Forward ports", "转发端口"))
+            .tooltip_text("5173, 8080")
+            .input_purpose(gtk::InputPurpose::Terminal)
+            .build();
+        fields.append(&forward_ports);
+
+        let telnet_warning = gtk::Label::builder()
+            .label(tr(
+                "Telnet sends everything, including passwords, in plain text.",
+                "Telnet 以明文传输全部内容，包括密码。",
+            ))
+            .wrap(true)
+            .xalign(0.)
+            .css_classes(["caption", "dim-label"])
+            .visible(false)
+            .build();
+        let mosh_jump_hint = gtk::Label::builder()
+            .label(tr(
+                "The jump host only starts mosh. After that, this device talks to the host directly. If this device can't reach the host directly, use SSH.",
+                "跳板机仅用于启动 mosh，之后本机直接与此主机通信。本机无法直接访问此主机时，请改用 SSH。",
+            ))
+            .wrap(true)
+            .xalign(0.)
+            .css_classes(["caption", "dim-label"])
+            .visible(false)
+            .build();
+        let forward_ports_hint = gtk::Label::builder()
+            .label(tr(
+                "Forward ports example: 5173, 8080",
+                "转发端口示例：5173, 8080",
+            ))
+            .wrap(true)
+            .xalign(0.)
+            .css_classes(["caption", "dim-label"])
+            .build();
+
+        let login_box = gtk::Box::new(Vertical, 6);
+        let login_label = gtk::Label::builder()
+            .label(tr("Post-login command", "登录后命令"))
+            .xalign(0.)
+            .css_classes(["heading"])
+            .build();
+        let login_command = gtk::TextView::builder()
+            .wrap_mode(gtk::WrapMode::WordChar)
+            .input_purpose(gtk::InputPurpose::Terminal)
+            .top_margin(8)
+            .bottom_margin(8)
+            .left_margin(10)
+            .right_margin(10)
+            .build();
+        let login_scroll = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .min_content_height(68)
+            .max_content_height(140)
+            .child(&login_command)
+            .css_classes(["card"])
+            .build();
+        login_box.append(&login_label);
+        login_box.append(&login_scroll);
+
+        let conflict_box = gtk::Box::builder()
+            .orientation(Vertical)
+            .spacing(8)
+            .margin_top(4)
+            .margin_bottom(4)
+            .css_classes(["card"])
+            .visible(false)
+            .build();
+
         let editor_body = gtk::Box::builder()
             .orientation(Vertical)
-            .spacing(16)
+            .spacing(12)
             .build();
+        let invalid = line();
+        invalid.add_css_class("error");
+        invalid.set_visible(false);
+        editor_body.append(&conflict_box);
+        editor_body.append(&invalid);
         editor_body.append(&fields);
+        editor_body.append(&telnet_warning);
+        editor_body.append(&mosh_jump_hint);
+        editor_body.append(&forward_ports_hint);
+        editor_body.append(&login_box);
         let notice = line();
         notice.add_css_class("dim-label");
         notice.set_visible(false);
         editor_body.append(&notice);
-        let invalid = line();
-        invalid.add_css_class("error");
-        invalid.set_visible(false);
-        editor_body.append(&invalid);
         let hosts = hosts::Hosts::new(editor_body);
         let form = gtk::Box::builder()
             .orientation(Vertical)
@@ -132,6 +251,20 @@ impl Controls {
         Self {
             hosts,
             form,
+            group,
+            protocol,
+            was_telnet: Cell::default(),
+            telnet_warning,
+            mosh_jump_hint,
+            startup_command,
+            telnet_charset,
+            telnet_backspace,
+            login_command,
+            forward_ports,
+            forward_ports_hint,
+            conflict_box,
+            conflict_blocked: Cell::default(),
+            conflict_refreshing: Cell::default(),
             remember,
             again,
             change,
@@ -314,6 +447,28 @@ impl Window {
             move |_| ui.submit_host(false)
         ));
         c.clear.connect_active_notify(glib::clone!(
+            #[weak(rename_to=ui)]
+            self,
+            move |_| ui.update_password_editor()
+        ));
+        c.protocol.connect_selected_notify(glib::clone!(
+            #[weak(rename_to=ui)]
+            self,
+            move |_| ui.update_protocol_fields(true)
+        ));
+        c.remote.enable.connect_active_notify(glib::clone!(
+            #[weak(rename_to=ui)]
+            self,
+            move |sw| ui.controls.startup_command.set_sensitive(!sw.is_active())
+        ));
+        for watched in [&c.user, &c.address] {
+            watched.connect_changed(glib::clone!(
+                #[weak(rename_to=ui)]
+                self,
+                move |_| ui.update_password_editor()
+            ));
+        }
+        c.port.connect_value_notify(glib::clone!(
             #[weak(rename_to=ui)]
             self,
             move |_| ui.update_password_editor()
@@ -549,8 +704,13 @@ impl Window {
         let c = &self.controls;
         let data = &event["data"];
         let Some(cards) = data["hosts"].as_array().filter(|_| event["status"] == "ok") else {
-            self.host_error(event["code"].as_str().unwrap_or("read"));
-            self.draw_host_cards();
+            let code = event["code"].as_str().unwrap_or("read");
+            if c.hosts.editing_page() && c.conflict_refreshing.replace(false) {
+                self.show_editor_conflict(code);
+            } else {
+                self.host_error(code);
+                self.draw_host_cards();
+            }
             return;
         };
         c.hosts.list_error.replace(None);
@@ -558,13 +718,16 @@ impl Window {
             self.profile.is_none()
                 || self.profile.as_ref().and_then(Profile::status) == Some(State::Temporary),
         );
-        let jump = c.keys.jump.selected();
-        let selected = jump
-            .checked_sub(1)
-            .and_then(|n| c.cards.borrow().get(n as usize).map(|h| h["id"].clone()))
-            .unwrap_or_default();
+        let selected = c.keys.selected_jump_id();
+        let self_id = c
+            .editing
+            .borrow()
+            .as_ref()
+            .and_then(|h| h["id"].as_str())
+            .unwrap_or_default()
+            .to_owned();
         c.cards.replace(cards.clone());
-        c.keys.jumps(cards, &selected);
+        c.keys.jumps(cards, &self_id, &Value::String(selected));
         let error = data["configError"].as_str().map(str::to_owned);
         let configured = data["config"]
             .as_array()
@@ -574,18 +737,32 @@ impl Window {
         c.hosts.config_error.replace(error);
         c.configured.replace(configured);
         c.hosts.add.set_sensitive(true);
-        c.connect.set_sensitive(true);
-        c.save.set_sensitive(true);
+        if c.hosts.editing_page() && c.conflict_refreshing.replace(false) {
+            self.finish_conflict_refresh();
+            return;
+        }
+        if !c.conflict_blocked.get() {
+            c.connect.set_sensitive(true);
+            c.save.set_sensitive(true);
+        }
         if !c.hosts.editing_page() {
             self.draw_host_cards();
         }
     }
 
+    pub(super) fn login_command_text(&self) -> String {
+        let buffer = self.controls.login_command.buffer();
+        let (start, end) = buffer.bounds();
+        buffer.text(&start, &end, false).to_string()
+    }
+
     pub(super) fn editor_draft_snapshot(&self) -> String {
         let c = &self.controls;
         format!(
-            "{}\0{}\0{}\0{}\0{}\0{}\0{}\0{}\0{}\0{}",
+            "{}\0{}\0{}\0{}\0{}\0{}\0{}\0{}\0{}\0{}\0{}\0{}\0{}\0{}\0{}\0{}\0{}",
             c.name.text(),
+            c.group.text(),
+            c.protocol.selected(),
             c.address.text(),
             c.port.value() as u16,
             c.user.text(),
@@ -593,25 +770,84 @@ impl Window {
             c.keys.choose.selected(),
             c.keys.jump.selected(),
             c.remote.enable.is_active(),
+            c.startup_command.text(),
+            c.telnet_charset.selected(),
+            c.telnet_backspace.selected(),
+            self.login_command_text(),
+            c.forward_ports.text(),
             c.clear.is_active(),
             !c.change.text().is_empty(),
         )
     }
 
+    pub(super) fn update_mosh_jump_hint(&self) {
+        let c = &self.controls;
+        c.mosh_jump_hint
+            .set_visible(c.protocol.selected() == 1 && c.keys.has_jump());
+    }
+
+    pub(super) fn update_protocol_fields(&self, switched: bool) {
+        let c = &self.controls;
+        let telnet = c.protocol.selected() == 2;
+        let was_telnet = c.was_telnet.replace(telnet);
+        if switched {
+            c.port.update();
+            let raw = c.port.text();
+            let trimmed = raw.trim();
+            let text = if trimmed.is_empty() {
+                (c.port.value() as u16).to_string()
+            } else {
+                trimmed.to_owned()
+            };
+            if let Some(next) = moke_desktop::switched_host_port(&text, was_telnet, telnet) {
+                c.port.set_value(next.into());
+            }
+        }
+        c.user.set_visible(!telnet);
+        c.keys.auth.set_visible(!telnet);
+        c.keys
+            .choose
+            .set_visible(!telnet && c.keys.auth.selected() == 1);
+        c.remote.enable.set_visible(!telnet);
+        c.startup_command.set_visible(!telnet);
+        c.startup_command
+            .set_sensitive(!c.remote.enable.is_active());
+        c.forward_ports.set_visible(!telnet);
+        c.forward_ports_hint.set_visible(!telnet);
+        c.telnet_warning.set_visible(telnet);
+        c.telnet_charset.set_visible(telnet);
+        c.telnet_backspace.set_visible(telnet);
+        if telnet {
+            c.change.set_text("");
+        }
+        self.update_mosh_jump_hint();
+        self.update_password_editor();
+    }
+
     pub(super) fn update_password_editor(&self) {
         let c = &self.controls;
-        let saved = c.keys.auth.selected() == 0
-            && c.editing
-                .borrow()
-                .as_ref()
-                .is_some_and(|h| h["passwordSaved"] == true);
+        let telnet = c.protocol.selected() == 2;
+        let password_auth = !telnet && c.keys.auth.selected() == 0;
+        let saved = password_auth
+            && c.editing.borrow().as_ref().is_some_and(|h| {
+                h["passwordSaved"] == true
+                    && h["user"].as_str().unwrap_or_default() == c.user.text().trim()
+                    && h["address"].as_str().unwrap_or_default() == c.address.text().trim()
+                    && h["port"].as_u64() == Some(c.port.value() as u64)
+                    && h["jumpHostId"].as_str().unwrap_or_default() == c.keys.selected_jump_id()
+            });
         c.clear.set_visible(saved);
         if !saved {
             c.clear.set_active(false);
         }
-        let replacing = saved && !c.clear.is_active();
-        c.change.set_visible(replacing);
-        if !replacing {
+        let show_input = password_auth && !c.clear.is_active();
+        c.change.set_visible(show_input);
+        c.change.set_title(if saved {
+            tr("New password", "新密码")
+        } else {
+            tr("Password (optional)", "密码（可选）")
+        });
+        if !show_input {
             c.change.set_text("");
         }
     }
@@ -640,20 +876,50 @@ impl Window {
     pub(super) fn edit_host(&self, card: Option<Value>) {
         let c = &self.controls;
         let item = card.as_ref().unwrap_or(&Value::Null);
+        let proto = match item["protocol"].as_str() {
+            Some("telnet") => 2,
+            Some("mosh") => 1,
+            _ => 0,
+        };
+        let telnet = proto == 2;
+        c.was_telnet.set(telnet);
+        c.protocol.set_selected(proto);
+        c.name.set_text(item["name"].as_str().unwrap_or_default());
+        c.group.set_text(item["group"].as_str().unwrap_or_default());
         c.address
             .set_text(item["address"].as_str().unwrap_or_default());
         c.user.set_text(item["user"].as_str().unwrap_or_default());
-        c.name.set_text(item["name"].as_str().unwrap_or_default());
-        c.port.set_value(item["port"].as_f64().unwrap_or(22.));
+        c.port.set_value(
+            item["port"]
+                .as_f64()
+                .unwrap_or(if telnet { 23. } else { 22. }),
+        );
         c.keys.edit(item, &c.cards.borrow());
-        c.remote.enable.set_active(item["tmux"] == true);
-        if card.is_some() {
-            c.name.grab_focus();
-        }
+        c.remote.enable.set_active(!telnet && item["tmux"] == true);
+        c.startup_command
+            .set_text(item["startupCommand"].as_str().unwrap_or_default());
+        c.telnet_charset
+            .set_selected(if item["telnetCharset"] == "GB18030" {
+                1
+            } else {
+                0
+            });
+        c.telnet_backspace
+            .set_selected(if item["telnetBackspace"] == "CTRL_H" {
+                1
+            } else {
+                0
+            });
+        c.login_command
+            .buffer()
+            .set_text(item["loginCommand"].as_str().unwrap_or_default());
+        c.forward_ports
+            .set_text(item["forwardPorts"].as_str().unwrap_or_default());
         c.editing.replace(card);
         c.change.set_text("");
         c.clear.set_active(false);
-        self.update_password_editor();
+        self.clear_conflict();
+        self.update_protocol_fields(false);
     }
 
     pub(super) fn delete_host(self: &Rc<Self>, card: Value) {
@@ -705,6 +971,8 @@ impl Window {
             self.retire(id);
         }
         self.controls.hosts.draft_baseline.replace(None);
+        self.clear_conflict();
+        self.controls.login_command.buffer().set_text("");
         self.controls.hosts.editor.set_visible(false);
         self.controls.hosts.browse.set_visible(true);
         self.controls.form.set_sensitive(true);
@@ -713,25 +981,76 @@ impl Window {
     }
     fn submit_host(&self, connect: bool) {
         let c = &self.controls;
-        if self.saving.get().is_some() || !c.form.is_visible() || !c.connect.is_sensitive() {
+        if self.saving.get().is_some()
+            || !c.form.is_visible()
+            || !c.hosts.editing_page()
+            || !c.connect.is_sensitive()
+            || c.conflict_blocked.get()
+        {
             return;
         }
         c.invalid.set_visible(false);
+        let telnet = c.protocol.selected() == 2;
+        let protocol = match c.protocol.selected() {
+            1 => "mosh",
+            2 => "telnet",
+            _ => "ssh",
+        };
+        if c.address.text().trim().is_empty() {
+            self.form_error(message("address"));
+            c.address.grab_focus();
+            return;
+        }
+        if !telnet && c.user.text().trim().is_empty() {
+            self.form_error(message("user"));
+            c.user.grab_focus();
+            return;
+        }
+        c.port.update();
+        let port = c.port.value() as u16;
+        if port == 0 {
+            self.form_error(message("port"));
+            c.port.grab_focus();
+            return;
+        }
+        let charset = if c.telnet_charset.selected() == 1 {
+            "GB18030"
+        } else {
+            "UTF_8"
+        };
+        let backspace = if c.telnet_backspace.selected() == 1 {
+            "CTRL_H"
+        } else {
+            "DEL"
+        };
+        let user = if telnet {
+            String::new()
+        } else {
+            c.user.text().to_string()
+        };
         let mut command = json!({
             "op": "saveHost",
+            "protocol": protocol,
             "name": c.name.text().as_str(),
+            "group": c.group.text().as_str(),
             "address": c.address.text().as_str(),
-            "user": c.user.text().as_str(),
-            "port": c.port.value() as u16,
-            "auth": "password",
-            "tmux": c.remote.enable.is_active()
+            "user": user,
+            "port": port,
+            "loginCommand": self.login_command_text(),
+            "telnetCharset": charset,
+            "telnetBackspace": backspace,
+            "tmux": !telnet && c.remote.enable.is_active(),
         });
+        if !telnet {
+            command["startupCommand"] = c.startup_command.text().as_str().into();
+            command["forwardPorts"] = c.forward_ports.text().as_str().into();
+        }
         if let Some(card) = c.editing.borrow().as_ref() {
-            for name in ["id", "revision", "source", "group"] {
+            for name in ["id", "revision", "source"] {
                 command[name] = card[name].clone();
             }
         }
-        if let Err(message) = c.keys.apply(&mut command, &c.cards.borrow()) {
+        if let Err(message) = c.keys.apply(&mut command, telnet) {
             self.form_error(message);
             return;
         }
@@ -739,19 +1058,20 @@ impl Window {
     }
     fn save_action(&self, command: Value, connect: bool) {
         let c = &self.controls;
-        let id =
-            if command["op"] == "saveHost" && command["auth"] == "password" && c.clear.is_visible()
-            {
-                let password = moke_desktop::remote::InputText::new(c.change.text().into());
-                c.change.set_text("");
-                if c.clear.is_active() || !password.is_empty() {
-                    self.secret_command(command, &[("password", &password)])
-                } else {
-                    self.request(command)
-                }
+        let id = if command["op"] == "saveHost"
+            && command["protocol"] != "telnet"
+            && command["auth"] == "password"
+        {
+            let password = moke_desktop::remote::InputText::new(c.change.text().into());
+            c.change.set_text("");
+            if (c.clear.is_visible() && c.clear.is_active()) || !password.is_empty() {
+                self.secret_command(command, &[("password", &password)])
             } else {
                 self.request(command)
-            };
+            }
+        } else {
+            self.request(command)
+        };
         if let Some(id) = id {
             self.saving.set(Some((id, connect)));
             gtk::prelude::GtkWindowExt::set_focus(&self.window, gtk::Widget::NONE);

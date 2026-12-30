@@ -15,9 +15,14 @@ extension NSSecureTextField {
 // The host draft remains in its parent editor while key changes commit
 // independently. Only public summaries survive the operation.
 @MainActor final class Credentials: NSStackView {
-    static let labelWidth = ["authMethod", "startupCommand", "jumpHost", "address", "hostName", "user", "keyLabel", "keyMethod", "passphrase"]
-        .map { NSTextField(labelWithString: label($0)).fittingSize.width }.max() ?? 0
+    static let labelWidth = [
+        "authMethod", "startupCommand", "jumpHost", "address", "hostName", "user",
+        "keyLabel", "keyMethod", "passphrase", "protocol", "telnetCharset",
+        "telnetBackspace", "loginCommand", "forwardPorts", "multiplexer"
+    ].map { NSTextField(labelWithString: label($0)).fittingSize.width }.max() ?? 0
     private let host: Host
+    private let authGrid: NSGridView
+    private let jumpGrid: NSGridView
     private let auth = NSPopUpButton()
     private let password = NSSecureTextField()
     private let clearPassword = NSButton(checkboxWithTitle: label("clearPassword"), target: nil, action: nil)
@@ -30,7 +35,12 @@ extension NSSecureTextField {
     private let copy = HostButton(label("copyPublic"))
     private let delete = HostButton(label("deleteKey"))
     private let message = NSTextField(wrappingLabelWithString: "")
+    private let selfID: String
+    private let originalPasswordSaved: Bool
+    private let originalJumpID: String
+    private var routeMatches = true
     private var chosenID: String
+    private var telnetMode: Bool
     private var operation: UInt64?
     private var token: UUID?
     private var activeEditor: NSStackView?
@@ -41,7 +51,15 @@ extension NSSecureTextField {
 
     init(host: Host, draft: Payload?, candidates: [Payload]) {
         self.host = host
+        selfID = draft?.string("id") ?? ""
+        originalPasswordSaved = draft?["passwordSaved"] as? Bool == true
+        originalJumpID = draft?.string("jumpHostId") ?? ""
         chosenID = draft?.string("keyId") ?? ""
+        telnetMode = draft?.isTelnet == true
+        let authRow = NSGridView(views: [[NSTextField(labelWithString: label("authMethod")), auth]])
+        let jumpRow = NSGridView(views: [[NSTextField(labelWithString: label("jumpHost")), jump]])
+        authGrid = authRow
+        jumpGrid = jumpRow
         super.init(frame: .zero)
         orientation = .vertical
         alignment = .leading
@@ -50,7 +68,9 @@ extension NSSecureTextField {
             auth.addItem(withTitle: label(key))
             auth.lastItem?.representedObject = code
         }
-        auth.selectItem(at: auth.indexOfItem(withRepresentedObject: draft?.string("auth") ?? "password"))
+        let initialAuth = telnetMode ? "password" : (draft?.string("auth") ?? "password")
+        let idx = auth.indexOfItem(withRepresentedObject: initialAuth)
+        auth.selectItem(at: idx >= 0 ? idx : 0)
         auth.target = self
         auth.action = #selector(updateAuth)
         picker.target = self
@@ -63,33 +83,24 @@ extension NSSecureTextField {
         }
         jump.target = self
         jump.action = #selector(jumpChanged)
-        jump.addItem(withTitle: label("direct"))
-        let via = draft?.string("jumpHostId") ?? ""
-        for card in candidates where card.string("id") != draft?.string("id") && card.string("jumpHostId").isEmpty {
-            let item = NSMenuItem(title: card.hostName + " · " + card.endpoint, action: nil, keyEquivalent: "")
-            item.representedObject = card
-            jump.menu?.addItem(item)
-            if card.string("id") == via { jump.select(item) }
+        populateJumpCandidates(candidates, selecting: originalJumpID)
+        for grid in [authGrid, jumpGrid] {
+            grid.column(at: 0).width = Self.labelWidth
+            grid.column(at: 0).xPlacement = .trailing
+            grid.column(at: 1).xPlacement = .fill
+            grid.rowSpacing = 10
         }
-        if !via.isEmpty && jump.indexOfSelectedItem <= 0 {
-            jump.addItem(withTitle: hostError("jumpMissing"))
-            jump.select(jump.lastItem)
-        }
-        let grid = NSGridView(views: [[NSTextField(labelWithString: label("authMethod")), auth],
-                                      [NSTextField(labelWithString: label("jumpHost")), jump]])
-        grid.column(at: 0).width = Self.labelWidth
-        grid.column(at: 0).xPlacement = .trailing
-        grid.column(at: 1).xPlacement = .fill
-        grid.rowSpacing = 10
-        addFullWidth(grid)
-        let saved = draft?["passwordSaved"] as? Bool == true
-        password.placeholderString = label(saved ? "replacePassword" : "optionalPassword")
+        addFullWidth(authGrid)
         password.setAccessibilityLabel(label("password"))
         password.cell?.isScrollable = true
         password.setContentHuggingPriority(.defaultLow, for: .horizontal)
         password.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        passwordLine.addArrangedSubview(password)
-        if saved { passwordLine.addArrangedSubview(clearPassword) }
+        let secretRow = NSStackView(views: [password, clearPassword])
+        let passwordGrid = NSGridView(views: [[NSGridCell.emptyContentView, secretRow]])
+        passwordGrid.column(at: 0).width = Self.labelWidth
+        passwordGrid.column(at: 1).xPlacement = .fill
+        passwordLine.addArrangedSubview(passwordGrid)
+        passwordGrid.widthAnchor.constraint(equalTo: passwordLine.widthAnchor).isActive = true
         clearPassword.target = self
         clearPassword.action = #selector(toggleClearPassword)
         addFullWidth(passwordLine)
@@ -110,13 +121,78 @@ extension NSSecureTextField {
         keyInfo.textColor = .secondaryLabelColor
         addFullWidth(options)
         addFullWidth(message)
+        addFullWidth(jumpGrid)
         add.invoke = { [weak self] in self?.addKey() }
         copy.invoke = { [weak self] in self?.copyPublic() }
         delete.invoke = { [weak self] in self?.removeKey() }
         message.isHidden = true
         options.isHidden = true
+        refreshPasswordControl()
     }
     required init?(coder: NSCoder) { fatalError() }
+
+    private func populateJumpCandidates(_ candidates: [Payload], selecting via: String) {
+        jump.removeAllItems()
+        jump.addItem(withTitle: label("direct"))
+        var matched = false
+        for card in candidates where card.string("id") != selfID && !card.isTelnet && card.string("jumpHostId").isEmpty {
+            let item = NSMenuItem(title: card.hostName + " · " + card.endpoint, action: nil, keyEquivalent: "")
+            item.representedObject = card
+            jump.menu?.addItem(item)
+            if card.string("id") == via { jump.select(item); matched = true }
+        }
+        if !via.isEmpty && !matched {
+            if let existing = candidates.first(where: { $0.string("id") == via }) {
+                let item = NSMenuItem(title: existing.hostName + " · " + existing.endpoint, action: nil, keyEquivalent: "")
+                item.representedObject = existing
+                jump.menu?.addItem(item)
+                jump.select(item)
+            } else {
+                jump.addItem(withTitle: hostError("jumpMissing"))
+                jump.select(jump.lastItem)
+            }
+        }
+    }
+
+    func refreshJumpCandidates(_ candidates: [Payload]) {
+        let current = selectedJumpID
+        populateJumpCandidates(candidates, selecting: current)
+        refreshPasswordControl()
+        changed?()
+    }
+
+    var selectedJumpID: String {
+        (jump.selectedItem?.representedObject as? Payload)?.string("id") ?? (jump.indexOfSelectedItem > 0 ? originalJumpID : "")
+    }
+    var hasJumpHost: Bool { jump.indexOfSelectedItem > 0 }
+
+    func setRouteMatches(_ matches: Bool) {
+        routeMatches = matches
+        refreshPasswordControl()
+    }
+
+    private func refreshPasswordControl() {
+        let showSaved = originalPasswordSaved && routeMatches && selectedJumpID == originalJumpID
+        clearPassword.isHidden = !showSaved
+        if !showSaved { clearPassword.state = .off }
+        password.placeholderString = label(showSaved ? "replacePassword" : "optionalPassword")
+        password.isEnabled = clearPassword.state != .on
+    }
+
+    func setTelnet(_ telnet: Bool) {
+        telnetMode = telnet
+        if telnet {
+            retire()
+            authGrid.isHidden = true
+            passwordLine.isHidden = true
+            options.isHidden = true
+            message.isHidden = true
+            changed?()
+        } else {
+            authGrid.isHidden = false
+            updateAuth()
+        }
+    }
 
     private func addFullWidth(_ view: NSView) {
         addArrangedSubview(view)
@@ -127,18 +203,24 @@ extension NSSecureTextField {
     private var selected: Payload? { picker.selectedItem?.representedObject as? Payload }
     var editingKey: Bool { activeEditor != nil }
     var canSubmit: Bool {
-        method != nil && activeEditor == nil && operation == nil &&
-            (method != "key" || (ready && selected != nil)) &&
-            (jump.indexOfSelectedItem == 0 || jump.selectedItem?.representedObject is Payload)
+        let jumpValid = jump.indexOfSelectedItem == 0 || jump.selectedItem?.representedObject is Payload
+        if telnetMode { return operation == nil && jumpValid }
+        return method != nil && activeEditor == nil && operation == nil &&
+            (method != "key" || (ready && selected != nil)) && jumpValid
     }
 
     func apply(to request: inout Payload) -> Bool {
-        guard canSubmit, let method else { return false }
-        request["auth"] = method
-        if method == "key" { request["keyId"] = chosenID }
-        if method == "password" {
-            if clearPassword.state == .on { request["password"] = "" }
-            else if !password.stringValue.isEmpty { request["password"] = password.stringValue }
+        guard canSubmit else { return false }
+        if !telnetMode {
+            guard let method else { return false }
+            request["auth"] = method
+            if method == "key" { request["keyId"] = chosenID }
+            if method == "password" {
+                if !clearPassword.isHidden && clearPassword.state == .on { request["password"] = "" }
+                else if !password.stringValue.isEmpty { request["password"] = password.stringValue }
+                password.discardSecret()
+            }
+        } else {
             password.discardSecret()
         }
         if let via = jump.selectedItem?.representedObject as? Payload {
@@ -153,7 +235,7 @@ extension NSSecureTextField {
         clearPassword.isEnabled = !saving
         auth.isEnabled = !saving
         jump.isEnabled = !saving
-        options.isHidden = saving || method != "key"
+        options.isHidden = saving || telnetMode || method != "key"
     }
 
     func retire() {
@@ -197,7 +279,10 @@ extension NSSecureTextField {
         changed?()
     }
 
-    @objc private func jumpChanged() { changed?() }
+    @objc private func jumpChanged() {
+        refreshPasswordControl()
+        changed?()
+    }
 
     @objc private func toggleClearPassword() {
         password.discardSecret()
@@ -206,9 +291,16 @@ extension NSSecureTextField {
 
     @objc func updateAuth() {
         retire()
+        if telnetMode {
+            authGrid.isHidden = true
+            passwordLine.isHidden = true
+            options.isHidden = true
+            tell()
+            return
+        }
         passwordLine.isHidden = method != "password"
         clearPassword.state = .off
-        password.isEnabled = true
+        refreshPasswordControl()
         tell()
         options.isHidden = method != "key"
         guard method == "key" else { return }

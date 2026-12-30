@@ -337,7 +337,7 @@ fn key_actions(ui: &Rc<Window>, dir: &Path) {
     let cards = ui.controls.cards.borrow().clone();
     keys.jump.set_selected(1);
     let mut args = json!({});
-    keys.apply(&mut args, &cards).unwrap();
+    keys.apply(&mut args, false).unwrap();
     assert_eq!(args["jumpRevision"], cards[0]["revision"]);
     assert_eq!(args["keyId"], keys.records.borrow()[0]["id"]);
     capture(ui, dir, "keys.png");
@@ -362,7 +362,7 @@ fn key_actions(ui: &Rc<Window>, dir: &Path) {
             && ui.window.visible_dialog().is_none()
     });
     keys.auth.set_selected(2);
-    keys.apply(&mut args, &cards).unwrap();
+    keys.apply(&mut args, false).unwrap();
     assert_eq!(args["auth"], "agent");
     keys.auth.set_selected(0);
 }
@@ -1442,4 +1442,373 @@ fn control_offer_returns_focus_to_the_terminal() {
     assert!(ui.screen.has_focus());
     ui.shutdown();
     until("shutdown", || !ui.window.is_visible());
+}
+
+#[test]
+#[ignore = "requires an isolated Wayland session"]
+fn hosts_parity() {
+    let dir = PathBuf::from(env::var_os("MOKE_TEST_HOME").unwrap());
+    crate::fonts::register();
+    adw::init().unwrap();
+    gtk::Settings::default()
+        .unwrap()
+        .set_gtk_enable_animations(false);
+    let app = adw::Application::builder()
+        .flags(gio::ApplicationFlags::NON_UNIQUE)
+        .build();
+    app.register(gio::Cancellable::NONE).unwrap();
+    let ssh = dir.join(".ssh");
+    fs::create_dir_all(&ssh).unwrap();
+    fs::write(
+        ssh.join("config"),
+        "Host sample\n  HostName 10.0.0.5\n  User ops\n  IdentityFile none\nHost via\n  HostName 10.0.0.6\n  User ops\n  ProxyJump sample\n  IdentityFile none\nHost far\n  HostName 10.0.0.7\n  User ops\n  ProxyJump via\n  IdentityFile none\n",
+    )
+    .unwrap();
+    let ui = Window::open(&app, Some(dir.clone())).unwrap();
+    until("initial local shell", || {
+        ui.screen.context().is_some() && !ui.screen.output().trim().is_empty()
+    });
+    let c = &ui.controls;
+
+    fn find_widget<T: IsA<gtk::Widget>>(
+        root: &gtk::Widget,
+        wanted: &dyn Fn(&T) -> bool,
+    ) -> Option<T> {
+        if let Some(found) = root.downcast_ref::<T>().filter(|w| wanted(w)) {
+            return Some(found.clone());
+        }
+        let mut child = root.first_child();
+        while let Some(widget) = child {
+            if let Some(found) = find_widget(&widget, wanted) {
+                return Some(found);
+            }
+            child = widget.next_sibling();
+        }
+        None
+    }
+    fn all_labels(root: &gtk::Widget, out: &mut Vec<String>) {
+        if let Some(l) = root.downcast_ref::<gtk::Label>()
+            && l.is_visible()
+        {
+            out.push(l.text().to_string());
+        }
+        let mut child = root.first_child();
+        while let Some(w) = child {
+            all_labels(&w, out);
+            child = w.next_sibling();
+        }
+    }
+
+    // 1. Hosts page cards: Local shell card with active session count, add host flow, initial password.
+    ui.show_form();
+    until("hosts and shells ready", || {
+        c.hosts.add.is_sensitive() && c.hosts.shells_loaded.get()
+    });
+    let mut initial_texts = Vec::new();
+    all_labels(c.hosts.sections.upcast_ref(), &mut initial_texts);
+    assert!(
+        initial_texts.iter().any(|t| t == tr("Local", "本机")),
+        "{initial_texts:?}"
+    );
+    assert!(
+        initial_texts
+            .iter()
+            .any(|t| t.contains("1 session") || t.contains("1 个会话")),
+        "missing active session count on local shell card: {initial_texts:?}"
+    );
+
+    // 2. Create a new SSH host in group "Production" with initial password + startup + login + forwards.
+    c.hosts.add.emit_clicked();
+    assert!(c.hosts.editing_page());
+    assert!(
+        c.change.is_visible(),
+        "initial password field visible on new host"
+    );
+    assert!(!c.clear.is_visible());
+    c.name.set_text("Prod Bastion");
+    c.group.set_text("Production");
+    c.address.set_text("bastion.invalid");
+    c.user.set_text("ops");
+    c.port.set_value(22.);
+    c.change.set_text("initial-secret");
+    c.startup_command.set_text("exec bash -l");
+    c.login_command.buffer().set_text("echo hello\npwd");
+    c.forward_ports.set_text("badport");
+    c.save.emit_clicked();
+    until("invalid forward ports rejected", || c.invalid.is_visible());
+    assert_eq!(c.invalid.text(), message("forwardPorts"));
+    assert!(c.change.text().is_empty(), "password wiped on submit");
+
+    c.change.set_text("initial-secret");
+    c.forward_ports.set_text("5173, 8080");
+    c.save.emit_clicked();
+    until("saved prod bastion", || {
+        !c.hosts.editing_page() && c.cards.borrow().iter().any(|h| h["name"] == "Prod Bastion")
+    });
+    let prod = c
+        .cards
+        .borrow()
+        .iter()
+        .find(|h| h["name"] == "Prod Bastion")
+        .unwrap()
+        .clone();
+    assert_eq!(prod["group"], "Production");
+    assert_eq!(prod["passwordSaved"], true);
+    assert!(prod.get("password").is_none());
+    assert_eq!(prod["startupCommand"], "exec bash -l");
+    assert_eq!(prod["loginCommand"], "echo hello\npwd");
+    assert_eq!(prod["forwardPorts"], "5173, 8080");
+
+    // Verify editing Prod Bastion shows Clear saved password, and changing address hides it.
+    ui.open_editor(Some(prod.clone()));
+    assert!(c.clear.is_visible());
+    c.address.set_text("other.invalid");
+    assert!(
+        !c.clear.is_visible(),
+        "changing route invalidates saved password"
+    );
+    // Leaving dirty editor asks for confirmation.
+    c.hosts.editor_back.emit_clicked();
+    until("dirty discard prompt", || {
+        ui.window.visible_dialog().is_some()
+    });
+    let dialog = ui
+        .window
+        .visible_dialog()
+        .unwrap()
+        .downcast::<adw::AlertDialog>()
+        .unwrap();
+    respond(&ui, &dialog, "discard");
+    until("discarded back to hosts", || {
+        !c.hosts.editing_page() && ui.window.visible_dialog().is_none()
+    });
+
+    // 3. Create Telnet host: verify port linkage 22->23->22, custom port preserved, SSH fields hidden.
+    c.hosts.add.emit_clicked();
+    assert_eq!(c.port.value() as u16, 22);
+    c.protocol.set_selected(2);
+    assert_eq!(c.port.value() as u16, 23);
+    assert!(!c.user.is_visible());
+    assert!(!c.keys.auth.is_visible());
+    assert!(!c.remote.enable.is_visible());
+    assert!(!c.startup_command.is_visible());
+    assert!(!c.forward_ports.is_visible());
+    assert!(c.telnet_warning.is_visible());
+    assert!(c.telnet_charset.is_visible());
+    assert!(c.telnet_backspace.is_visible());
+    assert!(c.keys.jump.is_visible());
+    c.protocol.set_selected(0);
+    assert_eq!(c.port.value() as u16, 22);
+    c.port.set_value(2200.);
+    c.protocol.set_selected(2);
+    assert_eq!(c.port.value() as u16, 2200);
+    c.port.set_value(23.);
+    c.name.set_text("Core Switch");
+    c.group.set_text("Lab");
+    c.address.set_text("switch.invalid");
+    c.telnet_charset.set_selected(1);
+    c.telnet_backspace.set_selected(1);
+    c.login_command.buffer().set_text("show version");
+    capture(&ui, &dir, "editor-telnet.png");
+    c.save.emit_clicked();
+    until("saved telnet host", || {
+        !c.hosts.editing_page() && c.cards.borrow().iter().any(|h| h["name"] == "Core Switch")
+    });
+    let switch = c
+        .cards
+        .borrow()
+        .iter()
+        .find(|h| h["name"] == "Core Switch")
+        .unwrap()
+        .clone();
+    assert_eq!(switch["protocol"], "telnet");
+    assert_eq!(switch["auth"], "none");
+    assert_eq!(switch["telnetCharset"], "GB18030");
+    assert_eq!(switch["telnetBackspace"], "CTRL_H");
+    assert_eq!(switch["loginCommand"], "show version");
+
+    // Verify editing saved Telnet host succeeds!
+    ui.open_editor(Some(switch.clone()));
+    assert_eq!(c.protocol.selected(), 2);
+    assert_eq!(ui.login_command_text(), "show version");
+    c.login_command
+        .buffer()
+        .set_text("show version\nshow interfaces");
+    c.save.emit_clicked();
+    until("updated telnet host", || {
+        !c.hosts.editing_page()
+            && c.cards.borrow().iter().any(|h| {
+                h["id"] == switch["id"] && h["loginCommand"] == "show version\nshow interfaces"
+            })
+    });
+
+    // 4. Create mosh host with jump host: verify Telnet excluded from jump candidates, mosh+jump hint, tmux disables startup.
+    c.hosts.add.emit_clicked();
+    let jump_ids: Vec<String> = c
+        .keys
+        .jump_candidates
+        .borrow()
+        .iter()
+        .filter_map(|x| x.as_ref().and_then(|v| v["id"].as_str()).map(str::to_owned))
+        .collect();
+    assert!(jump_ids.contains(&prod["id"].as_str().unwrap().to_owned()));
+    assert!(!jump_ids.contains(&switch["id"].as_str().unwrap().to_owned()));
+    c.name.set_text("App Node");
+    c.group.set_text("Production");
+    c.protocol.set_selected(1);
+    c.address.set_text("app.invalid");
+    c.user.set_text("deploy");
+    c.port.set_value(2222.);
+    c.keys.jump.set_selected(1);
+    assert!(c.mosh_jump_hint.is_visible());
+    c.remote.enable.set_active(true);
+    assert!(!c.startup_command.is_sensitive());
+    c.remote.enable.set_active(false);
+    assert!(c.startup_command.is_sensitive());
+    c.forward_ports.set_text("5173, 8080");
+    c.login_command.buffer().set_text("cd /srv/app\nls -la");
+    capture(&ui, &dir, "editor-mosh.png");
+    c.save.emit_clicked();
+    until("saved mosh host", || {
+        !c.hosts.editing_page() && c.cards.borrow().iter().any(|h| h["name"] == "App Node")
+    });
+
+    // 5. Screenshot responsive 3-col (wide), 1-col (narrow), and dark theme Hosts page!
+    ui.window.set_default_size(1280, 760);
+    until("wide 3-col hosts", || c.hosts.columns.get() == 3);
+    capture(&ui, &dir, "hosts-wide.png");
+
+    ui.patch(json!({"theme": "dark"}));
+    until("dark theme", || adw::StyleManager::default().is_dark());
+    capture(&ui, &dir, "hosts-dark.png");
+    ui.patch(json!({"theme": "light"}));
+    until("light theme", || !adw::StyleManager::default().is_dark());
+
+    ui.window.set_default_size(460, 720);
+    until("narrow 1-col hosts", || c.hosts.columns.get() == 1);
+    capture(&ui, &dir, "hosts-narrow.png");
+    ui.window.set_default_size(1280, 760);
+    until("restore wide", || c.hosts.columns.get() == 3);
+
+    // 6. Save conflict side-by-side comparison UI: Refresh -> Keep current changes + Use saved details.
+    let latest_prod = c
+        .cards
+        .borrow()
+        .iter()
+        .find(|h| h["id"] == prod["id"])
+        .unwrap()
+        .clone();
+    ui.open_editor(Some(latest_prod.clone()));
+    // Mutate Prod Bastion in background via saveHost to advance its revision.
+    let bump = json!({
+        "op": "saveHost",
+        "source": "saved",
+        "id": latest_prod["id"],
+        "revision": latest_prod["revision"],
+        "name": "Prod Bastion Remote",
+        "group": "Core",
+        "address": "bastion.invalid",
+        "user": "ops",
+        "port": 22,
+        "protocol": "ssh",
+        "auth": "password",
+        "tmux": false,
+    });
+    let req = ui.request(bump).unwrap();
+    // Wait until background save completes by editing draft and saving (which must hit conflict!).
+    let _ = req;
+    c.name.set_text("Prod Bastion Draft");
+    c.save.emit_clicked();
+    until("conflict box shown", || {
+        c.conflict_box.is_visible() && c.conflict_blocked.get() && !c.save.is_sensitive()
+    });
+    let refresh_label = tr("Refresh", "刷新");
+    let refresh = find_widget::<gtk::Button>(c.conflict_box.upcast_ref(), &|b| {
+        b.label().is_some_and(|t| t == refresh_label)
+    })
+    .unwrap();
+    refresh.emit_clicked();
+    let keep_label = tr("Keep current changes", "保留当前修改");
+    until("conflict comparison rendered", || {
+        find_widget::<gtk::Button>(c.conflict_box.upcast_ref(), &|b| {
+            b.label().is_some_and(|t| t == keep_label)
+        })
+        .is_some()
+    });
+    let mut conflict_texts = Vec::new();
+    all_labels(c.conflict_box.upcast_ref(), &mut conflict_texts);
+    assert!(
+        conflict_texts
+            .iter()
+            .any(|t| t.contains("Prod Bastion Remote")),
+        "{conflict_texts:?}"
+    );
+    capture(&ui, &dir, "editor-conflict.png");
+
+    let keep_btn = find_widget::<gtk::Button>(c.conflict_box.upcast_ref(), &|b| {
+        b.label().is_some_and(|t| t == keep_label)
+    })
+    .unwrap();
+    keep_btn.emit_clicked();
+    assert!(!c.conflict_blocked.get() && c.save.is_sensitive());
+    assert_eq!(c.name.text(), "Prod Bastion Draft");
+    c.save.emit_clicked();
+    until("rebased draft saved", || {
+        !c.hosts.editing_page()
+            && c.cards
+                .borrow()
+                .iter()
+                .any(|h| h["id"] == prod["id"] && h["name"] == "Prod Bastion Draft")
+    });
+
+    // Also test "Use saved details" path on a second conflict.
+    let rebased = c
+        .cards
+        .borrow()
+        .iter()
+        .find(|h| h["id"] == prod["id"])
+        .unwrap()
+        .clone();
+    ui.open_editor(Some(rebased.clone()));
+    let bump2 = json!({
+        "op": "saveHost",
+        "source": "saved",
+        "id": rebased["id"],
+        "revision": rebased["revision"],
+        "name": "Prod Bastion Latest",
+        "group": "Infra",
+        "address": "bastion.invalid",
+        "user": "ops",
+        "port": 22,
+        "protocol": "ssh",
+        "auth": "password",
+        "tmux": false,
+    });
+    ui.request(bump2).unwrap();
+    c.name.set_text("Discarded Draft");
+    c.save.emit_clicked();
+    until("second conflict shown", || c.conflict_blocked.get());
+    let refresh2 = find_widget::<gtk::Button>(c.conflict_box.upcast_ref(), &|b| {
+        b.label().is_some_and(|t| t == refresh_label)
+    })
+    .unwrap();
+    refresh2.emit_clicked();
+    let load_label = tr("Use saved details", "使用已保存的内容");
+    until("second comparison shown", || {
+        find_widget::<gtk::Button>(c.conflict_box.upcast_ref(), &|b| {
+            b.label().is_some_and(|t| t == load_label)
+        })
+        .is_some()
+    });
+    let load_btn = find_widget::<gtk::Button>(c.conflict_box.upcast_ref(), &|b| {
+        b.label().is_some_and(|t| t == load_label)
+    })
+    .unwrap();
+    load_btn.emit_clicked();
+    assert_eq!(c.name.text(), "Prod Bastion Latest");
+    assert_eq!(c.group.text(), "Infra");
+    assert!(!c.conflict_blocked.get());
+
+    ui.shutdown();
+    until("shutdown", || ui.host.drained());
 }

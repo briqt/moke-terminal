@@ -20,6 +20,7 @@ pub(super) struct Keys {
     pub remove: gtk::Button,
     pub copy: gtk::Button,
     pub records: RefCell<Vec<Value>>,
+    pub jump_candidates: RefCell<Vec<Option<Value>>>,
     removing: RefCell<Option<Value>>,
     pub pending: Cell<Option<(u64, Action)>>,
 }
@@ -58,7 +59,6 @@ impl Keys {
         choose.add_suffix(&remove);
         fields.append(&auth);
         fields.append(&choose);
-        fields.append(&jump);
         let keys = Self {
             auth,
             choose,
@@ -67,10 +67,11 @@ impl Keys {
             remove,
             copy,
             records: RefCell::default(),
+            jump_candidates: RefCell::default(),
             removing: RefCell::default(),
             pending: Cell::default(),
         };
-        keys.jumps(&[], &Value::Null);
+        keys.jumps(&[], "", &Value::Null);
         keys
     }
     fn selected(&self) -> Option<Value> {
@@ -86,27 +87,67 @@ impl Keys {
             .set_sensitive(selected && self.pending.get().is_none());
         self.add.set_sensitive(self.pending.get().is_none());
     }
-    pub fn jumps(&self, cards: &[Value], id: &Value) {
+    pub fn jumps(&self, cards: &[Value], self_id: &str, id: &Value) {
         let labels = gtk::StringList::new(&[tr("None", "无")]);
+        let mut choices: Vec<Option<Value>> = Vec::new();
+        let wanted = id.as_str().unwrap_or_default();
+        let mut selected = 0u32;
         for card in cards {
-            labels.append(&format!(
-                "{}@{} · {}",
-                card["user"].as_str().unwrap_or_default(),
-                card["address"].as_str().unwrap_or_default(),
-                card["port"]
-            ));
+            let cid = card["id"].as_str().unwrap_or_default();
+            if cid == self_id
+                || card["protocol"] == "telnet"
+                || card["jumpHostId"].as_str().is_some_and(|s| !s.is_empty())
+            {
+                continue;
+            }
+            let name = hosts::host_name(card);
+            let ep = hosts::endpoint_text(card, false);
+            labels.append(&if name == ep {
+                ep
+            } else {
+                format!("{name} · {ep}")
+            });
+            choices.push(Some(card.clone()));
+            if !wanted.is_empty() && cid == wanted {
+                selected = choices.len() as u32;
+            }
         }
+        if !wanted.is_empty() && selected == 0 {
+            if let Some(existing) = cards.iter().find(|h| h["id"] == wanted) {
+                let name = hosts::host_name(existing);
+                let ep = hosts::endpoint_text(existing, false);
+                labels.append(&format!("{name} · {ep}"));
+                choices.push(Some(existing.clone()));
+            } else {
+                labels.append(tr("Jump host deleted", "跳板机已删除"));
+                choices.push(None);
+            }
+            selected = choices.len() as u32;
+        }
+        self.jump_candidates.replace(choices);
         self.jump.set_model(Some(&labels));
-        let position = if id.as_str().is_some_and(|v| !v.is_empty()) {
-            cards
-                .iter()
-                .position(|h| h["id"] == *id)
-                .map_or(gtk::INVALID_LIST_POSITION, |n| n as u32 + 1)
-        } else {
-            0
-        };
-        self.jump.set_selected(position);
+        self.jump.set_selected(selected);
     }
+
+    pub fn has_jump(&self) -> bool {
+        let sel = self.jump.selected();
+        sel > 0 && sel != gtk::INVALID_LIST_POSITION
+    }
+
+    pub fn selected_jump_id(&self) -> String {
+        let sel = self.jump.selected();
+        if sel == 0 || sel == gtk::INVALID_LIST_POSITION {
+            return String::new();
+        }
+        self.jump_candidates
+            .borrow()
+            .get(sel as usize - 1)
+            .and_then(|item| item.as_ref())
+            .and_then(|card| card["id"].as_str())
+            .unwrap_or_default()
+            .to_owned()
+    }
+
     fn set_key(&self, id: &Value) {
         self.choose.set_selected(
             self.records
@@ -118,31 +159,46 @@ impl Keys {
         self.actions();
     }
     pub fn edit(&self, card: &Value, cards: &[Value]) {
-        self.jumps(cards, &card["jumpHostId"]);
-        self.auth.set_selected(match card["auth"].as_str() {
-            Some("key") => 1,
-            Some("agent") => 2,
-            Some("password") | None => 0,
-            _ => gtk::INVALID_LIST_POSITION,
+        self.jumps(
+            cards,
+            card["id"].as_str().unwrap_or_default(),
+            &card["jumpHostId"],
+        );
+        let telnet = card["protocol"] == "telnet";
+        self.auth.set_selected(if telnet {
+            0
+        } else {
+            match card["auth"].as_str() {
+                Some("key") => 1,
+                Some("agent") => 2,
+                Some("password") | None => 0,
+                _ => gtk::INVALID_LIST_POSITION,
+            }
         });
         self.set_key(&card["keyId"]);
     }
-    pub fn apply(&self, command: &mut Value, cards: &[Value]) -> Result<(), &'static str> {
-        command["auth"] = match self.auth.selected() {
-            0 => "password",
-            1 => {
-                let key = self.selected().ok_or(message("selectKey"))?;
-                command["keyId"] = key["id"].clone();
-                "key"
+    pub fn apply(&self, command: &mut Value, telnet: bool) -> Result<(), &'static str> {
+        if !telnet {
+            command["auth"] = match self.auth.selected() {
+                0 => "password",
+                1 => {
+                    let key = self.selected().ok_or(message("selectKey"))?;
+                    command["keyId"] = key["id"].clone();
+                    "key"
+                }
+                2 => "agent",
+                _ => return Err(message("selectAuth")),
             }
-            2 => "agent",
-            _ => return Err(message("selectAuth")),
+            .into();
         }
-        .into();
         match self.jump.selected() {
             0 => command["jumpHostId"] = "".into(),
             n => {
-                let card = cards.get(n as usize - 1).ok_or(message("selectJump"))?;
+                let candidates = self.jump_candidates.borrow();
+                let slot = candidates
+                    .get(n as usize - 1)
+                    .ok_or(message("selectJump"))?;
+                let card = slot.as_ref().ok_or(message("jumpMissing"))?;
                 command["jumpHostId"] = card["id"].clone();
                 command["jumpRevision"] = card["revision"].clone();
             }
@@ -159,11 +215,20 @@ impl Window {
             self,
             move |auth| {
                 ui.update_password_editor();
-                let enabled = auth.selected() == 1;
+                let telnet = ui.controls.protocol.selected() == 2;
+                let enabled = !telnet && auth.selected() == 1;
                 ui.controls.keys.choose.set_visible(enabled);
                 if enabled && ui.controls.keys.pending.get().is_none() {
                     ui.load_keys();
                 }
+            }
+        ));
+        keys.jump.connect_selected_notify(glib::clone!(
+            #[weak(rename_to=ui)]
+            self,
+            move |_| {
+                ui.update_mosh_jump_hint();
+                ui.update_password_editor();
             }
         ));
         keys.choose.connect_selected_notify(glib::clone!(

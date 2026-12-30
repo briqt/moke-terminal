@@ -365,6 +365,7 @@ import Network
         flock(lock, LOCK_UN)
         try wait("the store in the end") { stored && listed }
         log("Typing went on in \(took) while the store was held")
+        try checkHostsAndEditor(workspace, directory)
         workspace.select(original)
         log("Isolated SSH cards, unavailable routes and replacement notification passed")
         var fixturePassword = ""
@@ -770,6 +771,198 @@ import Network
         try require(row.attempt == attempt + 1, "next attempt")
         try live("shell that ended at once")
         try wait("usable after all") { row.stage == "ready" && workspace.terminal.acceptsInput }
+    }
+
+    /// Hosts page local shells, protocol/Telnet/forward/login form fields, and save conflict comparison.
+    private static func checkHostsAndEditor(_ workspace: Workspace, _ directory: URL) throws {
+        let host = workspace.host
+        func call(_ body: Payload) throws -> Payload {
+            var reply: Payload?
+            try require(host.send(body) { reply = $0 } != nil, "host command")
+            try wait("host command reply") { reply != nil }
+            return reply!
+        }
+        func all<T: NSView>(_ root: NSView, as type: T.Type) -> [T] {
+            var found = [T]()
+            if let match = root as? T { found.append(match) }
+            for child in root.subviews { found.append(contentsOf: all(child, as: type)) }
+            return found
+        }
+
+        // Seed grouped SSH, mosh (with jump & forwards), and Telnet hosts to inspect cards & forms.
+        let prod = try call([
+            "op": "saveHost", "name": "Prod Bastion", "group": "Production",
+            "address": "bastion.invalid", "user": "ops", "port": 22, "protocol": "ssh", "tmux": false
+        ])
+        try require(prod.ok, "seed prod host")
+        let app = try call([
+            "op": "saveHost", "name": "App Node", "group": "Production",
+            "address": "app.invalid", "user": "deploy", "port": 2222, "protocol": "mosh",
+            "jumpHostId": prod.data.string("id"), "jumpRevision": prod.data.string("revision"),
+            "forwardPorts": "5173, 8080", "loginCommand": "cd /srv/app\nls -la", "tmux": false
+        ])
+        try require(app.ok, "seed mosh host")
+        let router = try call([
+            "op": "saveHost", "name": "Core Switch", "group": "Lab",
+            "address": "switch.invalid", "port": 23, "protocol": "telnet",
+            "telnetCharset": "GB18030", "telnetBackspace": "CTRL_H",
+            "loginCommand": "show version", "tmux": false
+        ])
+        try require(router.ok && router.data.string("protocol") == "telnet" && router.data.string("auth") == "none",
+                    "seed telnet host")
+
+        workspace.window.setContentSize(NSSize(width: 1233, height: 680))
+        workspace.windowDidResize(Notification(name: NSWindow.didResizeNotification))
+        workspace.connect()
+        try wait("hosts page shells and cards") {
+            guard let page = workspace.hostsPage else { return false }
+            return !page.shells.isEmpty && (page.cards?.count ?? 0) >= 3
+        }
+        guard let page = workspace.hostsPage else { throw Failure.failed("hosts page") }
+        try require(page.shells.first?.isDefault == true && !(page.shells.first?.command.isEmpty ?? true),
+                    "discovered local shell card")
+        try captureWindow(workspace, directory.appendingPathComponent("hosts-wide.png"))
+
+        workspace.window.setContentSize(NSSize(width: 480, height: 680))
+        workspace.windowDidResize(Notification(name: NSWindow.didResizeNotification))
+        try captureWindow(workspace, directory.appendingPathComponent("hosts-narrow.png"))
+        workspace.window.setContentSize(NSSize(width: 1233, height: 740))
+        workspace.windowDidResize(Notification(name: NSWindow.didResizeNotification))
+
+        // Protocol switching & port linkage via shared moke_switched_port.
+        page.edit(nil)
+        guard let editor = page.editorView else { throw Failure.failed("editor view") }
+        let fields = all(editor, as: NSTextField.self)
+        func field(_ key: String) throws -> NSTextField {
+            guard let match = fields.first(where: { $0.accessibilityLabel() == label(key) }) else {
+                throw Failure.failed("field \(key)")
+            }
+            return match
+        }
+        guard let proto = all(editor, as: NSSegmentedControl.self).first else { throw Failure.failed("protocol control") }
+        let portField = try field("port")
+        let userField = try field("user")
+        try require(portField.stringValue == "22", "default ssh port")
+        proto.selectedSegment = 2
+        _ = proto.sendAction(proto.action, to: proto.target)
+        try require(portField.stringValue == "23", "ssh to telnet port switch")
+        try require(userField.superview?.isHidden == true || userField.isHiddenOrHasHiddenAncestor, "telnet hides username")
+        try captureWindow(workspace, directory.appendingPathComponent("editor-telnet.png"))
+        proto.selectedSegment = 0
+        _ = proto.sendAction(proto.action, to: proto.target)
+        try require(portField.stringValue == "22", "telnet to ssh port switch")
+        portField.stringValue = "2200"
+        proto.selectedSegment = 2
+        _ = proto.sendAction(proto.action, to: proto.target)
+        try require(portField.stringValue == "2200", "custom port preserved")
+
+        // Verify Telnet hosts are excluded from jump candidates and mosh + jump shows hint.
+        let popups = all(editor, as: NSPopUpButton.self)
+        guard let jumpPopup = popups.first(where: { $0.accessibilityLabel() == label("jumpHost") }) else {
+            throw Failure.failed("jump popup")
+        }
+        let jumpTitles = jumpPopup.itemTitles
+        try require(!jumpTitles.contains(where: { $0.contains("Core Switch") }), "telnet excluded from jump hosts")
+        proto.selectedSegment = 1
+        _ = proto.sendAction(proto.action, to: proto.target)
+        if let prodIdx = jumpTitles.firstIndex(where: { $0.contains("Prod Bastion") }) {
+            jumpPopup.selectItem(at: prodIdx)
+            _ = jumpPopup.sendAction(jumpPopup.action, to: jumpPopup.target)
+        }
+        let labels = all(editor, as: NSTextField.self)
+        try require(labels.contains(where: { $0.stringValue == label("moshJump") && !$0.isHiddenOrHasHiddenAncestor }),
+                    "mosh jump hint visible")
+        try captureWindow(workspace, directory.appendingPathComponent("editor-mosh.png"))
+
+        // Verify editing a saved Telnet host succeeds (previously blocked as unsupported).
+        guard let savedTelnet = page.cards?.first(where: { $0.string("id") == router.data.string("id") }) else {
+            throw Failure.failed("saved telnet card")
+        }
+        page.edit(savedTelnet)
+        guard let telnetEditor = page.editorView else { throw Failure.failed("telnet editor") }
+        let telnetText = all(telnetEditor, as: NSTextView.self).first(where: { $0.accessibilityLabel() == label("loginCommand") })
+        try require(telnetText?.string == "show version", "telnet loginCommand loaded")
+        telnetText?.string = "show version\nshow interfaces"
+        guard let saveBtn = all(telnetEditor, as: HostButton.self).first(where: { $0.title == label("save") }) else {
+            throw Failure.failed("save button")
+        }
+        saveBtn.performClick(nil)
+        try wait("saved telnet edit") {
+            page.editorView == nil &&
+                page.cards?.first(where: { $0.string("id") == router.data.string("id") })?.string("loginCommand") == "show version\nshow interfaces"
+        }
+
+        // Verify save conflict comparison UI ("Refresh" -> "Keep Current Changes" and "Use Saved Details").
+        guard let prodCard = page.cards?.first(where: { $0.string("id") == prod.data.string("id") }) else {
+            throw Failure.failed("prod card")
+        }
+        page.edit(prodCard)
+        guard let conflictEditor = page.editorView else { throw Failure.failed("conflict editor") }
+        let conflictFields = all(conflictEditor, as: NSTextField.self)
+        guard let nameField = conflictFields.first(where: { $0.accessibilityLabel() == label("hostName") }),
+              let conflictSave = all(conflictEditor, as: HostButton.self).first(where: { $0.title == label("save") }) else {
+            throw Failure.failed("conflict controls")
+        }
+        // Edit the same host elsewhere to advance its revision.
+        var remoteEdit = prodCard.reference
+        remoteEdit["op"] = "saveHost"
+        remoteEdit["name"] = "Prod Bastion Remote"
+        remoteEdit["group"] = "Core"
+        remoteEdit["address"] = "bastion.invalid"
+        remoteEdit["user"] = "ops"
+        remoteEdit["port"] = 22
+        remoteEdit["protocol"] = "ssh"
+        remoteEdit["auth"] = "password"
+        remoteEdit["tmux"] = false
+        let bumped = try call(remoteEdit)
+        try require(bumped.ok, "bump revision")
+
+        nameField.stringValue = "Prod Bastion Draft"
+        conflictSave.performClick(nil)
+        try wait("conflict warning and refresh") {
+            !conflictSave.isEnabled &&
+                all(conflictEditor, as: HostButton.self).contains(where: { $0.title == label("retry") })
+        }
+        guard let refreshBtn = all(conflictEditor, as: HostButton.self).first(where: { $0.title == label("retry") }) else {
+            throw Failure.failed("conflict refresh button")
+        }
+        refreshBtn.performClick(nil)
+        try wait("conflict comparison shown") {
+            all(conflictEditor, as: HostButton.self).contains(where: { $0.title == label("keepDraft") }) &&
+                all(conflictEditor, as: NSTextField.self).contains(where: { $0.stringValue.contains("Prod Bastion Remote") })
+        }
+        try captureWindow(workspace, directory.appendingPathComponent("editor-conflict.png"))
+        guard let keepBtn = all(conflictEditor, as: HostButton.self).first(where: { $0.title == label("keepDraft") }) else {
+            throw Failure.failed("keep draft button")
+        }
+        keepBtn.performClick(nil)
+        try require(conflictSave.isEnabled && nameField.stringValue == "Prod Bastion Draft", "keep draft preserves edits")
+        conflictSave.performClick(nil)
+        try wait("saved rebased draft") {
+            page.editorView == nil &&
+                page.cards?.first(where: { $0.string("id") == prod.data.string("id") })?.string("name") == "Prod Bastion Draft"
+        }
+
+        // Clean up seeded hosts so downstream checks see their original host list.
+        for id in [app.data.string("id"), router.data.string("id"), prod.data.string("id")] {
+            if let card = page.cards?.first(where: { $0.string("id") == id }) {
+                var del = card.reference
+                del["op"] = "deleteHost"
+                _ = try call(del)
+            }
+        }
+        workspace.window.setContentSize(NSSize(width: 1233, height: 564))
+        workspace.windowDidResize(Notification(name: NSWindow.didResizeNotification))
+        log("Hosts local shells, protocol/Telnet/forward/login form and conflict comparison passed")
+    }
+
+    private static func captureWindow(_ workspace: Workspace, _ url: URL) throws {
+        guard let view = workspace.window.contentView?.superview else { throw Failure.failed("window view") }
+        view.layoutSubtreeIfNeeded()
+        guard let picture = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { throw Failure.failed("window rep") }
+        view.cacheDisplay(in: view.bounds, to: picture)
+        guard let png = picture.representation(using: .png, properties: [:]) else { throw Failure.failed("png") }
+        try png.write(to: url)
     }
 
     private static func draw(_ workspace: Workspace) throws -> NSBitmapImageRep {

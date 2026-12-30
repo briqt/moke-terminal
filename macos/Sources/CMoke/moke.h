@@ -12,6 +12,8 @@ enum { MOKE_OK = 0, MOKE_EMPTY = 1, MOKE_MORE = 2, MOKE_BUSY = -4 };
 const char *moke_schemes(void);
 // Returns the length in UTF-16 units. Zero means no message for that code.
 int32_t moke_message(const uint8_t *code, size_t len, int32_t chinese, uint16_t *out, size_t units);
+// Returns the replacement port when toggling Telnet, or zero to keep the input.
+int32_t moke_switched_port(const uint8_t *port, size_t len, int32_t was_telnet, int32_t telnet);
 // NUL-terminated UTF-8 id and tone ("" for ink). Writes 0xRRGGBB values
 // for ANSI 0..15, foreground and background. Returns MOKE_OK on success.
 int32_t moke_palette(const char *id, const char *tone, uint32_t out[18]);

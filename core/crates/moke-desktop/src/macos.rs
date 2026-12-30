@@ -375,6 +375,26 @@ unsafe extern "C" fn moke_abandon(app: *mut App) -> i32 {
     unsafe { release(app, true) }
 }
 
+/// Return the replacement port when switching between Telnet and SSH/mosh,
+/// or zero to keep the field as entered.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn moke_switched_port(
+    port: *const u8,
+    len: usize,
+    was_telnet: i32,
+    telnet: i32,
+) -> i32 {
+    guard(|| {
+        if port.is_null() || len > 16 {
+            return 0;
+        }
+        let Ok(text) = std::str::from_utf8(unsafe { slice::from_raw_parts(port, len) }) else {
+            return 0;
+        };
+        moke_domain::switched_host_port(text, was_telnet != 0, telnet != 0).map_or(0, i32::from)
+    })
+}
+
 #[test]
 fn control_letters_use_keyboard_positions_even_with_another_layout() {
     for (code, letter) in [
@@ -436,6 +456,11 @@ fn nullable_c_inputs_and_abandonment_do_not_strand_the_host() {
         );
         assert_eq!(moke_destroy(null), INVALID);
         assert_eq!(moke_abandon(null), INVALID);
+        assert_eq!(moke_switched_port(ptr::null(), 2, 0, 1), 0);
+        assert_eq!(moke_switched_port(b"22".as_ptr(), 2, 0, 1), 23);
+        assert_eq!(moke_switched_port(b"23".as_ptr(), 2, 1, 0), 22);
+        assert_eq!(moke_switched_port(b"2200".as_ptr(), 4, 0, 1), 0);
+        assert_eq!(moke_switched_port(b"\xff\xfe".as_ptr(), 2, 0, 1), 0);
         assert_eq!(moke_cancel(null, 1), INVALID);
         assert_eq!(moke_appearance(null, 0, 0), INVALID);
         assert_eq!(moke_command(null, 1, b"x".as_ptr(), 1), INVALID);

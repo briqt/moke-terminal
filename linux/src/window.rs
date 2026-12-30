@@ -952,9 +952,16 @@ impl Window {
                 self.show_browse_page();
                 self.request_hosts_data();
             } else {
-                self.host_error(error_code(&event));
-                if !self.controls.hosts.editing_page() {
-                    self.draw_host_cards();
+                let code = error_code(&event);
+                if self.controls.hosts.editing_page()
+                    && matches!(code, "conflict" | "missing" | "read" | "write")
+                {
+                    self.show_editor_conflict(code);
+                } else {
+                    self.host_error(code);
+                    if !self.controls.hosts.editing_page() {
+                        self.draw_host_cards();
+                    }
                 }
             }
         } else if let Some((check, view)) = self.checking.get()

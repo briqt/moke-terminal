@@ -387,6 +387,7 @@ impl Window {
         let h = &self.controls.hosts;
         h.editor.set_visible(false);
         h.browse.set_visible(true);
+        self.clear_conflict();
         self.controls.invalid.set_visible(false);
         self.controls.change.set_text("");
         self.controls.clear.set_active(false);
@@ -394,6 +395,140 @@ impl Window {
         h.draft_baseline.replace(None);
         self.draw_host_cards();
         h.filter.grab_focus();
+    }
+
+    pub(super) fn clear_conflict(&self) {
+        let c = &self.controls;
+        c.conflict_blocked.set(false);
+        c.conflict_refreshing.set(false);
+        clear_box(&c.conflict_box);
+        c.conflict_box.set_visible(false);
+        if self.listing.get().is_none() && self.saving.get().is_none() {
+            c.save.set_sensitive(true);
+            c.connect.set_sensitive(true);
+        }
+    }
+
+    pub(super) fn show_editor_conflict(self: &Rc<Self>, code: &str) {
+        let c = &self.controls;
+        clear_box(&c.conflict_box);
+        let blocking = matches!(code, "conflict" | "missing");
+        c.conflict_blocked.set(blocking);
+        c.save.set_sensitive(!blocking);
+        c.connect.set_sensitive(!blocking);
+        c.invalid.set_visible(false);
+        let inner = gtk::Box::builder()
+            .orientation(Vertical)
+            .spacing(8)
+            .margin_top(12)
+            .margin_bottom(12)
+            .margin_start(12)
+            .margin_end(12)
+            .build();
+        let text = gtk::Label::builder()
+            .label(message(code))
+            .wrap(true)
+            .xalign(0.)
+            .css_classes(["error"])
+            .build();
+        let refresh = gtk::Button::builder()
+            .label(tr("Refresh", "刷新"))
+            .halign(gtk::Align::Start)
+            .build();
+        refresh.connect_clicked(glib::clone!(
+            #[weak(rename_to=ui)]
+            self,
+            move |_| {
+                if ui.saving.get().is_some() || ui.listing.get().is_some() {
+                    return;
+                }
+                ui.controls.conflict_refreshing.set(true);
+                ui.listing.set(ui.request(json!({"op":"hosts"})));
+            }
+        ));
+        inner.append(&text);
+        inner.append(&refresh);
+        c.conflict_box.append(&inner);
+        c.conflict_box.set_visible(true);
+    }
+
+    pub(super) fn finish_conflict_refresh(self: &Rc<Self>) {
+        let c = &self.controls;
+        let current_id = c
+            .editing
+            .borrow()
+            .as_ref()
+            .and_then(|h| h["id"].as_str())
+            .map(str::to_owned);
+        let Some(id) = current_id else {
+            self.clear_conflict();
+            return;
+        };
+        let latest = c
+            .cards
+            .borrow()
+            .iter()
+            .find(|h| h["id"].as_str() == Some(id.as_str()))
+            .cloned();
+        let Some(latest) = latest else {
+            self.show_editor_conflict("missing");
+            return;
+        };
+        clear_box(&c.conflict_box);
+        c.conflict_blocked.set(true);
+        c.save.set_sensitive(false);
+        c.connect.set_sensitive(false);
+
+        let inner = gtk::Box::builder()
+            .orientation(Vertical)
+            .spacing(8)
+            .margin_top(12)
+            .margin_bottom(12)
+            .margin_start(12)
+            .margin_end(12)
+            .build();
+        inner.append(
+            &gtk::Label::builder()
+                .label(tr("Currently saved host", "当前保存的主机"))
+                .xalign(0.)
+                .css_classes(["heading"])
+                .build(),
+        );
+        inner.append(
+            &gtk::Label::builder()
+                .label(format_latest_summary(&latest))
+                .wrap(true)
+                .wrap_mode(gtk::pango::WrapMode::Char)
+                .xalign(0.)
+                .selectable(true)
+                .css_classes(["caption", "dim-label"])
+                .build(),
+        );
+        let actions = gtk::Box::new(Horizontal, 8);
+        let use_saved = gtk::Button::with_label(tr("Use saved details", "使用已保存的内容"));
+        let latest_for_load = latest.clone();
+        use_saved.connect_clicked(glib::clone!(
+            #[weak(rename_to=ui)]
+            self,
+            move |_| ui.open_editor(Some(latest_for_load.clone()))
+        ));
+        let keep_draft = gtk::Button::with_label(tr("Keep current changes", "保留当前修改"));
+        let latest_for_keep = latest;
+        keep_draft.connect_clicked(glib::clone!(
+            #[weak(rename_to=ui)]
+            self,
+            move |_| {
+                ui.controls.editing.replace(Some(latest_for_keep.clone()));
+                ui.clear_conflict();
+                ui.controls.invalid.set_visible(false);
+                ui.update_password_editor();
+            }
+        ));
+        actions.append(&use_saved);
+        actions.append(&keep_draft);
+        inner.append(&actions);
+        c.conflict_box.append(&inner);
+        c.conflict_box.set_visible(true);
     }
 
     pub(super) fn open_editor(&self, card: Option<Value>) {
@@ -950,13 +1085,25 @@ impl Window {
             _ => {}
         }
         if !from_config || mode == "native" {
-            if let Some(jump_name) = item["jump"]["name"]
-                .as_str()
-                .filter(|s| !s.is_empty())
-                .or_else(|| item["jump"]["address"].as_str().filter(|s| !s.is_empty()))
-            {
+            let jump_id = item["jumpHostId"].as_str().unwrap_or_default();
+            let saved_jump = (!jump_id.is_empty()).then(|| {
+                self.controls
+                    .cards
+                    .borrow()
+                    .iter()
+                    .find(|h| h["id"].as_str() == Some(jump_id))
+                    .map(|h| host_name(h).to_owned())
+            });
+            let jump_label = saved_jump.flatten().or_else(|| {
+                item["jump"]["name"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| item["jump"]["address"].as_str().filter(|s| !s.is_empty()))
+                    .map(str::to_owned)
+            });
+            if let Some(jump_name) = jump_label {
                 hints.push(format!("{} {jump_name}", tr("Via", "经")));
-            } else if item["jumpHostId"].as_str().is_some_and(|s| !s.is_empty()) {
+            } else if !jump_id.is_empty() {
                 hints.push(tr("Jump host deleted", "跳板机已删除").to_owned());
             }
         }
@@ -996,7 +1143,7 @@ impl Window {
 
         if from_config {
             let info = gtk::Button::builder()
-                .icon_name("dialog-information-symbolic")
+                .icon_name("help-about-symbolic")
                 .tooltip_text(tr("SSH host details", "SSH 主机详情"))
                 .css_classes(["flat", "circular"])
                 .valign(gtk::Align::Center)
@@ -1208,6 +1355,80 @@ impl Window {
         );
         dialog.present(Some(&self.window));
     }
+}
+
+fn format_latest_summary(latest: &Value) -> String {
+    let mut lines = Vec::new();
+    let name = host_name(latest);
+    let group = latest["group"].as_str().unwrap_or_default();
+    lines.push(if group.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{name} · {group}")
+    });
+    lines.push(endpoint_text(latest, false));
+    let telnet = latest["protocol"] == "telnet";
+    let proto = match latest["protocol"].as_str() {
+        Some("telnet") => "Telnet",
+        Some("mosh") => "mosh",
+        _ => "SSH",
+    };
+    let auth = match latest["auth"].as_str() {
+        Some("key") => tr("Private key", "私钥"),
+        Some("agent") => tr("SSH agent", "密钥代理"),
+        _ => tr("Password", "密码"),
+    };
+    let mut mode = if telnet {
+        proto.to_owned()
+    } else {
+        format!("{proto} · {auth}")
+    };
+    if let Some(jump) = latest["jump"].as_object() {
+        let jump_val = Value::Object(jump.clone());
+        mode.push_str(&format!(
+            " · {} {}",
+            tr("Via", "经"),
+            endpoint_text(&jump_val, false)
+        ));
+    }
+    lines.push(mode);
+    if telnet {
+        let charset = if latest["telnetCharset"] == "GB18030" {
+            "GB18030 / GBK"
+        } else {
+            "UTF-8"
+        };
+        let backspace = if latest["telnetBackspace"] == "CTRL_H" {
+            tr("Ctrl+H (^H)", "Ctrl+H（^H）")
+        } else {
+            tr("Standard (DEL)", "标准（DEL）")
+        };
+        lines.push(format!(
+            "{}: {charset} · {}: {backspace}",
+            tr("Character encoding", "字符编码"),
+            tr("Backspace key", "退格键")
+        ));
+    } else {
+        let mux = if latest["tmux"] == true {
+            "tmux"
+        } else {
+            tr("None", "不使用")
+        };
+        lines.push(format!("{}: {mux}", tr("Terminal multiplexer", "终端复用")));
+        if let Some(startup) = latest["startupCommand"].as_str().filter(|s| !s.is_empty()) {
+            lines.push(format!("{}: {startup}", tr("Startup command", "启动命令")));
+        }
+        if let Some(fwd) = latest["forwardPorts"].as_str().filter(|s| !s.is_empty()) {
+            lines.push(format!("{}: {fwd}", tr("Forward ports", "转发端口")));
+        }
+    }
+    if let Some(login) = latest["loginCommand"].as_str().filter(|s| !s.is_empty()) {
+        lines.push(format!(
+            "{}: {login}",
+            tr("Post-login command", "登录后命令")
+        ));
+    }
+    lines.join("\n")
 }
 
 fn card_button(
