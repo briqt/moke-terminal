@@ -609,7 +609,19 @@ import Network
         try wait("second disconnect") { workspace.awaitingConfirmation }
         workspace.respond(true)
         try wait("second close succeeds") { !workspace.rows.contains(row) }
-        log("Remote close, undo and second close passed")
+        // Chosen again right away, its session comes back in the tab that was just closed.
+        workspace.open(saved.data)
+        try wait("session in the list") { picker() != nil && workspace.current?.remote.items.count == 1 }
+        guard let list = picker(), let table = find(NSTableView.self, in: list) else { throw Failure.failed("list") }
+        table.selectRowIndexes([0], byExtendingSelection: false)
+        find(HostButton.self, in: list) { $0.title == label("openRemote") }?.performClick(nil)
+        try wait("same tab again") { workspace.current === row && row.stage == "ready" && !workspace.rows.contains { $0.selecting } }
+        try require(row.attempt == attempt && workspace.closed.button.isHidden, "nothing left to undo")
+        workspace.closeCurrent()
+        try wait("last disconnect") { workspace.awaitingConfirmation }
+        workspace.respond(true)
+        try wait("last close succeeds") { !workspace.rows.contains(row) }
+        log("Remote close, undo, second close and return passed")
     }
 
     private static func editPassword(_ workspace: Workspace) throws -> (NSSecureTextField, NSText) {

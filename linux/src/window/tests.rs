@@ -853,6 +853,9 @@ fn multiplex_session() {
         login();
         ui.screen.context().is_some() && state()["destination"] == "remote"
     });
+    // The tab that was just closed still had it.
+    assert_eq!(ui.focus.get().view, attached);
+    until("one tab for it", || ui.panes.borrow().len() == 2);
     enter(&ui, r#"printf '%s %s\n' session "$SAMPLE""#);
     until("same process", || {
         ui.screen.output().contains("session retained")

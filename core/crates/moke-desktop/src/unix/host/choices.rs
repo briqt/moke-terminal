@@ -280,11 +280,15 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             }
             Ok(Answer::Reuse(link)) if valid => {
                 let reuse = self
-                    .visible_panes()
+                    .panes
+                    .values()
                     .find(|p| p.selectable() && p.link().is_some_and(|l| Arc::ptr_eq(l, &link)))
                     .map(|p| p.view);
+                // A tab that was closed a moment ago still has the session. Choosing it brings that one back.
+                let back =
+                    |w: &mut Self, view| !w.hidden.contains_key(&view) || w.undo_close(view).is_ok();
                 match (reuse, c.target.as_ref()) {
-                    (Some(actual), Some(t)) if link.reuse(t).is_ok() => {
+                    (Some(actual), Some(t)) if link.reuse(t).is_ok() && back(self, actual) => {
                         self.desktop
                             .sessions
                             .track(&link, self.options.data["tmuxScroll"] == true)
