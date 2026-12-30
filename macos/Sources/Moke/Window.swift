@@ -1198,7 +1198,7 @@ private final class PanelView: NSVisualEffectView {
 }
 
 extension Workspace {
-    private func remotePicker(_ source: SessionRow, inline: Bool) -> RemotePicker {
+    func remotePicker(_ source: SessionRow, inline: Bool) -> RemotePicker {
         let picker = RemotePicker(source, inline: inline)
         picker.close = { [weak self, weak picker] in
             guard let self, let picker else { return }
@@ -1226,7 +1226,6 @@ extension Workspace {
         let popup = NSPopover()
         popup.behavior = .transient
         popup.contentViewController = controller
-        popup.contentSize = NSSize(width: 430, height: 380)
         remotePopup = popup
         let source = anchor.window == nil ? terminal : anchor
         popup.show(relativeTo: source.bounds, of: source, preferredEdge: .maxX)

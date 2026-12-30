@@ -714,6 +714,7 @@ import Network
         try checkReports(workspace)
         try checkMarks(workspace, six, directory)
         try checkFollowing(workspace, six)
+        try checkOthers(workspace, directory)
         try checkSections(workspace, directory)
         for row in local[1...] where workspace.rows.count > 2 {
             workspace.select(row)
@@ -1102,6 +1103,40 @@ import Network
         }
         try wait("only this computer") { workspace.sections.map(\.host) == hosts && rows() == first }
         log("Sections by host, order of sessions and folding passed")
+    }
+
+    /// A popover is as large as its views ask to be, so each of them has to ask for enough.
+    private static func checkOthers(_ workspace: Workspace, _ directory: URL) throws {
+        let row = SessionRow(900, host: ["source":"saved", "id":"box", "name":"this-mac", "address":"127.0.0.1", "tmux":true])
+        row.phase = "ready"
+        row.stage = "ready"
+        for count in [3, 30] {
+            let items: [Payload] = (1...count).map {
+                ["token":"t\($0)", "name":"session \($0)", "doing":"zsh", "canManage":true, "landing":0]
+            }
+            row.remote = RemoteList(["state":"known", "generation":1, "canCreate":true, "landing":0, "items":items])
+            let picker = workspace.remotePicker(row, inline: false)
+            picker.setFrameSize(picker.fittingSize)
+            picker.layoutSubtreeIfNeeded()
+            guard let table = find(NSTableView.self, in: picker), let scroll = table.enclosingScrollView,
+                  let title = find(NSTextField.self, in: picker) else { throw Failure.failed("other sessions") }
+            let seen = scroll.convert(scroll.documentVisibleRect, from: table).intersection(scroll.bounds)
+            for index in 0..<min(count, 3) {
+                let line = scroll.convert(table.rect(ofRow: index), from: table)
+                try require(seen.contains(line) && picker.bounds.contains(picker.convert(line, from: scroll)),
+                            "session \(index + 1) of \(count) in sight, \(picker.fittingSize), \(scroll.frame)")
+                guard let cell = table.view(atColumn: 0, row: index, makeIfNecessary: true),
+                      let name = find(NSTextField.self, in: cell, { $0.stringValue == items[index].string("name") }),
+                      let rename = find(HostButton.self, in: cell) else { throw Failure.failed("line of a session") }
+                try require(name.frame.width >= name.intrinsicContentSize.width &&
+                            cell.bounds.contains(rename.convert(rename.bounds, to: cell)), "name and button of a session")
+            }
+            try require(title.stringValue.contains("this-mac") && title.frame.width >= title.intrinsicContentSize.width, "whole title")
+            guard count == 3, let picture = picker.bitmapImageRepForCachingDisplay(in: picker.bounds) else { continue }
+            picker.cacheDisplay(in: picker.bounds, to: picture)
+            try picture.representation(using: .png, properties: [:])?.write(to: directory.appendingPathComponent("others.png"))
+        }
+        log("The other sessions of a host are in sight in a popover")
     }
 
     private static func editPassword(_ workspace: Workspace) throws -> (NSSecureTextField, NSText) {

@@ -150,6 +150,11 @@ enum RemoteAction {
         for view in [heading,search,message,scroll,editor] {
             view.widthAnchor.constraint(equalTo: columnView.widthAnchor).isActive = true
         }
+        if !inline {
+            // A popover takes the size that these views ask for, and a list that scrolls asks for none.
+            widthAnchor.constraint(equalToConstant: 430).isActive = true
+            heightAnchor.constraint(equalToConstant: 380).isActive = true
+        }
         update()
     }
     required init?(coder: NSCoder) { fatalError() }
