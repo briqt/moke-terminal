@@ -720,6 +720,42 @@ fn incomplete_notes_are_no_notes() {
     ] {
         assert_eq!(notes(json, Platform::Android, "en"), None);
     }
+    // What is too long to read, or not a line of text, is not shown either.
+    let with = |summary: Value, changes: Value| {
+        let part = json!({"summary": summary, "changes": changes});
+        let json = json!({"version": &TAG[1..], "platforms": {"android": {"en": part}}});
+        notes(&json.to_string(), Platform::Android, "en")
+    };
+    let group = |items: usize| json!({"type": "added", "items": vec!["x"; items]});
+    let long = |chars: usize| "…".repeat(chars);
+    let groups = |count: usize| Value::from(vec![group(1); count]);
+    assert!(with(json!([long(1000)]), json!([group(120), group(80)])).is_some());
+    assert!(with(json!(["x"]), groups(16)).is_some());
+    for (summary, changes) in [
+        (json!([long(1001)]), json!([group(1)])),
+        (
+            json!(["x"]),
+            json!([{"type": "added", "items": [long(1001)]}]),
+        ),
+        (json!(["x"]), json!([group(120), group(81)])),
+        (json!(["x"]), groups(17)),
+    ] {
+        assert_eq!(with(summary, changes), None);
+    }
+    for c in "\0\t\n\r\u{1b}\u{7f}\u{85}\u{61c}\u{200e}\u{200f}\u{2028}\u{2029}\u{202a}\u{202e}\u{2066}\u{2069}".chars() {
+        let line = format!("a{c}b");
+        assert_eq!(with(json!([line]), json!([group(1)])), None, "{c:?}");
+        let changes = json!([{"type": "fixed", "items": [line]}]);
+        assert_eq!(with(json!(["x"]), changes), None, "{c:?}");
+    }
+    // Others are part of ordinary text, such as in a joined emoji.
+    assert!(
+        with(
+            json!(["“a” 中文 \u{1f469}\u{200d}\u{1f4bb} →"]),
+            json!([group(1)])
+        )
+        .is_some()
+    );
     // The format before this one.
     let old = r#"{"version":"1.2.0-rc.2","platforms":{"android":{"en":{"highlights":["A"],"sections":[]}}}}"#;
     assert_eq!(notes(old, Platform::Android, "en"), None);

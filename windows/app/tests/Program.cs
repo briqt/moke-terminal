@@ -160,19 +160,21 @@ internal static unsafe class Program
         if (Native.Update(new JsonObject { ["ask"] = "nothing" }).ValueKind != JsonValueKind.Undefined)
             throw new Exception("Update question without sense");
         // Longer than the first buffer, and with text outside of ASCII.
-        string line = new('…', 20_000);
+        string line = new('…', 900);
+        var group = new JsonObject { ["type"] = "fixed", ["items"] = new JsonArray([.. Enumerable.Repeat(line, 20).Select(item => (JsonNode)item)]) };
         var contents = Answer(new JsonObject
         {
             ["assets"] = new JsonArray(new JsonObject { ["name"] = "release-notes.json", ["size"] = 1 })
         });
-        var part = new JsonObject { ["summary"] = new JsonArray(line), ["changes"] = new JsonArray() };
+        var part = new JsonObject { ["summary"] = new JsonArray(line), ["changes"] = new JsonArray(group) };
         var notes = Answer(new JsonObject
         {
             ["version"] = tag[1..],
             ["platforms"] = new JsonObject { ["windows"] = new JsonObject { ["en"] = part } }
         });
         var known = Ask(Details(), contents, notes);
-        if (known.Field("package").ValueKind != JsonValueKind.False || known.Field("notes").Field("summary")[0].GetString() != line)
+        if (known.Field("package").ValueKind != JsonValueKind.False || known.Field("notes").Field("changes") is not { ValueKind: JsonValueKind.Array } changes ||
+            changes[0].Field("items").GetArrayLength() != 20 || changes[0].Field("items")[19].GetString() != line)
             throw new Exception("Long release notes");
         if (Strings.Notice("update", "limited") == Strings.OperationFailed) throw new Exception("Update failure without words");
     }

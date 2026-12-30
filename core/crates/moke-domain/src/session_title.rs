@@ -482,9 +482,13 @@ pub fn session_row_directory(uri: &str) -> Option<String> {
 // A field from the terminal cannot insert a second line or change the
 // direction of the surrounding label, separator, or copy number.
 fn safe_row_text(text: &str) -> bool {
-    session_safe_text(text, SESSION_TITLE_LIMIT)
-        && !text.chars().any(|c| matches!(c,
-            '\u{061c}' | '\u{200e}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
+    session_safe_text(text, SESSION_TITLE_LIMIT) && !text.chars().any(reorders)
+}
+
+/// Whether a character changes the direction of the text around it.
+pub(crate) fn reorders(c: char) -> bool {
+    matches!(c,
+        '\u{061c}' | '\u{200e}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }
 
 fn row_field(text: &str) -> &str {
