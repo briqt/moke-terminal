@@ -516,6 +516,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         let back = HostButton(label("back")) { [weak self] in self?.back?() }
         back.keyEquivalent = "\u{1b}"
         let add = HostButton(label("addHost")) { [weak self] in self?.edit(nil) }
+        add.bezelColor = .controlAccentColor
         add.isEnabled = false
         let networks = HostButton(label("networks")) { [weak self] in
             guard let self, let window else { return }
@@ -666,9 +667,9 @@ private func formatLastConnection(_ millis: UInt64) -> String {
                 start = end
             }
         }
-        if configStart != nil { status.stringValue = "" }
-        else if cards.isEmpty && needle.isEmpty { status.stringValue = label("noHosts") }
-        else { status.stringValue = groups.isEmpty ? label("noMatch") : "" }
+        if configStart != nil || !groups.isEmpty { status.stringValue = "" }
+        else if !shellsLoaded { status.stringValue = label("loading") }
+        else { status.stringValue = label(needle.isEmpty ? "noHosts" : "noMatch") }
         needsLayout = true
     }
 

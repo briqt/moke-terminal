@@ -908,44 +908,24 @@ impl Window {
             h.sections.append(&sec);
         }
 
-        if saved_all.is_empty()
-            && configured.is_empty()
-            && config_error.is_none()
-            && needle.is_empty()
-        {
-            let empty = gtk::Box::builder()
-                .orientation(Vertical)
-                .spacing(12)
-                .halign(gtk::Align::Center)
-                .margin_top(24)
-                .build();
-            empty.append(
-                &gtk::Label::builder()
-                    .label(tr("No hosts yet", "暂无主机"))
-                    .css_classes(["dim-label"])
-                    .build(),
-            );
-            let add = gtk::Button::builder()
-                .label(tr("Add host", "添加主机"))
-                .css_classes(["suggested-action"])
-                .halign(gtk::Align::Center)
-                .build();
-            add.connect_clicked(glib::clone!(
-                #[weak(rename_to=ui)]
-                self,
-                move |_| ui.open_editor(None)
-            ));
-            empty.append(&add);
-            h.sections.append(&empty);
-        } else if !any_shown && !needle.is_empty() {
-            h.sections.append(
-                &gtk::Label::builder()
-                    .label(tr("No matching hosts", "无匹配的主机"))
-                    .halign(gtk::Align::Center)
-                    .margin_top(24)
-                    .css_classes(["dim-label"])
-                    .build(),
-            );
+        if !any_shown && h.shells_loaded.get() && config_error.is_none() {
+            let message = if !needle.is_empty() {
+                Some(tr("No matching hosts", "无匹配的主机"))
+            } else if saved_all.is_empty() && configured.is_empty() {
+                Some(tr("No hosts yet", "暂无主机"))
+            } else {
+                None
+            };
+            if let Some(text) = message {
+                h.sections.append(
+                    &gtk::Label::builder()
+                        .label(text)
+                        .halign(gtk::Align::Center)
+                        .margin_top(24)
+                        .css_classes(["dim-label"])
+                        .build(),
+                );
+            }
         }
 
         self.update_host_cards();

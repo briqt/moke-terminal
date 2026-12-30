@@ -1804,6 +1804,11 @@ fn hosts_parity() {
         "missing active session count on local shell card: {initial_texts:?}"
     );
 
+    assert!(!initial_texts.iter().any(|t| t == tr("No hosts yet", "暂无主机")));
+    assert!(find_widget::<gtk::Button>(c.hosts.sections.upcast_ref(), &|button| {
+        button.has_css_class("suggested-action")
+    }).is_none());
+
     // 2. Create a new SSH host in group "Production" with initial password + startup + login + forwards.
     c.hosts.add.emit_clicked();
     assert!(c.hosts.editing_page());

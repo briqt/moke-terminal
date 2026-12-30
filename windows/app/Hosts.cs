@@ -296,18 +296,13 @@ public sealed partial class MainWindow
                 Toggle(Strings.ShowConfig(visible.Count, expanded), () => expandedConfiguration = !expanded);
             if (expanded || search != "") DrawGroups(visible);
         }
-        else if (saved.Count == 0 && listError == "" && (search == "" || n == 0))
+        else if (saved.Count == 0 && listError == "" && n == 0)
         {
-            var empty = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, Spacing = 12, Margin = new Thickness(0, 48, 0, 0) };
-            empty.Children.Add(new TextBlock { Text = search == "" ? Strings.NoHosts : Strings.NoMatch,
-                HorizontalAlignment = HorizontalAlignment.Center });
-            if (search == "")
+            Cards.Children.Add(new TextBlock
             {
-                var add = new Button { Content = Strings.AddHost, Style = StyleFor("AccentButtonStyle") };
-                add.Click += (_, _) => EditHost(null);
-                empty.Children.Add(add);
-            }
-            Cards.Children.Add(empty);
+                Text = search == "" ? Strings.NoHosts : Strings.NoMatch,
+                HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 48, 0, 0)
+            });
         }
     }
 
