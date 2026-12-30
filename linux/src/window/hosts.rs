@@ -5,6 +5,8 @@ use super::*;
 use gtk::Orientation::{Horizontal, Vertical};
 use std::collections::HashSet;
 
+mod address;
+
 type CardUpdater = Rc<dyn Fn(&[Pane])>;
 
 pub(super) struct Hosts {
@@ -1466,23 +1468,9 @@ fn card_button(
         .ellipsize(gtk::pango::EllipsizeMode::End)
         .css_classes(["heading"])
         .build();
-    let sub_label = gtk::Label::builder()
-        .label(subtitle)
-        .xalign(0.)
-        .single_line_mode(true)
-        .ellipsize(gtk::pango::EllipsizeMode::End)
-        .css_classes(["caption", "dim-label"])
-        .visible(!subtitle.is_empty())
-        .build();
-    texts.append(&name_label);
-    texts.append(&sub_label);
-
-    let meta = gtk::Box::builder()
-        .orientation(Vertical)
-        .spacing(2)
-        .halign(gtk::Align::End)
-        .valign(gtk::Align::Center)
-        .build();
+    let title_line = gtk::Box::new(Horizontal, 10);
+    name_label.set_hexpand(true);
+    title_line.append(&name_label);
     let activity = gtk::Label::builder()
         .xalign(1.)
         .single_line_mode(true)
@@ -1491,21 +1479,11 @@ fn card_button(
         .css_classes(["caption", "dim-label"])
         .visible(false)
         .build();
-    let hint_label = gtk::Label::builder()
-        .label(hint)
-        .xalign(1.)
-        .single_line_mode(true)
-        .max_width_chars(16)
-        .ellipsize(gtk::pango::EllipsizeMode::End)
-        .css_classes(["caption", "dim-label"])
-        .visible(!hint.is_empty())
-        .build();
-    meta.append(&activity);
-    meta.append(&hint_label);
-
+    title_line.append(&activity);
+    texts.append(&title_line);
+    texts.append(&address::line(subtitle, hint));
     inner.append(&icon);
     inner.append(&texts);
-    inner.append(&meta);
 
     let button = gtk::Button::builder()
         .child(&inner)

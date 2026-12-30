@@ -6,6 +6,7 @@
 mod config;
 pub mod control;
 pub mod find;
+pub mod host_card;
 pub mod message;
 pub mod network;
 pub mod notice;

@@ -57,6 +57,7 @@ internal static unsafe partial class Native
     [LibraryImport(Dll)] internal static partial int moke_destroy(nint host);
     [LibraryImport(Dll, StringMarshalling = StringMarshalling.Utf16)]
     internal static partial int moke_switched_port(string port, nuint units, int wasTelnet, int telnet);
+    [LibraryImport(Dll)] internal static partial int moke_route_below(double available, double address, double route, double gap);
     [LibraryImport(Dll)] internal static partial int moke_measure(uint dpi, uint cols, uint rows, uint font, out Size result);
     [LibraryImport(Dll, StringMarshalling = StringMarshalling.Utf8)]
     private static partial int moke_message(string code, nuint length, int chinese, char* text, nuint units);

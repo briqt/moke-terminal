@@ -384,35 +384,33 @@ public sealed partial class MainWindow
     private Border HostCard(string id, string name, string address, string detail, RemoteHost? target)
     {
         bool local = target == null;
-        var frame = new Border { Style = StyleFor("GroupStyle"), BorderThickness = new Thickness(0), Height = 64 };
+        var frame = new Border { Style = StyleFor("GroupStyle"), BorderThickness = new Thickness(0), MinHeight = 64 };
         var layer = new Grid();
         frame.Child = layer;
-        var grid = new Grid { ColumnSpacing = 12, Margin = new Thickness(14, 0, 14, 0), VerticalAlignment = VerticalAlignment.Center };
+        var grid = new Grid { ColumnSpacing = 12, Margin = new Thickness(14, 7, 14, 7), VerticalAlignment = VerticalAlignment.Center };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(28) });
         grid.ColumnDefinitions.Add(new ColumnDefinition());
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.Children.Add(new Border
         {
             Style = StyleFor("ActivePage"), CornerRadius = new CornerRadius(6), Height = 28,
             Child = new ContentControl { Style = StyleFor(local ? "ConsoleIcon" : "HostIcon"), Width = 20, Height = 20 }
         });
         var labels = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
-        labels.Children.Add(new TextBlock { Text = name, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
-        if (address != "") labels.Children.Add(new TextBlock { Text = address, Style = StyleFor("Subtle"),
-            TextTrimming = TextTrimming.CharacterEllipsis });
-        Cell(grid, labels, 1);
-        var status = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Top };
-        var top = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, HorizontalAlignment = HorizontalAlignment.Right, Height = 20 };
+        var heading = Columns(2);
+        heading.ColumnDefinitions[1].Width = GridLength.Auto;
+        Cell(heading, new TextBlock { Text = name, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis }, 0);
+        var top = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, HorizontalAlignment = HorizontalAlignment.Right, MinHeight = 20 };
         var mark = new Border();
         var count = new TextBlock { Style = StyleFor("Subtle") };
         top.Children.Add(mark);
         top.Children.Add(count);
-        status.Children.Add(top);
-        if (detail != "") status.Children.Add(new TextBlock { Text = detail, Style = StyleFor("Subtle"), MaxWidth = 120, TextTrimming = TextTrimming.CharacterEllipsis, HorizontalAlignment = HorizontalAlignment.Right });
-        Cell(grid, status, 2);
+        Cell(heading, top, 1);
+        labels.Children.Add(heading);
+        if (address != "" || detail != "") labels.Children.Add(CardAddress(address, detail));
+        Cell(grid, labels, 1);
         var open = new Button { Content = grid, Style = StyleFor("Quiet") };
         string title = address == "" ? name : $"{name}  {address}";
-        ToolTipService.SetToolTip(open, title);
+        ToolTipService.SetToolTip(open, detail == "" ? title : $"{title}  {detail}");
         layer.Children.Add(open);
         open.Click += (_, _) =>
         {

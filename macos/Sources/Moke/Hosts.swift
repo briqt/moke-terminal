@@ -122,6 +122,8 @@ private func formatLastConnection(_ millis: UInt64) -> String {
     private let detail = NSTextField(labelWithString: "")
     private let activity = NSTextField(labelWithString: "")
     private let hint = NSTextField(labelWithString: "")
+    private let addressLine = NSStackView()
+    private let gap: CGFloat = 10
     private let target: CardTarget
     private weak var page: HostsView?
 
@@ -178,21 +180,31 @@ private func formatLastConnection(_ millis: UInt64) -> String {
             item.lineBreakMode = .byTruncatingTail
             item.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         }
+        detail.lineBreakMode = .byTruncatingMiddle
+        hint.lineBreakMode = .byTruncatingMiddle
         let icon = NSImageView()
         icon.image = NSImage(systemSymbolName: entry == nil ? "terminal" : "server.rack", accessibilityDescription: nil)
         icon.symbolConfiguration = .init(pointSize: 19, weight: .regular)
-        let texts = NSStackView(views: [nameLabel, detail])
-        texts.orientation = .vertical
-        texts.alignment = .leading
-        texts.spacing = 3
-        let meta = NSStackView(views: [activity, hint])
-        meta.orientation = .vertical
-        meta.alignment = .trailing
-        meta.spacing = 3
-        let spacer = NSView()
-        spacer.setContentHuggingPriority(.init(1), for: .horizontal)
-        let line = NSStackView(views: [icon, texts, spacer, meta])
-        line.spacing = 10
+        let titleLine = NSStackView(views: [nameLabel, activity])
+        titleLine.distribution = .fill
+        titleLine.spacing = gap
+        nameLabel.setContentHuggingPriority(.init(1), for: .horizontal)
+        activity.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+        detail.setContentHuggingPriority(.init(1), for: .horizontal)
+        addressLine.addArrangedSubview(detail)
+        addressLine.addArrangedSubview(hint)
+        addressLine.distribution = .fill
+        addressLine.spacing = gap
+        let lines = NSStackView()
+        lines.setContentHuggingPriority(.init(1), for: .horizontal)
+        lines.orientation = .vertical
+        lines.alignment = .leading
+        lines.spacing = 2
+        lines.addArrangedSubview(titleLine)
+        lines.addArrangedSubview(addressLine)
+        let line = NSStackView(views: [icon, lines])
+        line.distribution = .fill
+        line.spacing = gap
         line.translatesAutoresizingMaskIntoConstraints = false
         let open = HostButton("") { [weak page] in
             switch target {
@@ -224,9 +236,10 @@ private func formatLastConnection(_ millis: UInt64) -> String {
             line.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 12),
             line.centerYAnchor.constraint(equalTo: box.centerYAnchor),
             line.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -margin),
-            nameLabel.widthAnchor.constraint(lessThanOrEqualTo: texts.widthAnchor),
-            detail.widthAnchor.constraint(lessThanOrEqualTo: texts.widthAnchor),
-            meta.widthAnchor.constraint(lessThanOrEqualTo: box.widthAnchor, multiplier: 0.36),
+            titleLine.widthAnchor.constraint(equalTo: lines.widthAnchor),
+            addressLine.widthAnchor.constraint(equalTo: lines.widthAnchor),
+            detail.widthAnchor.constraint(lessThanOrEqualTo: lines.widthAnchor),
+            hint.widthAnchor.constraint(lessThanOrEqualTo: lines.widthAnchor),
             open.leadingAnchor.constraint(equalTo: box.leadingAnchor), open.trailingAnchor.constraint(equalTo: box.trailingAnchor),
             open.topAnchor.constraint(equalTo: box.topAnchor), open.bottomAnchor.constraint(equalTo: box.bottomAnchor)
         ])
@@ -272,6 +285,18 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         if case .host(let card) = target { return card }
         return nil
     }
+    func fit(width: CGFloat) {
+        // The border, leading margin, icon and trailing action sit outside the text column.
+        let available = width - 2 * borderWidth - 12 - 24 - gap - (entry == nil ? 12 : 36)
+        let below = moke_route_below(available, detail.intrinsicContentSize.width,
+                                     hint.isHidden ? 0 : hint.intrinsicContentSize.width, gap) != 0
+        guard below != (addressLine.orientation == .vertical) else { return }
+        addressLine.orientation = below ? .vertical : .horizontal
+        addressLine.alignment = below ? .leading : .centerY
+        addressLine.spacing = below ? 1 : gap
+        hint.alignment = below ? .left : .right
+    }
+
     @objc private func showMenu(_ sender: NSButton) {
         sender.menu?.popUp(positioning: nil, at: NSPoint(x: 0, y: 0), in: sender)
     }
@@ -1246,6 +1271,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
             group.heading.frame = NSRect(x: inset + CGFloat(col) * (cardWidth + 8), y: y,
                                          width: CGFloat(span) * (cardWidth + 8) - 8, height: 20)
             for (offset, card) in group.items.enumerated() {
+                card.fit(width: cardWidth)
                 card.frame = NSRect(x: inset + CGFloat(col + offset % span) * (cardWidth + 8),
                                     y: y + 26 + CGFloat(offset / span) * 72, width: cardWidth, height: 64)
                 bottom = max(bottom, card.frame.maxY + 22)
