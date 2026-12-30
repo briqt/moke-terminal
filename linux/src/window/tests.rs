@@ -2116,15 +2116,25 @@ fn hosts_parity() {
     };
     wait_for_write("Prod Bastion Remote");
     c.name.set_text("Prod Bastion Draft");
+    ui.window.set_default_size(760, 420);
+    let editor = c.conflict_box.ancestor(gtk::ScrolledWindow::static_type())
+        .and_downcast::<gtk::ScrolledWindow>().unwrap();
+    let scroll = editor.vadjustment();
+    until("scrollable editor", || scroll.upper() > scroll.page_size());
+    scroll.set_value(scroll.upper());
+    assert!(scroll.value() > 0.);
     c.save.emit_clicked();
     until("conflict box shown", || {
         c.conflict_box.is_visible() && c.conflict_blocked.get() && !c.save.is_sensitive()
     });
+    assert_eq!(scroll.value(), 0., "conflict should be visible");
     let refresh_label = tr("Refresh", "刷新");
     let refresh = find_widget::<gtk::Button>(c.conflict_box.upcast_ref(), &|b| {
         b.label().is_some_and(|t| t == refresh_label)
     })
     .unwrap();
+    scroll.set_value(scroll.upper());
+    assert!(scroll.value() > 0.);
     refresh.emit_clicked();
     let keep_label = tr("Keep current changes", "保留当前修改");
     until("conflict comparison rendered", || {
@@ -2133,6 +2143,8 @@ fn hosts_parity() {
         })
         .is_some()
     });
+    assert_eq!(scroll.value(), 0., "merged details should be visible");
+    ui.window.set_default_size(1280, 760);
     let mut conflict_texts = Vec::new();
     all_labels(c.conflict_box.upcast_ref(), &mut conflict_texts);
     assert!(
