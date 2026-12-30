@@ -243,6 +243,7 @@ func label(_ key: String) -> String { NSLocalizedString(key, bundle: .moke, comm
         outline.outlineTableColumn = column
         outline.headerView = nil
         outline.style = .inset
+        outline.floatsGroupRows = false
         outline.target = self
         outline.doubleAction = #selector(doubleClick)
         outline.context = { [weak self] row in
@@ -261,12 +262,14 @@ func label(_ key: String) -> String { NSLocalizedString(key, bundle: .moke, comm
         hosts.imagePosition = .imageLeading
         hosts.alignment = .left
         hosts.bezelStyle = .inline
+        hosts.font = .systemFont(ofSize: 13, weight: .medium)
         hosts.setButtonType(.toggle)
         hosts.target = self
         hosts.action = #selector(openHosts)
         let columnView = NSStackView(views: [hosts, scroll])
         columnView.orientation = .vertical
         columnView.spacing = 4
+        columnView.edgeInsets = NSEdgeInsets(top: 8, left: 0, bottom: 0, right: 0)
         columnView.alignment = .centerX
         hosts.widthAnchor.constraint(equalTo: columnView.widthAnchor, constant: -20).isActive = true
         hosts.heightAnchor.constraint(equalToConstant: 30).isActive = true
