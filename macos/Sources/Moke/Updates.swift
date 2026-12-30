@@ -201,64 +201,134 @@ private enum UpdateHTTP {
 
     private func show(_ page: Payload, in parent: NSWindow) {
         guard let url = URL(string: page.string("page")) else { return }
-        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 482, height: 330),
+        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 482, height: 170),
                             styleMask: [.titled], backing: .buffered, defer: false)
         panel.title = page.string("title")
-        let line = NSTextField(labelWithString: page.string("line"))
-        line.textColor = .secondaryLabelColor
-        let body = NSTextView.scrollableTextView()
-        body.hasVerticalScroller = true
-        let text = body.documentView as! NSTextView
-        text.isEditable = false
-        text.drawsBackground = false
-        body.drawsBackground = false
-        text.string = page.string("loading")
+        panel.titleVisibility = .hidden
         let close = HostButton(label("close")) { [weak panel] in if let panel { parent.endSheet(panel) } }
         close.keyEquivalent = "\u{1b}"
         let download = HostButton(page.string("download")) { close.invoke(); NSWorkspace.shared.open(url) }
         download.keyEquivalent = "\r"
-        let expand = HostButton("▸ " + page.string("log"))
-        expand.setButtonType(.pushOnPushOff)
-        let notes = HostButton(page.string("notes")) { NSWorkspace.shared.open(url) }
-        expand.isHidden = true
-        notes.isHidden = true
-        let footer = NSStackView(views: [expand, notes, NSView(), close, download])
-        let stack = NSStackView(views: [line, body, footer])
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 14
-        stack.edgeInsets = NSEdgeInsets(top: 20, left: 22, bottom: 20, right: 22)
-        for child in [body, footer] as [NSView] {
-            child.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -44).isActive = true
-        }
-        panel.contentView = stack
-        panel.setContentSize(NSSize(width: 482, height: 330))
-        let task = Task { [language, expand] in
+        let content = ReleasePanel(page, url: url, buttons: [close, download])
+        panel.contentView = content
+        content.fit()
+        let task = Task { [language] in
             let result = await Self.ask(["ask":"details","tag":page.string("tag"),"language":language])
             guard !Task.isCancelled else { return }
-            let size = min(result.number("bytes"), UInt64(Int64.max))
-            if size > 0 { line.stringValue += " · " + ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file) }
-            let data = result["notes"] as? Payload
-            let summary = data?["summary"] as? [String] ?? []
-            let groups = data?["changes"] as? [Payload] ?? []
-            let missing = result["package"] as? Bool == false ? [page.string("missing")] : []
-            let intro = (missing + summary.map { "•  " + $0 }).joined(separator: "\n\n")
-            notes.isHidden = data != nil
-            expand.isHidden = groups.isEmpty
-            text.string = intro
-            text.font = .systemFont(ofSize: NSFont.systemFontSize)
-            text.textColor = .labelColor
-            expand.invoke = { [weak expand] in
-                let open = expand?.state == .on
-                expand?.title = (open ? "▾ " : "▸ ") + page.string("log")
-                let sections = groups.map { group in
-                    ([group.string("title")] + (group["items"] as? [String] ?? []).map { "•  " + $0 }).joined(separator: "\n")
-                }
-                text.string = open ? ([intro] + sections).joined(separator: "\n\n") : intro
-                text.scrollRangeToVisible(NSRange(location: open ? intro.utf16.count : 0, length: 0))
-            }
+            content.display(result)
         }
         parent.beginSheet(panel) { _ in task.cancel() }
         panel.makeFirstResponder(download)
+    }
+}
+
+@MainActor private final class ReleasePanel: NSStackView {
+    private final class Document: NSStackView {
+        override var isFlipped: Bool { true }
+    }
+
+    private let page: Payload
+    private let url: URL
+    private let line: NSTextField
+    private let body = NSScrollView()
+    private let document = Document()
+    private var bodyHeight: NSLayoutConstraint!
+    private let width: CGFloat = 438
+
+    init(_ page: Payload, url: URL, buttons: [NSButton]) {
+        self.page = page
+        self.url = url
+        line = NSTextField(labelWithString: page.string("line"))
+        super.init(frame: .zero)
+        orientation = .vertical
+        alignment = .leading
+        spacing = 14
+        edgeInsets = NSEdgeInsets(top: 18, left: 22, bottom: 20, right: 22)
+        let title = NSTextField(labelWithString: page.string("title"))
+        title.font = .systemFont(ofSize: 18, weight: .semibold)
+        line.textColor = .secondaryLabelColor
+        let header = NSStackView(views: [title, line])
+        header.orientation = .vertical
+        header.alignment = .leading
+        header.spacing = 5
+        addArrangedSubview(header)
+
+        document.orientation = .vertical
+        document.alignment = .leading
+        document.spacing = 10
+        document.edgeInsets = NSEdgeInsets(top: 3, left: 3, bottom: 3, right: 0)
+        document.widthAnchor.constraint(equalToConstant: width - 16).isActive = true
+        body.documentView = document
+        body.drawsBackground = false
+        body.autohidesScrollers = true
+        body.hasHorizontalScroller = false
+        addArrangedSubview(body)
+        body.widthAnchor.constraint(equalToConstant: width).isActive = true
+        bodyHeight = body.heightAnchor.constraint(equalToConstant: 24)
+        bodyHeight.isActive = true
+        let footer = NSStackView(views: [NSView()] + buttons)
+        footer.widthAnchor.constraint(equalToConstant: width).isActive = true
+        addArrangedSubview(footer)
+        append(page.string("loading"))
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    private func append(_ value: String, heading: Bool = false) {
+        let label = NSTextField(wrappingLabelWithString: value)
+        label.preferredMaxLayoutWidth = width - 19
+        label.widthAnchor.constraint(equalToConstant: width - 19).isActive = true
+        label.isSelectable = true
+        if heading { label.font = .boldSystemFont(ofSize: NSFont.systemFontSize) }
+        document.addArrangedSubview(label)
+    }
+
+    func fit() {
+        guard let panel = window else { return }
+        let height = ceil(document.fittingSize.height)
+        let cap = min(400, (panel.screen?.visibleFrame.height ?? 800) * 0.5)
+        document.setFrameSize(NSSize(width: width - 16, height: height))
+        body.hasVerticalScroller = height > cap
+        bodyHeight.constant = min(cap, height)
+        panel.setContentSize(NSSize(width: width + 44, height: ceil(fittingSize.height)))
+        layoutSubtreeIfNeeded()
+    }
+
+    func display(_ result: Payload) {
+        let size = min(result.number("bytes"), UInt64(Int64.max))
+        if size > 0 { line.stringValue += " · " + ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file) }
+        for child in document.arrangedSubviews { child.removeFromSuperview() }
+        if result["package"] as? Bool == false { append(page.string("missing")) }
+        guard let data = result["notes"] as? Payload else {
+            document.addArrangedSubview(HostButton(page.string("notes")) { [url] in NSWorkspace.shared.open(url) })
+            fit()
+            return
+        }
+        for item in data["summary"] as? [String] ?? [] { append("•  " + item) }
+        if let groups = data["changes"] as? [Payload], !groups.isEmpty {
+            let expand = HostButton("▸ " + page.string("log"))
+            expand.setButtonType(.pushOnPushOff)
+            expand.invoke = { [weak self, weak expand] in
+                guard let self, let expand else { return }
+                let open = expand.state == .on
+                expand.title = (open ? "▾ " : "▸ ") + self.page.string("log")
+                if open {
+                    for group in groups {
+                        self.append(group.string("title"), heading: true)
+                        for item in group["items"] as? [String] ?? [] { self.append("•  " + item) }
+                    }
+                } else {
+                    while let last = self.document.arrangedSubviews.last, last !== expand {
+                        last.removeFromSuperview()
+                    }
+                }
+                self.fit()
+                if open && self.body.hasVerticalScroller {
+                    self.document.scroll(NSPoint(x: 0, y: expand.frame.minY))
+                }
+            }
+            document.addArrangedSubview(expand)
+        }
+        fit()
     }
 }
