@@ -94,15 +94,18 @@ object UpdateChecker {
     }
 
     internal suspend fun contents(tag: String, client: OkHttpClient = http): ReleaseContents? =
-        contentsRequest(tag)?.let { client.panelFile(it) }?.let { releaseContents(it, tag) }
+        contentsRequest(tag)?.let { client.read(it) { json -> releaseContents(json, tag) } }
 
     internal suspend fun notes(
         tag: String, contents: ReleaseContents?, language: String, client: OkHttpClient = http,
-    ): ReleaseNotes? = notesRequest(tag, contents)?.let { client.panelFile(it) }?.let { releaseNotes(it, tag, language) }
+    ): ReleaseNotes? = notesRequest(tag, contents)?.let { client.read(it) { json -> releaseNotes(json, tag, language) } }
 
-    /** Reads what the panel can do without. */
-    private suspend fun OkHttpClient.panelFile(request: UpdateRequest): String? = withContext(Dispatchers.IO) {
-        (withTimeoutOrNull(12_000) { reply(request) } as? UpdateReply.Answer)?.takeIf { it.status.toInt() in 200..299 }?.text
+    /** Reads what the panel can do without. The text can be long, so [parse] stays off the caller's thread as well. */
+    internal suspend fun <T> OkHttpClient.read(request: UpdateRequest, parse: (String) -> T?): T? = withContext(Dispatchers.IO) {
+        withTimeoutOrNull(12_000) {
+            (reply(request) as? UpdateReply.Answer)?.takeIf { it.status.toInt() in 200..299 }
+                ?.let { runCatching { parse(it.text) }.getOrNull() }
+        }
     }
 
     private suspend fun OkHttpClient.reply(request: UpdateRequest): UpdateReply = try {

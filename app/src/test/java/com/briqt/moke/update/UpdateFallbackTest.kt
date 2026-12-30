@@ -7,7 +7,11 @@ import com.briqt.moke.localized
 import java.io.IOException
 import java.net.ProxySelector
 import java.net.SocketAddress
+import java.net.SocketTimeoutException
 import java.net.URI
+import java.net.UnknownHostException
+import java.security.cert.CertificateException
+import javax.net.ssl.SSLHandshakeException
 import kotlinx.coroutines.runBlocking
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
@@ -63,6 +67,8 @@ class UpdateFallbackTest {
             assertEquals(expected[i] != "$releases/latest", chain.followRedirects)
             assertFalse(chain.followSslRedirects)
             assertSame(ProxySelector.getDefault(), chain.proxySelector)
+            assertEquals("moke-terminal", chain.request().header("User-Agent"))
+            assertEquals("application/vnd.github+json".takeIf { i == 0 }, chain.request().header("Accept"))
         }
         return result
     }
@@ -72,6 +78,20 @@ class UpdateFallbackTest {
         assertEquals(UpdateStatus.UpToDate("1.0.0"), check(200, false, json))
         assertEquals(UpdateStatus.Failed(app.localized(R.string.update_none)), check(404, false))
         assertEquals(UpdateStatus.Failed(app.localized(R.string.sync_err_server, 500)), check(500, true))
+    }
+
+    @Test fun aRequestWithoutAnAnswerSaysWhyAndIsNotRepeated() {
+        for ((error, text) in listOf(
+            SocketTimeoutException() to R.string.update_timeout,
+            SSLHandshakeException("").initCause(CertificateException()) to R.string.sync_err_certificate,
+            UnknownHostException() to R.string.sync_err_network,
+        )) {
+            var calls = 0
+            val client = OkHttpClient.Builder().addInterceptor { calls++; throw error }.build()
+            val result = runBlocking { UpdateChecker.check("1.0.0", app, false, client) }
+            assertEquals(UpdateStatus.Failed(app.localized(text)), result)
+            assertEquals(1, calls)
+        }
     }
 
     @Test fun theListIsPickedByVersionNotByOrder() {

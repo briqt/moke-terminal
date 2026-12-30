@@ -4,6 +4,7 @@ import android.app.Application
 import com.briqt.moke.core.uniffi.ReleaseChanges
 import com.briqt.moke.core.uniffi.ReleaseContents
 import com.briqt.moke.core.uniffi.ReleaseNotes
+import com.briqt.moke.core.uniffi.contentsRequest
 import java.io.IOException
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
@@ -12,6 +13,7 @@ import okhttp3.Response
 import okhttp3.ResponseBody.Companion.asResponseBody
 import okio.Buffer
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -66,6 +68,16 @@ class ReleaseNotesTest {
         val english = ReleaseNotes(listOf("**Literal**"), listOf(ReleaseChanges("Fixed", listOf("A", "B"))))
         assertEquals(english, UpdateChecker.notes(tag, null, "de-DE", client))
         assertEquals(listOf(metadata, metadata, attachment, attachment), calls)
+    }
+
+    /** The list of files can have megabytes, and the panel asks from the main thread. */
+    @Test fun aTextIsNotParsedOnTheThreadThatAsks() = runBlocking {
+        val request = checkNotNull(contentsRequest(tag))
+        var parsing: Thread? = null
+        val read = with(UpdateChecker) { client { "text" }.read(request) { parsing = Thread.currentThread(); it } }
+        assertEquals("text", read)
+        assertNotSame(Thread.currentThread(), checkNotNull(parsing))
+        assertNull(with(UpdateChecker) { client { "text" }.read<String>(request) { error("Unreadable") } })
     }
 
     @Test fun brokenOrOversizedNotesAreLeftOut() = runBlocking {
