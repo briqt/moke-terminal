@@ -434,7 +434,11 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         back.keyEquivalent = "\u{1b}"
         let add = HostButton(label("addHost")) { [weak self] in self?.edit(nil) }
         add.isEnabled = false
-        tools = [back,add]
+        let networks = HostButton(label("networks")) { [weak self] in
+            guard let self, let window else { return }
+            NetworkSheet(host).present(on: window, finished: { [weak self] in self?.refreshSource() })
+        }
+        tools = [back,networks,add]
         tools.forEach { document.addSubview($0) }
         status.stringValue = label("loading")
         needsLayout = true
@@ -462,7 +466,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
             guard reply.ok, let saved = reply.data["hosts"] as? [Payload], saved.allSatisfy(\.isSavedHost) else {
                 status.stringValue = hostError(reply.string("code"), defaultKey: "read")
                 let retry = HostButton(label("retry")) { [weak self] in self?.reload() }
-                tools = [back,retry]
+                tools = [back,networks,retry]
                 add.removeFromSuperview()
                 document.addSubview(retry)
                 needsLayout = true

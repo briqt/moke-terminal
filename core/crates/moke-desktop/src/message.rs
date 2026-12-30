@@ -25,6 +25,221 @@ pub fn text(code: &str, chinese: bool) -> Option<&'static str> {
 }
 
 const TEXTS: &[Entry] = &[
+    // Built-in networks.
+    Entry(
+        &["network.read", "networkRead", "loginStoreUnreadable"],
+        "无法读取网络资料，原数据已保留。",
+        "Couldn't read the saved networks. The data has been kept.",
+    ),
+    Entry(
+        &["networkMissing"],
+        "所选网络已删除，请重新选择。",
+        "The selected network was deleted. Choose another.",
+    ),
+    Entry(
+        &["network.conflict", "network.stale", "loginStoreConflict"],
+        "网络已更改，请重新打开。",
+        "This network changed. Open it again.",
+    ),
+    Entry(
+        &["network.write", "loginStoreIo", "loginStoreEncryption"],
+        "无法保存网络，请检查安全存储。",
+        "Couldn't save the network. Check secure storage.",
+    ),
+    Entry(
+        &["network.unconfirmed"],
+        "无法确认操作结果，请返回列表查看网络及登录状态。",
+        "Couldn't confirm the result. Check the network and login status in the list.",
+    ),
+    Entry(
+        &["network.offline"],
+        "本机已退出，但未能通知控制服务器。请在管理控制台移除本机。",
+        "This device logged out, but the control server could not be notified. Remove this device in the admin console.",
+    ),
+    Entry(
+        &["network.duplicateNetwork", "loginStoreDuplicate"],
+        "已有同名网络。",
+        "A network with this name already exists.",
+    ),
+    Entry(
+        &["network.limit", "loginStoreLimit"],
+        "Tailscale 网络已达上限。",
+        "The Tailscale network limit has been reached.",
+    ),
+    Entry(&["network.nameRequired"], "请填写名称。", "Enter a name."),
+    Entry(
+        &["network.control"],
+        "请填写有效的 HTTPS 地址，不能包含用户名、密码、? 或 #。",
+        "Enter a valid HTTPS URL without credentials, a query or a fragment.",
+    ),
+    Entry(
+        &["network.authKey"],
+        "请填写有效的认证密钥，不能包含空格或换行。",
+        "Enter a valid auth key without spaces or line breaks.",
+    ),
+    Entry(
+        &["network.device"],
+        "设备名过长或含无效字符。",
+        "The device name is too long or contains invalid characters.",
+    ),
+    Entry(
+        &["network.proxyUser"],
+        "代理用户名过长或含无效字符。",
+        "The proxy username is too long or contains invalid characters.",
+    ),
+    Entry(
+        &["network.proxyPassword"],
+        "代理密码过长或含无效字符。",
+        "The proxy password is too long or contains invalid characters.",
+    ),
+    Entry(
+        &["network.ca"],
+        "请填写有效的 PEM 证书，或留空。",
+        "Enter a valid PEM certificate or leave it blank.",
+    ),
+    Entry(
+        &["network.proxyCredentials"],
+        "代理地址、用户名或证书已更改，请重新填写密码。",
+        "The proxy endpoint, username or certificate changed. Enter the password again.",
+    ),
+    Entry(
+        &["network.browser"],
+        "无法打开授权页，请重试。",
+        "Couldn't open the authorization page. Try again.",
+    ),
+    Entry(
+        &[
+            "network.failed",
+            "bridgeLost",
+            "NOT_STARTED",
+            "NOT_INITIALIZED",
+        ],
+        "内置网络不可用，请重新启动应用。",
+        "Built-in networking is unavailable. Restart the app.",
+    ),
+    Entry(
+        &["network.inUse"],
+        "请先关闭使用此网络的会话。",
+        "Close the sessions using this network first.",
+    ),
+    Entry(
+        &["network.loginPaused"],
+        "网络已保存，请稍后重试登录。",
+        "Network saved. Try logging in again later.",
+    ),
+    Entry(
+        &["NEEDS_LOGIN"],
+        "请先登录所选网络。",
+        "Log in to the selected network first.",
+    ),
+    Entry(
+        &["NEEDS_MACHINE_AUTH"],
+        "等待管理员批准本机加入网络。",
+        "Waiting for an administrator to approve this device.",
+    ),
+    Entry(
+        &["LOGIN_EXPIRED"],
+        "网络登录已过期，请重新登录。",
+        "Network login expired. Log in again.",
+    ),
+    Entry(
+        &["REGISTRATION_REFUSED"],
+        "控制服务器拒绝添加本机，请检查认证密钥或设备审批设置。",
+        "The control server refused this device. Check the auth key or device approval settings.",
+    ),
+    Entry(
+        &["CONTROL_CHANGED"],
+        "控制服务器已更改，请检查网络设置。",
+        "The control server changed. Check the network settings.",
+    ),
+    Entry(
+        &["NOT_READY"],
+        "暂时无法连接控制服务器。",
+        "The control server is temporarily unavailable.",
+    ),
+    Entry(
+        &["NOT_IN_TAILNET", "NAME_NOT_FOUND"],
+        "在所选网络中找不到目标设备。",
+        "Device not found in the selected network.",
+    ),
+    Entry(
+        &["PROXY_AUTH"],
+        "代理认证失败，请检查用户名和密码。",
+        "Proxy authentication failed. Check the username and password.",
+    ),
+    Entry(
+        &["PROXY_TLS"],
+        "无法验证代理证书。",
+        "Couldn't verify the proxy certificate.",
+    ),
+    Entry(
+        &["PROXY_UNREACHABLE"],
+        "无法连接代理。",
+        "Couldn't reach the proxy.",
+    ),
+    Entry(
+        &["PROXY_REFUSED"],
+        "代理拒绝连接。",
+        "The proxy refused the connection.",
+    ),
+    Entry(
+        &["PROXY_NO_UDP"],
+        "代理不支持 UDP，无法使用 mosh。",
+        "This proxy does not support UDP, which mosh requires.",
+    ),
+    Entry(
+        &["network.BUSY", "network.LIMIT"],
+        "网络暂时不可用，请稍后重试。",
+        "Network temporarily unavailable. Try again later.",
+    ),
+    Entry(
+        &["network.checking", "checking"],
+        "正在检查网络。",
+        "Checking network.",
+    ),
+    Entry(
+        &["network.waitingBrowser"],
+        "请在浏览器中完成登录。",
+        "Complete login in your browser.",
+    ),
+    Entry(&["network.connecting"], "正在连接。", "Connecting."),
+    Entry(&["network.notLoggedIn"], "尚未登录。", "Not logged in."),
+    Entry(&["network.expired"], "登录已过期。", "Login expired."),
+    Entry(
+        &["network.active", "network.loggedIn"],
+        "已登录。",
+        "Logged in.",
+    ),
+    Entry(
+        &["network.waitingApproval"],
+        "等待管理员批准本机加入网络。",
+        "Waiting for an administrator to approve this device.",
+    ),
+    Entry(
+        &["network.removal"],
+        "使用此网络的会话将关闭。主机配置会保留，重新连接前需改选网络。",
+        "Sessions using this network will close. Saved hosts will need another network to reconnect.",
+    ),
+    Entry(
+        &["network.logout"],
+        "使用此网络的会话将关闭，本机将退出此网络。",
+        "Sessions using this network will close and this device will log out.",
+    ),
+    Entry(
+        &["network.noUdp"],
+        "此代理不支持 mosh。",
+        "This proxy does not support mosh.",
+    ),
+    Entry(
+        &["network.udp"],
+        "使用 mosh 需要代理支持 UDP 转发。",
+        "The proxy must support UDP forwarding to use mosh.",
+    ),
+    Entry(
+        &["network.plain"],
+        "HTTP 代理的认证信息以明文传输。",
+        "HTTP proxy credentials are sent in plain text.",
+    ),
     // Reaching the host.
     // Without evidence of the cause, no cause is given.
     Entry(&["connect", "protocol"], "连接失败。", "Connection failed."),

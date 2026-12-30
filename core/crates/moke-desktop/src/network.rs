@@ -424,7 +424,8 @@ impl Networks {
             .into_iter()
             .map(|item| {
                 json!({"id":item.network,"running":item.running,"leases":item.leases,
-                "phase":item.phase.map(phase),"loggedIn":item.logged_in,"expired":item.expired,
+                "phase":item.phase.map(phase),
+                "actions":item.phase.map(actions),"loggedIn":item.logged_in,"expired":item.expired,
                 "node":item.node.map(|(_,node)|json!({
                     "loginName":node.login_name,"tailnet":node.tailnet,"ips":node.ips
                 })),
@@ -492,6 +493,16 @@ fn login(view: LoginView) -> Value {
     }
     .into();
     result
+}
+
+fn actions(phase: TailnetPhase) -> Value {
+    use TailnetPhase::*;
+    let pending = matches!(phase, Connecting | WaitingBrowser | WaitingApproval);
+    json!({
+        "edit":phase == NotLoggedIn, "login":matches!(phase, NotLoggedIn | Expired),
+        "save":phase != Checking && !pending, "cancel":pending,
+        "browser":phase == WaitingBrowser, "logout":matches!(phase, LoggedIn | Active)
+    })
 }
 
 fn phase(value: TailnetPhase) -> &'static str {

@@ -315,6 +315,7 @@ impl Window {
     pub(super) fn setup(self: &Rc<Self>) {
         self.install_keys();
         self.install_hosts();
+        self.controls.form.prepend(&self.network_button());
         let side = adw::ToolbarView::new();
         let header = adw::HeaderBar::new();
         header.set_title_widget(Some(&adw::WindowTitle::new(tr("Sessions", "会话"), "")));

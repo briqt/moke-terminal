@@ -96,15 +96,16 @@ public sealed partial class MainWindow
                 string key = $"{phase}/{state}/{attempt}/{error}/{identity}/{addresses}";
                 if (previous == key) return;
                 previous = key;
-                bool canLogIn = phase is "notLoggedIn" or "expired" || row.Flag("invalidControl");
-                bool canEdit = phase == "notLoggedIn" || row.Flag("invalidControl");
+                var actions = live.Field("actions");
+                bool canLogIn = !existing || actions.Flag("login") || row.Flag("invalidControl");
+                bool canEdit = !existing || actions.Flag("edit") || row.Flag("invalidControl");
                 official.IsEnabled = control.IsEnabled = canEdit;
                 locked.Visibility = canEdit ? Visibility.Collapsed : Visibility.Visible;
                 login.Visibility = method.Visibility = canLogIn ? Visibility.Visible : Visibility.Collapsed;
                 save.Style = canLogIn ? null : StyleFor("AccentButtonStyle");
                 if (error.Length != 0) secret.Password = "";
                 ShowSecret(canLogIn && sendSecret());
-                save.IsEnabled = phase is not ("checking" or "connecting" or "waitingBrowser" or "waitingApproval");
+                save.IsEnabled = !existing || actions.Flag("save");
                 status.Children.Clear();
                 if (existing) status.Children.Add(NetworkNote(state.Length != 0 ? state : Strings.Net("net_state_checking")));
                 if (phase == "waitingApproval")
@@ -117,15 +118,15 @@ public sealed partial class MainWindow
                     if (!host.Send("networkCancel", args: new() { ["id"] = id, ["attempt"] = attempt },
                         complete: _ => RefreshNetworkState())) Error("busy");
                 }
-                if (phase == "waitingBrowser")
+                if (actions.Flag("browser"))
                 {
                     status.Children.Add(NetworkNote(Strings.Net("net_return_after_login")));
                     status.Children.Add(NetworkAction(Strings.Net("action_reopen_login"), () => OpenLogin(id, attempt, false, ticket)));
                     OpenLogin(id, attempt, true, ticket);
                 }
-                if (phase is "connecting" or "waitingBrowser" or "waitingApproval")
+                if (actions.Flag("cancel"))
                     status.Children.Add(NetworkAction(Strings.Net("action_cancel_login"), Cancel));
-                if (phase is "active" or "loggedIn")
+                if (actions.Flag("logout"))
                 {
                     if (identity.Length != 0) status.Children.Add(NetworkNote(identity));
                     if (addresses.Length != 0) status.Children.Add(new TextBlock

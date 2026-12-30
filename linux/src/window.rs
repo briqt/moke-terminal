@@ -12,6 +12,7 @@ mod keys;
 mod launcher;
 mod links;
 mod marks;
+mod network;
 mod operations;
 mod pointer;
 mod remote;
@@ -156,6 +157,7 @@ pub struct Window {
     saving: Cell<Option<(u64, bool)>>,
     listing: Cell<Option<u64>>,
     launcher: RefCell<Option<launcher::Launcher>>,
+    networks: network::Networks,
     profile: Option<Profile>,
     checking: Cell<Option<(u64, u64, bool)>>,
     clearing: Cell<Option<(u64, Focus)>>,
@@ -310,6 +312,7 @@ impl Window {
             saving: Cell::default(),
             listing: Cell::default(),
             launcher: RefCell::default(),
+            networks: Default::default(),
             profile,
             checking: Cell::default(),
             clearing: Cell::default(),
@@ -980,6 +983,7 @@ impl Window {
         }
         if self.close_result(id, &event)
             || self.control_result(id, &event)
+            || self.network_result(id, &event)
             || self.launcher_result(id, &event)
             || self.hosts_shells_result(id, &event)
             || self.setting_result(id, &event)
