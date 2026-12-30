@@ -15,11 +15,6 @@ extension NSSecureTextField {
 // The host draft remains in its parent editor while key changes commit
 // independently. Only public summaries survive the operation.
 @MainActor final class Credentials: NSStackView, NSTextFieldDelegate {
-    static let labelWidth = [
-        "authMethod", "startupCommand", "jumpHost", "address", "hostName", "user",
-        "keyLabel", "keyMethod", "passphrase", "protocol", "telnetCharset",
-        "telnetBackspace", "loginCommand", "forwardPorts", "multiplexer"
-    ].map { NSTextField(labelWithString: label($0)).fittingSize.width }.max() ?? 0
     private let host: Host
     private let authGrid: NSGridView
     private let jumpGrid: NSGridView
@@ -62,8 +57,8 @@ extension NSSecureTextField {
         jumpGrid = jumpRow
         super.init(frame: .zero)
         orientation = .vertical
-        alignment = .leading
-        spacing = 10
+        alignment = .trailing
+        spacing = 8
         for (code, key) in [("password", "password"), ("key", "privateKey"), ("agent", "agent")] {
             auth.addItem(withTitle: label(key))
             auth.lastItem?.representedObject = code
@@ -84,12 +79,8 @@ extension NSSecureTextField {
         jump.target = self
         jump.action = #selector(jumpChanged)
         populateJumpCandidates(candidates, selecting: originalJumpID)
-        for grid in [authGrid, jumpGrid] {
-            grid.column(at: 0).width = Self.labelWidth
-            grid.column(at: 0).xPlacement = .trailing
-            grid.column(at: 1).xPlacement = .fill
-            grid.rowSpacing = 10
-        }
+        HostFormLayout.align(authGrid)
+        HostFormLayout.align(jumpGrid)
         addFullWidth(authGrid)
         password.delegate = self
         password.setAccessibilityLabel(label("password"))
@@ -98,8 +89,7 @@ extension NSSecureTextField {
         password.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let secretRow = NSStackView(views: [password, clearPassword])
         let passwordGrid = NSGridView(views: [[NSGridCell.emptyContentView, secretRow]])
-        passwordGrid.column(at: 0).width = Self.labelWidth
-        passwordGrid.column(at: 1).xPlacement = .fill
+        HostFormLayout.align(passwordGrid)
         passwordLine.addArrangedSubview(passwordGrid)
         passwordGrid.widthAnchor.constraint(equalTo: passwordLine.widthAnchor).isActive = true
         clearPassword.target = self
@@ -120,8 +110,8 @@ extension NSSecureTextField {
             text.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         }
         keyInfo.textColor = .secondaryLabelColor
-        addFullWidth(options)
-        addFullWidth(message)
+        addFullWidth(options, inset: HostFormLayout.inputInset)
+        addFullWidth(message, inset: HostFormLayout.inputInset)
         addFullWidth(jumpGrid)
         add.invoke = { [weak self] in self?.addKey() }
         copy.invoke = { [weak self] in self?.copyPublic() }
@@ -237,9 +227,9 @@ extension NSSecureTextField {
         }
     }
 
-    private func addFullWidth(_ view: NSView) {
+    private func addFullWidth(_ view: NSView, inset: CGFloat = 0) {
         addArrangedSubview(view)
-        view.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
+        view.widthAnchor.constraint(equalTo: widthAnchor, constant: -inset).isActive = true
     }
 
     private var method: String? { auth.selectedItem?.representedObject as? String }
@@ -482,9 +472,7 @@ extension NSSecureTextField {
         if !ready { reload(); return }
         let stack = beginEditor("addKey")
         let name = NSTextField()
-        name.placeholderString = label("keyLabel")
         let secret = NSSecureTextField()
-        secret.placeholderString = label("passphrase")
         passphrase = secret
         let method = NSPopUpButton()
         name.setAccessibilityLabel(label("keyLabel"))
@@ -506,10 +494,7 @@ extension NSSecureTextField {
                                          [NSTextField(labelWithString:label("keyMethod")), method],
                                          [NSTextField(labelWithString:label("passphrase")), secret],
                                          [NSGridCell.emptyContentView, remember]])
-        controls.column(at: 0).width = Self.labelWidth
-        controls.column(at: 0).xPlacement = .trailing
-        controls.column(at: 1).xPlacement = .fill
-        controls.rowSpacing = 8
+        HostFormLayout.align(controls)
         stack.addArrangedSubview(controls)
         controls.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         let cancel = HostButton(label("cancel")) { [weak self] in self?.cancelEditor() }

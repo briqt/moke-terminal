@@ -37,11 +37,8 @@ import AppKit
         let actions = NSStackView(views: [devices, manage])
         addRow(with: [NSTextField(labelWithString: label("networks")), select])
         addRow(with: [NSGridCell.emptyContentView, actions])
-        column(at: 0).width = Credentials.labelWidth
-        column(at: 0).xPlacement = .trailing
-        column(at: 1).xPlacement = .fill
+        HostFormLayout.align(self)
         cell(atColumnIndex: 1, rowIndex: 1).xPlacement = .leading
-        rowSpacing = 10
         reload()
     }
     required init?(coder: NSCoder) { fatalError() }

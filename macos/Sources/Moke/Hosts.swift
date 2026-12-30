@@ -808,7 +808,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         }
         func field(_ key: String, _ value: String, placeholder: String? = nil) -> NSTextField {
             let field = NSTextField(string: value)
-            field.placeholderString = placeholder ?? label(key)
+            field.placeholderString = placeholder
             field.setAccessibilityLabel(label(key))
             field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             field.cell?.isScrollable = true
@@ -816,10 +816,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         }
         func makeGrid(_ rows: [(String, NSView)]) -> NSGridView {
             let grid = NSGridView(views: rows.map { [NSTextField(labelWithString: label($0.0)), $0.1] })
-            grid.column(at: 0).width = Credentials.labelWidth
-            grid.column(at: 0).xPlacement = .trailing
-            grid.column(at: 1).xPlacement = .fill
-            grid.rowSpacing = 10
+            HostFormLayout.align(grid)
             return grid
         }
 
@@ -903,19 +900,23 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         let sshOptionsGrid = makeGrid([("multiplexer", tmux), ("startupCommand", command), ("forwardPorts", forwards)])
         let telnetOptionsGrid = makeGrid([("telnetCharset", charset), ("telnetBackspace", backspace)])
         let loginGrid = makeGrid([("loginCommand", loginScroll)])
+        // A scroll view has no text baseline. Align its label with the first line.
+        loginGrid.rowAlignment = .none
+        loginGrid.yPlacement = .top
 
         let conflictBox = NSStackView()
         conflictBox.orientation = .vertical
         conflictBox.alignment = .leading
         conflictBox.spacing = 8
-        conflictBox.isHidden = true
+        let warning = HostFormLayout.accessory(conflictBox)
+        warning.isHidden = true
 
         let save = HostButton(label("save"))
         let dial = HostButton(label("saveConnect"))
         dial.keyEquivalent = "\r"
         let cancel = HostButton(label("cancel")) { [weak self] in self?.cancelHost() }
         cancel.keyEquivalent = "\u{1b}"
-        let buttons = NSStackView(views: [cancel, save, dial])
+        let buttons = NSStackView(views: [NSView(), cancel, save, dial])
         let note = NSTextField(wrappingLabelWithString: label("storage"))
         note.textColor = .secondaryLabelColor
         note.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -924,16 +925,18 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         let networks = NetworkPicker(host: host, draft: entry, address: address)
         networkPicker = networks
         networks.changed = { [weak self] in self?.routeCheck?(); self?.needsLayout = true }
-        let stack = NSStackView(views: [
-            conflictBox, basicGrid, telnetWarning, credentials, networks, moshJumpNote,
-            sshOptionsGrid, telnetOptionsGrid, loginGrid, note, buttons
-        ])
+        let basic = HostFormLayout.section("hostSection", [basicGrid, telnetWarning])
+        let access = HostFormLayout.section("hostAccess", [credentials, networks, moshJumpNote])
+        let session = HostFormLayout.section("hostSession", [sshOptionsGrid, telnetOptionsGrid, loginGrid])
+        note.font = .systemFont(ofSize: 12)
+        let storage = HostFormLayout.accessory(note)
+        let actions = HostFormLayout.accessory(buttons, actions: true)
+        let stack = NSStackView(views: [warning, basic, access, session, storage, actions])
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 14
-        for subview in [basicGrid, telnetWarning, credentials, networks, moshJumpNote,
-                        sshOptionsGrid, telnetOptionsGrid, loginGrid, conflictBox, note] as [NSView] {
-            subview.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        stack.spacing = 12
+        for row in stack.arrangedSubviews {
+            row.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         }
         installForm(stack)
 
@@ -942,12 +945,12 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         let isMosh = { proto.selectedSegment == 1 }
         draft.wasTelnet = isTelnet()
 
-        let updateSubmitButtons: () -> Void = { [weak self, weak credentials, weak save, weak dial, weak buttons, weak note] in
+        let updateSubmitButtons: () -> Void = { [weak self, weak credentials, weak save, weak dial, weak actions, weak storage] in
             guard let self, let credentials, self.credentials === credentials else { return }
             networks.viaJump = credentials.hasJumpHost
             let editingKey = credentials.editingKey
-            buttons?.isHidden = editingKey
-            note?.isHidden = editingKey
+            actions?.isHidden = editingKey
+            storage?.isHidden = editingKey
             moshJumpNote.isHidden = !(isMosh() && credentials.hasJumpHost)
             let allowed = !draft.blocked && credentials.canSubmit && self.ticket == nil
             save?.isEnabled = allowed
@@ -1060,7 +1063,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
 
         func clearConflict() {
             conflictBox.arrangedSubviews.forEach { $0.removeFromSuperview() }
-            conflictBox.isHidden = true
+            warning.isHidden = true
         }
 
         func showConflictWarning(_ code: String) {
@@ -1096,7 +1099,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
                         draft.blocked = true
                         conflictBox.addArrangedSubview(NSTextField(wrappingLabelWithString: label("deletedHost")))
                         conflictBox.addArrangedSubview(HostButton(label("importNew")) { keep(nil) })
-                        conflictBox.isHidden = false
+                        warning.isHidden = false
                         updateSubmitButtons()
                         return
                     }
@@ -1118,14 +1121,14 @@ private func formatLastConnection(_ millis: UInt64) -> String {
                     choices.spacing = 8
                     [title, details, choices].forEach { conflictBox.addArrangedSubview($0) }
                     details.widthAnchor.constraint(equalTo: conflictBox.widthAnchor).isActive = true
-                    conflictBox.isHidden = false
+                    warning.isHidden = false
                     updateSubmitButtons()
                 }
             }
             conflictBox.addArrangedSubview(msg)
             conflictBox.addArrangedSubview(refresh)
             msg.widthAnchor.constraint(equalTo: conflictBox.widthAnchor).isActive = true
-            conflictBox.isHidden = false
+            warning.isHidden = false
             updateSubmitButtons()
         }
 
@@ -1230,11 +1233,13 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         }
         window?.makeFirstResponder(cancel)
     }
+    private var formLimit: CGFloat { credentials == nil ? 480 : HostFormLayout.width }
+
     private func installForm(_ view: NSStackView) {
         form = view
         view.translatesAutoresizingMaskIntoConstraints = false
         document.addSubview(view)
-        formWidth = view.widthAnchor.constraint(equalToConstant: min(480, max(0, scroll.contentSize.width - 32)))
+        formWidth = view.widthAnchor.constraint(equalToConstant: min(formLimit, max(0, scroll.contentSize.width - 32)))
         formWidth?.isActive = true
         view.centerXAnchor.constraint(equalTo: document.centerXAnchor).isActive = true
         view.topAnchor.constraint(equalTo: document.topAnchor, constant: 78).isActive = true
@@ -1252,7 +1257,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         var y: CGFloat = 24
         heading.frame = NSRect(x: inset, y: y, width: available, height: 30)
         if let form {
-            let w = min(480, available)
+            let w = min(formLimit, available)
             formWidth?.constant = w
             heading.frame = NSRect(x: (width - w) / 2, y: y, width: w, height: 30)
             form.layoutSubtreeIfNeeded()
@@ -1270,8 +1275,10 @@ private func formatLastConnection(_ millis: UInt64) -> String {
             y += 44
         }
         if !status.stringValue.isEmpty {
-            let sx = form == nil ? inset : (width - min(480, available)) / 2
-            let sw = form == nil ? available : min(480, available)
+            let limit = min(formLimit, available)
+            let (offset, span) = credentials == nil ? (0, limit) : HostFormLayout.inputFrame(in: limit)
+            let sx = form == nil ? inset : (width - limit) / 2 + offset
+            let sw = form == nil ? available : span
             status.frame = NSRect(x: sx, y: y, width: sw, height: 40)
             y += 48
         } else { status.frame = .zero }

@@ -60,6 +60,9 @@
 "deleteNote" = "Delete this host? Open sessions will stay connected. This can't be undone.";
 "delete" = "Delete";
 "myHosts" = "Saved Hosts";
+"hostSection" = "Host";
+"hostAccess" = "Authentication and Jump Host";
+"hostSession" = "Session and Ports";
 "hostName" = "Name";
 "group" = "Group";
 "save" = "Save";

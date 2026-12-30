@@ -60,6 +60,9 @@
 "deleteNote" = "删除此主机？现有连接将保留。此操作无法撤销。";
 "delete" = "删除";
 "myHosts" = "已保存的主机";
+"hostSection" = "主机";
+"hostAccess" = "认证与跳板机";
+"hostSession" = "会话与端口";
 "hostName" = "名称";
 "group" = "分组";
 "save" = "保存";

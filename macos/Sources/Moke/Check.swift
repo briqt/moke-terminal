@@ -679,17 +679,18 @@ import Network
         workspace.split.view.layoutSubtreeIfNeeded()
         workspace.terminal.updateSize()
         try wait("compact") { workspace.side.isCollapsed && (workspace.terminal.image?.frame.cols ?? 120) < 80 }
-        func hostButtons() -> Int {
-            workspace.window.toolbar?.items.filter { $0.itemIdentifier.rawValue == "ssh" }.count ?? 0
+        func navigationItems() -> [String] {
+            (workspace.window.toolbar?.items ?? []).map { $0.itemIdentifier.rawValue }
+                .filter { ["chooseSession", "ssh", "current"].contains($0) }
         }
-        try require(hostButtons() == 1, "compact hosts button")
+        try require(navigationItems() == ["chooseSession", "ssh", "current"], "compact host button order")
         try capture(workspace, directory.appendingPathComponent("compact.png"))
         workspace.window.setContentSize(NSSize(width: 1233, height: 564))
         workspace.windowDidResize(Notification(name: NSWindow.didResizeNotification))
         workspace.split.view.layoutSubtreeIfNeeded()
         workspace.terminal.updateSize()
         try wait("wide") { !workspace.side.isCollapsed && (workspace.terminal.image?.frame.cols ?? 0) >= 80 }
-        try require(hostButtons() == 0, "hosts in the sidebar only")
+        try require(navigationItems() == ["chooseSession", "current"], "hosts in the sidebar only")
         log("Switch, late commit and return passed")
         try checkPasswordDismissal(workspace, original)
         for _ in workspace.rows.count..<6 {
@@ -1334,6 +1335,15 @@ import Network
             return match
         }
         guard let proto = all(editor, as: NSSegmentedControl.self).first else { throw Failure.failed("protocol control") }
+        let input = try field("address")
+        guard let caption = fields.first(where: { !$0.isEditable && $0.stringValue == label("address") }) else {
+            throw Failure.failed("address label")
+        }
+        func baseline(_ view: NSView) -> CGFloat {
+            view.convert(view.bounds, to: nil).maxY - view.firstBaselineOffsetFromTop
+        }
+        try require(abs(baseline(input) - baseline(caption)) <= 1 &&
+                    input.placeholderString != caption.stringValue, "host field alignment")
         let portField = try field("port")
         let userField = try field("user")
         try require(portField.stringValue == "22", "default ssh port")
