@@ -923,6 +923,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
                     }
                     let keepDraft = HostButton(label("keepDraft")) { [weak self] in
                         pinned = latest
+                        credentials.rebase(latest)
                         conflictBlocked = false
                         clearConflict()
                         self?.status.stringValue = ""

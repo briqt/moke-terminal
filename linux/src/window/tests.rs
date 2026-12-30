@@ -1537,14 +1537,14 @@ fn hosts_parity() {
     c.save.emit_clicked();
     until("invalid forward ports rejected", || c.invalid.is_visible());
     assert_eq!(c.invalid.text(), message("forwardPorts"));
-    assert!(c.change.text().is_empty(), "password wiped on submit");
-
-    c.change.set_text("initial-secret");
+    // What was typed stays for the next attempt when a host is not saved.
+    assert_eq!(c.change.text(), "initial-secret");
     c.forward_ports.set_text("5173, 8080");
     c.save.emit_clicked();
     until("saved prod bastion", || {
         !c.hosts.editing_page() && c.cards.borrow().iter().any(|h| h["name"] == "Prod Bastion")
     });
+    assert!(c.change.text().is_empty(), "password gone with the form");
     let prod = c
         .cards
         .borrow()
@@ -1649,7 +1649,7 @@ fn hosts_parity() {
         .jump_candidates
         .borrow()
         .iter()
-        .filter_map(|x| x.as_ref().and_then(|v| v["id"].as_str()).map(str::to_owned))
+        .map(|(id, _)| id.clone())
         .collect();
     assert!(jump_ids.contains(&prod["id"].as_str().unwrap().to_owned()));
     assert!(!jump_ids.contains(&switch["id"].as_str().unwrap().to_owned()));
@@ -1808,6 +1808,29 @@ fn hosts_parity() {
     assert_eq!(c.name.text(), "Prod Bastion Latest");
     assert_eq!(c.group.text(), "Infra");
     assert!(!c.conflict_blocked.get());
+
+    // 7. A list that arrives while a host is edited doesn't drop its deleted jump host.
+    c.hosts.editor_back.emit_clicked();
+    let card = |name: &str| {
+        let cards = c.cards.borrow();
+        cards.iter().find(|h| h["name"] == name).cloned()
+    };
+    ui.request_hosts_data();
+    until("latest hosts", || card("Prod Bastion Latest").is_some());
+    let mut gone = card("Prod Bastion Latest").unwrap();
+    gone["op"] = "deleteHost".into();
+    ui.request(gone).unwrap();
+    ui.request_hosts_data();
+    until("jump host deleted", || card("Prod Bastion Latest").is_none());
+    ui.open_editor(card("App Node"));
+    let deleted = c.keys.jump.selected();
+    assert!(c.keys.has_jump());
+    ui.request_hosts_data();
+    until("hosts listed while editing", || ui.listing.get().is_none());
+    assert_eq!(c.keys.jump.selected(), deleted);
+    assert_eq!(c.keys.selected_jump_id(), prod["id"].as_str().unwrap());
+    c.save.emit_clicked();
+    assert_eq!(c.invalid.text(), message("jumpMissing"));
 
     ui.shutdown();
     until("shutdown", || ui.host.drained());

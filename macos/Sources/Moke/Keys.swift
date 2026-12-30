@@ -36,8 +36,8 @@ extension NSSecureTextField {
     private let delete = HostButton(label("deleteKey"))
     private let message = NSTextField(wrappingLabelWithString: "")
     private let selfID: String
-    private let originalPasswordSaved: Bool
-    private let originalJumpID: String
+    private var originalPasswordSaved: Bool
+    private var originalJumpID: String
     private var routeMatches = true
     private var chosenID: String
     private var telnetMode: Bool
@@ -148,7 +148,9 @@ extension NSSecureTextField {
                 jump.menu?.addItem(item)
                 jump.select(item)
             } else {
+                // It keeps its place until another choice is made, but can't be saved.
                 jump.addItem(withTitle: label("jumpDeleted"))
+                jump.lastItem?.representedObject = via
                 jump.select(jump.lastItem)
             }
         }
@@ -162,9 +164,17 @@ extension NSSecureTextField {
     }
 
     var selectedJumpID: String {
-        (jump.selectedItem?.representedObject as? Payload)?.string("id") ?? (jump.indexOfSelectedItem > 0 ? originalJumpID : "")
+        let item = jump.selectedItem?.representedObject
+        return (item as? Payload)?.string("id") ?? item as? String ?? ""
     }
     var hasJumpHost: Bool { jump.indexOfSelectedItem > 0 }
+
+    /// The draft goes on from a newer record of the same host.
+    func rebase(_ latest: Payload) {
+        originalPasswordSaved = latest["passwordSaved"] as? Bool == true
+        originalJumpID = latest.string("jumpHostId")
+        refreshPasswordControl()
+    }
 
     func setRouteMatches(_ matches: Bool) {
         routeMatches = matches
@@ -219,10 +229,7 @@ extension NSSecureTextField {
             if method == "password" {
                 if !clearPassword.isHidden && clearPassword.state == .on { request["password"] = "" }
                 else if !password.stringValue.isEmpty { request["password"] = password.stringValue }
-                password.discardSecret()
             }
-        } else {
-            password.discardSecret()
         }
         if let via = jump.selectedItem?.representedObject as? Payload {
             request["jumpHostId"] = via.string("id")

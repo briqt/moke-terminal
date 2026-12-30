@@ -792,9 +792,10 @@ import Network
         // Seed grouped SSH, mosh (with jump & forwards), and Telnet hosts to inspect cards & forms.
         let prod = try call([
             "op": "saveHost", "name": "Prod Bastion", "group": "Production",
-            "address": "bastion.invalid", "user": "ops", "port": 22, "protocol": "ssh", "tmux": false
+            "address": "bastion.invalid", "user": "ops", "port": 22, "protocol": "ssh", "tmux": false,
+            "password": "first"
         ])
-        try require(prod.ok, "seed prod host")
+        try require(prod.ok && prod.data["passwordSaved"] as? Bool == true, "seed prod host")
         let app = try call([
             "op": "saveHost", "name": "App Node", "group": "Production",
             "address": "app.invalid", "user": "deploy", "port": 2222, "protocol": "mosh",
@@ -900,10 +901,22 @@ import Network
         guard let conflictEditor = page.editorView else { throw Failure.failed("conflict editor") }
         let conflictFields = all(conflictEditor, as: NSTextField.self)
         guard let nameField = conflictFields.first(where: { $0.accessibilityLabel() == label("hostName") }),
+              let forwards = conflictFields.first(where: { $0.accessibilityLabel() == label("forwardPorts") }),
+              let password = conflictFields.first(where: { $0 is NSSecureTextField }),
               let conflictSave = all(conflictEditor, as: HostButton.self).first(where: { $0.title == label("save") }) else {
             throw Failure.failed("conflict controls")
         }
-        // Edit the same host elsewhere to advance its revision.
+        // What was typed stays for the next attempt when a host is not saved.
+        try require(password.placeholderString == label("passwordSaved"), "saved password")
+        password.stringValue = "second"
+        forwards.stringValue = "web"
+        conflictSave.performClick(nil)
+        try wait("ports refused") {
+            conflictSave.isEnabled && all(page, as: NSTextField.self).contains { $0.stringValue == hostError("forwardPorts") }
+        }
+        try require(password.stringValue == "second" && password.isEnabled, "password kept after a refusal")
+        forwards.stringValue = ""
+        // Edit the same host elsewhere to advance its revision, and clear its password there.
         var remoteEdit = prodCard.reference
         remoteEdit["op"] = "saveHost"
         remoteEdit["name"] = "Prod Bastion Remote"
@@ -914,6 +927,7 @@ import Network
         remoteEdit["protocol"] = "ssh"
         remoteEdit["auth"] = "password"
         remoteEdit["tmux"] = false
+        remoteEdit["password"] = ""
         let bumped = try call(remoteEdit)
         try require(bumped.ok, "bump revision")
 
@@ -936,12 +950,16 @@ import Network
             throw Failure.failed("keep draft button")
         }
         keepBtn.performClick(nil)
-        try require(conflictSave.isEnabled && nameField.stringValue == "Prod Bastion Draft", "keep draft preserves edits")
+        try require(conflictSave.isEnabled && nameField.stringValue == "Prod Bastion Draft" && password.stringValue == "second",
+                    "keep draft preserves edits")
+        try require(password.placeholderString == label("passwordOnConnect"), "password state of the latest record")
         conflictSave.performClick(nil)
         try wait("saved rebased draft") {
             page.editorView == nil &&
                 page.cards?.first(where: { $0.string("id") == prod.data.string("id") })?.string("name") == "Prod Bastion Draft"
         }
+        try require(page.cards?.first(where: { $0.string("id") == prod.data.string("id") })?["passwordSaved"] as? Bool == true &&
+                    password.stringValue.isEmpty, "password saved with the draft")
 
         // Clean up seeded hosts so downstream checks see their original host list.
         for id in [app.data.string("id"), router.data.string("id"), prod.data.string("id")] {

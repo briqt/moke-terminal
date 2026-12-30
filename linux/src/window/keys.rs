@@ -20,7 +20,8 @@ pub(super) struct Keys {
     pub remove: gtk::Button,
     pub copy: gtk::Button,
     pub records: RefCell<Vec<Value>>,
-    pub jump_candidates: RefCell<Vec<Option<Value>>>,
+    /// The hosts to choose from by their ID. One that was deleted has no record.
+    pub jump_candidates: RefCell<Vec<(String, Option<Value>)>>,
     removing: RefCell<Option<Value>>,
     pub pending: Cell<Option<(u64, Action)>>,
 }
@@ -89,7 +90,7 @@ impl Keys {
     }
     pub fn jumps(&self, cards: &[Value], self_id: &str, id: &Value) {
         let labels = gtk::StringList::new(&[tr("None", "不使用")]);
-        let mut choices: Vec<Option<Value>> = Vec::new();
+        let mut choices = Vec::new();
         let wanted = id.as_str().unwrap_or_default();
         let mut selected = 0u32;
         for card in cards {
@@ -107,7 +108,7 @@ impl Keys {
             } else {
                 format!("{name} · {ep}")
             });
-            choices.push(Some(card.clone()));
+            choices.push((cid.to_owned(), Some(card.clone())));
             if !wanted.is_empty() && cid == wanted {
                 selected = choices.len() as u32;
             }
@@ -117,10 +118,10 @@ impl Keys {
                 let name = hosts::host_name(existing);
                 let ep = hosts::endpoint_text(existing, false);
                 labels.append(&format!("{name} · {ep}"));
-                choices.push(Some(existing.clone()));
+                choices.push((wanted.to_owned(), Some(existing.clone())));
             } else {
                 labels.append(tr("Jump host deleted", "跳板机已删除"));
-                choices.push(None);
+                choices.push((wanted.to_owned(), None));
             }
             selected = choices.len() as u32;
         }
@@ -142,10 +143,8 @@ impl Keys {
         self.jump_candidates
             .borrow()
             .get(sel as usize - 1)
-            .and_then(|item| item.as_ref())
-            .and_then(|card| card["id"].as_str())
+            .map(|(id, _)| id.clone())
             .unwrap_or_default()
-            .to_owned()
     }
 
     fn set_key(&self, id: &Value) {
@@ -195,10 +194,10 @@ impl Keys {
             0 => command["jumpHostId"] = "".into(),
             n => {
                 let candidates = self.jump_candidates.borrow();
-                let slot = candidates
+                let (_, card) = candidates
                     .get(n as usize - 1)
                     .ok_or(message("selectJump"))?;
-                let card = slot.as_ref().ok_or(message("jumpMissing"))?;
+                let card = card.as_ref().ok_or(message("jumpMissing"))?;
                 command["jumpHostId"] = card["id"].clone();
                 command["jumpRevision"] = card["revision"].clone();
             }

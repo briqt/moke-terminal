@@ -1061,8 +1061,8 @@ impl Window {
             && command["protocol"] != "telnet"
             && command["auth"] == "password"
         {
+            // It stays in the form until the host is saved or the form is left.
             let password = moke_desktop::remote::InputText::new(c.change.text().into());
-            c.change.set_text("");
             if (c.clear.is_visible() && c.clear.is_active()) || !password.is_empty() {
                 self.secret_command(command, &[("password", &password)])
             } else {
