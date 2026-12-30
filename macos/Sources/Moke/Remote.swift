@@ -114,6 +114,7 @@ enum RemoteAction {
         scroll.documentView = table
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
         editor.placeholderString = label("remoteName")
         editor.setAccessibilityLabel(label("remoteName"))
         editor.target = self

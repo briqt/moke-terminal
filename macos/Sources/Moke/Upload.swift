@@ -46,6 +46,7 @@ import CMoke
             }
             scroll.drawsBackground = false
             scroll.hasVerticalScroller = true
+            scroll.autohidesScrollers = true
             scroll.documentView = files
             addSubview(scroll)
         }

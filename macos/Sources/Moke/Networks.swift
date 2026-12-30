@@ -60,6 +60,7 @@ private func networkText(_ key: String) -> String {
         let scroll = NSScrollView()
         scroll.contentView = NetworkClip()
         scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
         scroll.drawsBackground = false
         content.orientation = .vertical
         content.alignment = .leading
@@ -385,7 +386,8 @@ private func networkText(_ key: String) -> String {
             ca.setAccessibilityLabel(label("netCA"))
             let scroll = NSScrollView()
             scroll.contentView = NetworkClip()
-        scroll.hasVerticalScroller = true
+            scroll.hasVerticalScroller = true
+            scroll.autohidesScrollers = true
             scroll.documentView = ca
             scroll.heightAnchor.constraint(equalToConstant: 72).isActive = true
             let caRow = grid.addRow(with: [NSTextField(labelWithString: label("netCA")),scroll])

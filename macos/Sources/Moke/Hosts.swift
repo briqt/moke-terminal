@@ -381,6 +381,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         wantsLayer = true
         scroll.documentView = document
         scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
         scroll.drawsBackground = false
         scroll.autoresizingMask = [.width, .height]
         addSubview(scroll)
@@ -862,6 +863,7 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         let loginScroll = NSScrollView()
         loginScroll.borderType = .bezelBorder
         loginScroll.hasVerticalScroller = true
+        loginScroll.autohidesScrollers = true
         loginScroll.drawsBackground = true
         loginScroll.translatesAutoresizingMaskIntoConstraints = false
         loginScroll.heightAnchor.constraint(equalToConstant: 72).isActive = true

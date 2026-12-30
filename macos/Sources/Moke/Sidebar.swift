@@ -236,6 +236,7 @@ func label(_ key: String) -> String { NSLocalizedString(key, bundle: .moke, comm
     override func loadView() {
         let scroll = NSScrollView()
         scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
         scroll.drawsBackground = false
         let column = NSTableColumn(identifier: .init("session"))
         outline.addTableColumn(column)

@@ -511,6 +511,7 @@ import UniformTypeIdentifiers
     private func reader(_ text: String, title: String) -> NSScrollView {
         let scroll = NSTextView.scrollableTextView()
         scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
         scroll.heightAnchor.constraint(equalToConstant: 260).isActive = true
         if let view = scroll.documentView as? NSTextView {
             view.isEditable = false
