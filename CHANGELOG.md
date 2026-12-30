@@ -20,6 +20,8 @@ This project follows [Semantic Versioning](https://semver.org/). Versions up to 
 - Color schemes are chosen from one list: eight pairs with a light and a dark side, then nine dark schemes. A scheme you chose earlier stays in use. The default is now called Moke.
 - The default light colors are lighter, so black text on a colored status line can be read.
 - The second line of a session shows its folder, or its host and connection type. Sessions with the same name are numbered in the order they were opened.
+- **Other remote sessions** unfolds in place, in the session list and in the switcher. To rename or end one of them, choose **Remote sessions on this host** in the menu of a session.
+- Hosts, Sessions and Settings share the same spacing and text weight.
 - The update panel starts with a summary. The full changelog opens below it.
 - If the installed version is a preview, update checks include previews unless you turn that off.
 - Fingerprints are kept separately for each network, so the same address on two networks no longer counts as a changed host. An address may ask for confirmation once more.
