@@ -187,6 +187,27 @@ fn session_sections() {
     // The host is not there, so the way on is to the hosts.
     let hint = &ui.controls.hint;
     until("no way to connect", || hint.action.is_visible());
+    let settled = |view: u64| {
+        let panes = ui.panes.borrow();
+        let p = panes.iter().find(|p| p.view == view).unwrap();
+        p.opening == 0 && p.session["stage"] == "disconnected"
+    };
+    until("told", || settled(two));
+    {
+        let mut panes = ui.panes.borrow_mut();
+        let p = panes.iter_mut().find(|p| p.view == two).unwrap();
+        p.session["host"]["jump"] = json!({"address":"hop.invalid","user":"u","port":22});
+        for (field, value) in [
+            ("jump", json!(true)),
+            ("oldFingerprint", json!("old")),
+            ("newFingerprint", json!("new")),
+            ("failureDetail", json!("detail")),
+        ] {
+            p.session[field] = value;
+        }
+    }
+    ui.restart(false);
+    until("asked again", || settled(two));
     assert_eq!(hint.text.text(), message("session.missing"));
     assert_eq!(hint.action.label().unwrap(), tr("Hosts", "主机"));
     capture(&ui, &dir, "missing-host.png");

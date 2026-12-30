@@ -1117,8 +1117,15 @@ import Network
             try wait("no such host") { row.stage == "disconnected" && row.openID == nil }
             opened.append(row)
         }
-        // The host is not there, so the way on is to the hosts.
-        try require(workspace.feedback.text == sharedText("session.missing"), "why it can't be opened")
+        // The host is not there, so the way on is to the hosts. What an attempt before that found
+        // out about its jump host and its key says nothing about it.
+        opened[1].jump = true
+        opened[1].oldFingerprint = "old"
+        opened[1].newFingerprint = "new"
+        opened[1].failureDetail = "detail"
+        workspace.reconnect()
+        try wait("asked again") { opened[1].stage == "disconnected" && opened[1].openID == nil }
+        try require(workspace.feedback.text == sharedText("session.missing"), "why it can't be opened: \(workspace.feedback.text)")
         let ways = workspace.feedback.subviews.compactMap { $0 as? NSButton }
         try require(ways.map(\.title) == [label("close"), label("hosts")], "ways on without a host")
         try capture(workspace, directory.appendingPathComponent("missing-host.png"))

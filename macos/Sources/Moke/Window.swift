@@ -294,6 +294,11 @@ import CMoke
     private func connectionFailed(_ row: SessionRow, _ reason: String) {
         row.restarting = false
         row.reason = reason
+        // What the attempt before found out says nothing about this.
+        row.jump = false
+        row.oldFingerprint = ""
+        row.newFingerprint = ""
+        row.failureDetail = ""
         row.phase = "failed"
         row.stage = "disconnected"
         row.prompt = nil
