@@ -323,3 +323,7 @@
 "shellMissing" = "未找到默认 Shell，已打开 %@。";
 "changeDefault" = "更改默认";
 "open" = "打开";
+"prefs.restoreWindow" = "恢复上次的窗口";
+"notConnected" = "未连接";
+"unavailableHost" = "主机不可用";
+"windowSaveError" = "无法保存窗口。";

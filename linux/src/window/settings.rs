@@ -74,6 +74,11 @@ impl Settings {
         for (group, key, title) in [
             (
                 &sessions,
+                "restoreWindow",
+                tr("Restore last window", "恢复上次的窗口"),
+            ),
+            (
+                &sessions,
                 "newTabAtHome",
                 tr(
                     "Start new sessions in the home folder",

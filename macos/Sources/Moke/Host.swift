@@ -169,6 +169,7 @@ private final class Endpoint {
     func cancel(_ id: UInt64) {
         if let handle { _ = moke_cancel(handle, id) }
     }
+    func sessionEnding(_ ending: Bool) { if let handle { moke_session_ending(handle,ending ? 1 : 0) } }
     func shutdown() { if let handle { moke_shutdown(handle) } }
 
     private func failClosed() {

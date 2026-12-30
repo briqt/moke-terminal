@@ -61,6 +61,9 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         } else if !self.failed.contains_key(&view) {
             return Err("missing");
         }
+        if c.op == Op::Restart {
+            self.restart_saved(&mut c);
+        }
         let fallback = c.args["useSsh"] == true;
         if fallback
             && !self.panes.get(&view).is_some_and(|p| {
@@ -104,9 +107,16 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             let networks = self.desktop.networks.clone();
             let data = self.data.clone();
             let (reference, old) = (reference.clone(), old.cloned());
+            let restored = self.restore_target(view).cloned();
             tokio::spawn(async move {
                 let found = guarded(async move {
-                    let host = if let Some(target) = reference.get("default") {
+                    let host = if let Some(remote) = restored {
+                        let mut host = remote.resolve(&catalog).await?;
+                        if fallback {
+                            host.card["sshFallback"] = true.into();
+                        }
+                        host
+                    } else if let Some(target) = reference.get("default") {
                         catalog.resolve_default(target).await?
                     } else {
                         catalog.opening(&reference, old.as_ref(), fallback).await?
@@ -175,6 +185,16 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
             self.shared.events.notify(view, "exit", Value::Null);
             return;
         }
+        if let Found::Shell(shell) = &found
+            && let Some(saved) = self.layout.kept.get_mut(&view)
+            && let crate::window::Open::Shell(id) = &mut saved.open
+            && *id != shell.shell
+        {
+            id.clone_from(&shell.shell);
+            self.shared
+                .events
+                .notify(view, "fallback", json!({"name":shell.name,"remote":false}));
+        }
         if let Found::Host(host) = &found {
             self.shared
                 .events
@@ -229,6 +249,9 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
         self.check_upload_target(&pane);
         pane.foreground_window(self.shared).await;
         self.failed.remove(&view);
+        if let Some(saved) = self.layout.kept.get(&view) {
+            pane.row.custom.clone_from(&saved.title);
+        }
         let previous = self.panes.remove(&view);
         if self.active.view == view {
             self.clear_screen();
@@ -362,7 +385,15 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                     && args.get("sourceAttempt").is_none_or(|a| *a == p.attempt)
             })
             .and_then(|p| p.process.clone());
-        let duplicate = args["duplicate"].is_u64();
+        let restoring = args["op"] == "restart"
+            && args["view"]
+                .as_u64()
+                .is_some_and(|id| self.layout.kept.contains_key(&id));
+        let restored_dir = args["directory"]
+            .as_str()
+            .filter(|_| restoring)
+            .map(PathBuf::from);
+        let duplicate = args["duplicate"].is_u64() || restoring;
         let clean = args["clean"] == true;
         let local = args["local"] == true;
         let explicit = args.get("shell").map(|s| s.as_str().map(str::to_owned));
@@ -373,14 +404,14 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                 let explicit = explicit.map(|s| s.ok_or("invalid")).transpose()?;
                 let directory = match &source {
                     Some(process) => process.directory().await,
-                    None => None,
+                    None => restored_dir,
                 };
                 blocking(move || {
                     let at_home = !duplicate && data["newTabAtHome"] == true;
                     let directory = directory.filter(|_| !at_home);
                     if let Some(home) = &isolated {
                         let shell = profile::TEST_SHELL;
-                        if explicit.is_some_and(|id| id != format!("unix:{shell}")) {
+                        if !restoring && explicit.is_some_and(|id| id != format!("unix:{shell}")) {
                             return Err("launch.missing");
                         }
                         #[cfg(target_os = "macos")]
@@ -397,7 +428,11 @@ impl<W: Wake + Send + Sync + 'static> Window<'_, W> {
                     }
                     let catalog = files.shells(false)?;
                     let chosen = if let Some(id) = explicit {
-                        Some(default_id(Some(&catalog), &id).map_err(|_| "launch.missing")?)
+                        match default_id(Some(&catalog), &id) {
+                            Ok(shell) => Some(shell),
+                            Err(_) if restoring => None,
+                            Err(_) => return Err("launch.missing"),
+                        }
                     } else if local {
                         None
                     } else {

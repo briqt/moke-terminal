@@ -323,3 +323,7 @@
 "shellMissing" = "Default shell not found. Opened %@.";
 "changeDefault" = "Change Default";
 "open" = "Open";
+"prefs.restoreWindow" = "Restore last window";
+"notConnected" = "Not connected";
+"unavailableHost" = "Unavailable host";
+"windowSaveError" = "Couldn’t save the window.";

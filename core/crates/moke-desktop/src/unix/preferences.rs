@@ -13,10 +13,10 @@ use std::{io, path::Path};
 const SETTINGS: &str = "settings.json";
 const LIMIT: usize = 1 << 20;
 
-pub struct Preferences(Directory);
+pub struct Preferences(pub(super) std::sync::Arc<Directory>);
 impl Preferences {
     pub fn open_directory(path: &Path) -> io::Result<Self> {
-        Directory::open(path).map(Self)
+        Directory::open(path).map(|dir| Self(std::sync::Arc::new(dir)))
     }
 
     fn load(&self) -> Result<(Settings, Opaque)> {

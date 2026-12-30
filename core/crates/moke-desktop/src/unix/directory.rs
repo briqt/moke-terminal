@@ -162,12 +162,20 @@ impl Directory {
 
     /// The caller holds the directory lock across the read, edit and replace.
     pub(super) fn write(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
+        self.write_if(name, bytes, &|| true).map(|_| ())
+    }
+
+    pub(super) fn write_if(
+        &self,
+        name: &str,
+        bytes: &[u8],
+        current: &dyn Fn() -> bool,
+    ) -> io::Result<bool> {
         self.validate()?;
         super::storage::replace(&self.dir, name, bytes, || {
             self.validate()?;
-            Ok(true)
-        })?;
-        Ok(())
+            Ok(current())
+        })
     }
 }
 

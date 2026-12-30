@@ -139,6 +139,35 @@ import Network
         log("Save, unavailable key, reopen, edit and delete passed")
     }
 
+    private static func checkRestoredWindow(_ parent: URL, _ directory: URL) throws {
+        let home = parent.appendingPathComponent("layout")
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        for loading in [false,true] {
+            guard let host = Host(isolatedHome: home.path) else { throw Failure.failed("layout profile") }
+            var stopped = false
+            let window = Workspace(host:host) { stopped = true }
+            window.snapshot = { [weak window] screen in window?.terminal.didPresent(screen) }
+            var applied = false
+            host.send(["op":"settings"]) { reply in window.applySettings(reply.data); applied = true }
+            try wait("layout settings") { applied }
+            window.startWindow()
+            try wait("layout start") { window.current?.stage == "ready" && window.terminal.image != nil }
+            if loading {
+                try wait("restored shells") { window.rows.count == 2 && window.rows.allSatisfy { $0.stage == "ready" } }
+                try require(window.rows.first?.userTitle == "Build" && window.current === window.rows.last, "titles and selection")
+                try capture(window, directory.appendingPathComponent("restored.png"))
+            } else {
+                window.rename(window.current!,title:"Build")
+                try wait("custom title") { window.current?.userTitle == "Build" }
+                window.newShell()
+                try wait("another shell") { window.rows.count == 2 && window.current?.stage == "ready" && window.terminal.image != nil }
+            }
+            window.requestClose()
+            try wait("close layout") { stopped || window.awaitingConfirmation }
+            if !stopped { window.respond(true); try wait("layout stopped") { stopped } }
+        }
+    }
+
     private static func exercise() throws {
         let args = CommandLine.arguments
         try require(args.count == 3 || args.count == 6, "output directory, optional port, user and fingerprint")
@@ -147,6 +176,7 @@ import Network
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: false,
                                                  attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: home) }
+        try checkRestoredWindow(home, directory)
         try Host.checkOwnership(home: home.path)
         try checkStorage(home)
         guard let host = Host(isolatedHome: home.path), GridPainter.shared != nil else { throw Failure.failed("startup") }
@@ -174,7 +204,7 @@ import Network
         var checked = false
         settings.checkCrashNotice { id in checked = id == nil }
         try wait("startup settings and diagnostics") { applied != nil && checked }
-        workspace.newShell()
+        workspace.startWindow()
         try wait("local prompt") { workspace.current?.stage == "ready" && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         guard let original = workspace.current else { throw Failure.failed("initial view") }
         let input = workspace.terminal

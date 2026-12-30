@@ -18,6 +18,7 @@ mod pane;
 mod paste;
 mod profile;
 mod reads;
+mod restore;
 mod rows;
 mod sections;
 mod transport;
@@ -93,6 +94,7 @@ pub struct Image {
 const LIMIT: Duration = Duration::from_secs(5);
 
 struct Shared<W> {
+    fence: crate::window::Fence,
     events: Events<W>,
     /// When whatever is left is given up, once the end has begun.
     until: watch::Sender<Option<Instant>>,
@@ -107,6 +109,7 @@ struct Shared<W> {
 impl<W: Wake> Shared<W> {
     fn new(wake: W) -> Self {
         Self {
+            fence: Default::default(),
             events: Events::new(wake),
             image: Mutex::default(),
             presented: Mutex::default(),
@@ -437,6 +440,12 @@ impl<W: Wake + Send + Sync + 'static> Host<W> {
         drop(ack);
         let _ = self.tx.try_send(Work::Check);
     }
+    pub fn session_ending(&self, ending: bool) {
+        self.shared.fence.ending(ending);
+        if !ending {
+            let _ = self.tx.try_send(Work::Check);
+        }
+    }
     pub fn shutdown(&self) {
         self.shared.shut();
         let _ = self.tx.try_send(Work::Check);
@@ -460,6 +469,7 @@ struct Window<'a, W> {
     desktop: &'a Desktop,
     options: profile::Options,
     data: Access,
+    layout: restore::Layout,
     /// Hosts and keys, and settings and reports, each in the order of the requests.
     directory: work::Line,
     network_jobs: network::Jobs,
@@ -517,6 +527,7 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
             home: String::new(),
             options,
             data,
+            layout: Default::default(),
             shared,
             tx,
             locale: String::new(),
@@ -588,8 +599,23 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
                     continue;
                 }
             };
+            let changed = match &work {
+                Work::Text(..)
+                | Work::Key(..)
+                | Work::Presented(..)
+                | Work::Pointer(..)
+                | Work::DragTick
+                | Work::FindPage => false,
+                Work::Update(view, _, snap, _) => self.panes.get(view).is_some_and(|p| {
+                    p.opening.is_some() || snap.as_ref().is_none_or(|s| p.stage != s.stage)
+                }),
+                _ => true,
+            };
             self.handle(work).await;
             self.refresh().await;
+            if changed {
+                self.remember_window();
+            }
         }
         // A change of the settings can come right before the end.
         while let Ok(work) = rx.try_recv() {
@@ -661,6 +687,8 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
                 if self.size != size {
                     self.clear_screen();
                 }
+                self.layout.selected = focus.view;
+                self.layout.pending = false;
                 self.size = size;
                 if let Some(p) = self.panes.get_mut(&focus.view) {
                     p.foreground_window(self.shared).await;
@@ -710,6 +738,9 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
             }
             Work::Sampled(view, attempt, found) => {
                 if let Some(p) = self.panes.get_mut(&view).filter(|p| p.attempt == attempt) {
+                    if found.directory.is_some() {
+                        p.last_directory.clone_from(&found.directory);
+                    }
                     p.sampled(&self.tx, found);
                 }
             }
@@ -792,6 +823,7 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
                 self.network(c);
                 Ok(Reply::Later)
             }
+            Op::RestoreWindow => self.restore_window(&c).await,
             Op::Open | Op::Restart => self.begin(c).map(|()| Reply::Later),
             Op::Rename => {
                 let p = self.panes.get_mut(&view).ok_or("missing")?;
@@ -1022,6 +1054,8 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
 
     /// Takes a view away. False if there is none. The command is answered when nothing is left.
     async fn remove(&mut self, view: u64, why: &str, command: Option<u64>) -> bool {
+        self.layout.kept.remove(&view);
+        self.layout.pending = false;
         self.hidden.remove(&view);
         if let Some(slot) = self.uploads.remove(&view) {
             crate::remote::upload::Uploads::finish(&[slot.uploads]).await;
@@ -1066,6 +1100,7 @@ impl<'a, W: Wake + Send + Sync + 'static> Window<'a, W> {
         // Refuse new connections now, but keep the live ones and the
         // helper until their uploads have had a chance to clean up.
         self.desktop.networks.seal();
+        self.layout.finish().await;
         self.cancel_choices(true).await;
         for s in self.starting.values() {
             s.cancel.store(true, Ordering::Release);

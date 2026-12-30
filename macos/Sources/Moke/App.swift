@@ -56,8 +56,11 @@ extension Bundle {
             else { NSApp.terminate(nil) }
         }
         workspace = controller
-        controller.cancelledQuit = { [weak self] in
-            guard let self, self.terminating else { return }
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(powerOff),
+            name: NSWorkspace.willPowerOffNotification, object: nil)
+        controller.cancelledQuit = { [weak self, weak controller] in
+            guard let self, let controller, self.terminating else { return }
+            controller.host.sessionEnding(false)
             self.terminating = false
             NSApp.reply(toApplicationShouldTerminate: false)
         }
@@ -70,13 +73,15 @@ extension Bundle {
         settings.checkCrashNotice { [weak self, weak controller] id in
             guard let self, let controller, !self.terminating, !self.finished else { return }
             controller.window.makeKeyAndOrderFront(nil)
-            controller.newShell()
+            controller.startWindow()
             guard let id else { return }
             controller.feedback.crash { [weak self] in
                 self?.settings?.showAbout(reportID: id)
             }
         }
     }
+    @objc private func powerOff() { workspace?.host.sessionEnding(true) }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard !finished, let workspace else { return .terminateNow }
         guard workspace.canRequestQuit else { return .terminateCancel }

@@ -8,6 +8,7 @@ mod discover;
 mod images;
 pub mod preferences;
 pub mod storage;
+mod window_file;
 pub use discover::discover;
 
 use crate::local_shell::{self, Shell, ShellId, Start};

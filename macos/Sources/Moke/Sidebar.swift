@@ -56,6 +56,7 @@ func label(_ key: String) -> String { NSLocalizedString(key, bundle: .moke, comm
     var failureDetail = ""
     var retained: Screen?
     var restarting = false
+    var deferred = false
     private(set) var target: Payload?
     var tmux = false
     var remote = RemoteList()
@@ -133,7 +134,7 @@ func label(_ key: String) -> String { NSLocalizedString(key, bundle: .moke, comm
     }
     /// The second line of its row. Why it has ended is told in its place.
     var line: String {
-        guard prompt == nil, remoteError.isEmpty else { return detail }
+        guard !deferred, prompt == nil, remoteError.isEmpty else { return detail }
         let words: String
         if stage == "ready" || selecting { words = news }
         else if stage == "disconnected" { words = label(hostID == nil ? "ended" : "disconnected") }
@@ -141,6 +142,7 @@ func label(_ key: String) -> String { NSLocalizedString(key, bundle: .moke, comm
         return state.string("detailBefore") + words + state.string("detailAfter")
     }
     var detail: String {
+        if deferred { return label("notConnected") }
         if prompt != nil { return label("waitingLogin") }
         if !remoteError.isEmpty { return remoteError }
         switch phase {

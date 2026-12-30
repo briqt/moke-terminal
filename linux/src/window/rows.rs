@@ -29,6 +29,7 @@ impl Pane {
             return;
         }
         let words = match stage {
+            _ if self.deferred => tr("Not connected", "未连接").into(),
             "ready" | "selecting" => {
                 let elapsed = self.told.get().elapsed().as_secs();
                 moke_desktop::session::status::detail(session, elapsed, chinese())

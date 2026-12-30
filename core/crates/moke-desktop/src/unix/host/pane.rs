@@ -26,6 +26,7 @@ pub(super) struct Pane {
     pub attempt: u64,
     pub name: String,
     pub shell: Option<String>,
+    pub last_directory: Option<String>,
     pub row: rows::Row,
     pub status: Status,
     /// Whether the row has already accounted for its current visibility.
@@ -129,7 +130,11 @@ impl Pane {
                 Found::Host(host) => {
                     let previous = w.panes.get(&view).filter(|_| again);
                     let previous = previous.and_then(|p| p.link()).map(|link| &**link);
-                    d.sessions.open_link(*host, previous).await?
+                    if let Some(saved) = w.restore_target(view) {
+                        d.sessions.restore(*host, saved).await?
+                    } else {
+                        d.sessions.open_link(*host, previous).await?
+                    }
                 }
                 Found::Shell(_) => unreachable!(),
             };
@@ -197,6 +202,7 @@ impl Pane {
             id,
             name,
             shell,
+            last_directory: None,
             row: Default::default(),
             status: Default::default(),
             noticed: false,

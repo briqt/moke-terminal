@@ -20,6 +20,7 @@ import CMoke
     let closed = ClosedTabs()
     let launcher = Launcher()
     let placement = Placement()
+    var loadingWindow = false
     var canOperate: Bool { !closing && !checking }
     let split = NSSplitViewController()
     let content = NSViewController()
@@ -179,9 +180,24 @@ import CMoke
                   question: current?.question ?? 0)
     }
 
+    func installTabs(_ entries: [Payload], active: Int) {
+        rows = entries.map { restoredRow($0) }
+        nextView = rows.map(\.id).max() ?? 0
+        for (entry,row) in zip(entries,rows) where entry["start"] as? Bool == true { resume(row) }
+        select(rows[rows.indices.contains(active) ? active : 0])
+    }
+
+    private func resume(_ row: SessionRow) {
+        row.deferred = false
+        row.restarting = true
+        row.phase = "starting"
+        row.stage = "connecting"
+        submit(["op":"restart","view":row.id],row:row)
+    }
+
     @objc func newShell() { open(nil) }
     func open(_ target: Payload?, duplicate: SessionRow? = nil, shell: String? = nil, clean: Bool = false, local: Bool = false) {
-        guard !closing, !checking else { return }
+        guard !closing, !checking, !loadingWindow else { return }
         if hostsPage?.deferLeaving(then: { [weak self] in
             self?.open(target, duplicate: duplicate, shell: shell, clean: clean, local: local)
         }) == true { return }
@@ -281,6 +297,7 @@ import CMoke
         dismiss()
         row.control?.dismissed = false
         current = row
+        if row.deferred { resume(row) }
         bind()
         updateSidebar()
         showState(row)
@@ -397,6 +414,7 @@ import CMoke
             if !closing { arrange(message["value"]) }
             return
         }
+        if message.string("event") == "storage" { report("storage","layoutWrite"); return }
         let view = message.number("view")
         if message.string("event") == "exit", closed.take(view) != nil { return }
         if message.string("event") == "reopened", let (index, row) = closed.take(view) {

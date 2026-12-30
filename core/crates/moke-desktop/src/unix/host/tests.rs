@@ -2079,3 +2079,55 @@ fn only_a_missing_default_host_falls_back_to_the_login_shell() {
     p.answers(local, "fallback");
     p.quit();
 }
+
+#[test]
+fn restoring_a_window_waits_for_selection_and_rejects_a_changed_route_on_retry() {
+    use crate::window::{Open, Pane as Tab, Window as Layout};
+    let mut p = Probe::with_settings("layout", || Some(temporary()), true);
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let card = p.call(telnet(listener.local_addr().unwrap().port()))["data"].clone();
+    let saved = json!({"focus":0,"pinned":false,"zoom":null,"root":{"pane":{"title":"later","dir":"","open":{
+        "host":{"id":card["id"],"source":"saved"},"remote":{"mode":"shell","route":"f".repeat(64)}
+    }}}});
+    let local = Tab {
+        open: Open::Shell(format!("unix:{}", profile::TEST_SHELL)),
+        title: "terminal".into(),
+        dir: p.home.join("api").to_str().unwrap().into(),
+    };
+    let mut raw: Value = serde_json::from_slice(
+        &Layout {
+            active: 0,
+            tabs: vec![local],
+        }
+        .encode()
+        .unwrap(),
+    )
+    .unwrap();
+    raw["tabs"].as_array_mut().unwrap().push(saved);
+    let path = p.home.join("settings/window.json");
+    let dir = crate::unix::directory::Directory::open(path.parent().unwrap()).unwrap();
+    dir.write("window.json", raw.to_string().as_bytes())
+        .unwrap();
+    let result = p.call(json!({"op":"restoreWindow"}));
+    assert_eq!(result["data"]["tabs"][0]["start"], true, "{result}");
+    assert_eq!(result["data"]["tabs"][1]["start"], false);
+    assert_eq!(p.call(json!({"op":"restart","view":1}))["status"], "ok");
+    let focus = p.show(1);
+    p.enter(focus, "echo $PWD");
+    p.until("saved directory and title", |p| {
+        p.shown.1.contains("/api") && p.rows[&1]["userTitle"] == "terminal"
+    });
+    for _ in 0..2 {
+        let answer = p.call(json!({"op":"restart","view":2}));
+        assert_eq!(answer["code"], "conflict", "{answer}");
+    }
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    p.quit();
+    let after = Layout::decode(&std::fs::read(path).unwrap()).unwrap();
+    assert_eq!(after.tabs.len(), 2);
+    assert_eq!(after.tabs[1].title, "later");
+}

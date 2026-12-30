@@ -428,6 +428,13 @@ extern "C" fn moke_presented(app: *const App, binding: u64, serial: u64) {
     });
 }
 #[unsafe(no_mangle)]
+extern "C" fn moke_session_ending(app: *const App, ending: u8) {
+    let _ = enter(app, |h| {
+        h.session_ending(ending != 0);
+        OK
+    });
+}
+#[unsafe(no_mangle)]
 extern "C" fn moke_shutdown(app: *const App) {
     let _ = enter(app, |h| {
         h.shutdown();

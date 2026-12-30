@@ -17,6 +17,12 @@ pub(super) struct Order {
 }
 
 impl Order {
+    pub(super) fn listed(&self) -> impl Iterator<Item = u64> + '_ {
+        self.sections.last().iter()
+            .flat_map(|s| s["views"].as_array().into_iter().flatten())
+            .filter_map(Value::as_u64)
+    }
+
     /// Another session stands behind the one it was opened from.
     pub fn follow(&mut self, view: u64, after: Option<u64>) {
         let at = after.and_then(|after| self.views.iter().position(|v| *v == after));

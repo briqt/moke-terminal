@@ -89,6 +89,7 @@ int32_t moke_key(Moke *, MokeFocus, uint16_t code, uint32_t scalar, uint8_t modi
 MokeImage *moke_frame(Moke *, MokeFrame *out);
 void moke_presented(Moke *, uint64_t binding, uint64_t serial);
 void moke_release(MokeImage *);
+void moke_session_ending(Moke *, uint8_t);
 void moke_shutdown(Moke *);
 int32_t moke_destroy(Moke *);
 // Last resort for a disconnected consumer. Transfer sole ownership to a

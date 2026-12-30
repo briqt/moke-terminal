@@ -21,6 +21,7 @@ mod placement;
 mod pointer;
 mod remote;
 mod reports;
+mod restoration;
 mod rows;
 mod settings;
 mod sidebar;
@@ -80,6 +81,7 @@ struct Pane {
     prompt: Option<Value>,
     trust: Option<Trust>,
     opening: u64,
+    deferred: bool,
     failure: Option<&'static str>,
 }
 
@@ -159,6 +161,8 @@ pub struct Window {
     size: Cell<Option<Size>>,
     focus: Cell<Focus>,
     sequence: Cell<u64>,
+    starting: Cell<bool>,
+    restore_request: Cell<Option<u64>>,
     retired: RefCell<std::collections::HashSet<u64>>,
     saving: Cell<Option<(u64, bool)>>,
     listing: Cell<Option<u64>>,
@@ -280,6 +284,8 @@ impl Window {
             size: Cell::default(),
             focus: Cell::default(),
             sequence: Cell::default(),
+            starting: Cell::default(),
+            restore_request: Cell::default(),
             retired: RefCell::default(),
             saving: Cell::default(),
             listing: Cell::default(),
@@ -296,6 +302,11 @@ impl Window {
         });
         owner.install_control();
         owner.watch_transport();
+        app.connect_query_end(glib::clone!(
+            #[weak]
+            owner,
+            move |_| owner.host.session_ending(true)
+        ));
         owner.install_placement();
         owner.window.connect_realize(glib::clone!(
             #[weak]
@@ -346,7 +357,7 @@ impl Window {
             owner,
             move |_| {
                 if owner.panes.borrow().is_empty() {
-                    owner.open_pane(None);
+                    owner.launch_window();
                 }
             }
         ));
@@ -471,7 +482,10 @@ impl Window {
         duplicate: Option<(u64, u64)>,
         clean: bool,
     ) {
-        if self.closing.get() || self.checking.get().is_some() {
+        if self.closing.get()
+            || self.checking.get().is_some()
+            || self.restore_request.get().is_some()
+        {
             return;
         }
         if self.controls.hosts.editing_page() {
@@ -568,6 +582,7 @@ impl Window {
                 trust: None,
                 control: None,
                 opening: 0,
+                deferred: false,
                 failure: None,
             },
         );
@@ -583,6 +598,9 @@ impl Window {
         }
         if !self.turn_to(view) {
             return false;
+        }
+        if self.panes.borrow().iter().any(|p| p.view == view && p.deferred) {
+            self.resume_tab(view);
         }
         self.cancel_form();
         if self.split.is_collapsed() {
@@ -809,6 +827,10 @@ impl Window {
             self.sections(data);
             return;
         }
+        if kind == "storage" {
+            self.report("storage", "layoutWrite", true);
+            return;
+        }
         if kind == "configChanged" {
             self.reload_sources();
             return;
@@ -997,7 +1019,8 @@ impl Window {
         if self.retired.borrow_mut().remove(&id) {
             return;
         }
-        if self.close_result(id, &event)
+        if self.restored(id, &event)
+            || self.close_result(id, &event)
             || self.import_result(id, &event)
             || self.control_result(id, &event)
             || self.network_result(id, &event)

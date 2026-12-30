@@ -36,6 +36,7 @@ import UniformTypeIdentifiers
     private let rightClick = NSPopUpButton()
     private let transparency = NSSwitch()
     private let ask = NSSwitch()
+    private let restore = NSSwitch()
     private let autoCopy = NSSwitch()
     private let tmux = NSSwitch()
     private let size = NSStepper()
@@ -80,7 +81,7 @@ import UniformTypeIdentifiers
         shell.autoenablesItems = false
         shell.widthAnchor.constraint(lessThanOrEqualToConstant: 234).isActive = true
         size.setAccessibilityLabel(label("prefs.font"))
-        for control: NSControl in [theme, schemes, contrast, shell, folder, rightClick, transparency, ask, autoCopy, tmux, size] {
+        for control: NSControl in [theme, schemes, contrast, shell, folder, rightClick, transparency, ask, restore, autoCopy, tmux, size] {
             control.target = self
             control.action = #selector(change(_:))
             control.isEnabled = false
@@ -184,7 +185,7 @@ import UniformTypeIdentifiers
             let note = hint(label("prefs.tmuxNote"))
             display(page.title, [
                 row("prefs.default", shell), row("prefs.start", folder),
-                row("prefs.confirmClose", ask), NSBox.separator(),
+                row("prefs.restoreWindow", restore), row("prefs.confirmClose", ask), NSBox.separator(),
                 row("prefs.rightClick", rightClick), row("prefs.copyOnSelect", autoCopy),
                 row("prefs.tmuxScroll", tmux), note
             ])
@@ -345,6 +346,7 @@ import UniformTypeIdentifiers
         case shell: chooseDefault(shell.selectedItem?.representedObject ?? NSNull(), name: shell.titleOfSelectedItem ?? "")
         case folder: edit("newTabAtHome", folder.indexOfSelectedItem == 1)
         case size: edit("font", size.integerValue)
+        case restore: edit("restoreWindow", restore.state == .on)
         case ask: edit("confirmClose", ask.state == .on)
         case transparency: edit("transparent", transparency.state == .on)
         case rightClick: edit("rightClickPaste", rightClick.indexOfSelectedItem == 1)
@@ -370,13 +372,13 @@ import UniformTypeIdentifiers
 
     private func render() {
         let data = stored.merging(inFlight) { _, v in v }.merging(queued) { _, v in v }
-        for control: NSControl in [theme, schemes, contrast, folder, rightClick, transparency, ask, autoCopy, tmux, size] {
+        for control: NSControl in [theme, schemes, contrast, folder, rightClick, transparency, ask, restore, autoCopy, tmux, size] {
             control.isEnabled = !stored.isEmpty
         }
         reset.isEnabled = !stored.isEmpty
         schemes.update(data)
         theme.selectItem(at: themes.firstIndex(of: data.string("theme")) ?? 0)
-        for (control, key) in [(ask, "confirmClose"), (transparency, "transparent"),
+        for (control, key) in [(restore, "restoreWindow"), (ask, "confirmClose"), (transparency, "transparent"),
                                (autoCopy, "copyOnSelect"), (tmux, "tmuxScroll"), (contrast, "highContrast")] {
             control.state = data[key] as? Bool == true ? .on : .off
         }

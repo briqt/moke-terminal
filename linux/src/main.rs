@@ -15,6 +15,7 @@ fn main() -> glib::ExitCode {
     fonts::register();
     glib::set_application_name("Moke Terminal");
     let app = adw::Application::builder()
+        .register_session(true)
         .application_id(storage::APPLICATION)
         .build();
     app.connect_activate(|app| {
