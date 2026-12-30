@@ -214,7 +214,12 @@ internal fun rememberRemoteActions(
     val scope = rememberCoroutineScope()
     // On a wide screen the list stays while another session comes in front.
     val shown by rememberUpdatedState(page)
-    val opener = remember(held) { RemoteOpener(scope, held) { id, session -> app.openRemote(id, session, shown) } }
+    val ended by rememberUpdatedState(stringResource(R.string.tmux_remote_ended))
+    val opener = remember(held) { RemoteOpener(scope, held) { id, session ->
+        val result = app.openRemote(id, session, shown)
+        if (result is SessionResult.Failure && vm.sessions.get(id)?.tmuxState?.value?.knowsEnded(session) == true) SessionResult.Failure(ended)
+        else result
+    } }
     var creating by remember(page) { mutableStateOf<TermSession?>(null) }
     val source = creating?.takeIf { it in sessions }
     val state = source?.tmuxState?.collectAsState()?.value

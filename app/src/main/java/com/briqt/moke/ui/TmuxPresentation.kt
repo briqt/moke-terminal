@@ -21,6 +21,7 @@ import com.briqt.moke.terminal.TmuxPresence
 import com.briqt.moke.terminal.TmuxIntent
 import com.briqt.moke.terminal.TmuxSelection
 import com.briqt.moke.terminal.TmuxSession
+import com.briqt.moke.terminal.TmuxSessionRef
 import com.briqt.moke.terminal.TmuxUiState
 import com.briqt.moke.terminal.TmuxUnknownReason
 import com.briqt.moke.terminal.TmuxPhase
@@ -81,6 +82,12 @@ internal suspend fun completeTmuxUiAction(
         is SessionResult.Success -> onSuccess()
         is SessionResult.Failure -> onFailure(result.message)
     }
+}
+
+/** Whether the last read proves that [session] is over. One that failed or is out of date proves nothing. */
+internal fun TmuxUiState.knowsEnded(session: TmuxSessionRef): Boolean {
+    val last = snapshot?.takeIf { it.verified && !targetChanged } ?: return false
+    return last.observation.server != session.server || sessions.none { it.id == session.id && it.created == session.created }
 }
 
 internal fun tmuxTargetLabel(protocol: String, username: String, host: String, port: Int, viaJump: String = ""): String = buildString {

@@ -99,6 +99,7 @@ import com.briqt.moke.data.SortBy
 import com.briqt.moke.terminal.SessionMark
 import com.briqt.moke.terminal.TermSession
 import com.briqt.moke.terminal.TmuxSelection
+import com.briqt.moke.terminal.sameInstance
 import com.briqt.moke.ui.theme.MokeDimens
 import com.briqt.moke.ui.theme.MokeIcons
 import com.briqt.moke.ui.theme.MokeShapes
@@ -872,6 +873,11 @@ private fun SessionsContent(
         switcher.initialized = true
     }
     if (switcher == null) SideEffect { folds.forget(remotes) }
+    val failed = remote.opener.failed
+    val rowGone = failed != null && remotes.none { line -> folds.below(line)?.targets.orEmpty().any { it.sameInstance(failed.target) } }
+    val generic = stringResource(R.string.tmux_action_failed)
+    // Its row tells why it could not be opened. The list may have dropped that row by then.
+    LaunchedEffect(failed) { if (failed != null && rowGone) Toast.makeText(context, failed.message ?: generic, Toast.LENGTH_LONG).show() }
     val bySection = remotes.groupBy { it.section }
     val named = groupBy != GroupBy.HOST
     val switchedToManual = stringResource(R.string.sessions_sorted_manually)

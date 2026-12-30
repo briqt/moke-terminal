@@ -64,6 +64,7 @@ import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.annotation.RealObject
 import org.robolectric.shadow.api.Shadow
+import org.robolectric.shadows.ShadowToast
 import org.robolectric.util.ReflectionHelpers.ClassParameter
 
 /** Let the real backend handle route checks and reuse. Only reads of the server are simulated.
@@ -120,8 +121,8 @@ internal class ServerWithSessions {
     fun request(source: TmuxScope, action: TmuxAction, waiterOnly: Boolean, next: Continuation<TmuxOutcome>): Any? {
         val target = (action as? TmuxAction.Select)?.selection?.session
         val new = (action as? TmuxAction.Create)?.name?.also { asked += it }
-        // A takeover always opens a connection, even when another client is still attached.
-        if (new == null && (target == null || !action.takeOver && target.name in inside.values)) return Shadow.directlyOn<Any?, KernelTmuxBackend>(real, KernelTmuxBackend::class.java, "request",
+        // A takeover always opens a connection, even when another client is still attached. One that is gone is not opened.
+        if (new == null && (target == null || target.name !in names || !action.takeOver && target.name in inside.values)) return Shadow.directlyOn<Any?, KernelTmuxBackend>(real, KernelTmuxBackend::class.java, "request",
             ClassParameter.from(TmuxScope::class.java, source), ClassParameter.from(TmuxAction::class.java, action),
             ClassParameter.from(Boolean::class.javaPrimitiveType, waiterOnly), ClassParameter.from(Continuation::class.java, next))
         val sessions = ApplicationProvider.getApplicationContext<MokeApplication>().sessions
@@ -879,6 +880,23 @@ class RemoteListTest {
         assertEquals(known, after(view))
         // A target that is another one by now has no name from here.
         assertEquals("", after(old.copy(targetChanged = true)).automaticPrefix)
+    }
+
+    @Test(timeout = 90_000)
+    fun oneThatIsGoneByNowIsSaidToHaveEnded() = onPage {
+        val api = open(host, "api")
+        toSessions()
+        tap(heading)
+        until { shows("build") }
+        val look = CompletableDeferred<Unit>().also { ServerWithSessions.looking = it }
+        try {
+            ServerWithSessions.names -= "build"
+            tap("build")
+        } finally { look.complete(Unit) }
+        until(text(R.string.tmux_remote_ended)) { ShadowToast.getTextOfLatestToast() == text(R.string.tmux_remote_ended) }
+        until { count(1) && !shows("build") }
+        assertTrue(open("agent"))
+        assertEquals(listOf(api), sessions)
     }
 
     @Test(timeout = 90_000)
