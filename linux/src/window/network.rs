@@ -54,28 +54,7 @@ impl Window {
         let panel = Panel::new(self);
         self.networks.panel.replace(Some(panel.clone()));
         panel.dialog.present(Some(&self.window));
-        panel.send(
-            json!({"op":"networkWatch","on":true}),
-            None,
-            false,
-            move |p, _| {
-                if let Some(row) = devices {
-                    p.devices(&row);
-                } else {
-                    p.list(None);
-                }
-                p.poll();
-                let weak = Rc::downgrade(p);
-                let timer = glib::timeout_add_local(std::time::Duration::from_secs(2), move || {
-                    let Some(p) = weak.upgrade() else {
-                        return ControlFlow::Break;
-                    };
-                    p.poll();
-                    ControlFlow::Continue
-                });
-                p.timer.replace(Some(timer));
-            },
-        );
+        panel.watch(devices);
     }
 
     pub(super) fn stop_network_panel(&self) {
@@ -179,6 +158,36 @@ impl Panel {
             secret: Default::default(),
             update: Default::default(),
         })
+    }
+
+    fn watch(self: &Rc<Self>, devices: Option<Value>) {
+        self.clear();
+        let target = devices.clone();
+        self.body.append(&self.button(tr("Retry", "重试"), move |p| {
+            p.watch(target.clone());
+        }));
+        self.send(
+            json!({"op":"networkWatch","on":true}),
+            None,
+            false,
+            move |p, _| {
+                if let Some(row) = devices {
+                    p.devices(&row);
+                } else {
+                    p.list(None);
+                }
+                p.poll();
+                let weak = Rc::downgrade(p);
+                let timer = glib::timeout_add_local(std::time::Duration::from_secs(2), move || {
+                    let Some(p) = weak.upgrade() else {
+                        return ControlFlow::Break;
+                    };
+                    p.poll();
+                    ControlFlow::Continue
+                });
+                p.timer.replace(Some(timer));
+            },
+        );
     }
 
     fn clear(&self) {
@@ -295,7 +304,9 @@ impl Panel {
                     } else {
                         "read"
                     });
-                    if let Some(timer) = p.timer.take() {
+                    if data["state"] == "failed"
+                        && let Some(timer) = p.timer.take()
+                    {
                         timer.remove();
                     }
                 }

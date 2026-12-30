@@ -107,7 +107,12 @@ private func networkText(_ key: String) -> String {
             host.send(["op":"networkWatch", "on":false])
             finished()
         }
-        reset(label("networks"))
+        watch(devices)
+    }
+
+    private func watch(_ devices: Payload?) {
+        reset(label(devices == nil ? "networks" : "netChoose"))
+        add(HostButton(label("retry")) { [weak self] in self?.watch(devices) })
         send(["op":"networkWatch", "on":true]) { [weak self] _ in
             guard let self else { return }
             if let devices { showDevices(devices) } else { list() }
