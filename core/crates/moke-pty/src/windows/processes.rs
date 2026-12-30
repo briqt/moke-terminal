@@ -111,19 +111,17 @@ fn alive(handle: &OwnedHandle) -> bool {
     unsafe { WaitForSingleObject(handle.as_raw_handle(), 0) == WAIT_TIMEOUT }
 }
 
-fn candidate(pid: u32) -> io::Result<(u64, OwnedHandle)> {
+fn open_process(pid: u32, access: u32) -> io::Result<OwnedHandle> {
     // SAFETY: No inheritance; a successful open creates an owned handle.
-    let raw = unsafe {
-        OpenProcess(
-            PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
-            0,
-            pid,
-        )
-    };
+    let raw = unsafe { OpenProcess(access, 0, pid) };
     if raw.is_null() {
         return Err(io::Error::last_os_error());
     }
-    let handle = unsafe { OwnedHandle::from_raw_handle(raw) };
+    Ok(unsafe { OwnedHandle::from_raw_handle(raw) })
+}
+
+fn candidate(pid: u32) -> io::Result<(u64, OwnedHandle)> {
+    let handle = open_process(pid, PROCESS_QUERY_LIMITED_INFORMATION)?;
     Ok((created(&handle)?, handle))
 }
 
@@ -145,20 +143,25 @@ impl Control {
 
 impl ProcessTree<'_> {
     pub fn children(&mut self, parent: u32) -> io::Result<(String, Vec<Child>)> {
-        let process = if parent == self.control.process_id() {
+        let wait;
+        let (process, lifetime) = if parent == self.control.process_id() {
             // SAFETY: The control owns the wait registration, which keeps
             // the original process handle alive even after the shell exits.
-            unsafe { &(*self.control.0._exit.context).process }
+            let shell = unsafe { &(*self.control.0._exit.context).process };
+            (shell, shell)
         } else {
-            &self
+            let (_, process) = self
                 .held
                 .iter()
                 .find(|(id, _)| *id == parent)
-                .ok_or(io::ErrorKind::NotFound)?
-                .1
+                .ok_or(io::ErrorKind::NotFound)?;
+            // The query handle keeps this ID reserved. Only an intermediate
+            // launcher needs a separate handle for the liveness check.
+            wait = open_process(parent, PROCESS_SYNCHRONIZE)?;
+            (process, &wait)
         };
         let (root, direct) = self.snapshot.children(parent)?;
-        let rows = verified(direct, created(process)?, candidate, || alive(process))?;
+        let rows = verified(direct, created(process)?, candidate, || alive(lifetime))?;
         let mut children = Vec::with_capacity(rows.len());
         for (child, handle) in rows {
             self.held.push((child.pid, handle));
