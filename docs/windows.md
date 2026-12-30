@@ -17,7 +17,7 @@ The installer is unsigned. If Windows warns about an unknown publisher, [verify 
 
 The installer sets up Moke Terminal and the Windows App Runtime for the current user without administrator rights.
 
-Open **Settings → About** to check for updates and read release notes. Automatic checks run at most once every six hours. **Include pre-releases** is on by default when running a pre-release. A check only asks GitHub for version information and sends nothing about you. Downloads also send no personal information.
+Open **Settings → About** to check for updates and read release notes. Automatic checks run at most once every six hours. **Include pre-releases** is on by default when running a pre-release. Checks and downloads send nothing about you.
 
 On an unmetered network the app downloads and verifies the installer in the background. Select **Restart and update** to install it. On a metered network or with **Check for updates automatically** off, select **Download** first. The app never restarts on its own. Restarting ends programs in local shells.
 

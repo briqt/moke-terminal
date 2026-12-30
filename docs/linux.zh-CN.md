@@ -6,7 +6,7 @@
 
 ## 安装
 
-需要 GTK 4.14 及以上版本和 libadwaita 1.5 及以上版本。运行 `uname -m` 查看架构。`x86_64` 选 `x64`，`aarch64` 选 `arm64`。
+需要 GTK 4.14 及以上版本和 libadwaita 1.5 及以上版本。运行 `uname -m` 查看架构。`x86_64` 选 `x64`，`aarch64` 选 `arm64`。安装包名为 `moke-terminal-<tag>-linux-<arch>.deb` 或 `.rpm`。
 
 从最新的[预览版](https://github.com/briqt/moke-terminal/releases?q=prerelease%3Atrue)下载并[验证安装包](../SECURITY.md#中文)。在下载目录中运行对应命令，将示例文件名替换为实际文件名。
 

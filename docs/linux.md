@@ -6,7 +6,7 @@ See the [desktop guide](desktop.md) for connections, remote sessions, uploads an
 
 ## Installation
 
-You need GTK 4.14 or later and libadwaita 1.5 or later. Run `uname -m` to check your architecture. For `x86_64`, choose `x64`. For `aarch64`, choose `arm64`.
+You need GTK 4.14 or later and libadwaita 1.5 or later. Run `uname -m` to check your architecture. For `x86_64`, choose `x64`. For `aarch64`, choose `arm64`. Packages are named `moke-terminal-<tag>-linux-<arch>.deb` or `.rpm`.
 
 Download the package for your system from the latest [preview release](https://github.com/briqt/moke-terminal/releases?q=prerelease%3Atrue) and [verify it](../SECURITY.md#verifying-a-download). Run the command in your download folder, substituting the actual file name.
 

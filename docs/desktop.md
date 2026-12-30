@@ -10,7 +10,7 @@ Click **+** to open the default session. The menu beside it lists local shells a
 
 Right-click a local session and choose **Duplicate session** to start another with the same shell. You have five seconds to undo closing a session, unless it was the last one.
 
-**Restore last window** is on by default. The app restores the session list and titles. Local shells restart in their previous folders when available. Local programs and terminal contents aren’t restored.
+**Restore last window** (**Restore previous window** on Windows) is on by default. The app restores the session list and titles. Local shells restart in their previous folders when available. Local programs and terminal contents aren’t restored.
 
 Only the last selected remote session connects at startup. The others connect when selected. Restored connections skip startup and post-login commands.
 
@@ -38,7 +38,7 @@ The **SSH configuration** list under **Hosts** is read-only. Choose **Import** t
 
 On the next import, **Update** changes only the address, port, username and jump host. To keep the original host, choose **Save as new host**. If connection details change, you’ll need to reenter any saved password.
 
-To store private keys on this computer, choose **Also import private keys**. You can also select a saved key when prompted.
+To store private keys on this computer, choose **Also import private keys** (on Windows, **Also import the private key** or **keys**). You can also select a saved key when prompted.
 
 ## Remote sessions
 
@@ -54,7 +54,7 @@ To switch sessions, choose **Other remote sessions** under the host in the sideb
 
 Add a network under **Hosts → Network**, then select it under **Network** when editing a host. Built-in networks apply only to Moke Terminal.
 
-- **Tailscale** supports the official control server or a self-hosted one. Select **Save and log in** and authorize access in your browser, or use an auth key. In the host editor, **Choose device** fills in the address.
+- **Tailscale** supports the official control server or a self-hosted one. Select **Save and log in** and authorize access in your browser, or use an auth key. In the host editor, **Choose device** (**Select device** on Windows) fills in the address.
 - **Proxies** can use HTTP, HTTPS, SOCKS4 or SOCKS5. For mosh, use a SOCKS5 proxy with UDP forwarding.
 
 You can use one saved SSH host as a jump host. The first hop uses its network. With mosh, only SSH goes through the jump host. UDP must reach the destination directly.
