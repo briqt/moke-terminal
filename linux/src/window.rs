@@ -197,7 +197,8 @@ fn tr(en: &'static str, zh: &'static str) -> &'static str {
 /// would read as a part of it. Takes every label inside, as those of a row or a dialog.
 fn unhyphenated<W: IsA<gtk::Widget>>(root: W) -> W {
     if let Some(label) = root.dynamic_cast_ref::<gtk::Label>() {
-        let whole = gtk::pango::AttrList::new();
+        let own = label.attributes().and_then(|list| list.copy());
+        let whole = own.unwrap_or_default();
         whole.insert(gtk::pango::AttrInt::new_insert_hyphens(false));
         label.set_attributes(Some(&whole));
     }
@@ -1271,13 +1272,19 @@ impl Window {
             self.unconfirmed_close(view, json!({"op":"close","view":view}));
             return;
         }
+        let local = |p: &Pane| p.view != view || p.group.is_none();
+        if !self.panes.borrow().iter().all(local) {
+            // It has no shell of this computer to ask about.
+            self.decide_close(view, force, &json!({}));
+            return;
+        }
         let mut command = json!({"op":"foreground"});
         if view > 0 {
             command["view"] = view.into();
         }
         let id = self.next();
         if self.host.command(id, command.to_string().as_bytes()) != protocol::OK {
-            self.confirm_close(view, &self.close_note(view, json!({"local":null})));
+            self.confirm_close(view, &self.close_note(view, &json!({"local":null})));
             return;
         }
         self.checking.set(Some((id, view, force)));
@@ -1298,7 +1305,8 @@ impl Window {
     }
 
     /// What closing one session or the window, which is 0, ends. Empty if nothing is lost.
-    fn close_note(&self, view: u64, mut question: Value) -> String {
+    fn close_note(&self, view: u64, question: &Value) -> String {
+        let mut question = question.clone();
         let panes = self.panes.borrow();
         let closes = panes.iter().filter(|p| view == 0 || p.view == view);
         let hosts = closes.filter_map(|p| {
@@ -1308,10 +1316,6 @@ impl Window {
                 "destination":p.session["destination"],"moshWait":p.session["moshWait"]}))
         });
         question["hosts"] = hosts.collect();
-        if view != 0 && question["hosts"] != json!([]) {
-            // It has no shell of this computer.
-            question.as_object_mut().unwrap().remove("local");
-        }
         moke_desktop::session::closing::note(&question, chinese())
     }
 
@@ -1327,7 +1331,11 @@ impl Window {
         if view != 0 && !self.panes.borrow().iter().any(|p| p.view == view) {
             return;
         }
-        let note = self.close_note(view, json!({ "local": local }));
+        self.decide_close(view, force, &json!({ "local": local }));
+    }
+
+    fn decide_close(self: &Rc<Self>, view: u64, force: bool, question: &Value) {
+        let note = self.close_note(view, question);
         if !note.is_empty() {
             self.confirm_close(view, &note);
         } else if !force && view > 0 && self.panes.borrow().len() > 1 {

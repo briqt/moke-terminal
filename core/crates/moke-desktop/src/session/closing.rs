@@ -40,7 +40,7 @@ impl Effect {
             ),
             (Self::Unsure, true, one) => format!(
                 "服务器未响应。断开与{names}的连接后，其中的程序可能仍在运行，且无法重新连接到{}会话。",
-                if one { "该" } else { "这些" }
+                if one { "此" } else { "这些" }
             ),
             (Self::Unsure, _, true) => format!(
                 "The server isn't responding. If you close the connection to {names}, its programs may keep running, and you won't be able to reconnect to this session."
@@ -174,7 +174,7 @@ mod tests {
     fn a_question_names_what_ends_and_what_goes_on() {
         let ends = "将断开与「box」的连接，其中的程序会被终止。";
         let unsure =
-            "服务器未响应。断开与「box」的连接后，其中的程序可能仍在运行，且无法重新连接到该会话。";
+            "服务器未响应。断开与「box」的连接后，其中的程序可能仍在运行，且无法重新连接到此会话。";
         let keeps = "将断开与「box」的连接，远端会话仍会运行。";
         // The destination is empty on a host without remote sessions.
         for (destination, wait, want) in [
