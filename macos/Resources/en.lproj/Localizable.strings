@@ -61,6 +61,7 @@
 "delete" = "Delete";
 "myHosts" = "Saved Hosts";
 "hostSection" = "Host";
+"hostRoute" = "Jump Host and Network";
 "hostAccess" = "Authentication and Jump Host";
 "hostSession" = "Session and Ports";
 "hostName" = "Name";

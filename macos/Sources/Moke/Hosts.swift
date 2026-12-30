@@ -780,7 +780,9 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         guard review(nil, false)?["ask"] as? Bool != false else { return false }
         let alert = NSAlert()
         alert.messageText = label("discardHost")
-        alert.addButton(withTitle: label("keepEditing"))
+        let keep = alert.addButton(withTitle: label("keepEditing"))
+        keep.keyEquivalent = "\u{1b}"
+        alert.window.initialFirstResponder = keep
         alert.addButton(withTitle: label("discard")).hasDestructiveAction = true
         discardAlert = alert
         alert.beginSheetModal(for: window) { [weak self, weak credentials] response in
@@ -946,7 +948,8 @@ private func formatLastConnection(_ millis: UInt64) -> String {
         networkPicker = networks
         networks.changed = { [weak self] in self?.routeCheck?(); self?.needsLayout = true }
         let basic = HostFormLayout.section("hostSection", [basicGrid, telnetWarning])
-        let access = HostFormLayout.section("hostAccess", [credentials, networks, moshJumpNote])
+        let accessTitle = NSTextField(labelWithString: label("hostAccess"))
+        let access = HostFormLayout.section(accessTitle, [credentials, networks, moshJumpNote])
         let session = HostFormLayout.section("hostSession", [sshOptionsGrid, telnetOptionsGrid, loginGrid])
         note.font = .systemFont(ofSize: 12)
         let storage = HostFormLayout.accessory(note)
@@ -978,7 +981,29 @@ private func formatLastConnection(_ millis: UInt64) -> String {
             self.needsLayout = true
         }
 
+        let invalid = NSTextField(wrappingLabelWithString: "")
+        invalid.font = .systemFont(ofSize: 12)
+        invalid.textColor = .systemRed
+        invalid.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        func clearValidation() {
+            for grid in [basicGrid, sshOptionsGrid] {
+                if let row = grid.cell(for: invalid)?.row {
+                    grid.removeRow(at: grid.index(of: row))
+                }
+            }
+        }
+        func reveal(_ code: String, _ field: NSTextField, in grid: NSGridView) {
+            guard let row = grid.cell(for: field)?.row else { return }
+            invalid.stringValue = hostError(code)
+            grid.insertRow(at: grid.index(of: row) + 1, with: [NSGridCell.emptyContentView, invalid])
+            field.window?.makeFirstResponder(field)
+            grid.window?.contentView?.layoutSubtreeIfNeeded()
+            grid.scrollToVisible(field.frame.union(invalid.frame).insetBy(dx: 0, dy: -6))
+        }
+
         func showProtocolFields(_ telnet: Bool) {
+            clearValidation()
+            accessTitle.stringValue = label(telnet ? "hostRoute" : "hostAccess")
             basicGrid.row(at: 3).isHidden = telnet
             telnetWarning.isHidden = !telnet
             sshOptionsGrid.isHidden = telnet
@@ -1156,22 +1181,20 @@ private func formatLastConnection(_ millis: UInt64) -> String {
             guard let self, let credentials, self.credentials === credentials, self.ticket == nil, !draft.blocked else { return }
             self.status.stringValue = ""
             clearConflict()
+            clearValidation()
             let trimmedAddress = address.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmedAddress.isEmpty {
-                self.status.stringValue = hostError("address")
-                self.needsLayout = true
+                reveal("address", address, in: basicGrid)
                 return
             }
             let telnet = isTelnet()
             if !telnet && user.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                self.status.stringValue = hostError("user")
-                self.needsLayout = true
+                reveal("user", user, in: basicGrid)
                 return
             }
             let trimmedPort = port.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
             guard let parsedPort = Int(trimmedPort), (1...65535).contains(parsedPort) else {
-                self.status.stringValue = hostError("port")
-                self.needsLayout = true
+                reveal("port", port, in: basicGrid)
                 return
             }
             var request = draft.base?.reference ?? [:]
@@ -1203,9 +1226,13 @@ private func formatLastConnection(_ millis: UInt64) -> String {
                 } else {
                     setFormEnabled(true)
                     let code = reply.string("code")
-                    if ["conflict", "missing", "read", "write"].contains(code) {
-                        showConflictWarning(code)
-                    } else {
+                    switch code {
+                    case "conflict", "missing", "read", "write": showConflictWarning(code)
+                    case "forwardPorts": reveal(code, forwards, in: sshOptionsGrid)
+                    case "address": reveal(code, address, in: basicGrid)
+                    case "user": reveal(code, user, in: basicGrid)
+                    case "port": reveal(code, port, in: basicGrid)
+                    default:
                         self.status.stringValue = hostError(code, defaultKey: "write")
                         self.needsLayout = true
                     }

@@ -24,7 +24,10 @@ import AppKit
     }
 
     static func section(_ title: String, _ items: [NSView]) -> NSStackView {
-        let heading = NSTextField(labelWithString: label(title))
+        section(NSTextField(labelWithString: label(title)), items)
+    }
+
+    static func section(_ heading: NSTextField, _ items: [NSView]) -> NSStackView {
         heading.font = .systemFont(ofSize: 13, weight: .semibold)
         let box = NSBox()
         box.boxType = .custom

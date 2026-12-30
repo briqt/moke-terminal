@@ -424,7 +424,9 @@ private final class ImportDocument: NSStackView {
                 guard let self, summaries.indices.contains(saved.indexOfSelectedItem) else { return }
                 assign(summaries[saved.indexOfSelectedItem].string("id"))
             }
-            append(NSStackView(views: [saved,use]))
+            saved.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            saved.cell?.lineBreakMode = .byTruncatingMiddle
+            append(keyRow(NSStackView(views: [saved,use])))
         }
         if !path.isEmpty {
             name.setAccessibilityLabel(label("hostName"))

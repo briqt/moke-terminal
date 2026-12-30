@@ -1365,6 +1365,8 @@ import Network
         _ = proto.sendAction(proto.action, to: proto.target)
         try require(portField.stringValue == "23", "ssh to telnet port switch")
         try require(userField.superview?.isHidden == true || userField.isHiddenOrHasHiddenAncestor, "telnet hides username")
+        try require(all(editor, as: NSTextField.self).contains { $0.stringValue == label("hostRoute") },
+                    "Telnet shows only route controls")
         try captureWindow(workspace, directory.appendingPathComponent("editor-telnet.png"))
         proto.selectedSegment = 0
         _ = proto.sendAction(proto.action, to: proto.target)
@@ -1431,6 +1433,7 @@ import Network
         try wait("ports refused") {
             conflictSave.isEnabled && all(page, as: NSTextField.self).contains { $0.stringValue == hostError("forwardPorts") }
         }
+        try require(forwards.currentEditor() != nil, "focus refused port forwarding")
         try require(password.stringValue == "second" && password.isEnabled, "password kept after a refusal")
         forwards.stringValue = ""
         // Edit the same host elsewhere to advance its revision, and clear its password there.

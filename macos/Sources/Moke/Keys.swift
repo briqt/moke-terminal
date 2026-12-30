@@ -424,6 +424,7 @@ extension NSSecureTextField {
         stack.addArrangedSubview(detail)
         detail.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         let buttons = NSStackView(views: [cancel])
+        buttons.edgeInsets = NSEdgeInsets(top: 0, left: HostFormLayout.inputInset, bottom: 0, right: 0)
         stack.addArrangedSubview(buttons)
         window?.makeFirstResponder(cancel)
         var request = key
@@ -504,6 +505,7 @@ extension NSSecureTextField {
         method.target = self
         method.action = #selector(inputMethodChanged(_:))
         let buttons = NSStackView(views: [cancel, save])
+        buttons.edgeInsets = NSEdgeInsets(top: 0, left: HostFormLayout.inputInset, bottom: 0, right: 0)
         stack.addArrangedSubview(buttons)
         let submit: (String, URL?) -> Void = { [weak self, weak save] code, file in
             guard let self, self.operation == nil else { return }
